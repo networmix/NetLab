@@ -47,7 +47,19 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 
 - **Large configs on real geography**: qualify all four configurations in `topogen_configs/` using the Census and road
   inputs and newly generated geography, retaining a reproducible maintainer report; saved small graphs do not exercise
-  that path, and the full run needs an appropriate data and execution window.
+  that path, and the full run needs an appropriate data and execution window. Such a run is also the missing workload
+  for NetGraph-Core's performance work: no real geographic backbone has been run through it (a synthetic 1,025-node
+  backbone stood in), so a backbone from this path, put through NetGraph's failure and path analyses, would re-screen
+  the leads that only pay on backbones.
+- **NetGraph-Core speedups at NetLab's worker counts**: if NetGraph-Core lands its ordered-publication edit, compare
+  `netlab run` at its own 7 workers (`lib/workflows.yml`, controller-placed traffic, 1,000 failure draws) against the
+  release without it. The edit was shown faster only at one worker on NetGraph's DC-BB workload (3.8 % of the whole
+  run) and showed no difference at eight; its opt-in baseline reuse does not reach controller-placed demands and showed
+  no difference on `experiments/dc-bb-interconnect` (28 workers, where placement is 0.565 of 3.39 s). So no
+  NetGraph-Core change is yet shown faster on a NetLab path at the worker count NetLab sets.
+- **One-worker gains under concurrent jobs**: measure whether a NetGraph-Core change that is faster only at one worker
+  helps several concurrent runs (`--run-jobs` > 1); a matched concurrent-run comparison has never been made, so such a
+  gain is not shown for NetLab's batch runs.
 - **Python 3.14 and free-threaded NetLab**: add Python 3.14 and its free-threaded build to the supported dependency and
   CI matrix after checking the complete build, simulation and metrics path; the present CI covers 3.11–3.13, so upstream
   package support alone does not establish this support.
