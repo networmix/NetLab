@@ -6,15 +6,16 @@ The placement diamond is an input for both run APIs.
 | Fixture | Used for |
 | --- | --- |
 | `models/placement_diamond.yaml` | Healthy, recomputed and kept forwarding through `run_model` and model jobs |
-| `models/failover.yaml` | Three single-homed sites: verdict lines, bound shares, worst cases and disconnected pairs |
-| `models/backup_path.yaml` | One demand with a backup path and independent link failures: a headroom share, the scale at a probability and the least scale of each failure set |
-| `models/delay_bound.yaml` | One demand over three cable routes of different delay: delay counts per case, the worst delay case, delay shares by chance and by draws, and a weight-0 reference |
+| `models/failover.yaml` | Three single-homed sites: placement verdicts, exact cases, draws and maximum scale with a failed source |
+| `models/backup_path.yaml` | One demand with a backup path and independent link failures: a placement bound and the least scale of each failure set |
+| `models/delay_bound.yaml` | One demand over three cable routes of different delay: per-case delay counts, worst groups, draws and a zero-weight reference |
 | `models/question_group.yaml` | A placement and a maximum-scale question inside a named group |
 | `models/square_mesh.yaml`, `models/mini_dcbb.yaml` | Research base models whose capacity reads a `vars` value; their hand-derived largest scales are in the file comments |
 
-To regenerate a live model-job fixture, run this Python program from the
-repository root. The recipe adds a maximum-scale question to the authored
-diamond. It publishes only a complete record.
+To regenerate the diamond fixture, save this script in the repository
+root and run it there. The recipe sets the bandwidth quantum to `1/4096`
+and adds the maximum-scale question `bound` with grid step `0.01`.
+It publishes only a complete record.
 
 ```python
 from pathlib import Path
@@ -26,4 +27,4 @@ if __name__ == "__main__":
 ```
 
 The program prints `build/fixtures/placement_diamond.run.json`. Its healthy
-maximum scale is `11/5`.
+maximum scale is `11/5`. With link `bd` down it is `11/10`.

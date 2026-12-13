@@ -1,4 +1,4 @@
-"""Readings of published model observations: verdicts, scales, flows, bandwidth and latency."""
+"""Read scale, delivery, path cost and equipment data from published model jobs."""
 
 from __future__ import annotations
 
@@ -304,7 +304,7 @@ def placement_bandwidth(
 
     ``study`` names the failure study; without it, the question must have
     one study. ``probabilities`` are the levels whose bandwidth shares the
-    reading reports, each in (0, 1]; an empty sequence reads none. The
+    reading reports, each in (0, 1]; an empty list or tuple omits the shares. The
     record must pass the record check before the question is read. ``None``
     means the row or the question has no answer, the study is the healthy
     reading alone, or it has no established availability.
@@ -418,7 +418,7 @@ def _case_paths(case: dict) -> list[PathObservation]:
 def _placement_latency(
     outcome: dict, answer: dict, study: int
 ) -> tuple[dict[str, float | None], str | None]:
-    """Stretch over the study's shortest paths, weighted like bandwidth availability.
+    """Compare delivered path costs with healthy shortest paths, using case weights.
 
     Returns the values and, when some are unavailable, the reason.
     """

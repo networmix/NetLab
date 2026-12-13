@@ -49,13 +49,12 @@ def run_sweep(
     workers: int | None = None,
     processes: int = 1,
 ) -> list[LogEntry]:
-    """Run each point once and return the latest entry of every point in order.
+    """Return the latest entry for each point in grid order.
 
-    One parameter is a one-side sweep: its values with the other parameters at
-    their defaults. Two parameters are a cross-side sweep: every pair of their
-    values, the first parameter varying slowest. A point is run again only if
-    its latest entry did not score (a crash or a timeout); the sweep directory
-    is bound to the project inputs and the parameter names.
+    Vary one parameter with the others at their defaults, or two with the
+    first varying slowest. A resumed sweep keeps successes, infeasible
+    points and objective validation errors after checking their inputs.
+    It retries the remaining points, including crashes and timeouts.
     """
     names = list(params)
     if len(names) not in (1, 2) or len(set(names)) != len(names):

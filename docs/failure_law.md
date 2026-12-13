@@ -38,8 +38,8 @@ Put shared geographic modes first and name them in `common_modes`. The helper
 checks that each common mode has the same element identities in draw order and
 the same individual weights across designs, in the row's length unit for length
 weights.
-It refuses the first difference. The policy carries no seed: a drawn question
-states its own, and the questions of every design in a row state the same seed.
+It refuses the first difference. The policy carries no seed. Set the same seed on the drawn
+question in each design. The helper does not set it for you.
 On the common scale a draw with that seed that lands in a shared mode picks the
 same geographic failure in every design.
 

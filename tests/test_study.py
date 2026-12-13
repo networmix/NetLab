@@ -2191,8 +2191,8 @@ def test_a_max_scale_reading_is_read_in_its_named_study(tmp_path):
 
 
 def test_a_record_of_another_form_has_no_key_and_fails_the_check(tmp_path):
-    # Durations and timeouts under any other name (here the former `_s`
-    # names) leave the record without its current form: no key, no reading.
+    # A field with a unit suffix cannot satisfy a required timing field.
+    # The record then has neither a reuse key nor a reading.
     from netlab.run_record import check_observations, run_key
     from tests.record_samples import with_wheel_identities
 

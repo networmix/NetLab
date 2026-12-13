@@ -1,9 +1,10 @@
-"""Second-round witnesses for model-job boundaries and publication."""
+"""Model job inputs, deadlines and publication."""
 
 from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -15,7 +16,7 @@ from netlab_model import build_model, model_document
 from netlab_topogen import Step
 
 import netlab.jobs as jobs
-from netlab.jobs import ModelJob, _run_job, run_jobs
+from netlab.jobs import ModelJob, run_jobs
 from netlab.pipeline import run_pipeline
 from tests.test_jobs import DIAMOND, _deliveries, _read
 
@@ -49,40 +50,38 @@ def test_file_and_required_output_directory_conflict_before_either_publication(
     assert _deliveries(run_jobs((ready,))[ready.row], "healthy") == [10]
 
 
-def _delayed_solve(job):
-    time.sleep(0.7)
-    return _run_job(job)
-
-
-def _timeout_build(model, *, started):
-    Path(started).write_text(str(time.perf_counter()))
-    time.sleep(3)
+def _identity(model):
     return model
 
 
 def test_killed_build_duration_excludes_time_waiting_for_a_slot(tmp_path, monkeypatch):
-    monkeypatch.setattr(jobs, "_run_job", _delayed_solve)
-    ready = _job(tmp_path, "ready", names="healthy")
+    # The queue accepts the build at 10, dispatches it at 17 and reports a
+    # timeout at 20. Run the real worker entry point so it writes its start
+    # time, but deliver only the timeout, as for a killed worker.
+    now = 10.0
+
+    def submit(self, worker, *args, timeout):
+        nonlocal now
+        assert timeout == 2
+        now = 17.0
+        worker(*args)
+        now = 20.0
+        future = Future()
+        future.set_exception(TimeoutError())
+        return future
+
+    monkeypatch.setattr(jobs, "perf_counter", lambda: now)
+    monkeypatch.setattr(jobs.TaskQueue, "submit", submit)
     slow = _job(tmp_path, "slow", names="healthy")
-    marker = tmp_path / "build-started"
-    start = time.perf_counter()
     records = run_pipeline(
-        ((ready, ()), (slow, ({"sleep": {"started": str(marker)}},))),
-        steps={"sleep": Step(_timeout_build)},
-        processes=1,
-        build_timeout=0.55,
+        ((slow, ({"identity": {}},)),),
+        steps={"identity": Step(_identity)},
+        build_timeout=2,
     )
-    end = time.perf_counter()
-    assert _deliveries(records["ready"], "healthy") == [10]
     record = records["slow"]
     assert record["status"] == "timeout" and not record["questions"]
-    # The sole slot waits behind a 0.7 s task. The measured build interval
-    # starts only once the builder enters, and ends before run_pipeline returns.
-    assert float(marker.read_text()) - start >= 0.7
-    duration = record["build"]["duration"]
-    assert record["build"]["timeout"] == 0.55
-    assert duration is not None
-    assert 0.5 <= duration <= end - float(marker.read_text()) + 0.1
+    assert record["build"]["timeout"] == 2
+    assert record["build"]["duration"] == 3
 
 
 def test_invalid_model_and_unconvertible_inputs_refuse_only_their_rows(tmp_path):

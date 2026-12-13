@@ -56,8 +56,8 @@ def test_uncalled_utilities_are_gone(module, name):
 
 
 def test_availability_has_no_time_share_basis():
-    # A boolean total once read as zero and made half the draws a time share
-    # of 1. The curve is a share of events; there is no total to pass.
+    # One of the two draws delivers all 10 units. The event share at
+    # full delivery is 1/2, regardless of how long each outage lasts.
     draws = [DeliveryObservation(0), DeliveryObservation(10)]
     curve = bandwidth_availability(draws, 10)
     assert (curve.event_shares, curve.bw_at(0.5)) == ((1.0, 0.5), 1.0)

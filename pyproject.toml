@@ -40,6 +40,7 @@ Changelog = "https://github.com/networmix/NetLab/blob/main/CHANGELOG.md"
 sim = ["netlab-sim[model]>=0.2.0,<0.3"]
 dev = [
     # testing
+    "netlab-topogen[geography]",
     "pytest>=8",
     "pytest-cov",
     "pytest-benchmark",

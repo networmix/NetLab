@@ -171,7 +171,7 @@ def _static_answer(
 
     A computed placement keeps NetGraph's least healthy path cost of each
     placement row, in row order, when the row asks for ``reference_cost``;
-    the request digest seals the document and the costs.
+    separate digests cover the answer document and the cost list.
     """
     kind = _question_kind(model, answer)
     document = _projected(model, answer, ("ngraph", "netgraph-core"))
@@ -184,7 +184,7 @@ def _static_answer(
         healthy = answer.native
         assert isinstance(healthy, PlacementAnalysis)
         costs = healthy.reference_cost
-        assert costs is not None  # NetGraph keeps them for every computed placement
+        assert costs is not None
         expected["reference_cost_sha256"] = fingerprint(list(costs))
         observation["reference_cost"] = list(costs)
     return expected, observation

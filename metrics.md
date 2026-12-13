@@ -13,10 +13,10 @@ and contributes its actual weight. The separate healthy placement provides a
 reference for bandwidth and latency. It does not add a draw or any probability
 mass. A question with no failure policy has no failure population.
 
-Recorded quantities are integer units of the answer's quantum `q`. Multiply by
-`q` once to obtain a rate in the answer's `rate_unit`. For example, 600 units
-at `q = 1/256` are 600/256 of that rate unit, not 600 Gb/s. Values declared in
-the model have their own physical units and are not multiplied by `q`.
+Fields such as `delivered_units` count quanta. Multiply a count by `q`
+once to obtain a rate in the answer's `rate_unit`. For example, 600 units
+at `q = 1/256` give 600/256 of that rate unit. Model rates and the
+answer's `loads` already use physical units.
 
 ## Capacity and delivered bandwidth
 
@@ -30,7 +30,7 @@ cases is limited, and that writes no `up_to`, is refused. The multiplier describ
 forwarding, not other traffic. See [worst case and scale](#worst-case-and-scale)
 for separate readings of the scale under failure.
 
-**Bandwidth availability (BAC)** divides each case's delivery by the healthy
+The **bandwidth availability curve (BAC)** divides each case's delivery by the healthy
 reference delivery of that row and caps the result at 1. The curve A(x) is
 the share of events meeting or exceeding x. Its event area is the weighted
 mean of those capped fractions. For example, two equally weighted events
@@ -46,8 +46,9 @@ cannot establish multi-nine uptime. See [failure laws](docs/failure_law.md).
 
 `BW@p` is the greatest observed bandwidth that at least probability p of the
 population meets or exceeds. For n equally weighted sorted observations, its
-zero-based index is `n - ceil(n*p)`. For `[0,1,2,3,4,5,6,7,8,9]`, BW@90% is
-1. At 999 draws BW@99.9% is the smallest draw. At 1,000 it is the second
+zero-based index is `n - ceil(n*p)`. For deliveries of 0 through 9 Gb/s with
+healthy delivery of 9 Gb/s, BW@90% is 1 Gb/s. `bw_at(0.9)` returns the
+corresponding share, 1/9. At 999 draws BW@99.9% is the smallest draw. At 1,000 it is the second
 smallest. Exact probabilities use exact count boundaries.
 
 Report a BW share beside its physical delivery and the row's load scale.
@@ -59,12 +60,12 @@ of 60% with a 200 Gb/s reference means more traffic, 120 Gb/s.
 Stretch divides each delivered path's physical path cost by a reference cost.
 It does not measure elapsed time: the cost is the sum of the routing metrics
 along the path. A delay bound (`max_delay`) reads propagation time instead,
-the sum of the delays the model gives each link; see
+the sum of the delays the model gives each direction. See
 [Delay within a bound](#delay-within-a-bound). The two can disagree. In
 [delay_bound.yaml](tests/data/models/delay_bound.yaml) the routes through
 Pittsburgh and Atlanta both cost 30, but take 6.8 ms and 12.5 ms. The
 reference has one definition, `least_healthy_path_cost`: each pair's least
-path cost in the healthy network under the placement's transit rules,
+path cost under the healthy network's transit rules and the demand's exclusions,
 whatever path carried its traffic. If a pair's least healthy path costs 2,
 its traffic used a path of cost 4, and half its failure traffic uses a path
 of cost 8, the healthy p99 is 2 and the failure p99 is 4. The cheapest path
@@ -82,8 +83,8 @@ A model study reads the stretch from the job record, and its reading
 records the reference by name (`reference: least_healthy_path_cost`). The reference
 of each placement row of a demand is the least metric of a path the healthy network can
 forward from any of its sources to any of its destinations. The reference
-honours transit; it ignores failures and drains. A router is barred for a
-flow when it belongs to routing domains and none of them permits transit or
+honours transit restrictions and exclusions. It ignores failures and drains.
+A router is barred for a flow when it belongs to routing domains and none of them permits transit or
 contains an endpoint of that flow. For example, in a diamond where A–B–D costs 2 and A–C–D
 costs 3, barring transit through B makes A to D's reference 3; if all its
 units then take A–C–D, p99 is 1. NetGraph computes the reference when the
@@ -101,7 +102,8 @@ its weight: its draw count, or its exact chance on a common integer scale.
 Case 0 enters with its own weight. For example, with case 0 at chance 1/4,
 two failure cases at 1/2 and 1/4, and per-case p50 values 1, 3/2 and 1, the
 weights are 1, 2 and 1, and the failure p50 is the median of 1, 3/2, 3/2
-and 1, which is 5/4. The weighted mean stretch is 1 + WES. If no weighted
+and 1, which is 5/4. Within each case the weighted mean stretch is 1 + WES
+when no path costs less than its reference. If no weighted
 case delivers traffic, the healthy statistics are still reported and the
 failure statistics are `null`.
 
@@ -113,45 +115,38 @@ that do not add up to a row's delivery fail the record check; a row that
 delivers with no positive reference makes the reading not established, with
 the case and row named.
 
-The reported path summaries also include the share at stretch ≤1.2, the
-reference-cost share, and weighted excess stretch (WES), the volume-weighted
-mean of `max(stretch − 1, 0)`. Read latency alongside availability. A failure
+The summaries give the shares at stretch ≤1.2 and ≤1.5 (`SLO_1_2` and
+`SLO_1_5`), the share at exactly 1 (`best_path_share`) and weighted excess
+stretch (`WES`), the volume-weighted mean of `max(stretch − 1, 0)`. Read latency alongside availability. A failure
 can reduce the stretch of traffic that survives while delivering much less.
 
 ## Verdicts in a model study
 
 `netlab.metrics.model` reads published model-job records:
 `placement_bandwidth`, `scale_worst_case`, `max_scale_factor` and
-`equipment_totals`. Each first runs the record check on the whole record and
-raises `ValueError` for a record the check refuses. A record must be a
-`netlab-run/2` record with a known status. The check leaves out completeness
-only: a question without an answer, or a time window that stopped early, does
-not stop the readings of the other questions. Each study of a placement,
-max-scale or max-flow question must keep the maintenance state, drained
-elements, draw settings and case causes and weights its request gives it; a
-study whose drained group was rewritten, even as an empty list, fails the
-check. A question reading returns `None` when the row or the question has no
-answer. A question has no answer only when the runner refused it or could not
-answer it and the record keeps the shape the runner writes; any other status,
-or such a status beside an attached answer, fails the record check. A question
-the record does not have is an error, not a question without an answer: a
-misspelled `drwan` for `drawn` names the missing question. A reading raises
-`ValueError` for a question of another type or an argument it cannot read. It
-also raises `ValueError` when the record's observed studies are missing or do
-not match the requested ones, or a study has no cases: a damaged record never
-reads as no traffic or the healthy reading alone. A case is judged when it is
-the healthy reference or carries a chance or draws, as the module judges
-bounds.
+`equipment_totals`. Each checks the schema and status first. For a
+completed row it checks the whole record, including each answer document
+and its digest. See [run records](dev/ARCHITECTURE.md#run-records) for the
+limits of this check. An incomplete time window or a refused question
+does not prevent reading another answer.
+
+A question reading returns `None` if the row did not complete or the
+question was refused or missing an input. An unknown question name on a
+completed row raises `ValueError`, as does an invalid record or a question
+of the wrong type. A case counts towards the verdict when it is the
+healthy reference or has positive probability or a positive draw count.
 
 `placement_bandwidth(record, question, *, study=None, probabilities)`
 reads one failure study of a placement question: its healthy delivery and
 rate unit, the event area, BW at each probability, and the draw count of a
 drawn study. The caller states the probability levels, each in (0, 1]; there
-is no default set, and an empty sequence reads the area alone. Without `study`
-the question must have one study; a question
-with studies `cut` and `partial` is an error that names both, whatever their
-order. A name that studies in several maintenance states share is an error
-too. `equipment_totals(record)` reads the exact CAPEX and power of a priced,
+is no default set. Pass a list or tuple. An empty one omits BW thresholds
+but still returns the healthy delivery, area and draw count when available.
+The function returns `None` for a standalone healthy case or when
+availability cannot be established. Its `area` is an exact `Fraction`.
+The study report's `bac.area` and the bandwidth shares use floats. If the question has several studies, such as
+`cut` and `partial`, name one with `study`. A name shared across
+maintenance states is ambiguous and raises `ValueError`. `equipment_totals(record)` reads the exact CAPEX and power of a priced,
 completed row; a total that is not the exact nonnegative number the worker
 writes, a boolean for example, is an error that names the field.
 
@@ -159,8 +154,7 @@ A placement question with `max_loss`, `max_utilization` or `max_delay` gets
 the module's verdict and every violating case. `max_loss` counts offered minus delivered
 traffic. Traffic is excused only when all the sources or all the destinations
 of its flow are down. A site cut off by a link failure does not receive its
-traffic: that is loss (`lost_path`), and the bound counts it. The former model
-judge excused it.
+traffic. The bound counts this loss, recorded in `lost_path_units`.
 
 ### Delay within a bound
 
@@ -179,11 +173,11 @@ the delay bounds, case counts, verdict and violations. One digest,
 [Run records](dev/ARCHITECTURE.md#run-records) for the checks and their
 limits.
 
-The verdict line of `netlab run` names the worst group of a `max_delay`
-bound: the judged case and group with the least share within the limit,
-within/offered. Ties go to the first study, case and group. A healthy
-reference with no weight, such as the case with nothing failed under
-`any: 1`, is judged and can be the worst group.
+For each study with several judged cases, `netlab run` and `netlab build`
+name the case and group with the smallest `within/offered` share.
+Groups with zero offer are skipped. Ties go to the first case, then the
+first group. A healthy reference with no weight, such as the case with
+nothing failed under `any: 1`, is judged and can be the worst case.
 
 In [delay_bound.yaml](tests/data/models/delay_bound.yaml), New York sends 80
 to Chicago through Cleveland (6.5 ms, metric 20), Pittsburgh (6.8 ms, 30) or
@@ -205,8 +199,9 @@ excuses every demand) sets no limit. A question none of whose judged cases is
 limited, and that writes no `up_to`, is refused, and its readings are `None`.
 `max_scale_factor` returns the scale of the question's worst case.
 
-In the [diamond](tests/data/models/placement_diamond.yaml), two paths of 11
-carry an offer of 10, and the worst case is the `bd` cut. With `bd` down, the
+The [diamond fixture](tests/data/README.md) adds a `max_scale` question
+named `bound` to the placement model. Two paths of 11 carry an offer of
+10, and the worst case is the `bd` cut. With `bd` down, the
 physical limit is 11/10, a multiple of the question's resolution 1/100, so
 the search records that scale.
 
@@ -217,11 +212,11 @@ physical guarantee: at `q = 1`, a capacity of 10.5 counts as 10. In
 `failover.yaml`, `margin_m3` with M3 down leaves M1 and M2 a physical limit of
 11/10. The search on the grid of 1/100 returns 11/10 for that case, as for
 the healthy network, and the healthy case is the worst by the tie rule. The
-factor a search returns is the largest multiple of the question's
-`resolution` that fits, or its `up_to`.
+factor is the largest fitting multiple of the question's `resolution`
+within the offer range and any `up_to` limit.
 
 `netlab run` and `netlab build` print the verdict of each answered placement
-bound and maximum scale, with the worst delay case of a `max_delay` bound; see
+question with bounds and each maximum scale. See
 [model commands](README.md#run-and-build-models-from-the-command-line).
 
 ## Equipment and comparison

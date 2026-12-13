@@ -60,9 +60,9 @@ class RunConfig:
 class AutoResearchRunner:
     """Run the research loop on a project directory.
 
-    Everything a proposal depends on (history, best entry, reflection
-    schedule, memory) is rebuilt from the project directory, so running N
-    experiments and then M more proposes the same candidates as N + M at once.
+    Rebuild the history, best entry, reflection schedule and memory from
+    the project directory on resume. The seeded mock repeats its proposal
+    for the same project and prompt. Other backends may vary.
     """
 
     def __init__(self, config: RunConfig) -> None:

@@ -1,9 +1,9 @@
 # Time runs
 
 NetLab sends `loss_over_time` questions to NetLab-Sim and static questions to
-NetGraph. Install `netlab[sim]` to run time questions. A static installation
-does not need Sim. A selection that includes a time question is refused
-before any question runs, with the source location and the install command.
+NetGraph. Install time support with `python -m pip install 'netlab[sim]'`.
+Without NetLab-Sim, selecting a time question gives a refusal before any
+question runs, with the source location and the install command.
 You can still select static questions from the same model.
 
 The [outage example](../tests/data/models/timed_outage.yaml) runs from the repository root.
@@ -53,10 +53,12 @@ unit. Use `Fraction` for an exact fractional offset. Pass the same setting as
 `time_metrics` takes the whole answers document, has NetLab-Model check it,
 and returns each `loss_over_time` question's metrics, one per study in study
 order. A document that NetLab-Model refuses is an error at its place: a run
-whose covered-period loss rows are missing is refused, not read as no loss. Metrics are calculated per study. `worst_loss` is the maximum total loss for
+whose covered-period loss rows are missing is refused.
+`worst_loss` is the maximum total loss for
 a full window. `weighted_loss` uses exact case chances or the share of draws
-represented by each run. A zero-weight control is retained in the evidence
-but is not counted. If a participating run stops early, both loss metrics are
+represented by each run. A zero-weight control stays in the evidence
+and contributes nothing. With no positive weight all three metrics are
+`None`. If a participating run stops early, both loss metrics are
 unestablished. `largest_convergence` is the largest start of a certified
 stable interval, and is unestablished if any participating run lacks one.
 A full window without certified convergence still establishes its loss.
@@ -113,7 +115,8 @@ alone repeats the row. Exact and static questions, and a gate question a plan
 asks, keep the seed their model writes. Each row's coordinates are
 `{seed: 3}` and `{seed: 4}`. The command refuses a selection without a drawn
 time question. Each drawn answer records its seed and iteration count.
-The `--seeds` option requires a single model file. With a directory or with
+The `--seeds` option requires distinct nonnegative integers and a single
+model file. With a directory or with
 `netlab build` it is a usage error (exit 2), and no records are written.
 To vary seeds across a batch, write each seed in its own model; with
 `netlab build`, in each recipe's starting model.

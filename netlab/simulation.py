@@ -79,9 +79,8 @@ def run_model(
     ``resolution`` and ``up_to``. For another draw, ask a model made with
     ``model.with_seed(question, seed)``. ``outputs`` apply to every static
     question, except ``reference_cost``, which only a computed placement keeps.
-    NetGraph answers in its ordinary mode: each answer keeps the readings
-    asked, engine diagnostics such as ``forwarding`` included, and nothing
-    else.
+    Use ``outputs`` for NetGraph diagnostics such as ``forwarding`` and
+    ``time_outputs`` for NetLab-Sim delivery intervals and table captures.
     """
     return _run_questions(
         model,

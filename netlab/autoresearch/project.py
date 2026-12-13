@@ -120,7 +120,7 @@ def _load(document: Document, config: Mapping, key: str) -> tuple[Any, str]:
 
 
 def load_project(directory: Path) -> Project:
-    """Read a project directory; refuse missing, unknown or contradictory files.
+    """Load the required project files and check the configuration and model source.
 
     The directory is made absolute at once, so a later change of the working
     directory does not move the project. YAML files are read under the model

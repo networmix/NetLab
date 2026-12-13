@@ -4,6 +4,8 @@ A study runs one model per row and compares variants to a baseline. Describe
 each row with a `ModelJob` and coordinates such as `design` and `seed`. Call
 `readings(report)` before building or running any rows. It checks the report
 and returns the reading options to pass to every job.
+Save each example as a Python script and run it so the spawned workers
+can import it.
 
 Name every metric and claim before running the rows. Records keep the metric
 versions they ran for, and `measure` and `compare` refuse a report that asks
@@ -118,8 +120,8 @@ if __name__ == "__main__":
     print(values["delivered"]["value"]["amount"], values["alpha_star"]["value"])  # 5 1/2
 ```
 
-Each metric is `{"status": "established", "value": ...}` or
-`{"status": "not established", "reason": ...}`, in the report's order. What
+Each metric has status `established` with a `value`, or
+`not established` with a `reason`. Metrics follow the report's order. What
 the run did not yield is not established: a row that timed out, a question
 the runner refused or could not answer, a search that did not converge. An
 input that is not this report's run is an error that names it: an invalid
@@ -139,7 +141,7 @@ need from the result.
 |---|---|---|
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
-| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, its area, and BW at each probability, with the healthy delivery and unit |
+| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, its floating-point area and bandwidth shares, with the healthy delivery and unit. For the exact area, use [`placement_bandwidth`](../metrics.md#verdicts-in-a-model-study). |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 
@@ -151,8 +153,8 @@ studies `cut` and `drawn` and a report without `failure_study` is an error
 that names both. A name that studies in several maintenance states share is
 an error too. A maximum-scale question with several studies needs its own
 `max_scale_study`; `failure_study` names only the placement's. Each name
-reaches every check that reads its question. A question the report names
-must be in the record. The curve counts actual draws, including any healthy draws, but does
+reaches every check that reads its question. Every question named in the report must be present in a completed
+record. The curve counts actual draws, including any healthy draws, but does
 not add the healthy reference to the sample. With `bw_levels=[0.99, 0.999]`,
 the claim names are `bac.bw_at_99` and `bac.bw_at_99_9`. The curve's area is
 `bac.area`. Cost and power claim names are
@@ -174,21 +176,26 @@ For example, `latency_stretch.failure_p99` is the weighted median of each
 case's p99. `readings` turns on the `cost_distribution` and `reference_cost`
 outputs for it; [metrics.md](../metrics.md#latency-in-a-model-study)
 defines the statistics. The reference is the shortest path the healthy
-network can forward. The reference honours transit; it ignores failures
-and drains. For example, in a diamond where A–B–D costs 2 and A–C–D
+network can forward. The reference honours transit restrictions and demand
+exclusions. It ignores failures and drains. For example, in a diamond where A–B–D costs 2 and A–C–D
 costs 3, a domain that bars transit through B makes the reference 3, and
 traffic on A–C–D has p99 1. When no weighted case delivers traffic, the
 `failure_<s>` values are `null`, with the reason "No weighted case of the
 study delivers traffic", and their claims have no reading, while the
 healthy values stay. A study under a soft drain is not established. Job
-outputs apply to every question of a row, and a forwarding replay refuses
-`cost_distribution`, so run replay questions in rows without latency.
+outputs apply to static questions. NetLab requests `reference_cost` only
+for computed placements. Forwarding replay refuses `cost_distribution`,
+so run replay questions in rows without latency.
 
-The report may name additional engine readings in `outputs`. The worker
-keeps requested optional readings only. Read them in the job records. This
+The report may name additional engine readings in `outputs`. Use a list
+of names, for example `report["outputs"] = ["edge_flows"]`, before calling
+`readings(report)`. Read them in the job records. This
 does not enable a metric whose required engine reading is unavailable.
 
 ## Pairing and results
+
+For recipes with gravity or hose traffic, install
+`netlab-topogen[geography]` as in [Install](../README.md#install).
 
 Reuse shared recipe results through ordinary Python variables. For example,
 pass the sized model a TopoGen recipe returned to each design's recipe with
@@ -209,9 +216,9 @@ shared prefix, but cannot authorize answer reuse because they lack the
 producer's installation record.
 
 `compare` needs the report's `axis` and `baseline`. It checks every record
-as `measure` does, once, before it reads any row. Each record must also belong
-to its planned row, as `check_row(row, record)` checks: the row's name and
-coordinates, its declared build steps, and its model. NetLab-Model writes the
+as `measure` does before reading any row. `check_row(row, record)` compares
+the name and coordinates for every row. For completed rows it also checks
+the model and any declared build steps. NetLab-Model writes the
 row's model, and the record must have run that document; a record left from
 an earlier version of the row's model is an error that names it. The check
 reads only the plan's row, whatever else the record carries: a record built
@@ -219,23 +226,24 @@ by a recipe belongs to a row whose model is the recipe's output, and a
 declared step's parameters compare in type and value at every level, so
 `True`, `1` and `1.0` differ, and so do the keys `1` and `"1"`. Declared
 parameters need text keys, as the record's JSON writes them; a row with any
-other key is refused before it runs. A
-shared step proves that rows agree with each other, not with the plan. It
-returns each row's
-measurements, as `measure` returns them, the baseline and variant job names
-in each pair, and the named claims. A row reading that is not established
-gives a reason instead of a number. An established reading has a `reason`
-beside its `value` exactly when some of its values are `null`, and the reason
-says why. A claim selects one scalar and variant. Use
+other key is refused before it runs. Matching shared steps alone cannot
+establish that a record belongs to a planned row.
+
+`compare` returns each row's measurements as in `measure`, the baseline
+and variant job names in each pair, and the named claims. A row reading that is not established
+gives a reason instead of a number. An established reading can also carry a
+`reason` for missing failure statistics or infinite reliable rates.
+
+A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
 `log_ratio` tests the logarithms of positive ratios. Name the Holm family by
 listing all claims, or choose `per_metric`. Name the significance level of
 the claims, a number between 0 and 1 such as `0.05`, as `significance`; each
 claim's result records it. Leave `claims`, `family` and `significance` out of
-a report with no claims. Every row of a claim must answer the claim's
-question in the same rate unit, whatever the metric, a share, scale or
-stretch included, and whether or not its value is available; `compare`
-checks the answers before it reads any value and names the rows and their
-units. Without enough complete pairs there is no p-value.
+a report with no claims. All answers used by a claim must
+use the same rate unit, even for shares, scales or stretch. `compare`
+checks units before reading values and names conflicting rows and units.
+A row without an answer contributes no unit or metric value.
+Without enough complete pairs there is no p-value.
 Equivalence needs a positive `equivalence_margin`, not just a failure to
 show a difference.

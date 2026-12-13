@@ -136,7 +136,7 @@ def _outcomes(project: Path) -> list[tuple]:
     ]
 
 
-# Witness 1: mock scores on the square mesh and the mini DC-BB.
+# Mock scores on the square mesh and the mini DC-BB.
 
 FIXTURES = [
     # Square mesh: the largest scale is min(thin, 2) (one unit per pair on
@@ -202,7 +202,7 @@ def test_mock_scores_are_hand_derived_and_repeat(
     assert logs[0] == logs[1]
 
 
-# Witness 2: the named question under a power limit.
+# The named question under a power limit.
 
 
 @pytest.mark.slow
@@ -241,7 +241,7 @@ def test_scale_of_a_under_a_power_limit_while_the_model_also_asks_b(tmp_path):
     assert record["coordinates"] == {"a_links": 1, "b_links": 3}
 
 
-# Witness 3: resume proposes what an uninterrupted run proposes.
+# Resume proposes what an uninterrupted run proposes.
 
 
 @pytest.mark.slow
@@ -553,7 +553,7 @@ def test_the_logged_seed_is_the_projects_and_a_split_run_matches(tmp_path):
         main(["autoresearch", "run", str(split), "--max-experiments", "1", *cli])
 
 
-# Witness 4: a time limit stops a candidate's run with its reason.
+# A time limit stops a candidate's run with its reason.
 
 
 @pytest.mark.slow
@@ -576,7 +576,7 @@ def test_time_limit_stops_a_candidate_and_the_log_continues(tmp_path):
     assert [e.exp_id for e in ExperimentLog(project).load()] == ["exp_001", "exp_002"]
 
 
-# Witness 5: one-side and cross-side sweeps on the two-parameter toy.
+# One- and two-parameter sweeps on the two-parameter toy.
 
 
 @pytest.mark.slow

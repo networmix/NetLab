@@ -12,8 +12,9 @@ venv/bin/python -m pytest tests/test_run_model.py tests/test_model_metric_verifi
 venv/bin/python -m dev.verify_metrics --output build/live-metrics
 ```
 
-Run `make check-ci` for formatting, lint, types and the full suite. The model
-tests require NetGraph's NetLab-Model front end.
+Run `make check-ci` for formatting, lint, types and the full suite. Use
+the [development environment](../README.md#install) with `.[dev,sim]`.
+The shared sizing test needs TopoGen's geography extra, included in `dev`.
 
 ## What to check
 

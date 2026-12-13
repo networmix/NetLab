@@ -1,9 +1,11 @@
 # NetLab
 
-NetLab answers network questions from NetLab-Model in Python through
-[NetGraph](https://github.com/networmix/NetGraph). It also reads its
-`netlab-run/2` run records to report how much traffic survives failures, how
-latency changes, and what the modeled equipment costs and consumes.
+NetLab runs [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.3.0/README.md)
+questions in Python. [NetGraph](https://github.com/networmix/NetGraph/blob/v0.28.0/README.md)
+answers static questions. The optional [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.2.0/README.md) engine answers
+`loss_over_time`. NetLab reads its `netlab-run/2` records to report how much
+traffic survives failures, how far paths detour and what equipment costs
+and consumes.
 
 ## Install
 
@@ -13,22 +15,26 @@ Use Python 3.11 or later in a virtual environment of its own. To install the com
 python -m pip install netlab
 ```
 
-The command also installs NetGraph (`ngraph`), NetLab-TopoGen
-(`netlab-topogen`) and the other dependencies from PyPI;
-[pyproject.toml](https://github.com/networmix/NetLab/blob/main/pyproject.toml) lists their supported versions.
+The command also installs NetGraph (`ngraph`),
+[NetLab-TopoGen](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md)
+(`netlab-topogen`) and the other dependencies from PyPI.
+[pyproject.toml](https://github.com/networmix/NetLab/blob/v0.8.0/pyproject.toml) lists their supported versions.
 
 ipSpace's `networklab` package installs a command of the same name, so use separate environments for the two tools.
 
-To use the included examples, clone the repository with Git and create its environment:
+The examples use files from the [release source](https://github.com/networmix/NetLab/tree/v0.8.0).
+From the repository root, create a development environment. The `dev` extra
+includes TopoGen's geography dependencies for the hose traffic test.
+The `sim` extra supplies NetLab-Sim for type checking and time questions.
 
 ```bash
-git clone https://github.com/networmix/NetLab
-cd NetLab
-make dev
+python -m venv venv
 source venv/bin/activate
+python -m pip install -e '.[dev,sim]'
 ```
 
-Run the commands below from the repository root.
+Run the commands below from the repository root. Save Python examples
+that start workers as scripts and run them with Python.
 
 ## Run and build models from the command line
 
@@ -67,14 +73,15 @@ sampled_links: violated in 11 of 16 draws
 under_cut: violated in 1 of 2 cases
 ```
 
-A placement line states the module's verdict and counts the judged cases, or
-the draws of a drawn study. The healthy reference of a drawn study is judged
+A placement line gives NetLab-Model's verdict for each study. It counts
+draws for a drawn study and judged cases for an exact study with more
+than one judged case. The healthy reference of a drawn study is judged
 even when no draw lands on it. When it breaks a bound, or the study has no
-draws, the line names it and gives the draws apart, as in
+draws, the line reports the healthy verdict and the draw counts separately, as in
 `violated in the healthy reference (all 4 draws held)` or
 `held in the healthy reference (0 draws)`. A question with several studies
 gets one clause for each failure set and maintenance state. A maximum-scale
-line gives the answer and, when the question has more than one case, the case
+line gives the answer and, when more than one case is judged, the case
 with the least scale. A case in which every multiple fits, such as a failure
 that excuses every demand, sets no limit. With several studies it adds the
 least scale of each, or `every multiple fits` for a study with no limited case.
@@ -97,7 +104,7 @@ ny-chi-10ms: violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, phy
 If every multiple fits in every judged case and the question has no `up_to`,
 the command reports a refusal and exits with code 1. A violated bound is an
 answer and does not change the exit code. See
-[verdicts in a model study](metrics.md#verdicts-in-a-model-study).
+[verdicts in a model study](https://github.com/networmix/NetLab/blob/v0.8.0/metrics.md#verdicts-in-a-model-study).
 
 `netlab build RECIPE_OR_DIR --output-dir OUT` generates models with TopoGen
 and answers all their questions. Give it one `NAME.recipe.yaml` or
@@ -127,7 +134,9 @@ digest, the effective model in `provenance.model.document`, and the answers.
 It adds metro A and still delivers 10 units for `healthy`. The available
 steps are `geography`, `geography_from_census`, `sites`, `site_links`,
 `traffic`, `sizing`, `ports`, `wiring` and `equipment`. Use the Python
-pipeline to supply your own steps.
+pipeline to supply your own steps. Reading a saved geography works with
+the base installation. For Census generation, gravity traffic or hose
+traffic, run `python -m pip install 'netlab-topogen[geography]'`.
 
 Both commands publish one atomic `NAME.run.json` per row. The name comes
 from the filename without `.recipe.yaml` or `.recipe.yml` for a recipe,
@@ -141,7 +150,7 @@ Each row is published when it finishes, including refusals and timeouts.
 The command exits with 0 when all rows succeed or 1 when a row fails, a
 question goes unanswered or a time run stops early. Ctrl-C exits with 130
 and preserves published records, including any previous record for an
-unfinished row. See [time runs](docs/time_runs.md) for running one model
+unfinished row. See [time runs](https://github.com/networmix/NetLab/blob/v0.8.0/docs/time_runs.md) for running one model
 with several draw seeds.
 
 ## Run a NetLab-Model model in Python
@@ -162,9 +171,9 @@ record = run_model(model, names=("stale",))
 print(stale.answer.studies[0].leaf_value("delivered", 1))  # [5]
 ```
 
-In the example, case 1 cuts one of two equal-cost branches. The kept
+In the example, case 1 cuts one of two equal-cost branches. The installed
 forwarding still sends half of the 10-unit offer to that branch, so only 5
-arrive. With no `names` selection, the module orders and runs all questions.
+arrive. With no `names` selection, NetLab runs all questions in dependency order.
 Pass external forwarding tables as `results=` and a NetGraph thread budget
 as `workers=`. To retain optional readings, pass a NetGraph `Outputs`
 selection, for example `Outputs(cost_distribution=True)` for delivered units
@@ -178,10 +187,10 @@ the paths the solver can use.
 For a placement with a measured `max_delay` bound, read the counts with
 `Study.delay_within(case)`. The command-line verdict reports whether the
 bound held.
-A maximum-scale question searches on the grid its model states: its
-`resolution`, and `up_to` when written. A drawn study draws with the `seed`
-its model writes; for another draw, run the model `model.with_seed(question,
-seed)` returns. `run_model` and `ModelJob` take neither setting.
+A maximum-scale question searches multiples of its `resolution` up to
+the optional `up_to` limit. To change a drawn study's `seed`, pass the model returned by
+`model.with_seed(question, seed)` to `run_model`. For a `ModelJob`, pass its
+document as shown in [Time runs](https://github.com/networmix/NetLab/blob/v0.8.0/docs/time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
 
 The in-memory `RunRecord` retains the model, settings, selected outputs,
 elapsed time and ordered question records. Each question record has its own
@@ -192,7 +201,7 @@ answer that was refused. Neither issue interrupts an independent question,
 and neither counts as a numeric answer. An invalid question selection keeps
 its located refusal on the run record and starts no question.
 
-To answer `loss_over_time`, install the `sim` extra. See [Time runs](docs/time_runs.md)
+To answer `loss_over_time`, install the `sim` extra. See [Time runs](https://github.com/networmix/NetLab/blob/v0.8.0/docs/time_runs.md)
 for the Python and `netlab run` examples, exact time metrics, and published observations.
 
 ## Run model jobs in Python
@@ -227,34 +236,38 @@ if __name__ == "__main__":
 
 An input can be a model document mapping or a `Path`. To generate variants
 before execution, use `netlab.pipeline.run_pipeline` with TopoGen recipes.
-The [two-site study](experiments/two_site/study.py) builds two WAN variants
+The [two-site study](https://github.com/networmix/NetLab/blob/v0.8.0/experiments/two_site/study.py) builds two WAN variants
 from one source and publishes their placement and capacity results.
 A published job records the effective model and what its answers depend on.
 To repeat the calculation from a published record, see
-[Repeat a recorded run](dev/ARCHITECTURE.md#repeat-a-recorded-run).
-Set `ModelJob.price_equipment=True` to publish exact CAPEX and power totals
+[Repeat a recorded run](https://github.com/networmix/NetLab/blob/v0.8.0/dev/ARCHITECTURE.md#repeat-a-recorded-run).
+Set `price_equipment=True` on the `ModelJob` to publish exact CAPEX and power totals
 from the model used by the worker.
-Add `reference_cost: True` to a row's `outputs` to publish NetGraph's latency
-reference for each computed placement: per placement row, the least cost of a
-path the healthy network can forward, honouring transit and ignoring failures
-and drains. A question that cannot publish a reading it is asked for, such as
-`loads` for a scale search, whose best placement publishes `edge_flows`, is
-refused at that output (rule `unpublishable-output`); the row's other
-questions are answered.
+Set `outputs={"reference_cost": True}` on the job to publish NetGraph's
+path cost reference for each computed placement. Each row gives the least
+cost of a healthy path that obeys transit restrictions and exclusions.
+Failures and drains do not affect this reference.
+
+For a scale search, use `outputs={"edge_flows": True}` to read the best
+placement's flows. Requesting `loads` for that search reports
+`unpublishable-output` at `<outputs>`. Requesting `cost_distribution` for
+installed forwarding replay reports `engine-refused` at the question.
+NetLab can still answer independent questions.
+
 Each answered question's observation is the `netlab-answers/2` document
 NetLab-Model projects for it; see
-[run records](dev/ARCHITECTURE.md#run-records) for provenance, the reuse key
+[run records](https://github.com/networmix/NetLab/blob/v0.8.0/dev/ARCHITECTURE.md#run-records) for provenance, the reuse key
 and metrics on the published observations.
 `netlab.metrics.model` reads a record's placement bandwidth, worst scale and
 equipment totals; see
-[verdicts in a model study](metrics.md#verdicts-in-a-model-study).
+[verdicts in a model study](https://github.com/networmix/NetLab/blob/v0.8.0/metrics.md#verdicts-in-a-model-study).
 
-For several variants or repeats, [write a study in Python](docs/studies.md).
+For several variants or repeats, [write a study in Python](https://github.com/networmix/NetLab/blob/v0.8.0/docs/studies.md).
 The report selects readings and pairs rows by their coordinates.
 
 ## Read and compare metrics
 
-A [study](docs/studies.md) declares the questions and metric versions its
+A [study](https://github.com/networmix/NetLab/blob/v0.8.0/docs/studies.md) declares the questions and metric versions its
 jobs must record. Use `netlab.measure` with one published record to read
 delivered bandwidth, maximum scale, availability, equipment rates and latency
 stretch. Use `netlab.compare` with the planned rows and their records to
@@ -262,8 +275,8 @@ measure every row and test named comparisons between matched rows.
 Unavailable readings carry a reason.
 
 For individual records, `netlab.metrics.model` provides bandwidth, equipment
-and verdict readings. See the [metric reference](metrics.md) for what each
-reading measures and [failure policies](docs/failure_law.md) for putting
+and verdict readings. See the [metric reference](https://github.com/networmix/NetLab/blob/v0.8.0/metrics.md) for what each
+reading measures and [failure policies](https://github.com/networmix/NetLab/blob/v0.8.0/docs/failure_law.md) for putting
 several designs on a common failure-rate scale.
 
 ## Search model variants
@@ -282,9 +295,12 @@ and defaults), `objective.yml` and one way to build a candidate:
   steps it uses. The module is named in full (`package.module`); an empty or
   relative module name is refused at its place.
 
-`config.yml` also holds `seed`, the proposal seed of the `mock` backend. Every
-YAML file of a project, and every proposal, is read under the model language's
-reading rules: a duplicate key, a scalar that YAML 1.1 and 1.2 read differently
+The `mock` backend reads its proposal seed from `config.yml` and needs a
+range for every numeric parameter. A proposal is a YAML mapping with a
+single key, `params`, whose value maps parameter names to proposed values.
+The backend may enclose it in one YAML code block. Every
+YAML file of a project, and every proposal, is read under NetLab-Model's
+reading rules. A duplicate key, a scalar that YAML 1.1 and 1.2 read differently
 (`012`, `on`, `4e1`) or a `null` is refused with its file (or the response),
 line and column, and so is a value of another type than its field takes (a flag
 as a range bound or a default, text as a list of enum values, a list as a
@@ -292,17 +308,15 @@ as a range bound or a default, text as a list of enum values, a list as a
 the mock's proposals quote every text, so a question or value `'4e1'` stays
 text.
 
-Every candidate runs as a model job with all of its model's questions and is
-published under `results/`. The objective names what it reads from that record:
+For each candidate it evaluates, NetLab runs all the model's questions
+and publishes a job record under `results/`. This `objective.yml` maximizes
+the `scale` question in [the two-plane model](https://github.com/networmix/NetLab/blob/v0.8.0/tests/data/models/mini_dcbb.yaml).
 
 ```yaml
 direction: maximize
 primary_metric: scale_a
 metrics:
-  scale_a: {reading: max_scale, question: scale_a}  # the answer's scale
-  power: {reading: power}                           # priced watts
-constraints:
-  - {metric: power, operator: "<=", value: 40}
+  scale_a: {reading: max_scale, question: scale}
 ```
 
 The readings are `max_scale` and `bandwidth_area` (`placement_bandwidth`'s
@@ -339,49 +353,50 @@ limits each candidate: the timeout applies to TopoGen recipe execution and to
 the model job. The project's Python generator runs before these stages. The
 start check builds the default candidate (its model file read, its recipe run)
 in a worker within the same limit; a check that runs out refuses the start. A
-candidate that exceeds the timeout is logged with the stage that ran out. The
-default backend, `mock`, needs no network: its
-answer depends only on the project's `seed` and the prompt, and the prompt only
-on the project directory, so running 3 experiments and then 2 more proposes the
-same candidates as running 5. A project without a `seed` is refused by the
-mock. In Python a run takes the loaded project:
-`AutoResearchRunner(RunConfig(load_project(path), SeededMockBackend())).run()`.
+candidate that exceeds the timeout is logged with the stage that ran out.
+
+The default backend, `mock`, works offline. Given the same project and
+prompt, it repeats its proposal. With unchanged inputs, running three
+experiments and then two more gives the same proposals as running five.
+
+In Python, import `load_project` from `netlab.autoresearch.project`,
+`SeededMockBackend` from `netlab.autoresearch.backend` and
+`AutoResearchRunner` and `RunConfig` from `netlab.autoresearch.runner`.
+Then call `AutoResearchRunner(RunConfig(load_project(path), SeededMockBackend())).run()`.
 `load_project` makes the directory absolute, so a later change of the working
-directory moves nothing. The mock holds no project: with each request the run
-gives it the project the run is bound to, so the seed it proposes with is the
-seed it logs. The seed is read only from `config.yml` (`Project.config`), and
-the log identity includes that config, so a project carrying another config
-does not continue the log. A notes update that an interruption cut short, or
-whose notes could not be saved, is finished before the next proposal; if its
-notes still cannot be saved, the run stops with the update due, naming the
-file. `best_hypothesis.yml` is rebuilt from the log. A run refuses a directory whose
-project files, settings or installed packages changed since its log began (a
-package change names the package and both versions, or both commits or file
-sources at one version), and, at every call, one
-whose scored candidates (success, infeasible or cached) would now read other
-inputs: another model document, another recipe or a changed file that a recipe
-step declares. A model document is identified as the model module writes it
-(`inputs` key `model document`), a recipe in step order (`recipe`) and a file
-by its bytes (`file <path>`), so reordered steps or routes are other inputs,
-whatever a file is called. A candidate whose worker read other
-bytes than were digested when it was submitted, at any of its reads, is refused
-with the path, not scored. A log line that is not one complete entry, each
-field of its type and written once (map keys text, floats finite, parameter
-values numbers, text or flags), stops the run with the file, line and field,
-and so does a notes file in `memory/` whose note is not of that shape; nothing
-is skipped or rewritten. The same check runs before each write: an entry,
-log metadata or note of another shape is refused, naming the field, and the
-file stays as it was. An integer is compared as an integer: a proposed
-`10**309` for a parameter on 0 to 4 is out of range, never made a float.
+directory leaves the project location unchanged.
+
+On resume, NetLab rebuilds `best_hypothesis.yml` from the log. It retries
+any pending notes update before the next proposal. If the save fails
+again, NetLab names the file and stops with the update still pending.
+When reopening a project, NetLab checks the project inputs, installed
+packages and reflection interval against the log. Before each run it checks
+that successful, infeasible and cached candidates still use the same model,
+recipe and declared input files. The log's `inputs` identify the model
+as written by NetLab-Model
+(`model document`), the recipe in step order (`recipe`) and each file's
+bytes (`file <path>`). Reordering steps or routes can invalidate a result.
+If a worker reads different file contents from those recorded at
+submission, the candidate gets no score.
+
+NetLab checks each JSON entry in `experiment_log.jsonl` and the notes
+logs in `memory/` on read and before writing. A repeated key, invalid
+field type or nonfinite number stops the run. The error identifies the
+file and line for a damaged entry. Integer parameters are checked without
+conversion to floats, so even `10**309` is reported as out of range
+for a parameter bounded by 0 and 4.
 
 A sweep runs every value of one parameter with the others at their defaults
 (`netlab autoresearch sweep DIR --param NAME --output OUT`), or every pair of
-values of two (`cross-sweep DIR --params A B --output OUT`). Its parameters need
-enum values or an int range, whose bounds and step are written as integers
-(`1.0` and `1.0000000000000001` are refused); the grid is counted in exact
-integers.
-`--processes` runs points at once; calling the sweep again runs only points
-that did not score, such as a timeout, after the same input check as `run`.
+values of two (`netlab autoresearch cross-sweep DIR --params A B --output OUT`).
+Use enum values or an int range. Write integer bounds and steps as integers.
+Both `1.0` and `1.0000000000000001` are refused.
+`--processes N` runs up to N points at once. On resume, a sweep checks the
+inputs of points marked `success`, `infeasible` or `validation_error` and
+keeps those entries. It retries the remaining points, including timeouts.
+
+Run this example with an empty or absent `build/dcbb` directory. To resume
+an existing sweep, call `run_sweep` on the existing project.
 
 ```python
 from pathlib import Path
@@ -425,7 +440,7 @@ Run completed. Status: completed
 ```
 
 To compare two designs from published run records, see the
-[DC–BB study](experiments/dc_bb_interconnect/README.md).
+[DC–BB study](https://github.com/networmix/NetLab/blob/v0.8.0/experiments/dc_bb_interconnect/README.md).
 
 ## Development
 
@@ -433,14 +448,15 @@ To compare two designs from published run records, see the
 make check-ci
 ```
 
-Run the gate with a NetGraph build that provides the NetLab-Model front end.
-It checks formatting, lint, types, in-process model runs and metrics from published
-records. See the [fixture inventory](tests/data/README.md) and
-[metric verification guide](dev/METRICS_VERIFICATION.md).
+This checks formatting, lint, types, model runs and metrics from published
+records. CI installs `.[dev,sim]` so Pyright can resolve NetLab-Sim and
+the time tests run. See the [fixture inventory](https://github.com/networmix/NetLab/blob/v0.8.0/tests/data/README.md) and
+[metric verification guide](https://github.com/networmix/NetLab/blob/v0.8.0/dev/METRICS_VERIFICATION.md).
 
-In Superset, `bash .superset/workspace.sh setup` creates a `venv`, installs the
-development dependencies and copies missing untracked `.env` files from the root
-checkout. The Run button executes `make check-ci`.
+`make dev` installs `.[dev,sim]` in `venv` and sets up pre-commit hooks.
+In Superset, `bash .superset/workspace.sh setup` installs the same extras
+and copies missing untracked `.env` files from the root checkout. The Run
+button executes `make check-ci`.
 
 To test local checkouts of NetGraph, NetGraph-Core and NetLab-TopoGen:
 
@@ -448,8 +464,10 @@ To test local checkouts of NetGraph, NetGraph-Core and NetLab-TopoGen:
 bash dev/check_ngraph_integration.sh /path/to/NetGraph /path/to/NetGraph-Core /path/to/NetLab-TopoGen
 ```
 
-Replace the paths with your checkouts. The script builds Core and runs checks in
-a temporary environment. It saves source revisions, dependency versions and
-results under `build/ngraph-integration/`.
+Replace the paths with your checkouts. The script builds Core and installs
+`.[dev,sim]` with the selected NetGraph checkout. The temporary environment
+installs the selected TopoGen checkout with its `geography` extra and
+installs NetLab-Sim for type checking and time questions. The script saves
+source revisions, dependency versions and results under `build/ngraph-integration/`.
 
-[Changelog](https://github.com/networmix/NetLab/blob/main/CHANGELOG.md) · [MIT license](https://github.com/networmix/NetLab/blob/main/LICENSE)
+[Changelog](https://github.com/networmix/NetLab/blob/v0.8.0/CHANGELOG.md) · [MIT license](https://github.com/networmix/NetLab/blob/v0.8.0/LICENSE)
