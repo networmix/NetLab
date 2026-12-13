@@ -1,0 +1,37 @@
+units: {resolution: 0.015625}
+vars: {path-b: 50}
+network:
+  nodes:
+    dc-a: {attrs: {role: dc, site: A, dc_row_id: 1}}
+    bb-a1: {attrs: {role: bb, site: A, bb_plane_id: 1}}
+    bb-a2: {attrs: {role: bb, site: A, bb_plane_id: 2}}
+    bb-b1: {attrs: {role: bb, site: B, bb_plane_id: 1}}
+    bb-b2: {attrs: {role: bb, site: B, bb_plane_id: 2}}
+    dc-b: {attrs: {role: dc, site: B, dc_row_id: 1}}
+  links:
+    access-a1: {ends: [dc-a, bb-a1], capacity: 500, attrs: {link_type: dc_bb}}
+    access-a2: {ends: [dc-a, bb-a2], capacity: 500, attrs: {link_type: dc_bb}}
+    access-b1: {ends: [dc-b, bb-b1], capacity: 500, attrs: {link_type: dc_bb}}
+    access-b2: {ends: [dc-b, bb-b2], capacity: 500, attrs: {link_type: dc_bb}}
+    wan-a1: {ends: [bb-a1, bb-b1], capacity: 100, attrs: {link_type: bb_intersite}}
+    wan-a2: {ends: [bb-a2, bb-b2], capacity: 100, attrs: {link_type: bb_intersite}}
+    wan-b1: {ends: [bb-a1, bb-b1], capacity: $path-b, attrs: {link_type: bb_intersite}}
+    wan-b2: {ends: [bb-a2, bb-b2], capacity: $path-b, attrs: {link_type: bb_intersite}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands:
+  east: {source: dc-a, destination: dc-b, rate: 100}
+  west: {source: dc-b, destination: dc-a, rate: 100}
+failures:
+  one-wire: {links: wan-a1}
+  one-plane: {links: [wan-a1, wan-b1], any: 2}
+  eastbound-wire: {links: wan-a1, from: bb-a1}
+questions:
+  scale: {type: max_scale, resolution: 0.01, demands: [east, west]}
+  placed:
+    type: placement
+    demands: [east, west]
+    scale: scale
+    failures: [one-wire, one-plane, eastbound-wire]

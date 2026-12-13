@@ -1,0 +1,29 @@
+# M sends B 80 Gb/s directly over mb (100) or, with mb down, through C over
+# mc (90) and cb (120). The links fail independently with probabilities
+# 0.01, 0.02 and 0.05. tests/test_model_verdicts.py derives every answer.
+network:
+  nodes:
+    M: {nodes: {r: {}}}
+    B: {nodes: {r: {}}}
+    C: {nodes: {r: {}}}
+  links:
+    mb: {ends: [M/r, B/r], capacity: 100}
+    mc: {ends: [M/r, C/r], capacity: 90}
+    cb: {ends: [C/r, B/r], capacity: 120}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  tm: {source: M/r, destination: B/r, rate: 80}
+  zero: {source: M/r, destination: B/r, rate: 0}
+failures:
+  mb-down: {links: mb, probability: 0.01}
+  mc-down: {links: mc, probability: 0.02}
+  cb-down: {links: cb, probability: 0.05}
+  link-loss:
+    modes:
+    - {weight: 1, failures: [mb-down, mc-down, cb-down]}
+questions:
+  headroom: {type: placement, demands: tm, failures: link-loss, scale: 1.25, max_loss: 0}
+  margin: {type: max_scale, resolution: 0.01, demands: tm, failures: link-loss}
+  two_sets: {type: max_scale, resolution: 0.01, demands: tm, failures: [mb-down, mc-down]}
+  margin_zero: {type: max_scale, resolution: 0.01, demands: zero, failures: link-loss}

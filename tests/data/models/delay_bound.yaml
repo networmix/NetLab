@@ -1,0 +1,53 @@
+# New York sends 80 Gb/s to Chicago over three cable routes. At 5 µs per km
+# the routes take 6.5 ms (Cleveland, 800 + 500 km), 6.8 ms (Pittsburgh,
+# 600 + 760 km) and 12.5 ms (Atlanta, 1,400 + 1,100 km); by metric they cost
+# 20, 30 and 30. Traffic takes the cheapest surviving route, split equally on
+# a tie. tests/test_delay_bound.py derives every answer.
+units: {time: ms, resolution: 1}
+physical:
+  NYC: {}
+  CLE: {}
+  PIT: {}
+  ATL: {}
+  CHI: {}
+  NYC-CLE: {ends: [NYC, CLE], length: 800}
+  CLE-CHI: {ends: [CLE, CHI], length: 500}
+  NYC-PIT: {ends: [NYC, PIT], length: 600}
+  PIT-CHI: {ends: [PIT, CHI], length: 760}
+  NYC-ATL: {ends: [NYC, ATL], length: 1400}
+  ATL-CHI: {ends: [ATL, CHI], length: 1100}
+rules:
+  - {physical: '**', set: {delay_per_length: 0.005}}
+network:
+  nodes:
+    ny: {location: NYC}
+    cle: {location: CLE}
+    pit: {location: PIT}
+    atl: {location: ATL}
+    chi: {location: CHI}
+  links:
+    ny-cle: {ends: [ny, cle], capacity: 100, metric: 10, via: NYC-CLE}
+    cle-chi: {ends: [cle, chi], capacity: 100, metric: 10, via: CLE-CHI}
+    ny-pit: {ends: [ny, pit], capacity: 100, metric: 15, via: NYC-PIT}
+    pit-chi: {ends: [pit, chi], capacity: 100, metric: 15, via: PIT-CHI}
+    ny-atl: {ends: [ny, atl], capacity: 100, metric: 15, via: NYC-ATL}
+    atl-chi: {ends: [atl, chi], capacity: 100, metric: 15, via: ATL-CHI}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands:
+  ny-chi: {source: ny, destination: chi, rate: 80}
+failures:
+  cable-cut: {physical: [NYC-CLE, NYC-PIT, NYC-ATL], probability: 0.02}
+  often-cut: {physical: [NYC-CLE, NYC-PIT, NYC-ATL], probability: 0.1}
+  cle-once: {physical: NYC-CLE, any: 1}
+  pit-once: {physical: NYC-PIT, any: 1}
+questions:
+  ny-chi-10ms: {type: placement, demands: '**', failures: cable-cut, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  ny-chi-6ms: {type: placement, demands: '**', failures: cable-cut, max_delay: {ny-chi: 6}, delay_percentile: 95}
+  mixed: {type: placement, demands: '**', failures: cable-cut, max_loss: 0, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  drawn: {type: placement, demands: '**', failures: often-cut, iterations: 16, seed: 6, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  no_draws: {type: placement, demands: '**', failures: often-cut, iterations: 0, seed: 6, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  two_sets: {type: placement, demands: '**', failures: [cle-once, pit-once], max_delay: 10, delay_percentile: 95}
+  loss_only: {type: placement, demands: '**', failures: cable-cut, max_loss: 80}
+  utilization_only: {type: placement, demands: '**', failures: cable-cut, max_utilization: 1}
+  empty_loss: {type: placement, demands: '**', failures: cable-cut, max_loss: {}, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  empty_only: {type: placement, demands: '**', failures: cable-cut, max_loss: {}}

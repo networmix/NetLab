@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
+
+import pytest
 
 from netlab.autoresearch.experiment_log import ExperimentLog, LogEntry
 from netlab.autoresearch.memory import (
@@ -33,6 +36,9 @@ def _make_entry(
         execution_time_s=1.0,
         seed=seed,
         timestamp=datetime.now(timezone.utc).isoformat(),
+        exact_score=None
+        if objective_score is None
+        else str(Fraction(str(objective_score))),
     )
 
 
@@ -370,6 +376,27 @@ class TestReflectionParse:
         assert err is not None
         assert "invalid JSON" in err
 
+    def test_reflection_notes_of_another_shape_are_skipped(self, tmp_path: Path):
+        """A note is applied only with each field of its kind, written once."""
+        log = _make_log(tmp_path, n=5)
+        mem = ResearchMemory(tmp_path / "memory")
+        response = (
+            '```json\n{"insights": [{"claim": "a", "evidence_for": "exp_001"}],'
+            ' "dead_ends": [{"exp_ids": "exp_002", "lesson": "b"}]}\n```\n'
+        )
+        err = mem.parse_reflection_output(response, log)
+        assert err == (
+            "Skipped insight: evidence_for must be a list of experiment ids, "
+            "not 'exp_001'; Skipped dead end: exp_ids must be a list of "
+            "experiment ids, not 'exp_002'"
+        )
+        assert mem.active_insights == [] and mem.dead_ends == []
+        twice = '```json\n{"insights": [{"claim": "a", "claim": "b"}]}\n```\n'
+        err = mem.parse_reflection_output(twice, log)
+        assert err == (
+            "Reflection parse failed: invalid JSON: field 'claim' is written twice"
+        )
+
     def test_reflection_invalid_exp_id(self, tmp_path: Path) -> None:
         """Reflection citing nonexistent exp_id produces error for that insight."""
         log = _make_log(tmp_path, n=5)
@@ -421,6 +448,133 @@ class TestLoadEmpty:
         assert mem.active_insights == []
         assert mem.dead_ends == []
         assert mem.strategy == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "line", "reason"),
+    [
+        ("insights.jsonl", "{truncated", "Expecting property name"),
+        ("insights.jsonl", "[]", "a note is a JSON object"),
+        ("dead_ends.jsonl", '{"id": "d1", "colour": "red"}', "unknown field colour"),
+        ("dead_ends.jsonl", "", "Expecting value"),
+        # Valid JSON of another shape: each field is written once, of its kind.
+        (
+            "insights.jsonl",
+            '{"id":"i","created_at_exp":1,"updated_at_exp":1,"claim":"avoid",'
+            '"claim":"choose","evidence_for":["exp_001"]}',
+            "field 'claim' is written twice",
+        ),
+        (
+            "insights.jsonl",
+            '{"id":"i","created_at_exp":1,"updated_at_exp":1,"claim":"a",'
+            '"evidence_for":"exp_001"}',
+            "evidence_for must be a list of experiment ids, not 'exp_001'",
+        ),
+        (
+            "insights.jsonl",
+            '{"id":"i","created_at_exp":1,"updated_at_exp":1,"claim":"a",'
+            '"evidence_for":null}',
+            "evidence_for must be a list of experiment ids, not None",
+        ),
+        (
+            "insights.jsonl",
+            '{"id":"i","created_at_exp":1,"updated_at_exp":1,"claim":"a",'
+            '"status":"gone"}',
+            "status must be one of active, retired, contradicted",
+        ),
+        ("insights.jsonl", '{"id":"i","created_at_exp":1}', "no field updated_at_exp"),
+        ("dead_ends.jsonl", '{"id":"d1","exp_ids":"exp_001"}', "exp_ids must be a"),
+        ("dead_ends.jsonl", '{"id":"d1","lesson":{"a":1,"a":2}}', "'a' is written"),
+    ],
+)
+def test_damaged_notes_are_refused_with_file_and_line(tmp_path, name, line, reason):
+    mem_dir = tmp_path / "memory"
+    mem = ResearchMemory(mem_dir)
+    mem.load()
+    mem.add_dead_end(DeadEnd(id="d0", lesson="keep"))
+    mem.save()
+    path = mem_dir / name
+    damaged = path.read_bytes() + line.encode() + b"\n"
+    path.write_bytes(damaged)
+    second = 2 if name == "dead_ends.jsonl" else 1
+    with pytest.raises(ValueError, match=rf"{name} line {second}: .*{reason}"):
+        ResearchMemory(mem_dir).load()
+    assert path.read_bytes() == damaged
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (
+            lambda mem, log: mem.add_dead_end(
+                DeadEnd("d", exp_ids="exp_001", lesson="skip")
+            ),
+            "exp_ids must be a list of experiment ids, not 'exp_001'",
+        ),
+        (
+            lambda mem, log: mem.add_dead_end(DeadEnd("d", lesson=float("nan"))),
+            "lesson must be text, not nan",
+        ),
+        (
+            lambda mem, log: mem.add_insight(
+                Insight("i", 1, 1, "avoid", ["exp_001", "exp_002"], status="gone"),
+                log,
+            ),
+            "status must be one of active, retired, contradicted, not 'gone'",
+        ),
+        (
+            lambda mem, log: mem.add_insight(
+                Insight("i", 1, 1, "avoid", "exp_001"),
+                log,
+            ),
+            "evidence_for must be a list of experiment ids, not 'exp_001'",
+        ),
+        (
+            lambda mem, log: mem.update_insight("kept", {"evidence_for": None}),
+            "evidence_for must be a list of experiment ids, not None",
+        ),
+    ],
+)
+def test_a_note_of_another_shape_is_not_added(tmp_path, add, message):
+    """The note check that reads the notes runs before a note is added."""
+    log = _make_log(tmp_path, n=2)
+    mem_dir = tmp_path / "memory"
+    mem = ResearchMemory(mem_dir)
+    mem.load()
+    kept = _make_insight(insight_id="kept")
+    assert mem.add_insight(kept, log) is None
+    mem.save()
+    before = {p.name: p.read_bytes() for p in mem_dir.iterdir()}
+    with pytest.raises(ValueError, match=message):
+        add(mem, log)
+    assert mem.active_insights == [kept] and mem.dead_ends == []
+    mem.save()
+    assert {p.name: p.read_bytes() for p in mem_dir.iterdir()} == before
+    ResearchMemory(mem_dir).load()
+
+
+def test_notes_changed_in_place_are_not_saved(tmp_path):
+    """Notes are objects their holders may change: save checks each before any write."""
+    log = _make_log(tmp_path, n=2)
+    mem_dir = tmp_path / "memory"
+    mem = ResearchMemory(mem_dir)
+    mem.load()
+    insight = _make_insight(insight_id="i")
+    assert mem.add_insight(insight, log) is None
+    mem.add_dead_end(DeadEnd("d", exp_ids=["exp_001"], lesson="skip"))
+    mem.save()
+    before = {p.name: p.read_bytes() for p in mem_dir.iterdir()}
+    mem.update_strategy("changed")
+    mem.dead_ends[0].exp_ids = "exp_001"
+    with pytest.raises(
+        ValueError,
+        match="Notes not saved: DeadEnd 'd': exp_ids must be a list of experiment ids",
+    ):
+        mem.save()
+    assert {p.name: p.read_bytes() for p in mem_dir.iterdir()} == before
+    reread = ResearchMemory(mem_dir)
+    reread.load()
+    assert reread.active_insights == [insight]
 
 
 class TestRoundTrip:

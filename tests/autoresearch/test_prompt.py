@@ -102,7 +102,7 @@ class TestPromptStructure:
         assert param_idx < history_idx < best_idx
 
         assert "link_capacity (int)" in user_prompt
-        assert "range [100.0, 1000.0]" in user_prompt
+        assert "range [100, 1000], step 100" in user_prompt
         assert "preset (enum)" in user_prompt
 
         for i in range(1, 6):
@@ -271,11 +271,6 @@ class TestParseRawYaml:
         result = parse_hypothesis_response(response)
         assert result == {"x": 5}
 
-    def test_parses_raw_yaml_without_params_key(self):
-        response = "x: 5\ny: 10"
-        result = parse_hypothesis_response(response)
-        assert result == {"x": 5, "y": 10}
-
 
 class TestParseFailure:
     """Parse failure: non-YAML response raises ParseError."""
@@ -293,6 +288,68 @@ class TestParseFailure:
         # yaml.safe_load("just a string") returns a string, not a dict
         with pytest.raises(ParseError):
             parse_hypothesis_response("just a plain string")
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        # One reading only: the flat form and extra keys are refused.
+        ("```yaml\nx: 5\ny: 10\n```", "keys besides params: x, y"),
+        ("x: 5", "keys besides params: x"),
+        ("```yaml\nparams: {x: 2}\nx: 2\n```", "keys besides params: x"),
+        ("```yaml\nparams: {x: 2}\n```\n```yaml\nparams: {x: 3}\n```", "2 YAML blocks"),
+        ("```yaml\nparams: {x: 1, x: 2}\n```", "duplicate YAML key 'x'"),
+        ("```yaml\nparams:\n  x: 1\n  x: 2\n```", r"line 3, column 6"),
+        ("```yaml\nparams: {mode: on}\n```", "read differently by YAML 1.1 and 1.2"),
+        ("```yaml\nparams: {x: 012}\n```", "read differently by YAML 1.1 and 1.2"),
+        ("```yaml\nparams: {x: null}\n```", "null states nothing"),
+        ("```yaml\nparams: [x]\n```", "params is not a map"),
+        ("```yaml\nparams: {x: [1]}\n```", "params.x: a value is a number"),
+        ("```yaml\n- x\n```", "document must be a map"),
+    ],
+)
+def test_a_proposal_has_one_reading_or_is_refused(response, message):
+    with pytest.raises(ParseError, match=message):
+        parse_hypothesis_response(response)
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        ("x: 1\n", "keys besides params: x (line 1, column 4)"),
+        ("params:\n  x: [1]\n", "params.x: a value is a number, text or a flag, not a"),
+        ("params:\n  x: [1]\n", "not a list (line 2, column 6)"),
+        ("Try:\n\n```yaml\nparams:\n  x: {a: 1}\n```\n", "(line 5, column 6)"),
+        ("Try:\n```yaml\nparams: 3\n```\n", "params is not a map (got int) (line 3,"),
+        ("Try:\n```yaml\nother: 3\n```\n", "besides params: other (line 3, column 8)"),
+        ("Try:\n```yaml\nparams:\n  x: 012\n```\n", "(line 4, column 6)"),
+        # A key that is not text is placed as written: 42, not the text '42'.
+        ("42: 3\n", "keys besides params: 42 (line 1, column 5)"),
+        ("params: {}\n42: 3\n", "keys besides params: 42 (line 2, column 5)"),
+        ("params: {}\n12.5: 1\n", "keys besides params: 12.5 (line 2, column 7)"),
+        ('params: {}\n"42": 3\n', "keys besides params: 42 (line 2, column 7)"),
+        (
+            "params:\n  x: 1\n  42: 2\n",
+            "params: parameter name 42 is not text (line 3, column 7)",
+        ),
+    ],
+)
+def test_a_refused_proposal_names_its_line_and_column_in_the_response(
+    response, message
+):
+    with pytest.raises(ParseError) as error:
+        parse_hypothesis_response(response)
+    assert message in str(error.value)
+
+
+def test_a_proposal_keeps_each_value_as_written():
+    response = "```yaml\nparams: {mode: 'on', n: 3, r: 0.5, s: '012'}\n```"
+    assert parse_hypothesis_response(response) == {
+        "mode": "on",
+        "n": 3,
+        "r": 0.5,
+        "s": "012",
+    }
 
 
 class TestCharBudget:
@@ -419,11 +476,6 @@ class TestEdgeCases:
         response = "```yaml\nparams:\n  x: 5\n  y: 10\n  z: hello\n```"
         result = parse_hypothesis_response(response)
         assert result == {"x": 5, "y": 10, "z": "hello"}
-
-    def test_parse_yaml_without_params_key_returns_whole_dict(self):
-        response = "```yaml\nx: 5\ny: 10\n```"
-        result = parse_hypothesis_response(response)
-        assert result == {"x": 5, "y": 10}
 
     def test_memory_section_with_only_strategy(self):
         memory = StubMemory(strategy="Focus on exploration.")

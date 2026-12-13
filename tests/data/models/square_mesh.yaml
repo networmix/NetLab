@@ -1,0 +1,35 @@
+# Four nodes, every pair joined by one link at metric 1.
+# N1-N3 and N2-N4 have capacity $thin; the other links have 2.
+# The demand offers 12 over the 12 ordered pairs of different nodes: 1 each.
+# Shortest paths use only the direct link, so the largest scale is min(thin, 2):
+# 1 at the written thin of 1.
+units: {resolution: 0.015625}
+vars: {thin: 1}
+network:
+  nodes:
+    N1: {attrs: {tag: n1}}
+    N2: {attrs: {tag: n2}}
+    N3: {attrs: {tag: n3}}
+    N4: {attrs: {tag: n4}}
+  links:
+    n1n2: {ends: [N1, N2], capacity: 2}
+    n1n3:
+      ends: [N1, N3]
+      capacity: $thin
+    n1n4: {ends: [N1, N4], capacity: 2}
+    n2n3: {ends: [N2, N3], capacity: 2}
+    n2n4:
+      ends: [N2, N4]
+      capacity: $thin
+    n3n4: {ends: [N3, N4], capacity: 2}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  mesh:
+    source: {nodes: '**', group_by: attrs.tag}
+    destination: {nodes: '**', group_by: attrs.tag}
+    group_mode: group_pairwise
+    mode: pairwise
+    rate: 12
+questions:
+  scale: {type: max_scale, resolution: 0.01, demands: mesh}

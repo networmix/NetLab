@@ -1,0 +1,20 @@
+units: {resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}, D: {}}
+  links:
+    ab: {ends: [A, B], capacity: 11}
+    bd: {ends: [B, D], capacity: 11}
+    ac: {ends: [A, C], capacity: 11}
+    cd: {ends: [C, D], capacity: 11}
+rules:
+  - {nodes: '**', set: {local_repair: false, switchover: false}}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  d: {source: A, destination: D, rate: 10}
+failures:
+  cut-bd: {links: bd}
+questions:
+  healthy: {type: placement, demands: d}
+  cut: {type: placement, demands: d, failures: [cut-bd]}
+  stale: {type: placement, demands: d, failures: [cut-bd], forwarding: {from: healthy}}

@@ -9,7 +9,6 @@ import pytest
 
 from netlab.autoresearch.hypothesis import (
     Hypothesis,
-    HypothesisMerger,
     HypothesisTemplate,
     ParamDef,
 )
@@ -175,95 +174,6 @@ class TestDeterministicHash:
         assert h1.params_hash != h2.params_hash
 
 
-BASE_SCENARIO = textwrap.dedent("""\
-    network:
-      links:
-        - name: link_a
-          capacity: ${{link_capacity}}
-      routing:
-        policy: ${{preset}}
-""")
-
-
-class TestSubstituteValid:
-    def test_substitute_valid(self, template: HypothesisTemplate) -> None:
-        """Merged YAML parses; capacity is integer 600, not string."""
-        params = {**VALID_PARAMS, "link_capacity": 600}
-        h = Hypothesis(params, template)
-        merger = HypothesisMerger(BASE_SCENARIO, template)
-        result = merger.merge(h)
-
-        assert result["network"]["links"][0]["capacity"] == 600
-        assert isinstance(result["network"]["links"][0]["capacity"], int)
-        assert result["network"]["routing"]["policy"] == "SHORTEST_PATHS_ECMP"
-
-
-class TestRejectUnreplaced:
-    def test_reject_unreplaced(self, template_path: Path) -> None:
-        """${{missing_param}} not in hypothesis raises error citing missing_param."""
-        minimal_yaml = textwrap.dedent("""\
-            params:
-              link_capacity:
-                type: int
-                range: [100, 1000]
-                default: 500
-        """)
-        p = template_path.parent / "minimal_template.yml"
-        p.write_text(minimal_yaml)
-        tmpl = HypothesisTemplate(p)
-
-        scenario_text = textwrap.dedent("""\
-            network:
-              capacity: ${{link_capacity}}
-              extra: ${{missing_param}}
-        """)
-        merger = HypothesisMerger(scenario_text, tmpl)
-        h = Hypothesis({"link_capacity": 600}, tmpl)
-
-        with pytest.raises(ValueError, match="missing_param"):
-            merger.merge(h)
-
-
-class TestCrossCheckExtraPlaceholder:
-    def test_extra_placeholder(self, template_path: Path) -> None:
-        """Placeholder ${{foo}} not in template produces validation error citing foo."""
-        tmpl = HypothesisTemplate(template_path)
-        scenario_text = "value: ${{foo}}\ncap: ${{link_capacity}}"
-        merger = HypothesisMerger(scenario_text, tmpl)
-        errors = merger.validate_placeholders()
-        assert any("foo" in e for e in errors)
-
-
-class TestCrossCheckUnusedParam:
-    def test_unused_param(self, template_path: Path) -> None:
-        """Template has 'num_paths' etc. but scenario has no placeholder for them."""
-        tmpl = HypothesisTemplate(template_path)
-        # Only use link_capacity placeholder; demand_scale, preset, num_paths unused
-        scenario_text = "cap: ${{link_capacity}}"
-        merger = HypothesisMerger(scenario_text, tmpl)
-        errors = merger.validate_placeholders()
-        unused_names = {"demand_scale", "preset", "num_paths"}
-        for name in unused_names:
-            assert any(name in e for e in errors), f"Expected error about {name}"
-
-
-class TestCollisionSafety:
-    def test_single_brace_ignored(self, template: HypothesisTemplate) -> None:
-        """${single_brace} is NOT matched; only ${{double}} is substituted."""
-        scenario_text = textwrap.dedent("""\
-            env: ${single_brace}
-            capacity: ${{link_capacity}}
-        """)
-        merger = HypothesisMerger(scenario_text, template)
-        h = Hypothesis(VALID_PARAMS, template)
-        result = merger.merge(h)
-
-        # The single-brace token should be preserved as-is in the parsed output.
-        # YAML treats ${single_brace} as a plain string.
-        assert result["env"] == "${single_brace}"
-        assert result["capacity"] == 400
-
-
 class TestParamDefDataclass:
     def test_param_def_defaults(self) -> None:
         """ParamDef can be constructed with minimal args."""
@@ -316,3 +226,78 @@ def test_unknown_parameter_type_is_rejected(tmp_path):
     path.write_text("params:\n  x: {type: arbitrary}\n")
     with pytest.raises(ValueError, match="unsupported type"):
         HypothesisTemplate(path)
+
+
+@pytest.mark.parametrize(
+    ("written", "message", "place"),
+    [
+        # A text where a list belongs is not a list of its characters.
+        ("x: {type: enum, values: AB}", "enum values must be a nonempty list", "2:27"),
+        # Flags are not bounds.
+        ("x: {type: int, range: [false, true]}", "range must be two bounds", "2:25"),
+        ("x: {type: float, range: [0, true]}", "range must be two bounds", "2:27"),
+        ("x: {type: int, range: [1.0, 4]}", "each an integer", "2:25"),
+        ("x: {type: int, range: [1, 4], step: 0.5}", "an integer above zero", "2:39"),
+        ("x: {type: float, range: [4, 1]}", "range must not decrease", "2:27"),
+        ("x: {type: float, range: [1, 2, 3]}", "range must be two bounds", "2:27"),
+        ("x: {type: float, step: 0}", "step must be a finite number above", "2:26"),
+        ("x: {type: enum, values: [A, A]}", "enum values must be distinct", "2:27"),
+        ("x: {type: enum, values: [[A]]}", "finite numbers or single-line", "2:27"),
+        ("x: {type: enum, values: [A], range: [0, 1]}", "takes no range", "2:6"),
+        ("x: {type: int, description: [a]}", "description must be text", "2:31"),
+        ("x: [int]", "a parameter is a map", "2:6"),
+        # The model language refuses what YAML versions read differently.
+        ("x: {type: enum, values: [on, off]}", "YAML 1.1 and 1.2", "2:28"),
+        ("x: {type: int, range: [012, 20]}", "YAML 1.1 and 1.2", "2:26"),
+        ("x: {type: int}\n  x: {type: float}", "duplicate YAML key 'x'", "3:6"),
+        ("x: {type: int, default: null}", "null states nothing", "2:27"),
+        # A default is a value the parameter takes.
+        ("cap: {type: int, default: false}", "default: expected type int", "2:29"),
+        ("x: {type: int, range: [1, 4], default: 5}", "default: value 5 out", "2:42"),
+        # An integer is compared as an integer, never made a float.
+        (f"x: {{type: int, range: [0, 4], default: {10**309}}}", "out of", "2:42"),
+        (f"x: {{type: float, range: [0, {10**309}]}}", "each a finite", "2:27"),
+        (f"x: {{type: float, step: {10**309}}}", "step must be a finite", "2:26"),
+        ("x: {type: float, default: '1'}", "default: expected type float", "2:29"),
+        ("x: {type: float, default: true}", "default: expected type float", "2:29"),
+        ("x: {type: enum, values: [a], default: b}", "default: value 'b' not", "2:41"),
+    ],
+)
+def test_a_template_is_read_as_written_or_refused_at_its_place(
+    tmp_path, written, message, place
+):
+    path = tmp_path / "template.yml"
+    path.write_text(f"params:\n  {written}\n")
+    with pytest.raises(ValueError, match=message) as error:
+        HypothesisTemplate(path)
+    assert f"{path}:{place}" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("false\n", "document must be a map"),
+        ("params: {}\nseed: 1\n", "unknown keys: seed"),
+        ("{}\n", "needs params"),
+        ("params: [x]\n", "params must be a map"),
+    ],
+)
+def test_a_template_holds_one_params_map(tmp_path, text, message):
+    path = tmp_path / "template.yml"
+    path.write_text(text)
+    with pytest.raises(ValueError, match=message):
+        HypothesisTemplate(path)
+
+
+def test_quoted_flags_stay_text_and_numbers_keep_their_type(tmp_path):
+    path = tmp_path / "template.yml"
+    path.write_text(
+        "params:\n"
+        "  mode: {type: enum, values: ['on', 'off', 1, 2.5]}\n"
+        "  n: {type: int, range: [1, 4], step: 1}\n"
+        "  r: {type: float, range: [0, 1]}\n"
+    )
+    params = HypothesisTemplate(path).params
+    assert params["mode"].values == ["on", "off", 1, 2.5]
+    assert params["n"].range == (1, 4) and type(params["n"].range[0]) is int
+    assert params["r"].range == (0.0, 1.0) and type(params["r"].range[0]) is float

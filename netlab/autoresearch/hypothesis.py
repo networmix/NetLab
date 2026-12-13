@@ -1,31 +1,44 @@
-"""Validate research parameters and substitute them into scenario templates."""
+"""Read research parameter templates and validate proposed values."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import math
-import re
+import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, cast
 
-import yaml
+from netlab_model import Document, read_document
+
+from ._documents import is_number, refusal
+
+_SPEC_KEYS = {
+    "int": {"type", "range", "step", "default", "description"},
+    "float": {"type", "range", "step", "default", "description"},
+    "enum": {"type", "values", "default", "description"},
+}
 
 
 @dataclass
 class ParamDef:
     name: str
     type: Literal["int", "float", "enum"]
-    range: Optional[tuple[float, float]] = None  # for int/float
-    step: Optional[float] = None  # for int/float
+    range: Optional[tuple[float, float]] = None  # for int/float; ints for int
+    step: Optional[float] = None  # for int/float; an int for int
     values: Optional[list[str | int | float]] = None  # for enum
     default: Any = None
     description: str = ""
 
 
 class HypothesisTemplate:
-    """Load parameter types, ranges, and defaults from hypothesis_template.yml."""
+    """Load parameter types, ranges, and defaults from hypothesis_template.yml.
+
+    The file is read under the model language's reading rules. It holds one
+    ``params`` map; each parameter is ``int``, ``float`` or ``enum``. An int
+    parameter's bounds and step are written as integers.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -33,61 +46,19 @@ class HypothesisTemplate:
         self._parse(path)
 
     def _parse(self, path: Path) -> None:
-        with open(path) as f:
-            data = yaml.safe_load(f)
-
-        params_data = data.get("params") or {}
-        for name, spec in params_data.items():
-            ptype = spec["type"]
-            if ptype not in {"int", "float", "enum"}:
-                raise ValueError(f"Parameter {name}: unsupported type {ptype!r}")
-            prange = None
-            step = None
-            values = None
-
-            if ptype in ("int", "float"):
-                raw_range = spec.get("range")
-                if raw_range is not None:
-                    if len(raw_range) != 2:
-                        raise ValueError(f"Parameter {name}: range needs two bounds")
-                    prange = (float(raw_range[0]), float(raw_range[1]))
-                    if (
-                        not all(math.isfinite(v) for v in prange)
-                        or prange[0] > prange[1]
-                    ):
-                        raise ValueError(f"Parameter {name}: invalid range")
-                step = spec.get("step")
-                if step is not None:
-                    step = float(step)
-                    if not math.isfinite(step) or step <= 0:
-                        raise ValueError(
-                            f"Parameter {name}: step must be finite and positive"
-                        )
-
-            if ptype == "enum":
-                values = list(spec["values"])
-                if not values or any(
-                    type(v) not in {str, int, float}
-                    or (isinstance(v, str) and "\n" in v)
-                    or (isinstance(v, float) and not math.isfinite(v))
-                    for v in values
-                ):
-                    raise ValueError(
-                        f"Parameter {name}: enum values must be finite numbers or single-line strings"
-                    )
-
-            default = spec.get("default")
-            description = spec.get("description", "")
-
-            self._params[name] = ParamDef(
-                name=name,
-                type=ptype,
-                range=prange,
-                step=step,
-                values=values,
-                default=default,
-                description=description,
-            )
+        document = read_document(path.read_bytes(), name=str(path))
+        data = document.data()
+        assert isinstance(data, dict)
+        if set(data) != {"params"}:
+            unknown = sorted(map(str, data.keys() - {"params"}))
+            if unknown:
+                raise refusal(document, f"unknown keys: {', '.join(unknown)}")
+            raise refusal(document, "needs params")
+        params = data["params"]
+        if not isinstance(params, dict):
+            raise refusal(document, "params must be a map", "params")
+        for name, spec in params.items():
+            self._params[str(name)] = _param(document, name, spec)
 
     @property
     def params(self) -> dict[str, ParamDef]:
@@ -106,51 +77,123 @@ class HypothesisTemplate:
                 errors.append(f"Missing required parameter: {name}")
 
         for name, value in params.items():
-            if name not in self._params:
-                continue
-            pdef = self._params[name]
-
-            if pdef.type == "int":
-                if not isinstance(value, int) or isinstance(value, bool):
-                    errors.append(
-                        f"Parameter {name}: expected type int, got {type(value).__name__}"
-                    )
-                elif pdef.range is not None:
-                    lo, hi = pdef.range
-                    if value < lo or value > hi:
-                        errors.append(
-                            f"Parameter {name}: value {value} out of range [{lo}, {hi}]"
-                        )
-
-            elif pdef.type == "float":
-                if not isinstance(value, (int, float)) or isinstance(value, bool):
-                    errors.append(
-                        f"Parameter {name}: expected type float, got {type(value).__name__}"
-                    )
-                elif not math.isfinite(value):
-                    errors.append(f"Parameter {name}: value must be finite")
-                elif pdef.range is not None:
-                    lo, hi = pdef.range
-                    if value < lo or value > hi:
-                        errors.append(
-                            f"Parameter {name}: value {value} out of range [{lo}, {hi}]"
-                        )
-
-            elif pdef.type == "enum":
-                if not any(
-                    type(value) is type(v) and value == v for v in (pdef.values or [])
-                ):
-                    errors.append(
-                        f"Parameter {name}: value {value!r} not in allowed values {pdef.values}"
-                    )
+            if name in self._params:
+                error = _value_error(self._params[name], value)
+                if error:
+                    errors.append(f"Parameter {name}: {error}")
 
         return errors
+
+
+def _value_error(pdef: ParamDef, value: object) -> str | None:
+    """Why a value is not one the parameter takes, or None."""
+    if pdef.type == "enum":
+        if not any(type(value) is type(v) and value == v for v in pdef.values or []):
+            return f"value {value!r} not in allowed values {pdef.values}"
+        return None
+    if not is_number(value) or (pdef.type == "int" and type(value) is not int):
+        if pdef.type == "float" and isinstance(value, float):
+            return "value must be finite"
+        return f"expected type {pdef.type}, got {type(value).__name__}"
+    assert isinstance(value, (int, float))
+    if pdef.range is not None:
+        low, high = pdef.range
+        if value < low or value > high:
+            return f"value {value} out of range [{low}, {high}]"
+    return None
+
+
+def _param(document: Document, name: str | int | float, spec: object) -> ParamDef:
+    """One parameter definition; refuse a field it does not take or cannot read.
+
+    A default must be a value the parameter takes.
+    """
+    definition = _definition(document, name, spec)
+    assert isinstance(spec, dict)
+    if "default" in spec:
+        error = _value_error(definition, spec["default"])
+        if error:
+            raise refusal(
+                document,
+                f"Parameter {name}: default: {error}",
+                "params",
+                name,
+                "default",
+            )
+    return definition
+
+
+def _definition(document: Document, name: str | int | float, spec: object) -> ParamDef:
+    """One parameter definition; refuse a field it does not take or cannot read."""
+    label = f"Parameter {name}"
+
+    def refused(message: str, *field: str) -> ValueError:
+        return refusal(document, f"{label}: {message}", "params", name, *field)
+
+    if not isinstance(name, str):
+        raise refused("a parameter name is text")
+    if not isinstance(spec, dict):
+        raise refused("a parameter is a map")
+    ptype = spec.get("type")
+    if ptype not in ("int", "float", "enum"):
+        raise refused(f"unsupported type {ptype!r}; types: int, float, enum")
+    unknown = sorted(map(str, spec.keys() - _SPEC_KEYS[ptype]))
+    if unknown:
+        raise refused(f"a {ptype} parameter takes no {', '.join(unknown)}")
+    description = spec.get("description", "")
+    if not isinstance(description, str):
+        raise refused("description must be text", "description")
+    definition = ParamDef(
+        name=name, type=ptype, default=spec.get("default"), description=description
+    )
+    if ptype == "enum":
+        if not isinstance(spec.get("values"), list) or not spec["values"]:
+            field = ("values",) if "values" in spec else ()
+            raise refused("enum values must be a nonempty list", *field)
+        values = spec["values"]
+        if not all(is_number(v) or (type(v) is str and "\n" not in v) for v in values):
+            raise refused(
+                "enum values must be finite numbers or single-line strings", "values"
+            )
+        if len({(type(v), v) for v in values}) != len(values):
+            raise refused("enum values must be distinct", "values")
+        definition.values = values
+        return definition
+    whole = ptype == "int"
+    kind = "an integer" if whole else "a finite number"
+
+    def number(value: object) -> bool:
+        if not is_number(value):
+            return False
+        if whole:
+            return type(value) is int
+        # A float parameter's bounds become floats: a larger integer has none.
+        return abs(cast(float, value)) <= sys.float_info.max
+
+    if "range" in spec:
+        bounds = spec["range"]
+        if (
+            not isinstance(bounds, list)
+            or len(bounds) != 2
+            or not all(map(number, bounds))
+        ):
+            raise refused(f"range must be two bounds, each {kind}", "range")
+        low, high = bounds
+        if low > high:
+            raise refused("range must not decrease", "range")
+        definition.range = (low, high) if whole else (float(low), float(high))
+    if "step" in spec:
+        step = spec["step"]
+        if not number(step) or step <= 0:
+            raise refused(f"step must be {kind} above zero", "step")
+        definition.step = step if whole else float(step)
+    return definition
 
 
 class Hypothesis:
     """Parameter values with template validation and a stable hash."""
 
-    def __init__(self, params: dict[str, Any], template: HypothesisTemplate) -> None:
+    def __init__(self, params: Mapping[str, Any], template: HypothesisTemplate) -> None:
         self._params = dict(params)
         self._template = template
 
@@ -167,70 +210,3 @@ class Hypothesis:
     def validate(self) -> list[str]:
         """Returns list of error messages. Empty = valid."""
         return self._template.validate_hypothesis(self._params)
-
-
-# Regex matching ${{...}} placeholders (double curly braces with dollar sign).
-# Does NOT match ${single_brace}.
-_PLACEHOLDER_RE = re.compile(r"\$\{\{(\w+)\}\}")
-
-
-class HypothesisMerger:
-    """Substitute ``${{param}}`` values in YAML for template-mode research."""
-
-    def __init__(self, base_scenario_text: str, template: HypothesisTemplate) -> None:
-        self._base_text = base_scenario_text
-        self._template = template
-
-    def validate_placeholders(self) -> list[str]:
-        """Cross-check ${{...}} tokens against template params. Returns errors."""
-        errors: list[str] = []
-        placeholders_in_text = set(_PLACEHOLDER_RE.findall(self._base_text))
-        template_params = set(self._template.params.keys())
-
-        for ph in sorted(placeholders_in_text - template_params):
-            errors.append(
-                f"Placeholder ${{{{{ph}}}}} in scenario not found in template params"
-            )
-
-        for p in sorted(template_params - placeholders_in_text):
-            errors.append(
-                f"Template parameter {p} has no corresponding placeholder in scenario"
-            )
-
-        return errors
-
-    def merge(self, hypothesis: Hypothesis) -> dict:
-        """Substitute parameters and parse YAML; reject unreplaced placeholders."""
-        params = hypothesis.params
-        text = self._base_text
-
-        def _replacer(match: re.Match) -> str:
-            name = match.group(1)
-            if name not in params:
-                raise ValueError(
-                    f"Unreplaced placeholder: ${{{{{name}}}}} — "
-                    f"parameter not found in hypothesis"
-                )
-            value = params[name]
-            return str(value)
-
-        text = _PLACEHOLDER_RE.sub(_replacer, text)
-
-        remaining = _PLACEHOLDER_RE.findall(text)
-        if remaining:
-            raise ValueError(f"Unreplaced placeholders after merge: {remaining}")
-
-        return yaml.safe_load(text)
-
-
-def validate_template_workflow(text: str) -> None:
-    """Require the current list-form workflow and its capacity-search step."""
-    data = yaml.safe_load(text)
-    workflow = data.get("workflow") if isinstance(data, dict) else None
-    if not isinstance(workflow, list) or not any(
-        isinstance(step, dict) and step.get("type") == "MaximumSupportedDemand"
-        for step in workflow
-    ):
-        raise ValueError(
-            "Base scenario must have a MaximumSupportedDemand workflow step in a workflow list"
-        )

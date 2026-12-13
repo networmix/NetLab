@@ -20,12 +20,12 @@ class TinyVisualizer(GraphVisualizer):
         return self.positions
 
 
-def test_split_svg_keeps_isolated_nodes_and_draws_each_edge_once(tmp_path):
+def test_svg_keeps_isolated_nodes_and_draws_each_edge_once(tmp_path):
     graph = nx.Graph([("A", "B"), ("C", "D")])
     graph.add_node("isolated")
     visualizer = TinyVisualizer(graph)
     output = tmp_path / "nested/graph.svg"
-    assert visualizer.render_svg_split(output, gap=20, png=False) == output
+    visualizer.render_svg(output, png=False)
     root = ET.parse(output).getroot()
     namespace = {"s": "http://www.w3.org/2000/svg"}
     links = root.find("s:g[@id='links']", namespace)

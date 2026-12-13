@@ -1,170 +1,346 @@
-"""Extract result metrics, check constraints, and score research candidates."""
+"""Score a published model run record against an objective with constraints."""
 
 from __future__ import annotations
 
-import math
+import operator
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Callable
 
-import yaml
+from netlab_model import Document, Index, read_document
 
-from netlab.results import feasible_alpha, require_step
+from netlab.metrics.model import (
+    _StudyChoice,
+    equipment_totals,
+    placement_bandwidth,
+    scale_worst_case,
+)
+
+from ._documents import refusal
+
+# Reading name -> (question type it reads, or None when it reads the row).
+READINGS: dict[str, str | None] = {
+    "max_scale": "max_scale",
+    "bandwidth_area": "placement",
+    "power": None,
+    "capex": None,
+}
+
+_OPERATORS: dict[str, Callable[[Fraction, Fraction], bool]] = {
+    ">=": operator.ge,
+    "<=": operator.le,
+    "==": operator.eq,
+}
+
+
+@dataclass(frozen=True)
+class MetricDef:
+    reading: str
+    question: str | None
+    study: str | None = None
+
+
+@dataclass(frozen=True)
+class ConstraintDef:
+    metric: str
+    operator: str
+    value: Fraction
+    name: str
 
 
 @dataclass
 class ObjectiveResult:
-    score: float
+    score: Fraction  # higher ranks better: the primary value, negated to minimize
     status: str  # "feasible" or "infeasible"
-    primary_value: float
+    primary_value: Fraction
     violated_constraints: list[str] = field(default_factory=list)
-    all_metrics: dict[str, float] = field(default_factory=dict)
+    all_metrics: dict[str, Fraction] = field(default_factory=dict)
 
 
-@dataclass
-class _ConstraintDef:
-    metric: str
-    operator: str  # ">=", "<=", "=="
-    value: float
-    name: str
+# A limit is an integer, a decimal (39.5, 040.00, 4.0e+1) read from the digits
+# written, or quoted decimal or fraction text ("2/3").
+_EXACT = re.compile(
+    r"[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+|0|[1-9][0-9]*)(?:[eE][-+]?[0-9]+)?"
+)
+_FRACTION = re.compile(r"[-+]?(?:0|[1-9][0-9]*)/[1-9][0-9]*")
+_LINES = re.compile(r"\r\n|\r|\n")
 
 
-_OPERATORS = {
-    ">=": lambda a, b: a >= b,
-    "<=": lambda a, b: a <= b,
-    "==": lambda a, b: a == b,
-}
+def _limit(
+    document: Document, lines: list[str], label: str, *where: str | Index
+) -> str:
+    """A constraint's limit as the exact text written: digits or a fraction."""
+    value = document.part(*where).data()
+    message = f"{label} must be a decimal number or a fraction"
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        if not (_EXACT.fullmatch(value) or _FRACTION.fullmatch(value)):
+            raise refusal(document, f"{message}, not {value!r}", *where)
+        return value
+    if type(value) is float:
+        # The float keeps about 17 digits; the limit is the decimal written there.
+        place = document.place(*where)
+        line = lines[place.line - 1] if 0 < place.line <= len(lines) else ""
+        written = _EXACT.match(line, place.column - 1)
+        if written is not None and float(written.group()) == value:
+            return written.group()
+    raise refusal(document, message, *where)
+
+
+def _fields(
+    document: Document,
+    value: object,
+    label: str,
+    where: tuple[str | Index, ...],
+    allowed: set[str],
+    required: set[str],
+) -> dict:
+    """A map with only the allowed keys and every required one."""
+    if not isinstance(value, dict):
+        raise refusal(document, f"{label} must be a map", *where)
+    unknown = sorted(map(str, value.keys() - allowed))
+    if unknown:
+        raise refusal(
+            document, f"{label} has unknown keys: {', '.join(unknown)}", *where
+        )
+    missing = sorted(required - value.keys())
+    if missing:
+        raise refusal(document, f"{label} needs: {', '.join(missing)}", *where)
+    return value
+
+
+def _text(document: Document, value: object, label: str, *where: str | Index) -> str:
+    if not isinstance(value, str):
+        raise refusal(document, f"{label} must be text", *where)
+    return value
 
 
 class ObjectiveFunction:
-    """Parse objective.yml and evaluate results dicts against it."""
+    """Parse ``objective.yml``; read each metric from a run record by name.
+
+    The file is read under the model language's reading rules; a refusal names
+    the place of the value at fault.
+    """
 
     def __init__(self, path: Path) -> None:
-        self._path = Path(path)
-        self._direction: str = ""
-        self._primary_metric: str = ""
-        self._metrics: dict[str, str] = {}  # metric_key -> dot-path
-        self._constraints: list[_ConstraintDef] = []
-        self._parse(self._path)
-
-    def _parse(self, path: Path) -> None:
-        with open(path) as f:
-            data = yaml.safe_load(f)
-
-        self._direction = data["direction"]
-        if self._direction not in ("maximize", "minimize"):
-            raise ValueError(
-                f"direction must be 'maximize' or 'minimize', got {self._direction!r}"
-            )
-
-        self._primary_metric = data["primary_metric"]
-
-        metrics_data = data.get("metrics", {})
-        for key, spec in metrics_data.items():
-            self._metrics[key] = spec["path"]
-
-        for cdef in data.get("constraints", []):
-            op = cdef["operator"]
-            if op not in _OPERATORS:
-                raise ValueError(
-                    f"Unsupported constraint operator: {op!r}. "
-                    f"Supported: {list(_OPERATORS.keys())}"
-                )
-            self._constraints.append(
-                _ConstraintDef(
-                    metric=cdef["metric"],
-                    operator=op,
-                    value=float(cdef["value"]),
-                    name=cdef.get("name", f"{cdef['metric']}_{op}_{cdef['value']}"),
-                )
-            )
-
-        if self._primary_metric not in self._metrics:
-            raise ValueError(
-                f"primary_metric {self._primary_metric!r} not found in metrics definitions"
-            )
-
-    @property
-    def direction(self) -> str:
-        """'maximize' or 'minimize'."""
-        return self._direction
-
-    @property
-    def primary_metric(self) -> str:
-        return self._primary_metric
-
-    def evaluate(self, results: dict) -> ObjectiveResult:
-        """Extract metrics and score a candidate; higher scores rank better."""
-        all_metrics: dict[str, float] = {}
-        for key in self._metrics:
-            all_metrics[key] = self.extract_metric(results, key)
-
-        primary_value = all_metrics[self._primary_metric]
-
-        violated: list[str] = []
-        for cdef in self._constraints:
-            metric_val = all_metrics.get(cdef.metric)
-            if metric_val is None:
-                # Metric not extracted — treat as violation
-                violated.append(cdef.name)
-                continue
-            check_fn = _OPERATORS[cdef.operator]
-            if not check_fn(metric_val, cdef.value):
-                violated.append(cdef.name)
-
-        if self._direction == "maximize":
-            score = primary_value
-        else:
-            score = -primary_value
-
-        status = "feasible" if not violated else "infeasible"
-
-        if violated:
-            score = score - 1e6 * len(violated)
-
-        return ObjectiveResult(
-            score=score,
-            status=status,
-            primary_value=primary_value,
-            violated_constraints=violated,
-            all_metrics=all_metrics,
+        data = Path(path).read_bytes()
+        document = read_document(data, name=str(path))
+        lines = _LINES.split(data.decode("utf-8-sig"))
+        data = _fields(
+            document,
+            document.data(),
+            "objective",
+            (),
+            {"direction", "primary_metric", "metrics", "constraints"},
+            {"direction", "primary_metric", "metrics"},
         )
-
-    def extract_metric(self, results: dict, key: str) -> float:
-        """Read a configured metric; raise KeyError if its key or result path is missing."""
-        if key not in self._metrics:
-            raise KeyError(f"Metric {key!r} not defined in objective")
-
-        dot_path = self._metrics[key]
-        return _navigate_dot_path(results, dot_path, key)
-
-
-def _navigate_dot_path(data: dict, dot_path: str, metric_key: str) -> float:
-    """Read a dot-separated dictionary path; raise KeyError on a missing segment."""
-    parts = dot_path.split(".")
-    current: Any = data
-    for i, part in enumerate(parts):
-        if i == 1 and parts[0] == "steps":
-            record = require_step(data, part)
-            if record["step_type"] == "MaximumSupportedDemand":
-                feasible_alpha(record)
-            current = record
-            continue
-        if not isinstance(current, dict):
-            traversed = ".".join(parts[:i])
-            raise KeyError(
-                f"Metric {metric_key!r}: cannot navigate into non-dict at "
-                f"'{traversed}' (got {type(current).__name__})"
+        self.direction: str = _text(
+            document, data["direction"], "direction", "direction"
+        )
+        if self.direction not in ("maximize", "minimize"):
+            raise refusal(
+                document,
+                f"direction must be 'maximize' or 'minimize', got {self.direction!r}",
+                "direction",
             )
-        if part not in current:
-            traversed = ".".join(parts[: i + 1])
-            raise KeyError(
-                f"Metric {metric_key!r}: path segment '{part}' not found "
-                f"(full path: '{dot_path}', failed at: '{traversed}')"
+        metrics = data["metrics"]
+        if not isinstance(metrics, dict) or not metrics:
+            raise refusal(document, "metrics must map names to readings", "metrics")
+        self.metrics: dict[str, MetricDef] = {}
+        self._document = document
+        for name, spec in metrics.items():
+            where = ("metrics", name)
+            label = f"metric {name!r}"
+            if not isinstance(name, str):
+                raise refusal(document, f"{label}: a metric name is text", *where)
+            spec = _fields(
+                document,
+                spec,
+                label,
+                where,
+                {"reading", "question", "study"},
+                {"reading"},
             )
-        current = current[part]
+            reading = _text(
+                document, spec["reading"], f"{label}: reading", *where, "reading"
+            )
+            if reading not in READINGS:
+                raise refusal(
+                    document,
+                    f"{label}: unknown reading {reading!r}; readings: {', '.join(READINGS)}",
+                    *where,
+                    "reading",
+                )
+            question = spec.get("question")
+            if READINGS[reading] is None and question is not None:
+                raise refusal(
+                    document, f"{label}: reading {reading!r} takes no question", *where
+                )
+            if READINGS[reading] is not None and (
+                not isinstance(question, str) or not question
+            ):
+                raise refusal(
+                    document, f"{label}: reading {reading!r} needs a question", *where
+                )
+            kind = READINGS[reading]
+            if kind is not None and isinstance(question, str):
+                read = self.questions.get(question)
+                if read is not None and read != kind:
+                    raise refusal(
+                        document,
+                        f"Question {question!r} is read both as a {read} and as a "
+                        f"{kind}; read each question one way",
+                        *where,
+                    )
+            study = spec.get("study")
+            if study is not None:
+                if reading != "bandwidth_area":
+                    raise refusal(
+                        document,
+                        f"{label}: reading {reading!r} takes no study",
+                        *where,
+                        "study",
+                    )
+                study = _text(document, study, f"{label}: study", *where, "study")
+            self.metrics[name] = MetricDef(reading, question, study)
+        self.primary_metric: str = _text(
+            document, data["primary_metric"], "primary_metric", "primary_metric"
+        )
+        if self.primary_metric not in self.metrics:
+            raise refusal(
+                document,
+                f"primary_metric {self.primary_metric!r} not found in metrics",
+                "primary_metric",
+            )
+        constraints = data.get("constraints", [])
+        if not isinstance(constraints, list):
+            raise refusal(document, "constraints must be a list", "constraints")
+        self.constraints: list[ConstraintDef] = []
+        for index, spec in enumerate(constraints):
+            where = ("constraints", Index(index))
+            label = f"constraint {index}"
+            spec = _fields(
+                document,
+                spec,
+                label,
+                where,
+                {"metric", "operator", "value", "name"},
+                {"metric", "operator", "value"},
+            )
+            metric = _text(
+                document, spec["metric"], f"{label} metric", *where, "metric"
+            )
+            if metric not in self.metrics:
+                raise refusal(document, f"{label}: unknown metric {metric!r}", *where)
+            operator = _text(
+                document, spec["operator"], f"{label} operator", *where, "operator"
+            )
+            if operator not in _OPERATORS:
+                raise refusal(
+                    document,
+                    f"{label}: unsupported operator {operator!r}; "
+                    f"operators: {', '.join(_OPERATORS)}",
+                    *where,
+                    "operator",
+                )
+            limit = _limit(document, lines, f"{label} value", *where, "value")
+            name = _text(
+                document,
+                spec.get("name", f"{metric}_{operator}_{limit}"),
+                f"{label} name",
+                *where,
+            )
+            self.constraints.append(
+                ConstraintDef(metric, operator, Fraction(limit), name)
+            )
 
-    value = float(current)
-    if not math.isfinite(value):
-        raise ValueError(f"Metric {metric_key!r} must be finite")
-    return value
+    @property
+    def questions(self) -> dict[str, str]:
+        """Each question the metrics read, with the question type it must have."""
+        return {
+            spec.question: kind
+            for spec in self.metrics.values()
+            if spec.question is not None
+            and (kind := READINGS[spec.reading]) is not None
+        }
+
+    @property
+    def needs_pricing(self) -> bool:
+        return any(READINGS[spec.reading] is None for spec in self.metrics.values())
+
+    def check_questions(self, asked: Mapping[str, str]) -> None:
+        """Refuse a model, given as its questions' types, that lacks a metric's question."""
+        for question, kind in self.questions.items():
+            if question not in asked:
+                raise ValueError(f"The model asks no question {question!r}")
+            if asked[question] != kind:
+                raise ValueError(
+                    f"Question {question!r} is a {asked[question]} question; "
+                    f"the objective reads a {kind} answer"
+                )
+
+    def read_metric(self, record: dict, name: str) -> Fraction:
+        """Read one metric; raise ValueError naming why it has no value."""
+        spec = self.metrics[name]
+        if spec.reading in ("power", "capex"):
+            return getattr(equipment_totals(record), spec.reading)
+        assert spec.question is not None
+        if spec.reading == "max_scale":
+            worst = scale_worst_case(record, spec.question)
+            value = None if worst is None else worst.scale
+        else:
+            # The area reads no probability level; a question with several
+            # studies is read at the study the metric names.
+            try:
+                reading = placement_bandwidth(
+                    record, spec.question, study=spec.study, probabilities=()
+                )
+            except _StudyChoice as error:
+                raise refusal(
+                    self._document,
+                    f"Metric {name!r}: {error}",
+                    "metrics",
+                    name,
+                    *(() if spec.study is None else ("study",)),
+                ) from None
+            value = None if reading is None else reading.area
+        if value is not None:
+            return value
+        outcome = next(
+            (q for q in record["questions"] if q["name"] == spec.question), None
+        )
+        if outcome is None:
+            raise ValueError(
+                f"Metric {name!r}: the record has no question {spec.question!r}"
+            )
+        if outcome["status"] != "answered":
+            raise ValueError(
+                f"Metric {name!r}: question {spec.question!r} is {outcome['status']}"
+            )
+        reason = (
+            "has no feasible scale"
+            if spec.reading == "max_scale"
+            else "has no bandwidth reading"
+        )
+        raise ValueError(f"Metric {name!r}: question {spec.question!r} {reason}")
+
+    def evaluate(self, record: dict) -> ObjectiveResult:
+        """Read every metric and check the constraints on exact values."""
+        values = {name: self.read_metric(record, name) for name in self.metrics}
+        violated = [
+            c.name
+            for c in self.constraints
+            if not _OPERATORS[c.operator](values[c.metric], c.value)
+        ]
+        primary = values[self.primary_metric]
+        return ObjectiveResult(
+            score=primary if self.direction == "maximize" else -primary,
+            status="infeasible" if violated else "feasible",
+            primary_value=primary,
+            violated_constraints=violated,
+            all_metrics=values,
+        )

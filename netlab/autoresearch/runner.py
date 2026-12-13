@@ -1,490 +1,374 @@
-"""Generate, simulate, and score research candidates with resumable experiment logs."""
+"""Propose, build, run and score research candidates, resuming from the log."""
 
 from __future__ import annotations
 
-import inspect
+import json
 import logging
-import time
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
 import yaml
 
-from netlab.artifacts import (
-    fingerprint,
-    package_versions,
-    sha256_file,
-    write_text_atomic,
+from netlab.artifacts import write_text_atomic
+
+from .backend import LLMBackend, SeededMockBackend
+from .experiment_log import SCORED_STATUSES, ExperimentLog, LogEntry, exact_score
+from .hypothesis import Hypothesis
+from .memory import ResearchMemory
+from .project import (
+    Project,
+    bind_log,
+    candidate_inputs,
+    check_project,
+    check_reuse,
+    make_candidate,
+    now_iso,
+    run_candidates,
+    score_entry,
 )
-from netlab.autoresearch.backend import LLMBackend
-from netlab.autoresearch.experiment_log import ExperimentLog, LogEntry
-from netlab.autoresearch.hypothesis import (
-    Hypothesis,
-    HypothesisMerger,
-    HypothesisTemplate,
-    validate_template_workflow,
-)
-from netlab.autoresearch.memory import ResearchMemory
-from netlab.autoresearch.objective import ObjectiveFunction
-from netlab.autoresearch.prompt import (
+from .prompt import (
     ParseError,
     build_hypothesis_prompt,
     build_reflection_prompt,
     parse_hypothesis_response,
     render_memory_section,
 )
-from netlab.results import find_step
-from netlab.simulation import run_simulation
 
 logger = logging.getLogger(__name__)
+
+_REUSABLE = frozenset({"success", "cached"})
+_MEMORY_FILES = ("insights.jsonl", "dead_ends.jsonl", "strategy.md")
+# Which reflection was applied last, and the memory before one that started.
+_REFLECTION_STATE = "reflection.json"
 
 
 @dataclass
 class RunConfig:
-    project_dir: Path
-    backend: LLMBackend
+    """A run of a loaded project; the seeded mock answers from that project."""
+
+    project: Project
+    backend: LLMBackend | SeededMockBackend
     max_experiments: int = 50
-    timeout_s: int = 600
-    seed: int = 42
+    timeout_s: float | None = 600
+    workers: int | None = None
     circuit_breaker_threshold: int = 5
     reflection_interval: int = 5
 
 
 class AutoResearchRunner:
-    """Runs the autoresearch experiment loop."""
+    """Run the research loop on a project directory.
+
+    Everything a proposal depends on (history, best entry, reflection
+    schedule, memory) is rebuilt from the project directory, so running N
+    experiments and then M more proposes the same candidates as N + M at once.
+    """
 
     def __init__(self, config: RunConfig) -> None:
-        for name in (
-            "timeout_s",
-            "circuit_breaker_threshold",
-            "reflection_interval",
-        ):
+        for name in ("circuit_breaker_threshold", "reflection_interval"):
             if getattr(config, name) < 1:
                 raise ValueError(f"{name} must be positive")
         if config.max_experiments < 0:
             raise ValueError("max_experiments must be nonnegative")
+        if config.timeout_s is not None and not 0 < config.timeout_s < math.inf:
+            raise ValueError("timeout_s must be a finite positive number or None")
         self._config = config
-        self._project_dir = Path(config.project_dir)
-        self._status = "initialized"
-        self._ngraph_call_count = 0
-
-        self._program_md = (self._project_dir / "program.md").read_text(
-            encoding="utf-8"
+        self._project = config.project
+        if isinstance(config.backend, SeededMockBackend):
+            SeededMockBackend.check(self._project)
+        check_project(self._project, timeout=config.timeout_s)
+        self._dir = self._project.directory
+        self._log = ExperimentLog(self._dir)
+        bind_log(
+            self._log,
+            self._project,
+            {"reflection_interval": config.reflection_interval},
         )
-
-        self._template = HypothesisTemplate(
-            self._project_dir / "hypothesis_template.yml"
-        )
-        self._objective = ObjectiveFunction(self._project_dir / "objective.yml")
-
-        config_path = self._project_dir / "config.yml"
-        if config_path.exists():
-            with open(config_path) as f:
-                project_config = yaml.safe_load(f) or {}
-            self._generation_mode = project_config.get("generation_mode", "template")
-            self._generator_module = project_config.get("generator_module", "")
-            self._generator_function = project_config.get(
-                "generator_function", "generate_scenario"
-            )
-            self._config_class = project_config.get("config_class", "")
-        else:
-            self._generation_mode = "template"
-            self._generator_module = ""
-            self._generator_function = ""
-            self._config_class = ""
-
-        if self._generation_mode == "template":
-            base_scenario_path = self._project_dir / "base_scenario.yml"
-            self._base_scenario_text = base_scenario_path.read_text(encoding="utf-8")
-
-            validate_template_workflow(self._base_scenario_text)
-
-            self._merger = HypothesisMerger(self._base_scenario_text, self._template)
-            placeholder_errors = self._merger.validate_placeholders()
-            if placeholder_errors:
-                raise ValueError(
-                    f"Placeholder validation failed: {'; '.join(placeholder_errors)}"
-                )
-            self._generator_fn = None
-            self._config_class_ref = None
-        elif self._generation_mode == "programmatic":
-            self._base_scenario_text = ""
-            self._merger = None
-            self._generator_fn = self._load_generator()
-            self._config_class_ref = self._load_config_class()
-        else:
-            raise ValueError(f"Unknown generation_mode: {self._generation_mode}")
-
-        self._log = ExperimentLog(self._project_dir)
-        inputs = {
-            name: sha256_file(self._project_dir / name)
-            for name in (
-                "program.md",
-                "hypothesis_template.yml",
-                "objective.yml",
-                "base_scenario.yml",
-                "config.yml",
-            )
-            if (self._project_dir / name).exists()
-        }
-        for name, obj in (
-            ("generator", self._generator_fn),
-            ("config_class", self._config_class_ref),
-        ):
-            if obj is not None:
-                source = inspect.getsourcefile(obj)
-                if source is None:
-                    raise ValueError(f"Cannot fingerprint {name}")
-                inputs[name] = sha256_file(Path(source))
-        identity = fingerprint(
-            {"inputs": inputs, "seed": config.seed, "packages": package_versions()}
-        )
-        previous = self._log.config_hash()
-        if previous != identity and (previous is not None or self._log.load()):
-            raise ValueError(
-                "Research inputs or dependencies changed, or the log has no provenance. Use a new project directory."
-            )
-        if previous is None:
-            self._log.write_config_hash(identity)
-        self._results_dir = self._project_dir / "results"
-        self._results_dir.mkdir(parents=True, exist_ok=True)
-
-        memory_dir = self._project_dir / "memory"
-        memory_dir.mkdir(parents=True, exist_ok=True)
-        self._memory = ResearchMemory(memory_dir)
+        self._check_reuse()
+        self._memory_dir = self._dir / "memory"
+        self._memory_dir.mkdir(parents=True, exist_ok=True)
+        self._memory = ResearchMemory(self._memory_dir)
         self._memory.load()
-
-        self._best_entry: Optional[LogEntry] = None
-        self._experiments_run = 0
-        self._successful_since_reflection = 0
-
-    def _load_generator(self):
-        """Dynamically load the generator function from the configured module."""
-        import importlib
-
-        module = importlib.import_module(self._generator_module)
-        return getattr(module, self._generator_function)
-
-    def _load_config_class(self):
-        """Dynamically load the config class for the generator."""
-        if not self._config_class:
-            return None
-        import importlib
-
-        parts = self._config_class.rsplit(".", 1)
-        module = importlib.import_module(parts[0])
-        return getattr(module, parts[1])
-
-    def _generate_programmatic(self, hypothesis: Hypothesis) -> dict:
-        """Generate scenario using the programmatic generator."""
-        assert self._generator_fn is not None, "generator_fn not loaded"
-        params = hypothesis.params
-        if self._config_class_ref is not None:
-            config = self._config_class_ref(**params)
-            return self._generator_fn(config)
-        else:
-            return self._generator_fn(**params)
+        self._status = "initialized"
 
     @property
     def status(self) -> str:
+        """``completed`` or ``circuit_breaker`` after a run."""
         return self._status
 
-    @property
-    def ngraph_call_count(self) -> int:
-        """Number of uncached simulation attempts."""
-        return self._ngraph_call_count
-
     def run(self) -> None:
-        """Execute the main research loop."""
+        """Run up to ``max_experiments`` more experiments."""
         self._status = "running"
-
-        entries = self._log.load()
-        self._best_entry = self._log.best_entry()
-        if self._best_entry is not None:
-            self._write_best_hypothesis(self._best_entry)
-
-        if entries:
-            logger.info("Resuming from experiment %d", len(entries))
-            # Mandatory reflection on resume if memory has existing content
-            if (
-                self._memory.active_insights
-                or self._memory.dead_ends
-                or self._memory.strategy
-            ):
-                self._run_reflection(entries)
-
-        seen_hashes: dict[str, LogEntry] = {}
-        for entry in entries:
-            if entry.params_hash and entry.status in {"success", "cached"}:
-                seen_hashes[entry.params_hash] = entry
-
-        while self._experiments_run < self._config.max_experiments:
-            consecutive_fails = self._log.consecutive_failures()
-            if consecutive_fails >= self._config.circuit_breaker_threshold:
+        # Inputs may change between calls on one runner: check every time.
+        self._check_reuse()
+        best = self._resume()
+        seen = {e.params_hash: e for e in self._log.load() if e.status in _REUSABLE}
+        for _ in range(self._config.max_experiments):
+            failures = self._log.consecutive_failures()
+            if failures >= self._config.circuit_breaker_threshold:
                 self._status = "circuit_breaker"
                 logger.warning(
-                    "Circuit breaker tripped after %d consecutive failures",
-                    consecutive_fails,
+                    "Circuit breaker tripped after %d consecutive failures", failures
                 )
                 return
-
-            exp_id = self._log.next_experiment_id()
-
-            history_text = self._log.windowed_history()
-            system_prompt, user_prompt = build_hypothesis_prompt(
-                program_md=self._program_md,
-                template=self._template,
-                history=history_text,
-                memory_section=render_memory_section(self._memory),
-                best=self._best_entry,
-            )
-
-            try:
-                response = self._config.backend.generate(user_prompt, system_prompt)
-            except Exception as exc:
-                self._log_error_entry(
-                    exp_id=exp_id,
-                    status="backend_error",
-                    error_detail=str(exc),
-                )
-                self._experiments_run += 1
+            self._finish_pending_reflection()
+            entry = self._experiment(self._log.next_experiment_id(), best, seen)
+            self._log.append(entry)
+            if entry.status in _REUSABLE:
+                seen.setdefault(entry.params_hash, entry)
+            if entry.status not in ("success", "infeasible"):
                 continue
+            entries = self._log.load()
+            best, due = _replay(entries, self._config.reflection_interval)
+            if best is not None and best.exp_id == entry.exp_id:
+                self._write_best(best)
+            if due and due[-1] == entry.exp_id:
+                self._reflect(entries, best)
+        self._status = "completed"
 
-            try:
-                params = parse_hypothesis_response(response)
-            except ParseError as exc:
-                self._log_error_entry(
-                    exp_id=exp_id,
-                    status="parse_error",
-                    error_detail=str(exc),
-                )
-                self._experiments_run += 1
-                continue
+    def _check_reuse(self) -> None:
+        """Refuse a log whose scored entries were scored on other inputs."""
+        check_reuse(
+            self._project,
+            (e for e in self._log.load() if e.status in SCORED_STATUSES),
+        )
 
-            hypothesis = Hypothesis(params, self._template)
-            validation_errors = hypothesis.validate()
-            if validation_errors:
-                self._log_error_entry(
-                    exp_id=exp_id,
-                    status="invalid_hypothesis",
-                    error_detail="; ".join(validation_errors),
-                    params=params,
-                )
-                self._experiments_run += 1
-                continue
+    def _resume(self) -> Optional[LogEntry]:
+        """Rebuild the best file from the log and return the best entry."""
+        best, _ = _replay(self._log.load(), self._config.reflection_interval)
+        if best is None:
+            (self._dir / "best_hypothesis.yml").unlink(missing_ok=True)
+        else:
+            self._write_best(best)
+        return best
 
-            if hypothesis.params_hash in seen_hashes and seen_hashes[
-                hypothesis.params_hash
-            ].status in {"success", "cached"}:
-                cached_entry = seen_hashes[hypothesis.params_hash]
-                self._log_cached_entry(exp_id, hypothesis, cached_entry)
-                self._experiments_run += 1
-                continue
+    def _finish_pending_reflection(self) -> None:
+        """Apply a reflection that was due but not applied, before a proposal.
 
-            try:
-                if self._generation_mode == "template":
-                    assert self._merger is not None
-                    scenario_dict = self._merger.merge(hypothesis)
-                else:
-                    scenario_dict = self._generate_programmatic(hypothesis)
-            except Exception as exc:
-                self._log_error_entry(
-                    exp_id=exp_id,
-                    status="generation_error",
-                    error_detail=str(exc),
-                    params=params,
-                    params_hash=hypothesis.params_hash,
-                )
-                self._experiments_run += 1
-                continue
+        It was cut short or its notes could not be saved; it starts again from
+        the notes it started from, in a live runner and after a restart alike.
+        """
+        entries = self._log.load()
+        _, due = _replay(entries, self._config.reflection_interval)
+        state = self._reflection_state()
+        if not due or due[-1] == state["applied"]:
+            return
+        pending = due[-1]
+        if state["pending"] == pending:
+            self._restore_memory(state["before"])
+        upto = next(i for i, e in enumerate(entries) if e.exp_id == pending) + 1
+        best_then, _ = _replay(entries[:upto], self._config.reflection_interval)
+        self._reflect(entries[:upto], best_then, last_try=True)
 
-            scenario_dict["seed"] = self._config.seed
-
-            exp_dir = self._results_dir / exp_id
-            exp_dir.mkdir(parents=True, exist_ok=True)
-            scenario_path = exp_dir / "scenario.yml"
-            write_text_atomic(scenario_path, yaml.safe_dump(scenario_dict))
-
-            start_time = time.monotonic()
-            self._ngraph_call_count += 1
-            run_result = run_simulation(scenario_path, timeout=self._config.timeout_s)
-            execution_time = time.monotonic() - start_time
-
-            if not run_result.success:
-                entry = LogEntry(
-                    exp_id=exp_id,
-                    params=hypothesis.params,
-                    params_hash=hypothesis.params_hash,
-                    status="timeout_no_result"
-                    if run_result.status == "timeout"
-                    else "crash",
-                    metrics=None,
-                    objective_score=None,
-                    error_detail=run_result.error,
-                    execution_time_s=round(execution_time, 2),
-                    seed=self._config.seed,
-                    timestamp=_now_iso(),
-                )
-                self._log.append(entry)
-                seen_hashes[hypothesis.params_hash] = entry
-                self._experiments_run += 1
-                continue
-
-            results_data = run_result.results
-
-            try:
-                obj_result = self._objective.evaluate(results_data)
-            except (KeyError, ValueError) as exc:
-                entry = LogEntry(
-                    exp_id=exp_id,
-                    params=hypothesis.params,
-                    params_hash=hypothesis.params_hash,
-                    status="validation_error",
-                    metrics=None,
-                    objective_score=None,
-                    error_detail=f"Objective evaluation failed: {exc}",
-                    execution_time_s=round(execution_time, 2),
-                    seed=self._config.seed,
-                    timestamp=_now_iso(),
-                )
-                self._log.append(entry)
-                seen_hashes[hypothesis.params_hash] = entry
-                self._experiments_run += 1
-                continue
-
-            # Compute BAC and merge into metrics (non-fatal on failure)
-            all_metrics = dict(obj_result.all_metrics)
-            try:
-                from netlab.metrics.bac import compute_bac
-
-                # Try tm_combined first (per-mode workflow), fall back to tm_placement
-                step = (
-                    "tm_combined"
-                    if find_step(results_data, "tm_combined") is not None
-                    else "tm_placement"
-                )
-                bac = compute_bac(results_data, step_name=step)
-                all_metrics["bac_auc"] = bac.auc_normalized
-                all_metrics["bw_p99_pct"] = bac.bw_at_probability_pct[99.0]
-            except (ValueError, KeyError) as exc:
-                logger.warning("BAC unavailable: %s", exc)
-
-            entry = LogEntry(
+    def _experiment(
+        self, exp_id: str, best: Optional[LogEntry], seen: dict[str, LogEntry]
+    ) -> LogEntry:
+        system, user = build_hypothesis_prompt(
+            program_md=self._project.program,
+            template=self._project.template,
+            history=self._log.windowed_history(),
+            memory_section=render_memory_section(self._memory),
+            best=best,
+        )
+        params: dict = {}
+        try:
+            response = self._generate(user, system)
+            params = parse_hypothesis_response(response)
+        except ParseError as error:
+            return self._error(exp_id, "parse_error", str(error))
+        except Exception as error:
+            return self._error(exp_id, "backend_error", str(error))
+        hypothesis = Hypothesis(params, self._project.template)
+        errors = hypothesis.validate()
+        if errors:
+            return self._error(exp_id, "invalid_hypothesis", "; ".join(errors), params)
+        if (cached := seen.get(hypothesis.params_hash)) is not None:
+            return LogEntry(
                 exp_id=exp_id,
                 params=hypothesis.params,
                 params_hash=hypothesis.params_hash,
-                status="success" if obj_result.status == "feasible" else "infeasible",
-                metrics=all_metrics,
-                objective_score=obj_result.score,
+                status="cached",
+                metrics=cached.metrics,
+                objective_score=cached.objective_score,
                 error_detail=None,
-                execution_time_s=round(execution_time, 2),
-                seed=self._config.seed,
-                timestamp=_now_iso(),
+                execution_time_s=None,
+                seed=self._project.seed,
+                timestamp=now_iso(),
+                exact_score=cached.exact_score,
+                inputs=cached.inputs,
             )
-            self._log.append(entry)
-            seen_hashes[hypothesis.params_hash] = entry
-
-            prev_best = self._best_entry
-            if obj_result.status == "feasible" and (
-                self._best_entry is None
-                or self._best_entry.objective_score is None
-                or obj_result.score > self._best_entry.objective_score
-            ):
-                self._best_entry = entry
-                self._write_best_hypothesis(entry)
-
-            self._experiments_run += 1
-            self._successful_since_reflection += 1
-
-            new_best_superseded = prev_best is not None and self._best_entry is entry
-            if (
-                new_best_superseded
-                or self._successful_since_reflection >= self._config.reflection_interval
-            ):
-                all_entries = self._log.load()
-                self._run_reflection(all_entries)
-                self._successful_since_reflection = 0
-
-        self._status = "completed"
-
-    def _run_reflection(self, all_entries: list[LogEntry]) -> None:
-        """Run a reflection cycle. Non-fatal: logs warnings on any failure."""
         try:
-            recent = all_entries[-self._config.reflection_interval :]
-            system_prompt, user_prompt = build_reflection_prompt(
-                recent_entries=recent,
-                memory=self._memory,
-                best=self._best_entry,
+            candidate = make_candidate(self._project, hypothesis.params)
+            # Digest the inputs before the run, so a file edited later differs.
+            inputs = candidate_inputs(self._project, candidate)
+        except Exception as error:
+            return self._error(
+                exp_id, "generation_error", str(error), params, hypothesis.params_hash
             )
-            response = self._config.backend.generate(user_prompt, system_prompt)
-            err = self._memory.parse_reflection_output(response, self._log)
-            if err:
-                logger.warning("Reflection parse issues: %s", err)
-            self._memory.save()
-            logger.info("Reflection completed successfully")
-        except Exception as exc:
-            logger.warning("Reflection failed (non-fatal): %s", exc)
+        records = run_candidates(
+            self._project,
+            [(exp_id, hypothesis.params, candidate)],
+            self._dir / "results",
+            timeout=self._config.timeout_s,
+            workers=self._config.workers,
+        )
+        return score_entry(
+            self._project,
+            exp_id,
+            hypothesis,
+            records[exp_id],
+            self._project.seed,
+            inputs,
+            candidate,
+        )
 
-    def _log_error_entry(
+    def _reflect(
+        self,
+        entries: Sequence[LogEntry],
+        best: Optional[LogEntry],
+        *,
+        last_try: bool = False,
+    ) -> None:
+        """Update the memory after the last of ``entries``.
+
+        The memory before the update is kept until the update is recorded as
+        applied, so an interrupted update starts again from the same notes. A
+        backend or parse failure is logged and counts as applied. Notes that
+        cannot be saved are restored to the prior memory and the update stays
+        due, to be applied before the next proposal; if that retry
+        (``last_try``) cannot save them either, the run stops with the update
+        still due.
+        """
+        exp_id = entries[-1].exp_id
+        applied = self._reflection_state()["applied"]
+        before = self._memory_snapshot()
+        self._write_reflection_state(applied, exp_id, before)
+        try:
+            recent = list(entries[-self._config.reflection_interval :])
+            system, user = build_reflection_prompt(
+                recent_entries=recent, memory=self._memory, best=best
+            )
+            response = self._generate(user, system)
+            problem = self._memory.parse_reflection_output(response, self._log)
+            if problem:
+                logger.warning("Reflection parse issues: %s", problem)
+        except Exception as error:
+            logger.warning("Reflection failed (non-fatal): %s", error)
+            self._restore_memory(before)
+            self._write_reflection_state(exp_id, None, None)
+            return
+        try:
+            self._memory.save()
+        except OSError as error:
+            self._restore_memory(before)
+            if last_try:
+                where = error.filename or self._memory_dir
+                raise OSError(
+                    f"Research notes could not be saved to {where}: "
+                    f"{error.strerror or error}; the update for {exp_id} stays "
+                    "due and is applied before the next proposal"
+                ) from error
+            logger.warning("Notes not saved; the update stays due: %s", error)
+            return
+        self._write_reflection_state(exp_id, None, None)
+
+    def _generate(self, prompt: str, system: str) -> str:
+        """The backend's answer; the seeded mock is given the run's project."""
+        backend = self._config.backend
+        if isinstance(backend, SeededMockBackend):
+            return backend.generate(self._project, prompt, system)
+        return backend.generate(prompt, system)
+
+    def _reflection_state(self) -> dict:
+        path = self._memory_dir / _REFLECTION_STATE
+        if not path.exists():
+            return {"applied": None, "pending": None, "before": None}
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _write_reflection_state(
+        self, applied: str | None, pending: str | None, before: dict | None
+    ) -> None:
+        write_text_atomic(
+            self._memory_dir / _REFLECTION_STATE,
+            json.dumps({"applied": applied, "pending": pending, "before": before}),
+        )
+
+    def _memory_snapshot(self) -> dict[str, str | None]:
+        paths = {name: self._memory_dir / name for name in _MEMORY_FILES}
+        return {
+            name: path.read_text(encoding="utf-8") if path.exists() else None
+            for name, path in paths.items()
+        }
+
+    def _restore_memory(self, before: dict[str, str | None]) -> None:
+        for name in _MEMORY_FILES:
+            path = self._memory_dir / name
+            text = before[name]
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_text_atomic(path, text)
+        self._memory.load()
+
+    def _error(
         self,
         exp_id: str,
         status: str,
-        error_detail: str,
+        detail: str,
         params: Optional[dict] = None,
-        params_hash: Optional[str] = None,
-    ) -> None:
-        """Log an error entry to the experiment log."""
-        entry = LogEntry(
+        params_hash: str = "",
+    ) -> LogEntry:
+        return LogEntry(
             exp_id=exp_id,
             params=params or {},
-            params_hash=params_hash or "",
+            params_hash=params_hash,
             status=status,
             metrics=None,
             objective_score=None,
-            error_detail=error_detail,
+            error_detail=detail,
             execution_time_s=None,
-            seed=self._config.seed,
-            timestamp=_now_iso(),
+            seed=self._project.seed,
+            timestamp=now_iso(),
         )
-        self._log.append(entry)
 
-    def _log_cached_entry(
-        self,
-        exp_id: str,
-        hypothesis: Hypothesis,
-        cached_entry: LogEntry,
-    ) -> None:
-        """Log a cached (deduplicated) entry reusing previous results."""
-        entry = LogEntry(
-            exp_id=exp_id,
-            params=hypothesis.params,
-            params_hash=hypothesis.params_hash,
-            status="cached",
-            metrics=cached_entry.metrics,
-            objective_score=cached_entry.objective_score,
-            error_detail=None,
-            execution_time_s=None,
-            seed=self._config.seed,
-            timestamp=_now_iso(),
-        )
-        self._log.append(entry)
-
-    def _write_best_hypothesis(self, entry: LogEntry) -> None:
-        """Write the best hypothesis params to best_hypothesis.yml."""
-        best_data = {
-            "exp_id": entry.exp_id,
-            "params": entry.params,
-            "objective_score": entry.objective_score,
-            "metrics": entry.metrics,
-        }
-        best_path = self._project_dir / "best_hypothesis.yml"
+    def _write_best(self, entry: LogEntry) -> None:
         write_text_atomic(
-            best_path, yaml.safe_dump(best_data, default_flow_style=False)
+            self._dir / "best_hypothesis.yml",
+            yaml.safe_dump(
+                {
+                    "exp_id": entry.exp_id,
+                    "params": entry.params,
+                    "objective_score": entry.objective_score,
+                    "metrics": entry.metrics,
+                },
+                default_flow_style=False,
+            ),
         )
 
 
-def _now_iso() -> str:
-    """Return current UTC timestamp in ISO 8601 format."""
-    return datetime.now(timezone.utc).isoformat()
+def _replay(
+    entries: Sequence[LogEntry], interval: int
+) -> tuple[Optional[LogEntry], list[str]]:
+    """The best entry and the entries a reflection followed, from the log alone.
+
+    A success becomes the best only with a greater exact score, so the earliest
+    of equal scores stays. A reflection follows every ``interval``-th scored
+    entry (success or infeasible) and every entry that replaced a best.
+    """
+    best: Optional[LogEntry] = None
+    due: list[str] = []
+    scored = 0
+    for entry in entries:
+        if entry.status not in ("success", "infeasible"):
+            continue
+        scored += 1
+        superseded = False
+        if entry.status == "success" and (
+            best is None or exact_score(entry) > exact_score(best)
+        ):
+            superseded = best is not None
+            best = entry
+        if superseded or scored % interval == 0:
+            due.append(entry.exp_id)
+    return best, due

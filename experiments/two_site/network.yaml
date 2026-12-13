@@ -1,0 +1,19 @@
+units: {resolution: 1}
+network:
+  nodes: {a1: {}, a2: {}, b1: {}, b2: {}}
+  links:
+    a-local: {ends: [a1, a2], capacity: 100, metric: 1}
+    b-local: {ends: [b1, b2], capacity: 100, metric: 1}
+    wan1: {ends: [a1, b1], capacity: 10, metric: 1}
+    wan2: {ends: [a2, b2], capacity: 10, metric: 1}
+rules:
+  - {nodes: '**', set: {local_repair: false, switchover: false}}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  d: {source: a1, destination: b1, rate: 30}
+failures:
+  one-wan: {links: [wan1, wan2], any: 1}
+questions:
+  fit: {type: placement, demands: d, failures: [one-wan]}
+  cap: {type: max_flow, source: a1, destination: b1, failures: [one-wan]}

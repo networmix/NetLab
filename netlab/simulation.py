@@ -1,284 +1,271 @@
-"""NetGraph's Python API, shared by batch experiments and research loops."""
+"""Run NetLab-Model questions in-process through their selected engines."""
 
 from __future__ import annotations
 
-import io
-import json
-import math
-from concurrent.futures import Future
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from time import perf_counter
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Literal
 
-from ngraph import prepare, run, write_json
-from ngraph.scenario import Scenario
+from .run_record import QuestionRecord, RunRecord
 
-from .artifacts import (
-    cache_matches,
-    cache_path,
-    fingerprint,
-    package_versions,
-    record_cache,
-    write_json_atomic,
-)
-from .results import NO_FEASIBLE_ALPHA, feasible_alpha
-from .run_record import load_run_record, run_record_path, validate_step_durations
-from .tasks import TaskQueue
-
-
-@dataclass(frozen=True)
-class Inspection:
-    node_count: int
-    link_count: int
-    risk_groups: list[str]
-    demand_count: int
-    workflow_steps: int
-
-    @classmethod
-    def from_scenario(cls, scenario: Scenario) -> Inspection:
-        return cls(
-            node_count=len(scenario.network.nodes),
-            link_count=len(scenario.network.links),
-            risk_groups=sorted(scenario.network.risk_groups),
-            demand_count=sum(
-                len(demand_set.demands) for demand_set in scenario.demand_sets.values()
-            ),
-            workflow_steps=len(scenario.workflow),
-        )
-
-    def summary(self) -> str:
-        return ", ".join(f"{key}={value}" for key, value in asdict(self).items())
+if TYPE_CHECKING:
+    from netlab_model import (
+        Answer,
+        GateRefusal,
+        GateResult,
+        GateViolations,
+        Model,
+        Refusal,
+        Results,
+        Study,
+        TimeStudy,
+    )
+    from netlab_sim.frontend import GateRequest
+    from netlab_sim.frontend import Outputs as TimeOutputs
+    from ngraph import Outputs
 
 
-@dataclass
-class SimulationResult:
-    status: Literal["success", "cached", "invalid", "failed", "timeout"]
-    inspection: Inspection | None = None
-    results: dict[str, Any] = field(default_factory=dict)
-    error: str = ""
-    duration_s: float = 0.0
-    step_durations_sec: dict[str, float] = field(default_factory=dict)
+def _make_gate(
+    model: Model,
+    *,
+    answers: Mapping[str, Answer[Study | TimeStudy]],
+    results: Results | Sequence[Results] | None,
+    workers: int | None,
+) -> Callable[[GateRequest], GateResult]:
+    from netlab_model import (
+        Refused,
+        ask,
+        attach,
+        gate_refusal_reason,
+        gate_violations,
+    )
+    from ngraph.frontend import run
 
-    def run_record(self, scenario_path: Path | None = None) -> dict[str, Any]:
-        return {
-            "scenario": str(scenario_path) if scenario_path is not None else None,
-            "status": self.status,
-            "error": self.error,
-            "duration_s": self.duration_s,
-            "inspection": asdict(self.inspection) if self.inspection else None,
-            "step_durations_sec": dict(self.step_durations_sec),
-        }
+    def gate(call: GateRequest) -> GateResult:
+        checks: list[GateViolations | GateRefusal] = []
+        for name in call.questions:
+            try:
+                request = ask(
+                    model,
+                    name,
+                    answers=answers,
+                    results=results,
+                    base=call.candidate_case,
+                )
+                answer = attach(model, request, run(request, workers=workers))
+                if answer.verdict == "violated":
+                    checks.append(gate_violations(answer))
+            except Refused as error:
+                checks.append(gate_refusal_reason(name, error))
+        return tuple(checks)
 
-    @property
-    def success(self) -> bool:
-        return self.status in {"success", "cached"}
+    return gate
 
 
-def inspect_scenario(yaml_text: str) -> Inspection:
-    """Validate and expand YAML, returning model facts without console parsing."""
-    return Inspection.from_scenario(Scenario.from_yaml(yaml_text))
+def run_model(
+    model: Model,
+    *,
+    names: Iterable[str] = (),
+    results: Results | Sequence[Results] | None = None,
+    workers: int | None = None,
+    outputs: Outputs | None = None,
+    time_outputs: TimeOutputs | None = None,
+) -> RunRecord:
+    """Answer selected model questions in-process without publishing artifacts.
 
-
-def simulate(yaml_text: str, require_traffic: bool = False) -> SimulationResult:
-    """Load once and execute in the calling process. Exceptions become outcomes.
-
-    For deadlines and isolation use ``run_simulation`` or ``SimulationBatch``.
+    Each question is asked as its model states it: a drawn study draws with
+    the seed the model writes, and a scale search keeps to the question's
+    ``resolution`` and ``up_to``. For another draw, ask a model made with
+    ``model.with_seed(question, seed)``. ``outputs`` apply to every static
+    question, except ``reference_cost``, which only a computed placement keeps.
+    NetGraph answers in its ordinary mode: each answer keeps the readings
+    asked, engine diagnostics such as ``forwarding`` included, and nothing
+    else.
     """
+    return _run_questions(
+        model,
+        names=names,
+        results=results,
+        workers=workers,
+        outputs=outputs,
+        time_outputs=time_outputs,
+        publish=False,
+    )
+
+
+def _run_questions(
+    model: Model,
+    *,
+    names: Iterable[str],
+    results: Results | Sequence[Results] | None,
+    workers: int | None,
+    outputs: Outputs | None,
+    time_outputs: TimeOutputs | None,
+    publish: bool,
+) -> RunRecord:
+    """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
+
+    A published job needs the evidence NetLab-Model projects its answers
+    document from. There a question that cannot publish a requested reading
+    (such as ``loads`` for a scale search, whose best placement publishes
+    ``edge_flows``) is refused at that output, rule ``unpublishable-output``,
+    and the others are answered.
+    """
+    from netlab_model import (
+        MissingInput,
+        Place,
+        Refusal,
+        Refused,
+        Results,
+        ask,
+        attach,
+        question_order,
+    )
+    from ngraph import InputError, Outputs
+    from ngraph.frontend import run as run_static
+
     start = perf_counter()
-    inspection = None
-    durations: dict[str, float] = {}
-
-    @contextmanager
-    def measure_step(step):
-        start_step = perf_counter()
-        try:
-            yield
-        finally:
-            durations[step.name] = perf_counter() - start_step
-
+    selected = (names,) if isinstance(names, str) else tuple(names)
+    recorded = (
+        results if results is None or isinstance(results, Results) else tuple(results)
+    )
+    readings = Outputs() if outputs is None else outputs
+    answers: dict[str, Answer[Study | TimeStudy]] = {}
+    questions: list[QuestionRecord] = []
+    run_time = None
     try:
-        scenario = Scenario.from_yaml(yaml_text)
-        inspection = Inspection.from_scenario(scenario)
-        if require_traffic and (
-            inspection.node_count < 2
-            or inspection.link_count < 1
-            or inspection.demand_count < 1
-            or inspection.workflow_steps < 1
-        ):
-            return SimulationResult(
-                "invalid",
-                inspection,
-                error="A research scenario needs at least two nodes, one link, one demand and one workflow step",
-            )
-        result = run(prepare(scenario), step_hook=measure_step)
-        buffer = io.StringIO()
-        write_json(result, buffer)
-        exported = json.loads(buffer.getvalue())
-        for step in exported["steps"]:
-            if step["step_type"] == "MaximumSupportedDemand":
-                feasible_alpha(step)
-        return SimulationResult(
-            "success",
-            inspection,
-            exported,
-            duration_s=perf_counter() - start,
-            step_durations_sec=durations,
+        ordered = question_order(model, selected)
+        kinds = model.questions.column("type")
+        selected_types = tuple(
+            (int(row), kinds.value_at(int(row)))
+            for row in model.questions.rows(ordered)
         )
-    except Exception as exc:
-        reason = f"{type(exc).__name__}: {exc}"
-        if (
-            isinstance(exc, ValueError)
-            and str(exc).startswith("alpha_from_step ")
-            and str(exc).endswith(": no tested feasible alpha")
-        ):
-            reason = NO_FEASIBLE_ALPHA
-        elif isinstance(exc, ValueError) and str(exc) == NO_FEASIBLE_ALPHA:
-            reason = NO_FEASIBLE_ALPHA
-        # This is the task boundary: errors must reach the caller, not kill a batch.
-        return SimulationResult(
-            "invalid" if inspection is None else "failed",
-            inspection,
-            error=reason,
-            duration_s=perf_counter() - start,
-            step_durations_sec=durations,
+        first_time = next(
+            (row for row, kind in selected_types if kind == "loss_over_time"), None
         )
-
-
-def invalidate_results(path: Path) -> None:
-    """Remove a result and its cache/outcome records before rebuilding its input."""
-    for artifact in (
-        path,
-        cache_path(path),
-        run_record_path(path),
-        cache_path(run_record_path(path)),
-    ):
-        artifact.unlink(missing_ok=True)
-
-
-@dataclass
-class SimulationJob:
-    scenario_path: Path
-    results_path: Path
-    cache_key: str
-    future: Future[SimulationResult]
-
-    def result(self) -> SimulationResult:
-        try:
-            outcome = self.future.result()
-        except TimeoutError as exc:
-            outcome = SimulationResult("timeout", error=f"Simulation timed out: {exc}")
-        except Exception as exc:
-            outcome = SimulationResult("failed", error=f"{type(exc).__name__}: {exc}")
-        if outcome.status == "cached":
-            return outcome
-        record_path = run_record_path(self.results_path)
-        try:
-            if outcome.status == "success":
-                record = outcome.run_record(self.scenario_path)
-                validate_step_durations(outcome.results, record)
-                # Publish the record before the results become discoverable by metrics.
-                write_json_atomic(record_path, record)
-                write_json_atomic(self.results_path, outcome.results)
-                record_cache(record_path, self.cache_key)
-                record_cache(self.results_path, self.cache_key)
-            else:
-                write_json_atomic(record_path, outcome.run_record(self.scenario_path))
-        except Exception:
-            invalidate_results(self.results_path)
-            raise
-        return outcome
-
-
-class SimulationBatch:
-    """Submit scenarios to a queue managed by the caller."""
-
-    def __init__(self, queue: TaskQueue) -> None:
-        self.queue = queue
-        self.packages = package_versions()
-        self._destinations: set[Path] = set()
-
-    def submit(
-        self,
-        scenario_path: Path,
-        *,
-        results_path: Path | None = None,
-        timeout: float | None = 600,
-        force: bool = False,
-        require_traffic: bool = False,
-    ) -> SimulationJob:
-        scenario_path = scenario_path.resolve()
-        results_path = (
-            results_path or scenario_path.with_suffix(".results.json")
-        ).resolve()
-        if scenario_path in {
-            results_path,
-            run_record_path(results_path),
-            cache_path(results_path),
-            cache_path(run_record_path(results_path)),
-        }:
-            raise ValueError("Scenario and result paths must differ")
-        if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
-            raise ValueError("timeout must be finite and positive or None")
-        destinations = {
-            results_path,
-            run_record_path(results_path),
-            cache_path(results_path),
-            cache_path(run_record_path(results_path)),
-        }
-        if destinations & self._destinations:
-            raise ValueError(f"Duplicate simulation output: {results_path}")
-        text = scenario_path.read_text(encoding="utf-8")
-        key = fingerprint(
-            {
-                "schema": 2,
-                "scenario": text,
-                "packages": self.packages,
-                "require_traffic": require_traffic,
-            }
-        )
-        cached_results = None
-        record = None
-        if not force and cache_matches(results_path, key):
-            cached_results = json.loads(results_path.read_text())
-            record = load_run_record(results_path, cached_results)
-        if record is not None and cache_matches(run_record_path(results_path), key):
-            future: Future[SimulationResult] = Future()
-            inspection = record.get("inspection")
-            future.set_result(
-                SimulationResult(
-                    "cached",
-                    inspection=Inspection(**inspection) if inspection else None,
-                    results=cached_results if cached_results is not None else {},
-                    duration_s=record["duration_s"],
-                    step_durations_sec=dict(record["step_durations_sec"]),
+        if first_time is not None:
+            try:
+                from netlab_sim.frontend import run as run_time
+            except ModuleNotFoundError as error:
+                if error.name != "netlab_sim":
+                    raise
+                name = model.questions.addresses[first_time]
+                raise Refused(
+                    (
+                        Refusal(
+                            "missing-sim",
+                            f"Question {name!r} requires NetLab-Sim. Run `pip install 'netlab[sim]'`",
+                            places=(model.place(int(kinds.place[first_time])),),
+                            elements=(name,),
+                        ),
+                    )
+                ) from error
+        elif time_outputs is not None:
+            raise Refused(
+                (
+                    Refusal(
+                        "unused-time-outputs",
+                        "time_outputs requires a selected time question",
+                    ),
                 )
             )
-        else:
-            # A failed rerun must not leave an old result that metrics can discover.
-            invalidate_results(results_path)
-            future = self.queue.submit(simulate, text, require_traffic, timeout=timeout)
-        self._destinations.update(destinations)
-        return SimulationJob(scenario_path, results_path, key, future)
-
-
-def run_simulation(
-    scenario_path: Path,
-    *,
-    results_path: Path | None = None,
-    timeout: float | None = 600,
-    force: bool = False,
-) -> SimulationResult:
-    """Execute one scenario with a deadline and publish only successful results."""
-    with TaskQueue() as queue:
-        return (
-            SimulationBatch(queue)
-            .submit(
-                scenario_path,
-                results_path=results_path,
-                timeout=timeout,
-                force=force,
-            )
-            .result()
+    except Refused as exc:
+        return RunRecord(
+            model,
+            selected,
+            recorded,
+            workers,
+            readings,
+            (),
+            perf_counter() - start,
+            exc.refusals,
+            time_outputs=time_outputs,
         )
+    gate = (
+        None
+        if run_time is None
+        else _make_gate(model, answers=answers, results=recorded, workers=workers)
+    )
+    for name in ordered:
+        question_start = perf_counter()
+        answer = None
+        failure_seeds: tuple[int | None, ...] = ()
+        refusals: tuple[Refusal, ...] = ()
+        missing_inputs: tuple[str, ...] = ()
+        status: Literal["answered", "refused", "not_answered"]
+        try:
+            request = ask(model, name, answers=answers, results=recorded)
+            failure_seeds = tuple(study.seed for study in request.studies)
+            if request.solver == "netlab-sim":
+                assert run_time is not None
+                try:
+                    timed = run_time(request, outputs=time_outputs, gate=gate)
+                except (Refused, MissingInput):
+                    raise
+                except ValueError as error:
+                    raise Refused(
+                        (Refusal("invalid-time-run", str(error), elements=(name,)),)
+                    ) from error
+                answer = attach(model, request, timed)
+            else:
+                # The least healthy path cost belongs to a computed placement.
+                kept = (
+                    readings
+                    if request.type == "placement" and not request.replays
+                    else replace(readings, reference_cost=False)
+                )
+                try:
+                    # The evidence lets NetLab-Model project the answer for publication.
+                    static = (
+                        run_static(
+                            request, workers=workers, outputs=kept, evidence=True
+                        )
+                        if publish
+                        else run_static(request, workers=workers, outputs=kept)
+                    )
+                except InputError as error:
+                    if not publish or error.path[:1] != ("outputs",):
+                        raise
+                    # A reading this question cannot publish refuses it alone.
+                    place = Place("<outputs>", key_path=tuple(map(str, error.path)))
+                    raise Refused(
+                        (
+                            Refusal(
+                                "unpublishable-output",
+                                f"Question {name!r}: {error}",
+                                places=(place,),
+                                elements=(name,),
+                            ),
+                        )
+                    ) from error
+                answer = attach(model, request, static)
+        except Refused as exc:
+            status, refusals = "refused", exc.refusals
+        except MissingInput as exc:
+            status, missing_inputs = "not_answered", exc.names
+        else:
+            status = "answered"
+            answers[name] = answer
+        questions.append(
+            QuestionRecord(
+                name,
+                status,
+                perf_counter() - question_start,
+                answer=answer,
+                refusals=refusals,
+                missing_inputs=missing_inputs,
+                failure_seeds=failure_seeds,
+            )
+        )
+    return RunRecord(
+        model,
+        selected,
+        recorded,
+        workers,
+        readings,
+        tuple(questions),
+        perf_counter() - start,
+        requested_questions=ordered,
+        time_outputs=time_outputs,
+    )

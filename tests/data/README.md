@@ -1,58 +1,29 @@
-# Saved networks and metric examples
+# Saved networks
 
-The tests use these small scenarios and saved results to check simulation,
-metric calculation, tables and figures without downloading geographic datasets.
-A fixture is one of these saved inputs or expected outputs.
+Tests run authored NetLab-Model inputs and check the published observations.
+The placement diamond is an input for both run APIs.
 
 | Fixture | Used for |
 | --- | --- |
-| `mini_dcbb.yaml` | A small data-center/backbone network with hand-calculated answers |
-| `mini_dcbb_output/mini_dcbb.results.json` | Research analysis-loop tests |
-| `../autoresearch/data/square_mesh_results.json` | Research and metric calculations on a mesh network |
-| `scenarios/` | Baseline, Clos and Dragonfly configurations built with seeds 11 and 12 |
-| `*.results.run.json` | NetLab's run record beside each saved result, with the step times that metrics need |
-| `scenarios_metrics/` | Expected CLI summaries and tables |
+| `models/placement_diamond.yaml` | Healthy, recomputed and kept forwarding through `run_model` and model jobs |
+| `models/failover.yaml` | Three single-homed sites: verdict lines, bound shares, worst cases and disconnected pairs |
+| `models/backup_path.yaml` | One demand with a backup path and independent link failures: a headroom share, the scale at a probability and the least scale of each failure set |
+| `models/delay_bound.yaml` | One demand over three cable routes of different delay: delay counts per case, the worst delay case, delay shares by chance and by draws, and a weight-0 reference |
+| `models/question_group.yaml` | A placement and a maximum-scale question inside a named group |
+| `models/square_mesh.yaml`, `models/mini_dcbb.yaml` | Research base models whose capacity reads a `vars` value; their hand-derived largest scales are in the file comments |
 
-## Regenerate the files
+To regenerate a live model-job fixture, run this Python program from the
+repository root. The recipe adds a maximum-scale question to the authored
+diamond. It publishes only a complete record.
 
-From the repository root, install the dependencies declared in `pyproject.toml`
-and run:
+```python
+from pathlib import Path
 
-```bash
-venv/bin/python dev/regenerate_fixtures.py
+from dev.regenerate_fixtures import regenerate_fixtures
+
+if __name__ == "__main__":
+    print(regenerate_fixtures(Path("build/fixtures")))
 ```
 
-The script uses the saved corridor graphs to build `topogen_configs_small`,
-runs NetGraph and computes metrics. It also runs the mini data-center/backbone
-and square-mesh scenarios. All simulation tasks must succeed before it replaces
-the fixtures. The builds draw site maps from downloaded map tiles, so
-regeneration needs network access.
-
-The script saves logs, a copy of the existing fixtures and input/software records
-under `build/fixture-regeneration/`. It runs only when NetLab is imported from
-the checkout being regenerated (an editable install) and Git shows that checkout
-clean; uncommitted changes or an unknown Git state stop it. Editable dependency
-checkouts must also have no uncommitted changes; released dependency
-installations are accepted. Run regeneration in a clean checkout rather than
-discarding work to satisfy that check.
-
-## What the examples exercise
-
-Each small scenario places its traffic under 1,000 draws of its failure policy
-plus the baseline reference. Its workflow inherits the scenario seed. The seed
-can change demand order; when placement processes demands in order, that can
-also change the accepted traffic multiplier. In the saved results, all four configurations
-have `alpha_star` 1.40625 with seed 11 and 1.6875 with seed 12, for the same
-90,000 Gbps base traffic.
-
-Metrics weight each sampled case by its `occurrences`. BAC curves store distinct
-bandwidth thresholds and the fraction of samples at or above each threshold.
-Repeated observations remain part of the calculation. The step times in the
-saved run records describe one execution environment and are not performance
-expectations.
-
-The accompanying `provenance.json` files record package versions, the NetLab
-commit they were generated from, input hashes and analysis settings. Read them
-when comparing regenerated outputs. A fixture's recorded dependency version
-documents its origin; it does not set the package's supported versions, which
-are declared in [pyproject.toml](../../pyproject.toml).
+The program prints `build/fixtures/placement_diamond.run.json`. Its healthy
+maximum scale is `11/5`.

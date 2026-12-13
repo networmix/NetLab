@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import subprocess
 import tempfile
 import time
@@ -13,6 +14,10 @@ from http.client import HTTPException
 from pathlib import Path
 
 from netlab.runtime import require_executable
+
+from ._documents import write_yaml
+from .project import Project
+from .prompt import REFLECTION_SYSTEM_PROMPT
 
 SUPPORTED_BACKENDS = ("mock", "claude-cli", "codex-cli", "openai")
 DEFAULT_CLAUDE_MODEL = "opus"
@@ -43,6 +48,55 @@ class MockBackend(LLMBackend):
         response = self._responses[self._index]
         self._index += 1
         return response
+
+
+class SeededMockBackend:
+    """Offline proposals drawn from the project of the run that asks.
+
+    It holds no project. A run gives the project it is bound to with each
+    request, and the answer depends only on that project's ``config.yml``
+    ``seed``, its template and the request, so the seed a run proposes with is
+    the seed it logs. A hypothesis request gets values drawn from the
+    template: an enum value, an int on its range and step, or a float within
+    its range. A reflection request gets a short strategy note. Because
+    nothing depends on earlier calls, a resumed run that rebuilds the same
+    prompt gets the same answer as an uninterrupted one.
+    """
+
+    @staticmethod
+    def check(project: Project) -> None:
+        """Refuse a project the mock cannot answer for: no seed, or no range."""
+        if project.seed is None:
+            raise ValueError(
+                f"Mock backend: {project.directory / 'config.yml'} needs a seed"
+            )
+        for name, spec in project.template.params.items():
+            if spec.type != "enum" and spec.range is None:
+                raise ValueError(f"Mock backend: parameter {name} needs a range")
+
+    def generate(self, project: Project, prompt: str, system: str = "") -> str:
+        """The answer to a request of a run of ``project``."""
+        self.check(project)
+        rng = random.Random(f"{project.seed}\0{system}\0{prompt}")
+        if system == REFLECTION_SYSTEM_PROMPT:
+            return (
+                f"```json\n{{}}\n```\n\nSTRATEGY:\nMock note {rng.randrange(10**6)}.\n"
+            )
+        params: dict[str, object] = {}
+        for name, spec in project.template.params.items():
+            if spec.type == "enum":
+                params[name] = rng.choice(spec.values or [])
+                continue
+            assert spec.range is not None
+            low, high = spec.range
+            if spec.type == "int":
+                params[name] = rng.randrange(
+                    int(low), int(high) + 1, int(spec.step or 1)
+                )
+            else:
+                # Not rounded: a narrow range has no 4-digit value inside it.
+                params[name] = min(max(rng.uniform(low, high), low), high)
+        return "```yaml\n" + write_yaml({"params": params}) + "```\n"
 
 
 class ClaudeCLIBackend(LLMBackend):

@@ -1,0 +1,13 @@
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10}}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  base: {source: A, destination: B, rate: 5}
+questions:
+  healthy: {type: placement, demands: base}
+  night:
+    questions:
+      fit: {type: placement, demands: base}
+      grow: {type: max_scale, resolution: 0.01, demands: base}

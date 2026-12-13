@@ -1,3 +1,0 @@
-generation_mode: programmatic
-generator_module: netlab.autoresearch.scenario_generator
-generator_function: generate_from_parameters

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Optional, Protocol, runtime_checkable
 
-import yaml
+from ._documents import Key, read_text, text_refusal
 
 if TYPE_CHECKING:
     from netlab.autoresearch.experiment_log import LogEntry
@@ -57,6 +57,12 @@ class ResearchMemoryLike(Protocol):
     @property
     def strategy(self) -> str: ...
 
+
+REFLECTION_SYSTEM_PROMPT = (
+    "You are a research assistant reflecting on recent experimental results. "
+    "Your task is to update your research notes: identify insights, "
+    "flag dead ends, and revise your strategy."
+)
 
 _YAML_FENCE_RE = re.compile(r"```(?:yaml|YAML)\s*\n(.*?)```", re.DOTALL)
 
@@ -191,11 +197,7 @@ def build_reflection_prompt(
 
     Returns (system_prompt, user_prompt).
     """
-    system_prompt = (
-        "You are a research assistant reflecting on recent experimental results. "
-        "Your task is to update your research notes: identify insights, "
-        "flag dead ends, and revise your strategy."
-    )
+    system_prompt = REFLECTION_SYSTEM_PROMPT
 
     user_parts: list[str] = []
 
@@ -252,37 +254,53 @@ def build_reflection_prompt(
 
 
 def parse_hypothesis_response(response: str) -> dict[str, Any]:
-    """Read parameters from a fenced YAML block, or from the whole response.
+    """Read the proposed ``params`` from the response's one fenced YAML block.
 
-    Return the ``params`` mapping when present, otherwise the top-level mapping.
-    Raise ParseError for invalid YAML or a non-mapping value.
+    Without a fenced block the whole response is the YAML. It is read under
+    the model language's reading rules and holds only ``params``: a map from
+    parameter names to scalar values. Raise ParseError naming what is wrong
+    and its line and column in the response.
     """
-    parsed: Any = None
-
-    match = _YAML_FENCE_RE.search(response)
-    if match:
-        yaml_text = match.group(1)
-        try:
-            parsed = yaml.safe_load(yaml_text)
-        except yaml.YAMLError as exc:
-            raise ParseError(f"Failed to parse YAML in fenced block: {exc}") from exc
+    blocks = list(_YAML_FENCE_RE.finditer(response))
+    if len(blocks) > 1:
+        raise ParseError(f"The response has {len(blocks)} YAML blocks; give one")
+    if blocks:
+        # Blank lines before the block keep its places those of the response.
+        start = blocks[0].start(1)
+        text = "\n" * response.count("\n", 0, start) + blocks[0].group(1)
     else:
-        try:
-            parsed = yaml.safe_load(response)
-        except yaml.YAMLError as err:
-            raise ParseError(
-                "No YAML fenced block found and response is not valid YAML"
-            ) from err
+        text = response
+    try:
+        document = read_text(text)
+    except ValueError as error:
+        where = "the YAML block" if blocks else "the response (no YAML block)"
+        raise ParseError(f"Cannot read {where}: {error}") from None
 
-    if not isinstance(parsed, dict):
-        raise ParseError(f"Parsed YAML is not a dict (got {type(parsed).__name__})")
+    def refused(message: str, *key_path: Key) -> ParseError:
+        return ParseError(str(text_refusal(document, message, *key_path)))
 
-    if "params" in parsed:
-        result = parsed["params"]
-        if not isinstance(result, dict):
-            raise ParseError(
-                f"'params' key is not a dict (got {type(result).__name__})"
+    parsed = document.data()
+    assert isinstance(parsed, dict)
+    # Keys as written: 42 is placed as 42, not as the text '42'.
+    others = [key for key in parsed if key != "params"]
+    if others:
+        names = ", ".join(map(str, others))
+        raise refused(f"The YAML holds keys besides params: {names}", others[0])
+    if "params" not in parsed:
+        raise refused("The YAML has no params")
+    result = parsed["params"]
+    if not isinstance(result, dict):
+        raise refused(f"params is not a map (got {type(result).__name__})", "params")
+    for name, value in result.items():
+        if not isinstance(name, str):
+            raise refused(
+                f"params: parameter name {name!r} is not text", "params", name
             )
-        return result
-
-    return parsed
+        if type(value) not in (str, int, float, bool):
+            raise refused(
+                f"params.{name}: a value is a number, text or a flag, "
+                f"not a {type(value).__name__}",
+                "params",
+                name,
+            )
+    return {str(name): value for name, value in result.items()}

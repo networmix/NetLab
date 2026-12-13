@@ -1,0 +1,46 @@
+units: {time: s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0, attrs: {rank: 1}}
+    C: {detection_time: 0, fib_update_time: 0, attrs: {rank: 2}}
+    D: {detection_time: 0, fib_update_time: 0}
+    E: {detection_time: 0, fib_update_time: 0, attrs: {rank: 3}}
+  links:
+    A-B: {ends: [A, B], capacity: 10, metric: 1}
+    B-D: {ends: [B, D], capacity: 10, metric: 1}
+    A-C: {ends: [A, C], capacity: 10, metric: 1}
+    C-D: {ends: [C, D], capacity: 10, metric: 1}
+    A-E: {ends: [A, E], capacity: 10, metric: 1}
+    E-D: {ends: [E, D], capacity: 10, metric: 1}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+    drain: {hard: exclude}
+demands:
+  gold: {source: A, destination: D, rate: 8}
+failures:
+  one-link: {links: '**', any: 1}
+  cd: {links: C-D}
+maintenance:
+  upgrade:
+    select: {nodes: [B, C, E]}
+    duration: 60
+    order: [attrs.rank]
+    drain: hard
+    gate: operating
+questions:
+  operating:
+    questions:
+      one-more:
+        type: placement
+        demands: gold
+        failures: [one-link]
+        max_loss: {gold: 0}
+  timed:
+    type: loss_over_time
+    demands: gold
+    horizon: 200
+    maintenance: [upgrade]
