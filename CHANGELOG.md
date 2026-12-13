@@ -1,10 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-13
 
 ### Breaking
 
-- **Dependencies**: Require NetLab-Model 0.3 (`>=0.3.0.dev1,<0.4`), NetGraph 0.28 (`>=0.28.0.dev2,<0.29`), and NetLab-TopoGen 0.9 (`>=0.9.0.dev1,<0.10`). The `sim` extra requires `netlab-sim[model]>=0.2.0.dev2,<0.3`.
+- **Dependencies**: Require NetLab-Model 0.3 (`>=0.3.0,<0.4`), NetGraph 0.28 (`>=0.28.0,<0.29`), and NetLab-TopoGen 0.9 (`>=0.9.0,<0.10`). The `sim` extra requires `netlab-sim[model]>=0.2.0,<0.3`.
 - **Execution**: NetLab now answers static model questions through the integrated NetGraph front end. Removed the old scenario batch and experiment executors, scenario-based build and run commands and branch model judge.
 - **Bandwidth**: The engine rounds available capacity down and offers up. A direction with positive capacity below one quantum is refused, including after a case reduces it. Placement and recorded replay use these rules.
 - **Scale dependencies**: A placement that reads a maximum-scale answer uses the search quantum. A different fixed resolution is refused.
