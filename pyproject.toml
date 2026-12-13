@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netlab"
-version = "0.7.0"
-description = "Metrics and analysis tools for NetGraph scenarios."
+version = "0.8.0.dev1"
+description = "In-process network model runs and metrics on run records."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
@@ -22,13 +22,11 @@ classifiers = [
 
 dependencies = [
     "numpy>=1.24",
-    "pandas>=2.0",
-    "matplotlib>=3.7",
-    "seaborn>=0.13",
     "scipy>=1.11",
-    "rich>=13.0",
-    "ngraph>=0.27.0,<0.28",
-    "netlab-topogen>=0.7.0,<0.8",
+    "ngraph>=0.28.0.dev2,<0.29",
+    "netlab-model>=0.3.0.dev1,<0.4",
+    "netlab-topogen>=0.9.0.dev1,<0.10",
+    "networkx>=3.4,<4",
     "pebble>=5.2.0,<6",
     "pyyaml>=6",
     "cairosvg>=2.7",
@@ -39,6 +37,7 @@ Repository = "https://github.com/networmix/NetLab"
 Changelog = "https://github.com/networmix/NetLab/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+sim = ["netlab-sim[model]>=0.2.0.dev2,<0.3"]
 dev = [
     # testing
     "pytest>=8",
@@ -49,7 +48,6 @@ dev = [
     # style + typing
     "ruff==0.11.13",
     "pyright==1.1.401",
-    "pandas-stubs",
     # pre-commit
     "pre-commit",
     # Package build and validation

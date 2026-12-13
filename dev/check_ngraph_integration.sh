@@ -87,7 +87,7 @@ import importlib.metadata
 import pathlib
 import subprocess
 import sys
-import _netgraph_core
+import netgraph_core
 import netlab
 import ngraph
 import netlab_topogen
@@ -103,9 +103,10 @@ for module, root in [(netlab, pathlib.Path.cwd()), (ngraph, ngraph_path), (netla
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root)
 print('Python:', sys.version)
 print('Core version:', importlib.metadata.version('netgraph-core'))
-print('Core extension:', _netgraph_core.__file__)
+core_files = netgraph_core.import_files()
+print('Core files:', *core_files)
 print('Core wheel SHA256:', hashlib.sha256(wheel.read_bytes()).hexdigest())
-assert pathlib.Path(_netgraph_core.__file__).is_relative_to(sys.prefix)
+assert all(path.is_relative_to(sys.prefix) for path in core_files)
 PY
 python -m pip freeze > "$run_dir/requirements-freeze.txt"
 

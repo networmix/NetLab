@@ -1,0 +1,47 @@
+# Two sites joined through two backbone planes. Per plane, path_a has
+# capacity 100 (metric 100) and path_b capacity $path_b (metric 200);
+# the data-center and access links have 500. Each direction offers 100 and
+# has its own capacity, so the largest scale is 2 * (100 + path_b) / 100:
+# 3 at the written path_b of 50.
+units: {resolution: 0.015625}
+vars: {path_b: 50}
+network:
+  nodes:
+    abc1_rsw: {}
+    abc1_fadu0: {}
+    abc1_fadu1: {}
+    bb_abc1_pl1: {}
+    bb_abc1_pl2: {}
+    bb_xyz1_pl1: {}
+    bb_xyz1_pl2: {}
+    xyz1_xsw0: {}
+    xyz1_xsw1: {}
+    xyz1_rsw: {}
+  links:
+    rsw_fadu0: {ends: [abc1_rsw, abc1_fadu0], capacity: 500, metric: 1}
+    rsw_fadu1: {ends: [abc1_rsw, abc1_fadu1], capacity: 500, metric: 1}
+    fadu0_bb: {ends: [abc1_fadu0, bb_abc1_pl1], capacity: 500, metric: 5}
+    fadu1_bb: {ends: [abc1_fadu1, bb_abc1_pl2], capacity: 500, metric: 5}
+    path_a1: {ends: [bb_abc1_pl1, bb_xyz1_pl1], capacity: 100, metric: 100}
+    path_a2: {ends: [bb_abc1_pl2, bb_xyz1_pl2], capacity: 100, metric: 100}
+    path_b1:
+      ends: [bb_abc1_pl1, bb_xyz1_pl1]
+      capacity: $path_b
+      metric: 200
+    path_b2:
+      ends: [bb_abc1_pl2, bb_xyz1_pl2]
+      capacity: $path_b
+      metric: 200
+    bb_xsw0: {ends: [bb_xyz1_pl1, xyz1_xsw0], capacity: 500, metric: 5}
+    bb_xsw1: {ends: [bb_xyz1_pl2, xyz1_xsw1], capacity: 500, metric: 5}
+    xsw0_rsw: {ends: [xyz1_xsw0, xyz1_rsw], capacity: 500, metric: 1}
+    xsw1_rsw: {ends: [xyz1_xsw1, xyz1_rsw], capacity: 500, metric: 1}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands:
+  east: {source: abc1_rsw, destination: xyz1_rsw, rate: 100}
+  west: {source: xyz1_rsw, destination: abc1_rsw, rate: 100}
+questions:
+  scale: {type: max_scale, resolution: 0.01, demands: [east, west]}

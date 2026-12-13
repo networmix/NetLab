@@ -1,0 +1,576 @@
+"""Verdicts read from model answers, each against a hand-derived value."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from fractions import Fraction
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import netlab_model as nm
+import pytest
+import yaml
+
+from netlab.artifacts import fingerprint
+from netlab.cli import _answer_line, _show_jobs, _study_label, main
+from netlab.jobs import ModelJob, run_jobs
+from netlab.metrics import model
+from netlab.metrics.model import (
+    WorstCase,
+    max_scale_factor,
+    placement_bandwidth,
+    scale_worst_case,
+)
+from netlab.run_record import check_observations
+from tests.record_samples import answer_of, cases_of
+
+MODELS = Path(__file__).parent / "data/models"
+FAILOVER = MODELS / "failover.yaml"
+BACKUP = MODELS / "backup_path.yaml"
+DIAMOND = MODELS / "placement_diamond.yaml"
+
+
+def _completed(records: dict) -> dict:
+    for record in records.values():
+        assert record["status"] == "completed", record["issues"]
+    return records
+
+
+@pytest.fixture(scope="module")
+def failover(tmp_path_factory):
+    out = tmp_path_factory.mktemp("failover")
+    job = ModelJob("failover", FAILOVER, out / "failover.json", workers=1)
+    return _completed(run_jobs([job]))["failover"]
+
+
+@pytest.fixture(scope="module")
+def backup(tmp_path_factory):
+    out = tmp_path_factory.mktemp("backup")
+    job = ModelJob("backup", BACKUP, out / "backup.json", workers=1)
+    return _completed(run_jobs([job]))["backup"]
+
+
+@pytest.fixture(scope="module")
+def diamonds(tmp_path_factory):
+    out = tmp_path_factory.mktemp("diamonds")
+    base = yaml.safe_load(DIAMOND.read_text())
+    base["failures"]["bd-down"] = {"links": "bd", "probability": 0.25}
+
+    margin = deepcopy(base)
+    margin["failures"]["one-link"] = {"links": "**", "any": 1}
+    margin["questions"] = {
+        "margin": {
+            "type": "max_scale",
+            "resolution": 0.01,
+            "demands": "d",
+            "failures": ["cut-bd"],
+        },
+        "ties": {
+            "type": "max_scale",
+            "resolution": 0.01,
+            "demands": "d",
+            "failures": ["one-link"],
+        },
+        "two_sets": {
+            "type": "max_scale",
+            "resolution": 0.01,
+            "demands": "d",
+            "failures": ["cut-bd", "bd-down"],
+        },
+    }
+
+    both = deepcopy(base)
+    both["questions"] = {
+        "both": {
+            "type": "placement",
+            "demands": "d",
+            "failures": ["bd-down"],
+            "scale": 1.2,
+            "max_loss": 0,
+            "max_utilization": 0.9,
+        }
+    }
+
+    states = deepcopy(base)
+    states["network"]["links"]["ac"]["capacity"] = 5
+    states["network"]["links"]["cd"]["capacity"] = 5
+    states["domains"]["net"]["drain"] = {"hard": "exclude"}
+    states["maintenance"] = {
+        "upgrade": {"select": {"nodes": ["B", "C"]}, "drain": "hard"}
+    }
+    one_at_a_time = {"upgrade": {"any": 1}}
+    states["questions"] = {
+        "kept": {
+            "type": "placement",
+            "demands": "d",
+            "failures": ["bd-down"],
+            "max_loss": 0,
+            "maintenance": one_at_a_time,
+        },
+        "flows": {
+            "type": "max_flow",
+            "source": "A",
+            "destination": ["B", "D"],
+            "mode": "pairwise",
+            "maintenance": one_at_a_time,
+        },
+    }
+    jobs = [
+        ModelJob("margin", margin, out / "margin.json", workers=1),
+        ModelJob("both", both, out / "both.json", workers=1),
+        ModelJob("states", states, out / "states.json", workers=1),
+    ]
+    return _completed(run_jobs(jobs))
+
+
+def _line(record: dict, question: str) -> str | None:
+    (outcome,) = [q for q in record["questions"] if q["name"] == question]
+    return _answer_line(record, outcome)
+
+
+def test_the_readme_shows_the_lines_the_cli_prints(backup):
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    (line,) = [text for text in readme.splitlines() if text.startswith("two_sets: ")]
+    assert line == f"two_sets: {_line(backup, 'two_sets')}"
+    # A question where every multiple fits is refused; it prints no line.
+    assert _line(backup, "margin_zero") is None
+    assert "`no traffic`" not in readme
+
+
+# Selecting a study and a question
+
+
+def _two_studies(tmp_path, order):
+    document = {
+        "units": {"resolution": 1},
+        "network": {
+            "nodes": {"A": {}, "B": {}},
+            "links": {"ab": {"ends": ["A", "B"], "capacity": 10}},
+        },
+        "domains": {
+            "net": {
+                "nodes": "**",
+                "forwarding": {
+                    "routing": "centralized_te",
+                    "admission": "controlled",
+                    "source_allocation": "optimized",
+                },
+            }
+        },
+        "demands": {"d": {"source": "A", "destination": "B", "rate": 10}},
+        "failures": {
+            "cut": {"links": "ab", "any": 1},
+            "partial": {"links": "ab", "probability": 0.25},
+        },
+        "questions": {
+            "placed": {"type": "placement", "demands": "d", "failures": list(order)}
+        },
+    }
+    name = "-".join(order)
+    job = ModelJob(name, document, tmp_path / f"{name}.json", workers=1)
+    return _completed(run_jobs([job]))[name]
+
+
+@pytest.mark.parametrize("order", [("cut", "partial"), ("partial", "cut")])
+def test_a_placement_reading_reads_the_named_study_in_any_order(tmp_path, order):
+    # Cutting ab always delivers nothing (area 0); a quarter chance of the cut
+    # keeps 3/4. The order of the question's failures changes no reading.
+    record = _two_studies(tmp_path, order)
+    assert (
+        placement_bandwidth(record, "placed", study="cut", probabilities=()).area == 0
+    )
+    partial = placement_bandwidth(record, "placed", study="partial", probabilities=())
+    assert partial.area == Fraction(3, 4)
+    first, second = order
+    with pytest.raises(
+        ValueError,
+        match=f"'placed' has studies {first!r}, {second!r}; name the one to read",
+    ):
+        placement_bandwidth(record, "placed", probabilities=())
+    with pytest.raises(ValueError, match="'placed' has no study 'drawn'"):
+        placement_bandwidth(record, "placed", study="drawn", probabilities=())
+
+
+@pytest.mark.parametrize("order", [("cut", "partial"), ("partial", "cut")])
+def test_an_objective_reads_the_study_it_names_and_locates_an_unnamed_one(
+    tmp_path, order
+):
+    from netlab.autoresearch.objective import ObjectiveFunction
+
+    record = _two_studies(tmp_path, order)
+    path = tmp_path / "objective.yml"
+
+    def objective(metric: str) -> ObjectiveFunction:
+        path.write_text(
+            f"direction: maximize\nprimary_metric: area\nmetrics:\n  area: {metric}\n",
+            encoding="utf-8",
+        )
+        return ObjectiveFunction(path)
+
+    named = "{reading: bandwidth_area, question: placed, study: partial}"
+    assert objective(named).evaluate(record).primary_value == Fraction(3, 4)
+    # Without a name the objective scores no study: not the first one written.
+    unnamed = objective("{reading: bandwidth_area, question: placed}")
+    with pytest.raises(
+        ValueError,
+        match=rf"Metric 'area': .*name the one to read \({path}:4:9\)",
+    ):
+        unnamed.evaluate(record)
+    absent = objective("{reading: bandwidth_area, question: placed, study: drawn}")
+    with pytest.raises(ValueError, match=rf"has no study 'drawn' \({path}:4:60\)"):
+        absent.evaluate(record)
+
+
+def test_a_study_name_in_several_maintenance_states_selects_none(diamonds):
+    # "kept" runs bd-down once with B drained and once with C drained.
+    record = diamonds["states"]
+    with pytest.raises(
+        ValueError, match="'kept' has study 'bd-down' in several maintenance states"
+    ):
+        placement_bandwidth(record, "kept", study="bd-down", probabilities=())
+
+
+def test_readings_refuse_another_schema_and_a_question_the_record_lacks(failover):
+    other = {**failover, "schema": "netlab-run/0"}
+    for read in (
+        lambda record: placement_bandwidth(record, "exact_links", probabilities=()),
+        lambda record: scale_worst_case(record, "margin_m3"),
+        lambda record: max_scale_factor(record, "margin_m3"),
+    ):
+        with pytest.raises(ValueError, match="is not a netlab-run/2 record"):
+            read(other)
+    # A misspelled name is not a question without an answer.
+    with pytest.raises(ValueError, match="The record has no question 'drwan'"):
+        placement_bandwidth(failover, "drwan", probabilities=())
+    with pytest.raises(ValueError, match="The record has no question 'drwan'"):
+        scale_worst_case(failover, "drwan")
+
+
+# Worst case and maximum scale
+
+
+def test_worst_case_is_the_least_scale_of_the_diamond(diamonds):
+    # Two paths of 11 carry 22 for an offer of 10 (11/5); with bd down one
+    # path carries 11 (11/10). Both are multiples of the resolution 1/100.
+    worst = scale_worst_case(diamonds["margin"], "margin")
+    assert worst == WorstCase(
+        "cut-bd",
+        [],
+        1,
+        [{"failure": "cut-bd", "effect": "down", "element": {"link": "bd"}}],
+        Fraction(11, 10),
+    )
+    assert max_scale_factor(diamonds["margin"], "margin") == Fraction(11, 10)
+    healthy = cases_of(diamonds["margin"], "margin")[0]
+    assert Fraction(healthy["scale"]) == Fraction(11, 5)
+
+
+def test_a_failed_source_is_excused_in_the_margin(failover):
+    # With M3 down its 10 Gb/s is excused, as placement excuses it. M1 then
+    # carries up to 66/60 and M2 up to 33/30: a physical limit of 11/10, a
+    # multiple of 1/100. The healthy case reads 11/10 too, and the first case
+    # wins the tie.
+    assert [case["scale"] for case in cases_of(failover, "margin_m3")] == [
+        "11/10",
+        "11/10",
+    ]
+    assert scale_worst_case(failover, "margin_m3") == WorstCase(
+        "m3", [], 0, [], Fraction(11, 10)
+    )
+    assert max_scale_factor(failover, "margin_m3") == Fraction(11, 10)
+
+
+def test_a_case_where_no_scale_fits_is_the_worst(backup):
+    # With mb and cb down, M reaches C but not B: no scale fits, though the
+    # other cases fit 5/4 or 28/25. It is the first such case.
+    worst = scale_worst_case(backup, "margin")
+    assert (worst.case, worst.scale) == (2, None)
+    assert [cause["element"] for cause in worst.causes] == [
+        {"link": "cb"},
+        {"link": "mb"},
+    ]
+    assert max_scale_factor(backup, "margin") is None
+
+
+def test_ties_go_to_the_first_case(diamonds, failover):
+    # Any one link of the diamond down leaves one path of 11 for 10: four
+    # cases at 11/10. The first, ab down, is the worst.
+    worst = scale_worst_case(diamonds["margin"], "ties")
+    assert (worst.case, worst.scale) == (1, Fraction(11, 10))
+    assert [cause["element"] for cause in worst.causes] == [{"link": "ab"}]
+    # Cutting m2 cuts M2 off (study cut, case 1); so does every single-link
+    # cut of one-link. The first study's case is the worst.
+    worst = scale_worst_case(failover, "margin_two")
+    assert (worst.study, worst.case, worst.scale) == ("cut", 1, None)
+
+
+def test_each_study_has_its_least_scale(backup):
+    # mb down (1/100) leaves the path through C: 90 for 80 is 9/8, and the
+    # largest multiple of 1/100 that fits is 28/25. mc down leaves mb: 100
+    # for 80, 5/4, as with nothing down.
+    worst = scale_worst_case(backup, "two_sets")
+    assert (worst.study, worst.case, worst.scale) == (
+        "mb-down",
+        1,
+        Fraction(28, 25),
+    )
+    minima = model._scale_minima(backup, "two_sets")
+    assert minima is not None
+    (first, least), (second, other) = minima.studies
+    assert (first["name"], least) == ("mb-down", worst)
+    assert other is not None and second["name"] == other.study == "mc-down"
+    assert (other.case, other.scale) == (0, Fraction(5, 4))
+
+
+def test_a_question_where_every_scale_fits_is_refused(failover, backup):
+    # A zero-rate demand fits every multiple in every case; with no up_to the
+    # grid has no largest one, and NetLab-Model refuses the question at itself.
+    for record in (failover, backup):
+        (outcome,) = [q for q in record["questions"] if q["name"] == "margin_zero"]
+        assert outcome["status"] == "refused"
+        (issue,) = outcome["issues"]
+        assert (issue["rule"], issue["message"]) == (
+            "invalid-question",
+            "question 'margin_zero': every multiple of resolution fits in each "
+            "case it judges, so there is no largest scale; write up_to to bound it",
+        )
+        assert [place["key_path"] for place in issue["places"]] == [
+            ["questions", "margin_zero"]
+        ]
+        assert scale_worst_case(record, "margin_zero") is None
+        assert max_scale_factor(record, "margin_zero") is None
+
+
+def test_worst_case_refuses_another_question_type(failover):
+    with pytest.raises(ValueError, match="is not a max_scale question"):
+        scale_worst_case(failover, "under_cut")
+    with pytest.raises(ValueError, match="has no question 'absent'"):
+        scale_worst_case(failover, "absent")
+    assert scale_worst_case({**failover, "status": "refused"}, "margin_m3") is None
+
+
+def _damaged(record: dict, question: str, change, *, reseal: bool) -> dict:
+    """The record with the question's answer changed, resealed or not."""
+    damaged = deepcopy(record)
+    (outcome,) = [q for q in damaged["questions"] if q["name"] == question]
+    document = outcome["observation"]["document"]
+    change(document["answers"][0]["result"])
+    if reseal:
+        outcome["expected"]["answer_sha256"] = fingerprint(document)
+    return damaged
+
+
+@pytest.mark.parametrize(
+    ("question", "reading"),
+    [
+        (
+            "under_cut",
+            lambda record, name: placement_bandwidth(
+                record, name, study="cut", probabilities=()
+            ),
+        ),
+        ("margin_two", scale_worst_case),
+        ("flow_cut", lambda record, _: model._checked(record)),
+    ],
+)
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda result: result.pop("studies"),
+        lambda result: result["studies"][0]["cases"].pop(),
+        lambda result: result["studies"][0].update(cases=[]),
+    ],
+    ids=["absent", "case", "empty"],
+)
+def test_readings_refuse_a_record_whose_answer_was_changed(
+    failover, question, reading, damage
+):
+    # Unsealed, NetLab-Model refuses the document or the request digest no
+    # longer matches it; resealed, the change leaves a document NetLab-Model
+    # refuses.
+    unsealed = _damaged(failover, question, damage, reseal=False)
+    with pytest.raises(ValueError, match=f"Question '{question}': "):
+        reading(unsealed, question)
+    resealed = _damaged(failover, question, damage, reseal=True)
+    with pytest.raises(ValueError, match=f"Question '{question}': answers "):
+        reading(resealed, question)
+
+
+def test_the_record_binds_each_answer_to_its_question_view_and_versions(failover):
+    def bind(change):
+        damaged = deepcopy(failover)
+        (outcome,) = [q for q in damaged["questions"] if q["name"] == "margin_m3"]
+        document = outcome["observation"]["document"]
+        change(document, outcome)
+        outcome["expected"]["answer_sha256"] = fingerprint(document)
+        return damaged
+
+    other = answer_of(failover, "under_cut")
+    one = "observation.document does not hold one max_scale answer to this question"
+    for change, message in (
+        (lambda doc, _: doc["answers"][0].update(question="margin_none"), one),
+        (
+            lambda doc, _: doc["provenance"].update(view_digest="sha256:" + "0" * 64),
+            "observation.document answers another model than the record's",
+        ),
+        (
+            lambda doc, _: doc["provenance"]["versions"].update(ngraph="0.0.0"),
+            "observation.document names other package versions than the record",
+        ),
+        # NetLab-Model refuses a second answer to one question.
+        (lambda doc, _: doc["answers"].append(deepcopy(doc["answers"][0])), "answers "),
+        (
+            lambda doc, outcome: outcome["observation"].update(kind="placement"),
+            "expected.kind does not match the observation",
+        ),
+        (lambda doc, _: doc["answers"].__setitem__(0, deepcopy(other)), one),
+    ):
+        with pytest.raises(ValueError, match=f"^Question 'margin_m3': {message}"):
+            check_observations(bind(change), complete=False)
+
+
+# Lines on netlab run and netlab build
+
+
+def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
+    assert _line(diamonds["margin"], "margin") == (
+        "scale 11/10 (worst: case 1, link bd down)"
+    )
+    # Each failure set and maintenance state gets its least scale.
+    assert _line(backup, "two_sets") == (
+        "scale 28/25 (worst: case 1 under mb-down, link mb down); "
+        "scale 28/25 under mb-down; scale 5/4 under mc-down"
+    )
+    assert _line(failover, "margin_two") == (
+        "no scale fits (worst: case 1 under cut, link m2 down); "
+        "no scale fits under cut; no scale fits under one-link"
+    )
+    assert _line(diamonds["states"], "kept") == (
+        "violated in 2 of 2 cases under bd-down during upgrade of B; "
+        "violated in 1 of 2 cases under bd-down during upgrade of C"
+    )
+    assert _line(failover, "flow_cut") is None
+    assert _line(failover, "healthy") is None
+    # A list of maintenance records also asks with none of them done.
+    assert _study_label(None, []) == " with no maintenance"
+
+
+def test_a_line_checks_the_answer_once(tmp_path):
+    # Sixteen failure sets each cut the only link: every study's case 1 has
+    # no fitting scale, and the first study's is the worst. One line checks
+    # the question's answers document once, not once per study.
+    names = [f"loss-{i:02}" for i in range(16)]
+    document = {
+        "network": {
+            "nodes": {"A": {}, "B": {}},
+            "links": {"ab": {"ends": ["A", "B"], "capacity": 11}},
+        },
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {"tm": {"source": "A", "destination": "B", "rate": 10}},
+        "failures": {name: {"links": "ab", "any": 1} for name in names},
+        "questions": {
+            "many": {
+                "type": "max_scale",
+                "resolution": 0.01,
+                "demands": "tm",
+                "failures": names,
+            }
+        },
+    }
+    job = ModelJob("many", document, tmp_path / "many.json", workers=1)
+    record = _completed(run_jobs([job]))["many"]
+    # Count NetLab-Model's check of the answers document.
+    visits = Mock(wraps=nm.build_answers)
+    with patch.object(nm, "build_answers", visits):
+        line = _line(record, "many")
+        assert visits.call_count == 1
+        # The command checks the row once and prints its line from that check.
+        visits.reset_mock()
+        _show_jobs([job], {"many": record}, identify_rows=False)
+        assert visits.call_count == 1
+    assert line.split("; ") == [
+        "no scale fits (worst: case 1 under loss-00, link ab down)",
+        *(f"no scale fits under {name}" for name in names),
+    ]
+
+
+def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
+    # The verdict follows the module's violating cases. The healthy reference
+    # is judged even when no draw lands on it.
+    assert _line(failover, "reference_lost") == (
+        "violated in the healthy reference (all 4 draws held)"
+    )
+    assert _line(failover, "no_draws_lost") == (
+        "violated in the healthy reference (0 draws)"
+    )
+    assert _line(failover, "no_draws") == "held in the healthy reference (0 draws)"
+    assert _line(failover, "drawn") == "held in 4 of 4 draws"
+    assert _line(failover, "sampled_links") == "violated in 11 of 16 draws"
+
+
+def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
+    document = yaml.safe_load(FAILOVER.read_text())
+    document["questions"] = {
+        name: document["questions"][name]
+        for name in ("reference_lost", "no_draws", "no_draws_lost")
+    }
+    (tmp_path / "drawn.yaml").write_text(yaml.safe_dump(document))
+    (tmp_path / "metro.yaml").write_text("physical: {M1: {attrs.kind: metro}}\n")
+    (tmp_path / "drawn.recipe.yaml").write_text(
+        "model: drawn.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
+    )
+    lines = [
+        "no_draws: held in the healthy reference (0 draws)",
+        "no_draws_lost: violated in the healthy reference (0 draws)",
+        "reference_lost: violated in the healthy reference (all 4 draws held)",
+    ]
+    main(["run", str(tmp_path / "drawn.yaml"), "--output-dir", str(tmp_path / "run")])
+    assert capsys.readouterr().out.splitlines() == [
+        str(tmp_path / "run" / "drawn.run.json"),
+        *lines,
+    ]
+    built = tmp_path / "build"
+    main(["build", str(tmp_path / "drawn.recipe.yaml"), "--output-dir", str(built)])
+    assert capsys.readouterr().out.splitlines() == [
+        str(built / "drawn.run.json"),
+        *(f"drawn: {line}" for line in lines),
+    ]
+
+
+def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
+    questions = (
+        "none",
+        "under_m3",
+        "under_cut",
+        "drawn",
+        "sampled_links",
+        "healthy",
+        "margin_none",
+        "margin_m3",
+        "flow_cut",
+    )
+    argv = ["run", str(FAILOVER), "--output-dir", str(tmp_path)]
+    for name in questions:
+        argv += ["--question", name]
+    main(argv)  # A violated bound is an answer: no exit status.
+    assert capsys.readouterr().out.splitlines() == [
+        str(tmp_path / "failover.run.json"),
+        "drawn: held in 4 of 4 draws",
+        "margin_m3: scale 11/10 (worst: case 0, no failure)",
+        "margin_none: scale 11/10",
+        "none: held",
+        "sampled_links: violated in 11 of 16 draws",
+        "under_cut: violated in 1 of 2 cases",
+        "under_m3: held in 2 of 2 cases",
+    ]
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(FAILOVER.read_text().replace("capacity: 66", "capacity: -1"))
+    with pytest.raises(SystemExit) as exit_status:
+        main(["run", str(bad), "--output-dir", str(tmp_path)])
+    assert exit_status.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [str(tmp_path / "bad.run.json")]
+    assert "capacity must be a nonnegative number" in captured.err

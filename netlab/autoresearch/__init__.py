@@ -1,1 +1,1 @@
-# LLM-assisted scenario generation and parameter searches.
+# Research projects, runs and sweeps on model documents.

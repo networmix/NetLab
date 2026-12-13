@@ -1,0 +1,386 @@
+"""Hand-derived observations from real in-process model runs."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import netlab_model as nm
+import ngraph.frontend as frontend
+import pytest
+import yaml
+
+import netlab.simulation as simulation
+from netlab.simulation import run_model
+
+DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
+
+
+@pytest.fixture
+def diamond():
+    return yaml.safe_load(DIAMOND.read_text(encoding="utf-8"))
+
+
+def _study(question):
+    assert question.answer is not None
+    (study,) = question.answer.studies
+    return study
+
+
+def test_python_api_does_not_invoke_executables(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Model execution attempted an external command")
+
+    monkeypatch.setattr("subprocess.Popen", forbidden)
+    (healthy,) = run_model(nm.read_model(DIAMOND), names="healthy").questions
+    assert _study(healthy).leaf_value("delivered", 0) == [10]
+
+
+def test_diamond_computed_and_kept_forwarding():
+    # Equal branches carry 5 each. A new route can send all 10 via C
+    # after B–D fails, but the kept route still sends 5 towards B.
+    record = run_model(nm.read_model(DIAMOND))
+    cut, healthy, stale = record.questions
+    assert [q.name for q in record.questions] == ["cut", "healthy", "stale"]
+    assert _study(healthy).leaf_value("delivered", 0) == [10]
+    for question, delivered, lost_path in ((cut, 10, 0), (stale, 5, 5)):
+        study = _study(question)
+        assert study.cases.causes == ((), (("cut-bd", "bd"),))
+        assert study.leaf_value("delivered", 0) == [10]
+        assert study.leaf_value("delivered", 1) == [delivered]
+        assert study.leaf_value("lost_path", 1) == [lost_path]
+
+
+def test_cost_diamond_only_keeps_requested_distribution(diamond):
+    from ngraph import Outputs
+
+    links = diamond["network"]["links"]
+    links["bd"]["capacity"] = 5
+    links["ac"]["metric"] = links["cd"]["metric"] = 2
+    diamond["demands"]["d"]["rate"] = 20
+    diamond["domains"]["net"]["forwarding"] = {
+        "routing": "centralized_te",
+        "admission": "controlled",
+        "source_allocation": "optimized",
+    }
+    model = nm.build_model(diamond)
+    for outputs in (None, Outputs(cost_distribution=True)):
+        record = run_model(model, names="healthy", outputs=outputs)
+        assert record.outputs == (Outputs() if outputs is None else outputs)
+        (question,) = record.questions
+        study = _study(question)
+        # The paths have bottlenecks of 5 and 11. Both saturate out of 20.
+        assert study.leaf_value("offered", 0) == [20]
+        assert study.leaf_value("delivered", 0) == [16]
+        rows = study.output("cost_distribution", 0)
+        if outputs is None:
+            assert rows is None
+        else:
+            (row,) = rows
+            # Metrics add along each path: 1+1 via B, 2+2 via C.
+            assert row.value.kind == "delivered_by_path_cost"
+            assert [
+                (b.physical_path_cost, b.delivered_units) for b in row.value.bins
+            ] == [(2, 5), (4, 11)]
+
+
+def test_capacity_question(diamond):
+    diamond["questions"]["capacity"] = {
+        "type": "max_flow",
+        "source": "A",
+        "destination": "D",
+        "failures": ["cut-bd"],
+    }
+    (capacity,) = run_model(nm.build_model(diamond), names="capacity").questions
+    study = _study(capacity)
+    # Each disjoint path carries 11 before B–D fails. Only one survives the cut.
+    assert study.value("flow", 0) == [22]
+    assert study.value("flow", 1) == [11]
+
+
+def test_exclude_limits_demand_and_capacity_paths(diamond):
+    # A->D has two disjoint paths. Excluding B removes the 11-unit path
+    # and leaves only the 3-unit path through C for each request type.
+    links = diamond["network"]["links"]
+    links["cd"]["capacity"] = 3
+    diamond["demands"]["d"].update(rate=10, exclude="B")
+    diamond["questions"]["flow"] = {
+        "type": "max_flow",
+        "source": "A",
+        "destination": "D",
+        "exclude": "B",
+    }
+
+    def readings():
+        flow, placement = run_model(
+            nm.build_model(diamond), names=("flow", "healthy"), workers=1
+        ).questions
+        return (
+            _study(flow).value("flow", 0),
+            _study(placement).leaf_value("delivered", 0),
+        )
+
+    assert readings() == ([3], [3])
+    del diamond["demands"]["d"]["exclude"], diamond["questions"]["flow"]["exclude"]
+    # The 10-unit offer is split 5/5, and only 3 of 5 survive on C–D.
+    assert readings() == ([14], [8])
+
+
+def test_positive_capacity_below_one_quantum_is_refused(diamond):
+    links = diamond["network"]["links"]
+    del links["ac"], links["cd"]
+    diamond["demands"]["d"]["rate"] = 2.5
+
+    def placement(capacity):
+        links["ab"]["capacity"] = capacity
+        (question,) = run_model(
+            nm.build_model(diamond), names="healthy", workers=1
+        ).questions
+        return question
+
+    too_small = placement(0.9)
+    assert too_small.status == "refused" and too_small.answer is None
+    (issue,) = too_small.refusals
+    assert issue.rule == "engine-refused"
+    assert issue.message == (
+        "capacity 0.9 on 'ab' is below one unit of the quantum 1 (units.resolution); "
+        "write resolution: 0.5 (1/2) or finer, or use auto; "
+        "at resolution 0.5 this capacity reads as 0.5"
+    )
+    assert [place.key_path for place in issue.places] == [
+        ("network", "links", "ab", "capacity")
+    ]
+    for capacity, delivered, lost_capacity, lost_path in ((0, 0, 0, 3), (1, 1, 2, 0)):
+        study = _study(placement(capacity))
+        assert study.leaf_value("offered", 0) == [3]
+        assert study.leaf_value("delivered", 0) == [delivered]
+        assert study.leaf_value("lost_capacity", 0) == [lost_capacity]
+        assert study.leaf_value("lost_path", 0) == [lost_path]
+
+
+@pytest.mark.parametrize(
+    ("limit", "within", "verdict"), [(1, 0, "violated"), (2, 10, "held")]
+)
+def test_model_answers_delay_bounds(tmp_path, limit, within, verdict):
+    source = tmp_path / "delay.yaml"
+    source.write_text(
+        DIAMOND.read_text()
+        .replace("capacity: 11", "capacity: 11, delay: 1")
+        .replace(
+            "questions:\n",
+            f"questions:\n  delay: {{type: placement, demands: d, max_delay: {limit}}}\n",
+        )
+    )
+    model = nm.read_model(source)
+    delayed, healthy = run_model(model, names=("delay", "healthy"), workers=1).questions
+    assert delayed.status == "answered" and delayed.answer is not None
+    assert delayed.answer.verdict == verdict
+    # Both paths have two one-unit hops. All ten units meet a limit of
+    # two, including equality, and none meet a limit of one.
+    (counts,) = _study(delayed).delay_within(0)
+    assert counts == nm.DelayWithin(
+        key=None, limit=limit, within=within, delivered=10, offered=10
+    )
+    assert _study(healthy).leaf_value("delivered", 0) == [10]
+
+
+def test_unanswered_scale_does_not_stop_later_questions(diamond):
+    diamond["questions"].update(
+        most={"type": "max_scale", "resolution": 0.01},
+        scaled={"type": "placement", "demands": "d", "scale": "most"},
+    )
+    model = nm.build_model(diamond)
+    record = run_model(model, names=("stale", "scaled"))
+    most, scaled, stale = record.questions
+    assert [(q.name, q.status) for q in record.questions] == [
+        ("most", "refused"),
+        ("scaled", "not_answered"),
+        ("stale", "answered"),
+    ]
+    assert most.answer is None and most.missing_inputs == ()
+    (issue,) = most.refusals
+    assert issue.rule == "presence"
+    assert (
+        issue.message
+        == "question 'most' must state demands. Write demands: '**' to select every demand"
+    )
+    assert issue.elements == ("most",)
+    assert [place.key_path for place in issue.places] == [("questions", "most")]
+    assert scaled.answer is None and scaled.refusals == ()
+    assert scaled.missing_inputs == ("most",)
+    # The independent kept split still delivers its five units through C.
+    assert _study(stale).leaf_value("delivered", 1) == [5]
+
+
+def test_question_refused_by_ask_beside_an_answer(diamond, monkeypatch):
+    diamond["questions"]["bad"] = {"type": "placement"}
+    model = nm.build_model(diamond)
+    clock = iter((100, 103, 105, 110, 113, 120))
+    monkeypatch.setattr(simulation, "perf_counter", clock.__next__)
+    record = run_model(model, names=("healthy", "bad"))
+    refused, answered = record.questions
+    assert (refused.duration, answered.duration, record.duration) == (2, 3, 20)
+    assert (refused.name, refused.status) == ("bad", "refused")
+    assert refused.answer is None and refused.missing_inputs == ()
+    (issue,) = refused.refusals
+    assert issue.rule == "presence"
+    assert (
+        issue.message
+        == "question 'bad' must state demands. Write demands: '**' to select every demand"
+    )
+    assert issue.elements == ("bad",)
+    assert [place.key_path for place in issue.places] == [("questions", "bad")]
+    assert (answered.name, answered.status) == ("healthy", "answered")
+    assert _study(answered).leaf_value("delivered", 0) == [10]
+
+
+def test_external_tables_are_passed_to_the_module(diamond):
+    diamond["questions"]["replayed"] = {
+        "type": "placement",
+        "demands": "d",
+        "failures": ["cut-bd"],
+        "forwarding": {"table": "snap"},
+    }
+    model = nm.build_model(diamond)
+    table = nm.build_results(
+        {
+            "results": {
+                "snap": {
+                    "model": {"digest": nm.view_digest(model), "producer": "hand"},
+                    "forwarding": [
+                        {
+                            "node": "A",
+                            "domain": "net",
+                            "destination": "D",
+                            "next_hops": [{"link": "ab"}],
+                        },
+                        {
+                            "node": "B",
+                            "domain": "net",
+                            "destination": "D",
+                            "next_hops": [{"link": "bd"}],
+                        },
+                        {
+                            "node": "D",
+                            "domain": "net",
+                            "destination": "D",
+                            "action": "receive",
+                        },
+                    ],
+                }
+            }
+        }
+    )
+    without_table = run_model(model, names="replayed")
+    assert without_table.questions[0].answer is None
+    assert without_table.questions[0].status != "answered"
+    for tables in (table, [table]):
+        record = run_model(model, names="replayed", results=tables)
+        assert record.results == (table if tables is table else (table,))
+        study = _study(record.questions[0])
+        # This table sends all 10 through B. It keeps zero after B–D fails.
+        assert study.leaf_value("delivered", 0) == [10]
+        assert study.leaf_value("delivered", 1) == [0]
+
+
+def test_run_record_preserves_settings_and_attached_outcomes(monkeypatch):
+    from ngraph import Outputs
+
+    calls = []
+    known_at_ask = []
+    attached = []
+    real_run = frontend.run
+    real_ask = nm.ask
+    real_attach = nm.attach
+
+    def observe(request, *, workers, outputs, evidence=False):
+        calls.append((request.question, workers, outputs, evidence))
+        return real_run(request, workers=workers, outputs=outputs, evidence=evidence)
+
+    def observe_ask(model, name, *, answers, results):
+        known_at_ask.append((name, dict(answers)))
+        return real_ask(model, name, answers=answers, results=results)
+
+    def observe_attach(model, request, result):
+        answer = real_attach(model, request, result)
+        attached.append(answer)
+        return answer
+
+    monkeypatch.setattr(frontend, "run", observe)
+    monkeypatch.setattr(nm, "ask", observe_ask)
+    monkeypatch.setattr(nm, "attach", observe_attach)
+    model = nm.read_model(DIAMOND)
+    outputs = Outputs(edge_reservations=True)
+    record = run_model(
+        model, names=iter(("stale", "healthy")), workers=2, outputs=outputs
+    )
+    assert record.model is model
+    assert record.names == ("stale", "healthy")
+    assert record.results is None
+    assert record.workers == 2 and record.outputs is outputs
+    # In memory NetGraph answers in its ordinary mode, without publication evidence.
+    assert calls == [("healthy", 2, outputs, False), ("stale", 2, outputs, False)]
+    assert [name for name, _ in known_at_ask] == ["healthy", "stale"]
+    assert known_at_ask[0][1] == {}
+    assert tuple(known_at_ask[1][1]) == ("healthy",)
+    assert known_at_ask[1][1]["healthy"] is attached[0]
+    assert record.questions[0].answer is attached[0]
+    assert math.isfinite(record.duration) and record.duration >= 0
+    for question, case, expected in zip(record.questions, (0, 1), (10, 5), strict=True):
+        assert question.status == "answered"
+        assert question.refusals == question.missing_inputs == ()
+        assert math.isfinite(question.duration)
+        assert 0 <= question.duration <= record.duration
+        answer = question.answer
+        assert isinstance(answer, nm.Answer)
+        assert answer.question == question.name and answer.q == 1
+        assert _study(question).leaf_value("delivered", case) == [expected]
+
+
+def test_run_model_keeps_netgraphs_ordinary_answer():
+    from ngraph import Outputs
+
+    # NetGraph's forwarding is an in-memory reading, and a cost no one asked
+    # for is not computed: the answer is NetGraph's, as asked.
+    model = nm.read_model(DIAMOND)
+    (healthy,) = run_model(
+        model, names="healthy", workers=1, outputs=Outputs(forwarding=True)
+    ).questions
+    assert healthy.status == "answered", healthy.refusals
+    readings = healthy.answer.native.outputs
+    assert readings.forwarding and readings.cost is None
+    assert _study(healthy).leaf_value("delivered", 0) == [10]
+
+
+def test_replay_refuses_final_path_costs():
+    from ngraph import Outputs
+
+    model = nm.read_model(DIAMOND)
+    record = run_model(
+        model, names=("healthy", "stale"), outputs=Outputs(cost_distribution=True)
+    )
+    healthy, stale = record.questions
+    assert healthy.status == "answered"
+    assert stale.status == "refused" and stale.answer is None
+    (refusal,) = stale.refusals
+    assert refusal.rule == "engine-refused"
+    assert refusal.message == (
+        "installed forwarding replay does not expose final path attribution, got True"
+    )
+    assert [place.key_path for place in refusal.places] == [("questions", "stale")]
+
+
+def test_empty_selection_on_model_without_questions(diamond):
+    diamond.pop("questions")
+    record = run_model(nm.build_model(diamond))
+    assert record.names == record.questions == ()
+    assert record.results is record.workers is None
+
+
+def test_unexpected_error_is_not_a_question_refusal(monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(frontend, "run", fail)
+    with pytest.raises(RuntimeError, match="^unexpected failure$"):
+        run_model(nm.read_model(DIAMOND), names="healthy")

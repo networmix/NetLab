@@ -1,0 +1,50 @@
+# Three sites send 60, 30 and 10 Gb/s to B over links of 66, 33 and 100 Gb/s.
+# The language has no failover: when M3 fails, its 10 Gb/s is excused, not
+# moved to M1 and M2. The demand set heavy offers 104 Gb/s from M3, more
+# than its link carries. tests/test_model_verdicts.py derives every answer.
+network:
+  nodes:
+    M1: {nodes: {r: {}}}
+    M2: {nodes: {r: {}}}
+    M3: {nodes: {r: {}}}
+    B: {nodes: {r: {}}}
+  links:
+    m1: {ends: [M1/r, B/r], capacity: 66}
+    m2: {ends: [M2/r, B/r], capacity: 33}
+    m3: {ends: [M3/r, B/r], capacity: 100}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  tm:
+    demands:
+      m1: {source: M1/r, destination: B/r, rate: 60}
+      m2: {source: M2/r, destination: B/r, rate: 30}
+      m3: {source: M3/r, destination: B/r, rate: 10}
+  zero: {source: M1/r, destination: B/r, rate: 0}
+  heavy: {source: M3/r, destination: B/r, rate: 104}
+failures:
+  m3: {nodes: M3, any: 1}
+  cut: {links: m2, any: 1}
+  one-link: {links: '**', any: 1}
+  never: {nodes: M3, probability: 0}
+  always: {nodes: M3, probability: 1}
+  any-link: {links: '**', probability: 0.25}
+questions:
+  none: {type: placement, demands: tm, max_loss: 0}
+  under_m3: {type: placement, demands: tm, failures: m3, max_loss: 0}
+  under_cut: {type: placement, demands: tm, failures: cut, max_loss: 0}
+  exact_links: {type: placement, demands: tm, failures: any-link, max_loss: 0}
+  drawn: {type: placement, demands: tm, failures: never, iterations: 4, seed: 7, max_loss: 0}
+  drawn_lost: {type: placement, demands: tm, failures: never, iterations: 4, seed: 7, scale: 1.2, max_loss: 0}
+  sampled_links: {type: placement, demands: tm, failures: any-link, iterations: 16, seed: 7, max_loss: 0}
+  reference_lost: {type: placement, demands: heavy, failures: always, iterations: 4, seed: 7, max_loss: 0}
+  no_draws: {type: placement, demands: tm, failures: never, iterations: 0, seed: 7, max_loss: 0}
+  no_draws_lost: {type: placement, demands: heavy, failures: never, iterations: 0, seed: 7, max_loss: 0}
+  healthy: {type: placement, demands: tm}
+  margin_none: {type: max_scale, resolution: 0.01, demands: tm}
+  margin_m3: {type: max_scale, resolution: 0.01, demands: tm, failures: m3}
+  margin_two: {type: max_scale, resolution: 0.01, demands: tm, failures: [cut, one-link]}
+  margin_zero: {type: max_scale, resolution: 0.01, demands: zero}
+  flow_cut: {type: max_flow, source: [M1/r, M2/r, M3/r], destination: B/r, mode: pairwise, failures: cut}
+  flow_m3: {type: max_flow, source: [M1/r, M2/r, M3/r], destination: B/r, mode: pairwise, failures: m3}
+  flow_mesh: {type: max_flow, source: [M2/r, B/r], destination: [M2/r, B/r], mode: pairwise, failures: cut}

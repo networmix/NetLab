@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -12,7 +11,6 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import networkx as nx
 
 from netlab.artifacts import atomic_path
-from netlab.results import find_step
 
 
 @dataclass
@@ -76,27 +74,6 @@ class GraphVisualizer(ABC):
         self.positions: Dict[str, Tuple[float, float]] = {}
         self.canvas_width: float = 0
         self.canvas_height: float = 0
-
-    @classmethod
-    def from_results(
-        cls,
-        results_path: Path,
-        style: Optional[StyleConfig] = None,
-        build_graph_step: str = "build_graph",
-    ) -> "GraphVisualizer":
-        """Load the graph exported by ``build_graph_step`` in a NetGraph result file."""
-        with open(results_path) as f:
-            results = json.load(f)
-
-        step = find_step(results, build_graph_step)
-        if step is None:
-            raise ValueError(
-                f"No {build_graph_step} step in results. Add BuildGraph to workflow."
-            )
-        graph_data = step["result"]["graph"]
-        graph = nx.node_link_graph(graph_data, edges="edges")
-
-        return cls(graph, style)
 
     @abstractmethod
     def layout(self) -> Dict[str, Tuple[float, float]]:
@@ -176,35 +153,6 @@ class GraphVisualizer(ABC):
 
         if png:
             self._write_png(output_path, scale=png_scale)
-
-    def render_svg_split(
-        self,
-        output_path: Path,
-        gap: float = 500,
-        max_components: int = 64,
-        min_component_size: int = 2,
-        png: bool = True,
-        png_scale: int = 2,
-    ) -> Optional[Path]:
-        """Stack disconnected components and render them to SVG, with optional PNG.
-
-        Ignore components smaller than ``min_component_size``. Return None when
-        fewer than two or more than ``max_components`` eligible components remain.
-        """
-        if not self.positions:
-            self.layout()
-
-        num_components = self.split_disconnected_components(
-            gap=gap,
-            max_components=max_components,
-            min_component_size=min_component_size,
-        )
-
-        if num_components <= 1:
-            return None
-
-        self.render_svg(output_path, png=png, png_scale=png_scale)
-        return output_path
 
     def _create_svg_root(self) -> ET.Element:
         """Create the SVG root element."""
@@ -433,84 +381,6 @@ class GraphVisualizer(ABC):
             max(ys) + padding,
         )
 
-    def split_disconnected_components(
-        self,
-        gap: float = 500,
-        max_components: int = 64,
-        min_component_size: int = 2,
-    ) -> int:
-        """Stack eligible components vertically, updating positions and canvas height.
-
-        Ignore components smaller than ``min_component_size``. Return the component
-        count (0 or 1 means no split); return 0 when the limit is exceeded.
-        """
-        if not self.positions:
-            return 0
-
-        # Find connected components (use undirected view for visual connectivity)
-        if self.graph.is_directed():
-            undirected = self.graph.to_undirected()
-        else:
-            undirected = self.graph
-
-        all_components = list(nx.connected_components(undirected))
-        components = [
-            comp for comp in all_components if len(comp) >= min_component_size
-        ]
-
-        if len(components) <= 1:
-            return len(components)
-        if len(components) > max_components:
-            return 0
-
-        positioned_components = []
-        for comp in components:
-            positioned_nodes = [n for n in comp if n in self.positions]
-            if positioned_nodes:
-                positioned_components.append(positioned_nodes)
-
-        if len(positioned_components) <= 1:
-            return len(positioned_components)
-
-        component_bounds = []
-        for nodes in positioned_components:
-            ys = [self.positions[n][1] for n in nodes]
-            xs = [self.positions[n][0] for n in nodes]
-            min_y, max_y = min(ys), max(ys)
-            min_x, max_x = min(xs), max(xs)
-            component_bounds.append(
-                {
-                    "nodes": nodes,
-                    "min_y": min_y,
-                    "max_y": max_y,
-                    "min_x": min_x,
-                    "max_x": max_x,
-                    "height": max_y - min_y,
-                }
-            )
-
-        component_bounds.sort(key=lambda c: c["min_y"])
-
-        current_y = self.style.canvas_padding
-        for comp_info in component_bounds:
-            y_offset = current_y - comp_info["min_y"] + self.style.node_radius
-
-            for node in comp_info["nodes"]:
-                x, y = self.positions[node]
-                self.positions[node] = (x, y + y_offset)
-
-            current_y += comp_info["height"] + gap + self.style.node_radius * 2
-
-        self.canvas_height = (
-            max(
-                current_y,
-                max(y for _, y in self.positions.values()) + self.style.node_radius,
-            )
-            + self.style.canvas_padding
-        )
-
-        return len(positioned_components)
-
 
 def layout_row(
     nodes: List[str],
@@ -523,47 +393,3 @@ def layout_row(
     if sort_key:
         nodes = sorted(nodes, key=sort_key)
     return {node: (start_x + i * spacing, y) for i, node in enumerate(nodes)}
-
-
-def layout_column(
-    nodes: List[str],
-    x: float,
-    start_y: float,
-    spacing: float,
-    sort_key: Optional[Callable[[str], Any]] = None,
-) -> Dict[str, Tuple[float, float]]:
-    """Return node positions in a vertical column, optionally ordered by ``sort_key``."""
-    if sort_key:
-        nodes = sorted(nodes, key=sort_key)
-    return {node: (x, start_y + i * spacing) for i, node in enumerate(nodes)}
-
-
-def layout_grid(
-    nodes: List[str],
-    start_x: float,
-    start_y: float,
-    cols: int,
-    spacing_x: float,
-    spacing_y: float,
-    sort_key: Optional[Callable[[str], Any]] = None,
-) -> Dict[str, Tuple[float, float]]:
-    """Return node positions in a grid with ``cols`` columns and the supplied spacing."""
-    if cols < 1:
-        raise ValueError("cols must be positive")
-    if sort_key:
-        nodes = sorted(nodes, key=sort_key)
-    positions = {}
-    for i, node in enumerate(nodes):
-        row, col = divmod(i, cols)
-        positions[node] = (start_x + col * spacing_x, start_y + row * spacing_y)
-    return positions
-
-
-def merge_layouts(
-    *layouts: Dict[str, Tuple[float, float]],
-) -> Dict[str, Tuple[float, float]]:
-    """Merge position mappings; later mappings override duplicate node IDs."""
-    result = {}
-    for layout in layouts:
-        result.update(layout)
-    return result

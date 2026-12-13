@@ -1,0 +1,160 @@
+"""Latency stretch over delivered paths against each pair's least healthy path cost."""
+
+from __future__ import annotations
+
+from collections.abc import Hashable, Iterable, Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+from numbers import Integral
+from typing import Any
+
+from .bandwidth import draw_count, nonnegative
+
+# The one reference of a stretch: each pair's least path cost in the healthy
+# network under the placement's transit rules, whatever path carried traffic.
+STRETCH_REFERENCE = "least_healthy_path_cost"
+
+
+@dataclass(frozen=True)
+class PathObservation:
+    pair: Hashable
+    cost: float | None
+    delivered: float | None
+
+
+@dataclass(frozen=True)
+class PathDraw:
+    paths: Iterable[PathObservation] | None
+    occurrences: int | None = 1
+
+
+@dataclass(frozen=True)
+class PathStretch:
+    healthy: dict[str, float] | None
+    draws: tuple[tuple[dict[str, float] | None, int], ...]
+    failures: dict[str, float] | None
+
+
+def _positive(paths: Iterable[PathObservation] | None) -> list[PathObservation] | None:
+    if paths is None:
+        return None
+    positive = []
+    for path in paths:
+        volume = nonnegative(path.delivered, "delivered volume")
+        if volume is None:
+            return None
+        if not volume:
+            continue
+        if path.cost is None:
+            return None
+        nonnegative(path.cost, "path cost")
+        positive.append(path)
+    return positive
+
+
+def _exact(value: float) -> Fraction:
+    """A caller's number as a fraction of Python integers.
+
+    NumPy integers become ``int``: ``Fraction`` would keep their fixed width
+    and overflow in later sums. Other reals give their exact integer ratio,
+    whose parts may themselves be NumPy integers (a Fraction built from one).
+    """
+    if isinstance(value, Integral):
+        return Fraction(int(value))
+    n, d = value.as_integer_ratio()
+    return Fraction(int(n), int(d))
+
+
+def _tails(
+    paths: list[PathObservation], references: Mapping[Hashable, float]
+) -> dict[str, float] | None:
+    # Exact ratios: a path at the reference cost has stretch exactly 1.
+    portions = []
+    for path in paths:
+        denominator = nonnegative(references.get(path.pair), "path reference")
+        if not denominator or path.cost is None:
+            return None
+        assert path.delivered is not None
+        portions.append(
+            (_exact(path.cost) / _exact(denominator), Fraction(str(path.delivered)))
+        )
+
+    portions.sort()
+    total = sum((weight for _, weight in portions), Fraction())
+    if not total:
+        return None
+    targets = iter(
+        (("p50", total / 2), ("p95", total * 95 / 100), ("p99", total * 99 / 100))
+    )
+    target = next(targets, None)
+    out = {}
+    seen = Fraction()
+    for stretch, weight in portions:
+        seen += weight
+        while target is not None and seen >= target[1]:
+            out[target[0]] = float(stretch)
+            target = next(targets, None)
+    for name, bound in (("SLO_1_2", Fraction(6, 5)), ("SLO_1_5", Fraction(3, 2))):
+        out[name] = float(
+            sum(weight for stretch, weight in portions if stretch <= bound) / total
+        )
+    out["best_path_share"] = float(
+        sum(weight for stretch, weight in portions if stretch == 1) / total
+    )
+    out["WES"] = float(
+        sum(weight * max(stretch - 1, Fraction()) for stretch, weight in portions)
+        / total
+    )
+    out["reference_coverage"] = 1.0
+    return out
+
+
+def _draw_median(values: Iterable[tuple[float, int]]) -> float:
+    ordered = sorted(values)
+    count = sum(n for _, n in ordered)
+    lower, upper = (count - 1) // 2, count // 2
+    seen = 0
+    endpoints = []
+    for value, n in ordered:
+        endpoints.extend(value for rank in (lower, upper) if seen <= rank < seen + n)
+        seen += n
+    return endpoints[0] / 2 + endpoints[1] / 2
+
+
+def latency_stretch(
+    healthy: Iterable[PathObservation] | None,
+    draws: Iterable[PathDraw],
+    *,
+    shortest: Mapping[Any, float],
+) -> PathStretch:
+    """Summarize volume-weighted paths, then weight each draw by its occurrence count.
+
+    ``shortest`` gives each pair's least healthy path cost, the one reference
+    (``STRETCH_REFERENCE``); a pair without one has no stretch.
+    """
+    healthy_paths = _positive(healthy)
+    references: Mapping[Hashable, float] = shortest
+
+    healthy_stats = _tails(healthy_paths, references) if healthy_paths else None
+    draw_stats = []
+    paths_unknown = False
+    for draw in draws:
+        if draw.occurrences is None:
+            paths_unknown = True
+            continue
+        count = draw_count(draw.occurrences)
+        if not count:
+            continue
+        paths = _positive(draw.paths)
+        stats = _tails(paths, references) if paths else None
+        paths_unknown |= paths is None or bool(paths and stats is None)
+        draw_stats.append((stats, count))
+
+    measured = [(stats, count) for stats, count in draw_stats if stats is not None]
+    failures = None
+    if healthy_stats is not None and not paths_unknown and measured:
+        failures = {
+            key: _draw_median((stats[key], count) for stats, count in measured)
+            for key in healthy_stats
+        }
+    return PathStretch(healthy_stats, tuple(draw_stats), failures)

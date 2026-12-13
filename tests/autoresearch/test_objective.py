@@ -1,458 +1,434 @@
-"""Tests for objective function module."""
+"""Objective parsing and scoring on published run records."""
 
 from __future__ import annotations
 
-import textwrap
+import re
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
+import yaml
 
 from netlab.autoresearch.objective import ObjectiveFunction
-from tests.result_samples import exported, msd
+from netlab.jobs import ModelJob, run_jobs
+from netlab.metrics.model import placement_bandwidth
+from tests.record_samples import max_scale_outcome, sample_record
 
-OBJECTIVE_YAML = textwrap.dedent("""\
-    direction: maximize
-    primary_metric: bac_auc
-    metrics:
-      alpha_star:
-        path: "steps.msd_baseline.result.alpha_feasible.value"
-      bac_auc:
-        path: "metrics.bac_auc"
-      total_cost:
-        path: "metrics.total_cost"
-    constraints:
-      - metric: alpha_star
-        operator: ">="
-        value: 1.0
-        name: "alpha_feasibility"
-""")
-
-OBJECTIVE_MINIMIZE_YAML = textwrap.dedent("""\
-    direction: minimize
-    primary_metric: total_cost
-    metrics:
-      alpha_star:
-        path: "steps.msd_baseline.result.alpha_feasible.value"
-      bac_auc:
-        path: "metrics.bac_auc"
-      total_cost:
-        path: "metrics.total_cost"
-    constraints: []
-""")
-
-OBJECTIVE_MULTI_CONSTRAINT_YAML = textwrap.dedent("""\
-    direction: maximize
-    primary_metric: bac_auc
-    metrics:
-      alpha_star:
-        path: "steps.msd_baseline.result.alpha_feasible.value"
-      bac_auc:
-        path: "metrics.bac_auc"
-      total_cost:
-        path: "metrics.total_cost"
-    constraints:
-      - metric: alpha_star
-        operator: ">="
-        value: 1.0
-        name: "alpha_feasibility"
-      - metric: total_cost
-        operator: "<="
-        value: 50.0
-        name: "cost_budget"
-""")
+DIAMOND = Path(__file__).parents[1] / "data/models/placement_diamond.yaml"
 
 
-def _make_results(alpha_star: float, bac_auc: float, total_cost: float) -> dict:
-    results = exported(msd(alpha_star))
-    results["metrics"] = {"bac_auc": bac_auc, "total_cost": total_cost}
-    return results
-
-
-@pytest.fixture()
-def obj_maximize(tmp_path: Path) -> ObjectiveFunction:
+def _objective(tmp_path: Path, data: dict) -> ObjectiveFunction:
     path = tmp_path / "objective.yml"
-    path.write_text(OBJECTIVE_YAML)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return ObjectiveFunction(path)
 
 
-@pytest.fixture()
-def obj_minimize(tmp_path: Path) -> ObjectiveFunction:
-    path = tmp_path / "objective.yml"
-    path.write_text(OBJECTIVE_MINIMIZE_YAML)
-    return ObjectiveFunction(path)
+def _record(questions: list[dict], *, totals: dict | None = None) -> dict:
+    return sample_record(questions, totals=totals)
 
 
-@pytest.fixture()
-def obj_multi_constraint(tmp_path: Path) -> ObjectiveFunction:
-    path = tmp_path / "objective.yml"
-    path.write_text(OBJECTIVE_MULTI_CONSTRAINT_YAML)
-    return ObjectiveFunction(path)
+def _scale(name: str, scalar: str | None, status: str = "answered") -> dict:
+    return max_scale_outcome(name, scalar, status=status)
 
 
-class TestExtractMetric:
-    def test_extract_alpha_star(self, obj_maximize: ObjectiveFunction) -> None:
-        """Extract metric: results dict, metric_key='alpha_star' -> exact float match."""
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        value = obj_maximize.extract_metric(results, "alpha_star")
-        assert value == 1.5
-
-    def test_extract_bac_auc(self, obj_maximize: ObjectiveFunction) -> None:
-        """Extract BAC: results dict, metric_key='bac_auc' -> exact float match."""
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        value = obj_maximize.extract_metric(results, "bac_auc")
-        assert value == 0.85
-
-    def test_extract_total_cost(self, obj_maximize: ObjectiveFunction) -> None:
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        value = obj_maximize.extract_metric(results, "total_cost")
-        assert value == 100.0
+SCALE_AND_POWER = {
+    "direction": "maximize",
+    "primary_metric": "a",
+    "metrics": {
+        "a": {"reading": "max_scale", "question": "scale_a"},
+        "power": {"reading": "power"},
+    },
+    "constraints": [{"metric": "power", "operator": "<=", "value": 40}],
+}
 
 
-class TestPrimaryMetricScore:
-    def test_maximize_higher_bac_scores_higher(
-        self, obj_maximize: ObjectiveFunction
-    ) -> None:
-        """direction=maximize, bac_auc 0.9 > 0.7 -> score(0.9) > score(0.7)."""
-        results_07 = _make_results(alpha_star=1.5, bac_auc=0.7, total_cost=100.0)
-        results_09 = _make_results(alpha_star=1.5, bac_auc=0.9, total_cost=100.0)
-
-        r07 = obj_maximize.evaluate(results_07)
-        r09 = obj_maximize.evaluate(results_09)
-
-        assert r09.score > r07.score
-        assert r09.primary_value == 0.9
-        assert r07.primary_value == 0.7
-
-    def test_minimize_lower_cost_scores_higher(
-        self, obj_minimize: ObjectiveFunction
-    ) -> None:
-        """direction=minimize, total_cost 100 and 200 -> score(100) > score(200)."""
-        results_100 = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        results_200 = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=200.0)
-
-        r100 = obj_minimize.evaluate(results_100)
-        r200 = obj_minimize.evaluate(results_200)
-
-        assert r100.score > r200.score
-        assert r100.primary_value == 100.0
-        assert r200.primary_value == 200.0
+def test_reads_the_named_question_and_checks_an_exact_limit(tmp_path):
+    objective = _objective(tmp_path, SCALE_AND_POWER)
+    assert objective.questions == {"scale_a": "max_scale"}
+    assert objective.needs_pricing
+    questions = [_scale("scale_b", "7"), _scale("scale_a", "5/2")]
+    at_limit = objective.evaluate(
+        _record(questions, totals={"capex": "3", "power": "40"})
+    )
+    assert (at_limit.status, at_limit.score, at_limit.violated_constraints) == (
+        "feasible",
+        Fraction(5, 2),
+        [],
+    )
+    assert at_limit.all_metrics == {"a": Fraction(5, 2), "power": Fraction(40)}
+    over = objective.evaluate(
+        _record(questions, totals={"capex": "3", "power": "81/2"})
+    )
+    assert (over.status, over.score, over.violated_constraints) == (
+        "infeasible",
+        Fraction(5, 2),
+        ["power_<=_40"],
+    )
 
 
-class TestConstraintPass:
-    def test_constraint_passes(self, obj_maximize: ObjectiveFunction) -> None:
-        """alpha_star >= 1.0 with alpha_star=1.5 -> feasible, no penalty."""
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_maximize.evaluate(results)
-
-        assert result.status == "feasible"
-        assert result.violated_constraints == []
-        # Score equals primary_value for maximize direction, no penalty
-        assert result.score == 0.85
-
-    def test_constraint_exact_boundary(self, obj_maximize: ObjectiveFunction) -> None:
-        """alpha_star >= 1.0 with alpha_star=1.0 -> feasible (boundary)."""
-        results = _make_results(alpha_star=1.0, bac_auc=0.85, total_cost=100.0)
-        result = obj_maximize.evaluate(results)
-
-        assert result.status == "feasible"
-        assert result.violated_constraints == []
+@pytest.mark.parametrize(
+    ("operator", "value", "feasible"),
+    [(">=", 3, True), (">=", "3.0001", False), ("==", 3, True), ("==", 2.5, False)],
+)
+def test_operators_compare_exact_values(tmp_path, operator, value, feasible):
+    data = {
+        "direction": "minimize",
+        "primary_metric": "a",
+        "metrics": {"a": {"reading": "max_scale", "question": "q"}},
+        "constraints": [
+            {"metric": "a", "operator": operator, "value": value, "name": "c"}
+        ],
+    }
+    result = _objective(tmp_path, data).evaluate(_record([_scale("q", "3")]))
+    assert result.score == -3 and result.primary_value == 3
+    assert result.status == ("feasible" if feasible else "infeasible")
 
 
-class TestConstraintFail:
-    def test_constraint_fails(self, obj_maximize: ObjectiveFunction) -> None:
-        """alpha_star >= 1.0 with alpha_star=0.8 -> infeasible, penalized score."""
-        results_feasible = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        results_infeasible = _make_results(
-            alpha_star=0.8, bac_auc=0.85, total_cost=100.0
+def test_decimal_limits_are_read_exactly(tmp_path):
+    data = {
+        **SCALE_AND_POWER,
+        "constraints": [{"metric": "a", "operator": "<=", "value": 0.1}],
+    }
+    (constraint,) = _objective(tmp_path, data).constraints
+    assert constraint.value == Fraction(1, 10)
+    assert constraint.value != Fraction(0.1)
+
+
+@pytest.mark.parametrize(
+    ("questions", "totals", "message"),
+    [
+        (
+            [_scale("scale_a", None)],
+            {"capex": "0", "power": "0"},
+            "'scale_a' has no feasible scale",
+        ),
+        (
+            [_scale("scale_a", None, "refused")],
+            {"capex": "0", "power": "0"},
+            "'scale_a' is refused",
+        ),
+        (
+            [_scale("scale_b", "1")],
+            {"capex": "0", "power": "0"},
+            "no question 'scale_a'",
+        ),
+        ([_scale("scale_a", "1")], None, "has no priced equipment totals"),
+    ],
+)
+def test_a_metric_without_a_value_is_an_error_naming_why(
+    tmp_path, questions, totals, message
+):
+    objective = _objective(tmp_path, SCALE_AND_POWER)
+    with pytest.raises(ValueError, match=message):
+        objective.evaluate(_record(questions, totals=totals))
+    # The same objective scores a record that has the values.
+    assert (
+        objective.evaluate(
+            _record([_scale("scale_a", "1")], totals={"capex": "0", "power": "0"})
+        ).score
+        == 1
+    )
+
+
+def test_a_question_of_another_type_is_refused(tmp_path):
+    objective = _objective(tmp_path, SCALE_AND_POWER)
+    question = _scale("scale_a", "1")
+    # An answer of another type than its request fails the record check.
+    question["observation"]["kind"] = "placement"
+    with pytest.raises(
+        ValueError, match="'scale_a': expected.kind does not match the observation"
+    ):
+        objective.evaluate(_record([question], totals={"capex": "0", "power": "0"}))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"metrics": {"a": {"path": "steps.x"}}}, "unknown keys: path"),
+        ({"metrics": {"a": {"reading": "alpha"}}}, "unknown reading 'alpha'"),
+        ({"metrics": {"a": {"reading": "max_scale"}}}, "needs a question"),
+        (
+            {"metrics": {"a": {"reading": "power", "question": "q"}}},
+            "takes no question",
+        ),
+        ({"direction": "up"}, "direction must be"),
+        ({"primary_metric": "b"}, "primary_metric 'b' not found"),
+        (
+            {"constraints": [{"metric": "a", "operator": "<", "value": 1}]},
+            "unsupported operator",
+        ),
+        (
+            {"constraints": [{"metric": "b", "operator": "<=", "value": 1}]},
+            "unknown metric 'b'",
+        ),
+        (
+            {"constraints": [{"metric": "a", "operator": "<=", "value": "inf"}]},
+            "must be a decimal number or a fraction, not 'inf'",
+        ),
+        ({"weights": {}}, "unknown keys: weights"),
+        (
+            {"metrics": {"a": {"reading": "max_scale", "question": "q", "study": "x"}}},
+            "reading 'max_scale' takes no study",
+        ),
+        (
+            {
+                "metrics": {
+                    "a": {"reading": "bandwidth_area", "question": "q", "study": 1}
+                }
+            },
+            "metric 'a': study must be text",
+        ),
+        (
+            {
+                "metrics": {
+                    "a": {"reading": "bandwidth_area", "question": "q", "levels": [0.9]}
+                }
+            },
+            "unknown keys: levels",
+        ),
+    ],
+)
+def test_undecided_objectives_are_refused(tmp_path, change, message):
+    base = {
+        "direction": "maximize",
+        "primary_metric": "a",
+        "metrics": {"a": {"reading": "max_scale", "question": "q"}},
+    }
+    _objective(tmp_path, base)  # the base itself is accepted
+    with pytest.raises(ValueError, match=message):
+        _objective(tmp_path, {**base, **change})
+
+
+@pytest.mark.timeout(120)
+def test_bandwidth_area_reads_the_placement_study(tmp_path):
+    record = run_jobs([ModelJob("d", DIAMOND, tmp_path / "d.json", workers=1)])["d"]
+    objective = _objective(
+        tmp_path,
+        {
+            "direction": "maximize",
+            "primary_metric": "stale",
+            "metrics": {
+                "stale": {"reading": "bandwidth_area", "question": "stale"},
+                "cut": {"reading": "bandwidth_area", "question": "cut"},
+            },
+        },
+    )
+    values = objective.evaluate(record).all_metrics
+    # Recomputed forwarding still delivers all 10 after the cut; kept
+    # forwarding delivers 5 of 10 in its only failure case.
+    assert values == {"stale": Fraction(1, 2), "cut": Fraction(1)}
+    reading = placement_bandwidth(record, "stale", probabilities=())
+    assert reading is not None and values["stale"] == Fraction(reading.area)
+    with pytest.raises(ValueError, match="'healthy' has no bandwidth reading"):
+        _objective(
+            tmp_path,
+            {
+                "direction": "maximize",
+                "primary_metric": "h",
+                "metrics": {"h": {"reading": "bandwidth_area", "question": "healthy"}},
+            },
+        ).evaluate(record)
+
+
+@pytest.mark.timeout(120)
+def test_bandwidth_area_of_several_studies_reads_the_named_one(tmp_path):
+    # `cut` asks under two studies: with B-D cut all 10 take A-C-D (area 1);
+    # with B-D and C-D cut in the only weighted case nothing arrives (area 0).
+    document = yaml.safe_load(DIAMOND.read_text())
+    document["failures"]["cut-two"] = {
+        "modes": [{"weight": 1, "failures": [{"links": "bd"}, {"links": "cd"}]}]
+    }
+    document["questions"] = {
+        "cut": {"type": "placement", "demands": "d", "failures": ["cut-bd", "cut-two"]}
+    }
+    job = ModelJob("two", document, tmp_path / "two.json", workers=1)
+    record = run_jobs([job])["two"]
+
+    def area(spec: dict) -> Fraction:
+        objective = _objective(
+            tmp_path,
+            {
+                "direction": "maximize",
+                "primary_metric": "a",
+                "metrics": {
+                    "a": {"reading": "bandwidth_area", "question": "cut", **spec}
+                },
+            },
         )
+        return objective.evaluate(record).all_metrics["a"]
 
-        r_feasible = obj_maximize.evaluate(results_feasible)
-        r_infeasible = obj_maximize.evaluate(results_infeasible)
-
-        assert r_infeasible.status == "infeasible"
-        assert "alpha_feasibility" in r_infeasible.violated_constraints
-        # Infeasible score must be less than feasible with same primary
-        assert r_infeasible.score < r_feasible.score
-
-
-class TestMultipleConstraints:
-    def test_one_pass_one_fail(self, obj_multi_constraint: ObjectiveFunction) -> None:
-        """alpha_star >= 1.0 passes, total_cost <= 50.0 fails -> infeasible,
-        violated_constraints lists the failing one by name.
-        """
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_multi_constraint.evaluate(results)
-
-        assert result.status == "infeasible"
-        assert "cost_budget" in result.violated_constraints
-        assert "alpha_feasibility" not in result.violated_constraints
-        assert len(result.violated_constraints) == 1
-
-    def test_both_pass(self, obj_multi_constraint: ObjectiveFunction) -> None:
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=30.0)
-        result = obj_multi_constraint.evaluate(results)
-
-        assert result.status == "feasible"
-        assert result.violated_constraints == []
-
-    def test_both_fail(self, obj_multi_constraint: ObjectiveFunction) -> None:
-        results = _make_results(alpha_star=0.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_multi_constraint.evaluate(results)
-
-        assert result.status == "infeasible"
-        assert "alpha_feasibility" in result.violated_constraints
-        assert "cost_budget" in result.violated_constraints
-        assert len(result.violated_constraints) == 2
-        # Penalty is 1e6 * 2
-        assert result.score == 0.85 - 2e6
+    assert (area({"study": "cut-bd"}), area({"study": "cut-two"})) == (1, 0)
+    # Without a name, or with a name the question does not ask, nothing is read.
+    for spec, message in (
+        (
+            {},
+            "Metric 'a': Question 'cut' has studies 'cut-bd', 'cut-two'; name the one",
+        ),
+        ({"study": "nope"}, "Metric 'a': Question 'cut' has no study 'nope'"),
+    ):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            area(spec)
 
 
-class TestMissingMetric:
-    def test_undefined_metric_key(self, obj_maximize: ObjectiveFunction) -> None:
-        """metric_key='nonexistent' -> raises KeyError with metric name."""
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        with pytest.raises(KeyError, match="nonexistent"):
-            obj_maximize.extract_metric(results, "nonexistent")
-
-    def test_missing_path_in_results(self, obj_maximize: ObjectiveFunction) -> None:
-        """Defined metric but path doesn't exist in results -> KeyError."""
-        results = exported(msd(1.5))
-        # bac_auc path is metrics.bac_auc — missing
-        with pytest.raises(KeyError, match="bac_auc"):
-            obj_maximize.extract_metric(results, "bac_auc")
-
-
-class TestObjectiveFromYAML:
-    def test_load_direction(self, obj_maximize: ObjectiveFunction) -> None:
-        assert obj_maximize.direction == "maximize"
-
-    def test_load_primary_metric(self, obj_maximize: ObjectiveFunction) -> None:
-        assert obj_maximize.primary_metric == "bac_auc"
-
-    def test_load_minimize(self, obj_minimize: ObjectiveFunction) -> None:
-        assert obj_minimize.direction == "minimize"
-        assert obj_minimize.primary_metric == "total_cost"
-
-    def test_full_roundtrip(self, tmp_path: Path) -> None:
-        """Load objective.yml, verify all fields match file contents."""
-        yaml_text = textwrap.dedent("""\
-            direction: minimize
-            primary_metric: total_cost
-            metrics:
-              alpha_star:
-                path: "steps.msd_baseline.result.alpha_feasible.value"
-              total_cost:
-                path: "metrics.total_cost"
-            constraints:
-              - metric: alpha_star
-                operator: ">="
-                value: 1.0
-                name: "alpha_check"
-              - metric: total_cost
-                operator: "<="
-                value: 500.0
-                name: "cost_cap"
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        obj = ObjectiveFunction(path)
-
-        assert obj.direction == "minimize"
-        assert obj.primary_metric == "total_cost"
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj.evaluate(results)
-        assert result.status == "feasible"
-        assert "alpha_star" in result.all_metrics
-        assert "total_cost" in result.all_metrics
-
-
-class TestScoreComputation:
-    def test_maximize_score_equals_primary(
-        self, obj_maximize: ObjectiveFunction
-    ) -> None:
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_maximize.evaluate(results)
-        assert result.score == 0.85
-
-    def test_minimize_score_negates_primary(
-        self, obj_minimize: ObjectiveFunction
-    ) -> None:
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_minimize.evaluate(results)
-        assert result.score == -100.0
-
-    def test_penalty_magnitude(self, obj_maximize: ObjectiveFunction) -> None:
-        """Infeasible result: score = primary - 1e6 * num_violations."""
-        results = _make_results(alpha_star=0.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_maximize.evaluate(results)
-        assert result.score == 0.85 - 1e6
-
-    def test_infeasible_always_below_feasible(
-        self, obj_maximize: ObjectiveFunction
-    ) -> None:
-        """The constraint penalty outweighs the BAC gain in this example."""
-        results_infeasible = _make_results(
-            alpha_star=0.1, bac_auc=0.99, total_cost=100.0
-        )
-        results_feasible = _make_results(alpha_star=1.5, bac_auc=0.01, total_cost=100.0)
-        r_inf = obj_maximize.evaluate(results_infeasible)
-        r_feas = obj_maximize.evaluate(results_feasible)
-        assert r_inf.score < r_feas.score
-
-
-class TestAllMetrics:
-    def test_all_metrics_present(self, obj_maximize: ObjectiveFunction) -> None:
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj_maximize.evaluate(results)
-        assert result.all_metrics == {
-            "alpha_star": 1.5,
-            "bac_auc": 0.85,
-            "total_cost": 100.0,
-        }
-
-
-class TestInvalidObjective:
-    def test_invalid_direction(self, tmp_path: Path) -> None:
-        yaml_text = textwrap.dedent("""\
-            direction: unknown
-            primary_metric: bac_auc
-            metrics:
-              bac_auc:
-                path: "workflow.bac"
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        with pytest.raises(ValueError, match="direction"):
-            ObjectiveFunction(path)
-
-    def test_primary_metric_not_in_metrics(self, tmp_path: Path) -> None:
-        yaml_text = textwrap.dedent("""\
-            direction: maximize
-            primary_metric: nonexistent
-            metrics:
-              bac_auc:
-                path: "workflow.bac"
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        with pytest.raises(ValueError, match="nonexistent"):
-            ObjectiveFunction(path)
-
-    def test_unsupported_operator(self, tmp_path: Path) -> None:
-        yaml_text = textwrap.dedent("""\
-            direction: maximize
-            primary_metric: bac_auc
-            metrics:
-              bac_auc:
-                path: "workflow.bac"
-            constraints:
-              - metric: bac_auc
-                operator: "!="
-                value: 0.5
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        with pytest.raises(ValueError, match="operator"):
-            ObjectiveFunction(path)
-
-
-class TestEqualityConstraint:
-    def test_eq_passes(self, tmp_path: Path) -> None:
-        yaml_text = textwrap.dedent("""\
-            direction: maximize
-            primary_metric: bac_auc
-            metrics:
-              bac_auc:
-                path: "metrics.bac_auc"
-              alpha_star:
-                path: "steps.msd_baseline.result.alpha_feasible.value"
-            constraints:
-              - metric: alpha_star
-                operator: "=="
-                value: 1.5
-                name: "exact_alpha"
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        obj = ObjectiveFunction(path)
-        results = _make_results(alpha_star=1.5, bac_auc=0.85, total_cost=100.0)
-        result = obj.evaluate(results)
-        assert result.status == "feasible"
-
-    def test_eq_fails(self, tmp_path: Path) -> None:
-        yaml_text = textwrap.dedent("""\
-            direction: maximize
-            primary_metric: bac_auc
-            metrics:
-              bac_auc:
-                path: "metrics.bac_auc"
-              alpha_star:
-                path: "steps.msd_baseline.result.alpha_feasible.value"
-            constraints:
-              - metric: alpha_star
-                operator: "=="
-                value: 1.5
-                name: "exact_alpha"
-        """)
-        path = tmp_path / "objective.yml"
-        path.write_text(yaml_text)
-        obj = ObjectiveFunction(path)
-        results = _make_results(alpha_star=2.0, bac_auc=0.85, total_cost=100.0)
-        result = obj.evaluate(results)
-        assert result.status == "infeasible"
-        assert "exact_alpha" in result.violated_constraints
-
-
-def test_named_step_order_and_none_feasible(tmp_path):
-    path = (
-        Path(__file__).resolve().parents[2]
-        / "research_projects/dc-bb-autoresearch/objective.yml"
+@pytest.mark.parametrize(
+    ("written", "status"),
+    [
+        ("39.9999999999999999", "infeasible"),
+        ('"39.9999999999999999"', "infeasible"),
+        ("40.0000000000000000", "feasible"),
+        ("4.0e+1", "feasible"),
+        ("0x28", "feasible"),
+        ('"119/3"', "infeasible"),
+        ("040.00", "feasible"),
+        ('"040.00"', "feasible"),
+    ],
+)
+def test_a_limit_keeps_the_digits_written_in_the_file(tmp_path, written, status):
+    # The float nearest 39.9999999999999999 is 40, so a float would let 40 W pass.
+    path = tmp_path / "objective.yml"
+    path.write_text(
+        "direction: maximize\n"
+        "primary_metric: a\n"
+        "metrics:\n"
+        "  a: {reading: max_scale, question: scale_a}\n"
+        "  power: {reading: power}\n"
+        "constraints:\n"
+        f"  - {{metric: power, operator: '<=', value: {written}}}\n",
+        encoding="utf-8",
     )
     objective = ObjectiveFunction(path)
-    assert (
-        objective.evaluate(exported(msd(3))).score
-        > objective.evaluate(exported(msd(1))).score
+    result = objective.evaluate(
+        _record([_scale("scale_a", "1")], totals={"capex": "0", "power": "40"})
     )
-    r = exported(
-        {"name": "unrelated", "step_type": "NetworkStats", "result": {}}, msd(3)
+    assert result.status == status
+    digits = written.strip('"')
+    if status == "infeasible" and digits.startswith("39"):
+        assert result.violated_constraints == [f"power_<=_{digits}"]
+
+
+@pytest.mark.parametrize(
+    ("written", "message"),
+    [
+        (".inf", "expected text, a boolean or a finite number"),
+        (".nan", "expected text, a boolean or a finite number"),
+        # The model language refuses what YAML 1.1 and 1.2 read differently.
+        ("1:30", "read differently by YAML 1.1 and 1.2"),
+        ("017", "read differently by YAML 1.1 and 1.2"),
+        ("4_0", "read differently by YAML 1.1 and 1.2"),
+        ("4e1", "read differently by YAML 1.1 and 1.2"),
+        ('"4_0"', "constraint 0 value must be a decimal number or a fraction, not"),
+        ("true", "constraint 0 value must be a decimal number or a fraction"),
+        ("[40]", "constraint 0 value must be a decimal number or a fraction"),
+    ],
+)
+def test_a_limit_must_be_a_finite_decimal(tmp_path, written, message):
+    path = tmp_path / "objective.yml"
+    path.write_text(
+        "direction: maximize\nprimary_metric: p\nmetrics: {p: {reading: power}}\n"
+        f"constraints: [{{metric: p, operator: '<=', value: {written}}}]\n",
+        encoding="utf-8",
     )
-    assert objective.evaluate(r).score == 3
-    r["steps"].reverse()
-    assert objective.evaluate(r).score == 3
-    with pytest.raises(ValueError, match="none_feasible"):
-        objective.evaluate(exported(msd(None, status="none_feasible")))
+    with pytest.raises(ValueError, match=message) as error:
+        ObjectiveFunction(path)
+    assert f"{path}:4:50" in str(error.value)
 
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-def test_nonfinite_objective_stays_refused(obj_maximize, value):
-    r = _make_results(1, value, 100)
-    with pytest.raises(ValueError, match="finite"):
-        obj_maximize.evaluate(r)
+_HEAD = "direction: maximize\nprimary_metric: a\nmetrics: {a: {reading: power}}\n"
 
 
-@pytest.mark.timeout(60)
-def test_reduced_generator_runs_through_real_objective():
-    from copy import deepcopy
+@pytest.mark.parametrize(
+    ("text", "message", "place"),
+    [
+        # A file that states nothing is not an objective.
+        ("false\n", "document must be a map", "1:1"),
+        (_HEAD + "direction: minimize\n", "duplicate YAML key 'direction'", "4:1"),
+        (_HEAD + "constraints: false\n", "constraints must be a list", "4:14"),
+        (_HEAD + "constraints: null\n", "null states nothing", "4:14"),
+        (
+            _HEAD + "constraints: [{}]\n",
+            "constraint 0 needs: metric, operator, value",
+            "4:15",
+        ),
+        (
+            "direction: maximize\nprimary_metric: [a]\nmetrics: {a: {reading: power}}\n",
+            "primary_metric must be text",
+            "2:17",
+        ),
+        (
+            "direction: maximize\nprimary_metric: q\nmetrics:\n  q: {reading: [power]}\n",
+            "metric 'q': reading must be text",
+            "4:16",
+        ),
+    ],
+)
+def test_an_objective_file_is_read_as_written_or_refused_at_its_place(
+    tmp_path, text, message, place
+):
+    path = tmp_path / "objective.yml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message) as error:
+        ObjectiveFunction(path)
+    assert f"{path}:{place}" in str(error.value)
 
-    import yaml
 
-    from netlab.autoresearch.scenario_generator import generate_scenario
-    from netlab.simulation import simulate
-    from tests.autoresearch.dcbb_samples import SmallDcBbScenarioConfig
+def test_constraints_may_be_left_out(tmp_path):
+    path = tmp_path / "objective.yml"
+    path.write_text(_HEAD)
+    assert ObjectiveFunction(path).constraints == []
 
-    config = SmallDcBbScenarioConfig()
-    document = generate_scenario(config)
-    objective = ObjectiveFunction(
-        Path(__file__).resolve().parents[2]
-        / "research_projects/dc-bb-autoresearch/objective.yml"
+
+@pytest.mark.timeout(120)
+def test_bandwidth_area_is_exact_when_a_third_of_the_paths_fails(tmp_path):
+    # Three equal paths carry 10 each; kept forwarding loses the one through B
+    # after its cut, so the only failure case delivers 20 of 30.
+    model = yaml.safe_load(DIAMOND.read_text(encoding="utf-8"))
+    model["network"]["nodes"]["E"] = {}
+    model["network"]["links"]["ae"] = {"ends": ["A", "E"], "capacity": 11}
+    model["network"]["links"]["ed"] = {"ends": ["E", "D"], "capacity": 11}
+    model["demands"]["d"]["rate"] = 30
+    record = run_jobs([ModelJob("t", model, tmp_path / "t.json", workers=1)])["t"]
+    reading = placement_bandwidth(record, "stale", probabilities=())
+    assert reading is not None and reading.area == Fraction(2, 3)
+    objective = _objective(
+        tmp_path,
+        {
+            "direction": "maximize",
+            "primary_metric": "stale",
+            "metrics": {"stale": {"reading": "bandwidth_area", "question": "stale"}},
+            "constraints": [{"metric": "stale", "operator": "==", "value": "2/3"}],
+        },
     )
-    outcome = simulate(yaml.safe_dump(document), require_traffic=True)
-    assert outcome.success, outcome.error
-    score = objective.evaluate(outcome.results)
-    assert score.status == "feasible" and score.score > 0
-    assert score.score == score.primary_value
-    disconnected = deepcopy(document)
-    for link in disconnected["network"]["links"]:
-        link["disabled"] = True
-    refused = simulate(yaml.safe_dump(disconnected), require_traffic=True)
-    assert refused.status == "failed" and "none_feasible" in refused.error
+    result = objective.evaluate(record)
+    assert (result.status, result.primary_value) == ("feasible", Fraction(2, 3))
+
+
+@pytest.mark.parametrize("order", [("area", "scale"), ("scale", "area")])
+def test_one_question_read_as_two_types_is_refused(tmp_path, order):
+    readings = {
+        "area": {"reading": "bandwidth_area", "question": "q"},
+        "scale": {"reading": "max_scale", "question": "q"},
+    }
+    data = {
+        "direction": "maximize",
+        "primary_metric": order[0],
+        "metrics": {name: readings[name] for name in order},
+    }
+    with pytest.raises(
+        ValueError, match="Question 'q' is read both as a placement and as a max_scale"
+    ):
+        _objective(tmp_path, data)
+
+
+def test_two_metrics_may_read_one_question_the_same_way(tmp_path):
+    objective = _objective(
+        tmp_path,
+        {
+            "direction": "maximize",
+            "primary_metric": "x",
+            "metrics": {
+                "x": {"reading": "max_scale", "question": "q"},
+                "y": {"reading": "max_scale", "question": "q"},
+            },
+        },
+    )
+    assert objective.questions == {"q": "max_scale"}

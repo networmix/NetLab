@@ -1,7 +1,0 @@
-{
-  "iters_fail": 1000,
-  "iters_total": 1001,
-  "unique_patterns": 577,
-  "tm_duration_total_sec": 0.1447767079807818,
-  "tm_duration_per_iter_sec": 0.00014463207590487693
-}
