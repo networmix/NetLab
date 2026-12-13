@@ -13,7 +13,7 @@ venv/bin/python -m dev.verify_metrics --output build/live-metrics
 ```
 
 Run `make check-ci` for formatting, lint, types and the full suite. Use
-the [development environment](../README.md#install) with `.[dev,sim]`.
+the [development environment](../docs/development.md) with `.[dev,sim]`.
 The shared sizing test needs TopoGen's geography extra, included in `dev`.
 
 ## What to check

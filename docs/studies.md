@@ -1,7 +1,9 @@
 # Studies in Python
 
-A study runs one model per row and compares variants to a baseline. Describe
-each row with a `ModelJob` and coordinates such as `design` and `seed`. Call
+A study runs one model per row and compares variants to a baseline. Use a
+[common failure law](failure_law.md) if the variants need to be compared on
+the same failure-rate scale. Describe each row with a `ModelJob` and
+coordinates such as `design` and `seed`. Call
 `readings(report)` before building or running any rows. It checks the report
 and returns the reading options to pass to every job.
 Save each example as a Python script and run it so the spawned workers
@@ -195,7 +197,8 @@ does not enable a metric whose required engine reading is unavailable.
 ## Pairing and results
 
 For recipes with gravity or hose traffic, install
-`netlab-topogen[geography]` as in [Install](../README.md#install).
+`netlab-topogen[geography]` as described in the [command-line
+guide](cli.md#build-and-run-generated-models).
 
 Reuse shared recipe results through ordinary Python variables. For example,
 pass the sized model a TopoGen recipe returned to each design's recipe with

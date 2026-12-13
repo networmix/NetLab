@@ -128,13 +128,12 @@ def _line(record: dict, question: str) -> str | None:
     return _answer_line(record, outcome)
 
 
-def test_the_readme_shows_the_lines_the_cli_prints(backup):
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-    (line,) = [text for text in readme.splitlines() if text.startswith("two_sets: ")]
+def test_cli_guide_shows_the_multi_study_scale_line(backup):
+    guide = (Path(__file__).resolve().parents[1] / "docs/cli.md").read_text()
+    (line,) = [text for text in guide.splitlines() if text.startswith("two_sets: ")]
     assert line == f"two_sets: {_line(backup, 'two_sets')}"
     # A question where every multiple fits is refused; it prints no line.
     assert _line(backup, "margin_zero") is None
-    assert "`no traffic`" not in readme
 
 
 # Selecting a study and a question

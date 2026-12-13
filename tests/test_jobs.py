@@ -31,14 +31,14 @@ from tests.record_samples import answer_of, units, with_wheel_identities
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 
 
-def test_readme_model_python_examples(tmp_path):
+def test_model_python_guide_examples(tmp_path):
     root = DIAMOND.parents[3]
-    readme = (root / "README.md").read_text()
+    guide = (root / "docs/python.md").read_text()
     copied = tmp_path / "tests/data/models/placement_diamond.yaml"
     copied.parent.mkdir(parents=True)
     shutil.copyfile(DIAMOND, copied)
     sections = [
-        readme.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+        guide.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
         for heading in (
             "Run a NetLab-Model model in Python",
             "Run model jobs in Python",

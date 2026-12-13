@@ -14,7 +14,7 @@
 - **Availability**: Normalize each case to the row's healthy delivery and cap the share at one. The healthy case contributes only its actual weight. Cost and power rates use each row's own healthy and reliable delivery.
 - **Paired tests**: **BREAKING** Use `compare_claims` with an explicit `alpha` in place of `paired_t`. Zero spread gives no p-value. `holm_adjust` keeps unavailable tests in the family. Equivalence needs a positive margin and two one-sided tests.
 - **Research projects**: **BREAKING** Use `netlab autoresearch init MODEL --output DIR`. Replace `base_scenario.yml` and placeholders with `base_model.yml` and model `vars`, or specify a `generator: module:function` returning a `Candidate` in `config.yml`. Set the mock seed there instead of using `run --seed`.
-- **Research objectives**: **BREAKING** Specify a `reading` and, for question metrics, a `question` in place of a result path. Constraints and scores use exact values. The log stores the exact score as `exact_score`. Infeasible candidates retain their score but cannot win. See [Search model variants](README.md#search-model-variants).
+- **Research objectives**: **BREAKING** Specify a `reading` and, for question metrics, a `question` in place of a result path. Constraints and scores use exact values. The log stores the exact score as `exact_score`. Infeasible candidates retain their score but cannot win. See [Search model variants](docs/variant_search.md).
 - **Research inputs**: Project YAML and proposals follow NetLab-Model syntax. Quote ambiguous values such as `on` or `4e1` when they mean text. Put proposed values under `params`. NetLab checks the default candidate before starting and refuses damaged logs, invalid notes and changed inputs on resume.
 - **Research runs**: The seeded mock resumes the same sequence of proposals across restarts. A resumed run finishes pending notes and rebuilds `best_hypothesis.yml`. The command prints newly logged entries.
 - **Parameter sweeps**: **BREAKING** Specify the project directory and `--output`. Use `sweep --param NAME` or `cross-sweep --params A B` for template parameters. Set draw counts in the model instead of using `--iterations`.
@@ -23,7 +23,7 @@
 
 ### Added
 
-- **Python**: [Run selected questions](README.md#run-a-netlab-model-model-in-python) and their prerequisites in process with `netlab.simulation.run_model`. Read attached answers, located refusals and missing inputs separately.
+- **Python**: [Run selected questions](docs/python.md#run-a-netlab-model-model-in-python) and their prerequisites in process with `netlab.simulation.run_model`. Read attached answers, located refusals and missing inputs separately.
 - **Jobs**: Run `ModelJob` rows with `run_jobs` or build them with `run_pipeline`. Workers run independently. NetLab publishes each record atomically and rejects overlapping destinations and symlink output files.
 - **Records**: Inspect the effective model, build steps, package versions, failure cases and metric versions. [Reuse checks](docs/run_record_identity.md) require complete answers and verifiable installations.
 - **Verdicts**: Both commands print placement verdicts, including the worst delay group for multi-case studies with traffic, and the least maximum scale across judged cases. A violated bound is a valid answer.

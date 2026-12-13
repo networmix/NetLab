@@ -13,10 +13,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from netlab_model import read_model
+from ngraph import Outputs
 
 from netlab.cli import main
 from netlab.jobs import _run_job
 from netlab.pipeline import _build_document
+from netlab.simulation import run_model
 from tests.record_samples import answer_of, cases_of, units
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,32 +80,85 @@ def _check_geography(record, *, steps=1):
     assert written["physical"]["A"]["attrs"]["kind"] == "metro"
 
 
-def test_readme_run_and_build_examples(tmp_path):
-    examples = (
-        (ROOT / "README.md")
-        .read_text()
-        .split("## Run and build models from the command line", 1)[1]
-        .split("\n## ", 1)[0]
-    )
-    run, verdicts, build = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
-    # The verdict example is followed by the lines it prints.
-    printed = examples.split(verdicts, 1)[1].split("```text\n", 1)[1].split("```")[0]
-    shutil.copytree(DIAMOND.parent, tmp_path / "tests/data/models")
+def _shell(cwd, script):
     env = {
         **os.environ,
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
     }
+    return subprocess.run(
+        ["bash", "-eu"],
+        cwd=cwd,
+        env=env,
+        input=script,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+
+def test_readme_duct_cut_quickstart(tmp_path):
+    examples = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, model, variants = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
+    cli_output, python_output = re.findall(r"```text\n(.*?)```", examples, re.DOTALL)
+    result = _shell(tmp_path, model + variants)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == cli_output
+
+    shared = read_model(tmp_path / "plans/shared.yaml")
+    (question,) = run_model(
+        shared, names=("duct-cut",), outputs=Outputs(loads=True)
+    ).questions
+    assert question.status == "answered"
+    (study,) = question.answer.studies
+    healthy_loads = study.load_rows(0, range(len(shared.links)))
+    assert {load.link: load.value for load in healthy_loads if load.from_ == "DC1"} == {
+        "a": 40,
+        "b": 40,
+    }
+
+    # One 100 Gb/s path can carry all 80 Gb/s. A cut to the shared duct
+    # removes both paths even at 200 Gb/s, while the bypass leaves b up.
+    for design, capacity, duct_links, duct_delivery in (
+        ("shared", 100, [{"link": "a"}, {"link": "b"}], 0),
+        ("upgraded", 200, [{"link": "a"}, {"link": "b"}], 0),
+        ("rerouted", 100, [{"link": "a"}], 80),
+    ):
+        record = _read(tmp_path / f"records/{design}.run.json")
+        assert record["status"] == "completed", record["issues"]
+        model_document = yaml.safe_load(record["provenance"]["model"]["document"])
+        links = model_document["network"]["links"]
+        assert {
+            name: link["capacity"] for name, link in links.items()
+        } == dict.fromkeys(("a", "b", "c", "d"), capacity)
+        for question, down, delivered in (
+            ("single-link", [{"link": "a"}], 80),
+            ("duct-cut", duct_links, duct_delivery),
+        ):
+            answer = answer_of(record, question)
+            assert (answer["q"], answer["rate_unit"]) == (1, "Gb/s")
+            healthy, failed = cases_of(record, question)
+            assert (healthy["index"], failed["index"]) == (0, 1)
+            assert healthy["down"]["links"] == []
+            assert failed["down"]["links"] == down
+            assert units(healthy) == [80]
+            assert units(failed) == [delivered]
+
+    (code,) = re.findall(r"```python\n(.*?)```", examples, re.DOTALL)
+    (tmp_path / "delivery.py").write_text(code, encoding="utf-8")
+    result = _shell(tmp_path, "python delivery.py")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == python_output
+
+
+def test_cli_guide_run_examples(tmp_path):
+    examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
+    run, verdicts, _ = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
+    # The verdict example is followed by the lines it prints.
+    printed = examples.split(verdicts, 1)[1].split("```text\n", 1)[1].split("```")[0]
+    shutil.copytree(DIAMOND.parent, tmp_path / "tests/data/models")
     out = tmp_path / "build/cli/records"
-    for script, code in ((run, 1), (verdicts, 0), (build, 0)):
-        result = subprocess.run(
-            ["bash", "-eu"],
-            cwd=tmp_path,
-            env=env,
-            input=script,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+    for script, code in ((run, 1), (verdicts, 0)):
+        result = _shell(tmp_path, script)
         assert result.returncode == code, result.stderr
         if code:
             assert (
@@ -113,7 +169,17 @@ def test_readme_run_and_build_examples(tmp_path):
     _healthy(_read(out / "good.run.json"))
     bad = _read(out / "bad.run.json")
     assert bad["status"] == "refused" and bad["issues"][0]["rule"] == "range"
-    metro = _read(out / "metro.run.json")
+
+
+def test_cli_guide_build_example_runs_on_its_own(tmp_path):
+    examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
+    _, _, build = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
+    fixture = tmp_path / DIAMOND.relative_to(ROOT)
+    fixture.parent.mkdir(parents=True)
+    shutil.copyfile(DIAMOND, fixture)
+    result = _shell(tmp_path, build)
+    assert result.returncode == 0, result.stderr
+    metro = _read(tmp_path / "build/cli/records/metro.run.json")
     _check_geography(metro)
     _healthy(metro)
 

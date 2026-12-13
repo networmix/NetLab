@@ -1,4 +1,4 @@
-"""The README's research example runs as shown and prints what it says."""
+"""The variant search guide's example runs and prints the documented results."""
 
 from __future__ import annotations
 
@@ -19,11 +19,10 @@ ROOT = Path(__file__).parents[2]
 @pytest.mark.slow
 @pytest.mark.timeout(300)
 def test_search_example_prints_the_documented_results(tmp_path, monkeypatch):
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = text[text.index("## Search model variants") :]
-    section = section[: section.index("\n## ", 1)]
-    code, printed = re.findall(r"```(?:python|text)\n(.*?)```", section, re.DOTALL)
-    (session,) = re.findall(r"```console\n(.*?)```", section, re.DOTALL)
+    guide = ROOT / "docs/variant_search.md"
+    text = guide.read_text(encoding="utf-8")
+    code, printed = re.findall(r"```(?:python|text)\n(.*?)```", text, re.DOTALL)
+    (session,) = re.findall(r"```console\n(.*?)```", text, re.DOTALL)
     command, *shown = session.splitlines()
     fixture = Path("tests/data/models/mini_dcbb.yaml")
     (tmp_path / fixture.parent).mkdir(parents=True)
@@ -31,7 +30,7 @@ def test_search_example_prints_the_documented_results(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        exec(compile(code, "README.md", "exec"), {"__name__": "__main__"})
+        exec(compile(code, str(guide), "exec"), {"__name__": "__main__"})
     assert output.getvalue() == printed
     assert printed == "0 2.0\n50 3.0\n100 4.0\n"
     prompt, program, *args = shlex.split(command)

@@ -12,7 +12,7 @@ An in-process run writes no files and starts no subprocesses. NetLab keeps
 the requested output flags, model, input tables, worker budget, ordered
 outcomes and wall times in memory. Use `run_model` for engine diagnostics
 such as `forwarding` that cannot be published in a job record.
-See the [Python example](../README.md#run-a-netlab-model-model-in-python).
+See the [Python guide](../docs/python.md#run-a-netlab-model-model-in-python).
 
 ## Worker processes
 
@@ -232,7 +232,7 @@ establish the implementation or a required input, do not claim a matching
 run. Replaying a calculation does not reproduce wall times or establish
 an identical reuse key.
 
-After running the [job example](../README.md#run-model-jobs-in-python), save
+After running the [job example](../docs/python.md#run-model-jobs-in-python), save
 this as a Python script and run it from the same directory. It checks the
 effective YAML before passing it to a new job, without reading the original
 model file. It prints `[5]`.
