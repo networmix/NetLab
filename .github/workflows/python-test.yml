@@ -6,6 +6,8 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      CI_PIP_REQUIREMENT: pip==26.3.1
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
@@ -19,7 +21,7 @@ jobs:
       - name: Build both distributions
         run: |
           python -m venv venv
-          venv/bin/python -m pip install --upgrade pip build
+          venv/bin/python -m pip install --upgrade "$CI_PIP_REQUIREMENT" build
           venv/bin/python -m build --outdir "$RUNNER_TEMP/netlab-dist" .
           venv/bin/python -m build --outdir "$RUNNER_TEMP/netlab-dist" ui
       - name: Verify the installed wheels
@@ -63,10 +65,12 @@ jobs:
           ui=("$dist"/netlab_ui-*.whl)
           browser="$RUNNER_TEMP/netlab-browser"
           python -m venv "$browser"
+          "$browser/bin/python" -m pip install --upgrade "$CI_PIP_REQUIREMENT"
           cd "$RUNNER_TEMP"
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/netlab-chromium"
           "$browser/bin/python" -m pip install -c "$GITHUB_WORKSPACE/dev/requirements-ci.txt" \
             "${core[0]}" "${ui[0]}[sim]" playwright==1.55.0
+          "$browser/bin/python" -m pip check
           "$browser/bin/python" -m playwright install --with-deps chromium
           cp "$GITHUB_WORKSPACE/ui/tests/browser_smoke.py" .
           "$browser/bin/python" -I browser_smoke.py
