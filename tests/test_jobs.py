@@ -25,7 +25,6 @@ from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
-from netlab.pipeline import model_questions
 from netlab.results import Quantity
 from tests.record_samples import answer_of, units, with_wheel_identities
 
@@ -1001,7 +1000,11 @@ def test_pipeline_records_a_refused_build_beside_a_valid_row(tmp_path):
     good = _job(tmp_path, "good")
     rows = (replace(bad, recipe=({"invalid": {}},)), good)
     records = run_jobs(
-        rows, steps={"invalid": Step(_invalid_build, writes=("network.links",))}
+        rows,
+        steps={
+            "invalid": Step(_invalid_build, writes=("network.links",)),
+            "unused": Step(lambda model: model),
+        },
     )
     assert records["bad"].status == "refused"
     assert records["bad"].issues[0]["rule"] == "range"
@@ -1011,19 +1014,8 @@ def test_pipeline_records_a_refused_build_beside_a_valid_row(tmp_path):
     assert _amounts(records["good"], "healthy") == [10]
 
 
-def test_model_questions_lists_and_answers_leaves_not_groups(tmp_path):
+def test_model_job_lists_and_answers_leaves_not_groups(tmp_path):
     model = DIAMOND.with_name("question_group.yaml")
-    assert model_questions(model, (), {}) == {
-        "healthy": "placement",
-        "night/fit": "placement",
-        "night/grow": "max_scale",
-    }
-    assert model_questions(model, (), {}, selectors=("/night/grow", "**/grow")) == {
-        "/night/grow": "max_scale",
-        "**/grow": "max_scale",
-    }
-    with pytest.raises(ValueError, match="must name one row"):
-        model_questions(model, (), {}, selectors=("night/*",))
     job = ModelJob("group", model, tmp_path / "group.json", workers=1)
     result = run_jobs([job])[job.row]
     assert list(result) == [
@@ -1038,7 +1030,7 @@ def test_model_questions_lists_and_answers_leaves_not_groups(tmp_path):
     assert result["night/grow"].cases[0].scale == 2
 
 
-def test_fixture_regeneration_uses_model_questions(tmp_path):
+def test_fixture_regeneration_publishes_answered_questions(tmp_path):
     root = DIAMOND.parents[3]
     text = (root / "tests/data/README.md").read_text()
     (block,) = re.findall(r"```python\n(.*?)```", text, re.DOTALL)

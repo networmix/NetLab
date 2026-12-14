@@ -17,10 +17,6 @@ if TYPE_CHECKING:
     from .metrics.model import DelayCase, WorstCase
     from .results import Batch, Run
 
-_DEADLINE = (
-    "The timeout applies to TopoGen recipe execution and to the model job. "
-    "The project's Python generator runs before these stages."
-)
 _RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
 
 
@@ -379,106 +375,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Run one row per seed of a single model file, its drawn time questions "
         "reseeded in the row's model",
     )
-
-    ap_auto = sub.add_parser(
-        "autoresearch",
-        help="Search model variants",
-        description=(
-            "Propose, run and score model variants or sweep template parameters."
-        ),
-    )
-    auto_sub = ap_auto.add_subparsers(dest="auto_command", required=True)
-    from .autoresearch.backend import SUPPORTED_BACKENDS
-    from .autoresearch.cli import autoresearch_init, autoresearch_run
-
-    ap_auto_init = auto_sub.add_parser(
-        "init", help="Create a project whose parameters are a model's vars"
-    )
-    ap_auto_init.add_argument("base_model", type=Path, help="Model file to vary")
-    ap_auto_init.add_argument(
-        "--output", type=Path, required=True, help="New project directory"
-    )
-    ap_auto_init.add_argument(
-        "--question",
-        default=None,
-        help="max_scale question to maximize when the model has several",
-    )
-    ap_auto_init.set_defaults(func=autoresearch_init)
-
-    ap_auto_run = auto_sub.add_parser(
-        "run", help="Propose, run and score candidates; resumes from the log"
-    )
-    ap_auto_run.add_argument("project_dir", type=Path, help="Project directory")
-    ap_auto_run.add_argument(
-        "--backend",
-        default="mock",
-        choices=SUPPORTED_BACKENDS,
-        help="Proposal backend (default: the offline seeded mock)",
-    )
-    ap_auto_run.add_argument("--model", default=None, help="Backend model name")
-    ap_auto_run.add_argument(
-        "--openai-base-url", default=None, help="Base URL of the OpenAI-compatible API"
-    )
-    ap_auto_run.add_argument(
-        "--backend-bin", default=None, help="Executable of a CLI-backed backend"
-    )
-    ap_auto_run.add_argument("--max-experiments", type=int, default=50)
-    ap_auto_run.add_argument(
-        "--timeout",
-        type=float,
-        default=600,
-        help=f"Limit in seconds for each candidate. {_DEADLINE}",
-    )
-    ap_auto_run.add_argument(
-        "--workers", type=int, default=None, help="NetGraph threads per candidate"
-    )
-    ap_auto_run.set_defaults(func=autoresearch_run)
-
-    def _sweep_parser(name: str, help_text: str) -> argparse.ArgumentParser:
-        parser = auto_sub.add_parser(name, help=help_text)
-        parser.add_argument("project_dir", type=Path, help="Project directory")
-        parser.add_argument(
-            "--output", type=Path, required=True, help="Sweep directory (resumable)"
-        )
-        parser.add_argument(
-            "--timeout",
-            type=float,
-            default=None,
-            help=f"Limit in seconds for each point. {_DEADLINE}",
-        )
-        parser.add_argument(
-            "--processes", type=int, default=1, help="Points run at once"
-        )
-        parser.add_argument(
-            "--workers", type=int, default=None, help="NetGraph threads per point"
-        )
-        return parser
-
-    ap_auto_sweep = _sweep_parser(
-        "sweep", "Run each value of one parameter, the others at default"
-    )
-    ap_auto_sweep.add_argument("--param", required=True, help="Parameter to vary")
-
-    def _cmd_autoresearch_sweep(args: argparse.Namespace) -> None:
-        from netlab.autoresearch.cli import autoresearch_sweep
-
-        autoresearch_sweep(args, [args.param])
-
-    ap_auto_sweep.set_defaults(func=_cmd_autoresearch_sweep)
-
-    ap_auto_cross = _sweep_parser(
-        "cross-sweep", "Run every pair of values of two parameters"
-    )
-    ap_auto_cross.add_argument(
-        "--params", nargs=2, required=True, metavar="NAME", help="Two parameters"
-    )
-
-    def _cmd_autoresearch_cross_sweep(args: argparse.Namespace) -> None:
-        from netlab.autoresearch.cli import autoresearch_sweep
-
-        autoresearch_sweep(args, list(args.params))
-
-    ap_auto_cross.set_defaults(func=_cmd_autoresearch_cross_sweep)
 
     args = ap.parse_args(argv)
     try:

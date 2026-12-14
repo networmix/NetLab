@@ -18,7 +18,6 @@ from .jobs import (
     _error,
     _input,
     _JobRecord,
-    _limit,
     _plain,
     _read_error,
     _read_input,
@@ -100,94 +99,6 @@ def _restore_places(issues: list[dict], authored: dict[str, dict]) -> None:
                 and (match := authored.get(repr(place["key_path"]))) is not None
             ):
                 place.update(match)
-
-
-def model_questions(
-    start: Mapping[str, object] | Path,
-    recipe: Recipe,
-    steps: Mapping[str, Step],
-    *,
-    timeout: float | None = None,
-    selectors: Iterable[str] = (),
-) -> dict[str, str]:
-    """Build a model and return the types for selectors or all canonical leaves.
-
-    In a worker process and within one build deadline: a model file is read, a
-    recipe runs on the built start with only the steps it uses, and the final
-    model supplies the question types. A build past ``timeout``
-    seconds is stopped and refused.
-    """
-    from .tasks import TaskQueue
-
-    limit = _limit(timeout, "Build timeout")
-    # As a job does: copy the start to a plain document or path for the worker.
-    start = _input(start, "Model", files=True)
-    if not isinstance(start, (Path, dict)):
-        raise ValueError("Model must be a path or a document")
-    entries = tuple(recipe)
-    normalized = _input(entries, "Recipe", files=True)
-    used = _used_steps(entries, steps)
-    if not isinstance(selectors, Iterable) or isinstance(
-        selectors, (str, bytes, Mapping)
-    ):
-        raise ValueError("selectors must be an iterable of question names")
-    names = tuple(_input(tuple(selectors), "Selectors"))
-    if not all(type(name) is str for name in names):
-        raise ValueError("selectors must be question names")
-    with TaskQueue(1) as queue:
-        future = queue.submit(
-            _model_questions, start, normalized, used, selectors=names, timeout=limit
-        )
-        try:
-            return future.result()
-        except TimeoutError:
-            assert limit is not None
-            raise ValueError(f"Build exceeded its {limit:g} s limit") from None
-
-
-def _model_questions(
-    start: Mapping[str, object] | Path,
-    recipe: Sequence,
-    steps: Mapping[str, Step],
-    *,
-    selectors: Iterable[str] = (),
-) -> dict[str, str]:
-    from netlab_model import build_model, read_model
-    from netlab_topogen import run
-
-    def prepare_start() -> Model:
-        return read_model(start) if isinstance(start, Path) else build_model(start)
-
-    try:
-        if recipe:
-            model, _ = run(recipe, steps=steps, start=prepare_start())
-        else:
-            model = prepare_start()
-    except Exception as error:
-        # The provider's refusal may not cross the process boundary as it is.
-        raise ValueError(str(error)) from None
-    if selectors:
-        from .results import _resolve
-
-        kinds = model.questions.column("type")
-        selected = {}
-        for selector in selectors:
-            name = _resolve(model, selector)
-            (row,) = model.questions.rows((name,))
-            selected[selector] = str(kinds.value_at(int(row)))
-        return selected
-    return _question_types(model)
-
-
-def _question_types(model: Model) -> dict[str, str]:
-    table = model.questions
-    groups = table.column("is_group")
-    kinds = table.column("type")
-    return {
-        name: str(kinds.value_at(row))
-        for row, name in enumerate(table.addresses)
-        if not groups.value_at(row)
-    }
 
 
 def _used_steps(recipe: Iterable[object], steps: Mapping[str, Step]) -> dict[str, Step]:

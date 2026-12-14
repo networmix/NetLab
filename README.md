@@ -156,7 +156,6 @@ Each delivery has an exact `amount` and the model's rate `unit`.
 - [Compare designs in a study][studies] with [metrics][metrics] for delivery,
   equipment cost, power and the largest demand multiplier the routing policy can support.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
-- [Search model variants][search] by sweeping parameters or scoring proposed designs.
 
 [NetLab-Model][model] defines the model and its questions. [NetGraph][graph]
 solves placement and capacity questions, [NetLab-TopoGen][topogen] generates
@@ -172,7 +171,6 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [studies]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/studies.md
 [metrics]: https://github.com/networmix/NetLab/blob/v0.8.0/metrics.md
 [time]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/time_runs.md
-[search]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/variant_search.md
 [model]: https://github.com/networmix/NetLab-Model/blob/v0.3.0/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/v0.28.0/README.md
 [topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md

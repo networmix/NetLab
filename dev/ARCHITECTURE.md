@@ -269,47 +269,6 @@ typed coordinates. It passes the declared scalar claims to
 observations. See the [study guide](../docs/studies.md) and
 [metric reference](../metrics.md).
 
-## Research runs
-
-Autoresearch turns parameter values into a `Candidate` (`autoresearch/project.py`):
-the base model with the values as its `vars` (`Model.with_vars`), written by
-the model module, or the project generator's document or recipe. Project files
-and proposals are read with the model module's document reader, so their
-refusals carry the file place, and the files `init` and the mock backend write
-quote every text (`autoresearch/_documents.py`). `run_candidates` submits every candidate as a
-`ModelJob` through `run_jobs`. The objective (`autoresearch/objective.py`)
-scores the published run through `metrics/model.py`: `scale_worst_case`, `placement_bandwidth`
-and `equipment_totals`. The default candidate is built once at startup in a
-worker process, within the build deadline (`pipeline.model_questions`: a model
-file read, a recipe run with only the steps it names, as a row's build sends
-them), and the objective's question selectors are resolved on that model.
-The research loop (`autoresearch/runner.py`) runs the
-loaded project it is given, with an absolute directory, and gives that project
-to the seeded mock backend with each request (the mock holds none; the seed is
-read only from the project's `config`, which the log identity includes). It rebuilds
-its history, best entry (on exact scores), reflection schedule and memory from
-the project directory when resuming. Only a deterministic backend such as
-the seeded mock guarantees the same proposal for the same prompt and project.
-A reflection records the memory it started from in
-`memory/reflection.json` until it is applied, so one that was interrupted or
-whose notes could not be saved is redone from the same notes before the next
-proposal. A failed retry stops the run with the update still due.
-
-Sweeps (`autoresearch/sweep.py`) use the same candidate, run and scoring
-functions and log format. Each sweep has its own output directory.
-Both runs and sweeps bind the log to a fingerprint of the project files,
-settings and installed packages. The log entry's `inputs` holds the
-digests collected independently at submission by `candidate_inputs`.
-Before scoring, `score_entry` checks the ordered file reads in
-`Run.build["input_files"]` when present, followed by `Run.input_files`.
-It compares each digest with the submitted digest for its path, including
-repeated reads of the same path. A mismatch prevents
-scoring. When reusing a result, NetLab checks the saved input digests again.
-Log rows and notes are JSON objects of
-known fields, each written once and of its kind (`check_fields`, `read_json`);
-one check per record kind (`check_row`, the log metadata check, `check_note`)
-runs on read and before every write.
-
 The [DC–BB study](../experiments/dc_bb_interconnect/README.md)
 reads the checked placement cases and draws the physical topology from
 the effective model in the run.
@@ -321,4 +280,3 @@ the effective model in the run.
 | Run records and observation checks | [run_record.py](../netlab/run_record.py) |
 | Model studies and metric readings | [study.py](../netlab/study.py), [metrics/](../netlab/metrics/) |
 | Failure laws from model declarations | [failure_law.py](../netlab/failure_law.py) |
-| Research projects, runs and sweeps | [project.py](../netlab/autoresearch/project.py), [runner.py](../netlab/autoresearch/runner.py), [sweep.py](../netlab/autoresearch/sweep.py) |

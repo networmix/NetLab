@@ -10,7 +10,8 @@ answers. The placement diamond runs through `run` and `run_jobs`.
 | `models/backup_path.yaml` | One demand with a backup path and independent link failures: a placement bound and the least scale of each failure set |
 | `models/delay_bound.yaml` | One demand over three cable routes of different delay: per-case delay readings, worst groups, draws and a zero-weight reference |
 | `models/question_group.yaml` | A placement and a maximum-scale question inside a named group |
-| `models/square_mesh.yaml`, `models/mini_dcbb.yaml` | Research base models whose capacity reads a `vars` value; their hand-derived largest scales are in the file comments |
+| `models/square_mesh.yaml` | Pairwise traffic and the capacity limit of one thin link |
+| `models/mini_dcbb.yaml` | Two backbone planes with two paths per plane and an authored change in path capacity |
 
 To regenerate the diamond fixture, save this script in the repository
 root and run it there. The recipe sets the bandwidth quantum to `1/4096`

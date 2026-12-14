@@ -329,34 +329,3 @@ def recheck_run_packages(expected: Mapping[str, str | None]) -> list[str]:
         if reason := identity.get("reuse_refusal"):
             reasons.append(f"{package}: {reason}")
     return reasons
-
-
-def package_versions() -> dict[str, dict[str, Any]]:
-    """Identify the installed producers' revisions, including editable contents.
-
-    The producers are those a run record names, NetLab-Sim included; one
-    that is not installed is left out.
-    """
-    packages = {}
-    for name in _RUN_MODULES:
-        try:
-            package = distribution(name)
-        except PackageNotFoundError:
-            continue
-        record: dict[str, Any] = {"version": package.version}
-        direct_url = package.read_text("direct_url.json")
-        if direct_url:
-            record["source"] = json.loads(direct_url)
-            if record["source"].get("dir_info", {}).get("editable"):
-                spec = find_spec(name.replace("-", "_"))
-                if spec is None or not spec.submodule_search_locations:
-                    raise ValueError(f"Cannot fingerprint editable package {name}")
-                files = {}
-                for location in spec.submodule_search_locations:
-                    root = Path(location)
-                    for path in sorted(root.rglob("*")):
-                        if path.is_file() and path.suffix in {".py", ".so", ".pyd"}:
-                            files[str(path.relative_to(root))] = sha256_file(path)
-                record["content_sha256"] = fingerprint(files)
-        packages[name] = record
-    return packages

@@ -102,6 +102,26 @@ def test_capacity_question(diamond):
     assert study.value("flow", 1) == [11]
 
 
+@pytest.mark.parametrize(
+    ("filename", "variable", "capacity", "expected"),
+    [
+        ("square_mesh.yaml", "thin", 1, 1),
+        ("square_mesh.yaml", "thin", 3, 2),
+        ("mini_dcbb.yaml", "path_b", 50, 3),
+        ("mini_dcbb.yaml", "path_b", 100, 4),
+    ],
+)
+def test_authored_variants_keep_their_scale(filename, variable, capacity, expected):
+    # In the mesh, each pair offers one unit directly. The smallest link
+    # capacity sets the scale. In the backbone, each direction offers 100
+    # across two planes with a capacity of 100 + path_b each.
+    model = nm.read_model(DIAMOND.with_name(filename)).with_vars({variable: capacity})
+    outcome = run(model)["scale"]
+    assert outcome.status == "answered"
+    (case,) = outcome.cases
+    assert case.scale == expected
+
+
 def test_exclude_limits_demand_and_capacity_paths(diamond):
     # A->D has two disjoint paths. Excluding B removes the 11-unit path
     # and leaves only the 3-unit path through C for each request type.

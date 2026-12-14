@@ -6,15 +6,11 @@ import json
 import logging
 import re
 import sys
-from importlib.metadata import PackageNotFoundError
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-import netlab.autoresearch.cli as research_cli
-from netlab import ModelJob, artifacts, pipeline, read_run, run_jobs
-from netlab.artifacts import package_versions
+from netlab import ModelJob, pipeline, read_run, run_jobs
 from netlab.cli import main
 from netlab.log_config import configure_from_env, set_global_log_level
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
@@ -108,96 +104,8 @@ def test_the_environment_log_level_is_refused_by_its_name(
         netlab.setLevel(level)
 
 
-def test_research_commands_reach_their_handlers_directly(monkeypatch, tmp_path):
-    called = []
-
-    def handler(args):
-        called.append(args)
-
-    monkeypatch.setattr(research_cli, "autoresearch_init", handler)
-    main(["autoresearch", "init", str(DIAMOND), "--output", str(tmp_path / "p")])
-    (args,) = called
-    assert args.func is handler
-
-
-class _Installed:
-    """A distribution's metadata with a version and no install source."""
-
-    def __init__(self, version: str) -> None:
-        self.version = version
-
-    def read_text(self, name: str) -> None:
-        return None
-
-
-def _installed(monkeypatch, versions: dict[str, str]) -> None:
-    def distribution(name: str) -> _Installed:
-        if name not in versions:
-            raise PackageNotFoundError(name)
-        return _Installed(versions[name])
-
-    monkeypatch.setattr(artifacts, "distribution", distribution)
-
-
-def test_resume_identities_follow_the_installed_simulator(monkeypatch, tmp_path):
-    from netlab.autoresearch.experiment_log import ExperimentLog
-    from netlab.autoresearch.project import bind_log
-
-    base = {
-        "netlab": "1",
-        "netlab-model": "2",
-        "netlab-topogen": "3",
-        "ngraph": "4",
-        "netgraph-core": "5",
-    }
-    _installed(monkeypatch, base)
-    assert package_versions() == {name: {"version": v} for name, v in base.items()}
-    _installed(monkeypatch, {**base, "netlab-sim": "0.2"})
-    assert package_versions()["netlab-sim"] == {"version": "0.2"}
-    # A research log begun with one Sim continues only with that Sim.
-    log, project = ExperimentLog(tmp_path), SimpleNamespace(inputs={}, config={})
-    bind_log(log, project, {})  # type: ignore[arg-type]
-    bind_log(log, project, {})  # type: ignore[arg-type]
-    for sim, change in (("0.3", "0.2 -> 0.3"), (None, "0.2 -> not installed")):
-        _installed(monkeypatch, base if sim is None else {**base, "netlab-sim": sim})
-        with pytest.raises(ValueError, match=f"netlab-sim {re.escape(change)}"):
-            bind_log(log, project, {})  # type: ignore[arg-type]
-
-
-def test_model_questions_reads_the_start_once_and_uses_the_returned_model(monkeypatch):
-    import netlab_model as nm
-    import netlab_topogen
-
-    read_model = nm.read_model
-    result = nm.build_model({"questions": {"planned": {"type": "placement"}}})
-    opened = []
-
-    def read(path):
-        model = read_model(path)
-        opened.append((path, model))
-        return model
-
-    def unexpected_build(*args, **kwargs):
-        pytest.fail("the question probe rebuilt a validated model")
-
-    def run(recipe, *, steps, start):
-        assert opened and start is opened[0][1]
-        return result, []
-
-    monkeypatch.setattr(nm, "read_model", read)
-    monkeypatch.setattr(nm, "build_model", unexpected_build)
-    monkeypatch.setattr(netlab_topogen, "run", run)
-    assert pipeline._model_questions(
-        DIAMOND, ({"step": {}},), {}, selectors=("/planned",)
-    ) == {"/planned": "placement"}
-    assert [path for path, _ in opened] == [DIAMOND]
-
-
 @pytest.mark.parametrize("from_file", [False, True], ids=["mapping", "file"])
-@pytest.mark.parametrize("entry_point", ["build", "questions"])
-def test_recipe_releases_the_start_model_after_replacing_it(
-    tmp_path, from_file, entry_point
-):
+def test_recipe_releases_the_start_model_after_replacing_it(tmp_path, from_file):
     import netlab_model as nm
     from netlab_topogen import Step
 
@@ -228,17 +136,10 @@ def test_recipe_releases_the_start_model_after_replacing_it(
         {"change": {"capacity": 30}},
         {"observe": {}},
     )
-    if entry_point == "questions":
-        assert pipeline._model_questions(start, recipe, steps) == {
-            "healthy": "placement",
-            "cut": "placement",
-            "stale": "placement",
-        }
-    else:
-        job = ModelJob("life", start, tmp_path / "life.json")
-        document, error, *_ = pipeline._build_document(job, recipe, steps, ())
-        assert error is None
-        assert document["network"]["links"]["ab"]["capacity"] == 30
+    job = ModelJob("life", start, tmp_path / "life.json")
+    document, error, *_ = pipeline._build_document(job, recipe, steps, ())
+    assert error is None, error
+    assert document["network"]["links"]["ab"]["capacity"] == 30
     assert counts == [sys.getrefcount(initial[0])]
 
 

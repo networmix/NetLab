@@ -191,36 +191,6 @@ def test_a_placement_reading_reads_the_named_study_in_any_order(tmp_path, order)
         placement_bandwidth(record, "placed", study="drawn", probabilities=())
 
 
-@pytest.mark.parametrize("order", [("cut", "partial"), ("partial", "cut")])
-def test_an_objective_reads_the_study_it_names_and_locates_an_unnamed_one(
-    tmp_path, order
-):
-    from netlab.autoresearch.objective import ObjectiveFunction
-
-    record = _two_studies(tmp_path, order)
-    path = tmp_path / "objective.yml"
-
-    def objective(metric: str) -> ObjectiveFunction:
-        path.write_text(
-            f"direction: maximize\nprimary_metric: area\nmetrics:\n  area: {metric}\n",
-            encoding="utf-8",
-        )
-        return ObjectiveFunction(path)
-
-    named = "{reading: bandwidth_area, question: placed, study: partial}"
-    assert objective(named).evaluate(record).primary_value == Fraction(3, 4)
-    # Without a name the objective scores no study: not the first one written.
-    unnamed = objective("{reading: bandwidth_area, question: placed}")
-    with pytest.raises(
-        ValueError,
-        match=rf"Metric 'area': .*name the one to read \({path}:4:9\)",
-    ):
-        unnamed.evaluate(record)
-    absent = objective("{reading: bandwidth_area, question: placed, study: drawn}")
-    with pytest.raises(ValueError, match=rf"has no study 'drawn' \({path}:4:60\)"):
-        absent.evaluate(record)
-
-
 def test_a_study_name_in_several_maintenance_states_selects_none(diamonds):
     # "kept" runs bd-down once with B drained and once with C drained.
     record = diamonds["states"]
