@@ -27,7 +27,6 @@ from netlab.metrics.model import (
     max_scale_factor,
     placement_bandwidth,
 )
-from netlab.metrics.paired import PAIRED_COMPARISON_VERSION, paired_comparison
 
 if TYPE_CHECKING:
     from netlab.results import Case, Run
@@ -301,6 +300,8 @@ def verify_variants(output: Path) -> dict:
 
 
 def verify_seeds(output: Path) -> dict:
+    from netlab.metrics.paired import PAIRED_COMPARISON_VERSION, paired_comparison
+
     metrics = {
         "bandwidth_availability": BANDWIDTH_AVAILABILITY_VERSION,
         "cost_power_rates": COST_POWER_RATES_VERSION,
