@@ -49,6 +49,44 @@ jobs:
           venv/bin/python -m pip install -r dev/requirements-ci.txt "${core[0]}[dev,sim]"
           venv/bin/python -m pip check
           venv/bin/python -I -c 'import netlab_sim.frontend'
+      - name: Verify live metrics with the installed wheel and its bytecode
+        timeout-minutes: 2
+        run: |
+          unset PYTHONPATH PYTHONHOME PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE
+          cd "$(mktemp -d "$RUNNER_TEMP/netlab-metrics.XXXXXX")"
+          ln -s "$GITHUB_WORKSPACE/dev" dev
+          ln -s "$GITHUB_WORKSPACE/venv" venv
+          venv/bin/python - <<'PY'
+          import sys
+          from importlib.util import MAGIC_NUMBER, find_spec
+          from pathlib import Path
+
+          assert sys.pycache_prefix is None and not sys.dont_write_bytecode
+          spec = find_spec("netlab")
+          assert spec is not None and spec.origin is not None and spec.cached is not None
+          origin = Path(spec.origin).resolve()
+          assert origin.is_relative_to(Path(sys.prefix).resolve()), origin
+          assert Path(spec.cached).read_bytes()[:4] == MAGIC_NUMBER, spec.cached
+          PY
+          venv/bin/python -m dev.verify_metrics --output build/live-metrics
+          venv/bin/python - <<'PY'
+          import json
+          from pathlib import Path
+
+          from netlab import read_run
+
+          output = Path("build/live-metrics")
+          report = json.loads((output / "verification.json").read_text())
+          assert report["subsets"] == {"cuts": 16, "weight": 136, "area": 5 / 32}
+          assert report["scale"] == {"scale": "3/8"}
+          assert report["seeds"]["paired"]["n"] == 5
+          records = sorted(output.glob("*.run.json"))
+          assert len(records) == 23, len(records)
+          for path in records:
+              run = read_run(path)
+              assert path.name == f"{run.row}.run.json", path
+              assert run.status == "completed" and run.reuse_key, (path, run.reuse_refusal)
+          PY
       - name: Lint and type-check both packages, test NetLab
         run: make check-ci
       - name: Test installed NetLab UI

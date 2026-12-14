@@ -28,6 +28,7 @@
 - **Jobs and topology**: Preview input, observe worker and publication events, cancel a batch, and link effective physical and logical topology to a selected case through the public SDK.
 - **Publication**: Pass `overwrite=False` to `run_jobs` or `write_plan` to require unused output names. Published job events carry the producer's checked run digest.
 - **Local workspace**: Install the separate `netlab-ui` package for the editable examples, linked cases, timelines, batch controls and reopened study comparison.
+- **Saved-run viewer**: Browse long case lists by offset and search large topologies by link, endpoint or other object. The workspace and Python `RunExplorer` page through checked evidence and load focused topology and wire delay on demand.
 - **External clients**: Work through the shared-duct example using the versioned [NetLab skill](skills/netlab/SKILL.md) and public CLI and Python APIs.
 - **Metrics**: Read bandwidth availability, scale and priced equipment from records or calculate [metrics](metrics.md) on plain observations. `placement_bandwidth` returns the exact event area. Specify `probabilities` and name the study when several are available.
 - **Path stretch**: Compare delivered path costs with each flow's least healthy path cost. `best_path_share` counts exact matches. The two threshold shares use inclusive limits of `6/5` and `3/2`.

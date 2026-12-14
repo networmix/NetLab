@@ -742,7 +742,7 @@ export function mount(root, context) {
         const stale = error.code === "conflict" || error.code === "not_found";
         inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
           stale ? button("Go to Files", () => root.querySelector("#project-files-heading").focus())
-            : button("Retry", () => inspectRow(row, selectedQuestion)), previousEvidence ?? "");
+            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "");
       }
     }
   }
@@ -758,13 +758,15 @@ export function mount(root, context) {
     }
     let cases;
     let timelines;
-    if (question.cases.length && context.hasView("cases")) {
+    if (question.cases_paged && context.hasView("cases")) {
+      cases = button("Open full case explorer", () => openChecked(row, question.name, {}, "cases"));
+    } else if (question.cases.length && context.hasView("cases")) {
       const options = question.cases.map(item => {
         const { ref, causes } = item;
         const states = ref.state.map(value => String(value)).join(", ");
         const failures = causes.map(cause => cause.failure).filter(value => value !== ref.study).join(", ");
         const label = [`Case ${ref.index}`, ref.study, failures, states].filter(Boolean).join(" · ");
-        return { label, target: { case: { row, ref, causes } } };
+        return { label, target: { case: { row, ...item } } };
       });
       cases = picker("Case", options, target => openChecked(row, question.name, target, "cases"));
     }

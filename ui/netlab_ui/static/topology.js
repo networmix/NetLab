@@ -9,7 +9,7 @@ function wireKey({ from, to }) {
   return JSON.stringify(from < to ? [from, to] : [to, from]);
 }
 
-function edgeCurves(edges, positions, bypasses) {
+function edgeCurves(edges, positions, bypasses, focused) {
   const bundles = new Map();
   for (const edge of edges) {
     const key = wireKey(edge);
@@ -17,7 +17,9 @@ function edgeCurves(edges, positions, bypasses) {
     bundles.get(key).push(edge);
   }
   const curves = new Map();
+  let crowdedBundles = false;
   for (const bundle of bundles.values()) {
+    if (bundle.length >= 4) crowdedBundles = true;
     bundle.forEach(({ id, from, to }, index) => {
       const a = positions.get(from);
       const b = positions.get(to);
@@ -29,7 +31,8 @@ function edgeCurves(edges, positions, bypasses) {
       }
       const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
       const length = Math.hypot(dx, dy);
-      const bend = lane * (from < to ? 1 : -1) * 28;
+      const gap = focused ? Math.min(28, 144 / Math.max(1, bundle.length - 1)) : 28;
+      const bend = lane * (from < to ? 1 : -1) * gap;
       const offsetX = -dy / length * bend;
       const lower = bypasses.has(id) ? Math.max(a[1], b[1]) + 35 + 12 * index : null;
       const offsetY = dx / length * bend;
@@ -41,7 +44,7 @@ function edgeCurves(edges, positions, bypasses) {
       ]);
     });
   }
-  return curves;
+  return { curves, crowdedBundles };
 }
 
 // Keep the declared route segments aligned even when a separate carrier shortens the drawing graph.
@@ -72,7 +75,7 @@ function drawingBackbone(edges) {
   return { rankEdges: edges.filter(edge => !bypasses.has(edge.id)), bypasses };
 }
 
-export function layoutTopology(nodes, edges, start = null, aspect = 2) {
+export function layoutTopology(nodes, edges, start = null, aspect = 2, focused = false) {
   const { rankEdges, bypasses } = drawingBackbone(edges);
   const neighbours = new Map(nodes.map(({ id }) => [id, new Set()]));
   for (const { from, to } of rankEdges) {
@@ -115,7 +118,7 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2) {
     }
     top += rows * rowGap + 2 * margin / 3;
   }
-  return { positions, curves: edgeCurves(edges, positions, bypasses) };
+  return { positions, ...edgeCurves(edges, positions, bypasses, focused) };
 }
 
 function interpolate(a, b, t) {
@@ -164,20 +167,49 @@ function drawCut({ point: [x, y], left, right }) {
   });
 }
 
-function labelAt([x, y], text, isWire = false) {
-  return svgElement("text", {
-    x, y,
-    class: isWire ? "topology-label topology-wire-label" : "topology-label topology-node-label",
-  }, text);
+export function shortLabel(text, limit) {
+  const characters = Array.from(text);
+  if (characters.length <= limit) return text;
+  const left = Math.ceil((limit - 1) / 2);
+  return `${characters.slice(0, left).join("")}…${characters.slice(-(limit - 1 - left)).join("")}`;
 }
 
-function drawWire(edge, curve) {
+export function wireCaptions(edges) {
+  const limit = 28;
+  const preferred = edges.map(({ label, endpoints }) => {
+    const shortened = shortLabel(label, limit);
+    const ends = endpoints?.join(" ↔ ");
+    return shortened !== label && ends && shortLabel(ends, limit) === ends ? ends : shortened;
+  });
+  const reserved = new Set(preferred);
+  const used = new Set();
+  return preferred.map(text => {
+    let caption = text;
+    for (let index = 2; used.has(caption) || caption !== text && reserved.has(caption); index++) {
+      const suffix = ` · ${index}`;
+      caption = shortLabel(text, limit - suffix.length) + suffix;
+    }
+    used.add(caption);
+    return caption;
+  });
+}
+
+function labelAt([x, y], text, isWire = false, display = shortLabel(text, 28)) {
+  const label = svgElement("text", {
+    x, y,
+    class: isWire ? "topology-label topology-wire-label" : "topology-label topology-node-label",
+  }, display);
+  if (display !== text) label.append(svgElement("title", {}, text));
+  return label;
+}
+
+function drawWire(edge, curve, focused, caption) {
   const { paths, crosses } = clipWire(curve, edge.cuts ?? []);
   const [x, y] = splitCurve(curve, .5)[1][0];
   const wire = svgElement("g", {
     class: "topology-object", "data-tone": edge.tone, "data-expanded": edge.expanded ? "" : null,
   });
-  if (edge.expanded) wire.append(svgElement("title", {}, edge.label));
+  if (edge.expanded || focused) wire.append(svgElement("title", {}, edge.label));
   wire.append(svgElement("path", { class: "topology-hit", d: pathData(curve) }));
   for (const segment of paths) {
     wire.append(svgElement("path", { class: "topology-wire", d: pathData(segment) }));
@@ -194,16 +226,80 @@ function drawWire(edge, curve) {
       transform: `translate(${ax} ${ay}) rotate(${heading})`,
     }));
   }
-  wire.append(labelAt([x, y - 11], edge.label, true));
+  wire.append(labelAt([x, y - 11], edge.label, true, caption));
   return wire;
 }
 
-function drawNode(node, [x, y]) {
+function drawNode(node, [x, y], focused) {
   return svgElement("g", { class: "topology-object", "data-tone": node.tone },
+    ...(focused ? [svgElement("title", {}, node.label)] : []),
     svgElement("circle", { class: "topology-node-hit", cx: x, cy: y, r: 12 }),
     svgElement("circle", { class: "topology-node", cx: x, cy: y, r: 6 }),
     labelAt([x, y + 21], node.label),
   );
+}
+
+export function physicalDrawingFocus(graph, refs) {
+  if (!graph.edges.length) return graph;
+  const connected = new Map(graph.nodes.map(({ id }) => [id, []]));
+  const focusIsEdge = graph.edges.some(edge => edge.id === refs[0]);
+  const seeds = new Set(focusIsEdge ? [refs[0]] : refs);
+  for (const edge of graph.edges) {
+    connected.get(edge.from).push(edge.to);
+    connected.get(edge.to).push(edge.from);
+    if (seeds.has(edge.id)) {
+      seeds.add(edge.from);
+      seeds.add(edge.to);
+    }
+  }
+  const visible = new Set([...seeds].filter(id => connected.has(id)));
+  if (!visible.size) {
+    for (const [id, neighbours] of connected) {
+      if (neighbours.length) visible.add(id);
+    }
+  } else {
+    for (const id of visible) for (const neighbour of connected.get(id)) visible.add(neighbour);
+  }
+  return {
+    nodes: graph.nodes.filter(({ id }) => visible.has(id)),
+    edges: graph.edges.filter(({ from, to }) => visible.has(from) && visible.has(to)),
+  };
+}
+
+export function visibleLabels(labels, camera, width, height) {
+  const placed = [];
+  const visible = [];
+  const margin = 4;
+  const heightHalf = 7;
+  for (const label of labels) {
+    const { x, y, width: textWidth, node } = label;
+    const half = textWidth / 2;
+    const anchorX = x * camera.scale + camera.x;
+    const anchorY = y * camera.scale + camera.y;
+    if (anchorX < 0 || anchorX > width || anchorY < 0 || anchorY > height || textWidth + 2 * margin > width) continue;
+    const screenX = Math.max(half + margin, Math.min(width - half - margin, anchorX));
+    const offsetY = node ? Math.max(0, 15 - 21 * camera.scale) : -Math.max(0, 9 - 11 * camera.scale);
+    const screenY = Math.max(heightHalf + margin, Math.min(height - heightHalf - margin, anchorY + offsetY));
+    const box = {
+      left: screenX - half - 2, right: screenX + half + 2,
+      top: screenY - heightHalf - 2, bottom: screenY + heightHalf + 2,
+    };
+    if (placed.some(other => box.left < other.right && box.right > other.left &&
+        box.top < other.bottom && box.bottom > other.top)) continue;
+    placed.push(box);
+    visible.push({ label, x: (screenX - camera.x) / camera.scale, y: (screenY - camera.y) / camera.scale });
+  }
+  return visible;
+}
+
+function sameLayout(previous, next) {
+  return previous?.nodes.length === next.nodes.length && previous.edges.length === next.edges.length &&
+    previous.nodes.every((node, index) => node.id === next.nodes[index].id) &&
+    previous.edges.every((edge, index) => {
+      const current = next.edges[index];
+      return edge.id === current.id && edge.from === current.from && edge.to === current.to &&
+        edge.segment === current.segment;
+    });
 }
 
 export function mountTopology(root, { layer, title, signal, onSelect }) {
@@ -228,6 +324,11 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
   let placement;
   let placementAspect;
   let dense;
+  let focused = false;
+  let screenLabels = false;
+  let plotWidth;
+  let plotHeight;
+  let labels = [];
   let selected;
   let related = new Set();
   let endpoints = new Set();
@@ -239,11 +340,47 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
     return width && height ? Math.max(.75, Math.round(width / height * 4) / 4) : 2;
   }
 
+  function setScreenLabels(enabled) {
+    if (screenLabels === enabled) return;
+    screenLabels = enabled;
+    figure.toggleAttribute("data-screen-labels", enabled);
+    if (!enabled) {
+      for (const { element } of labels) {
+        element.removeAttribute("transform");
+        element.removeAttribute("data-label-hidden");
+      }
+      labels = [];
+    }
+  }
+
   function paintCamera() {
     const { x, y, scale } = camera;
     scene.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${x} ${y})`);
-    canvas.toggleAttribute("data-compact-labels", scale < .56);
-    canvas.toggleAttribute("data-dense-overview", dense && scale < 1.1);
+    canvas.toggleAttribute("data-compact-labels", !screenLabels && scale < .56);
+    canvas.toggleAttribute("data-dense-overview", !focused && dense && scale < 1.1);
+    placeLabels();
+  }
+
+  function placeLabels() {
+    if (!screenLabels || !camera) return;
+    if (!labels.length) {
+      for (const [id, glyph] of objects) {
+        const element = glyph.querySelector(".topology-label");
+        labels.push({
+          id, element, node: Boolean(glyph.querySelector(".topology-node")),
+          x: Number(element.getAttribute("x")), y: Number(element.getAttribute("y")),
+          width: element.getComputedTextLength(),
+        });
+      }
+    }
+    const priority = ({ id, node }) => id === selected ? 0 : endpoints.has(id) ? 1 : node ? 2 : 3;
+    const sorted = [...labels].sort((a, b) => priority(a) - priority(b));
+    for (const label of labels) label.element.toggleAttribute("data-label-hidden", true);
+    for (const { label, x, y } of visibleLabels(sorted, camera, plotWidth, plotHeight)) {
+      label.element.setAttribute("transform",
+        `translate(${x} ${y}) scale(${1 / camera.scale}) translate(${-label.x} ${-label.y})`);
+      label.element.removeAttribute("data-label-hidden");
+    }
   }
 
   function mark(id, glyph) {
@@ -255,7 +392,7 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
   function draw(width, height) {
     const aspect = viewportAspect(width, height);
     if (!placement || dense && aspect !== placementAspect) {
-      placement = layoutTopology(graph.nodes, graph.edges, start, aspect);
+      placement = layoutTopology(graph.nodes, graph.edges, start, aspect, focused);
       placementAspect = aspect;
     }
     objects.clear();
@@ -266,9 +403,12 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
       mark(id, glyph);
       glyphs.append(glyph);
     }
-    for (const edge of graph.edges) store(edge.id, drawWire(edge, placement.curves.get(edge.id)));
-    for (const node of graph.nodes) store(node.id, drawNode(node, placement.positions.get(node.id)));
+    const captions = wireCaptions(graph.edges);
+    graph.edges.forEach((edge, index) =>
+      store(edge.id, drawWire(edge, placement.curves.get(edge.id), focused, captions[index])));
+    for (const node of graph.nodes) store(node.id, drawNode(node, placement.positions.get(node.id), focused));
     scene.replaceChildren(glyphs);
+    labels = [];
   }
 
   function fit() {
@@ -276,14 +416,22 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
     if (!objects.size || !width || !height) return;
     const aspect = viewportAspect(width, height);
     if (dense && aspect !== placementAspect) draw(width, height);
-    // Measure the world coordinates at the same camera and label metrics on every fit.
+    plotWidth = width;
+    plotHeight = height;
+    // Fit full graphs with their normal geometry, then choose how to render their labels.
+    if (!focused) setScreenLabels(false);
     scene.removeAttribute("transform");
+    const naturalFontSize = focused ? 0 : Math.min(
+      ...[".topology-node-label", ".topology-wire-label"].map(selector => scene.querySelector(selector))
+        .filter(Boolean).map(label => parseFloat(getComputedStyle(label).fontSize)),
+    );
     canvas.setAttribute("data-measuring-fit", "");
     const bounds = scene.getBBox();
     canvas.removeAttribute("data-measuring-fit");
-    const padding = width < 480 ? 18 : 32;
+    const padding = focused ? 48 : width < 480 ? 18 : 32;
     const scale = Math.min(1.85, Math.max(1, width - padding) / Math.max(1, bounds.width),
       Math.max(1, height - padding) / Math.max(1, bounds.height));
+    setScreenLabels(focused || placement.crowdedBundles || naturalFontSize * scale < 11);
     minimumScale = Math.min(.06, scale);
     camera = {
       x: (width - bounds.width * scale) / 2 - bounds.x * scale,
@@ -361,24 +509,29 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
   signal.addEventListener("abort", () => resize.disconnect(), { once: true });
 
   return {
-    render(next, origin = null, { reset = true } = {}) {
+    render(next, origin = null, { reset = true, focused: neighborhood = false } = {}) {
+      const place = reset || focused !== neighborhood || !sameLayout(graph, next);
+      focused = neighborhood;
       graph = next;
+      figure.toggleAttribute("data-focused", focused);
       dense = graph.nodes.length > 32 || graph.edges.length > 80;
       figure.toggleAttribute("data-dense", dense);
-      if (reset) {
+      if (place) {
         placement = null;
         start = origin;
       }
       const { width, height } = canvas.getBoundingClientRect();
       draw(width, height);
       tools.hidden = !objects.size;
-      if (reset) fit();
+      if (place) fit();
+      else placeLabels();
     },
     highlight(current, neighbours = new Set(), demandEnds = new Set()) {
       selected = current;
       related = neighbours;
       endpoints = demandEnds;
       for (const [id, glyph] of objects) mark(id, glyph);
+      placeLabels();
     },
   };
 }
@@ -387,12 +540,12 @@ export function objectKey(kind, ...parts) {
   return JSON.stringify([kind, ...parts]);
 }
 
-export function wireDisplayLabels(wires) {
+export function wireDisplayLabels(wires, qualifyAll = false) {
   const counts = new Map();
   for (const { identity: [address] } of wires) counts.set(address, (counts.get(address) ?? 0) + 1);
   const labels = new Map();
   for (const { identity: [address, a, b] } of wires) {
-    if (counts.get(address) > 1) labels.set(objectKey("wire", address, a, b), `${address} · ${a} ↔ ${b}`);
+    if (qualifyAll || counts.get(address) > 1) labels.set(objectKey("wire", address, a, b), `${address} · ${a} ↔ ${b}`);
   }
   return labels;
 }
@@ -403,7 +556,8 @@ export function projectDrawing(view, causes = [], start = null, loads = null,
   const wiresDown = new Set(effects?.down.wires.map(wire => objectKey("wire", ...wire)));
   const nodesDown = new Set(effects?.down.nodes);
   const directionsDown = new Set(effects?.down.directions.map(direction => objectKey("direction", ...direction)));
-  const cuts = new Set(causes.filter(cause => cause.effect === "down" && cause.element.kind === "physical")
+  const cuts = new Set(effects?.physical_down ?? causes
+    .filter(cause => cause.effect === "down" && cause.element.kind === "physical")
     .map(cause => cause.element.address));
   const logical = { nodes: [], edges: [] };
   const physical = { nodes: [], edges: [] };
@@ -437,6 +591,7 @@ export function projectDrawing(view, causes = [], start = null, loads = null,
       to: objectKey("node", to),
       label: wireLabels.get(id) ?? address,
       expanded: wireLabels.has(id),
+      endpoints: wireLabels.has(id) ? [from, to] : null,
       cuts: full ? [.5] : forward ? [.63] : reverse ? [.37] : [],
       tone: full ? "failed" : loaded ? "active" : null,
       arrows: full ? [] : [

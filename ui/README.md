@@ -63,6 +63,60 @@ backbone** shows parallel links and a paired study. Use **Metro fibre
 recipe** to try a recipe with a local input, or **Leaf–spine fabric** to
 explore a larger topology.
 
+## Inspect a saved run
+
+Open a published record with `netlab-ui records/shared.run.json`, or
+select it in an open project. In **Case explorer**, choose a question
+and a case. Use the linked topology and **Case details** to follow a
+failure to its affected links and demands. For a time question, open
+its **Timeline**.
+
+For a paged question in **Project**, use **Open full case explorer**.
+Enter the zero-based **Case offset** and choose **Go to case** or press
+Enter to select that case and show its page. Offset 0 is the first case,
+and offset 19900 is the last in a question with 19,901 cases. The number
+shown within a failure study can differ from its position in the question.
+**Previous cases** and **Next cases** open the first case on the new
+page. The **Case** picker lists the cases on the visible page.
+When switching runs, select the case yourself if either cause preview
+is incomplete. Automatic matching requires the full causes on both runs.
+
+Large topologies open around a selected object. Use **Find topology
+objects** and **Object type** to search by address or wire endpoint.
+For example, select **Links**, search for `leaf[1]`, and choose **Find**.
+If several results are named `fabric`, choose the entry with both
+`leaf[1]` and the spine you want, such as `spine[2]`. Open it to see its
+directions, capacities and related physical objects.
+Page through **Related objects** at a busy junction
+or use **Affected links** to find links hit by the case. **Return to case**
+restores the initial neighborhood. Counts show the scope of the view,
+including omitted objects. The down-link count describes links or
+directions that are down. **Affected links** can also include links with
+partial circuit loss or other effects. When a wire's delay is deferred,
+use **Resolve delay** to request it. Each direction shows its available
+delay, including a measured zero, or its deferred or unavailable status.
+
+Expand **More case evidence** for omitted case facts or the full route
+details of the selected object. Under **Evidence section**, choose
+**Route segments** for a physical route or **Link carriers** for a link.
+These pages preserve the original order, repeated segments and configured
+circuit counts where available. Use **Previous evidence** and **Next
+evidence** to browse the whole section.
+
+The viewer reuses a checked run within its inspection session and
+verifies the file's exact bytes. If the file changes on disk, even if
+only its JSON formatting changes, the viewer invalidates the selection.
+Reopen the record to view the new revision.
+
+The saved-run viewer admits files up to 64 MiB, with up to 60 seconds
+for initial verification, 15 seconds for ordinary inspection and
+90 seconds when explicitly resolving delay. It inspects one run at a
+time, with a 4 MiB reply ceiling and a 3 GiB worker memory budget.
+Model complexity can reach a limit even for a small file. Project
+sources have a 2 MiB limit. Plans and each run file used in comparison
+have a 32 MiB limit, with a 128 MiB total for the plan and run files in
+a comparison. Build and solve use their own deadlines.
+
 ## Open your files and resume a study
 
 Use `netlab-ui PROJECT` with a directory grant or a single file. Open the

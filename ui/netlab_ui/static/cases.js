@@ -1,5 +1,6 @@
+import { caseFacts } from "./case-facts.js";
 import { element, exactText, issueDetails } from "./dom.js";
-import { mountTopology, objectKey, projectDrawing, wireDisplayLabels } from "./topology.js";
+import { mountTopology, objectKey, physicalDrawingFocus, projectDrawing, shortLabel, wireDisplayLabels } from "./topology.js";
 
 export function createCaseLayout(root, { signal }) {
   root.classList.add("case-view");
@@ -57,11 +58,13 @@ function canonical(value) {
 }
 
 export function correspondingCase(cases, previous) {
-  if (!previous?.ref) return null;
-  const { question, study, state, index } = previous.ref;
-  const identity = canonical([question, study, state, index, previous.causes]);
-  const matches = cases.filter(({ ref, causes }) =>
-    canonical([ref.question, ref.study, ref.state, ref.index, causes]) === identity);
+  if (!previous?.ref || previous.causes_omitted) return null;
+  const identity = ({ question, study, state, index }) => canonical([question, study, state, index]);
+  const scope = identity(previous.ref);
+  const candidates = cases.filter(({ ref }) => identity(ref) === scope);
+  if (candidates.some(item => item.causes_omitted)) return null;
+  const causes = canonical(previous.causes);
+  const matches = candidates.filter(item => canonical(item.causes) === causes);
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -81,10 +84,69 @@ function caseName(item) {
   return `Case ${item.ref.index} · ${caseDescription(item)}`;
 }
 
-export function objectIndex(topology) {
+export function pageRange({ offset, total, items }) {
+  return items.length ? `${offset + 1}–${offset + items.length} of ${total}` : `0 of ${total}`;
+}
+
+function caseOffsetRange({ offset, total, items }) {
+  const count = `${total} ${total === 1 ? "case" : "cases"}`;
+  if (!items.length) return `No offsets shown · ${count}`;
+  if (items.length === 1) return `Offset ${offset} · ${count}`;
+  return `Offsets ${offset}–${offset + items.length - 1} · ${count}`;
+}
+
+function causePreview(item) {
+  const addresses = item.causes.slice(0, 2).map(({ element }) => shortLabel(element.address, 24));
+  const remaining = item.causes.length - addresses.length + (item.causes_omitted ?? 0);
+  return addresses.length ? `${addresses.join(", ")}${remaining ? ` · ${remaining} more` : ""}`
+    : remaining ? `${remaining} causes` : caseDescription(item);
+}
+
+function captions(labels, limit) {
+  const shortened = labels.map(label => shortLabel(label, limit));
+  const counts = new Map();
+  const positions = new Map();
+  for (const caption of shortened) counts.set(caption, (counts.get(caption) ?? 0) + 1);
+  return shortened.map(caption => {
+    if (counts.get(caption) === 1) return caption;
+    const position = (positions.get(caption) ?? 0) + 1;
+    positions.set(caption, position);
+    return `${caption} · ${position}`;
+  });
+}
+
+function refKey(ref) {
+  return ref.kind === "wire" ? objectKey(ref.kind, ...ref.id) : objectKey(ref.kind, ref.id);
+}
+
+function keyRef(key) {
+  const [kind, ...id] = JSON.parse(key);
+  return { kind, id: kind === "wire" ? id : id[0] };
+}
+
+function staleEvidence(error) {
+  return error.code === "conflict" || error.code === "not_found";
+}
+
+export function matchingCauseWires(wires, target) {
+  const directed = target.from != null || target.to != null;
+  return wires.filter(({ identity, directions }) => identity[0] === target.address
+    && (!target.ends || canonical(identity.slice(1)) === canonical(target.ends))
+    && (!directed || directions.some(({ identity: [, from, to] }) =>
+      (target.from == null || from === target.from) && (target.to == null || to === target.to))));
+}
+
+function causeDirectionLabel({ address, from, to }) {
+  const direction = from != null && to != null ? `${from} → ${to}`
+    : from != null ? `from ${from}` : `to ${to}`;
+  return `${address} · ${direction}`;
+}
+
+
+export function objectIndex(topology, bounded = false) {
   const objects = new Map();
   const physicalByWire = new Map();
-  const wireLabels = wireDisplayLabels(topology.wires);
+  const wireLabels = wireDisplayLabels(topology.wires, bounded);
   function add(kind, id, label, value, related) {
     objects.set(id, { id, kind, label, value, related: related.filter(Boolean) });
   }
@@ -196,6 +258,10 @@ export function recordedSources(provenance) {
 
 function directionalEvidence(detail, wire) {
   const { effects } = detail.topology;
+  const omitted = detail.navigation?.omitted;
+  const missingLoad = omitted?.load_scopes || omitted?.load_directions
+    ? "No load shown for this direction. Open More case evidence for additional load readings."
+    : "No load recorded in this direction.";
   const itemKey = canonical(wire.identity);
   const layers = [
     ["down", "Down"], ["drop", "Drop"], ["hard_drain", "Hard drain"], ["soft_drain", "Soft drain"],
@@ -213,11 +279,12 @@ function directionalEvidence(detail, wire) {
         .filter(row => canonical(row.load_key) === canonical(direction.load_key))
         .map(row => [`Load · ${scope.kind} / ${scope.address}`, exactText(row.amount)]));
       return loaded.length ? facts(loaded) : null;
-    }, "No load recorded in this direction.");
+    }, missingLoad);
     return element("div", { class: "wire-direction" },
       element("h4", {}, `${from} → ${to}`),
       status ? element("p", { class: "wire-effect" }, status) : "",
-      facts([["Capacity", exactText(direction.capacity)], ["Delay", exactText(direction.delay)]]),
+      facts([["Capacity", exactText(direction.capacity)],
+        ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)]]),
       loads,
     );
   }));
@@ -243,7 +310,16 @@ export function mount(root, context) {
   let row;
   let outcome;
   let pending;
+  let casePageRequest;
+  let casePage;
+  let casePageError;
+  let selectedCase;
+  let objectRequest;
+  let objectBrowser;
+  let objectScope = "all";
   let detail;
+  let factsDetail;
+  let factsPane;
   let objects;
   let chosenDemand;
   let currentOffset;
@@ -256,24 +332,158 @@ export function mount(root, context) {
   function selectObject(id, trigger = document.activeElement) {
     const fromDetails = objectDetails?.contains(trigger);
     if (!fromDetails) focusOrigin = trigger;
+    if (detail?.navigation) {
+      loadCase(context.selection, selectedCase, { focus: keyRef(id) }, true);
+      return;
+    }
     context.select({ object: id });
     if (fromDetails) objectDetails.querySelector("h3")?.focus({ preventScroll: true });
   }
 
-  function relationLinks(ids, name = "related objects") {
-    const buttons = [];
-    for (const id of new Set(ids)) {
-      if (!objects.has(id)) continue;
-      const item = objects.get(id);
-      const button = element("button", { class: "object-link", type: "button", title: item.kind }, item.label);
+  function relationLinks(ids, name = "related objects", labels = new Map()) {
+    const known = Array.from(new Set(ids), id => ({
+      id, label: objects.get(id)?.label ?? labels.get(id),
+    })).filter(item => item.label);
+    return objectLinks(known, name);
+  }
+
+  function objectLinks(known, name) {
+    if (!known.length) return "";
+    const visible = captions(known.map(item => item.label), detail.navigation ? 42 : Infinity);
+    const buttons = known.map(({ id, label }, index) => {
+      if (!id) return element("span", { class: "case-muted", title: label }, visible[index]);
+      const button = element("button", {
+        class: "object-link", type: "button", title: label, "aria-label": label,
+      }, visible[index]);
       button.addEventListener("click", () => selectObject(id, button));
-      buttons.push(button);
-    }
-    if (!buttons.length) return "";
+      return button;
+    });
     const list = element("div", { class: "link-list" }, ...buttons);
     return buttons.length <= 8 ? list
       : element("details", { class: "link-disclosure" },
         element("summary", {}, `${buttons.length} ${name}`), list);
+  }
+
+  function orderedPhysical(entries) {
+    return element("ol", { class: "object-results-list" }, ...entries.map(entry => {
+      const { address, circuits } = entry;
+      const id = objectKey("physical", address);
+      const target = objects.has(id)
+        ? element("button", { class: "object-link", type: "button", title: address, "aria-label": address },
+          shortLabel(address, 42))
+        : element("span", { class: "value" }, address);
+      if (objects.has(id)) target.addEventListener("click", () => selectObject(id, target));
+      return element("li", {}, target, Object.hasOwn(entry, "circuits")
+        ? element("p", { class: "value" }, `Configured circuits: ${circuits ?? "Not specified"}`) : "");
+    }));
+  }
+
+  function collectionDefaults(scope) {
+    if (scope === "all") {
+      objectBrowser.search.value = objectBrowser.global.query;
+      objectBrowser.kind.value = objectBrowser.global.kind;
+    } else {
+      objectBrowser.search.value = "";
+      const focus = detail.navigation.focus?.kind;
+      objectBrowser.kind.value = scope === "affected" || focus === "node" || focus === "physical" ? "wire"
+        : focus === "wire" ? "physical" : "all";
+    }
+  }
+
+  function enterObjectScope(scope) {
+    if (scope !== objectScope) {
+      if (objectScope === "all") {
+        objectBrowser.global = { query: objectBrowser.query, kind: objectBrowser.kindValue };
+      }
+      objectScope = scope;
+      collectionDefaults(scope);
+    }
+    loadObjects();
+  }
+
+  function buildObjectBrowser() {
+    const search = element("input", { id: "object-query", type: "search", maxlength: 1024 });
+    const kind = element("select", { id: "object-kind", class: "object-picker" },
+      ...[["all", "All objects"], ["node", "Nodes"], ["wire", "Links"], ["physical", "Physical"], ["demand", "Demands"]]
+        .map(([value, name]) => element("option", { value }, name)));
+    const form = element("form", { class: "object-search" },
+      element("label", { class: "field-label", for: "object-query" }, "Find topology objects"), search,
+      element("label", { class: "field-label", for: "object-kind" }, "Object type"), kind,
+      element("button", { class: "action", type: "submit" }, "Find"));
+    form.addEventListener("submit", event => { event.preventDefault(); loadObjects(); });
+    kind.addEventListener("change", () => loadObjects());
+    const scopes = new Map([
+      ["all", "All objects"], ["related", "Related objects"], ["affected", "Affected links"],
+    ].map(([scope, name]) => {
+      const button = element("button", { class: "action", type: "button" }, name);
+      button.addEventListener("click", () => enterObjectScope(scope));
+      return [scope, button];
+    }));
+    const response = element("div", { class: "object-results" });
+    const root = element("div", { class: "object-browser" }, form,
+      element("div", { class: "case-page-actions" }, ...scopes.values()));
+    return { root, search, kind, scopes, response, global: { query: "", kind: "all" } };
+  }
+
+  async function loadObjects(offset = 0, restoreFocus = false) {
+    if (!detail?.navigation || !objectBrowser) return;
+    objectRequest?.abort();
+    objectRequest = new AbortController();
+    const { signal } = objectRequest;
+    const { search, kind, scopes, response } = objectBrowser;
+    if (!restoreFocus) {
+      objectBrowser.query = search.value;
+      objectBrowser.kindValue = kind.value;
+    }
+    const { actionId } = document.activeElement?.dataset ?? {};
+    const focus = detail.navigation.focus;
+    const related = objectScope === "related" && focus;
+    scopes.get("related").disabled = !focus;
+    for (const [mode, button] of scopes) button.setAttribute("aria-pressed", String(mode === objectScope));
+    response.setAttribute("aria-busy", "true");
+    response.replaceChildren(element("p", { class: "case-muted", role: "status" }, "Finding objects…"));
+    try {
+      const page = await context.request("/objects", {
+        row_id: rowId, question: detail.ref.question, case_index: detail.ref.offset,
+        kind: objectBrowser.kindValue, query: objectBrowser.query, offset, limit: 32,
+        ...(related ? { focus } : {}),
+        ...(objectScope === "affected" ? { affected: true } : {}),
+      }, { signal });
+      if (signal.aborted) return;
+      const previous = element("button", {
+        class: "action", type: "button", "data-action-id": "previous",
+      }, "Previous objects");
+      const next = element("button", {
+        class: "action", type: "button", "data-action-id": "next",
+      }, "Next objects");
+      previous.disabled = page.offset === 0;
+      next.disabled = page.offset + page.items.length >= page.total;
+      previous.addEventListener("click", () => loadObjects(Math.max(0, page.offset - 32), true));
+      next.addEventListener("click", () => loadObjects(page.offset + page.items.length, true));
+      const subject = related ? "Related objects" : objectScope === "affected" ? "Affected objects" : "Objects";
+      const names = captions(page.items.map(({ label }) => label), 52);
+      response.replaceChildren(element("p", { role: "status", class: "case-muted" }, `${subject} ${pageRange(page)}`),
+        element("div", { class: "case-page-actions" }, previous, next),
+        element("ul", { class: "object-results-list" }, ...page.items.map(({ ref, label }, index) => {
+          const id = refKey(ref);
+          const button = element("button", {
+            class: "object-link", type: "button", title: label, "aria-label": label,
+          }, names[index]);
+          button.addEventListener("click", () => selectObject(id, button));
+          return element("li", {}, button);
+        })));
+      if (restoreFocus) (actionId === "previous" && !previous.disabled ? previous
+        : actionId === "next" && !next.disabled ? next : search).focus();
+    } catch (error) {
+      if (signal.aborted) return;
+      if (staleEvidence(error)) {
+        invalidateEvidence("Unable to find objects", error);
+      } else {
+        response.replaceChildren(caseError("Unable to find objects", error.message, error.issues));
+      }
+    } finally {
+      if (!signal.aborted) response.removeAttribute("aria-busy");
+    }
   }
 
   function drawInspector() {
@@ -293,20 +503,26 @@ export function mount(root, context) {
     const demandEnds = demand ? [...demand.sources, ...demand.destinations] : [];
     logical.highlight(selected?.id, highlighted, new Set(demandEnds.map(address => objectKey("node", address))));
     physical.highlight(selected?.id, highlighted);
-    objectPicker.value = selected?.id ?? "";
+    if (objectPicker) objectPicker.value = selected?.id ?? "";
     objectDetails.replaceChildren();
     if (!selected) return;
 
     const { kind, label, value, related } = selected;
-    const close = element("button", { class: "action detail-close", type: "button", "aria-label": "Clear object selection" }, "×");
+    const close = detail.navigation
+      ? element("button", { class: "action return-to-case", type: "button" }, "Return to case")
+      : element("button", { class: "action detail-close", type: "button", "aria-label": "Clear object selection" }, "×");
     close.addEventListener("click", clearObject);
     objectDetails.append(element("div", { class: "object-heading" },
       element("div", {}, element("span", { class: "case-muted" }, kind), element("h3", { tabindex: "-1" }, label)),
       close));
+    const focusDetails = detail.navigation?.focus_details;
     if (kind === "Physical") {
       if (value.length) objectDetails.append(facts([["Length", exactText(value.length)]]));
-      if (value.segments.length) {
-        objectDetails.append(section("Route segments", relationLinks(value.segments.map(address => objectKey("physical", address)))));
+      if (focusDetails?.segments > 0) {
+        objectDetails.append(section("Route segments", element("p", {},
+          `${focusDetails.segments} configured segments. Open More case evidence for the full route in order.`)));
+      } else if (!detail.navigation && value.segments.length) {
+        objectDetails.append(section("Route segments", orderedPhysical(value.segments.map(address => ({ address })))));
       }
       if (value.wires.length) {
         objectDetails.append(section("Links using this route",
@@ -315,7 +531,21 @@ export function mount(root, context) {
     }
     if (kind === "Link") {
       objectDetails.append(directionalEvidence(detail, value));
-      if (!value.carriers.length) objectDetails.append(element("p", { class: "case-muted" }, "No physical route assigned."));
+      if (value.directions.some(direction => direction.delay_status === "deferred")) {
+        const resolve = element("button", { class: "action", type: "button" }, "Resolve delay");
+        resolve.addEventListener("click", () => loadCase(context.selection, selectedCase, {
+          focus: keyRef(selected.id), resolve_delay: true,
+        }, true), { once: true });
+        objectDetails.append(resolve);
+      }
+      if (focusDetails?.carriers > 0) {
+        objectDetails.append(section("Link carriers", element("p", {},
+          `${focusDetails.carriers} configured carriers. Open More case evidence for the full list and circuit counts.`)));
+      } else if (!detail.navigation && value.carriers.length) {
+        objectDetails.append(section("Link carriers", orderedPhysical(value.carriers)));
+      } else if (focusDetails?.carriers === 0 || !detail.navigation && !value.carriers.length) {
+        objectDetails.append(element("p", { class: "case-muted" }, "No physical route assigned."));
+      }
       const id = canonical(value.identity);
       const lost = detail.topology.effects?.circuit_losses
         .filter(loss => canonical(loss.wire) === id) ?? [];
@@ -332,11 +562,22 @@ export function mount(root, context) {
           element("p", { class: "value" }, `${leaf.sources.join(", ")} → ${leaf.destinations.join(", ")} · ${exactText(leaf.delivered)}`)));
       }
     }
-    const links = relationLinks(related);
-    if (links) objectDetails.append(section("Related objects", links));
+    if (!detail.navigation) {
+      const links = relationLinks(related);
+      if (links) objectDetails.append(section("Related objects", links));
+    }
   }
 
   function clearObject() {
+    if (detail?.navigation) {
+      objectRequest?.abort();
+      if (objectScope !== "all") {
+        objectScope = "all";
+        collectionDefaults("all");
+      }
+      loadCase(context.selection, selectedCase, {}, true);
+      return;
+    }
     context.select({ object: null });
     const target = focusOrigin?.isConnected ? focusOrigin : objectPicker;
     target?.focus({ preventScroll: true });
@@ -347,12 +588,15 @@ export function mount(root, context) {
     const selected = detail.demands.value?.find(demand => demand.demand === chosenDemand);
     const demand = objects.get(objectKey("demand", chosenDemand))?.value;
     const endpoint = demand ? `${demand.sources.join(", ")} → ${demand.destinations.join(", ")}` : outcome.name;
+    const heading = detail.navigation && selected ? `Demand ${selected.demand}` : endpoint;
+    const headingText = detail.navigation ? shortLabel(heading, 54) : heading;
     const measure = selected ? element("p", { class: "case-measure" },
       exactText(selected.delivered, false), element("span", {}, ` of ${exactText(selected.offered)} delivered`)) : "";
     const verdict = outcome.verdict ? element("span", { class: `case-verdict${outcome.verdict === "violated" ? " case-tone-danger" : ""}` },
       `Question ${outcome.verdict}`) : "";
     result.replaceChildren(element("div", { class: "case-context" }, outcome.name, verdict),
-      element("div", { class: "case-hero-line" }, element("h1", {}, endpoint), measure),
+      element("div", { class: "case-hero-line" },
+        element("h1", { title: headingText === heading ? null : heading }, headingText), measure),
     );
     if (notice) result.append(element("p", { class: "case-muted" }, notice));
     if (detail.failure) result.append(element("p", { class: "case-tone-danger" }, detail.failure.message));
@@ -360,12 +604,25 @@ export function mount(root, context) {
       result.append(element("ul", { class: "case-witnesses", "aria-label": "Selected case violations" }, ...detail.violations.map(item =>
         element("li", {}, violationText(item)))));
     }
-    const causeObjects = detail.causes.flatMap(({ element: target }) => {
-      if (target.kind === "physical" || target.kind === "node") return [objectKey(target.kind, target.address)];
+    const shownCauses = detail.navigation ? detail.causes.slice(0, 2) : detail.causes;
+    const hiddenCauses = detail.causes.length - shownCauses.length;
+    const causeLabels = new Map();
+    const directions = new Map();
+    const causeObjects = shownCauses.flatMap(({ element: target }) => {
+      if (target.kind === "physical" || target.kind === "node") {
+        const id = objectKey(target.kind, target.address);
+        if (detail.navigation) causeLabels.set(id, target.address);
+        return [id];
+      }
       if (target.kind !== "link") return [];
-      return detail.topology.wires.filter(({ identity }) => identity[0] === target.address
-        && (!target.ends || canonical(identity.slice(1)) === canonical(target.ends)))
-        .map(({ identity }) => objectKey("wire", ...identity));
+      const matches = matchingCauseWires(detail.topology.wires, target);
+      if (target.from == null && target.to == null) {
+        return matches.map(({ identity }) => objectKey("wire", ...identity));
+      }
+      const label = causeDirectionLabel(target);
+      const id = matches.length === 1 ? objectKey("wire", ...matches[0].identity) : null;
+      directions.set(canonical([id, label]), { id, label });
+      return [];
     });
     const effects = detail.topology.effects;
     const glyphs = ["down", "drop", "hard_drain", "soft_drain"].flatMap(kind => {
@@ -378,15 +635,21 @@ export function mount(root, context) {
       return [...links, ...directionLinks];
     });
     const affectedIds = new Set(glyphs);
-    const affected = relationLinks(affectedIds, "affected links");
-    if (detail.causes.length) {
-      const causes = new Set(detail.causes.map(cause => `${cause.failure} · ${cause.effect}`));
+    const affected = detail.navigation ? "" : relationLinks(affectedIds, "affected links");
+    const causesOmitted = hiddenCauses + (detail.navigation?.omitted.causes ?? 0);
+    if (shownCauses.length || causesOmitted || detail.navigation?.affected_wires) {
+      const causes = new Set(shownCauses.map(cause => `${cause.failure} · ${cause.effect}`));
       result.append(element("div", { class: "case-cause-row" },
-        element("strong", {}, "Cause"),
+        causes.size ? element("strong", {}, "Cause") : "",
         ...Array.from(causes, cause => element("span", {}, cause)),
-        relationLinks(causeObjects.filter(id => !affectedIds.has(id)), "cause objects"),
+        causesOmitted ? element("span", { class: "case-muted" },
+          `${causesOmitted} more ${causesOmitted === 1 ? "cause" : "causes"} in More case evidence`) : "",
+        relationLinks(causeObjects.filter(id => !affectedIds.has(id)), "cause objects", causeLabels),
+        objectLinks([...directions.values()], "cause directions"),
         affected?.tagName === "DIV" ? element("strong", {}, "Affected links") : "",
         affected,
+        detail.navigation?.affected_wires ? element("span", { class: "case-muted" },
+          `Links with an outage: ${detail.navigation.affected_wires}`) : "",
       ));
     }
 
@@ -420,22 +683,42 @@ export function mount(root, context) {
       ? element("div", {}, ...groups.map(group => element("p", { class: "value" }, group.refusal?.message
         ?? `${group.key ? `${group.key} · ` : ""}${exactText(group.within)} within ${exactText(group.limit)} · ${exactText(group.offered)} offered`)))
       : null)));
-    const groups = new Map();
-    for (const item of objects.values()) {
-      if (!groups.has(item.kind)) groups.set(item.kind, []);
-      groups.get(item.kind).push(element("option", { value: item.id }, item.label));
+    if (detail.navigation) {
+      objectPicker = null;
+      objectDetails = element("div", { class: "object-details" });
+      inspector.append(objectBrowser.root, objectDetails, objectBrowser.response);
+    } else {
+      const groups = new Map();
+      for (const item of objects.values()) {
+        if (!groups.has(item.kind)) groups.set(item.kind, []);
+        groups.get(item.kind).push(element("option", { value: item.id }, item.label));
+      }
+      objectPicker = element("select", { class: "object-picker", id: "case-object" },
+        element("option", { value: "" }, "Select an object"),
+        ...Array.from(groups, ([label, options]) => element("optgroup", { label }, ...options)));
+      objectPicker.addEventListener("change", () => selectObject(objectPicker.value || null, objectPicker));
+      objectDetails = element("div", { class: "object-details" });
+      inspector.append(element("label", { class: "field-label", for: "case-object" }, "Topology objects"),
+        objectPicker, objectDetails);
     }
-    objectPicker = element("select", { class: "object-picker", id: "case-object" },
-      element("option", { value: "" }, "Select an object"),
-      ...Array.from(groups, ([label, options]) => element("optgroup", { label }, ...options)));
-    objectPicker.addEventListener("change", () => selectObject(objectPicker.value || null, objectPicker));
-    objectDetails = element("div", { class: "object-details" });
-    inspector.append(element("label", { class: "field-label", for: "case-object" }, "Topology objects"),
-      objectPicker, objectDetails);
-    const caseFacts = [[detail.weight_kind === "occurrences" ? "Occurrences" : "Chance", exactText(detail.weight)]];
-    if (detail.ref.state.length) caseFacts.push(["Maintenance", stateName(detail.ref.state)]);
+    if (factsDetail !== detail) {
+      factsDetail = detail;
+      const rendered = detail;
+      const evidence = hiddenCauses ? {
+        ...detail, navigation: {
+          ...detail.navigation, omitted: { ...detail.navigation.omitted, causes: causesOmitted },
+        },
+      } : detail;
+      factsPane = caseFacts(context, rowId, evidence, error => {
+        if (detail !== rendered) return;
+        invalidateEvidence("Unable to read case evidence", error);
+      });
+    }
+    inspector.append(factsPane);
+    const metadata = [[detail.weight_kind === "occurrences" ? "Occurrences" : "Chance", exactText(detail.weight)]];
+    if (detail.ref.state.length) metadata.push(["Maintenance", stateName(detail.ref.state)]);
     inspector.append(element("details", { class: "case-provenance" },
-      element("summary", {}, "Case metadata"), facts(caseFacts)));
+      element("summary", {}, "Case metadata"), facts(metadata)));
     const provenance = row.provenance;
     if (provenance || row.content_sha256 || row.reuse_refusal) {
       const files = recordedSources(provenance).map(file => element("li", {},
@@ -452,12 +735,125 @@ export function mount(root, context) {
   }
 
   function clearCase() {
+    objectRequest?.abort();
+    objectBrowser = null;
+    objectScope = "all";
     diagrams.hidden = true;
     inspector.hidden = true;
     inspector.replaceChildren();
     detail = null;
+    factsDetail = null;
+    factsPane = null;
     objectPicker = null;
     objectDetails = null;
+  }
+
+  function invalidateEvidence(heading, error) {
+    pending?.abort();
+    casePageRequest?.abort();
+    casePageRequest = null;
+    clearCase();
+    row = null;
+    outcome = null;
+    casePage = null;
+    selectedCase = null;
+    currentOffset = null;
+    drawingReady = false;
+    chosenDemand = null;
+    objects = null;
+    focusOrigin = null;
+    notice = null;
+    rail.replaceChildren();
+    context.select({ case: null, time: null, object: null });
+    result.replaceChildren(caseError(heading, error.message, error.issues));
+    context.status("Run open failed", { error: true });
+  }
+
+  function chooseCase(item) {
+    casePageRequest?.abort();
+    context.select({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
+  }
+
+  async function loadCasePage(offset, jump = false) {
+    const question = outcome;
+    casePageRequest?.abort();
+    const operation = new AbortController();
+    casePageRequest = operation;
+    casePageError = null;
+    const { signal } = operation;
+    try {
+      const page = await context.request("/cases", {
+        row_id: rowId, question: question.name, offset,
+      }, { signal });
+      if (signal.aborted) return;
+      const chosen = jump ? page.items.find(item => item.ref.offset === offset) : page.items[0];
+      if (!chosen) throw new Error("The requested case was not returned.");
+      casePage = page;
+      casePageRequest = null;
+      if (chosen.ref.offset === currentOffset) drawRail(question, chosen);
+      chooseCase(chosen);
+    } catch (error) {
+      if (signal.aborted) return;
+      casePageRequest = null;
+      casePageError = error;
+      if (staleEvidence(error)) {
+        invalidateEvidence("Unable to open cases", error);
+        return;
+      }
+      drawRail(question, selectedCase);
+    }
+  }
+
+  function drawPagedCaseRail(selected) {
+    const page = casePage;
+    const picks = element("select", { id: "case-selection", class: "case-picker" },
+      element("option", { value: "" }, "Choose a case"),
+      ...page.items.map(item => {
+        const study = item.ref.study ?? "Default study";
+        const cause = causePreview(item);
+        const more = item.causes_omitted ? ` · ${item.causes_omitted} more causes` : "";
+        return element("option", {
+          value: item.ref.offset,
+          title: `${item.ref.offset} · ${study} · ${caseName(item)}${more}`,
+        }, `${item.ref.offset} · ${shortLabel(study, 28)} · Case ${item.ref.index} · ${cause}`);
+      }));
+    picks.value = selected?.ref.offset ?? "";
+    picks.addEventListener("change", () => {
+      const item = page.items.find(item => String(item.ref.offset) === picks.value);
+      if (item) chooseCase(item);
+    });
+
+    const offset = element("input", {
+      id: "case-offset", type: "number", min: 0, max: page.total - 1, step: 1, required: "",
+    });
+    offset.value = selected?.ref.offset ?? page.offset;
+    const go = element("button", { id: "case-go", type: "submit", class: "action" }, "Go to case");
+    const jump = element("form", { class: "case-jump" },
+      element("label", { class: "field-label", for: "case-offset" }, "Case offset"), offset, go);
+    jump.addEventListener("submit", event => {
+      event.preventDefault();
+      loadCasePage(offset.valueAsNumber, true);
+    });
+
+    const previous = element("button", { id: "case-previous", type: "button", class: "action" }, "Previous cases");
+    const next = element("button", { id: "case-next", type: "button", class: "action" }, "Next cases");
+    previous.disabled = page.offset === 0;
+    next.disabled = page.offset + page.items.length >= page.total;
+    previous.addEventListener("click", () => loadCasePage(Math.max(0, page.offset - 32)));
+    next.addEventListener("click", () => loadCasePage(page.offset + page.items.length));
+    rail.append(
+      element("label", { class: "field-label", for: "case-selection" }, "Case"), picks,
+      selected ? element("p", { class: "case-page-selection" },
+        `Selected offset ${selected.ref.offset}`,
+        selected.ref.index !== selected.ref.offset ? ` · Case ${selected.ref.index}` : "",
+        ` · ${causePreview(selected)}`,
+        selected.ref.study ? ` · ${shortLabel(selected.ref.study, 26)}` : "",
+        selected.ref.state.length ? ` · ${shortLabel(stateName(selected.ref.state), 38)}` : "") : "",
+      element("p", { class: "case-muted case-page-status", role: "status" }, caseOffsetRange(page)),
+      element("div", { class: "case-page-actions" }, previous, next), jump,
+    );
+    if (casePageError) rail.append(element("div", { class: "case-page-status", role: "alert" },
+      element("p", {}, casePageError.message), issueDetails(casePageError.issues)));
   }
 
   function drawRail(question, selected) {
@@ -468,6 +864,19 @@ export function mount(root, context) {
       ...row.questions.map(item => element("option", { value: item.name }, item.name)));
     questions.value = question.name;
     questions.addEventListener("change", () => context.select({ question: questions.value, case: null, time: null, object: null }));
+    rail.replaceChildren(element("h2", {}, "Evidence"),
+      element("label", { class: "field-label", for: "case-question" }, "Question"),
+      questions,
+    );
+    if (question.cases_paged) {
+      rail.toggleAttribute("data-paged", true);
+      drawPagedCaseRail(selected);
+      const control = focused && document.getElementById(focused);
+      if (control && rail.contains(control) && !control.disabled) control.focus();
+      else if (focused?.startsWith("case-")) (rail.querySelector("#case-selection") ?? questions).focus();
+      return;
+    }
+    rail.removeAttribute("data-paged");
     const studies = new Map();
     for (const item of question.cases) {
       const group = canonical([item.ref.study, item.ref.state]);
@@ -475,14 +884,6 @@ export function mount(root, context) {
       studies.get(group).push(item);
     }
 
-    function choose(item) {
-      context.select({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
-    }
-
-    rail.replaceChildren(element("h2", {}, "Evidence"),
-      element("label", { class: "field-label", for: "case-question" }, "Question"),
-      questions,
-    );
     if (studies.size) {
       const groups = element("div", { class: "case-list-rows" });
       const picker = element("select", { id: "case-selection", class: "case-picker case-narrow-picker" },
@@ -502,7 +903,7 @@ export function mount(root, context) {
             "aria-describedby": description,
           });
           choice.checked = selected?.ref.offset === item.ref.offset;
-          choice.addEventListener("change", () => choose(item));
+          choice.addEventListener("change", () => chooseCase(item));
           list.append(element("li", {},
             element("label", { class: "case-option", for: id }, choice,
               element("span", { class: "case-option-name" }, caseDescription(item)),
@@ -516,7 +917,7 @@ export function mount(root, context) {
         picker.append(options);
       }
       picker.value = selected?.ref.offset ?? "";
-      picker.addEventListener("change", () => choose(
+      picker.addEventListener("change", () => chooseCase(
         question.cases.find(item => String(item.ref.offset) === picker.value)));
       rail.append(
         element("fieldset", { class: "case-list" },
@@ -538,60 +939,105 @@ export function mount(root, context) {
     return pending.signal;
   }
 
-  async function loadCase(selection, selected) {
+  async function loadCase(selection, selected, options = {}, keepBrowser = false) {
     const signal = stopRequest();
-    clearCase();
+    const oldFocus = detail?.navigation?.focus;
+    if (!keepBrowser) clearCase();
+    else if (objectScope === "related" && canonical(options.focus) !== canonical(oldFocus)) objectRequest?.abort();
     result.replaceChildren(element("h1", {}, outcome.name),
       element("p", { class: "case-muted", role: "status" }, "Opening case…"));
     try {
       const payload = await context.request("/case", {
-        row_id: rowId, question: outcome.name, case_index: selected.ref.offset,
+        row_id: rowId, question: outcome.name, case_index: selected.ref.offset, ...options,
       }, { signal });
       if (signal.aborted) return;
       if (canonical(payload.ref) !== canonical(selected.ref)) {
         throw new Error("The returned case has a different identity.");
       }
+      if (options.focus && canonical(options.focus) !== canonical(payload.navigation?.focus)) {
+        throw new Error("The returned object has a different identity.");
+      }
       detail = payload;
-      const index = objectIndex(payload.topology);
+      const index = objectIndex(payload.topology, Boolean(payload.navigation));
       objects = index.objects;
+      const focus = payload.navigation?.focus;
+      if (focus?.kind === "demand" && detail.demands.value?.some(demand => demand.demand === focus.id)) {
+        chosenDemand = focus.id;
+      }
       if (!detail.demands.value?.some(demand => demand.demand === chosenDemand)) {
         chosenDemand = detail.demands.value?.[0]?.demand ?? null;
       }
       const start = objects.get(objectKey("demand", chosenDemand))?.value.sources[0];
       const graph = projectDrawing(detail.topology, detail.causes, start, detail.loads, index.wireLabels);
+      const focusId = focus ? refKey(focus) : null;
+      const anchors = focusId ? [focusId, ...(objects.get(focusId)?.related ?? [])] : [];
+      const physicalGraph = payload.navigation ? physicalDrawingFocus(graph.physical, anchors) : graph.physical;
+      const outsideDrawing = graph.physical.nodes.length + graph.physical.edges.length -
+        physicalGraph.nodes.length - physicalGraph.edges.length;
       legend.replaceChildren(
         ...(payload.topology.effects === null ? [element("span", { class: "legend-unavailable" }, "Case effects unavailable")] : []),
         ...(graph.scope ? [element("span", { class: "legend-load" }, `Observed load · ${graph.scope.kind} / ${graph.scope.address}`)] : []),
         ...([...graph.logical.edges, ...graph.physical.edges].some(edge => edge.cuts.length)
           ? [element("span", { class: "legend-cut" }, "Down")] : []),
       );
+      if (payload.navigation) {
+        const labels = { nodes: "nodes", wires: "wires", physical: "physical objects", demands: "demands" };
+        const counts = Object.entries(payload.navigation.omitted).filter(([, omitted]) => omitted > 0)
+          .map(([name, omitted]) => `${omitted} ${labels[name] ?? name.replaceAll("_", " ")} omitted`);
+        legend.append(element("span", { class: "topology-coverage" },
+          ["Focused topology", ...counts,
+            ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])].join(" · ")));
+      }
       legend.hidden = !legend.childElementCount;
-      const reset = !drawingReady;
+      const focusChanged = canonical(oldFocus) !== canonical(focus);
+      const reset = !drawingReady || Boolean(payload.navigation && focusChanged);
       diagrams.hidden = false;
       inspector.hidden = false;
-      const hasPhysical = graph.physical.nodes.length > 0;
+      const hasPhysical = physicalGraph.nodes.length > 0;
+      const physicalElsewhere = !hasPhysical && Boolean(payload.navigation?.counts.physical || payload.navigation?.omitted.physical);
+      noPhysical.textContent = physicalElsewhere ? "No physical objects in this neighborhood."
+        : "This model has no physical topology.";
       const hasLogical = graph.logical.nodes.length > 0;
       diagrams.querySelector(".topology[data-layer='physical']").hidden = !hasPhysical;
       diagrams.querySelector(".topology[data-layer='logical']").hidden = !hasLogical;
       controls.hidden = !hasLogical;
       noPhysical.hidden = hasPhysical;
-      if (!hasLogical) layout.diagramMode("physical");
-      logical.render(graph.logical, graph.logicalStart, { reset });
-      physical.render(graph.physical, graph.physicalStart, { reset });
+      if (!hasLogical || focusChanged && focus?.kind === "physical" && hasPhysical) {
+        layout.diagramMode("physical");
+      } else if (focusChanged && focus) {
+        layout.diagramMode("logical");
+      }
+      const focused = Boolean(payload.navigation);
+      logical.render(graph.logical, graph.logicalStart, { reset, focused });
+      physical.render(physicalGraph, graph.physicalStart, { reset, focused });
       drawingReady = true;
+      const initializeObjects = Boolean(payload.navigation && !objectBrowser);
+      if (initializeObjects) objectBrowser = buildObjectBrowser();
       drawCase();
       const resolved = Object.freeze({ row: rowId, ...selected });
       const initialPhysical = payload.causes.find(cause => cause.element.kind === "physical")?.element.address;
       const initialObject = initialPhysical == null ? null : objectKey("physical", initialPhysical);
-      const object = objects.has(selection.object) ? selection.object : initialObject;
+      const object = payload.navigation ? focus ? refKey(focus) : null
+        : objects.has(selection.object) ? selection.object : initialObject;
       context.select({ question: outcome.name, case: resolved, time: null, object });
+      const changedRelated = objectScope === "related" && focusChanged;
+      if (changedRelated) collectionDefaults("related");
+      if (initializeObjects || keepBrowser && !options.focus || changedRelated) loadObjects();
+      if (keepBrowser) {
+        const target = options.focus ? objectDetails.querySelector("h3") : objectBrowser?.search;
+        target?.focus({ preventScroll: true });
+      }
       context.status("");
     } catch (error) {
       if (signal.aborted) return;
+      if (staleEvidence(error)) {
+        invalidateEvidence("Unable to open case", error);
+        return;
+      }
       clearCase();
       result.replaceChildren(caseError("Unable to open case", error.message, error.issues));
       const retry = element("button", { class: "action", type: "button" }, "Try again");
-      retry.addEventListener("click", () => loadCase(context.selection, selected), { once: true });
+      retry.addEventListener("click", () => loadCase(context.selection, selected, options, keepBrowser), { once: true });
       result.append(retry);
       context.status("Case open failed", { error: true });
     }
@@ -607,18 +1053,30 @@ export function mount(root, context) {
       result.replaceChildren(caseError(row.row ?? "No questions", row.reason ?? "No questions were recorded.", row.issues));
       return;
     }
+    if (priorOutcome !== outcome) {
+      casePageRequest?.abort();
+      casePageRequest = null;
+      casePageError = null;
+      casePage = outcome.cases_paged
+        ? { offset: 0, total: outcome.case_count, items: outcome.cases } : null;
+    }
     let selected;
     const requested = selection.case;
     if (requested?.row === rowId && requested.ref?.question === outcome.name) {
-      selected = outcome.cases.find(item => canonical(item.ref) === canonical(requested.ref));
+      selected = casePage ? requested
+        : outcome.cases.find(item => canonical(item.ref) === canonical(requested.ref));
     } else if (requested?.row === rowId && requested.question === outcome.name) {
-      selected = outcome.cases.find(item => item.ref.offset === requested.offset);
+      selected = (casePage?.items ?? outcome.cases).find(item => item.ref.offset === requested.offset);
+      if (!selected && casePage && !casePageRequest && priorOutcome !== outcome) {
+        if (requested.offset >= 0 && requested.offset < casePage.total) loadCasePage(requested.offset, true);
+      }
     } else if (requested?.ref) {
-      selected = correspondingCase(outcome.cases, requested);
+      selected = !casePage && correspondingCase(outcome.cases, requested);
       if (!selected) notice = "The selected case has no unique match in this variant. Choose a case.";
     } else if (!requested) {
       selected = outcome.cases[0];
     }
+    selectedCase = selected;
     if (!selected || priorOutcome !== outcome || currentOffset !== selected.ref.offset) {
       drawRail(outcome, selected);
     }
@@ -658,6 +1116,10 @@ export function mount(root, context) {
     rowId = selection.row;
     row = null;
     outcome = null;
+    casePageRequest?.abort();
+    casePageRequest = null;
+    selectedCase = null;
+    casePage = null;
     currentOffset = null;
     drawingReady = false;
     chosenDemand = null;
@@ -689,6 +1151,10 @@ export function mount(root, context) {
       showQuestion(context.selection);
     } catch (error) {
       if (signal.aborted) return;
+      if (staleEvidence(error)) {
+        invalidateEvidence("Unable to open run", error);
+        return;
+      }
       result.replaceChildren(caseError("Unable to open run", error.message, error.issues));
       const retry = element("button", { class: "action", type: "button" }, "Try again");
       retry.addEventListener("click", () => { rowId = undefined; update(context.selection); }, { once: true });
@@ -705,5 +1171,9 @@ export function mount(root, context) {
   }, { signal: context.signal });
   context.onSelectionChange(update);
   update(context.selection);
-  return () => pending?.abort();
+  return () => {
+    pending?.abort();
+    casePageRequest?.abort();
+    objectRequest?.abort();
+  };
 }

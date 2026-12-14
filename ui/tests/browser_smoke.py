@@ -9,6 +9,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
 from fractions import Fraction
 from importlib import import_module, metadata
+from importlib.resources import files as package_files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -33,7 +35,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     sync_playwright,
 )
 
-from netlab import compare, read_plan, read_run
+from netlab import ModelJob, StaticSelection, compare, read_plan, read_run, run_jobs
 from netlab.results import Quantity, Run
 
 WAIT = 15_000
@@ -496,7 +498,7 @@ def compare_reopened(
     assert comparison["claims"]["gain"]["n"] == 1
 
 
-def edit_run_reopen(page: Page, project: Path) -> None:
+def edit_run_reopen(page: Page, project: Path) -> Path:
     panel = view(page, "Project")
     files = panel.get_by_role("complementary", name="Files", exact=True)
     expect(panel.get_by_role("region", name="Run results", exact=True)).to_have_count(0)
@@ -577,6 +579,242 @@ def edit_run_reopen(page: Page, project: Path) -> None:
     assert record.input_files == (
         {"kind": "model", "path": str(source), "sha256": sha256},
     ), "The published row must identify the edited source"
+    return publication
+
+
+def publish_dense_fabric(project: Path) -> Path:
+    project.mkdir()
+    original = package_files("netlab_ui").joinpath("examples", "fabric.yaml")
+    authored = original.read_text(encoding="utf-8")
+    for before, after in (
+        ("count: 64", "count: 256"),
+        ("count: 8", "count: 16"),
+        ("leaf[64]", "leaf[256]"),
+    ):
+        assert authored.count(before) == 1, f"Fabric example changed at {before}"
+        authored = authored.replace(before, after)
+    source = project / "fabric.yaml"
+    source.write_text(authored, encoding="utf-8")
+    publication = project / "fabric.run.json"
+    job = ModelJob("dense-fabric", source, publication, workers=1, timeout=30)
+    run_jobs((job,), inputs=(source,))
+
+    record = read_run(publication)
+    assert record.status == "completed" and record.row == "dense-fabric"
+    assert record.model is not None
+    assert len(record.model.nodes) == 272 and len(record.model.links) == 4096
+    healthy, cut = record["replication"].cases
+    assert not healthy.causes
+    assert cut.causes == (
+        {"failure": "spine-cut", "effect": "down", "element": {"node": "spine[1]"}},
+    )
+    eighty = Quantity(Fraction(80), "Gb/s")
+    assert cut.offered["replication"] == cut.delivered["replication"] == eighty
+    return publication
+
+
+def inspection_reply(response: Response, route: str, **selection: object) -> bool:
+    if (
+        response.request.method != "POST"
+        or urlsplit(response.url).path != f"/api/v1/{route}"
+    ):
+        return False
+    body = response.request.post_data_json
+    return all(body.get(field) == value for field, value in selection.items())
+
+
+def publish_paged_duct(project: Path) -> Path:
+    project.mkdir()
+    original = package_files("netlab_ui").joinpath("examples", "shared.yaml")
+    before, separator, after = original.read_text(encoding="utf-8").partition(
+        "\ndomains:\n"
+    )
+    assert separator, "The shared example must declare the domains after the links"
+    # High-metric cross-links add load readings without carrying the demand.
+    reserves = "".join(
+        f"\n    reserve{i}: {{ends: [PoP1, PoP2], metric: 100, capacity: 100}}"
+        for i in range(4, 33)
+    )
+    source = project / "shared.yaml"
+    source.write_text(before + reserves + separator + after, encoding="utf-8")
+    publication = project / "shared.run.json"
+    job = ModelJob(
+        "paged-duct",
+        source,
+        publication,
+        names="/duct-cut",
+        outputs=StaticSelection(loads=True),
+        workers=1,
+        timeout=30,
+    )
+    run_jobs((job,), inputs=(source,))
+    record = read_run(publication)
+    assert record.status == "completed" and record.model is not None
+    assert len(record.model.links) == 33
+    assert len(record["duct-cut"].cases[1].loads[("domain", "wan")]) == 66
+    return publication
+
+
+def paged_duct_marker(page: Page) -> None:
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    demand_detail(page, "sync", 80, 80)
+    cut = explorer.get_by_role("radio", name="Case 1 · duct", exact=True)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", question="duct-cut", case_index=1)
+    ) as selected:
+        cut.press("Space")
+    expect(cut).to_be_checked()
+    case = selected.value.json()
+    assert case["ref"]["offset"] == 1
+    omitted = case["navigation"]["omitted"]
+    assert omitted["load_directions"] > 0
+    assert not any(
+        omitted.get(kind, 0) for kind in ("physical", "nodes", "wires", "demands")
+    )
+    assert sorted(wire[0] for wire in case["topology"]["effects"]["down"]["wires"]) == [
+        "a",
+        "b",
+    ]
+    expect(explorer.locator(".case-cause-row")).to_contain_text("duct-down · down")
+    expect(explorer.locator(".case-measure")).to_have_text("0 of 80 Gb/s delivered")
+    duct = glyph(page, "physical", "physical", "duct")
+    expect(duct).to_have_attribute("data-tone", "failed")
+    cut_marker = duct.locator(".topology-cut")
+    expect(cut_marker).to_have_count(1)
+    expect(cut_marker).to_be_visible()
+
+
+def visible_object_page(results: Locator, subject: str, page: dict) -> int:
+    offset, total, size = page["offset"], page["total"], len(page["items"])
+    assert 0 < size <= 64
+    expect(results.get_by_role("status")).to_have_text(
+        f"{subject} {offset + 1}–{offset + size} of {total}"
+    )
+    expect(results.get_by_role("listitem")).to_have_count(size)
+    return size
+
+
+def dense_record(page: Page, publication: Path, replacement: Path) -> None:
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    evidence = explorer.get_by_role(
+        "complementary", name="Questions and cases", exact=True
+    )
+    question = evidence.get_by_role("combobox", name="Question", exact=True)
+    selected_option(question, "replication")
+    cases = evidence.get_by_role("group", name="Case", exact=True)
+    demand_detail(page, "replication", 80, 80)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", case_index=1)
+    ) as cut_reply:
+        cases.get_by_role("radio", name="Case 1 · spine[1]", exact=True).press("Space")
+    case = cut_reply.value.json()
+    overview = case["navigation"]
+    assert overview["counts"] == {
+        "physical": 0,
+        "nodes": 272,
+        "wires": 4096,
+        "demands": 1,
+    }
+    wires = len(case["topology"]["wires"])
+    assert 0 < wires <= 128 and wires + overview["omitted"]["wires"] == 4096
+    assert overview["affected_wires"] == 256
+    cause = explorer.locator(".case-cause-row")
+    expect(cause.get_by_role("button", name="spine[1]", exact=True)).to_be_visible()
+    outage = cause.get_by_text("Links with an outage: 256", exact=True)
+    expect(outage).to_be_visible()
+    expect(explorer.locator(".topology-coverage")).to_contain_text(
+        f"{4096 - wires} wires omitted"
+    )
+    demand_detail(page, "replication", 80, 80)
+
+    spine = {"kind": "node", "id": "spine[16]"}
+    browser = explorer.locator(".object-browser")
+    results = explorer.locator(".object-results")
+    find = browser.get_by_role("searchbox", name="Find topology objects", exact=True)
+    kind = browser.get_by_role("combobox", name="Object type", exact=True)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "objects", query="spine[16]")
+    ) as matches:
+        find.fill("spine[16]")
+        find.press("Enter")
+    matching = matches.value.json()
+    assert matching["offset"] == 0 and matching["total"] == 257
+    visible_object_page(results, "Objects", matching)
+    spine_label = "Node: spine[16]"
+    assert matching["items"][0] == {"ref": spine, "label": spine_label}
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", focus=spine)
+    ):
+        results.get_by_role("button", name=spine_label, exact=True).press("Enter")
+    details = explorer.get_by_role("complementary", name="Case details", exact=True)
+    expect(details.get_by_role("heading", name="spine[16]", exact=True)).to_be_visible()
+
+    with page.expect_response(
+        lambda reply: inspection_reply(
+            reply, "objects", focus=spine, kind="wire", query="", offset=0
+        )
+    ) as related:
+        browser.get_by_role("button", name="Related objects", exact=True).press("Enter")
+    expect(find).to_have_value("")
+    expect(kind).to_have_value("wire")
+    first = related.value.json()
+    assert first["offset"] == 0 and first["total"] == 256
+    size = visible_object_page(results, "Related objects", first)
+    assert all(item["ref"]["kind"] == "wire" for item in first["items"])
+    with page.expect_response(
+        lambda reply: inspection_reply(
+            reply, "objects", focus=spine, kind="wire", query="", offset=size
+        )
+    ) as continued:
+        results.get_by_role("button", name="Next objects", exact=True).press("Enter")
+    second = continued.value.json()
+    assert second["offset"] == size and second["total"] == 256
+    visible_object_page(results, "Related objects", second)
+    assert all(item["ref"]["kind"] == "wire" for item in second["items"])
+    wire = second["items"][0]
+    link, left, right = wire["ref"]["id"]
+    assert link == "fabric"
+    assert "spine[16]" in (left, right)
+    assert wire["ref"] not in [item["ref"] for item in first["items"]]
+    wire_label = f"fabric ({left} ↔ {right})"
+    assert wire["label"] == wire_label
+    results.get_by_role("button", name=wire_label, exact=True).press("Enter")
+    direction = details.locator(".wire-direction").filter(
+        has=page.get_by_role("heading", name=f"{left} → {right}", exact=True)
+    )
+    expect(fact(direction, "Capacity")).to_have_text("100 Gb/s")
+    details.get_by_role("button", name="Return to case", exact=True).press("Enter")
+    expect(direction).to_have_count(0)
+    expect(outage).to_be_visible()
+    expect(find).to_have_value("spine[16]")
+    expect(kind).to_have_value("all")
+    visible_object_page(results, "Objects", matching)
+
+    incoming = publication.with_name("replacement.part")
+    shutil.copyfile(replacement, incoming)
+    incoming.replace(publication)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", case_index=0)
+    ) as stale:
+        cases.get_by_role("radio", name="Case 0 · No failure", exact=True).press(
+            "Space"
+        )
+    assert stale.value.status == 409
+    expect(explorer.get_by_text(re.compile(r"record changed", re.I))).to_be_visible()
+    expect(
+        details.get_by_role("heading", name="replication", exact=True)
+    ).to_have_count(0)
+
+    files = project_files(page)
+    files.get_by_role("button", name=publication.name, exact=True).click()
+    checked = page.get_by_role("region", name="Project", exact=True).locator(
+        ".project-inspection"
+    )
+    selected_option(
+        checked.get_by_role("combobox", name="Question", exact=True), "delivery"
+    )
+    checked.get_by_role("button", name="Open case", exact=True).click()
+    demand_detail(page, "trial", 7, 7)
 
 
 def main() -> None:
@@ -625,8 +863,23 @@ def main() -> None:
         with workspace(
             browser, entrypoint, root / "editor", fresh, refusals=("/api/v1/preview",)
         ) as page:
-            edit_run_reopen(page, fresh)
+            replacement = edit_run_reopen(page, fresh)
         print("PASS source edit, publication and reopening", flush=True)
+
+        publication = publish_dense_fabric(root / "dense-project")
+        with workspace(
+            browser, entrypoint, root / "dense", publication, refusals=("/api/v1/case",)
+        ) as page:
+            dense_record(page, publication, replacement)
+        print(
+            "PASS dense saved record, bounded search, paging and replacement",
+            flush=True,
+        )
+
+        paged_duct = publish_paged_duct(root / "paged-duct-project")
+        with workspace(browser, entrypoint, root / "paged-duct", paged_duct) as page:
+            paged_duct_marker(page)
+        print("PASS compact duct cut with paged load facts", flush=True)
     print("PASS installed NetLab UI browser smoke", flush=True)
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hmac import digest as keyed_digest
@@ -15,7 +15,7 @@ from re import fullmatch
 from secrets import token_bytes, token_urlsafe
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
-from typing import Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from ._inspection import inspect
 from ._job_runner import run_batch
@@ -30,6 +30,9 @@ from ._project_files import (
 )
 from .errors import WorkspaceError
 
+if TYPE_CHECKING:
+    from ._inspection import RunReader
+
 MAX_FILES = 4_096
 MAX_INVENTORY = 512
 MAX_ROWS = 32
@@ -39,10 +42,38 @@ BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
 _AUXILIARY = frozenset({"inputs", "libraries", "results"})
+_OBJECT_KINDS = frozenset({"physical", "node", "wire", "demand"})
+_PAGE_FIELDS = frozenset({"offset", "limit"})
+_FACT_SECTIONS = frozenset(
+    {
+        "causes",
+        "down",
+        "drop",
+        "drained",
+        "violations",
+        "circuits",
+        "demand_readings",
+        "leaves",
+        "load_scopes",
+        "load_directions",
+        "delay_within",
+        "pairs",
+    }
+)
+
+_FACT_FOCUS = {"segments": "physical", "carriers": "wire"}
 
 
 def _unknown(what: str) -> WorkspaceError:
     return WorkspaceError(f"Unknown {what}.", code="not_found", status=404)
+
+
+def _changed_run() -> WorkspaceError:
+    return WorkspaceError(
+        "The run record changed. Reopen it before inspecting it.",
+        code="conflict",
+        status=409,
+    )
 
 
 def _busy() -> WorkspaceError:
@@ -87,6 +118,38 @@ def _index(value: object) -> int:
     if type(value) is not int or value < 0:
         raise WorkspaceError("Expected a nonnegative positional index.")
     return value
+
+
+def _boolean(value: object) -> bool:
+    if type(value) is not bool:
+        raise WorkspaceError("Expected a boolean in the request.")
+    return value
+
+
+def _focus(value: object) -> dict | None:
+    if value is None:
+        return None
+    item = _body(value, {"kind", "id"})
+    kind = _text(item["kind"])
+    if kind not in _OBJECT_KINDS:
+        raise WorkspaceError("Unknown topology object kind.")
+    identity = item["id"]
+    if kind == "wire":
+        parts = _items(identity, 3)
+        if len(parts) != 3:
+            raise WorkspaceError(
+                "A wire ID must contain its address and both endpoints."
+            )
+        return {"kind": kind, "id": [_text(part, limit=32 * 1024) for part in parts]}
+    return {"kind": kind, "id": _text(identity, limit=32 * 1024)}
+
+
+def _page_options(body: dict) -> dict:
+    offset = _index(body.get("offset", 0))
+    limit = _index(body.get("limit", 32))
+    if not 1 <= limit <= 64:
+        raise WorkspaceError("The page limit must be between 1 and 64.")
+    return {"offset": offset, "limit": limit}
 
 
 def _items(value: object, maximum: int) -> list:
@@ -200,6 +263,13 @@ class _Row:
 
 
 @dataclass
+class _RunSession:
+    key: tuple[ProjectFiles, Relative, tuple[int, int], str]
+    reader: RunReader
+    summary: dict
+
+
+@dataclass
 class _Job:
     rows: dict[str, dict]
     location: str
@@ -257,6 +327,7 @@ class Workspace:
         self._changed = Lock()
         self._progress = Condition()
         self._reader = Lock()
+        self._run_session: _RunSession | None = None
         self._project: ProjectFiles
         self._name = ""
         self._folder: Relative = ()
@@ -384,52 +455,166 @@ class Workspace:
                 ],
             }
 
-    def _artifact(
-        self,
-        project: ProjectFiles,
-        path: Relative,
-        operation: str,
-        *selection: Any,
-        revision: str | None = None,
-        parent: tuple[int, int] | None = None,
-        plan_id: str | None = None,
+    def _close_run_reader(self) -> None:
+        with self._changed:
+            session, self._run_session = self._run_session, None
+        if session is not None:
+            session.reader.close()
+
+    def _plan_artifact(
+        self, project: ProjectFiles, path: Relative, plan_id: str
     ) -> tuple[dict, str]:
         if not self._reader.acquire(blocking=False):
             raise _busy()
         try:
+            self._close_run_reader()
             with self._changed:
                 if self._closing.is_set() or project is not self._project:
-                    raise _unknown("row")
-                if plan_id is None:
-                    data, current = self._read_checked_file(
-                        path, MAX_ARTIFACT, parent=parent
-                    )
-                else:
-                    data, current = self._read_plan_snapshot(
-                        path,
-                        plan_id,
-                        "Open the project folder and select the original inputs and run files to verify this plan.",
-                    )
-                source = project.path.joinpath(*path)
-            if revision is not None and current != revision:
-                raise WorkspaceError(
-                    "The run record changed. Reopen it before inspecting it.",
-                    code="conflict",
-                    status=409,
+                    raise _unknown("file")
+                data, revision = self._read_plan_snapshot(
+                    path,
+                    plan_id,
+                    "Open the project folder and select the original inputs and run files to verify this plan.",
                 )
+                source = project.path.joinpath(*path)
             with TemporaryDirectory(prefix="netlab-view-") as directory:
                 copied = Path(directory) / source.name
                 copied.write_bytes(data)
                 result = inspect(
-                    operation,
-                    copied,
-                    *selection,
-                    sources={copied: source},
-                    closing=self._closing,
+                    "plan", copied, sources={copied: source}, closing=self._closing
                 )
-            return result, current
+            return result, revision
         finally:
             self._reader.release()
+
+    def _check_run_grant(
+        self, project: ProjectFiles, row_id: str | None, row: _Row, job: _Job | None
+    ) -> None:
+        if (
+            self._closing.is_set()
+            or project is not self._project
+            or job is not self._job
+            or (row_id is not None and row is not self._rows.get(row_id))
+        ):
+            raise _unknown("row")
+
+    def _read_run_artifact(
+        self,
+        project: ProjectFiles,
+        row: _Row,
+        operation: str,
+        *selection: Any,
+        row_id: str | None = None,
+    ) -> dict:
+        from ._inspection import RunReader
+
+        if not self._reader.acquire(blocking=False):
+            raise _busy()
+        try:
+            parent = row.parent
+            if parent is None:
+                raise _unknown("row")
+            with self._changed:
+                job = self._job
+                self._check_run_grant(project, row_id, row, job)
+                files = project.duplicate()
+                session = self._run_session
+            try:
+                key = (project, row.path, parent, row.revision)
+                warm = session is not None and session.key == key
+                scratch = (
+                    nullcontext(None)
+                    if warm
+                    else TemporaryDirectory(prefix="netlab-run-")
+                )
+                with scratch as directory:
+                    copied = (
+                        None if directory is None else Path(directory) / row.path[-1]
+                    )
+                    with (
+                        nullcontext(None) if copied is None else copied.open("xb")
+                    ) as file:
+                        current = self._run_revision(
+                            project,
+                            files,
+                            row.path,
+                            parent,
+                            file,
+                            expected=row.revision,
+                        )
+                    try:
+                        with self._changed:
+                            self._check_run_grant(project, row_id, row, job)
+                        actual_key = (project, row.path, parent, current)
+                        if session is None or session.key != actual_key:
+                            assert copied is not None
+                            self._close_run_reader()
+                            reader = RunReader(closing=self._closing)
+                            with self._changed:
+                                self._check_run_grant(project, row_id, row, job)
+                                session = self._run_session = _RunSession(
+                                    actual_key, reader, {}
+                                )
+                            try:
+                                session.summary = reader.open(
+                                    copied, source=project.path.joinpath(*row.path)
+                                )
+                            except BaseException:
+                                self._close_run_reader()
+                                raise
+                        result = (
+                            session.summary
+                            if operation == "summary"
+                            else session.reader.view(operation, *selection)
+                        )
+                    finally:
+                        with self._changed:
+                            self._check_run_grant(project, row_id, row, job)
+                        self._run_revision(
+                            project, files, row.path, parent, expected=current
+                        )
+                with self._changed:
+                    self._check_run_grant(project, row_id, row, job)
+                    if operation == "summary":
+                        self._remember_opened_run(row.path, parent, result, current)
+                return result
+            finally:
+                files.close()
+        except WorkspaceError as error:
+            if error.status != 400:
+                self._close_run_reader()
+            raise
+        except BaseException:
+            self._close_run_reader()
+            raise
+        finally:
+            self._reader.release()
+
+    def _run_revision(
+        self,
+        project: ProjectFiles,
+        files: ProjectFiles,
+        path: Relative,
+        parent: tuple[int, int],
+        snapshot: BinaryIO | None = None,
+        *,
+        expected: str | None = None,
+    ) -> str:
+        current = None
+        try:
+            try:
+                current = files.run_revision(path, parent=parent, snapshot=snapshot)
+            except WorkspaceError as error:
+                if expected is not None and error.status == 413:
+                    raise _changed_run() from error
+                raise
+            if expected is not None and current != expected:
+                raise _changed_run()
+            return current
+        finally:
+            with self._changed:
+                if project is self._project:
+                    self._invalidate_changed_file(path, current)
 
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
@@ -444,9 +629,7 @@ class Workspace:
                 self._list(entry.relative)
         if entry.kind == "plan":
             plan_id = request["id"]
-            summary, revision = self._artifact(
-                project, entry.relative, "plan", plan_id=plan_id
-            )
+            summary, revision = self._plan_artifact(project, entry.relative, plan_id)
             with self._changed:
                 if project is not self._project:
                     raise _unknown("file")
@@ -465,36 +648,42 @@ class Workspace:
                 except (WorkspaceError, OSError):
                     self._invalidate_changed_file(entry.relative, None)
                     raise
-            summary, revision = self._artifact(
-                project, entry.relative, "summary", parent=parent
+            self._read_run_artifact(
+                project,
+                _Row(entry.relative, entry.relative[-1], {}, parent=parent),
+                "summary",
             )
-            name = summary["row"] or entry.relative[-1]
-            with self._changed:
-                if project is not self._project:
-                    raise _unknown("file")
-                previous = [
-                    key for key, row in self._rows.items() if row.path == entry.relative
-                ]
-                key = next(
-                    (
-                        key
-                        for key in previous
-                        if self._rows[key].revision == revision
-                        and self._rows[key].parent == parent
-                    ),
-                    None,
-                )
-                for stale in previous:
-                    if stale != key:
-                        del self._rows[stale]
-                        if self._selection and self._selection["row_id"] == stale:
-                            self._selection = None
-                key = key or token_urlsafe()
-                if key not in self._rows and len(self._rows) >= MAX_ROWS:
-                    raise WorkspaceError("Too many open run records.")
-                self._rows[key] = _Row(entry.relative, name, summary, revision, parent)
-                self._selection = {"row_id": key, "question": None, "case_index": None}
         return self.project_view()
+
+    def _remember_opened_run(
+        self,
+        path: Relative,
+        parent: tuple[int, int],
+        summary: dict,
+        revision: str,
+    ) -> None:
+        previous = [key for key, row in self._rows.items() if row.path == path]
+        key = next(
+            (
+                key
+                for key in previous
+                if self._rows[key].revision == revision
+                and self._rows[key].parent == parent
+            ),
+            None,
+        )
+        for stale in previous:
+            if stale != key:
+                del self._rows[stale]
+                if self._selection and self._selection["row_id"] == stale:
+                    self._selection = None
+        key = key or token_urlsafe()
+        if key not in self._rows and len(self._rows) >= MAX_ROWS:
+            raise WorkspaceError("Too many open run records.")
+        self._rows[key] = _Row(
+            path, summary["row"] or path[-1], summary, revision, parent
+        )
+        self._selection = {"row_id": key, "question": None, "case_index": None}
 
     def _row(self, row_id: object) -> tuple[ProjectFiles, _Row]:
         key = _text(row_id)
@@ -505,43 +694,107 @@ class Workspace:
 
     def row_view(self, row_id: str) -> dict:
         project, row = self._row(row_id)
-        detail, _ = self._artifact(
-            project,
-            row.path,
-            "row",
-            revision=row.revision,
-            parent=row.parent,
-        )
+        detail = self._read_run_artifact(project, row, "row", row_id=row_id)
         return {"id": row_id, "name": row.name, **detail}
 
+    def _view_run(self, row_id: object, operation: str, *selection: Any) -> dict:
+        key = _text(row_id)
+        project, row = self._row(key)
+        return self._read_run_artifact(project, row, operation, *selection, row_id=key)
+
     def case_view(self, body: object) -> dict:
-        request = _body(body, {"row_id", "question", "case_index"})
-        project, row = self._row(request["row_id"])
-        detail, _ = self._artifact(
-            project,
-            row.path,
+        request = _body(
+            body,
+            {"row_id", "question", "case_index"},
+            frozenset({"focus", "resolve_delay"}),
+        )
+        return self._view_run(
+            request["row_id"],
             "case",
             _text(request["question"]),
             _index(request["case_index"]),
-            revision=row.revision,
-            parent=row.parent,
+            {
+                "focus": _focus(request.get("focus")),
+                "resolve_delay": _boolean(request.get("resolve_delay", False)),
+            },
         )
-        return detail
+
+    def cases_view(self, body: object) -> dict:
+        request = _body(body, {"row_id", "question"}, _PAGE_FIELDS)
+        return self._view_run(
+            request["row_id"],
+            "cases",
+            _text(request["question"]),
+            _page_options(request),
+        )
+
+    def objects_view(self, body: object) -> dict:
+        request = _body(
+            body,
+            {"row_id", "question", "case_index"},
+            _PAGE_FIELDS | {"kind", "query", "focus", "affected"},
+        )
+        kind = _text(request.get("kind", "all"))
+        if kind != "all" and kind not in _OBJECT_KINDS:
+            raise WorkspaceError("Unknown topology object kind.")
+        query = request.get("query", "")
+        if not isinstance(query, str) or len(query) > 1024:
+            raise WorkspaceError(
+                "Topology query must be text of at most 1024 characters."
+            )
+        return self._view_run(
+            request["row_id"],
+            "objects",
+            _text(request["question"]),
+            _index(request["case_index"]),
+            {
+                **_page_options(request),
+                "kind": kind,
+                "query": query,
+                "focus": _focus(request.get("focus")),
+                "affected": _boolean(request.get("affected", False)),
+            },
+        )
+
+    def facts_view(self, body: object) -> dict:
+        request = _body(
+            body,
+            {"row_id", "question", "case_index", "section"},
+            _PAGE_FIELDS | {"focus"},
+        )
+        section = _text(request["section"])
+        if section not in _FACT_SECTIONS and section not in _FACT_FOCUS:
+            raise WorkspaceError("Unknown case evidence section.")
+        options = {"section": section, **_page_options(request)}
+        kind = _FACT_FOCUS.get(section)
+        if kind is not None:
+            focus = _focus(request.get("focus"))
+            if focus is None or focus["kind"] != kind:
+                raise WorkspaceError(
+                    f"Select a {kind} object for this evidence section."
+                )
+            options["focus"] = focus
+        elif "focus" in request:
+            raise WorkspaceError(
+                "A focus is only available for route segments and link carriers."
+            )
+        return self._view_run(
+            request["row_id"],
+            "facts",
+            _text(request["question"]),
+            _index(request["case_index"]),
+            options,
+        )
 
     def time_view(self, body: object) -> dict:
         request = _body(body, {"row_id", "question", "study_index", "run_index"})
-        project, row = self._row(request["row_id"])
-        detail, _ = self._artifact(
-            project,
-            row.path,
+        return self._view_run(
+            request["row_id"],
             "time",
             _text(request["question"]),
             _index(request["study_index"]),
             _index(request["run_index"]),
-            revision=row.revision,
-            parent=row.parent,
         )
-        return detail
 
     def _source_view(
         self, key: str, entry: _Entry, content: bytes, sha256: str
@@ -664,6 +917,7 @@ class Workspace:
         if not self._reader.acquire(blocking=False):
             raise _busy()
         try:
+            self._close_run_reader()
             result = inspect("preview", data, job, inputs, closing=self._closing)
             with self._changed:
                 if self._closing.is_set() or self._entries.get(request["id"]) != entry:
@@ -710,6 +964,7 @@ class Workspace:
         if not self._reader.acquire(blocking=False):
             raise _busy()
         try:
+            self._close_run_reader()
             if job is None:
                 inspect("validate_new", data, name, closing=self._closing)
             else:
@@ -748,38 +1003,44 @@ class Workspace:
         examples = _examples()
         if example not in examples.EXAMPLES:
             raise _unknown("example")
-        with self._changed:
-            self._require_idle()
-            home = ProjectFiles(Path.home())
-            try:
-                examples_parent = home.example_parent()
+        if not self._reader.acquire(blocking=False):
+            raise _busy()
+        try:
+            self._close_run_reader()
+            with self._changed:
+                self._require_idle()
+                home = ProjectFiles(Path.home())
                 try:
-                    copy = examples_parent.new_directory(example)
+                    examples_parent = home.example_parent()
+                    try:
+                        copy = examples_parent.new_directory(example)
+                    finally:
+                        examples_parent.close()
                 finally:
-                    examples_parent.close()
-            finally:
-                home.close()
-            try:
-                directory = copy.path
-                demo = examples.make_example(example, directory)
-            except (OSError, ValueError) as error:
-                raise WorkspaceError(str(error)) from error
-            finally:
-                copy.close()
-            self._activate(directory)
-            self._name = examples.EXAMPLES[example]
-            authorized = self._input_paths(
-                [
-                    (_Entry(path.relative_to(directory).parts, "model"), None)
-                    for path in demo.inputs
-                ]
-            )
-            jobs = tuple(
-                replace(job, workers=1, timeout=SOLVE_SECONDS) for job in demo.jobs
-            )
-            self._launch(
-                jobs, authorized, demo.report, BUILD_SECONDS, demo.selection, None
-            )
+                    home.close()
+                try:
+                    directory = copy.path
+                    demo = examples.make_example(example, directory)
+                except (OSError, ValueError) as error:
+                    raise WorkspaceError(str(error)) from error
+                finally:
+                    copy.close()
+                self._activate(directory)
+                self._name = examples.EXAMPLES[example]
+                authorized = self._input_paths(
+                    [
+                        (_Entry(path.relative_to(directory).parts, "model"), None)
+                        for path in demo.inputs
+                    ]
+                )
+                jobs = tuple(
+                    replace(job, workers=1, timeout=SOLVE_SECONDS) for job in demo.jobs
+                )
+                self._launch(
+                    jobs, authorized, demo.report, BUILD_SECONDS, demo.selection, None
+                )
+        finally:
+            self._reader.release()
 
     def start(self, body: object) -> dict:
         from netlab import ModelJob
@@ -858,7 +1119,7 @@ class Workspace:
                 raise WorkspaceError("Use the same build deadline for all rows.")
             if report is not None:
                 report = _decode_report(report, views)
-            return self._launch(
+            result = self._launch(
                 tuple(jobs),
                 self._input_paths(grants),
                 report,
@@ -866,6 +1127,10 @@ class Workspace:
                 {},
                 submitted_settings,
             )
+            session, self._run_session = self._run_session, None
+        if session is not None:
+            session.reader.close()
+        return result
 
     def _launch(
         self,
@@ -1133,6 +1398,7 @@ class Workspace:
             raise _busy()
         project = None
         try:
+            self._close_run_reader()
             with TemporaryDirectory(prefix="netlab-compare-") as directory:
                 root = Path(directory)
                 plan = root / "plan.json"
@@ -1272,6 +1538,7 @@ class Workspace:
         if self._thread is not None:
             self._thread.join()
         with self._reader:
+            self._close_run_reader()
             if project := getattr(self, "_project", None):
                 project.close()
 

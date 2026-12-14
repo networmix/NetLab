@@ -44,6 +44,9 @@ _JSON_TYPE = re.compile(
 )
 _POST_ROUTES = {
     "/api/v1/case": "case_view",
+    "/api/v1/cases": "cases_view",
+    "/api/v1/objects": "objects_view",
+    "/api/v1/facts": "facts_view",
     "/api/v1/time": "time_view",
     "/api/v1/open": "open_file",
     "/api/v1/source": "source",

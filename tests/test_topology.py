@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from netlab_model import Model, build_model, read_document, read_model
+from netlab_model import (
+    DirectionalColumns,
+    Model,
+    RequestNetwork,
+    build_model,
+    read_document,
+    read_model,
+)
 from ngraph import Outputs
 
 import netlab
@@ -346,6 +353,10 @@ questions:
     assert view.wires_over("duct/alpha") == (primary,)
     assert view.wires_over("duct/beta") == (() if bypass else (secondary,))
     assert view.wires_over("bypass") == ((secondary,) if bypass else ())
+    assert view.physical_for(primary) == ("duct/alpha", "duct")
+    assert view.physical_for(secondary) == (
+        ("bypass",) if bypass else ("duct/beta", "duct")
+    )
 
     _, splice = run(model, workers=1)["placement"].cases
     selected = topology(model, case=splice)
@@ -382,6 +393,24 @@ network:
         assert view.wires_over(physical) == (long_wire, local_wire)
     assert view.wires_over("wrapper") == (long_wire,)
     assert view.wires_over("tail") == (long_wire, tail_wire)
+    assert view.physical_for(local_wire) == (
+        "duct/sleeve/fibre",
+        "duct/sleeve",
+        "duct",
+    )
+    assert view.physical_for(long_wire) == (
+        "route",
+        "wrapper",
+        "duct/sleeve/fibre",
+        "tail",
+        "duct/sleeve",
+        "duct",
+    )
+    assert view.physical_for(tail_wire) == ("tail",)
+    for wire_id in (long_wire, local_wire, tail_wire):
+        assert set(view.physical_for(wire_id)) == {
+            entry for entry in view.physical if wire_id in view.wires_over(entry)
+        }
 
 
 def test_empty_exact_and_read_only():
@@ -581,3 +610,117 @@ def test_stale_forwarding_has_distinct_readings_with_the_same_effects():
     )
     assert cut.delivered["d"] == Quantity(Fraction(10), "Gb/s")
     assert stale.delivered["d"] == Quantity(Fraction(5), "Gb/s")
+
+
+def test_case_switches_share_structure_and_defer_exact_delay(monkeypatch):
+    document = """
+units: {time: ms, resolution: 1}
+physical:
+  west: {}
+  east: {}
+  duct: {ends: [west, east]}
+network:
+  nodes: {A: {location: west}, B: {location: east}, C: {}}
+  links:
+    near: {ends: [A, B], capacity: 10, delay: {A: 0, B: 0.1}, via: duct}
+    far: {ends: [B, C], capacity: 10}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {flow: {source: A, destination: C, rate: 3}}
+failures: {cut: {physical: duct}}
+questions: {placement: {type: placement, demands: flow, failures: cut}}
+"""
+    model = _model(document)
+    healthy, cut = run(model, workers=1)["placement"].cases
+    _, foreign = run(_model(document), workers=1)["placement"].cases
+    original_delay = RequestNetwork.delay
+    reads = []
+
+    def observe_delay(network: RequestNetwork) -> DirectionalColumns:
+        reads.append(network)
+        return original_delay.__get__(network)
+
+    monkeypatch.setattr(RequestNetwork, "delay", property(observe_delay))
+
+    base = topology(model)
+    near, far = ("near", "A", "B"), ("far", "B", "C")
+    assert tuple(base.wires) == tuple(base.wires.keys()) == (far, near)
+    assert near in base.wires and ("unknown", "A", "C") not in base.wires
+    assert base.wires.get(("unknown", "A", "C")) is None
+    assert base.wires_over("duct") == (near,)
+    assert base.physical_for(near) == ("duct",)
+    assert base.physical_for(far) == ()
+    missing = ("unknown", "A", "C")
+    with pytest.raises(KeyError) as error:
+        base.physical_for(missing)
+    assert error.value.args == (missing,)
+    summary = base.wire_summary(near)
+    assert (summary.identity, summary.carriers) == (near, (Carrier("duct", None),))
+    assert [
+        (d.identity, d.load_key, d.metric, d.capacity) for d in summary.directions
+    ] == [
+        (
+            ("near", "A", "B"),
+            ("near", "A", None),
+            Fraction(1),
+            Quantity(Fraction(10), "Gb/s"),
+        ),
+        (
+            ("near", "B", "A"),
+            ("near", "B", None),
+            Fraction(1),
+            Quantity(Fraction(10), "Gb/s"),
+        ),
+    ]
+    assert all(not hasattr(d, "delay") for d in summary.directions)
+
+    intact = base.with_case(healthy)
+    failed = intact.with_case(cut)
+    cleared = failed.with_case(None)
+    assert intact.case is healthy and intact.effects == CaseEffects()
+    assert failed.case is cut and failed.effects == CaseEffects(
+        down=Targets(wires=(near,))
+    )
+    assert base.case is base.effects is cleared.case is cleared.effects is None
+    for selected in (intact, failed, cleared):
+        assert selected.wires is base.wires
+        assert selected.physical is base.physical
+        assert selected.nodes is base.nodes
+        assert selected.demands is base.demands
+        assert selected.wire_summary(near) is summary
+    with pytest.raises(ValueError, match="case belongs to a different model"):
+        base.with_case(foreign)
+    assert not reads
+
+    exact = failed.wires[near]
+    assert tuple(d.delay for d in exact.directions) == (
+        Quantity(Fraction(0), "ms"),
+        Quantity(Fraction(1, 10), "ms"),
+    )
+    assert base.wires[near] is exact
+    assert tuple(d.delay for d in cleared.wires[far].directions) == (None, None)
+    assert len(reads) == 1
+
+
+def test_wide_structure_does_not_read_delay_for_counts_or_selection(monkeypatch):
+    def no_delay(network: RequestNetwork) -> DirectionalColumns:
+        raise AssertionError("structural browsing requested propagation delay")
+
+    monkeypatch.setattr(RequestNetwork, "delay", property(no_delay))
+    names = tuple(f"leaf{i:03}" for i in range(128))
+    base = topology(
+        build_model(
+            {
+                "network": {
+                    "nodes": {"hub": {}, **{name: {} for name in names}},
+                    "links": {
+                        f"wire-{name}": {"ends": [name, "hub"], "capacity": 7}
+                        for name in names
+                    },
+                },
+            }
+        )
+    )
+    wire = ("wire-leaf127", "hub", "leaf127")
+    assert len(base.wires) == len(base.nodes["hub"].wires) == 128
+    assert base.nodes["leaf127"].wires == (wire,)
+    assert base.wire_summary(wire).identity == wire

@@ -253,6 +253,58 @@ stopping the workers. An interrupted stage ends with the row's
 row already committed, the batch returns normally. Cancellation is a batch event.
 It produces no cancelled run record or partial study plan.
 
+## Explore a checked run
+
+Use `netlab.views.RunExplorer` to navigate a checked `Run`. Keep one
+explorer for the run as you change cases, search for objects and inspect
+a neighborhood. From the [shared-duct example](../README.md#run-and-build-models-from-the-command-line):
+
+```python
+from netlab import read_run
+from netlab.views import RunExplorer
+
+explorer = RunExplorer(read_run("records/shared.run.json"))
+question = "duct-cut"
+cases = explorer.cases(question, offset=1)
+offset = cases["items"][0]["ref"]["offset"]
+wires = explorer.objects(question, offset, kind="wire", query="DC1")
+wire = next(
+    item["ref"]
+    for item in wires["items"]
+    if item["ref"]["id"] == ["a", "DC1", "PoP1"]
+)
+case = explorer.case(question, offset, focus=wire)
+```
+
+`row()` returns the checked row view and marks questions with paged case lists.
+`cases()` and `objects()` return a page with `offset`, `total` and `items`.
+Case offsets are zero-based in the question's full case list. Use the
+returned object reference for `focus`. A wire reference includes the
+link address and both endpoints.
+
+For large cases, the topology view carries `navigation` with its focus
+and omission counts. If a focused wire's delay is deferred, request
+`case(..., focus=wire, resolve_delay=True)`. An omitted object can be
+found through search or related-object pages. For omitted case evidence,
+use `explorer.facts(question, offset, section="demand_readings")`.
+Choose a case-evidence section, such as `demand_readings` or `violations`,
+from `navigation.omitted`. The response carries `offset`, `total` and
+`items`. Increase the offset by the number of items returned to read
+the next page. Use the case's reading status to distinguish empty,
+unrequested and unavailable observations.
+
+For the full ordered route, call `explorer.facts(question, offset,
+section="segments", focus=physical_ref)` with a physical object reference.
+For a wire, use `section="carriers", focus=wire` to read its ordered
+carriers and their configured circuit counts. Both sections start at
+ordinal zero. Segment pages preserve repeated segments. The other
+evidence sections use the case alone.
+
+When working with typed topology directly, keep `base = topology(model)`
+and use `base.with_case(case)` for cases from the same model instance.
+`base.wire_summary(wire_id)` provides directional capacities and
+metrics. Read `base.wires[wire_id]` when you also need exact delay.
+
 ## Compose recipe steps
 
 `run_jobs` uses the built-ins when you omit `steps`. When you supply a

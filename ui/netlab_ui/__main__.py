@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Require the SDK used by the workspace before opening a project.
         from netlab import JobEvent, preview, read_plan, run_jobs, write_plan
-        from netlab.views import plan_view, run_view  # noqa: F401
+        from netlab.views import RunExplorer, plan_view, run_view  # noqa: F401
 
         for operation, required in (
             (preview, {"input_max_bytes"}),
@@ -78,6 +78,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         assets = load_assets()
+        if (
+            args.project is not None
+            and args.project.name.endswith(".run.json")
+            and args.project.is_file()
+        ):
+            print("netlab-ui: Checking the run record…", file=sys.stderr, flush=True)
         workspace = open_workspace(args.project)
         with LocalServer(workspace, assets) as server:
             url = f"{server.origin}/#{server.token}"

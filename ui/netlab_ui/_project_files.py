@@ -9,12 +9,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_hex
+from typing import BinaryIO
 
 from .errors import WorkspaceError
 
 Relative = tuple[str, ...]
 MAX_SOURCE = 2 * 1024 * 1024
 MAX_ARTIFACT = 32 * 1024 * 1024
+MAX_VIEW_RECORD = 64 * 1024 * 1024
 MAX_ENTRIES = 2_000
 MAX_DEPTH = 8
 
@@ -88,7 +90,10 @@ def _regular(mode: os.stat_result) -> bool:
     return stat.S_ISREG(mode.st_mode) and mode.st_nlink == 1
 
 
-def _read_at(directory: int, name: str, limit: int) -> bytes:
+@contextmanager
+def _open_at(
+    directory: int, name: str, limit: int, *, verify_name: bool = False
+) -> Iterator[BinaryIO]:
     if not simple_name(name):
         raise _unavailable()
     # Check before opening special files and again on the opened descriptor.
@@ -105,12 +110,29 @@ def _read_at(directory: int, name: str, limit: int) -> bytes:
             raise _unavailable()
         if info.st_size > limit:
             raise _too_large()
-        content = file.read(limit + 1)
+        yield file
         after = os.fstat(file.fileno())
         if _version(after) != _version(info):
             raise WorkspaceError(
                 "The source changed while it was read.", code="conflict", status=409
             )
+        if verify_name:
+            named = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if (
+                not _regular(named)
+                or (named.st_dev, named.st_ino) != (info.st_dev, info.st_ino)
+                or _version(named) != _version(info)
+            ):
+                raise WorkspaceError(
+                    "The run record changed while it was read.",
+                    code="conflict",
+                    status=409,
+                )
+
+
+def _read_at(directory: int, name: str, limit: int) -> bytes:
+    with _open_at(directory, name, limit) as file:
+        content = file.read(limit + 1)
     if len(content) > limit:
         raise _too_large()
     return content
@@ -196,6 +218,46 @@ class ProjectFiles:
                         "The publication folder changed.", code="conflict", status=409
                     )
             return _read_at(folder, relative[-1], limit)
+
+    def duplicate(self) -> ProjectFiles:
+        return ProjectFiles(self.path, directory=self._fd)
+
+    def run_revision(
+        self,
+        relative: Relative,
+        *,
+        parent: tuple[int, int],
+        snapshot: BinaryIO | None = None,
+    ) -> str:
+        sha256 = hashlib.sha256()
+        with _walk(self._fd, relative[:-1]) as folder:
+            info = os.fstat(folder)
+            if (info.st_dev, info.st_ino) != parent:
+                raise WorkspaceError(
+                    "The publication folder changed.", code="conflict", status=409
+                )
+            remaining = MAX_VIEW_RECORD
+            with _open_at(folder, relative[-1], remaining, verify_name=True) as file:
+                while data := file.read(min(1024 * 1024, remaining + 1)):
+                    remaining -= len(data)
+                    if remaining < 0:
+                        raise _too_large()
+                    sha256.update(data)
+                    if snapshot is not None:
+                        snapshot.write(data)
+        # Recheck the authorized directory name after reading through the anchor.
+        current = ProjectFiles(self.path)
+        try:
+            if (
+                current.identity != self.identity
+                or current.parent_identity(relative) != parent
+            ):
+                raise WorkspaceError(
+                    "The project folder changed.", code="conflict", status=409
+                )
+        finally:
+            current.close()
+        return sha256.hexdigest()
 
     def parent_identity(self, relative: Relative) -> tuple[int, int]:
         with _walk(self._fd, relative[:-1]) as folder:

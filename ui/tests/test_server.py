@@ -500,7 +500,7 @@ def _mock_sdk(monkeypatch):
         JobEvent=JobEvent,
     )
     views = ModuleType("netlab.views")
-    views.__dict__.update(run_view=Mock(), plan_view=Mock())
+    views.__dict__.update(RunExplorer=Mock(), run_view=Mock(), plan_view=Mock())
     monkeypatch.setitem(sys.modules, "netlab", sdk)
     monkeypatch.setitem(sys.modules, "netlab.views", views)
 
@@ -538,7 +538,8 @@ def _assert_sdk_error(capsys, missing):
 
 
 @pytest.mark.parametrize(
-    "missing", ["read_plan", "netlab.views", "plan_view", "input_max_bytes"]
+    "missing",
+    ["read_plan", "netlab.views", "plan_view", "RunExplorer", "input_max_bytes"],
 )
 def test_launch_refuses_older_core_before_accessing_the_project(
     monkeypatch, capsys, missing
@@ -548,8 +549,8 @@ def test_launch_refuses_older_core_before_accessing_the_project(
         monkeypatch.delattr(sys.modules["netlab"], "read_plan")
     elif missing == "netlab.views":
         monkeypatch.setitem(sys.modules, "netlab.views", None)
-    elif missing == "plan_view":
-        monkeypatch.delattr(sys.modules["netlab.views"], "plan_view")
+    elif missing in {"plan_view", "RunExplorer"}:
+        monkeypatch.delattr(sys.modules["netlab.views"], missing)
     else:
 
         def read_plan(path, *, expected_sha256=None):
@@ -667,3 +668,25 @@ def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys)
     out, err = capsys.readouterr()
     assert out == ""
     assert err == "netlab-ui: Project cannot be opened\n"
+
+
+def test_cold_record_check_reports_progress_without_the_path(
+    service, monkeypatch, capsys, tmp_path
+):
+    _mock_sdk(monkeypatch)
+    record = tmp_path / "private.run.json"
+    record.touch()
+
+    def open_workspace(path):
+        assert path == record
+        assert capsys.readouterr() == ("", "netlab-ui: Checking the run record…\n")
+        raise WorkspaceError("The record could not be opened.")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "netlab_ui.workspace",
+        SimpleNamespace(open_workspace=open_workspace),
+    )
+    monkeypatch.setattr(__main__, "load_assets", lambda: service.assets)
+    assert __main__.main(["--no-browser", str(record)]) == 1
+    assert capsys.readouterr() == ("", "netlab-ui: The record could not be opened.\n")

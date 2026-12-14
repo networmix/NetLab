@@ -18,7 +18,8 @@ const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
-  ["/source", true], ["/input", true], ["/case", true], ["/time", true], ["/preview", true],
+  ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/facts", true],
+  ["/objects", true], ["/time", true], ["/preview", true],
   ["/open", false], ["/save", false], ["/jobs", false],
 ]);
 
@@ -380,7 +381,7 @@ export function createWorkspace(root, views, transport) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/case", "/time", "/preview", "/open", "/compare", "/save"]);
+  const readerSlotPaths = new Set(["/case", "/cases", "/objects", "/facts", "/time", "/preview", "/open", "/compare", "/save"]);
   const pendingOperations = [];
   let readerSlotBusy = false;
 

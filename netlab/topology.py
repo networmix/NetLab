@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from itertools import chain
+from threading import Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
@@ -14,6 +16,7 @@ from .results import Case, Quantity
 if TYPE_CHECKING:
     from netlab_model import (
         Column,
+        DirectionalColumns,
         Model,
         NumericColumn,
         ReferenceColumn,
@@ -61,14 +64,29 @@ class Carrier:
 
 
 @dataclass(frozen=True, slots=True)
-class Direction:
-    """Resolved values for one sender, keyed by (link, sender, receiver)."""
+class DirectionSummary:
+    """A sender's identity, metric and rated capacity."""
 
     identity: DirectionID
     load_key: LoadKey
     metric: Fraction
     capacity: Quantity
+
+
+@dataclass(frozen=True, slots=True)
+class Direction(DirectionSummary):
+    """Resolved values for one sender, keyed by (link, sender, receiver)."""
+
     delay: Quantity | None
+
+
+@dataclass(frozen=True, slots=True)
+class WireSummary:
+    """A forwarding wire and its directions before propagation delay is read."""
+
+    identity: WireID
+    carriers: tuple[Carrier, ...]
+    directions: tuple[DirectionSummary, DirectionSummary]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +137,84 @@ class CaseEffects:
     circuit_losses: tuple[CircuitLoss, ...] = ()
 
 
+class _WireTable(Mapping[WireID, Wire]):
+    def __init__(
+        self,
+        model: Model,
+        network: RequestNetwork,
+        summaries: Mapping[WireID, WireSummary],
+    ):
+        self.model = model
+        self._network = network
+        self._rows = {
+            key: (row, summary) for row, (key, summary) in enumerate(summaries.items())
+        }
+        self._short_wires = {
+            key[0]: key
+            for key, summary in summaries.items()
+            if summary.directions[0].load_key[2] is None
+        }
+        self._directions = {
+            direction.load_key: direction.identity
+            for summary in summaries.values()
+            for direction in summary.directions
+        }
+        self._exact: dict[WireID, Wire] = {}
+        self._delay: DirectionalColumns | None = None
+        self._lock = Lock()
+
+    def __iter__(self) -> Iterator[WireID]:
+        return iter(self._rows)
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._rows
+
+    def __getitem__(self, key: WireID) -> Wire:
+        from netlab_model import State
+
+        row, summary = self._rows[key]
+        with self._lock:
+            if key in self._exact:
+                return self._exact[key]
+            if self._delay is None:
+                self._delay = self._network.delay
+            columns = (self._delay.from_a, self._delay.from_b)
+            directions = [
+                Direction(
+                    sender.identity,
+                    sender.load_key,
+                    sender.metric,
+                    sender.capacity,
+                    Quantity(Fraction(column.value_at(row)), self._network.units.time)
+                    if column.state[row] == State.STATED
+                    else None,
+                )
+                for sender, column in zip(summary.directions, columns, strict=True)
+            ]
+            from_a, from_b = directions
+            result = Wire(summary.identity, summary.carriers, (from_a, from_b))
+            self._exact[key] = result
+            return result
+
+    def summary(self, key: WireID) -> WireSummary:
+        return self._rows[key][1]
+
+    def wire_id(self, reference: Mapping[str, Any]) -> WireID:
+        link = reference["link"]
+        if "ends" in reference:
+            a, b = reference["ends"]
+            return self.summary((link, a, b)).identity
+        return self._short_wires[link]
+
+    def direction_id(self, reference: Mapping[str, Any]) -> DirectionID:
+        return self._directions[
+            (reference["link"], reference["from"], reference.get("to"))
+        ]
+
+
 @dataclass(frozen=True, slots=True)
 class Topology:
     """Read-only topology tables in model order, with an optional static case."""
@@ -131,6 +227,37 @@ class Topology:
     effects: CaseEffects | None
     _wire_order: tuple[WireID, ...] = field(repr=False, compare=False)
     _carrier_rows: Mapping[str, tuple[int, ...]] = field(repr=False, compare=False)
+
+    def with_case(self, case: Case | None) -> Topology:
+        """Select a case on the same Model, sharing tables and delay readings."""
+        wires = cast("_WireTable", self.wires)
+        _check_case(wires.model, case)
+        effects = _case_effects(case, wires) if case is not None else None
+        return replace(self, case=case, effects=effects)
+
+    def wire_summary(self, wire_id: WireID) -> WireSummary:
+        """Read a wire's structural and rated values without resolving delay."""
+        return cast("_WireTable", self.wires).summary(wire_id)
+
+    def physical_for(self, wire_id: WireID) -> tuple[str, ...]:
+        """Find a wire's carriers, then their holders and segments breadth first.
+
+        For each reached element, enqueue its holder before its ordered segments.
+        Each address appears once.
+        An unknown wire ID raises KeyError.
+        """
+        addresses = dict.fromkeys(
+            carrier.address for carrier in self.wire_summary(wire_id).carriers
+        )
+        pending = deque(addresses)
+        while pending:
+            physical = self.physical[pending.popleft()]
+            holders = () if physical.holder is None else (physical.holder,)
+            for address in chain(holders, physical.segments):
+                if address not in addresses:
+                    addresses[address] = None
+                    pending.append(address)
+        return tuple(addresses)
 
     def wires_over(self, address: str) -> tuple[WireID, ...]:
         """Find wires routed over an element, its contents or routes using them.
@@ -212,18 +339,15 @@ def _physical(
     }
 
 
-def _wires(model: Model, network: RequestNetwork) -> dict[WireID, Wire]:
-    from netlab_model import State
-
+def _wire_summaries(model: Model, network: RequestNetwork) -> dict[WireID, WireSummary]:
     links = model.links
     nodes = model.nodes.addresses
     names = links.addresses
     multiplicity = Counter(names)
     carriers = links.relation("runs_over")
-    delay = network.delay
-    forward = (network.metric.from_a, network.capacity.from_a, delay.from_a)
-    reverse = (network.metric.from_b, network.capacity.from_b, delay.from_b)
-    wires: dict[WireID, Wire] = {}
+    forward = (network.metric.from_a, network.capacity.from_a)
+    reverse = (network.metric.from_b, network.capacity.from_b)
+    wires: dict[WireID, WireSummary] = {}
     for position, row in enumerate(map(int, network.link_rows)):
         link = names[row]
         a, b = nodes[int(network.a[position])], nodes[int(network.b[position])]
@@ -235,56 +359,30 @@ def _wires(model: Model, network: RequestNetwork) -> dict[WireID, Wire]:
             Carrier(model.physical.addresses[part], circuits.get(part))
             for part in map(int, carriers.targets_at(row))
         )
-        directions: list[Direction] = []
-        for source, target, (metric, capacity, propagation) in (
+        directions: list[DirectionSummary] = []
+        for source, target, (metric, capacity) in (
             (a, b, forward),
             (b, a, reverse),
         ):
             directions.append(
-                Direction(
+                DirectionSummary(
                     (link, source, target),
                     (link, source, target if multiplicity[link] > 1 else None),
                     Fraction(metric.value_at(position)),
                     Quantity(Fraction(capacity.value_at(position)), network.units.rate),
-                    Quantity(
-                        Fraction(propagation.value_at(position)), network.units.time
-                    )
-                    if propagation.state[position] == State.STATED
-                    else None,
                 )
             )
         from_a, from_b = directions
-        wires[key] = Wire(key, mapped, (from_a, from_b))
+        wires[key] = WireSummary(key, mapped, (from_a, from_b))
     return wires
 
 
-def _case_effects(case: Case, wires: Mapping[WireID, Wire]) -> CaseEffects:
-    short_wires = {
-        key[0]: key
-        for key, wire in wires.items()
-        if wire.directions[0].load_key[2] is None
-    }
-    directions = {
-        direction.load_key: direction.identity
-        for wire in wires.values()
-        for direction in wire.directions
-    }
-
-    def wire_key(reference: Mapping[str, Any]) -> WireID:
-        link = reference["link"]
-        if "ends" in reference:
-            a, b = reference["ends"]
-            return wires[(link, a, b)].identity
-        return short_wires[link]
-
+def _case_effects(case: Case, wires: _WireTable) -> CaseEffects:
     def targets(record: Mapping[str, Any]) -> Targets:
         return Targets(
             nodes=tuple(record["nodes"]),
-            wires=tuple(wire_key(link) for link in record["links"]),
-            directions=tuple(
-                directions[(edge["link"], edge["from"], edge.get("to"))]
-                for edge in record["edges"]
-            ),
+            wires=tuple(wires.wire_id(link) for link in record["links"]),
+            directions=tuple(wires.direction_id(edge) for edge in record["edges"]),
         )
 
     drained = case.drained
@@ -294,36 +392,42 @@ def _case_effects(case: Case, wires: Mapping[WireID, Wire]) -> CaseEffects:
         hard_drain=targets(drained["hard"]),
         soft_drain=targets(drained["soft"]),
         circuit_losses=tuple(
-            CircuitLoss(wire_key(row["link"]), row["carrier"], row["down"])
+            CircuitLoss(wires.wire_id(row["link"]), row["carrier"], row["down"])
             for row in case.circuits
         ),
     )
 
 
-def topology(model: Model, *, case: Case | None = None) -> Topology:
-    """Project the effective model's sites, nodes, forwarding wires and demands.
-
-    Quantities use the model's length, rate and time units. Physical incidence
-    and propagation delay describe the model itself. A selected case must
-    come from this same model object. Its combined consequences are available
-    as effects, and its original measurements remain available on the case.
-    """
-    from netlab_model import Model, State, resolved_network
-
-    if not isinstance(model, Model):
-        raise TypeError("topology: model must be a netlab_model.Model")
+def _check_case(model: Model, case: Case | None) -> None:
     if case is not None:
         if not isinstance(case, Case):
             raise TypeError("topology: case must be a netlab.Case or None")
         if case.model is not model:
             raise ValueError("topology: case belongs to a different model")
 
+
+def topology(model: Model, *, case: Case | None = None) -> Topology:
+    """Project the effective model's sites, nodes, forwarding wires and demands.
+
+    Quantities use the model's length, rate and time units. Physical incidence
+    and propagation delay describe the model itself. Delay is resolved when
+    an exact wire is requested. A selected case must come from this same
+    model object. Its combined consequences are available as effects, and
+    its original measurements remain available on the case.
+    """
+    from netlab_model import Model, State, resolved_network
+
+    if not isinstance(model, Model):
+        raise TypeError("topology: model must be a netlab_model.Model")
+    _check_case(model, case)
+
     network = resolved_network(model)
     stated = State.STATED
-    wires = _wires(model, network)
+    summaries = _wire_summaries(model, network)
+    wires = _WireTable(model, network, summaries)
     wires_by_node: dict[str, list[WireID]] = defaultdict(list)
     carrier_rows: dict[str, list[int]] = defaultdict(list)
-    for row, (key, wire) in enumerate(wires.items()):
+    for row, (key, wire) in enumerate(summaries.items()):
         for node in dict.fromkeys(key[1:]):
             wires_by_node[node].append(key)
         for carrier in wire.carriers:
@@ -366,7 +470,7 @@ def topology(model: Model, *, case: Case | None = None) -> Topology:
     return Topology(
         MappingProxyType(_physical(model, nodes_by_site)),
         MappingProxyType(nodes),
-        MappingProxyType(wires),
+        wires,
         MappingProxyType(demands),
         case,
         _case_effects(case, wires) if case is not None else None,

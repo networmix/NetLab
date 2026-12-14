@@ -43,6 +43,9 @@ def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
         Path(sys.executable).parent.parent, target_is_directory=True
     )
     (tmp_path / "dev").symlink_to(root / "dev", target_is_directory=True)
+    # Keep the documented subprocess independent of pre-existing bytecode.
+    pycache = tmp_path / "empty-cache"
+    pycache.mkdir()
     result = subprocess.run(
         ["bash", "-eu"],
         cwd=tmp_path,
@@ -50,13 +53,36 @@ def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
         capture_output=True,
         text=True,
         timeout=20,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        env={
+            **os.environ,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPYCACHEPREFIX": str(pycache),
+        },
     )
     assert result.returncode == 0, result.stderr
-    report = json.loads((tmp_path / "build/live-metrics/verification.json").read_text())
+    assert not any(pycache.iterdir())
+    output = tmp_path / "build/live-metrics"
+    report = json.loads((output / "verification.json").read_text())
     assert report["subsets"] == {"cuts": 16, "weight": 136, "area": 5 / 32}
     assert report["scale"] == {"scale": "3/8"}
     assert report["seeds"]["paired"]["n"] == 5
+    rows = {
+        "weighted-cuts",
+        "scale",
+        "priorities",
+        "pairwise",
+        "combine",
+        "bidirectional",
+        "baseline-only",
+        "disconnected",
+    } | {
+        f"{design}-{seed}"
+        for design in ("baseline", "upgraded", "lean")
+        for seed in range(101, 106)
+    }
+    assert {path.name for path in output.glob("*.run.json")} == {
+        f"{row}.run.json" for row in rows
+    }
 
 
 def test_verifier_exercises_the_discriminating_model_variants(tmp_path):

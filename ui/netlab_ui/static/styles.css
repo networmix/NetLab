@@ -276,8 +276,8 @@ a { color: var(--accent); }
 .topology-canvas[data-measuring-fit] .topology-label { font-weight: 650; }
 
 .topology-canvas[data-compact-labels] .topology-object:not([data-selected], [data-related], [data-endpoint], :hover) .topology-label,
-.topology-canvas[data-dense-overview] .topology-object:not([data-selected], :hover) .topology-wire-label,
-.topology-object[data-expanded]:not([data-selected], :hover) .topology-wire-label {
+.topology:not([data-screen-labels]) .topology-canvas[data-dense-overview] .topology-object:not([data-selected], :hover) .topology-wire-label,
+.topology:not([data-screen-labels]) .topology-object[data-expanded]:not([data-selected], :hover) .topology-wire-label {
   opacity: 0;
   pointer-events: none;
 }
@@ -462,9 +462,15 @@ a { color: var(--accent); }
 .case-inspector p { margin: 4px 0; }
 .inspector-section { margin: 0 0 10px; padding-block-end: 9px; border-block-end: 1px solid var(--line); }
 .inspector-section h3 { margin: 0 0 4px; font-size: 13px; }
-.case-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 4px 10px; margin: 5px 0; font-size: 12px; }
-.case-facts dt { color: var(--muted); }
-.case-facts dd { margin: 0; text-align: end; font: 550 12px/1.45 var(--mono); }
+.case-facts {
+  display: grid;
+  grid-template-columns: minmax(min(5.25rem, 42%), 1fr) minmax(0, max-content);
+  gap: 4px 10px;
+  margin: 5px 0;
+  font-size: 12px;
+}
+.case-facts dt { color: var(--muted); overflow-wrap: anywhere; }
+.case-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; text-align: end; font: 550 12px/1.45 var(--mono); }
 .link-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .link-disclosure { min-width: 0; max-width: 100%; }
 .link-disclosure summary { color: var(--accent); cursor: pointer; font-weight: 620; }
@@ -555,3 +561,65 @@ a { color: var(--accent); }
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+.case-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.case-page-selection, .case-page-status { margin-block: 8px; overflow-wrap: anywhere; }
+.case-jump, .object-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 5px var(--space-2);
+  margin-block: 10px;
+}
+.case-rail .case-jump .field-label { grid-column: 1 / -1; grid-row: auto; margin: 0; }
+.object-search .field-label { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.object-search input { grid-column: 1 / -1; }
+.case-jump input, .object-search input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.object-browser { margin-block-start: var(--space-4); }
+.object-results { margin-block: var(--space-2); }
+.object-results-list {
+  max-block-size: 20rem;
+  overflow: auto;
+  list-style: none;
+  padding: 4px;
+  margin-block: 4px;
+}
+.object-results-list li + li { margin-block-start: 4px; }
+.object-results-list .object-link { max-inline-size: 100%; text-align: start; }
+.topology-coverage { overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .case-rail[data-paged] > :is(.case-page-actions, .case-page-selection, .case-page-status, .case-jump) {
+    grid-column: 1 / -1;
+  }
+}
+
+.object-heading .return-to-case { white-space: nowrap; flex: none; align-self: flex-start; }
+.object-heading:has(.return-to-case) { flex-direction: column; }
+.case-cause-row .link-list { min-width: 0; }
+.case-cause-row .object-link { max-inline-size: 100%; }
+
+.topology[data-screen-labels] .topology-label {
+  font-size: 12px;
+  font-weight: 550;
+  opacity: 1;
+  stroke-width: 3px;
+  pointer-events: auto;
+}
+.topology[data-screen-labels] [data-endpoint] .topology-node-label { font-size: 12px; font-weight: 550; }
+.topology[data-screen-labels] .topology-label[data-label-hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+.topology[data-focused] [data-measuring-fit] .topology-label { display: none; }
