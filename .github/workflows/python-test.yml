@@ -5,7 +5,7 @@ on: [push, pull_request]
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CI_PIP_REQUIREMENT: pip==26.3.1
     strategy:
