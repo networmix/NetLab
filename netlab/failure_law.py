@@ -244,7 +244,7 @@ def _row_weights(
 def build_failure_policies(
     designs: Mapping[str, Model],
     modes: Mapping[str, _Document],
-    rates: Mapping[str, Rate] | None = None,
+    rates: Mapping[str, Rate],
     *,
     common_modes: Collection[str] = (),
 ) -> dict[str, DesignFailurePolicy]:
@@ -253,13 +253,16 @@ def build_failure_policies(
     Each design is a built NetLab-Model ``Model``; the law reads its pools
     without rebuilding it.
     """
-    if not rates:
+    if not isinstance(rates, Mapping) or not rates:
         raise ValueError("A failure law needs a table of sourced rates")
     if not designs or not modes:
         raise ValueError("A failure law needs at least one design and one mode")
     for name in modes:
         if name not in rates:
             raise ValueError(f"Missing rate for {name!r}")
+    for name, rate in rates.items():
+        if not isinstance(rate, Rate):
+            raise ValueError(f"Rate for {name!r} must be a Rate")
     without_repair = [name for name in modes if rates[name].repair_time is None]
     if 0 < len(without_repair) < len(modes):
         missing = ", ".join(map(repr, without_repair))

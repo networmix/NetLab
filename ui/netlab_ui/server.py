@@ -1,0 +1,472 @@
+"""Fixed HTTP routes for an explicitly opened local workspace."""
+
+import http.client
+import io
+import json
+import re
+import secrets
+import socket
+import threading
+import time
+from contextlib import suppress
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import PurePosixPath
+from typing import Any, Protocol, cast
+
+from .errors import WorkspaceError
+
+_HEAD_LIMIT = 64 * 1024
+_BODY_LIMIT = 32 * 1024
+_TEXT_LIMIT = 2 * 1024 * 1024
+_EDITOR_LIMIT = 2 * _TEXT_LIMIT + _BODY_LIMIT
+_TIMEOUT = 5.0
+_HEARTBEAT = 1.0
+_CONNECTIONS = 8
+_STREAMS = 2
+_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "img-src 'self'; connect-src 'self'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'none'"
+)
+_ASSET_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
+_ID = r"[A-Za-z0-9_.~-]+"
+_ROW_PATH = re.compile(rf"/api/v1/rows/({_ID})")
+_JOB_PATH = re.compile(rf"/api/v1/jobs/({_ID})/(events|cancel)")
+_JSON_TYPE = re.compile(
+    r'application/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?', re.I
+)
+_POST_ROUTES = {
+    "/api/v1/case": "case_view",
+    "/api/v1/time": "time_view",
+    "/api/v1/open": "open_file",
+    "/api/v1/source": "source",
+    "/api/v1/input": "input_revision",
+    "/api/v1/preview": "preview",
+    "/api/v1/save": "save",
+    "/api/v1/jobs": "start",
+    "/api/v1/compare": "compare",
+}
+_EDITOR_ROUTES = {"/api/v1/preview", "/api/v1/save"}
+_TERMINAL = {"cancelled", "completed", "failed"}
+
+Assets = dict[str, tuple[str, bytes]]
+JsonObject = dict[str, Any]
+_ServerRequest = socket.socket | tuple[bytes, socket.socket]
+
+
+class Workspace(Protocol):
+    def project_view(self) -> JsonObject: ...
+    def row_view(self, row_id: str, /) -> JsonObject: ...
+    def job_snapshot(
+        self, job_id: str, /, *, after: int | None = None, timeout: float = 0
+    ) -> JsonObject | None: ...
+    def cancel(self, job_id: str, /) -> JsonObject: ...
+    def close(self) -> None: ...
+
+
+def load_assets() -> Assets:
+    """Load the flat, packaged application assets once at startup."""
+    directory = files("netlab_ui").joinpath("static")
+    assets = {}
+    for entry in directory.iterdir():
+        name = entry.name
+        suffix = PurePosixPath(name).suffix
+        if entry.is_file() and (
+            name in {"index.html", "netlab.svg"} or suffix in {".js", ".css"}
+        ):
+            route = "/" if name == "index.html" else f"/static/{name}"
+            assets[route] = (_ASSET_TYPES[suffix], entry.read_bytes())
+    if "/" not in assets:
+        raise FileNotFoundError("NetLab UI index.html is missing from the installation")
+    return assets
+
+
+class _DeadlineInput(io.RawIOBase):
+    def __init__(self, connection: socket.socket):
+        super().__init__()
+        self.connection = connection
+        self.deadline = time.monotonic() + _TIMEOUT
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self.connection.settimeout(remaining)
+        return self.connection.recv_into(buffer)
+
+
+class _RequestHead(io.BufferedReader):
+    def __init__(self, connection: socket.socket):
+        super().__init__(_DeadlineInput(connection))
+        self.remaining = _HEAD_LIMIT
+        self.malformed = False
+
+    def readline(self, size: int | None = -1, /) -> bytes:
+        limit = self.remaining + 1
+        line = super().readline(limit if size is None or size < 0 else min(size, limit))
+        if len(line) > self.remaining:
+            raise http.client.LineTooLong("request head")
+        is_header = self.remaining != _HEAD_LIMIT
+        self.remaining -= len(line)
+        if not line.endswith(b"\r\n") or (is_header and line[:1] in (b" ", b"\t")):
+            self.malformed = True
+        return line
+
+
+def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("Duplicate JSON key")
+    return result
+
+
+def _finite_float(number: str) -> float:
+    value = float(number)
+    if not float("-inf") < value < float("inf"):
+        raise ValueError("Nonfinite JSON number")
+    return value
+
+
+def _json_bytes(obj: JsonObject) -> bytes:
+    return json.dumps(obj, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    @property
+    def _service(self) -> "LocalServer":
+        return cast("LocalServer", self.server)
+
+    def setup(self) -> None:
+        self.connection = self.request
+        self.rfile = self._head = _RequestHead(self.connection)
+        self.wfile = self.connection.makefile("wb")
+        self._started = False
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Request targets and unexpected client data are never written to logs.
+        pass
+
+    def handle_one_request(self) -> None:
+        self.close_connection = True
+        self.command = ""
+        self.requestline = ""
+        self.request_version = "HTTP/1.0"
+        try:
+            self.raw_requestline = self.rfile.readline(_HEAD_LIMIT + 1)
+            if self.raw_requestline and self.parse_request():
+                self._dispatch()
+        except http.client.LineTooLong:
+            self.send_error(431)
+        except OSError:
+            # Timeouts and peer disconnects terminate this one connection.
+            pass
+
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
+        if self.request_version == "HTTP/0.9":
+            self.request_version = "HTTP/1.0"
+        self._error(code, "invalid_http", HTTPStatus(code).phrase)
+
+    def _headers(self, status: int, mime: str, length: int | None) -> None:
+        self.connection.settimeout(_TIMEOUT)
+        self._started = True
+        self.send_response(status)
+        self.send_header("Connection", "close")
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", _CSP)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+
+    def _send(
+        self,
+        status: int,
+        mime: str,
+        body: bytes,
+        *,
+        allow: str | None = None,
+    ) -> None:
+        self._headers(status, mime, len(body))
+        if allow is not None:
+            self.send_header("Allow", allow)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        self.wfile.flush()
+
+    def _json(self, status: int, obj: JsonObject, *, allow: str | None = None) -> None:
+        self._send(
+            status, "application/json; charset=utf-8", _json_bytes(obj), allow=allow
+        )
+
+    def _error(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        issues: list[object] | None = None,
+        allow: str | None = None,
+    ) -> None:
+        self._json(
+            status,
+            {"error": {"code": code, "message": message, "issues": issues or []}},
+            allow=allow,
+        )
+
+    def _dispatch(self) -> None:
+        if (
+            self.request_version not in {"HTTP/1.0", "HTTP/1.1"}
+            or self._head.malformed
+            or self.headers.defects
+            or self.requestline.split()[1] != self.path
+        ):
+            self.send_error(400)
+            return
+        origins = self.headers.get_all("Origin", [])
+        if (
+            self.headers.get_all("Host") != [self._service.authority]
+            or (origins and origins != [self._service.origin])
+            or (self.command == "POST" and origins != [self._service.origin])
+        ):
+            self._error(403, "forbidden", "Request origin is not allowed")
+            return
+
+        api = self.path.startswith("/api/")
+        if api:
+            auth = self.headers.get_all("Authorization", [])
+            if (
+                len(auth) != 1
+                or not auth[0].isascii()
+                or not secrets.compare_digest(auth[0], f"Bearer {self._service.token}")
+            ):
+                self._error(403, "forbidden", "Workspace authorization required")
+                return
+
+        try:
+            if any(
+                name in self.headers
+                for name in ("Transfer-Encoding", "Content-Encoding", "Expect")
+            ) or (
+                self.command != "POST"
+                and self.headers.get_all("Content-Length", []) not in ([], ["0"])
+            ):
+                raise WorkspaceError("Invalid request framing")
+            asset = self._service.assets.get(self.path)
+            if asset is not None:
+                if self.command == "GET":
+                    self._send(200, *asset)
+                else:
+                    self._method("GET")
+            elif api:
+                self._api()
+            else:
+                self._error(404, "not_found", "Resource not found")
+        except TimeoutError:
+            raise
+        except WorkspaceError as error:
+            if not self._started:
+                self._error(
+                    error.status, error.code, error.message, issues=error.issues
+                )
+        except Exception:
+            if not self._started:
+                self._error(500, "internal", "Workspace request failed")
+
+    def _method(self, allowed: str) -> None:
+        self._error(
+            405, "method_not_allowed", "Request method is not allowed", allow=allowed
+        )
+
+    def _api(self) -> None:
+        workspace = self._service.workspace
+        row = _ROW_PATH.fullmatch(self.path)
+        job = _JOB_PATH.fullmatch(self.path)
+        action = _POST_ROUTES.get(self.path)
+        project = self.path == "/api/v1/project"
+
+        if project or row is not None or (job is not None and job[2] == "events"):
+            if self.command != "GET":
+                self._method("GET")
+            elif project:
+                self._json(200, workspace.project_view())
+            elif row is not None:
+                self._json(200, workspace.row_view(row[1]))
+            elif job is not None:
+                self._events(job[1])
+        elif action is not None or job is not None:
+            if self.command != "POST":
+                self._method("POST")
+                return
+            body = self._body(self.path in _EDITOR_ROUTES)
+            if action is not None:
+                self._json(200, getattr(workspace, action)(body))
+            elif job is not None:
+                if body:
+                    raise WorkspaceError("Cancellation requires an empty JSON object")
+                self._json(200, workspace.cancel(job[1]))
+        else:
+            self._error(404, "not_found", "Resource not found")
+
+    def _body(self, editor: bool) -> JsonObject:
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or re.fullmatch(r"[0-9]+", lengths[0]) is None:
+            raise WorkspaceError("A single decimal Content-Length is required")
+        length = lengths[0].lstrip("0") or "0"
+        limit = str(_EDITOR_LIMIT if editor else _BODY_LIMIT)
+        if (len(length), length) > (len(limit), limit):
+            raise WorkspaceError(
+                "Request body is too large", code="too_large", status=413
+            )
+        types = self.headers.get_all("Content-Type", [])
+        if len(types) != 1 or _JSON_TYPE.fullmatch(types[0]) is None:
+            raise WorkspaceError(
+                "Expected UTF-8 application/json", code="media_type", status=415
+            )
+        size = int(length)
+        data = self.rfile.read(size)
+        if len(data) != size:
+            raise WorkspaceError("Incomplete request body")
+        try:
+            body = json.loads(
+                data.decode("utf-8"),
+                object_pairs_hook=_unique_keys,
+                parse_float=_finite_float,
+                parse_constant=_finite_float,
+            )
+            if not isinstance(body, dict):
+                raise ValueError("Expected a JSON object")
+            text = body.get("text") if editor else None
+            if isinstance(text, str) and len(text.encode("utf-8")) > _TEXT_LIMIT:
+                raise WorkspaceError(
+                    "Editor text is too large", code="too_large", status=413
+                )
+        except WorkspaceError:
+            raise
+        except (ValueError, RecursionError):
+            raise WorkspaceError("Expected a valid UTF-8 JSON object") from None
+        return body
+
+    def _events(self, job_id: str) -> None:
+        if not self._service.streams.acquire(blocking=False):
+            self._error(503, "busy", "Progress streams are busy")
+            return
+        try:
+            workspace = self._service.workspace
+            state = workspace.job_snapshot(job_id)
+            if state is None:
+                self._error(404, "not_found", "Job not found")
+                return
+            first = _json_bytes(state)
+            self._headers(200, "text/event-stream; charset=utf-8", None)
+            self.end_headers()
+            self.wfile.write(b"data: " + first + b"\n\n")
+            self.wfile.flush()
+            while (
+                state["status"] not in _TERMINAL and not self._service.closing.is_set()
+            ):
+                newer = workspace.job_snapshot(
+                    job_id, after=state["revision"], timeout=_HEARTBEAT
+                )
+                if self._service.closing.is_set():
+                    break
+                if newer is None or newer["revision"] <= state["revision"]:
+                    self.wfile.write(b": idle\n\n")
+                else:
+                    self.wfile.write(b"data: " + _json_bytes(newer) + b"\n\n")
+                    state = newer
+                self.wfile.flush()
+        finally:
+            self._service.streams.release()
+
+
+class LocalServer(ThreadingHTTPServer):
+    """Use one IPv4 loopback listener with a bounded set of active connections."""
+
+    request_queue_size = _CONNECTIONS
+
+    def __init__(self, workspace: Workspace, assets: Assets):
+        self.workspace = workspace
+        self.assets = assets
+        self.token = secrets.token_urlsafe(32)
+        self.streams = threading.BoundedSemaphore(_STREAMS)
+        self.closing = threading.Event()
+        self._connections_changed = threading.Condition()
+        self._connections: set[socket.socket] = set()
+        try:
+            super().__init__(("127.0.0.1", 0), Handler)
+        except BaseException:
+            if not self.closing.is_set():
+                self.workspace.close()
+            raise
+        self.authority = f"127.0.0.1:{self.server_port}"
+        self.origin = f"http://{self.authority}"
+
+    def process_request(
+        self, request: _ServerRequest, client_address: tuple[str, int]
+    ) -> None:
+        # HTTPServer accepts TCP sockets. The mix-in also types datagram requests.
+        connection = cast(socket.socket, request)
+        with self._connections_changed:
+            admitted = (
+                not self.closing.is_set() and len(self._connections) < _CONNECTIONS
+            )
+            if admitted:
+                self._connections.add(connection)
+        if not admitted:
+            with suppress(OSError):
+                connection.setblocking(False)
+                connection.sendall(
+                    b"HTTP/1.0 503 Service Unavailable\r\n"
+                    b"Cache-Control: no-store\r\nConnection: close\r\n"
+                    b"Content-Length: 0\r\n\r\n"
+                )
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.shutdown_request(request)
+            raise
+
+    def shutdown_request(self, request: _ServerRequest) -> None:
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self._connections_changed:
+                self._connections.discard(cast(socket.socket, request))
+                self._connections_changed.notify_all()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        # socketserver's default traceback could expose project data.
+        pass
+
+    def server_close(self) -> None:
+        with self._connections_changed:
+            if self.closing.is_set():
+                return
+            self.closing.set()
+            for connection in self._connections:
+                with suppress(OSError):
+                    connection.shutdown(socket.SHUT_RDWR)
+        try:
+            super().server_close()
+        finally:
+            try:
+                self.workspace.close()
+            finally:
+                with self._connections_changed:
+                    self._connections_changed.wait_for(lambda: not self._connections)

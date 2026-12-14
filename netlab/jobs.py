@@ -7,31 +7,40 @@ import math
 import os
 import stat
 import struct
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import Future
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import CancelledError, Future
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from fractions import Fraction
 from pathlib import Path
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 from sys import float_info
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from numpy import floating, generic, ndarray
 
-from .artifacts import atomic_path, fingerprint, recheck_run_packages, run_packages
+from .artifacts import (
+    _alias_keys,
+    _AtomicTarget,
+    _require_output_parents,
+    _validate_output_parent,
+    _validate_overwrite,
+    atomic_path,
+    fingerprint,
+    recheck_run_packages,
+    run_packages,
+)
 from .failure_law import DesignFailurePolicy, _resolved_law
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
-    OUTPUTS,
     _check_build_inputs,
     _check_build_steps,
     _digest,
-    _file_inputs,
     _seal_record,
     _time_captures,
 )
@@ -39,12 +48,16 @@ from .simulation import _run_questions
 from .tasks import TaskQueue
 
 if TYPE_CHECKING:
-    from netlab_model import Answer, Model, Refusal, Refused, Results, Table, TimeStudy
+    from netlab_model import Answer, Model, Refused, Results, Source, Table, TimeStudy
     from netlab_sim.frontend import Outputs as TimeOutputs
     from netlab_topogen import Step
     from ngraph import Outputs
 
-    from .results import Batch, Run
+    from .artifacts import _OutputParent
+    from .inputs import _Inputs, _Location
+    from .plan import _Preparation
+    from .results import Batch, Issue, Run, StaticSelection, TimeSelection
+    from .study import StudyReport
 
 Document = Mapping[str, object]
 ModelInput = Document | Path
@@ -63,16 +76,35 @@ class ModelJob:
     names: str | tuple[str, ...] = ()
     results: tuple[ModelInput, ...] = ()
     workers: int | None = None
-    outputs: Outputs | None = None
+    outputs: Outputs | StaticSelection | None = None
     timeout: float | None = None
     coordinates: Mapping[str, Coordinate] = field(default_factory=dict)
     failure_laws: Mapping[str, DesignFailurePolicy] = field(default_factory=dict)
     metrics: Mapping[str, str] = field(default_factory=dict)
     price_equipment: bool = False
     build_steps: Sequence[Mapping[str, object]] = ()
-    time_outputs: TimeOutputs | None = None
+    time_outputs: TimeOutputs | TimeSelection | None = None
     recipe: Sequence[Mapping[str, Mapping[str, object]]] | Path = ()
     build_input_files: tuple[Mapping[str, object], ...] = ()
+    time_seed: int | None = None
+    _inputs: _Inputs | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
+
+
+_Stage = Literal["build", "solve"]
+_EventKind = Literal["queued", "started", "finished", "published", "cancelled"]
+
+
+@dataclass(frozen=True, slots=True)
+class JobEvent:
+    """One transition delivered synchronously to a batch's caller."""
+
+    kind: _EventKind
+    row: str
+    stage: _Stage | None
+    status: str | None
+    content_sha256: str | None = field(default=None, compare=False, hash=False)
 
 
 def _plain(value: Any) -> Any:
@@ -97,22 +129,14 @@ def _plain(value: Any) -> Any:
     raise TypeError(f"Cannot record a {type(value).__name__} reading")
 
 
-def _issues(refusals: Iterable[Refusal]) -> list[dict]:
-    return [
-        {
-            "rule": issue.rule,
-            "message": issue.message,
-            "elements": list(issue.elements),
-            "places": _plain(issue.places),
-            "missing_rule": issue.missing_rule,
-        }
-        for issue in refusals
-    ]
-
-
 def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _JobRecord:
-    from .results import _output_flags
+    from .results import (
+        _normalize_static_outputs,
+        _normalize_time_outputs,
+        _time_settings,
+    )
 
+    time = _time_settings(_normalize_time_outputs(job.time_outputs))
     return {
         "row": job.row,
         "coordinates": dict(job.coordinates),
@@ -122,12 +146,8 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
             "timeout": job.timeout,
             "names": list(job.names),
             "workers": job.workers,
-            "outputs": _output_flags(job.outputs),
-            **(
-                {"time_outputs": _plain(job.time_outputs)}
-                if job.time_outputs is not None
-                else {}
-            ),
+            "outputs": dict(_normalize_static_outputs(job.outputs)),
+            **({"time_outputs": time} if time is not None else {}),
             **({"price_equipment": True} if job.price_equipment else {}),
         },
         "questions": [],
@@ -143,10 +163,12 @@ def _error(
 ) -> _JobRecord:
     from netlab_model import MissingInput, Refused
 
+    from .results import _issue
+
     if isinstance(error, Refused):
         return {
             **_record(job, "refused", duration=duration),
-            "issues": _issues(error.refusals),
+            "issues": [_issue(refusal) for refusal in error.refusals],
         }
     if isinstance(error, MissingInput):
         return {
@@ -266,46 +288,101 @@ def _time_answer(model: Model, answer: Answer[TimeStudy]) -> tuple[dict, dict]:
     )
 
 
-def _written_model(job: ModelJob) -> tuple[Model, str]:
-    """The row's model and the document NetLab-Model writes for it."""
-    from netlab_model import build_model, read_model, write_model
+def _source_names(sources: Iterable[Source], facts: Sequence[dict]) -> dict[str, str]:
+    if not facts:
+        return {}
+    return {
+        source.name: fact["path"]
+        for source, fact in zip(sources, facts, strict=True)
+        if source.name != fact["path"]
+    }
+
+
+def _located_issues(issues: Iterable[Issue], names: Mapping[str, str]) -> list[Issue]:
+    from .inputs import _logical_message
+
+    result = list(issues)
+    if names:
+        for index, original in enumerate(result):
+            issue = original.copy()
+            if isinstance(message := issue.get("message"), str):
+                issue["message"] = _logical_message(message, names)
+            if "places" in issue:
+                issue["places"] = [
+                    {**place, "source": names.get(place["source"], place["source"])}
+                    for place in issue["places"]
+                ]
+            result[index] = issue
+    return result
+
+
+def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
+    from netlab_model import Refused, build_model, write_model
+
+    from .inputs import _logical_refusal, _read_model_files
+    from .pipeline import _apply_time_seed
 
     if isinstance(job.model, Path):
-        model = read_model(job.model, cast(tuple[Path, ...], job.libraries))
+        model, files = _read_model_files(
+            job.model, cast(tuple[Path, ...], job.libraries), job._inputs
+        )
     else:
         model = build_model(job.model, cast(tuple[Document, ...], job.libraries))
-    return model, write_model(model)
+        files = []
+    if job.time_seed is not None:
+        try:
+            names = (job.names,) if isinstance(job.names, str) else job.names
+            model = _apply_time_seed(model, names, job.time_seed)
+        except Refused as error:
+            if names := _source_names(model.sources, files):
+                raise _logical_refusal(error, names) from None
+            raise
+    return model, write_model(model), files
+
+
+def _written_model(job: ModelJob) -> tuple[Model, str]:
+    """The row's model and the document NetLab-Model writes for it."""
+    model, document, _ = _prepare_model(job)
+    return model, document
 
 
 def _table_inputs(
-    model: Model, sources: Sequence[ModelInput]
+    model: Model, sources: Sequence[ModelInput], binding: _Inputs | None = None
 ) -> tuple[tuple[Results, ...], list[dict], list[dict]]:
     """Keep ordered table facts and the identity of each parsed external file."""
-    from netlab_model import build_results, read_results
+    from netlab_model import build_results
+
+    from .inputs import _read_results_file
 
     tables = []
     snapshots = _snapshots(model.results, None, None)
     files = []
     for index, source in enumerate(sources):
-        table = (
-            read_results(source) if isinstance(source, Path) else build_results(source)
-        )
+        if isinstance(source, Path):
+            table, source_files = _read_results_file(source, binding)
+            files.extend({**entry, "input": index} for entry in source_files)
+        else:
+            table = build_results(source)
         tables.append(table)
-        files.extend(
-            {**entry, "input": index}
-            for entry in _file_inputs(table.sources, "results")
-        )
         snapshots.extend(_snapshots(table.results, table, index))
     return tuple(tables), snapshots, files
 
 
-def _run_job(job: ModelJob) -> _JobRecord:
+def _run_job(
+    job: ModelJob, *, remember_model: Callable[[str, str], None] | None = None
+) -> _JobRecord:
+    from .inputs import _AccessError, _located
+
     start = perf_counter()
     provenance: dict = {}
+    names: dict[str, str] = {}
     try:
         from netlab_model import model_cost, view_digest
 
-        model, document = _written_model(job)
+        from .results import _normalize_static_outputs
+
+        model, document, source_files = _prepare_model(job)
+        names = _source_names(model.sources, source_files)
         document_digest = _digest(document.encode("utf-8"))
         if job.build_steps:
             last_step = job.build_steps[-1]
@@ -317,13 +394,16 @@ def _run_job(job: ModelJob) -> _JobRecord:
                         f"step {last_step['name']!r} output digest does not match the model document"
                     ),
                 )
+        digest = view_digest(model)
+        if remember_model is not None:
+            remember_model(document, digest)
         provenance.update(
             model={
                 "document": document,
                 "sha256": document_digest,
-                "view_digest": view_digest(model),
+                "view_digest": digest,
             },
-            input_files=_file_inputs(model.sources, "model"),
+            input_files=source_files,
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
@@ -353,23 +433,26 @@ def _run_job(job: ModelJob) -> _JobRecord:
                     if key != "policy"
                 }
         provenance["failure_laws"] = law_records
-        tables, snapshots, files = _table_inputs(model, job.results)
+        tables, snapshots, files = _table_inputs(model, job.results, job._inputs)
+        for fact in files:
+            names.update(_source_names(tables[fact["input"]].sources, (fact,)))
         provenance["tables"] = snapshots
         provenance["results_count"] = len(job.results)
         provenance["input_files"].extend(files)
+        outputs = _normalize_static_outputs(job.outputs)
         run = _run_questions(
             model,
             names=job.names,
             results=tables or None,
             workers=job.workers,
-            outputs=job.outputs,
+            outputs=outputs,
             time_outputs=job.time_outputs,
             publish=True,
         )
         if run.status != "completed":
             return {
                 **_record(job, run.status, duration=perf_counter() - start),
-                "issues": list(run.issues),
+                "issues": _located_issues(run.issues, names),
                 "provenance": provenance,
             }
         if job.price_equipment:
@@ -379,8 +462,8 @@ def _run_job(job: ModelJob) -> _JobRecord:
                 "power": str(cost.power),
             }
         questions = []
-        names = list(run)
-        for name in names:
+        requested = list(run)
+        for name in requested:
             item = run[name]
             expected = observation = None
             if item.answer is not None:
@@ -396,7 +479,7 @@ def _run_job(job: ModelJob) -> _JobRecord:
                     expected, observation = _static_answer(
                         model,
                         item.answer,
-                        bool(job.outputs and job.outputs.reference_cost),
+                        "reference_cost" in outputs,
                     )
             questions.append(
                 {
@@ -405,7 +488,7 @@ def _run_job(job: ModelJob) -> _JobRecord:
                     "duration": item.duration,
                     "expected": expected,
                     "observation": observation,
-                    "issues": list(item.issues),
+                    "issues": _located_issues(item.issues, names),
                     "missing_inputs": list(item.missing_inputs),
                     "failure_seeds": list(item.failure_seeds),
                 }
@@ -416,14 +499,17 @@ def _run_job(job: ModelJob) -> _JobRecord:
             # stays the versions the row was run for.
             provenance["time_metrics_version"] = TIME_METRICS_VERSION
     except Exception as error:
-        return {
-            **_error(job, error, duration=perf_counter() - start),
-            "provenance": provenance,
-        }
+        provenance.pop("time_captures", None)
+        provenance.pop("time_metrics_version", None)
+        if isinstance(error, _AccessError):
+            error = _located(error.path, "input-access", str(error))
+        record = _error(job, error, duration=perf_counter() - start)
+        record["issues"] = _located_issues(record["issues"], names)
+        return {**record, "provenance": provenance}
     return {
         **_record(job, "completed", duration=perf_counter() - start),
         "questions": questions,
-        "requested_questions": names,
+        "requested_questions": requested,
         "provenance": provenance,
     }
 
@@ -537,7 +623,7 @@ def _path_location(path: Path) -> tuple[tuple[int, int], Path, tuple[str, ...]]:
     while True:
         try:
             status = resolved.stat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             missing.append(resolved.name)
             resolved = resolved.parent
         else:
@@ -568,67 +654,143 @@ def _output_path(path: Path) -> Path:
     return absolute
 
 
+@dataclass(slots=True)
+class _OutputCheck:
+    parent: _OutputParent | None
+    overwrite: bool = True
+    targets: dict[Path, _AtomicTarget] = field(default_factory=dict)
+
+
+_PathRole = Literal["input", "input-parent", "output", "output-parent"]
+_PathEntry = tuple[Path, Path, tuple[str, ...], _PathRole]
+
+
 def _check_paths(
-    inputs: Iterable[Path], outputs: Iterable[Path]
+    inputs: Iterable[Path],
+    outputs: Iterable[Path],
+    *,
+    locate_source: Callable[[Path], _Location] | None = None,
+    output_check: _OutputCheck | None = None,
 ) -> dict[Path, Exception]:
-    destinations = [(path, _output_path(path)) for path in outputs]
+    from .inputs import _AccessError, _Inputs
+
+    anchored = locate_source is not None or output_check is not None
+    output_parent = None if output_check is None else output_check.parent
+    overwrite = output_check is None or output_check.overwrite
+    targets = {}
+    if anchored:
+        paths = tuple(outputs)
+        if output_parent is not None:
+            _require_output_parents(paths, output_parent)
+        targets = {
+            path: _AtomicTarget.capture(
+                path, output_parent=output_parent, overwrite=overwrite
+            )
+            for path in paths
+        }
+        destinations = [(path, targets[path].path) for path in paths]
+        if output_check is not None:
+            output_check.targets.update(targets)
+        locate_destination = _Inputs.from_paths(None).location
+    else:
+        destinations = [(path, _output_path(path)) for path in outputs]
+        locate_destination = _path_location
     parents: dict[Path, Path] = {}
     for path, absolute in destinations:
-        for parent in absolute.resolve().parents:
-            parents.setdefault(parent, path)
-    groups: dict[
-        tuple[int, int, bool], list[tuple[Path, Path, tuple[str, ...], bool, bool]]
-    ] = {}
+        for parent in (absolute if anchored else absolute.resolve()).parents:
+            if parent.name:
+                parents.setdefault(parent, path)
+    groups: dict[tuple[int, int, bool], list[_PathEntry]] = {}
     input_errors: dict[Path, Exception] = {}
-    for output, source, paths in (
-        (False, True, ((path, path) for path in inputs)),
-        (False, False, parents.items()),
-        (True, False, ((absolute, path) for path, absolute in destinations)),
-    ):
-        for path, owner in paths:
+    path_groups: tuple[tuple[_PathRole, Iterable[tuple[Path, Path]]], ...] = (
+        ("input", ((path, path) for path in inputs)),
+        ("output-parent", parents.items()),
+        ("output", ((absolute, path) for path, absolute in destinations)),
+    )
+    for role, paths_for_role in path_groups:
+        for path, owner in paths_for_role:
             try:
-                (device, inode), anchor, missing = _path_location(path)
+                if role == "output" and anchored:
+                    location = targets[owner].location()
+                elif role == "input":
+                    location = (locate_source or _path_location)(path)
+                else:
+                    location = locate_destination(path)
+                (device, inode), anchor, missing = location
+            except _AccessError:
+                raise
             except (OSError, ValueError, RuntimeError) as error:
-                if not source:
+                if role != "input":
                     raise
                 input_errors[path] = error
                 continue
-            groups.setdefault((device, inode, bool(missing)), []).append(
-                (owner, anchor, missing, output, source)
-            )
-
-    def require_distinct(entries, root: Path | None = None) -> None:
-        known = {}
-        for path, _, missing, output, source in entries:
-            if root is None:
-                key = None  # These names already resolve to the same inode.
-            else:
-                try:
-                    marker = root.joinpath(*missing)
-                    marker.mkdir(parents=True, exist_ok=True)
-                    key = marker.stat().st_ino
-                except (OSError, ValueError) as error:
-                    if not source:
-                        raise
-                    input_errors[path] = error
-                    continue
-            if output and key in known:
-                raise ValueError(
-                    f"Output overlaps an input or another output: {path} and {known[key]}"
+            key = (device, inode, bool(missing))
+            groups.setdefault(key, []).append((owner, anchor, missing, role))
+            if role == "input" and missing:
+                # The resolved ancestor and all missing directory prefixes are
+                # reserved for the input. No ancestor needs a separate grant.
+                groups.setdefault((device, inode, False), []).append(
+                    (owner, anchor, (), "input-parent")
                 )
-            known.setdefault(key, path)
+                groups[key].extend(
+                    (owner, anchor, missing[:length], "input-parent")
+                    for length in range(1, len(missing))
+                )
+
+    def require_distinct(
+        entries: list[_PathEntry],
+        key_for: Callable[[tuple[str, ...]], int] | None = None,
+    ) -> None:
+        reserved: dict[int | None, Path] = {}
+        input_files: dict[int | None, Path] = {}
+        for path, _, missing, role in entries:
+            try:
+                key = None if key_for is None else key_for(missing)
+            except (OSError, ValueError) as error:
+                if role not in ("input", "input-parent"):
+                    raise
+                input_errors.setdefault(path, error)
+                continue
+            if role == "input":
+                input_files.setdefault(key, path)
+            # Output leaves must avoid all earlier reservations. Output
+            # directories may be shared, except with a declared input file.
+            conflict = (
+                reserved.get(key)
+                if role == "output"
+                else input_files.get(key)
+                if role == "output-parent"
+                else None
+            )
+            if conflict is not None:
+                raise ValueError(
+                    f"Output overlaps an input or another output: {path} and {conflict}"
+                )
+            reserved.setdefault(key, path)
 
     for entries in groups.values():
-        if len(entries) < 2 or not any(output for _, _, _, output, _ in entries):
+        roles = {role for _, _, _, role in entries}
+        if len(entries) < 2 or (
+            "output" not in roles and not {"input", "output-parent"} <= roles
+        ):
             continue
-        _, anchor, missing, _, _ = entries[0]
-        if missing:
+        _, anchor, missing, _ = entries[0]
+        if not missing:
+            require_distinct(entries)
+        elif anchored:
+            with _alias_keys(anchor, output_parent=output_parent) as anchored_key:
+                require_distinct(entries, anchored_key)
+        else:
             # Mirror missing names on the destination volume instead of
             # guessing which spellings it considers equivalent.
             with TemporaryDirectory(prefix=".netlab-path-", dir=anchor) as temporary:
-                require_distinct(entries, Path(temporary))
-        else:
-            require_distinct(entries)
+
+                def key_for(missing: tuple[str, ...]) -> int:
+                    marker = Path(temporary).joinpath(*missing)
+                    marker.mkdir(parents=True, exist_ok=True)
+                    return marker.stat().st_ino
+
+                require_distinct(entries, key_for)
     return input_errors
 
 
@@ -695,27 +857,20 @@ def _refuse_path(
 
 def _job_setting(job: ModelJob, name: str, prefix: str, default_workers: int):
     value = getattr(job, name)
-    if name == "time_outputs" and value is not None:
-        # NetLab-Sim's Outputs check their own fields when they are made.
-        try:
-            from netlab_sim.frontend import Outputs
-        except ImportError as error:
-            raise ValueError("time_outputs requires NetLab-Sim Outputs") from error
+    from .results import _normalize_static_outputs, _normalize_time_outputs
 
-        if not isinstance(value, Outputs):
-            raise ValueError("time_outputs must be NetLab-Sim Outputs")
-        return value
+    if name == "time_outputs":
+        return _normalize_time_outputs(value)
     if name == "timeout":
         return _limit(value, f"{prefix} timeout")
     if name == "outputs":
-        from .results import _output_flags
-
-        flags = _output_flags(value)
-        if unsupported := sorted(flags.keys() - OUTPUTS):
-            raise _InputError(
-                f"{prefix} has unsupported job outputs: {', '.join(unsupported)}",
-                (unsupported[0],),
-            )
+        return _normalize_static_outputs(value, publish=True)
+    if name == "time_seed" and value is not None:
+        value = _input(value, f"{prefix} time_seed")
+        if type(value) is not int or value < 0:
+            raise _InputError(f"{prefix} time_seed must be a nonnegative integer")
+        if job.recipe or job.build_steps or job.build_input_files:
+            raise _InputError(f"{prefix} time_seed requires a plain model")
         return value
     if name == "workers" and value is None:
         return default_workers
@@ -800,7 +955,7 @@ def _normalize_job(
     job: ModelJob, default_workers: int
 ) -> tuple[ModelJob, _JobRecord | None]:
     start = job.model if isinstance(job.model, Path) else {}
-    clean = ModelJob(job.row, start, job.output, recipe=job.recipe)
+    clean = ModelJob(job.row, start, job.output, recipe=job.recipe, _inputs=job._inputs)
     prefix = f"Row {job.row!r}"
     errors = {}
     for name in (
@@ -810,6 +965,7 @@ def _normalize_job(
         "outputs",
         "price_equipment",
         "time_outputs",
+        "time_seed",
     ):
         try:
             clean = replace(
@@ -823,7 +979,11 @@ def _normalize_job(
         refused = _record(clean, "refused")
         rejected = {}
         for name, error in errors.items():
-            refused["issues"].append(_input_issue(clean, name, error))
+            issue = _input_issue(clean, name, error)
+            refused["issues"].append(issue)
+            if name == "time_seed":
+                issue.update(requested=_submitted(job.time_seed), applied=None)
+                continue
             refused["settings"][name] = None
             rejected[name] = {
                 "requested": _submitted(getattr(job, name)),
@@ -926,6 +1086,8 @@ def _check_jobs(
     processes: int,
     *,
     extra_inputs: Iterable[Path] = (),
+    locate_source: Callable[[Path], _Location] | None = None,
+    output_check: _OutputCheck | None = None,
 ) -> tuple[list[ModelJob], dict[str, _JobRecord], dict[Path, Exception]]:
     rows = list(jobs)
     if not rows:
@@ -943,7 +1105,12 @@ def _check_jobs(
         normalized.append(clean)
         if refusal is not None:
             refused[row] = refusal
-    input_errors = _check_paths(inputs, (job.output for job in rows))
+    input_errors = _check_paths(
+        inputs,
+        (job.output for job in rows),
+        locate_source=locate_source,
+        output_check=output_check,
+    )
     for job in normalized:
         if job.row not in refused:
             for path, field_path in sources[job.row]:
@@ -967,7 +1134,13 @@ def _prebuilt(job: ModelJob) -> dict:
     }
 
 
-def _publish(job: ModelJob, record: _JobRecord) -> Run:
+def _publish(
+    job: ModelJob,
+    record: _JobRecord,
+    *,
+    before_replace: Callable[[], None] | None = None,
+    target: _AtomicTarget | None = None,
+) -> Run:
     if job.build_steps and "model" in record.get("provenance", {}):
         record["build"] = _prebuilt(job)
     if record["status"] == "completed":
@@ -999,12 +1172,26 @@ def _publish(job: ModelJob, record: _JobRecord) -> Run:
         packages = {**build_packages, **packages}
         record["provenance"] = {**record["provenance"], "packages": packages}
     run = _seal_record(record)
-    with (
-        atomic_path(job.output) as temporary,
-        temporary.open("w", encoding="utf-8") as file,
-    ):
-        file.write(json.dumps(record, allow_nan=False, separators=(",", ":")))
-        file.write("\n")
+    text = json.dumps(record, allow_nan=False, separators=(",", ":"))
+    if target is None:
+        with (
+            atomic_path(job.output, before_replace=before_replace) as temporary,
+            temporary.open("w", encoding="utf-8") as file,
+        ):
+            file.write(text)
+            file.write("\n")
+    else:
+
+        def validate_sources() -> None:
+            if record["status"] == "completed":
+                assert job._inputs is not None
+                job._inputs.verify()
+
+        with target.open(
+            validate=validate_sources, before_replace=before_replace
+        ) as file:
+            file.write(text.encode("utf-8"))
+            file.write(b"\n")
     return run
 
 
@@ -1013,6 +1200,38 @@ class _Build:
     function: Callable
     arguments: tuple
     timeout: float | None
+
+
+@dataclass(frozen=True)
+class _WorkerTimeout:
+    error: TimeoutError
+
+
+@dataclass
+class _PendingStage:
+    job: ModelJob
+    build: _Build | None
+    info: dict | None
+    places: dict | None
+    clock: Path | None
+    started: float | None = None
+
+    @property
+    def kind(self) -> _Stage:
+        return "build" if self.build is not None and self.info is None else "solve"
+
+    def read_start(self) -> float | None:
+        if self.clock is None:
+            return None
+        try:
+            timestamp = self.clock.read_bytes()
+        except FileNotFoundError:
+            return None
+        return struct.unpack("d", timestamp)[0] if len(timestamp) == 8 else None
+
+
+class _BatchCancelled(Exception):
+    """Cancellation observed by the parent, distinct from a callback exception."""
 
 
 def _timed(
@@ -1024,7 +1243,22 @@ def _timed(
         with clock.open("wb", buffering=0) as file:
             start = perf_counter()
             file.write(struct.pack("d", start))
-    return start, function(*arguments)
+    try:
+        return start, function(*arguments)
+    except TimeoutError as error:
+        # A callable's failure must not look like the pool's watchdog.
+        return start, _WorkerTimeout(error)
+
+
+def _study_solve(job: ModelJob) -> tuple[_JobRecord, tuple[str, str] | None]:
+    model = None
+
+    def remember(document: str, view_digest: str) -> None:
+        nonlocal model
+        model = (document, view_digest)
+
+    record = _run_job(job, remember_model=remember)
+    return record, model
 
 
 def _timed_out(
@@ -1037,37 +1271,31 @@ def _timed_out(
     return record
 
 
-def _run_jobs(
-    jobs: list[ModelJob],
+def _execute_jobs(
+    ready: list[ModelJob],
     processes: int,
     builds: Mapping[str, _Build],
-    refused: Mapping[str, _JobRecord],
-) -> Batch:
+    plan: dict[str, ModelJob],
+    preparation: _Preparation | None,
+    *,
+    publish: Callable[[ModelJob, _JobRecord], None],
+    emit: Callable[[JobEvent], None],
+    check_cancelled: Callable[[], None],
+    watch_starts: bool,
+    poll_cancel: bool,
+) -> None:
     from .pipeline import _restore_places
-    from .results import Batch
+    from .plan import _remember_model
 
-    records: dict[str, Run] = {}
-    plan = {job.row: job for job in jobs}
-    if not jobs:
-        return Batch(records, ())
-    ready = []
-    for job in jobs:
-        if job.row in refused:
-            records[job.row] = _publish(job, refused[job.row])
-        else:
-            ready.append(job)
-    if not ready:
-        return Batch(records, tuple(plan.values()))
-    pending: dict[
-        Future, tuple[ModelJob, _Build | None, dict | None, dict | None, Path | None]
-    ] = {}
+    pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
-    clocks = TemporaryDirectory(prefix="netlab-build-") if builds else nullcontext()
+    clocks = (
+        TemporaryDirectory(prefix="netlab-stage-")
+        if builds or watch_starts
+        else nullcontext()
+    )
 
-    with (
-        clocks as clock_directory,
-        TaskQueue(min(processes, len(jobs))) as queue,
-    ):
+    with clocks as clock_directory, TaskQueue(min(processes, len(ready))) as queue:
         clock_index = 0
 
         def submit(
@@ -1077,69 +1305,99 @@ def _run_jobs(
             places: dict | None = None,
         ) -> None:
             nonlocal clock_index
-            clock = None
-            if build is not None and info is None:
+            check_cancelled()
+            building = build is not None and info is None
+            if build is not None and building:
                 function, arguments, limit = (
                     build.function,
                     (job, *build.arguments),
                     build.timeout,
                 )
-                assert clock_directory is not None
+            else:
+                function = (
+                    _study_solve
+                    if preparation is not None and info is None
+                    else _run_job
+                )
+                arguments, limit = (job,), job.timeout
+            clock = None
+            if clock_directory is not None and (building or watch_starts):
                 clock = Path(clock_directory) / str(clock_index)
                 clock_index += 1
-            else:
-                function, arguments, limit = _run_job, (job,), job.timeout
             future = queue.submit(_timed, function, arguments, clock, timeout=limit)
-            pending[future] = (job, build, info, places, clock)
+            pending[future] = _PendingStage(job, build, info, places, clock)
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
             )
 
-        for job in ready:
+        def notice_start(stage: _PendingStage) -> None:
+            if stage.started is None and (start := stage.read_start()) is not None:
+                stage.started = start
+                emit(JobEvent("started", stage.job.row, stage.kind, None))
+                check_cancelled()
+
+        waiting = iter(ready)
+        for _ in range(min(processes, len(ready))):
+            job = next(waiting)
             submit(job, builds.get(job.row))
 
         while pending:
-            future, arrived = done.get()
-            job, build, info, places, clock = pending.pop(future)
-            building = build is not None and info is None
+            check_cancelled()
+            if watch_starts:
+                for stage in pending.values():
+                    notice_start(stage)
+            try:
+                future, arrived = done.get(
+                    timeout=0.05 if watch_starts or poll_cancel else None
+                )
+            except Empty:
+                continue
+            check_cancelled()
+            stage = pending.pop(future)
+            notice_start(stage)
+            if stage.clock is not None:
+                stage.clock.unlink(missing_ok=True)
+            job, build, info, places = stage.job, stage.build, stage.info, stage.places
+            building = stage.kind == "build"
             limit = build.timeout if building and build is not None else job.timeout
-            duration = None
+            start = stage.started
             reason = None
             value = None
             try:
-                started, value = future.result()
-                duration = arrived - started
-                if limit is not None and duration > limit:
-                    reason = _timed_out(
-                        job, limit, "Build" if building else "Row", duration
-                    )
+                start, value = future.result()
             except TimeoutError:
                 assert limit is not None
                 reason = _timed_out(job, limit, "Build" if building else "Row", None)
             except Exception as error:
                 reason = _error(job, error)
 
+            duration = None if start is None else arrived - start
+            if (
+                reason is None
+                and limit is not None
+                and duration is not None
+                and duration > limit
+            ):
+                reason = _timed_out(
+                    job, limit, "Build" if building else "Row", duration
+                )
+            if reason is None and isinstance(value, _WorkerTimeout):
+                reason = _error(job, value.error)
+
             if building:
-                if duration is None:
-                    assert clock is not None
-                    timestamp = clock.read_bytes() if clock.exists() else b""
-                    # No clock value means the build never entered its function.
-                    duration = (
-                        arrived - struct.unpack("d", timestamp)[0]
-                        if len(timestamp) == 8
-                        else 0.0
-                    )
                 metadata = {
-                    "duration": duration,
+                    "duration": 0.0 if duration is None else duration,
                     "timeout": limit,
                     "source": str(job.model) if isinstance(job.model, Path) else None,
                     "step": None,
                 }
                 if reason is None:
-                    assert value is not None
+                    if not isinstance(value, tuple) or len(value) != 5:
+                        raise ValueError(f"Malformed build result for row {job.row!r}")
                     document, reason, step, places, evidence = value
                     metadata["step"] = step
                     if reason is None:
+                        prepared_model = evidence.pop("prepared_model")
                         trace = _check_build_steps(
                             evidence["steps"], model_digest=evidence.pop("model_digest")
                         )
@@ -1163,14 +1421,29 @@ def _run_jobs(
                             ),
                             build_input_files=tuple(deepcopy(evidence["input_files"])),
                         )
-                    metadata.update(evidence)
-                    if reason is None:
-                        submit(replace(job, model=document), build, metadata, places)
+                        if preparation is not None:
+                            _remember_model(preparation, job.row, *prepared_model)
+                        emit(JobEvent("finished", job.row, "build", "completed"))
+                        submit(
+                            replace(job, model=document),
+                            build,
+                            {**metadata, **evidence},
+                            places,
+                        )
                         continue
+                    metadata.update(evidence)
                 metadata["status"] = reason["status"]
                 reason["build"] = metadata
             else:
                 if reason is None:
+                    if preparation is not None and info is None:
+                        if not isinstance(value, tuple) or len(value) != 2:
+                            raise ValueError(
+                                f"Malformed study result for row {job.row!r}"
+                            )
+                        value, model = value
+                        if model is not None:
+                            _remember_model(preparation, job.row, *model)
                     if not isinstance(value, dict) or value.get("row") != job.row:
                         raise ValueError(f"Malformed worker result for row {job.row!r}")
                     reason = value
@@ -1187,6 +1460,9 @@ def _run_jobs(
                         _restore_places(issues, places)
                 if info is not None:
                     reason["build"] = {**info, "status": "completed"}
+            if start is not None:
+                emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
+            check_cancelled()
             if reason["status"] == "completed":
                 stages = (
                     reason["provenance"]["packages"],
@@ -1206,8 +1482,102 @@ def _run_jobs(
                     )
                     if problems:
                         reason["reuse_refusal"] = "; ".join(problems)
-            records[job.row] = _publish(job, reason)
-    return Batch(records, tuple(plan.values()))
+            publish(job, reason)
+            if job := next(waiting, None):
+                submit(job, builds.get(job.row))
+
+
+def _run_jobs(
+    jobs: list[ModelJob],
+    processes: int,
+    builds: Mapping[str, _Build],
+    refused: Mapping[str, _JobRecord],
+    *,
+    submitted: list[ModelJob],
+    build_timeout: float | None,
+    report: StudyReport | None,
+    on_event: Callable[[JobEvent], None] | None,
+    cancel: Event | None,
+    targets: Mapping[str, _AtomicTarget],
+) -> Batch:
+    from .plan import _bind_study, _finish_study, _prepare_study, _require_model
+    from .results import Batch
+
+    records: dict[str, Run] = {}
+    preparation = (
+        _prepare_study(
+            submitted,
+            jobs,
+            report=report,
+            build_timeout=build_timeout,
+            refused=refused,
+        )
+        if report is not None
+        else None
+    )
+    plan = {
+        job.row: _bind_study(job) if preparation is not None else job for job in jobs
+    }
+
+    def emit(event: JobEvent) -> None:
+        if on_event is not None:
+            on_event(event)
+
+    def check_cancelled() -> None:
+        if cancel is not None and cancel.is_set() and len(records) < len(jobs):
+            raise _BatchCancelled
+
+    receipts: dict[str, str] = {}
+
+    def publish(job: ModelJob, record: _JobRecord) -> None:
+        check_cancelled()
+        target = targets.get(job.row)
+        if preparation is not None and record["status"] == "completed":
+            _require_model(preparation, job.row)
+        run = _publish(job, record, before_replace=check_cancelled, target=target)
+        records[job.row] = run
+        digest = run.content_sha256
+        assert digest is not None
+        if preparation is not None:
+            receipts[job.row] = digest
+        emit(JobEvent("published", job.row, None, run.status, digest))
+
+    try:
+        for job in jobs:
+            emit(JobEvent("queued", job.row, None, None))
+        check_cancelled()
+        ready = []
+        for job in plan.values():
+            if job.row in refused:
+                publish(job, refused[job.row])
+            else:
+                ready.append(job)
+        if ready:
+            _execute_jobs(
+                ready,
+                processes,
+                builds,
+                plan,
+                preparation,
+                publish=publish,
+                emit=emit,
+                check_cancelled=check_cancelled,
+                watch_starts=on_event is not None,
+                poll_cancel=cancel is not None,
+            )
+    except _BatchCancelled:
+        for job in jobs:
+            if job.row not in records:
+                emit(JobEvent("cancelled", job.row, None, None))
+        raise CancelledError from None
+
+    effective = tuple(plan.values())
+    study = (
+        _finish_study(preparation, effective, receipts)
+        if preparation is not None
+        else None
+    )
+    return Batch(records, effective, study=study)
 
 
 def run_jobs(
@@ -1216,21 +1586,37 @@ def run_jobs(
     processes: int = 1,
     steps: Mapping[str, Step] | None = None,
     build_timeout: float | None = None,
+    on_event: Callable[[JobEvent], None] | None = None,
+    cancel: Event | None = None,
+    report: StudyReport | None = None,
+    inputs: Collection[Path] | Mapping[Path, str] | None = None,
+    output_parent: _OutputParent | None = None,
+    input_max_bytes: int | None = None,
+    overwrite: bool = True,
 ) -> Batch:
-    """Run independent rows and publish each finalized row atomically."""
-    from .pipeline import _prepare_jobs
+    """Run independent rows and publish each finalized row atomically.
+
+    Events are delivered on the caller's thread. A stage deadline measures
+    worker entry through result receipt. The pool checks overdue work
+    periodically. Setting cancel stops pending work, preserves committed rows
+    and raises concurrent.futures.CancelledError if any rows remain unpublished.
+    When supplied, output_parent pins every destination's immediate directory
+    to the caller's selected (device, inode). input_max_bytes bounds each
+    authorized source read. With overwrite=False every destination must be
+    absent, and publication fails if another writer occupies it before commit.
+    """
+    from .pipeline import _prepare_jobs, _validate_steps
 
     if type(processes) is not int or processes < 1:
         raise ValueError("processes must be a positive integer")
     limit = _limit(build_timeout, "Build timeout")
-    if steps is not None:
-        from netlab_topogen import Step
-
-        if not isinstance(steps, Mapping) or any(
-            not isinstance(name, str) or not name.strip() or not isinstance(step, Step)
-            for name, step in steps.items()
-        ):
-            raise ValueError("steps must map nonempty names to TopoGen Step values")
+    if on_event is not None and not callable(on_event):
+        raise ValueError("on_event must be callable or None")
+    if cancel is not None and not isinstance(cancel, Event):
+        raise ValueError("cancel must be a threading.Event or None")
+    _validate_steps(steps)
+    _validate_output_parent(output_parent)
+    _validate_overwrite(overwrite)
     if not isinstance(jobs, Iterable) or isinstance(jobs, (str, bytes, Mapping)):
         raise ValueError("jobs must be an iterable of ModelJob values")
     rows = list(jobs)
@@ -1242,11 +1628,38 @@ def run_jobs(
     normalized_rows = []
     for job in rows:
         row = _input(job.row, "Row name")
-        if type(row) is not str or not row or row in keys:
+        if type(row) is not str or not row.strip() or row in keys:
             raise ValueError(f"Empty or duplicate row name: {row!r}")
         keys.add(row)
         normalized_rows.append(replace(job, row=row))
-    normalized, builds, refused = _prepare_jobs(
-        normalized_rows, steps, processes, limit
+    output_check = (
+        _OutputCheck(output_parent, overwrite)
+        if inputs is not None or output_parent is not None or not overwrite
+        else None
     )
-    return _run_jobs(normalized, processes, builds, refused)
+    normalized, builds, refused = _prepare_jobs(
+        normalized_rows,
+        steps,
+        processes,
+        limit,
+        inputs=inputs,
+        input_max_bytes=input_max_bytes,
+        output_check=output_check,
+    )
+    targets = (
+        {job.row: output_check.targets[job.output] for job in normalized}
+        if output_check is not None
+        else {}
+    )
+    return _run_jobs(
+        normalized,
+        processes,
+        builds,
+        refused,
+        submitted=normalized_rows,
+        build_timeout=limit,
+        report=report,
+        on_event=on_event,
+        cancel=cancel,
+        targets=targets,
+    )

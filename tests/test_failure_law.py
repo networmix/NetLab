@@ -376,8 +376,17 @@ def test_rate_and_repair_time_use_exact_decimal_values():
     [
         (None, "A failure law needs a table of sourced rates"),
         ({}, "A failure law needs a table of sourced rates"),
+        (
+            [("wire", Rate(1, "example"))],
+            "A failure law needs a table of sourced rates",
+        ),
         ({"other": Rate(1, "example")}, "Missing rate for 'wire'"),
+        ({"wire": True}, "Rate for 'wire' must be a Rate"),
         ({"wire": Rate(1, "  ")}, "Rate for 'wire' needs a source"),
+        (
+            {"wire": Rate(True, "example")},
+            "Frequency for 'wire' must be a finite nonnegative number",
+        ),
         (
             {"wire": Rate(float("inf"), "example")},
             "Frequency for 'wire' must be a finite nonnegative number",
@@ -394,6 +403,14 @@ def test_refusals_do_not_substitute_rates(rates, message):
     with pytest.raises(ValueError) as error:
         _policies(docs, modes, rates)
     assert str(error.value) == message
+
+
+def test_rates_argument_is_required():
+    designs = {"one": model.build_model(_diamond())}
+    modes = {"wire": {"links": "ab", "any": 1}}
+    assert build_failure_policies(designs, modes, {"wire": Rate(1, "example")})
+    with pytest.raises(TypeError, match="rates"):
+        build_failure_policies(designs, modes)
 
 
 def test_unknown_address_is_not_an_empty_match():

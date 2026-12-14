@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from errno import ENOENT
 from pathlib import Path
 
 import pytest
@@ -88,9 +89,9 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     capsys.readouterr()
     publish = jobs._publish
 
-    def incomplete(job, worker):
+    def incomplete(job, worker, **kwargs):
         del answer_of(worker, "healthy")["q"]
-        return publish(job, worker)
+        return publish(job, worker, **kwargs)
 
     monkeypatch.setattr(jobs, "_publish", incomplete)
     with pytest.raises(SystemExit) as failure:
@@ -98,6 +99,148 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     assert failure.value.code == 1
     assert "Question 'healthy': answers /answers/0/q" in capsys.readouterr().err
     assert path.read_bytes() == previous
+
+
+def test_machine_publication_failure_reports_only_committed_rows(
+    tmp_path, monkeypatch, capsys
+):
+    import netlab.jobs as jobs
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    for row in ("a-good", "b-fails"):
+        (sources / f"{row}.yaml").write_bytes(DIAMOND.read_bytes())
+    old = out / "b-fails.run.json"
+    old.write_bytes(b"previous output")
+    publish = jobs._publish
+
+    def fail_second(job, worker, **kwargs):
+        if job.row == "b-fails":
+            raise OSError("injected replacement failure")
+        return publish(job, worker, **kwargs)
+
+    monkeypatch.setattr(jobs, "_publish", fail_second)
+    with pytest.raises(SystemExit) as failure:
+        main(["run", str(sources), "--output-dir", str(out), "--json"])
+    assert failure.value.code == 1
+    captured = capsys.readouterr()
+    body = json.loads(captured.out)
+    assert body["ok"] is False
+    assert body["data"]["rows"] == [
+        {"row": "a-good", "status": "completed", "output": str(out / "a-good.run.json")}
+    ]
+    assert "injected replacement failure" in captured.err
+    _healthy(_read(out / "a-good.run.json"))
+    assert old.read_bytes() == b"previous output"
+
+
+@pytest.mark.parametrize(
+    ("change", "exit_code"),
+    [
+        ("bytes", 1),
+        ("symlink", 1),
+        ("output-hardlink", 1),
+        ("output-recreated", 1),
+        ("output-early-hardlink", 2),
+        ("missing-grant", 2),
+    ],
+)
+def test_machine_build_keeps_partial_publication_after_refusal(
+    tmp_path, monkeypatch, capsys, change, exit_code
+):
+    import netlab.jobs as jobs
+
+    recipes = tmp_path / "recipes"
+    recipes.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    source = tmp_path / "start.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    for row in ("a", "b"):
+        (recipes / f"{row}.map").write_text(GEOGRAPHY)
+        (recipes / f"{row}.recipe.yaml").write_text(
+            f"model: ../start.yaml\nrecipe:\n  - geography: {{file: {row}.map}}\n"
+        )
+    dependency = recipes / "b.map"
+    old = out / "b.run.json"
+    previous = b"previous output"
+    old.write_bytes(previous)
+    backup = tmp_path / "backup.run.json"
+    if change == "output-early-hardlink":
+        os.link(old, backup)
+    events = []
+    run_batch = jobs.run_jobs
+
+    def observe_batch(*args, on_event, **kwargs):
+        def observe(event):
+            on_event(event)
+            events.append(event)
+            if (event.row, event.kind, event.stage) == ("b", "finished", "solve"):
+                assert event.status == "completed"
+                if change == "symlink":
+                    moved = dependency.rename(recipes / "moved.map")
+                    dependency.symlink_to(moved.name)
+                elif change == "bytes":
+                    dependency.write_text(GEOGRAPHY + "# changed after solve\n")
+                elif change == "output-hardlink":
+                    os.link(old, backup)
+                elif change == "output-recreated":
+                    old.rename(backup)
+                    old.write_bytes(backup.read_bytes())
+
+        return run_batch(*args, on_event=observe, **kwargs)
+
+    monkeypatch.setattr(jobs, "run_jobs", observe_batch)
+    argv = [
+        "build",
+        str(recipes),
+        "--output-dir",
+        str(out),
+        "--json",
+        "--jobs",
+        "1",
+        "--input",
+        str(source),
+        "--input",
+        str(recipes / "a.map"),
+    ]
+    if change != "missing-grant":
+        argv.extend(("--input", str(dependency)))
+    with pytest.raises(SystemExit) as failure:
+        main(argv)
+    captured = capsys.readouterr()
+    body = json.loads(captured.out)
+    assert (body["schema"], body["command"], body["ok"]) == (
+        "netlab-cli/1",
+        "build",
+        False,
+    )
+    (issue,) = body["issues"]
+    affected = old.name if change.startswith("output-") else str(dependency)
+    assert affected in issue["message"]
+    assert affected in captured.err
+    assert old.read_bytes() == previous
+    if change.startswith("output-"):
+        assert backup.read_bytes() == previous
+        assert old.samefile(backup) == (change != "output-recreated")
+    assert not list(out.glob(".netlab-*"))
+
+    committed = out / "a.run.json"
+    assert failure.value.code == exit_code
+    if exit_code == 2:
+        assert issue["rule"] == "validation" and body["data"] is None
+        assert not events and not committed.exists()
+    else:
+        assert issue["rule"] == "publication"
+        assert body["data"]["rows"] == [
+            {"row": "a", "status": "completed", "output": str(committed)}
+        ]
+        assert [(e.row, e.status) for e in events if e.kind == "published"] == [
+            ("a", "completed")
+        ]
+        assert read_run(committed)["healthy"].cases[0].delivered["d"].amount == 10
 
 
 def _recipes(root):
@@ -656,11 +799,11 @@ def test_a_later_entry_is_located_from_the_failed_recipe_position(tmp_path):
     # stays a failure.
     from netlab_topogen import Step
 
-    from netlab.pipeline import _public_steps
+    from netlab.pipeline import builtin_steps
 
     (tmp_path / "metro.yaml").write_text(GEOGRAPHY)
     steps = {
-        **_public_steps(),
+        **builtin_steps(),
         "bad": Step(_bad_value),
         "writes": Step(_undeclared_write),
     }
@@ -817,7 +960,9 @@ def test_a_missing_start_model_refuses_its_own_row(tmp_path):
         assert refused["build"]["step"] is None
         (issue,) = refused["issues"]
         assert issue["rule"] == "read-error"
-        assert issue["message"].startswith("cannot read document: ")
+        assert (
+            issue["message"] == f"cannot read document {absent}: {os.strerror(ENOENT)}"
+        )
         assert issue["places"] == [
             {"source": str(absent), "line": 1, "column": 1, "key_path": []}
         ]
@@ -832,13 +977,13 @@ def test_a_refusal_inside_a_later_step_keeps_its_places_and_names_the_entry(
     # refusal keeps its own places and gains the recipe entry that ran it.
     from netlab_topogen import Step
 
-    from netlab.pipeline import _public_steps
+    from netlab.pipeline import builtin_steps
 
     (tmp_path / "metro.yaml").write_text(GEOGRAPHY)
     recipe = tmp_path / "refusing.recipe.yml"
     recipe.write_text("recipe:\n  - geography: {file: metro.yaml}\n  - refusing: {}\n")
     job = ModelJob("refusing", {}, tmp_path / "refusing.run.json", recipe=recipe)
-    steps = {**_public_steps(), "refusing": Step(_refusing_model)}
+    steps = {**builtin_steps(), "refusing": Step(_refusing_model)}
     run_jobs([job], steps=steps)
     record = _read(job.output)
     assert record["status"] == record["build"]["status"] == "refused"
@@ -1052,14 +1197,14 @@ def _block(job):
         job.output.with_suffix(".finished").touch()
 
 
-def _slow_job(job):
+def _slow_job(job, **kwargs):
     _block(job)
-    return _run_job(job)
+    return _run_job(job, **kwargs)
 
 
-def _slow_build(job, recipe, steps, file_inputs, recipe_source, recipe_file):
+def _slow_build(job, *args, **kwargs):
     _block(job)
-    return _build_document(job, recipe, steps, file_inputs, recipe_source, recipe_file)
+    return _build_document(job, *args, **kwargs)
 
 
 @pytest.mark.parametrize("command", ["run", "build"])
@@ -1112,7 +1257,8 @@ def test_deadline_is_per_task_and_other_row_publishes(
     assert "a-late: " in capsys.readouterr().err
 
 
-def test_interrupt_keeps_only_already_published_records(tmp_path):
+@pytest.mark.parametrize("machine", [False, True])
+def test_interrupt_keeps_only_already_published_records(tmp_path, machine):
     folder = tmp_path / "models"
     folder.mkdir()
     for row in ("a-late", "z-fast"):
@@ -1124,19 +1270,42 @@ def test_interrupt_keeps_only_already_published_records(tmp_path):
     before_late = late.read_bytes()
     fast = out / "z-fast.run.json"
     started = out / "a-late.run.started"
+    confirmed = out / "z-fast.published"
+    script = """\
+import sys
+from pathlib import Path
+import netlab.jobs as jobs
+from netlab.cli import main
+from tests.test_cli_model_batch import _slow_job
+
+run_jobs = jobs.run_jobs
+jobs._run_job = _slow_job
+confirmed = Path(sys.argv.pop(1))
+
+def track(*args, on_event=None, **kwargs):
+    def observe(event):
+        if on_event is not None:
+            on_event(event)
+        if event.kind == "published" and event.row == "z-fast":
+            confirmed.touch()
+    return run_jobs(*args, on_event=observe, **kwargs)
+
+jobs.run_jobs = track
+main()
+"""
     with subprocess.Popen(
         [
             sys.executable,
             "-c",
-            "from tests.test_cli_model_batch import _slow_job; "
-            "import netlab.jobs as jobs; from netlab.cli import main; "
-            "jobs._run_job = _slow_job; main()",
+            script,
+            str(confirmed),
             "run",
             str(folder),
             "--output-dir",
             str(out),
             "--jobs",
             "2",
+            *(("--json",) if machine else ()),
         ],
         cwd=ROOT,
         stdout=subprocess.PIPE,
@@ -1145,7 +1314,7 @@ def test_interrupt_keeps_only_already_published_records(tmp_path):
     ) as process:
         try:
             limit = time.monotonic() + 10
-            while not (fast.exists() and started.exists()):
+            while not (confirmed.exists() and started.exists()):
                 assert process.poll() is None
                 assert time.monotonic() < limit, (
                     "rows did not start and publish independently"
@@ -1164,7 +1333,15 @@ def test_interrupt_keeps_only_already_published_records(tmp_path):
                     process.kill()
                     process.communicate(timeout=3)
     assert process.returncode == 130, stderr
-    assert stdout == "" and stderr.splitlines() == ["Interrupted"]
+    if machine:
+        body = json.loads(stdout)
+        assert body["schema"] == "netlab-cli/1" and body["ok"] is False
+        assert body["data"]["rows"] == [
+            {"row": "z-fast", "status": "completed", "output": str(fast)}
+        ]
+    else:
+        assert stdout == ""
+    assert stderr.splitlines() == ["Interrupted"]
     assert fast.read_bytes() == before_fast
     assert late.read_bytes() == before_late
     assert not (out / "a-late.run.finished").exists()
@@ -1174,9 +1351,9 @@ def test_interrupt_keeps_only_already_published_records(tmp_path):
 def test_seeds_write_one_model_per_seed_reseeding_drawn_time_questions(tmp_path):
     # Without any engine: each seed's row model is the authored model with
     # the selected drawn time questions' seed rewritten, and nothing else.
-    from netlab_model import build_model, read_model, write_model
+    from netlab_model import model_document, read_model, write_model
 
-    from netlab.cli import _seeded_models
+    from netlab.pipeline import InputError, preview
 
     doc = yaml.safe_load((ROOT / "tests/data/models/drawn_time.yaml").read_text())
     doc["questions"].update(
@@ -1193,21 +1370,41 @@ def test_seeds_write_one_model_per_seed_reseeding_drawn_time_questions(tmp_path)
     path = tmp_path / "mixed.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     authored = read_model(path)
-    documents = _seeded_models(path, (), [3, 4])
-    for seed, document in documents.items():
-        questions = document["questions"]
+    for seed in (0, 3, 4, 2**53 + 1):
+        prepared = preview(
+            ModelJob(f"seed{seed}", path, tmp_path / "unused", time_seed=seed)
+        )
+        questions = model_document(prepared)["questions"]
         assert (questions["timed"]["seed"], questions["other"]["seed"]) == (seed, seed)
         assert questions["static"]["seed"] == 9 and "seed" not in questions["exact"]
         expected = authored.with_seed("timed", seed).with_seed("other", seed)
-        assert write_model(build_model(document)) == write_model(expected)
+        assert write_model(prepared) == write_model(expected)
     # A selection reseeds only the questions it names.
-    (only,) = _seeded_models(path, ("timed", "static"), [3]).values()
+    only = model_document(
+        preview(
+            ModelJob(
+                "only",
+                path,
+                tmp_path / "unused",
+                names=("timed", "static"),
+                time_seed=3,
+            )
+        )
+    )
     assert (only["questions"]["timed"]["seed"], only["questions"]["other"]["seed"]) == (
         3,
         5,
     )
-    with pytest.raises(ValueError, match="--seeds requires a selected drawn time"):
-        _seeded_models(path, ("exact", "static"), [3])
+    with pytest.raises(InputError, match="drawn time question"):
+        preview(
+            ModelJob(
+                "exact",
+                path,
+                tmp_path / "unused",
+                names=("exact", "static"),
+                time_seed=3,
+            )
+        )
     out = tmp_path / "out"
     with pytest.raises(SystemExit):
         main(
@@ -1223,6 +1420,32 @@ def test_seeds_write_one_model_per_seed_reseeding_drawn_time_questions(tmp_path)
             ]
         )
     assert not out.exists()
+
+
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_seeded_output_alias_never_replaces_authored_input(tmp_path, link):
+    authored = (ROOT / "tests/data/models/drawn_time.yaml").read_bytes()
+    second = tmp_path / "alias__seed4.run.json"
+    second.write_bytes(authored)
+    source = tmp_path / "alias.yaml"
+    if link == "symlink":
+        source.symlink_to(second.name)
+    else:
+        os.link(second, source)
+    first = tmp_path / "alias__seed3.run.json"
+    first.write_bytes(b"previous output")
+    before = source.lstat()
+    result = _cli(
+        tmp_path, "run", source.name, "--seeds", 3, 4, "--output-dir", ".", "--json"
+    )
+    assert result.returncode == 2, result.stderr
+    assert json.loads(result.stdout)["data"] is None
+    assert "overlaps" in result.stderr
+    after = source.lstat()
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+    assert source.samefile(second)
+    assert source.read_bytes() == second.read_bytes() == authored
+    assert first.read_bytes() == b"previous output"
 
 
 def test_run_and_jobs_take_no_seed_or_search_override():

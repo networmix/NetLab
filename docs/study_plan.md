@@ -1,0 +1,65 @@
+# Save and reopen a study
+
+A declared study records which models, settings and claims you meant to
+compare, together with a receipt for each publication. In the
+[shared-duct example](../README.md#run-and-build-models-from-the-command-line),
+the sole failure gives bandwidth availability areas of 0, 0 and 1.
+The bypass pair shows a gain of 1 in area and leaves the statistical claim
+unestablished.
+
+## Save the study
+
+1. Define the [report](studies.md#what-a-report-can-read), then use
+   `readings(report)` to set each `ModelJob`'s reading options. Give
+   each row typed coordinates, such as `{"design": "shared"}`.
+2. Submit `batch = run_jobs(jobs, report=report, inputs=files)`, where
+   `files` grants the original models and their dependencies.
+3. Use `digest = write_plan("study/plan.json", batch.study)` and save the returned
+   SHA-256 (64 lowercase hex characters) separately. Retain the plan,
+   every published run and the original source files. A cancelled batch
+   with unpublished rows does not produce a complete plan.
+
+Use `write_plan("study/plan.json", batch.study, overwrite=False)` to
+require an unused plan name. This protects the saved destination. The
+[independent digest and input grants](#compare-after-restart) still
+govern comparison.
+
+The [external-client skill](../skills/netlab/SKILL.md) contains the full
+Python script using the three `plans/` files from the README. It saves
+and verifies the study in separate invocations.
+
+## Compare after restart
+
+In Python, pass those original paths to
+`read_plan("study/plan.json", inputs=files, expected_sha256=digest)`. Open each
+record with `read_run`, map them by row name and call `compare(plan, runs)`.
+The report comes from the independently saved plan.
+
+For the files produced by the skill, replace `DIGEST` with the separately
+saved SHA-256 and run:
+
+```bash
+netlab --json compare study/plan.json study/shared.run.json \
+  study/upgraded.run.json study/rerouted.run.json \
+  --plan-sha256 DIGEST --input plans/shared.yaml --input plans/upgraded.yaml \
+  --input plans/rerouted.yaml
+```
+
+In the [local workspace](../ui/README.md#open-your-files-and-resume-a-study),
+use the plan receipt shown when the study is published. A new session
+asks for that same independently saved digest.
+
+Comparison checks all planned rows, including refused rows. A refused
+row remains evidence and can leave its claim unestablished with a reason.
+Passing only the successful records is a membership error. Keep the
+original paths and bytes, including build inputs and external tables.
+Changing an input and generating a matching new record does not verify
+the old plan. A file grant permits a read. The separate digest binds the
+plan bytes to the copy you trusted when you saved it.
+
+`read_plan(path)` checks the plan structure and opens its report, rows
+and receipts without accessing any originals. When you supply grants or
+an expected digest, grant every referenced input explicitly. A digest
+grants no execution or write authority. Imported rows are available for
+inspection and verification. Use `read_run` or `netlab inspect` to open a
+run on its own without accessing the originals or launching a solve.

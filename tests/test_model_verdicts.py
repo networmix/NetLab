@@ -288,12 +288,14 @@ def test_each_study_has_its_least_scale(backup):
         1,
         Fraction(28, 25),
     )
-    answer = backup["two_sets"].evidence["document"]["answers"][0]
-    minima = model._scale_minima(answer, "two_sets")
-    (first, least), (second, other) = minima.studies
-    assert (first["name"], least) == ("mb-down", worst)
-    assert other is not None and second["name"] == other.study == "mc-down"
-    assert (other.case, other.scale) == (0, Fraction(5, 4))
+    studies = backup["two_sets"].static_studies
+    first, second = studies
+    least, other = first.worst_scale_case, second.worst_scale_case
+    assert first.name == "mb-down" and least is not None
+    assert (least.index, least.scale) == (1, Fraction(28, 25))
+    assert other is not None and second.name == other.study == "mc-down"
+    assert (other.index, other.scale) == (0, Fraction(5, 4))
+    assert model.worst_scale_case(studies) is least
 
 
 def test_a_question_where_every_scale_fits_is_refused(failover, backup):

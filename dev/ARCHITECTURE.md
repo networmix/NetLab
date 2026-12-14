@@ -17,19 +17,22 @@ See the [Python guide](../docs/python.md#run-a-netlab-model-model-in-python).
 ## Worker processes
 
 `netlab.tasks.TaskQueue` runs Python callables in a bounded pool of spawned
-processes using [Pebble](https://pebble.readthedocs.io/en/stable/). A task's
-timeout starts when the task begins executing. The pool replaces a worker
-that times out or crashes. Other tasks can continue, without automatic
-retries. `run` executes in the caller's process.
+processes using [Pebble](https://pebble.readthedocs.io/en/stable/). The pool
+replaces a worker that times out or crashes. Other tasks can continue.
+See [job events and cancellation](../docs/python.md#follow-and-cancel-a-batch).
 
 ## Model jobs
 
 `netlab.jobs.run_jobs` accepts uniquely named rows with separate publication
 paths. It checks outputs against the inputs and other outputs using the
 destination filesystem's rules, even for files that do not yet exist. A
-destination cannot occupy a directory another destination needs. Parent
-directories can be reached through symlinks. An existing output must be
-a regular file and cannot itself be a symlink.
+destination cannot occupy a directory another destination needs. An
+existing output must be a regular file. Restricted reads use anchored
+file descriptors and check the selected revision when reading.
+`input_max_bytes` bounds source reads when a caller supplies a limit.
+For an already selected publication directory, `run_jobs` and `write_plan`
+accept `output_parent=(device, inode)`. The workspace passes this identity
+and `overwrite=False` for its fresh output directories.
 
 For a given row, supply the model and libraries either as paths or as
 document mappings. Use `results=` for recorded-table documents or paths.
@@ -80,34 +83,24 @@ occurrence counts and, for cases drawn at least once, a `trace` with the first
 `draw`, `mode` and `causes`. Replay cases retain their selected table name.
 
 The parent validates and seals the worker's result before writing the row
-to a temporary file in the destination directory. It then replaces the
-destination atomically and returns the checked `Run`. Malformed worker
-data or a write error propagates and preserves any prior record. A valid
-refusal or timeout is published as the row's outcome.
+to a temporary file in the destination directory. It closes the file
+before the atomic commit. The [publication option](../docs/python.md#choose-how-to-publish)
+selects replacement or creation at an unused name. A plan write treats
+the already committed run files as protected inputs. On a failed commit
+the writer cleans up its own temporary file. A valid refusal or timeout
+can itself be committed as the row's outcome.
 The operation propagates Ctrl-C after stopping its
 pool, preserving published records and leaving unfinished rows unpublished.
 There is no automatic retry or reuse of earlier results.
 
-`ModelJob.recipe` takes a TopoGen step sequence or the `Path` of a recipe
-file. A file has a nonempty `recipe` list and an optional `model` start.
-Its paths are relative to the recipe file. `run_jobs` uses the built-in
-steps by default or accepts an explicit registry of definitions importable
-by spawned processes. Declared recipe files
-join the inputs checked before execution. An empty recipe uses the job's source
-as supplied. A nonempty recipe builds from a self-contained model source in a
-separate task with its own optional `build_timeout`. Ready rows can run while
-other recipes build. The record distinguishes build and solve limits and
-durations. Build timing starts in the worker, before the package checks
-and model preparation. It excludes time waiting in the queue. NetLab
-records this duration even when it stops the worker. A refused build records the failing step without
-calling the engine. The build passes the authored start as a built model to
-TopoGen and its steps pass models on; the solve receives the written document
-of the final model, since it runs in another process. Unchanged fields in a
-returned model keep the locations from the authored version the builder read.
-When a step refuses without returning a model, its synthetic locations do not
-acquire authored file places. Before starting the solve, the parent retains
-the effective model, ordered trace and actual build input facts in the
-independent job in `Batch.plan`.
+A recipe builds from a self-contained model in a separate task. Declared
+recipe files join the inputs checked before execution. The solve receives
+the written document of the final model. Unchanged fields retain authored
+places, and a refused step retains its own locations. Before starting
+the solve the parent captures the effective model, ordered trace and
+actual input facts for `Batch.plan`. A declared study adds the independent
+report and publication receipts. See the [recipe example](../docs/python.md#compose-recipe-steps)
+and [study plan](../docs/study_plan.md).
 
 ## Run records
 
@@ -119,18 +112,9 @@ the module parsed. Generated rows retain ordered file reads and TopoGen's
 step parameters, input and output digests and the time spent in each step
 function. A step file is tied to its step index and parameter. Workers identify
 the installed distributions by package name, version and the SHA-256 of their
-wheel `RECORD`, including the compiled core. They verify the bytes of each
-importable source and extension module against its recorded hash at load.
-For each verified source, the worker finds the cache the running
-interpreter would use (`importlib.util.cache_from_source`, which follows
-its optimization level and `sys.pycache_prefix`). If the loader would run
-that cache under the interpreter's hash-check mode, it must hold the code
-that compiling the source gives; the record need not hash it, as pip does
-not. Bytecode the loader would not run is ignored, and a `.pyc` that the
-path finder loads because its module has no source needs its own recorded
-hash. Editable and local directory installs, missing required hashes and
-mismatched files still allow publication, but the record gives a reason
-and no reuse key.
+wheel `RECORD`, including the compiled core. A job can publish with
+unverified installed code. The run then carries the reason and no reuse
+key.
 The [installation identity check](../docs/run_record_identity.md) explains
 when the worker captures that identity and what a change before publication
 means for reuse.
@@ -215,8 +199,8 @@ failure laws, metric versions, question names and study seeds. Timed runs
 also include capture metadata and the time metrics version. Elapsed
 durations and the answer documents themselves are outside the reuse key.
 Empty, unanswered or unfinished runs and unverified installations give
-no key. Read the verified value from `Run.reuse_key`.
-Jobs never skip execution merely because an output already exists.
+no key. Checked derived views can use `Run.reuse_key` together with the
+content digest and view options. Jobs always execute when submitted.
 
 ### Repeat a recorded run
 
@@ -261,13 +245,18 @@ pricing options. The effective model includes the draw seeds.
 
 ## Read published observations
 
-`measure` checks a published run against the report's readings and metric
-versions. `compare` also binds every row to its independently retained
-plan, checks common build evidence where required, and pairs rows by their
-typed coordinates. It passes the declared scalar claims to
-`netlab.metrics.paired`. The elementary calculations also accept plain
-observations. See the [study guide](../docs/studies.md) and
-[metric reference](../metrics.md).
+The CLI and local workspace consume `Run`, `Case`, `Topology`, study
+results and their shared projections in `netlab.views`. A static topology
+overlay joins the effective model to the case that originated in it.
+The workspace checks a newly published run from one bounded snapshot
+before attaching its summary or row ID. It matches the checked row and
+content digest to the producer's event and retains the digest of those
+file bytes for later revision checks.
+Shared projections keep exact quantities with their units and a finite
+approximation when available. They preserve typed coordinates, including
+integer and seed decimals carried as text, and rational capture offsets.
+See the [study guide](../docs/studies.md) and [metric reference](../metrics.md)
+for the library's reading and pairing rules.
 
 The [DC–BB study](../experiments/dc_bb_interconnect/README.md)
 reads the checked placement cases and draws the physical topology from
@@ -278,5 +267,6 @@ the effective model in the run.
 | In-process model questions | [simulation.py](../netlab/simulation.py) |
 | Spawned model jobs and generation | [jobs.py](../netlab/jobs.py), [pipeline.py](../netlab/pipeline.py) |
 | Run records and observation checks | [run_record.py](../netlab/run_record.py) |
+| Study persistence and public projections | [plan.py](../netlab/plan.py), [topology.py](../netlab/topology.py), [views.py](../netlab/views.py) |
 | Model studies and metric readings | [study.py](../netlab/study.py), [metrics/](../netlab/metrics/) |
 | Failure laws from model declarations | [failure_law.py](../netlab/failure_law.py) |

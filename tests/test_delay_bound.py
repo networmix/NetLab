@@ -35,15 +35,13 @@ import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.cli import _answer_line, _show_jobs
-from netlab.metrics import model as metrics_model
 from netlab.metrics.model import (
-    DelayCase,
     equipment_totals,
     max_scale_factor,
     placement_bandwidth,
     scale_worst_case,
 )
-from netlab.results import Quantity, Run
+from netlab.results import Case, Delay, Quantity, Run
 from netlab.run_record import _seal_record
 from tests.record_samples import answer_of, with_wheel_identities
 from tests.test_study import _diamond, _record_file, _wire
@@ -59,41 +57,32 @@ def _completed(record: Run) -> Run:
     return record
 
 
-def _bounded(record: Run, question: str) -> dict | None:
+def _delays(
+    record: Run, question: str, study: int = 0
+) -> list[tuple[Case, Delay]] | None:
     if record.status != "completed":
         return None
-    outcome = metrics_model._outcome(record, question, "placement")
+    outcome = record[question]
     if outcome.status != "answered":
         return None
-    answer = record._answers[outcome.name]
-    if "delay_bounds" not in answer["result"]:
-        raise ValueError(f"Question {question!r} states no max_delay bound")
-    return answer
+    return [
+        (case, delay)
+        for case in outcome.static_studies[study].judged_cases
+        if case.has_delay_bounds and case.failure is None
+        for delay in case.delay_within
+    ]
 
 
-def _delays(record: Run, question: str, study: int = 0) -> list[DelayCase] | None:
-    """One study's delay counts per judged case and group, as the verdict line reads them."""
-    answer = _bounded(record, question)
-    if answer is None:
+def _worst(record: Run, question: str, study: int = 0) -> tuple[Case, Delay] | None:
+    if record.status != "completed":
         return None
-    selected = answer["result"]["studies"][study]
-    return metrics_model._delay_cases(answer, selected, metrics_model._judged(selected))
-
-
-def _worst(record: Run, question: str, study: int | None = None) -> DelayCase | None:
-    """The judged case and group with the least share, as the verdict line reads it."""
-    answer = _bounded(record, question)
-    if answer is None:
-        return None
-    studies = answer["result"]["studies"]
-    selected_studies = studies if study is None else (studies[study],)
-    return metrics_model._least(
-        case
-        for selected in selected_studies
-        for case in metrics_model._delay_cases(
-            answer, selected, metrics_model._judged(selected)
-        )
-    )
+    studies = record[question].static_studies
+    if studies:
+        selected = studies[study]
+        if selected.worst_delay is not None:
+            assert selected.worst_delay_case is not None
+            return selected.worst_delay_case, selected.worst_delay
+    return None
 
 
 @pytest.fixture(scope="module")
@@ -308,34 +297,34 @@ def test_an_empty_loss_map_states_no_bound(delay_wire):
 
 def test_share_within_the_bound_per_case(record):
     cases = _delays(record, "ny-chi-10ms")
-    assert [case.share for case in cases] == [1, 1, 1, 0, 1, Fraction(1, 2), 0, 1]
-    assert cases[5] == DelayCase(
-        "cable-cut",
-        [],
-        5,
-        [
-            {
-                "failure": "cable-cut",
-                "effect": "down",
-                "element": {"physical": "NYC-CLE"},
-            }
-        ],
+    assert [delay.share for _, delay in cases] == [1, 1, 1, 0, 1, Fraction(1, 2), 0, 1]
+    case, delay = cases[5]
+    assert (case.study, case.state, case.index) == ("cable-cut", (), 5)
+    assert case.causes == (
+        {
+            "failure": "cable-cut",
+            "effect": "down",
+            "element": {"physical": "NYC-CLE"},
+        },
+    )
+    assert delay == Delay(
         "ny-chi",
-        Fraction(10),
-        40,
-        80,
-        80,
+        Quantity(Fraction(10), "ms"),
+        Quantity(Fraction(40), "Gb/s"),
+        Quantity(Fraction(80), "Gb/s"),
+        Quantity(Fraction(80), "Gb/s"),
     )
 
 
 def test_worst_case_is_the_first_least_share(record):
     # Cases 3 and 6 both deliver none within 10 ms; case 3 comes first.
-    worst = _worst(record, "ny-chi-10ms")
-    assert (worst.case, worst.within, worst.delivered, worst.offered) == (3, 0, 0, 80)
-    assert worst.share == 0
+    case, worst = _worst(record, "ny-chi-10ms")
+    assert case.index == 3
+    assert worst.within == worst.delivered == Quantity(Fraction(0), "Gb/s")
+    assert worst.offered == Quantity(Fraction(80), "Gb/s") and worst.share == 0
     # No route takes 6 ms or less: every case has share 0 and case 0 wins.
-    worst = _worst(record, "ny-chi-6ms")
-    assert (worst.case, worst.share, worst.limit) == (0, 0, 6)
+    case, worst = _worst(record, "ny-chi-6ms")
+    assert (case.index, worst.share, worst.limit) == (0, 0, Quantity(Fraction(6), "ms"))
 
 
 def test_drawn_share_of_the_delay_bound(record, delay_wire):
@@ -348,7 +337,7 @@ def test_drawn_share_of_the_delay_bound(record, delay_wire):
         [{"physical": "NYC-CLE"}],
         [{"physical": "NYC-PIT"}],
     ]
-    assert [case.share for case in _delays(record, "drawn")] == [
+    assert [delay.share for _, delay in _delays(record, "drawn")] == [
         1,
         Fraction(1, 2),
         1,
@@ -357,7 +346,8 @@ def test_drawn_share_of_the_delay_bound(record, delay_wire):
 
 def test_no_draws_has_no_share_but_its_reference_is_read(record):
     (reference,) = _delays(record, "no_draws")
-    assert (reference.case, reference.share) == (0, 1)
+    case, delay = reference
+    assert (case.index, delay.share) == (0, 1)
     assert _worst(record, "no_draws") == reference
 
 
@@ -366,11 +356,11 @@ def test_studies_are_read_one_at_a_time_and_ties_go_to_the_first(record):
     # of 80 within; cutting Pittsburgh leaves all 80. Each `any: 1` gives its
     # case with nothing cut no weight.
     cle, pit = (_delays(record, "two_sets", study=i) for i in (0, 1))
-    assert [(c.study, c.case, c.key, c.share) for c in cle] == [
+    assert [(c.study, c.index, delay.key, delay.share) for c, delay in cle] == [
         ("cle-once", 0, None, 1),
         ("cle-once", 1, None, Fraction(1, 2)),
     ]
-    assert [(c.study, c.case, c.share) for c in pit] == [
+    assert [(c.study, c.index, delay.share) for c, delay in pit] == [
         ("pit-once", 0, 1),
         ("pit-once", 1, 1),
     ]
@@ -380,36 +370,38 @@ def test_studies_are_read_one_at_a_time_and_ties_go_to_the_first(record):
 
 def test_weight_zero_reference_is_read_and_adds_nothing(small):
     record = _completed(small["fast"])
-    reference, cut = _delays(record, "fast")
-    assert (reference.case, reference.within, reference.offered) == (0, 0, 100)
-    assert (cut.case, cut.within, cut.offered) == (1, 100, 100)
-    assert _worst(record, "fast") == reference
+    (reference, before), (cut, after) = _delays(record, "fast")
+    assert (reference.index, before.within.amount, before.offered.amount) == (0, 0, 100)
+    assert (cut.index, after.within.amount, after.offered.amount) == (1, 100, 100)
+    assert _worst(record, "fast") == (reference, before)
     assert record["fast"].verdict == "violated"
 
 
 def test_a_case_offering_nothing_holds_and_sets_no_worst(small, small_jobs):
     record = _completed(small["source_down"])
-    up, down = _delays(record, "fast")
-    assert (up.within, up.delivered, up.offered, up.share) == (100, 100, 100, 1)
-    assert (down.within, down.delivered, down.offered, down.share) == (0, 0, 0, None)
+    (up, healthy), (_, failed) = _delays(record, "fast")
+    hundred, zero = Quantity(Fraction(100), "Gb/s"), Quantity(Fraction(0), "Gb/s")
+    assert (healthy.within, healthy.delivered, healthy.offered) == (hundred,) * 3
+    assert (failed.within, failed.delivered, failed.offered) == (zero,) * 3
+    assert healthy.share == 1 and failed.share is None
     assert record["fast"].verdict == "held"
-    assert _worst(record, "fast") == up
+    assert _worst(record, "fast") == (up, healthy)
     assert _answer_line(record, "fast") == (
         "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms)"
     )
     assert _seal_record(with_wheel_identities(_wire(small_jobs[1].output))).reuse_key
 
 
-def test_counts_are_whole_units_of_the_quantum(small):
+def test_delay_view_converts_a_finer_quantum_to_rates(small):
     # Without a stated resolution the quantum is finer than 1 Gb/s; the counts
     # are in its units and the verdict line converts them to the rate unit.
     record = _completed(small["auto"])
     q = record["ny-chi-10ms"].q
     assert q < 1
     cases = _delays(record, "ny-chi-10ms")
-    assert [case.within * q for case in cases] == WITHIN
-    assert [case.offered * q for case in cases] == [80] * 8
-    assert cases[5].share == Fraction(1, 2)
+    assert [delay.within.amount for _, delay in cases] == WITHIN
+    assert [delay.offered.amount for _, delay in cases] == [80] * 8
+    assert cases[5][1].share == Fraction(1, 2)
     assert _answer_line(record, "ny-chi-10ms").endswith(
         "; 0 of 80 Gb/s for ny-chi within 10 ms)"
     )
@@ -438,11 +430,10 @@ def test_typed_delay_quantities_convert_counts_once(tmp_path):
 
 
 def test_delay_readings_refuse_what_they_cannot_read(record):
-    for reading in (_delays, _worst):
-        with pytest.raises(ValueError, match="'loss_only' states no max_delay bound"):
-            reading(record, "loss_only")
-        with pytest.raises(ValueError, match="absent"):
-            reading(record, "absent")
+    (study,) = record["loss_only"].static_studies
+    assert study.worst_delay is None and study.worst_delay_case is None
+    with pytest.raises(ValueError, match="no delay bound was measured"):
+        _ = study.judged_cases[0].delay_within
 
 
 def test_no_answer_and_a_refused_question_give_none(record, small):
@@ -548,24 +539,35 @@ def test_each_group_keeps_its_own_counts(groups, groups_wire):
             for key, within, offered in zip(keys, counts, (100, 80, 20), strict=True)
         ]
         found = _delays(groups, "groups", study=index)
-        assert [(c.case, c.key, c.within, c.offered) for c in found] == expected
-        assert all(c.delivered == c.offered for c in found)
+        assert [
+            (case.index, delay.key, delay.within.amount, delay.offered.amount)
+            for case, delay in found
+        ] == expected
+        assert all(delay.delivered == delay.offered for _, delay in found)
 
 
 def test_the_worst_case_is_the_first_least_share(groups):
-    # Shares of 0 tie in the parent and ny-chi, in two studies: the first
-    # study in order, and its first group, wins.
-    worst = _worst(groups, "groups")
-    assert (worst.study, worst.state, worst.case, worst.key) == (
+    # Shares of 0 tie in the parent and ny-chi: the first group wins.
+    case, worst = _worst(groups, "groups", study=1)
+    assert (case.study, case.state, case.index, worst.key) == (
         "pit-once",
-        [["upgrade", "nodes", "cle"]],
+        (("upgrade", "nodes", "cle"),),
         1,
         "gold",
     )
-    assert (worst.within, worst.offered, worst.limit) == (0, 100, 10)
+    assert (worst.within.amount, worst.offered.amount, worst.limit.amount) == (
+        0,
+        100,
+        10,
+    )
     # Within one case the parent and ny-chi tie at 1/2: the parent comes first.
-    first = _worst(groups, "groups", study=0)
-    assert (first.case, first.key, first.within, first.offered) == (0, "gold", 50, 100)
+    case, first = _worst(groups, "groups", study=0)
+    assert (case.index, first.key, first.within.amount, first.offered.amount) == (
+        0,
+        "gold",
+        50,
+        100,
+    )
     # The verdict line names the same case and group in each study.
     assert _answer_line(groups, "groups") == "; ".join(
         [

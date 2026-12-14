@@ -1,14 +1,15 @@
-"""Select study readings, measure published rows and compare them by coordinates."""
+"""Read observations and compare published rows against an independent plan."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, fields, replace
 from decimal import Decimal
+from fractions import Fraction
 from functools import cache
 from math import isfinite
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from .failure_law import _resolved_law
 from .jobs import (
@@ -18,8 +19,8 @@ from .jobs import (
     _job_coordinates,
     _normalize_job,
     _plain,
+    _prepare_model,
     _table_inputs,
-    _written_model,
 )
 from .metrics.cost_rates import (
     COST_POWER_RATES_VERSION,
@@ -30,6 +31,7 @@ from .metrics.cost_rates import (
 from .metrics.model import (
     _STRETCH,
     BANDWIDTH_AVAILABILITY_VERSION,
+    _case_groups,
     _delivered,
     _outcome,
     _placement_availability,
@@ -39,19 +41,27 @@ from .metrics.model import (
     equipment_totals,
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
-from .run_record import (
-    OUTPUTS,
-    _digest,
-    _file_inputs,
-    _same_typed,
+from .metrics.time import TIME_METRICS_VERSION
+from .results import (
+    Quantity,
+    Run,
+    StaticSelection,
+    TimeStudy,
+    _normalize_static_outputs,
+    _normalize_time_outputs,
+    _read_time_settings,
+    _time_settings,
 )
+from .run_record import _digest, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Model
+    from netlab_sim.frontend import Outputs as TimeOutputs
     from ngraph import Outputs
 
     from .metrics.paired import Normalization, SeedValue
-    from .results import Case, Outcome, Run
+    from .plan import StudyPlan
+    from .results import Case, Outcome, TimeSelection
 
 
 class StudyClaim(TypedDict):
@@ -74,12 +84,16 @@ class StudyReport(TypedDict):
     max_scale_study: NotRequired[str]
     bw_levels: NotRequired[Sequence[float]]
     reliable_bw_level: NotRequired[float]
-    outputs: NotRequired[Outputs | None]
+    outputs: NotRequired[Outputs | StaticSelection | None]
+    time_outputs: NotRequired[TimeOutputs | TimeSelection | None]
+    loss_over_time: NotRequired[str]
+    time_study: NotRequired[str]
     shared_through: NotRequired[str | None]
 
 
 class StudyReadings(TypedDict):
-    outputs: Outputs | None
+    outputs: StaticSelection | None
+    time_outputs: NotRequired[TimeSelection | None]
     price_equipment: bool
     metrics: dict[str, str]
 
@@ -90,9 +104,16 @@ _REQUIRED = {
     "bac": ("placement", "failure_study", "bw_levels"),
     "cost_power": ("placement", "failure_study", "reliable_bw_level"),
     "latency_stretch": ("placement",),
+    "time_metrics": ("loss_over_time",),
 }
 # The report field that names the study each question is read in.
-_STUDY = {"placement": "failure_study", "max_scale": "max_scale_study"}
+_STUDY = {
+    "placement": "failure_study",
+    "max_scale": "max_scale_study",
+    "loss_over_time": "time_study",
+}
+_TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
+_Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
 _VERSIONS = {
     "delivered": "1",
@@ -100,6 +121,7 @@ _VERSIONS = {
     "bac": BANDWIDTH_AVAILABILITY_VERSION,
     "cost_power": COST_POWER_RATES_VERSION,
     "latency_stretch": "2",
+    "time_metrics": TIME_METRICS_VERSION,
 }
 
 
@@ -158,8 +180,6 @@ def readings(report: StudyReport) -> StudyReadings:
 
 def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
     """The report's reading options and its BW levels by claim name."""
-    from .results import _output_flags
-
     if (
         not isinstance(report, Mapping)
         or report.keys() - StudyReport.__annotations__.keys()
@@ -174,21 +194,12 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
         for key in _REQUIRED[metric]:
             if not report.get(key):
                 raise ValueError(f"Metric {metric!r} requires the {key!r} reading")
-    for key in (
-        "axis",
-        "placement",
-        "max_scale",
-        "failure_study",
-        "max_scale_study",
-    ):
+    for key in ("axis", *_STUDY, *_STUDY.values()):
         if key in report and not _name(report.get(key)):
             raise ValueError(f"{key} must name a nonempty string")
     if (boundary := report.get("shared_through")) is not None and not _name(boundary):
         raise ValueError("shared_through must be None or a nonempty step name")
-    for key, question in (
-        ("failure_study", "placement"),
-        ("max_scale_study", "max_scale"),
-    ):
+    for question, key in _STUDY.items():
         if key in report and question not in report:
             raise ValueError(f"{key} names a study of the {question!r} question")
     if ("axis" in report) != ("baseline" in report):
@@ -206,10 +217,11 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
     levels = _levels(report.get("bw_levels", ()))
     if "reliable_bw_level" in report:
         _probability(report["reliable_bw_level"], "reliable_bw_level")
-    outputs = report.get("outputs")
-    if unsupported := sorted(_output_flags(outputs).keys() - OUTPUTS):
-        raise ValueError(f"Unknown engine reading {unsupported[0]!r}")
-    scalars = set(metrics) - {"bac", "cost_power", "latency_stretch"}
+    outputs = _normalize_static_outputs(report.get("outputs"), publish=True)
+    time_outputs = _normalize_time_outputs(report.get("time_outputs"))
+    scalars = set(metrics) - {"bac", "cost_power", "latency_stretch", "time_metrics"}
+    if "time_metrics" in metrics:
+        scalars.update(f"time_metrics.{field}" for field in _TIME_FIELDS)
     if "latency_stretch" in metrics:
         scalars.update(
             f"latency_stretch.{phase}_{name}"
@@ -262,20 +274,17 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
         from .metrics.paired import PAIRED_COMPARISON_VERSION
 
         versions["paired"] = PAIRED_COMPARISON_VERSION
-    latency = "latency_stretch" in metrics
-    if latency:
-        from ngraph import Outputs
-
-        outputs = replace(
-            outputs if outputs is not None else Outputs(),
-            cost_distribution=True,
-            reference_cost=True,
+    if "latency_stretch" in metrics:
+        outputs = StaticSelection(
+            **{**outputs, "cost_distribution": True, "reference_cost": True}
         )
     selected: StudyReadings = {
-        "outputs": outputs,
+        "outputs": outputs if outputs or report.get("outputs") is not None else None,
         "price_equipment": "cost_power" in metrics,
         "metrics": versions,
     }
+    if "time_outputs" in report:
+        selected["time_outputs"] = time_outputs
     return selected, levels
 
 
@@ -325,13 +334,88 @@ def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
     return plan, keys, pairs
 
 
+def _comparison_grid(rows: Iterable[ModelJob], report: StudyReport):
+    if "axis" not in report or "baseline" not in report:
+        raise ValueError("A comparison needs the report's axis and baseline")
+    if not isinstance(rows, Iterable) or isinstance(rows, (str, bytes, Mapping)):
+        raise ValueError("A study needs an iterable of planned ModelJob rows")
+    plan = list(rows)
+    if not plan:
+        raise ValueError("A study needs at least one row")
+    if any(not isinstance(row, ModelJob) for row in plan):
+        raise ValueError("Each planned row must be a ModelJob")
+    baseline = _coordinate(report["baseline"], "baseline")
+    plan, keys, pairs = _pairs(plan, report["axis"], baseline)
+    claim_pairs = {}
+    for name, claim in report.get("claims", {}).items():
+        variant = _coordinate(claim["variant"], name)
+        matches = [
+            (before, after) for before, after in pairs if keys[after][0] == variant
+        ]
+        if not matches:
+            raise ValueError(
+                f"Claim {name!r} names an unplanned variant {claim['variant']!r}"
+            )
+        claim_pairs[name] = matches
+    return plan, keys, pairs, claim_pairs
+
+
+def _planned_report(
+    report: StudyReport,
+    prepared: Iterable[ModelJob],
+    *,
+    refused: Collection[str] = (),
+    authored: Iterable[ModelJob] | None = None,
+) -> StudyReport:
+    """Freeze the report and check the grid and executable jobs before dispatch."""
+    selected, _ = _validate(report)
+    plan, _, pairs, _ = _comparison_grid(prepared, report)
+    _shared_build_pairs(plan if authored is None else authored, pairs, report, refused)
+    for row in plan:
+        if row.row in refused:
+            continue
+        if (
+            row.price_equipment is not selected["price_equipment"]
+            or dict(_normalize_static_outputs(row.outputs, publish=True))
+            != dict(selected["outputs"] or {})
+            or not _same_typed(
+                _time_settings(_normalize_time_outputs(row.time_outputs)),
+                _time_settings(selected.get("time_outputs")),
+            )
+        ):
+            raise ValueError(
+                f"Row {row.row!r} settings do not match the report's readings"
+            )
+        if not _same_typed(dict(row.metrics), selected["metrics"]):
+            raise ValueError(f"Row {row.row!r} metric versions do not match the report")
+
+    normalized = cast(
+        StudyReport,
+        _input(
+            {
+                key: value
+                for key, value in report.items()
+                if key not in ("outputs", "time_outputs")
+            },
+            "Study report",
+        ),
+    )
+    if "outputs" in report:
+        normalized["outputs"] = (
+            None if report["outputs"] is None else selected["outputs"]
+        )
+    if "time_outputs" in report:
+        normalized["time_outputs"] = selected.get("time_outputs")
+    return normalized
+
+
 def _measurement(
     record: Run,
     report: StudyReport,
     metric: str,
     probabilities: Sequence[float],
     outcome: Outcome,
-    index: int,
+    index: int | tuple[Case, ...],
     reference: Case | None,
     availability,
 ) -> tuple[Any, str | None]:
@@ -354,7 +438,7 @@ def _measurement(
             )
         if scale is None:
             raise ValueError(
-                f"Question {outcome.name!r} has no scale that fits on its grid"
+                f"Question {outcome.name!r} has no scale that fits on its grid ({stop})"
             )
         if stop != "resolution":
             raise ValueError(
@@ -363,21 +447,26 @@ def _measurement(
             )
         return scale, None
     if metric == "latency_stretch":
-        payload = _published(record)
+        if (payload := record._record) is None:
+            raise ValueError("Live preview has no published path cost evidence")
+        assert isinstance(index, int)
         question = next(q for q in payload["questions"] if q["name"] == outcome.name)
         stretch, reason = _placement_latency(
             question["observation"], record._answers[outcome.name], index
         )
         return {**stretch, "reference": STRETCH_REFERENCE}, reason
-    curve, healthy, _, _ = availability()
+    if metric == "cost_power" and record._record is None:
+        raise ValueError("Live preview has no priced equipment totals")
+    curve, healthy, area, draws = availability()
     assert curve is not None
     if metric == "bac":
         return {
             "curve": curve,
-            "area": curve.event_area,
+            "area": area,
+            "draws": draws,
             "healthy": healthy,
             "rate_unit": outcome.rate_unit,
-            "bandwidth_shares": {p: curve.bw_at(p) for p in probabilities},
+            "bandwidth_shares": {p: curve._bw_at(p) for p in probabilities},
         }, None
     prices = equipment_totals(record)
     level = _probability(report.get("reliable_bw_level"), "reliable_bw_level")
@@ -398,9 +487,47 @@ def _measurement(
     return value, None if share else f"no reliable delivery at level {level}"
 
 
+def _time_measurement(study: TimeStudy) -> dict[str, Any]:
+    value = {field: getattr(study, field) for field in _TIME_FIELDS}
+    if all(amount is not None for amount in value.values()):
+        return {"status": "established", "value": value}
+
+    participating = tuple(run for run in study.runs if run.weight > 0)
+    if not participating:
+        return {
+            "status": "not established",
+            "reason": "Time study has no positive case weight",
+        }
+    reasons = {}
+    if study.worst_loss is None:
+        for run in participating:
+            start, end = run.covered
+            if run.status == "incomplete_baseline":
+                reason = f"Case {run.index} has an incomplete baseline"
+            elif start.amount != 0 or end != run.horizon:
+                reason = f"Case {run.index} covers only part of its observation window"
+            else:
+                continue
+            if run.reason:
+                reason = f"{reason} ({run.reason})"
+            reasons.update(worst_loss=reason, weighted_loss=reason)
+            break
+    if study.largest_convergence is None:
+        missing = next(run for run in participating if run.convergence is None)
+        reasons["largest_convergence"] = (
+            f"Case {missing.index} has no certified convergence start"
+        )
+    if all(amount is None for amount in value.values()):
+        return {
+            "status": "not established",
+            "reason": ". ".join(dict.fromkeys(reasons.values())),
+        }
+    return {"status": "established", "value": value, "reasons": reasons}
+
+
 def _measurements(
     record: Run,
-    selected: dict[str, tuple[Outcome, int | None]],
+    selected: dict[str, _Target],
     report: StudyReport,
     probabilities: Sequence[float],
 ) -> dict[str, dict[str, Any]]:
@@ -409,8 +536,10 @@ def _measurements(
     @cache
     def cases(kind: str) -> Sequence[Case]:
         outcome, index = selected[kind]
-        assert index is not None
-        return outcome._published_cases(index)
+        if isinstance(index, int):
+            return outcome._published_cases(index)
+        assert isinstance(index, tuple)
+        return index
 
     @cache
     def availability():
@@ -418,7 +547,7 @@ def _measurements(
 
     values = {}
     for metric in report["metrics"]:
-        kind = "max_scale" if metric == "alpha_star" else "placement"
+        kind = _metric_question(metric)
         try:
             if record.status != "completed":
                 raise ValueError(record.reason or f"Row status is {record.status}")
@@ -427,6 +556,9 @@ def _measurements(
                 raise ValueError(
                     outcome.reason or f"Question {outcome.name!r} is {outcome.status}"
                 )
+            if isinstance(index, TimeStudy):
+                values[metric] = _time_measurement(index)
+                continue
             reference = (
                 cases(kind)[0] if metric in ("alpha_star", "delivered") else None
             )
@@ -469,44 +601,103 @@ def _check_unanswered_study(model: Model, question: str, study: str) -> None:
     raise ValueError(f"Question {question!r} has no study {study!r}")
 
 
-def _check_run(
-    record: Run, report: StudyReport, selected: StudyReadings
-) -> dict[str, tuple[Outcome, int | None]]:
-    """Check that the published run answers the report as planned."""
-    from .results import _output_flags
+def _metric_question(metric: str) -> str:
+    if metric == "alpha_star":
+        return "max_scale"
+    if metric.partition(".")[0] == "time_metrics":
+        return "loss_over_time"
+    return "placement"
 
+
+def _check_reading_settings(
+    record: Run, selected: StudyReadings, *, formal: bool
+) -> None:
     payload = _published(record)
-    if record.status != "completed":
-        return {}
     label = f"Record {record.row!r}"
     settings = payload["settings"]
-    if (
-        settings.get("outputs") != _output_flags(selected["outputs"])
-        or settings.get("price_equipment", False) is not selected["price_equipment"]
-    ):
-        raise ValueError(f"{label} was not run with the report's readings")
+    outputs = dict(selected["outputs"] or {})
+    priced = selected["price_equipment"]
+    time = selected.get("time_outputs")
+    actual_outputs = settings.get("outputs", {})
+    actual_priced = settings.get("price_equipment", False)
+    actual_time = settings.get("time_outputs")
     recorded = payload["provenance"]["metrics"]
-    if recorded != selected["metrics"]:
-        raise ValueError(
-            f"{label} was run for metrics {recorded}, the report asks for {selected['metrics']}"
+    versions = selected["metrics"]
+    if formal:
+        enough = (
+            actual_outputs == outputs
+            and actual_priced is priced
+            and _same_typed(actual_time, _time_settings(time))
         )
+        matching = _same_typed(recorded, versions)
+    else:
+        enough = outputs.keys() <= actual_outputs.keys() and (
+            not priced or actual_priced
+        )
+        if time is not None and (time.delivery or time.tables_at):
+            if actual_time is None:
+                enough = False
+            else:
+                available = _read_time_settings(actual_time)
+                enough = (
+                    enough
+                    and (not time.delivery or available.delivery)
+                    and {Fraction(instant) for instant in time.tables_at}
+                    <= {Fraction(instant) for instant in available.tables_at}
+                )
+        matching = all(
+            recorded.get(metric) == version
+            for metric, version in versions.items()
+            if metric != "paired"
+        )
+    if not enough:
+        raise ValueError(f"{label} was not run with the report's readings")
+    if not matching:
+        raise ValueError(
+            f"{label} was run for metrics {recorded}, the report asks for {versions}"
+        )
+
+
+def _check_run(
+    record: Run, report: StudyReport, selected: StudyReadings, *, formal: bool
+) -> dict[str, _Target]:
+    """Check the run's reading options and resolve each selected question and study."""
+    if not isinstance(record, Run):
+        raise ValueError("A reading requires a live or published Run")
+    if record.status != "completed":
+        return {}
+    published = record._record is not None
+    if published:
+        _check_reading_settings(record, selected, formal=formal)
+    label = f"Record {record.row!r}"
     targets = {}
-    for kind in ("placement", "max_scale"):
+    for kind, field in _STUDY.items():
         question = report.get(kind)
         if question is None:
             continue
         try:
             outcome = _outcome(record, question, kind)
-            study = report.get(_STUDY[kind])
-            index = None
-            if outcome.status == "answered":
-                index = _study_index(record._answers[outcome.name], study)
-            elif study is not None:
-                assert record.model is not None
-                _check_unanswered_study(record.model, outcome.name, study)
+            study = report.get(field)
+            target: int | tuple[Case, ...] | TimeStudy | None = None
+            if outcome.status != "answered":
+                if study is not None:
+                    assert record.model is not None
+                    _check_unanswered_study(record.model, outcome.name, study)
+            elif kind == "loss_over_time":
+                timed = outcome.time_studies
+                names = [item.name for item in timed]
+                target = timed[_study_index(outcome.name, names, study, timed=True)]
+            elif published:
+                studies = record._answers[outcome.name]["result"]["studies"]
+                names = [item["name"] for item in studies]
+                target = _study_index(outcome.name, names, study)
+            else:
+                groups = tuple(_case_groups(outcome.cases))
+                names = [cases[0].study for cases in groups]
+                target = groups[_study_index(outcome.name, names, study)]
         except ValueError as error:
             raise ValueError(f"{label}: {error}") from error
-        targets[kind] = (outcome, index)
+        targets[kind] = (outcome, target)
     return targets
 
 
@@ -537,6 +728,8 @@ def _check_build(row: ModelJob, build: dict | None, label: str) -> None:
         raise ValueError(f"{label} was built by other steps than its planned row")
     if not _same_typed(list(row.build_input_files), build["input_files"]):
         raise ValueError(f"{label} build input files do not match its planned row")
+    if row._inputs is not None:
+        return  # The bound originals were verified before reading the record.
     for item in row.build_input_files:
         path = Path(cast(str, item["path"]))
         try:
@@ -551,9 +744,17 @@ def _check_build(row: ModelJob, build: dict | None, label: str) -> None:
 
 def check_row(row: ModelJob, record: Run) -> None:
     """Check a published run against its independently specified effective job."""
-    from netlab_model import model_document, view_digest
+    _check_row(row, record)
 
-    from .results import _output_flags
+
+def _check_row(
+    row: ModelJob,
+    record: Run,
+    *,
+    receipt: str | None = None,
+    evidence: tuple[tuple[str, str] | None, float | None] | None = None,
+) -> None:
+    from netlab_model import model_document, view_digest
 
     payload = _published(record)
     if not isinstance(row, ModelJob):
@@ -561,16 +762,29 @@ def check_row(row: ModelJob, record: Run) -> None:
     name = _input(row.row, "row name")
     coordinates, issues = _job_coordinates(row)
     if (
-        issues
+        not _name(name)
+        or issues
         or record.row != name
         or not _same_typed(coordinates, payload["coordinates"])
     ):
         raise ValueError(
             f"Record {name!r} does not match its planned row identity and coordinates"
         )
-    if record.status != "completed":
-        return
     label = f"Record {name!r}"
+    if receipt is not None and record.content_sha256 != receipt:
+        raise ValueError(f"{label} does not match its planned publication receipt")
+    if row._inputs is not None:
+        try:
+            row._inputs.verify()
+        except (ValueError, OSError) as error:
+            raise ValueError(
+                f"{label} cannot verify its planned input files: {error}"
+            ) from error
+    if record.status != "completed":
+        build = payload.get("build")
+        if build is not None and build["status"] == "completed":
+            _check_build(row, build, label)
+        return
     if (
         not isinstance(row.recipe, Sequence)
         or isinstance(row.recipe, (str, bytes))
@@ -587,13 +801,20 @@ def check_row(row: ModelJob, record: Run) -> None:
 
     provenance = payload["provenance"]
     try:
-        model, document = _written_model(plan)
+        model, document, model_files = _prepare_model(plan)
     except ValueError as error:
         raise ValueError(f"{label} cannot read its planned model: {error}") from error
-    if provenance["model"]["sha256"] != _digest(document.encode("utf-8")) or provenance[
-        "model"
-    ]["view_digest"] != view_digest(model):
+    actual_model = provenance["model"]["sha256"], provenance["model"]["view_digest"]
+    prepared_model = _digest(document.encode("utf-8")), view_digest(model)
+    if actual_model != prepared_model:
         raise ValueError(f"{label} was run on another model than its planned row")
+    if evidence is not None:
+        expected_model, build_timeout = evidence
+        if actual_model != expected_model:
+            raise ValueError(f"{label} does not match the independently prepared model")
+        build = payload.get("build")
+        if build is not None and not _same_typed(build.get("timeout"), build_timeout):
+            raise ValueError(f"{label} was run with another planned build timeout")
 
     settings = payload["settings"]
     targets, order = _selection(model, cast(tuple[str, ...], plan.names))
@@ -602,11 +823,12 @@ def check_row(row: ModelJob, record: Run) -> None:
         raise ValueError(
             f"{label} was run for another question selection than its planned row"
         )
-    time_outputs = None if plan.time_outputs is None else _plain(plan.time_outputs)
+    time_outputs = _time_settings(_normalize_time_outputs(plan.time_outputs))
     if (
         (row.workers is not None and settings.get("workers") != plan.workers)
         or settings.get("timeout") != plan.timeout
-        or settings.get("outputs") != _output_flags(plan.outputs)
+        or settings.get("outputs")
+        != dict(_normalize_static_outputs(plan.outputs, publish=True))
         or not _same_typed(settings.get("time_outputs"), time_outputs)
         or settings.get("price_equipment", False) is not plan.price_equipment
     ):
@@ -636,7 +858,7 @@ def check_row(row: ModelJob, record: Run) -> None:
     _check_build(plan, payload.get("build"), label)
 
     try:
-        tables, snapshots, files = _table_inputs(model, plan.results)
+        tables, snapshots, files = _table_inputs(model, plan.results, plan._inputs)
     except ValueError as error:
         raise ValueError(
             f"{label} cannot read its planned external results: {error}"
@@ -645,18 +867,16 @@ def check_row(row: ModelJob, record: Run) -> None:
         raise ValueError(
             f"{label} has a different number of external results inputs than its planned row"
         )
-    if not _same_typed(
-        provenance["input_files"], _file_inputs(model.sources, "model") + files
-    ):
+    if not _same_typed(provenance["input_files"], model_files + files):
         raise ValueError(f"{label} input files do not match its planned row")
     if not _same_typed(provenance["tables"], snapshots):
         raise ValueError(f"{label} forwarding tables do not match its planned row")
 
 
 def measure(record: Run, *, report: StudyReport) -> dict[str, dict[str, Any]]:
-    """Read the report's metrics from one published run without solving."""
+    """Read compatible measurements from a saved or live run without solving."""
     selected, levels = _validate(report)
-    targets = _check_run(record, report, selected)
+    targets = _check_run(record, report, selected, formal=False)
     return _measurements(record, targets, report, tuple(levels.values()))
 
 
@@ -679,6 +899,10 @@ def _scalar(
         value = value["bandwidth_shares"][levels[part]]
     elif part:
         value = value[part]
+    if isinstance(value, Quantity):
+        value = value.amount
+    if isinstance(value, Fraction):
+        return value
     # A reading that says why some of its values are missing or unbounded
     # passes that reason to the claim.
     try:
@@ -687,76 +911,122 @@ def _scalar(
         return Unavailable(
             f"row {record.row!r} {dict(record.coordinates)!r}: value exceeds the display range"
         )
-    if (number is None or not isfinite(number)) and "reason" in reading:
+    reason = reading.get("reasons", {}).get(part) or reading.get("reason")
+    if number is None or not isfinite(number):
         return Unavailable(
-            f"row {record.row!r} {dict(record.coordinates)!r}: {reading['reason']}"
+            f"row {record.row!r} {dict(record.coordinates)!r}: {reason or 'reading has no finite value'}"
         )
     return number
 
 
 def _check_claim_units(
     report: StudyReport,
-    checks: Mapping[str, dict[str, tuple[Outcome, int | None]]],
-    keys: dict,
-    pairs: list[tuple[str, str]],
-) -> None:
-    """Refuse a claim whose rows' answers state different rate units.
-
-    Every metric is read in its question's rate unit, a share or a scale too,
-    so the rows of one claim must agree before any value is read. A row
-    without an answer to the question states none.
-    """
+    checks: Mapping[str, dict[str, _Target]],
+    claim_pairs: Mapping[str, list[tuple[str, str]]],
+) -> dict[str, str | tuple[str, str] | None]:
+    """Check claim units and horizons, returning units for physical differences."""
+    units: dict[str, str | tuple[str, str] | None] = {}
     for name, claim in report.get("claims", {}).items():
-        kind = "max_scale" if claim["metric"] == "alpha_star" else "placement"
-        variant = _coordinate(claim["variant"], name)
-        selected = [
-            (before, after) for before, after in pairs if keys[after][0] == variant
-        ]
-        if not selected:
-            raise ValueError(
-                f"Claim {name!r} names an unplanned variant {claim['variant']!r}"
-            )
-        units: dict[str, str] = {}
-        for before, after in selected:
+        metric = claim["metric"]
+        kind = _metric_question(metric)
+        rates: dict[str, str] = {}
+        times: dict[str, str] = {}
+        horizons: dict[Fraction, str] = {}
+        for before, after in claim_pairs[name]:
             for row in (before, after):
                 target = checks[row].get(kind)
-                if target is not None and (unit := target[0].rate_unit) is not None:
-                    units.setdefault(unit, row)
-        if len(units) > 1:
-            stated = ", ".join(f"{unit} in row {row!r}" for unit, row in units.items())
+                if (
+                    target is not None
+                    and (rate_unit := target[0].rate_unit) is not None
+                ):
+                    rates.setdefault(rate_unit, row)
+                if (
+                    target is not None
+                    and isinstance(target[1], TimeStudy)
+                    and target[1].runs
+                ):
+                    run = target[1].runs[0]
+                    times.setdefault(run.time_unit, row)
+                    horizons.setdefault(run.horizon.amount, row)
+        for label, facts in (
+            ("rate units", rates),
+            ("time units", times),
+            ("observation horizons", horizons),
+        ):
+            if len(facts) > 1:
+                stated = ", ".join(
+                    f"{value} in row {row!r}" for value, row in facts.items()
+                )
+                raise ValueError(
+                    f"Claim {name!r} compares rows in different {label}: {stated}"
+                )
+        unit: str | tuple[str, str] | None = None
+        if claim["normalization"] == "difference":
+            rate, time = next(iter(rates), None), next(iter(times), None)
+            if metric == "delivered":
+                unit = rate
+            elif metric == "time_metrics.largest_convergence":
+                unit = time
+            elif kind == "loss_over_time" and rate is not None and time is not None:
+                unit = (rate, time)
+            elif metric.startswith("cost_power.power_per_") and rate is not None:
+                unit = f"W/({rate})"
+        units[name] = unit
+    return units
+
+
+def _declares_build(row: ModelJob) -> bool:
+    """Recognize a recipe or a prebuilt trace even on a refused row."""
+    return isinstance(row.recipe, Path) or any(
+        isinstance(entries, Sequence)
+        and not isinstance(entries, (str, bytes, bytearray))
+        and len(entries) > 0
+        and all(isinstance(entry, Mapping) and len(entry) > 0 for entry in entries)
+        for entries in (row.recipe, row.build_steps)
+    )
+
+
+def _shared_build_pairs(
+    rows: Iterable[ModelJob],
+    pairs: Iterable[tuple[str, str]],
+    report: StudyReport,
+    unavailable: Collection[str],
+) -> list[tuple[str, str]]:
+    """Validate the common boundary against each eligible pair and select build checks."""
+    generated = {_input(row.row, "row name"): _declares_build(row) for row in rows}
+    has_boundary = "shared_through" in report
+    built_pairs = []
+    for before, after in pairs:
+        if before in unavailable or after in unavailable:
+            continue
+        pair = f"Rows {before!r} and {after!r}"
+        if generated[before] != generated[after]:
+            raise ValueError(f"{pair}: cannot pair a plain and a generated row")
+        if generated[before]:
+            if not has_boundary:
+                raise ValueError(
+                    f"{pair}: Generated rows require an explicit shared_through boundary"
+                )
+            built_pairs.append((before, after))
+        elif has_boundary:
             raise ValueError(
-                f"Claim {name!r} compares rows in different rate units: {stated}"
+                f"{pair}: Plain rows do not have a shared_through build boundary"
             )
+    return built_pairs
 
 
 def _check_shared_evidence(
-    plan: list[ModelJob],
     records: Mapping[str, Run],
-    pairs: list[tuple[str, str]],
-    report: StudyReport,
+    pairs: Iterable[tuple[str, str]],
+    boundary: str | None,
 ) -> None:
-    generated = any(row.build_steps or row.recipe for row in plan)
-    if "shared_through" not in report:
-        if generated:
-            raise ValueError(
-                "Generated rows require an explicit shared_through boundary"
-            )
-        return
-    if not generated:
-        raise ValueError("Plain rows do not have a shared_through build boundary")
-    boundary = report.get("shared_through")
     evidence = {}
     for before, after in pairs:
-        if any(records[name].status != "completed" for name in (before, after)):
-            continue
         try:
             for name in (before, after):
                 if name in evidence:
                     continue
-                build = _published(records[name]).get("build")
-                if build is None:
-                    raise ValueError(f"Row {name!r} has no completed build evidence")
-                steps = build["steps"]
+                steps = _published(records[name])["build"]["steps"]
                 start = steps[0]["input_digest"]
                 prefix = ()
                 if boundary is not None:
@@ -781,26 +1051,42 @@ def _check_shared_evidence(
 
 
 def compare(
-    rows: Iterable[ModelJob],
+    rows: StudyPlan | Iterable[ModelJob],
     records: Mapping[str, Run],
     *,
-    report: StudyReport,
+    report: StudyReport | None = None,
 ) -> dict[str, Any]:
     """Compare the planned rows without launching or rewriting any job."""
     from .metrics.paired import PairedClaim, compare_claims
+    from .plan import StudyPlan
 
+    study = rows if isinstance(rows, StudyPlan) else None
+    if study is not None:
+        if report is not None:
+            raise ValueError("A StudyPlan supplies its own report")
+        if not study._trusted:
+            raise ValueError(
+                "Comparison requires a locally produced StudyPlan "
+                "or an independently pinned plan digest"
+            )
+        study._require_representable()
+        report = study.report
+        rows = study.rows
+    if report is None:
+        raise ValueError("Explicit planned rows require a report")
     selected, levels = _validate(report)
-    if "axis" not in report or "baseline" not in report:
-        raise ValueError("A comparison needs the report's axis and baseline")
-    if not isinstance(rows, Iterable) or isinstance(rows, (str, bytes, Mapping)):
-        raise ValueError("A study needs an iterable of planned ModelJob rows")
-    plan = list(rows)
-    if not plan:
-        raise ValueError("A study needs at least one row")
-    if any(not isinstance(row, ModelJob) for row in plan):
-        raise ValueError("Each planned row must be a ModelJob")
-    baseline = _coordinate(report["baseline"], "baseline")
-    plan, keys, pairs = _pairs(plan, report["axis"], baseline)
+    plan, keys, pairs, claim_pairs = _comparison_grid(
+        cast(Iterable[ModelJob], rows), report
+    )
+    if study is None and any(
+        row._inputs is not None and row._inputs.declared_study for row in plan
+    ):
+        raise ValueError(
+            "Rows from a declared study require their StudyPlan for comparison"
+        )
+    receipts = study.receipts if study is not None else None
+    if receipts is not None and receipts.keys() != keys.keys():
+        raise ValueError("Publication receipts must cover exactly the planned rows")
     if not isinstance(records, Mapping):
         raise ValueError(
             "Comparison records must be a mapping of row names to published Runs"
@@ -813,10 +1099,23 @@ def compare(
     checks = {}
     for row in plan:
         record = records[row.row]
-        check_row(row, record)
-        checks[row.row] = _check_run(record, report, selected)
-    _check_shared_evidence(plan, records, pairs, report)
-    _check_claim_units(report, checks, keys, pairs)
+        if study is None:
+            check_row(row, record)
+        else:
+            assert receipts is not None
+            _check_row(
+                row,
+                record,
+                receipt=receipts[row.row],
+                evidence=study._row_evidence(row.row),
+            )
+        checks[row.row] = _check_run(record, report, selected, formal=True)
+    unavailable = {
+        name for name, record in records.items() if record.status != "completed"
+    }
+    built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
+    _check_shared_evidence(records, built_pairs, report.get("shared_through"))
+    claim_units = _check_claim_units(report, checks, claim_pairs)
     probabilities = tuple(levels.values())
     values = {
         row: _measurements(records[row], checks[row], report, probabilities)
@@ -825,12 +1124,10 @@ def compare(
     claims = {}
     for name, claim in report.get("claims", {}).items():
         metric = claim["metric"]
-        variant = _coordinate(claim["variant"], name)
         left_values, right_values = {}, {}
-        for before, after in pairs:
-            if keys[after][0] == variant:
-                for dest, row in ((left_values, before), (right_values, after)):
-                    dest[before] = _scalar(values[row], metric, levels, records[row])
+        for before, after in claim_pairs[name]:
+            for dest, row in ((left_values, before), (right_values, after)):
+                dest[before] = _scalar(values[row], metric, levels, records[row])
         claims[name] = PairedClaim(
             metric,
             right_values,
@@ -838,7 +1135,7 @@ def compare(
             claim["normalization"],
             claim.get("equivalence_margin"),
             str(claim["variant"]),
-            str(report["baseline"]),
+            str(report.get("baseline")),
         )
     results = {}
     if claims:
@@ -847,4 +1144,6 @@ def compare(
         results = compare_claims(
             claims, family=report.get("family", ()), alpha=significance
         )
+        for name, result in results.items():
+            result["effect_unit"] = claim_units[name]
     return {"rows": values, "pairs": tuple(pairs), "claims": results}

@@ -37,8 +37,14 @@ The shared sizing test needs TopoGen's geography extra, included in `dev`.
 - Check cost and power against delivered bandwidth, not the declared offer.
   Missing latency readings must stay absent. Marginal cost bins do not
   establish delivered-path latency.
-- Check paired comparisons with matched seeds. The tests include constant
-  differences and tools to expose unmatched or unavailable readings.
+- Check paired comparisons with matched seeds, exact small effects and
+  opposing effects whose mean is lost if each effect is rounded first.
+  The study checks also distinguish single-row time measurements from
+  paired claims with incompatible horizons.
+- Use the independently saved plan for restart controls. Verify the same
+  claim after reopening, then change only the report or an original input,
+  or omit a planned refusal. Use standalone inspection to confirm the
+  separate run remains readable. See the [study plan guide](../docs/study_plan.md).
 
 The [fixture inventory](../tests/data/README.md) documents the model inputs.
 The [metric reference](../metrics.md) describes the readings and denominators.

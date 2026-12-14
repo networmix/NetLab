@@ -8,8 +8,20 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields
 from fractions import Fraction
 from functools import cached_property
+from math import isfinite
+from sys import modules
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NotRequired,
+    TypedDict,
+    TypeGuard,
+    TypeVar,
+    cast,
+    overload,
+)
 
 if TYPE_CHECKING:
     from netlab_model import (
@@ -23,16 +35,54 @@ if TYPE_CHECKING:
         Study,
     )
     from netlab_model import (
+        Place as ModelPlace,
+    )
+    from netlab_model import (
         TimeStudy as ModelTimeStudy,
     )
+    from netlab_sim.frontend import Outputs as TimeOutputs
 
     from .jobs import ModelJob
+    from .metrics.model import StaticStudy
+    from .plan import StudyPlan
 
 _Data = dict[str, Any]
 _Amount = int | str | Fraction
 _OutcomeStatus = Literal["answered", "refused", "not_answered"]
+_CaseKind = Literal["placement", "replay", "max_scale", "max_flow"]
 _Task = tuple[str, str, str | Mapping[str, Any]]
 _Direction = tuple[str, str, str | None]
+_Offset = int | float | Fraction
+_Default = TypeVar("_Default")
+
+
+class _Position(TypedDict):
+    position: int
+
+
+_PathStep = str | int | float | bool | _Position
+
+
+class Place(TypedDict):
+    """Diagnostic location, with Boolean keys allowed on invalid-name paths."""
+
+    source: str
+    line: int
+    column: int
+    key_path: list[_PathStep]
+
+
+class Issue(TypedDict):
+    """One diagnostic attached to a run or question."""
+
+    rule: str
+    message: NotRequired[str]
+    elements: NotRequired[list[str]]
+    missing_rule: NotRequired[str | None]
+    names: NotRequired[list[str]]
+    places: NotRequired[list[Place]]
+    requested: NotRequired[object]
+    applied: NotRequired[None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,38 +165,77 @@ def _facts(value: Any) -> Any:
     return value
 
 
-def _issue(refusal: Refusal) -> _Data:
+def _read_only(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({key: _read_only(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(map(_read_only, value))
+    return value
+
+
+def _path_step(value: object, *, rule: str) -> TypeGuard[_PathStep]:
+    if type(value) is bool:
+        return rule == "invalid-name"
+    if type(value) in (str, int):
+        return True
+    if type(value) is float:
+        return isfinite(value)
+    return (
+        isinstance(value, dict)
+        and value.keys() == {"position"}
+        and type(value["position"]) is int
+        and value["position"] >= 0
+    )
+
+
+def _issue_place(place: ModelPlace, rule: str) -> Place:
     from netlab_model import Index
 
+    path: list[_PathStep] = []
+    for step in place.key_path:
+        encoded = {"position": step.position} if isinstance(step, Index) else step
+        if not _path_step(encoded, rule=rule):
+            # A refusal can point at an invalid key. Keep the enclosing path
+            # and the original source position, while its message names the key.
+            break
+        path.append(encoded)
+    return {
+        "source": place.source,
+        "line": place.line,
+        "column": place.column,
+        "key_path": path,
+    }
+
+
+def _issue(refusal: Refusal) -> Issue:
     return {
         "rule": refusal.rule,
         "message": refusal.message,
         "elements": list(refusal.elements),
         "missing_rule": refusal.missing_rule,
-        "places": [
-            {
-                "source": place.source,
-                "line": place.line,
-                "column": place.column,
-                "key_path": [
-                    {"position": step.position} if isinstance(step, Index) else step
-                    for step in place.key_path
-                ],
-            }
-            for place in refusal.places
-        ],
+        "places": [_issue_place(place, refusal.rule) for place in refusal.places],
     }
 
 
-def _reason(issues: tuple[_Data, ...], missing: tuple[str, ...] = ()) -> str | None:
+def _rejected_field(issue: Issue, row: str) -> str | None:
+    places = issue.get("places", [])
+    if issue["rule"] == "process-input" and len(places) == 1:
+        place = places[0]
+        path = place["key_path"]
+        if place["source"] == f"<job:{row}>" and path and isinstance(path[0], str):
+            return path[0]
+    return None
+
+
+def _reason(issues: tuple[Issue, ...], missing: tuple[str, ...] = ()) -> str | None:
     if missing:
         return "Missing inputs: " + ", ".join(missing)
     if issues:
         return "\n".join(
             issue.get("message")
             or (
-                "Missing inputs: " + ", ".join(issue["names"])
-                if issue.get("names")
+                "Missing inputs: " + ", ".join(names)
+                if (names := issue.get("names"))
                 else issue["rule"]
             )
             for issue in issues
@@ -163,31 +252,178 @@ def _resolve(model: Model, selector: str) -> str:
     return model.questions.addresses[int(row)]
 
 
-def _output_flags(outputs: object) -> dict[str, bool]:
-    """Get enabled static flags from the sole public option type."""
-    if outputs is None:
-        return {}
-    from ngraph import Outputs
+class _OutputError(ValueError):
+    def __init__(self, message: str, *path: str | int) -> None:
+        super().__init__(message)
+        self.path = path
 
-    if not isinstance(outputs, Outputs):
-        raise ValueError(f"outputs: expected ngraph.Outputs, got {outputs!r}")
-    enabled = {}
-    for option in fields(Outputs):
-        value = getattr(outputs, option.name)
-        if type(value) is not bool:
-            raise ValueError(
-                f"outputs.{option.name}: expected True or False, got {value!r}"
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class StaticSelection(Mapping[str, bool]):
+    """Immutable enabled NetGraph output flags."""
+
+    _enabled: tuple[str, ...] = field(repr=False)
+
+    def __init__(self, **flags: bool) -> None:
+        from .run_record import OUTPUTS
+
+        known = OUTPUTS | {"calls", "cost", "delay_distribution", "forwarding"}
+        for name, enabled in flags.items():
+            if name not in known:
+                raise _OutputError(f"outputs.{name}: unknown flag", name)
+            if type(enabled) is not bool:
+                raise _OutputError(
+                    f"outputs.{name}: expected True or False, got {enabled!r}", name
+                )
+        object.__setattr__(self, "_enabled", tuple(k for k, v in flags.items() if v))
+
+    def __getitem__(self, name: str) -> bool:
+        if name not in self._enabled:
+            raise KeyError(name)
+        return True
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._enabled)
+
+    def __len__(self) -> int:
+        return len(self._enabled)
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class TimeSelection(Mapping[str, bool | tuple[_Offset, ...]]):
+    """Immutable delivery and capture choices in their original numeric types."""
+
+    delivery: bool
+    tables_at: tuple[_Offset, ...]
+
+    def __init__(
+        self, *, delivery: bool = False, tables_at: Sequence[_Offset] = ()
+    ) -> None:
+        if type(delivery) is not bool:
+            raise _OutputError("time_outputs.delivery: expected a boolean", "delivery")
+        if not isinstance(tables_at, Sequence) or isinstance(
+            tables_at, (str, bytes, bytearray)
+        ):
+            raise _OutputError(
+                "time_outputs.tables_at: expected an ordered sequence", "tables_at"
             )
-        if value:
-            enabled[option.name] = True
-    return enabled
+        offsets = tuple(tables_at)
+        for index, value in enumerate(offsets):
+            if type(value) not in (int, float, Fraction) or (
+                type(value) is float and not isfinite(value)
+            ):
+                raise _OutputError(
+                    f"time_outputs.tables_at[{index}]: expected a finite number",
+                    "tables_at",
+                    index,
+                )
+        object.__setattr__(self, "delivery", delivery)
+        object.__setattr__(self, "tables_at", offsets)
+
+    def __getitem__(self, key: str) -> bool | tuple[_Offset, ...]:
+        if key == "delivery":
+            return self.delivery
+        if key == "tables_at":
+            return self.tables_at
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("delivery", "tables_at"))
+
+    def __len__(self) -> int:
+        return 2
 
 
-def _time_selection(options: Mapping[str, Any]) -> _Data:
+def _normalize_static_outputs(
+    value: object, *, publish: bool = False
+) -> StaticSelection:
+    if value is None:
+        selection = StaticSelection()
+    elif isinstance(value, StaticSelection):
+        selection = value
+    else:
+        from ngraph import Outputs
+
+        if not isinstance(value, Outputs):
+            raise ValueError(
+                f"outputs: expected ngraph.Outputs or StaticSelection, got {value!r}"
+            )
+        selection = StaticSelection(
+            **{option.name: getattr(value, option.name) for option in fields(Outputs)}
+        )
+    if publish:
+        from .run_record import OUTPUTS
+
+        if unsupported := sorted(selection.keys() - OUTPUTS):
+            raise _OutputError(
+                f"unsupported job outputs: {', '.join(unsupported)}", unsupported[0]
+            )
+    return selection
+
+
+def _normalize_time_outputs(value: object) -> TimeSelection | None:
+    if value is None or isinstance(value, TimeSelection):
+        return value
+
+    # A native option could only have been made by the already imported frontend.
+    frontend = modules.get("netlab_sim.frontend")
+    outputs = getattr(frontend, "Outputs", None)
+    if outputs is not None and isinstance(value, outputs):
+        native = cast("TimeOutputs", value)
+        return TimeSelection(delivery=native.delivery, tables_at=native.tables_at)
+    message = (
+        f"time_outputs: expected NetLab-Sim Outputs or TimeSelection, got {value!r}"
+    )
+    raise ValueError(message)
+
+
+def _time_settings(time: TimeSelection | None) -> _Data | None:
+    if time is None:
+        return None
     return {
-        "delivery": options["delivery"],
-        "tables_at": tuple(Fraction(value) for value in options["tables_at"]),
+        "delivery": time.delivery,
+        "tables_at": [
+            str(value) if type(value) is Fraction else value for value in time.tables_at
+        ],
     }
+
+
+def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelection:
+    if not isinstance(value, dict) or any(
+        type(key) is not str or flag is not True for key, flag in value.items()
+    ):
+        raise ValueError("settings.outputs must contain only enabled flags")
+    try:
+        return _normalize_static_outputs(StaticSelection(**value), publish=publish)
+    except ValueError as error:
+        raise ValueError(f"settings.outputs: {error}") from error
+
+
+def _read_time_settings(value: object) -> TimeSelection:
+    if not isinstance(value, dict) or value.keys() != {"delivery", "tables_at"}:
+        raise ValueError("settings.time_outputs must give delivery and tables_at")
+    if not isinstance(value["tables_at"], list):
+        raise ValueError("settings.time_outputs.tables_at must be an array")
+    offsets = []
+    for index, offset in enumerate(value["tables_at"]):
+        if type(offset) not in (int, float, str):
+            raise ValueError(
+                f"settings.time_outputs.tables_at[{index}] has an invalid type"
+            )
+        if type(offset) is str:
+            try:
+                fraction = Fraction(offset)
+            except (ValueError, ZeroDivisionError) as error:
+                raise ValueError(
+                    f"settings.time_outputs.tables_at[{index}] is not a fraction"
+                ) from error
+            if str(fraction) != offset:
+                raise ValueError(
+                    f"settings.time_outputs.tables_at[{index}] must be a canonical fraction"
+                )
+            offset = fraction
+        offsets.append(offset)
+    return TimeSelection(delivery=value["delivery"], tables_at=offsets)
 
 
 @dataclass(frozen=True)
@@ -208,9 +444,11 @@ class _LiveStudy:
 class Case:
     """One static case, addressed by study name, plan state and case index."""
 
+    model: Model = field(kw_only=True, repr=False)
+    question: str = field(kw_only=True)
     _saved_study: _Data | None = field(repr=False)
     _index: int = field(repr=False)
-    _kind: str = field(repr=False)
+    _kind: _CaseKind = field(repr=False)
     _unit: str = field(repr=False)
     _q: Fraction = field(repr=False)
     _time_unit: str | None = field(repr=False)
@@ -219,6 +457,35 @@ class Case:
     _delay_bounds: tuple[tuple[str | None, Fraction], ...] = field(
         default=(), repr=False
     )
+
+    @property
+    def kind(self) -> _CaseKind:
+        return self._kind
+
+    @property
+    def rate_unit(self) -> str:
+        return self._unit
+
+    @property
+    def time_unit(self) -> str | None:
+        return self._time_unit
+
+    @property
+    def has_loads(self) -> bool:
+        return self.kind == "placement" and self._has_loads
+
+    @property
+    def has_delay_bounds(self) -> bool:
+        return bool(self._delay_bounds)
+
+    @property
+    def has_delay_reading(self) -> bool:
+        """Whether this case carries delay groups for its declared bounds."""
+        if not self.has_delay_bounds:
+            return False
+        if self._live is not None:
+            return self._live.study.delay_within(self.index) is not None
+        return "delay_within" in self._case
 
     @property
     def _study(self) -> _Data:
@@ -594,6 +861,14 @@ class TimeRun:
     _row: _Data = field(repr=False)
 
     @property
+    def rate_unit(self) -> str:
+        return self._row["run"]["rate_unit"]
+
+    @property
+    def time_unit(self) -> str:
+        return self._row["run"]["time_unit"]
+
+    @property
     def study(self) -> str | None:
         return self._row["context"].get("study")
 
@@ -643,6 +918,13 @@ class TimeRun:
     def horizon(self) -> Quantity:
         run = self._row["run"]
         return Quantity(Fraction(run["horizon"]), run["time_unit"])
+
+    @property
+    def complete(self) -> bool:
+        """Whether the run reached its stated horizon with a usable window."""
+        from .run_record import _complete_time_window
+
+        return _complete_time_window(self._row)
 
     @property
     def lost(self) -> Quantity | None:
@@ -728,6 +1010,12 @@ class TimeStudy:
     worst_loss: Quantity | None
     weighted_loss: Quantity | None
     largest_convergence: Quantity | None
+    name: str | None = None
+    _task: _Task | None = field(default=None, repr=False)
+
+    @property
+    def task(self) -> _Task | None:
+        return _facts(self._task)
 
 
 def _time_study(
@@ -742,9 +1030,10 @@ def _time_study(
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
         )
-    first = study["runs"][0]["run"]
-    time = first["time_unit"]
-    volume = (first["rate_unit"], time)
+    first = runs[0]
+    time = first.time_unit
+    volume = (first.rate_unit, time)
+    name, task = first.study, first.task
     return TimeStudy(
         study.get("seed"),
         study.get("iterations"),
@@ -754,6 +1043,8 @@ def _time_study(
         None
         if largest_convergence is None
         else Quantity(Fraction(largest_convergence), time),
+        name if all(run.study == name for run in runs) else None,
+        task if all(run.task == task for run in runs) else None,
     )
 
 
@@ -773,7 +1064,7 @@ def _violation_edge(request: Request, edge: tuple[int, int]) -> _Data:
     return direction
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, eq=False)
 class Outcome:
     """One named Model question's answer or reason why it has none."""
 
@@ -784,14 +1075,16 @@ class Outcome:
     answer: Answer[Study | ModelTimeStudy] | None = field(default=None, repr=False)
     missing_inputs: tuple[str, ...] = ()
     failure_seeds: tuple[int | None, ...] = ()
-    _issues: tuple[_Data, ...] = field(default=(), repr=False)
+    _issues: tuple[Issue, ...] = field(default=(), repr=False)
     _observation: _Data | None = field(default=None, repr=False)
     _inner: _Data | None = field(default=None, repr=False)
     _search: tuple[tuple[_Search | None, ...], ...] = field(default=(), repr=False)
     _has_loads: bool = field(default=False, repr=False)
+    _model: Model | None = field(default=None, repr=False)
+    _time_unit: str | None = field(default=None, repr=False)
 
     @property
-    def issues(self) -> tuple[_Data, ...]:
+    def issues(self) -> tuple[Issue, ...]:
         return deepcopy(self._issues)
 
     @property
@@ -858,6 +1151,7 @@ class Outcome:
         """Read the checked cases of one study, or all studies in order."""
         q, unit = self.q, self.rate_unit
         assert self._inner is not None and q is not None and unit is not None
+        assert self._model is not None
         result = self._inner["result"]
         studies = result["studies"]
         bounds = tuple(
@@ -871,15 +1165,17 @@ class Outcome:
                 result["kind"],
                 unit,
                 q,
-                result.get("time_unit"),
+                self._time_unit,
                 self._has_loads,
                 _delay_bounds=bounds,
+                model=self._model,
+                question=self.name,
             )
             for study in (studies if index is None else (studies[index],))
             for case in study["cases"]
         )
 
-    @property
+    @cached_property
     def cases(self) -> tuple[Case, ...]:
         if self.status != "answered" or self.type == "loss_over_time":
             return ()
@@ -891,7 +1187,7 @@ class Outcome:
         answer = self.answer
         assert answer is not None and answer.request is not None
         request = answer.request
-        kind = "replay" if request.replays else self.type
+        kind = "replay" if request.replays else cast(_CaseKind, self.type)
         demands = tuple(request.model.demands.address(request.demands.rows))
         bounds = tuple(
             (bound.key, Fraction(bound.limit)) for bound in request.delay_bounds
@@ -912,12 +1208,22 @@ class Outcome:
                     self._has_loads,
                     live,
                     _delay_bounds=bounds,
+                    model=request.model,
+                    question=self.name,
                 )
                 for case_index in range(len(study.cases.causes))
             )
         return tuple(cases)
 
-    @property
+    @cached_property
+    def static_studies(self) -> tuple[StaticStudy, ...]:
+        if self.status != "answered" or self.type == "loss_over_time":
+            return ()
+        from .metrics.model import _static_studies
+
+        return _static_studies(self)
+
+    @cached_property
     def time_studies(self) -> tuple[TimeStudy, ...]:
         if self.status != "answered" or self.type != "loss_over_time":
             return ()
@@ -975,9 +1281,11 @@ class Run(Mapping[str, Outcome]):
     reuse_refusal: str | None = None
     results: Results | tuple[Results, ...] | None = field(default=None, repr=False)
     _outcomes: dict[str, Outcome] = field(default_factory=dict, repr=False)
-    _issues: tuple[_Data, ...] = field(default=(), repr=False)
-    _outputs: dict[str, bool] | None = field(default_factory=dict, repr=False)
-    _time_outputs: _Data | None = field(default=None, repr=False)
+    _issues: tuple[Issue, ...] = field(default=(), repr=False)
+    _outputs: StaticSelection | None = field(
+        default_factory=StaticSelection, repr=False
+    )
+    _time_outputs: TimeSelection | None = field(default=None, repr=False)
     _record: _Data | None = field(default=None, repr=False)
     _answers: dict[str, _Data] = field(default_factory=dict, repr=False)
 
@@ -990,13 +1298,38 @@ class Run(Mapping[str, Outcome]):
     def __getitem__(self, selector: str) -> Outcome:
         if self.model is None:
             raise KeyError(selector)
-        if selector in self._outcomes:
-            return self._outcomes[selector]
-        name = _resolve(self.model, selector)
+        name = self._find(self.model, selector)
         return self._outcomes[name]
 
+    def _find(self, model: Model, selector: str) -> str:
+        if isinstance(selector, str) and selector in self._outcomes:
+            return selector
+        return _resolve(model, selector)
+
+    @overload
+    def get(self, key: object, default: None = None) -> Outcome | None: ...
+
+    @overload
+    def get(self, key: object, default: _Default) -> Outcome | _Default: ...
+
+    def get(
+        self, key: object, default: _Default | None = None
+    ) -> Outcome | _Default | None:
+        if self.model is None or not isinstance(key, str):
+            return default
+        from netlab_model import Refused
+
+        try:
+            name = self._find(self.model, key)
+        except Refused:
+            return default
+        return self._outcomes.get(name, default)
+
+    def __contains__(self, key: object) -> bool:
+        return self.get(key) is not None
+
     @property
-    def issues(self) -> tuple[_Data, ...]:
+    def issues(self) -> tuple[Issue, ...]:
         return deepcopy(self._issues)
 
     @property
@@ -1004,12 +1337,58 @@ class Run(Mapping[str, Outcome]):
         return _reason(self._issues)
 
     @property
-    def outputs(self) -> dict[str, bool] | None:
-        return None if self._outputs is None else self._outputs.copy()
+    def outputs(self) -> StaticSelection | None:
+        return self._outputs
 
     @property
-    def time_outputs(self) -> _Data | None:
-        return None if self._time_outputs is None else self._time_outputs.copy()
+    def time_outputs(self) -> TimeSelection | None:
+        return self._time_outputs
+
+    @property
+    def content_sha256(self) -> str | None:
+        return None if self._record is None else self._record["content_sha256"]
+
+    @property
+    def provenance(self) -> Mapping[str, object] | None:
+        """Recorded provenance metadata, without the embedded model and table bodies."""
+        if self._record is None or "provenance" not in self._record:
+            return None
+        facts = self._record["provenance"]
+        public = {
+            key: facts[key]
+            for key in (
+                "input_files",
+                "results_count",
+                "packages",
+                "metrics",
+                "failure_laws",
+                "equipment_totals",
+                "time_captures",
+                "time_metrics_version",
+            )
+            if key in facts
+        }
+        if "model" in facts:
+            public["model"] = {
+                key: facts["model"][key] for key in ("sha256", "view_digest")
+            }
+        if "tables" in facts:
+            public["tables"] = [
+                {
+                    key: table[key]
+                    for key in (
+                        "name",
+                        "input",
+                        "view_digest",
+                        "producer",
+                        "case",
+                        "captures",
+                        "content_sha256",
+                    )
+                }
+                for table in facts["tables"]
+            ]
+        return _read_only(public)
 
     @property
     def coordinates(self) -> _Data:
@@ -1034,13 +1413,27 @@ class Batch(Mapping[str, Run]):
 
     _runs: Mapping[str, Run] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)
+    study: StudyPlan | None
 
-    def __init__(self, runs: dict[str, Run], plan: tuple[ModelJob, ...]) -> None:
-        ordered = {job.row: runs[job.row] for job in plan}
-        if len(ordered) != len(runs) or len(ordered) != len(plan):
+    def __init__(
+        self,
+        runs: dict[str, Run],
+        plan: tuple[ModelJob, ...],
+        *,
+        study: StudyPlan | None = None,
+    ) -> None:
+        order = tuple(job.row for job in plan)
+        if (
+            set(order) != runs.keys()
+            or len(order) != len(runs)
+            or any(name != run.row for name, run in runs.items())
+        ):
             raise ValueError("Batch runs must match the plan's distinct rows")
-        object.__setattr__(self, "_runs", MappingProxyType(ordered))
-        object.__setattr__(self, "_plan", plan)
+        object.__setattr__(
+            self, "_runs", MappingProxyType({name: runs[name] for name in order})
+        )
+        object.__setattr__(self, "_plan", deepcopy(plan))
+        object.__setattr__(self, "study", study)
 
     @property
     def plan(self) -> tuple[ModelJob, ...]:
@@ -1056,14 +1449,25 @@ class Batch(Mapping[str, Run]):
         return len(self._runs)
 
 
-def _from_record(record: _Data, model: Model | None) -> Run:
+def _from_record(
+    record: _Data,
+    model: Model | None,
+    outputs: StaticSelection | None,
+    time_outputs: TimeSelection | None,
+) -> Run:
     """Adopt the checked payload and index its existing answer objects."""
     settings = record["settings"]
-    outputs = settings["outputs"]
-    time_outputs = settings.get("time_outputs")
     answers = {}
     outcomes = {}
     if model is not None and record["questions"]:
+        from netlab_model import RequestUnits, Stated
+
+        stated_time = model.units.time
+        time_unit = (
+            cast(str, stated_time.value)
+            if isinstance(stated_time, Stated)
+            else RequestUnits().time
+        )
         column = model.questions.column("type")
         rows = {name: index for index, name in enumerate(model.questions.addresses)}
         for item in record["questions"]:
@@ -1083,8 +1487,20 @@ def _from_record(record: _Data, model: Model | None) -> Run:
                 _issues=tuple(item["issues"]),
                 _observation=observation,
                 _inner=inner,
-                _has_loads=bool(outputs and outputs.get("loads")),
+                _has_loads=outputs is not None and "loads" in outputs,
+                _model=model,
+                _time_unit=time_unit,
             )
+    rejected = record.get("rejected_settings", {})
+    issues: list[Issue] = list(record["issues"])
+    if rejected:
+        for index, issue in enumerate(issues):
+            field = _rejected_field(issue, record["row"])
+            if field in rejected:
+                attributed = issue.copy()
+                attributed["requested"] = rejected[field]["requested"]
+                attributed["applied"] = None
+                issues[index] = attributed
     return Run(
         model,
         tuple(settings["names"] or ()),
@@ -1096,9 +1512,9 @@ def _from_record(record: _Data, model: Model | None) -> Run:
         reuse_key=record.get("reuse_key"),
         reuse_refusal=record.get("reuse_refusal"),
         _outcomes=outcomes,
-        _issues=tuple(record["issues"]),
+        _issues=tuple(issues),
         _outputs=outputs,
-        _time_outputs=None if time_outputs is None else _time_selection(time_outputs),
+        _time_outputs=time_outputs,
         _record=record,
         _answers=answers,
     )

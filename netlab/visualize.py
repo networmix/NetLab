@@ -1,4 +1,4 @@
-"""Render network graphs as SVG or PNG with configurable layouts and styles."""
+"""Render network graphs as SVG or PNG with the ``netlab[visualization]`` extra."""
 
 from __future__ import annotations
 
@@ -149,7 +149,6 @@ class GraphVisualizer(ABC):
         self._draw_all_nodes(nodes_group)
 
         self._write_svg(svg, output_path)
-        print(f"Generated: {output_path}")
 
         if png:
             self._write_png(output_path, scale=png_scale)
@@ -252,15 +251,14 @@ class GraphVisualizer(ABC):
         """Generate PNG from SVG."""
         try:
             import cairosvg
-        except ImportError as e:
+        except (ImportError, OSError) as error:
             raise ImportError(
-                "cairosvg is required for PNG generation. "
-                "Install with: pip install cairosvg\n"
-                "On macOS, you may also need: brew install cairo"
-            ) from e
+                "PNG generation requires CairoSVG and the native Cairo library. "
+                "Install the Python dependencies with: pip install 'netlab[visualization]'. "
+                "Make sure your system's library loader can find Cairo."
+            ) from error
         png_path = svg_path.with_suffix(".png")
         cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), scale=scale)
-        print(f"Generated: {png_path}")
 
     def draw_node(
         self,

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from copy import deepcopy
+from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -15,10 +16,10 @@ import pytest
 import yaml
 
 import netlab
-from netlab import ModelJob, read_run, run, run_jobs
+from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
 from netlab.cli import _show_jobs
 from netlab.jobs import _publish, _run_job
-from netlab.results import Quantity
+from netlab.results import Quantity, _read_time_settings, _time_settings
 from tests.record_samples import reusable, with_wheel_identities
 
 
@@ -283,8 +284,83 @@ def test_time_outputs_are_not_silently_ignored(two_nodes, sim, tmp_path):
     )
     record = run_jobs((job,))[job.row]
     assert record.status == "refused"
-    assert "time_outputs must be NetLab-Sim Outputs" in record.issues[0]["message"]
+    assert record.issues[0]["message"].startswith(
+        "time_outputs: expected NetLab-Sim Outputs or TimeSelection"
+    )
+    assert record.issues[0]["requested"] == {"entries": [["delivery", True]]}
+    assert record.issues[0]["applied"] is None
     assert read_run(job.output).issues == record.issues
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"delivery": False, "tables_at": []},
+        {"delivery": True, "tables_at": [1]},
+    ],
+)
+def test_static_only_record_cannot_claim_time_outputs(two_nodes, tmp_path, settings):
+    job = ModelJob(
+        "static", two_nodes, tmp_path / "static.json", names=("static",), workers=1
+    )
+    _publish(job, _run_job(job))
+    assert read_run(job.output).time_outputs is None
+
+    requested = TimeSelection(
+        delivery=settings["delivery"], tables_at=settings["tables_at"]
+    )
+    refused = replace(job, output=tmp_path / "refused.json", time_outputs=requested)
+    assert _publish(refused, _run_job(refused)).status == "refused"
+    reopened = read_run(refused.output)
+    assert reopened.time_outputs == requested
+    assert reopened.issues[0]["rule"] == "unused-time-outputs"
+
+    previous = job.output.read_bytes()
+    forged = json.loads(previous)
+    del forged["content_sha256"]
+    forged["reuse_key"] = None
+    forged["settings"]["time_outputs"] = settings
+    forged["content_sha256"] = sha256(
+        json.dumps(forged, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(json.dumps(forged))
+    message = r"settings\.time_outputs requires a selected time question"
+    with pytest.raises(ValueError, match=message):
+        read_run(candidate)
+    with pytest.raises(PublicationError, match=message):
+        _publish(job, forged)
+    assert job.output.read_bytes() == previous
+
+
+@pytest.mark.parametrize(
+    ("choices", "timed_status"),
+    [
+        (None, "answered"),
+        (TimeSelection(), "answered"),
+        (TimeSelection(delivery=True, tables_at=(4,)), "refused"),
+    ],
+)
+def test_completed_record_preserves_selected_time_choices(
+    two_nodes, sim, tmp_path, choices, timed_status
+):
+    job = ModelJob(
+        "mixed", two_nodes, tmp_path / "mixed.json", workers=1, time_outputs=choices
+    )
+    assert _publish(job, _run_job(job)).status == "completed"
+    result = read_run(job.output)
+    assert result.time_outputs == choices
+    assert result["static"].cases[0].delivered["gold"].amount == 2
+    timed = result["timed"]
+    assert timed.status == timed_status
+    if timed_status == "answered":
+        (study,) = timed.time_studies
+        (observed,) = study.runs
+        assert observed.delivery is observed.tables_at is None
+        assert result.provenance["time_captures"] == ()
+    else:
+        assert timed.issues[0]["rule"] == "invalid-time-run"
+        assert timed.time_studies == () and "time_captures" not in result.provenance
 
 
 @pytest.mark.parametrize(
@@ -315,13 +391,46 @@ def test_capture_settings_keep_the_same_exact_instant(
         reopened,
     ):
         assert result.status == "completed", result.issues
-        assert result.time_outputs == {"delivery": False, "tables_at": (expected,)}
+        assert isinstance(result.time_outputs, TimeSelection)
+        assert result.time_outputs == {"delivery": False, "tables_at": (offset,)}
+        assert type(result.time_outputs["tables_at"][0]) is type(offset)
         (study,) = result["timed"].time_studies
+        assert result["timed"].time_studies[0] is study
+        assert study.name is study.task is None
         (observed,) = study.runs
+        assert (observed.rate_unit, observed.time_unit) == ("Gb/s", "s")
+        assert observed.complete
         (capture,) = observed.tables_at
         assert capture.instant == Quantity(expected, "s")
         assert capture.status == "recorded"
     assert netlab.check_row(batch.plan[0], reopened) is None
+    reused = replace(
+        job, output=tmp_path / "reused.json", time_outputs=reopened.time_outputs
+    )
+    run_jobs((reused,))
+    assert netlab.check_row(batch.plan[0], read_run(reused.output)) is None
+    local = run(model, names="timed", time_outputs=reopened.time_outputs)
+    (observed,) = local["timed"].time_studies[0].runs
+    assert observed.tables_at[0].instant == capture.instant
+
+
+@pytest.mark.parametrize("value", [True, float("inf"), "1/2"])
+def test_time_selection_rejects_non_numeric_or_nonfinite_offsets(value):
+    with pytest.raises(ValueError, match=r"time_outputs.tables_at\[1\]"):
+        TimeSelection(tables_at=(0, value))
+
+
+def test_time_settings_preserve_equal_values_of_three_different_types():
+    selection = TimeSelection(tables_at=(1, 1.0, Fraction(1)))
+    wire = {"delivery": False, "tables_at": [1, 1.0, "1"]}
+    encoded = _time_settings(selection)
+    assert encoded == wire
+    assert [type(value) for value in encoded["tables_at"]] == [int, float, str]
+    decoded = _read_time_settings(wire)
+    assert decoded == selection
+    assert [type(value) for value in decoded.tables_at] == [int, float, Fraction]
+    with pytest.raises(ValueError, match="canonical fraction"):
+        _read_time_settings({"delivery": False, "tables_at": ["1/1"]})
 
 
 def _row(loss, convergence, *, case, coverage=4):
@@ -379,8 +488,7 @@ def test_saved_time_study_reads_checked_metrics_without_reducing(
     # The two failure populations have chances 1/8 and 3/8.
     expected = [("cut", Fraction(3, 4)), ("frequent", Fraction(9, 4))]
     assert [
-        (study.runs[0].study, study.weighted_loss.amount)
-        for study in local.time_studies
+        (study.name, study.weighted_loss.amount) for study in local.time_studies
     ] == expected
 
     def forbidden(*args, **kwargs):
@@ -391,7 +499,7 @@ def test_saved_time_study_reads_checked_metrics_without_reducing(
         for _ in range(2):
             studies = saved.time_studies
             assert [
-                (study.runs[0].study, study.weighted_loss.amount) for study in studies
+                (study.name, study.weighted_loss.amount) for study in studies
             ] == expected
             for study in studies:
                 assert study.worst_loss == Quantity(Fraction(6), ("Gb/s", "s"))
@@ -777,7 +885,7 @@ def test_stopped_time_answer_is_published_but_not_reusable(
     ]
     (reading,) = reopened["timed"].time_studies
     (short_run,) = reading.runs
-    assert short_run.status == status
+    assert short_run.status == status and not short_run.complete
     assert short_run.lost == (
         None
         if loss is None

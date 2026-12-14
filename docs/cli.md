@@ -1,8 +1,17 @@
-# Run and build models from the command line
+# Check, run and inspect models from the command line
 
 Run these examples from the NetLab source tree with the [development
 environment](development.md) active. The inputs come from the
 [model fixtures](../tests/data/README.md).
+
+## Check a source before running
+
+Use `netlab check FILE` to validate a model and list its questions. Use
+`netlab --json check FILE` to include the topology.
+Add `--recipe` for a TopoGen recipe. Checking a recipe can run
+its build steps. Checking writes no run record and performs no solve.
+For example, use `netlab check tests/data/models/placement_diamond.yaml`.
+Use `--deadline SECONDS` to bound the recipe build stage.
 
 ## Run authored models
 
@@ -126,28 +135,56 @@ print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 
 The available steps are `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
-Pass `steps` to Python's `run_jobs` to supply your own step registry.
-Reading a saved geography works with the base installation. For Census
-generation, gravity traffic or hose
-traffic, run `python -m pip install 'netlab-topogen[geography]'`.
+For trusted custom Python steps, see [Compose recipe steps](python.md#compose-recipe-steps).
+Reading a saved geography works with the base installation. Add
+`'netlab-topogen[geography]'` to the [checkout install command](../README.md#install)
+for Census generation, gravity traffic or hose traffic.
+
+For `check`, the named source is the primary grant. Repeat
+`--input PATH` for every dependency. Local `build` assumes trusted
+recipes unless you add `--input` to limit their reads. The recipe above
+needs both
+`--input tests/data/models/placement_diamond.yaml` and
+`--input build/cli/recipes/metro.yaml` from the checkout root.
+
+## Inspect and compare saved results
+
+Use `netlab inspect records/shared.run.json` for the
+[shared-duct example](../README.md#run-and-build-models-from-the-command-line).
+Add `--question /duct-cut --case 1` for the cut's delivery and topology.
+For a time question, use `--question /timed --timeline 0 0` to open the
+first time study and run. The indices are zero-based positions in the
+checked collections for the selected question. A case's number inside
+its study can differ from its position in the outcome.
+
+Use [`netlab compare`](study_plan.md#compare-after-restart) with the
+original input grants, every planned record and the independently saved
+`--plan-sha256`. Standalone `inspect` needs just one published run.
 
 ## Published records and exit codes
 
-Both commands publish one atomic `NAME.run.json` per row. The name comes
+`run` and `build` publish one atomic `NAME.run.json` per row. The name comes
 from the filename without `.recipe.yaml` or `.recipe.yml` for a recipe,
-and without the final extension for a model. Duplicate names, an empty
-input directory and overlapping inputs and outputs are usage errors
-(exit 2). `--jobs N` limits concurrent tasks (default 1). The optional
-`--deadline SECONDS` starts with each worker task and applies separately
-to building and answering.
+and without the final extension for a model. `--jobs N` limits concurrent
+tasks (default 1). `--deadline SECONDS` applies separately to the build
+and solve stages. See [job events and limits](python.md#follow-and-cancel-a-batch).
 
 Each row is published when it finishes, including refusals and timeouts.
-A completed row can have both answered and unanswered questions.
-`read_run` checks the record and exposes each outcome with its status
-and any reason. The command exits with 0 when all rows complete and
-answer every question they run, or 1 for an unsuccessful row, an
-unanswered question or an incomplete time window. A violated bound is
-a completed answer. Ctrl-C exits with 130
-and preserves published records, including any previous record for an
-unfinished row. See [time runs](../docs/time_runs.md) for running one model
-with several draw seeds.
+A completed row can have both answered and unanswered questions. See
+[time runs](time_runs.md#repeat-a-drawn-time-question-with-several-seeds)
+for running one model with several draw seeds.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success, including an answered bound violation, inspection of a valid refusal, or a valid comparison with an unestablished claim. |
+| 1 | Execution or publication failure, or a run/build with an unsuccessful row, an unanswered question or an incomplete time window. |
+| 2 | Usage, validation or artifact error. Examples include duplicate names, overlapping inputs and outputs, and a mismatched plan digest. |
+| 130 | Interrupted. Committed records stay available, as do previous records for unfinished rows. |
+
+With `--json`, stdout carries one UTF-8 object with `schema: "netlab-cli/1"`,
+`command`, `ok`, `data` and `issues`. Only exit 0 sets `ok` to true.
+A global validation error has null `data`. Diagnostics go to stderr with
+row, seed, question and location where available. On interrupt or
+publication error, run/build report only the row names, statuses and
+paths confirmed published by that invocation. Exact quantities carry
+`exact` as rational text, `approx` as a number or null, and `unit`.

@@ -167,7 +167,17 @@ def test_cost_diamond(tmp_path):
         None,
     )
     stretch = result["claims"]["stretch"]
-    assert stretch["n"] == 1 and "reason" not in stretch
+    assert stretch["n"] == 1 and "one matched pair" in stretch["reason"]
+    assert more["effect_unit"] is None
+    difference = {
+        **report,
+        "claims": {
+            **report["claims"],
+            "more": {**report["claims"]["more"], "normalization": "difference"},
+        },
+    }
+    claims = netlab.compare(rows, records, report=difference)["claims"]
+    assert claims["more"]["effect_unit"] == "Gb/s"
     # (9/20) / (11/16) = 36/55.
     assert stretch["estimate"] == pytest.approx(36 / 55)
     assert netlab.readings({**report, "outputs": Outputs(cost_distribution=True)}) == (
@@ -658,7 +668,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
             [rows[0], unplanned], {**records, "11": without_report}, report=report
         )
     for flags in ({"residual": True}, {"reference_cost": False}):
-        changed_job = replace(variant, outputs=replace(variant.outputs, **flags))
+        changed_job = replace(variant, outputs=Outputs(**{**variant.outputs, **flags}))
         changed = run_jobs([changed_job])["11"]
         assert changed.status == "completed", changed.issues
         with pytest.raises(ValueError, match="'11' was run with other settings"):
@@ -882,7 +892,7 @@ def test_toy_pairs_shared_sizing(tmp_path):
             assert bac["area"] == pytest.approx(delivered / 6000)
             assert bac["curve"].event_shares == (1.0,)
             assert bac["bandwidth_shares"] == {
-                p: delivered / 6000 for p in (0.9, 0.99, 0.999)
+                p: Fraction(delivered, 6000) for p in (0.9, 0.99, 0.999)
             }
             cost = value["cost_power"]["value"]
             assert (cost["rate_unit"], cost["reliable_bw_level"]) == ("Gb/s", 0.99)
@@ -980,7 +990,7 @@ def test_toy_pairs_shared_sizing(tmp_path):
         ({"metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
         ({"outputs": ["unlisted"]}, "expected ngraph.Outputs"),
         ({"outputs": {"reference_cost": True}}, "expected ngraph.Outputs"),
-        ({"outputs": Outputs(forwarding=True)}, "Unknown engine reading 'forwarding'"),
+        ({"outputs": Outputs(forwarding=True)}, "unsupported job outputs: forwarding"),
         ({"metrics": ["alpha_star"]}, "alpha_star.*max_scale"),
         (
             {
@@ -1022,9 +1032,10 @@ def test_toy_pairs_shared_sizing(tmp_path):
 )
 def test_invalid_report(change, error):
     report = _diamond_report()
-    assert netlab.readings(report)["outputs"] == Outputs(
-        cost_distribution=True, reference_cost=True
-    )
+    assert dict(netlab.readings(report)["outputs"]) == {
+        "cost_distribution": True,
+        "reference_cost": True,
+    }
     with pytest.raises(ValueError, match=error):
         netlab.readings({**report, **change})
 
@@ -1057,7 +1068,7 @@ def test_equivalence_margin_must_be_named_and_positive(margin):
     report = _diamond_report()
     claim = report["claims"]["more"]
     claim["equivalence_margin"] = 0.05
-    assert netlab.readings(report)["metrics"]["paired"] == "2"
+    assert netlab.readings(report)["metrics"]["paired"] == "3"
     claim["equivalence_margin"] = margin
     with pytest.raises(ValueError, match="more.*positive finite equivalence margin"):
         netlab.readings(report)
@@ -1117,6 +1128,14 @@ def test_measure_reads_one_row(tmp_path):
             "alpha_star": {"status": "established", "value": scale},
         }
     record = records["5"]
+    subset = {"metrics": ["delivered"], "placement": "placed"}
+    expected_delivery = {
+        "delivered": {
+            "status": "established",
+            "value": {"amount": Fraction(5), "rate_unit": "Gb/s"},
+        }
+    }
+    assert netlab.measure(record, report=subset) == expected_delivery
     # The result follows the report's order of metrics.
     for metrics in (["delivered", "alpha_star"], ["alpha_star", "delivered"]):
         values = netlab.measure(record, report={**report, "metrics": metrics})
@@ -1142,7 +1161,21 @@ def test_measure_reads_one_row(tmp_path):
         "family": ["more"],
         "significance": 0.05,
     }
-    priced = run_jobs([replace(jobs[0], price_equipment=True, metrics={})])["5"]
+    extra = replace(
+        jobs[0],
+        outputs=Outputs(edge_flows=True),
+        metrics={**netlab.readings(claimed)["metrics"], "alpha_star": "9"},
+    )
+    extra_record = run_jobs([extra])["5"]
+    assert netlab.measure(extra_record, report=subset) == expected_delivery
+    assert (
+        netlab.measure(record, report=claimed)["delivered"]
+        == expected_delivery["delivered"]
+    )
+    live = netlab.run(nm.build_model(_scaled_link(5)), names=("placed",), workers=1)
+    assert netlab.measure(live, report=subset) == expected_delivery
+    with pytest.raises(ValueError, match="published Run"):
+        netlab.check_row(jobs[0], live)
     for result, other, error in (
         ({}, {**report, "metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
         (record, {"metrics": ["alpha_star"]}, "alpha_star.*max_scale"),
@@ -1153,13 +1186,11 @@ def test_measure_reads_one_row(tmp_path):
             {**report, "metrics": [*report["metrics"], "latency_stretch"]},
             "Record '5' was not run with the report's readings",
         ),
-        (record, claimed, r"Record '5' was run for metrics .*asks for .*paired"),
         (
-            record,
-            {"metrics": ["delivered"], "placement": "placed"},
+            extra_record,
+            report,
             r"Record '5' was run for metrics .*alpha_star.*asks for",
         ),
-        (priced, report, "Record '5' was not run with the report's readings"),
     ):
         with pytest.raises(ValueError, match=error):
             netlab.measure(result, report=other)
@@ -1687,6 +1718,7 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
     assert "b2" in missing["unusable_seeds"]
     assert "row 'v2'" in missing["unusable_seeds"]
     assert "'replica': 2" in missing["unusable_seeds"]
+    assert "row 'v2'" in missing["reason"]
     damaged = _wire(variant.output)
     cases_of(damaged, "placed")[0]["demands"][0].pop("delivered_units")
     with pytest.raises(
@@ -1845,7 +1877,11 @@ def test_report_named_levels_use_distinct_draw_ranks(tmp_path, monkeypatch):
     bac = base["bac"]["value"]
     # The reference is 100; the four weighted draws deliver 100, 100, 80 and 50.
     assert bac["area"] == pytest.approx((1 + 1 + 0.8 + 0.5) / 4)
-    assert bac["bandwidth_shares"] == {0.5: 1.0, 0.75: 0.8, 0.99: 0.5}
+    assert bac["bandwidth_shares"] == {
+        0.5: 1,
+        0.75: Fraction(4, 5),
+        0.99: Fraction(1, 2),
+    }
     assert bac["curve"].event_shares == (1, 0.75, 0.5)
     assert base["cost_power"]["value"] == {
         "cost_per_healthy_delivery": 10,
@@ -1856,12 +1892,93 @@ def test_report_named_levels_use_distinct_draw_ranks(tmp_path, monkeypatch):
         "reliable_bw_level": 0.99,
     }
     assert out["rows"]["variant"]["bac"]["value"]["bandwidth_shares"] == {
-        0.5: 1.0,
-        0.75: 0.85,
-        0.99: 0.5,
+        0.5: 1,
+        0.75: Fraction(17, 20),
+        0.99: Fraction(1, 2),
     }
     assert out["claims"]["middle"]["estimate"] == pytest.approx(0.05)
     assert out["claims"]["tail"]["estimate"] == 0
+
+
+def test_bandwidth_claim_uses_exact_ranked_shares_before_rounding(tmp_path):
+    count = 2**28
+    expected = (Fraction(count, 2 * count + 1), Fraction(count + 1, 2 * count + 3))
+    assert float(expected[0]) == float(expected[1])
+    report = {
+        "metrics": ["bac"],
+        "placement": "placed",
+        "failure_study": "cut",
+        "bw_levels": [1],
+        "axis": "offer",
+        "baseline": expected[0].denominator,
+        "claims": {
+            "share": {
+                "variant": expected[1].denominator,
+                "metric": "bac.bw_at_100",
+                "normalization": "difference",
+            },
+        },
+        "family": ["share"],
+        "significance": 0.05,
+    }
+    jobs = []
+    for share in expected:
+        remaining, offer = share.numerator, share.denominator
+        model = _scaled_link(remaining)
+        model["network"]["links"]["cut-me"] = {
+            "ends": ["A", "B"],
+            "capacity": offer - remaining,
+        }
+        model["demands"]["d"]["rate"] = offer
+        model["failures"] = {"cut": {"links": "cut-me", "any": 1}}
+        model["questions"]["placed"]["failures"] = "cut"
+        jobs.append(
+            ModelJob(
+                str(offer),
+                model,
+                tmp_path / f"{offer}.json",
+                names=("placed",),
+                coordinates={"offer": offer},
+                workers=1,
+                **netlab.readings(report),
+            )
+        )
+    batch = run_jobs(jobs)
+    result = netlab.compare(jobs, batch, report=report)
+    for job, share in zip(jobs, expected, strict=True):
+        value = result["rows"][job.row]["bac"]["value"]
+        assert value["bandwidth_shares"] == {1: share}
+        assert value["curve"].thresholds == (float(share),)
+    effect = Fraction(1, (2 * count + 1) * (2 * count + 3))
+    assert result["claims"]["share"]["exact_estimate"] == effect
+    assert result["claims"]["share"]["estimate"] == float(effect) > 0
+    assert result["claims"]["share"]["effect_unit"] is None
+
+
+def test_study_bac_reports_only_sampled_draw_counts(tmp_path):
+    model = _priced_parallel_paths(30, weights=(997, 2, 1))
+    model["questions"]["sampled"] = {
+        **model["questions"]["placed"],
+        "iterations": 4,
+        "seed": 6,
+    }
+    report = {
+        "metrics": ["bac"],
+        "placement": "placed",
+        "failure_study": "mix",
+        "bw_levels": [1],
+    }
+    job = ModelJob(
+        "both", model, tmp_path / "both.json", workers=1, **netlab.readings(report)
+    )
+    saved = run_jobs([job])[job.row]
+    for question, draws, ranked_count in (("placed", None, 1000), ("sampled", 4, 4)):
+        measured = netlab.measure(saved, report={**report, "placement": question})
+        value = measured["bac"]["value"]
+        assert value["draws"] == draws
+        assert value["curve"].draw_count == ranked_count
+        bandwidth = placement_bandwidth(saved, question, study="mix", probabilities=())
+        assert bandwidth is not None and bandwidth.draws == draws
 
 
 def test_reliable_cost_uses_the_report_level(tmp_path):
@@ -2014,8 +2131,9 @@ def test_planned_table_inputs_bind_files_mappings_and_whole_outcomes(tmp_path):
             netlab.check_row(row, record)
             measured = placement_bandwidth(record, "/send", probabilities=(1,))
             assert type(measured.area) is Fraction and measured.area == expected
-            displayed = netlab.measure(record, report=report)["bac"]["value"]["area"]
-            assert type(displayed) is float and displayed == float(expected)
+            value = netlab.measure(record, report=report)["bac"]["value"]
+            assert type(value["area"]) is Fraction and value["area"] == expected
+            assert type(value["curve"].event_area) is float
 
     first_job, second_job, file_job = rows
     with pytest.raises(ValueError, match="forwarding tables do not match"):
@@ -2187,7 +2305,9 @@ def test_recipe_comparison_binds_start_prefix_and_actual_file_reads(tmp_path):
     for source in (start, marker):
         original = source.read_bytes()
         source.write_bytes(original + b"# changed bytes\n")
-        with pytest.raises(ValueError, match=f"{source.name}'.*changed bytes"):
+        with pytest.raises(
+            ValueError, match=rf"{re.escape(source.name)} changed since preparation"
+        ):
             netlab.check_row(other, read_run(jobs[1].output))
         source.write_bytes(original)
         netlab.check_row(other, batch["other"])
@@ -2214,6 +2334,360 @@ def test_recipe_comparison_binds_start_prefix_and_actual_file_reads(tmp_path):
         netlab.check_row(
             replace(other, build_input_files=wrong_binding), batch["other"]
         )
+
+
+@pytest.mark.parametrize("kind", ["plain", "generated", "mixed"])
+def test_study_checks_shared_boundary_before_events_or_publication(tmp_path, kind):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "design",
+        "baseline": 0,
+    }
+    if kind != "plain":
+        model = (
+            Path(__file__).resolve().parents[1] / "experiments/two_site/network.yaml"
+        )
+        marker = tmp_path / "marker.txt"
+        marker.write_text("input\n")
+        options = {"recipe": ({"wan": {"capacity": 10, "marker": marker}},)}
+        report.update(placement="fit", failure_study="one-wan")
+        error = "Generated rows require an explicit shared_through boundary"
+        if kind == "mixed":
+            report["shared_through"] = None
+            error = "cannot pair a plain and a generated row"
+    else:
+        model = _one_link_document(10)
+        options = {}
+        report["shared_through"] = None
+        error = "Plain rows do not have a shared_through build boundary"
+    rows = [
+        ModelJob(
+            str(index),
+            model,
+            tmp_path / f"{index}.run.json",
+            workers=1,
+            coordinates={"design": index},
+            **(options if kind != "mixed" or index == 0 else {}),
+            **netlab.readings(report),
+        )
+        for index in range(2)
+    ]
+    for row in rows:
+        row.output.write_bytes(b"previous publication\n")
+    events = []
+    set_wan = tg.Step(_wan_capacity, files=("marker",), writes=("network.links",))
+    with pytest.raises(ValueError, match=error):
+        run_jobs(rows, steps={"wan": set_wan}, report=report, on_event=events.append)
+    assert events == []
+    assert [row.output.read_bytes() for row in rows] == [b"previous publication\n"] * 2
+    if kind == "mixed":
+        refused = replace(rows[1], workers=0)
+        batch = run_jobs([rows[0], refused], steps={"wan": set_wan}, report=report)
+        assert [run.status for run in batch.values()] == ["completed", "refused"]
+        result = netlab.compare(batch.study, batch)
+        assert result["pairs"] == (("0", "1"),)
+        assert result["rows"]["1"]["delivered"]["status"] == "not established"
+
+
+@pytest.mark.parametrize(
+    ("generated_trials", "boundary", "refused", "error"),
+    [
+        ((), False, False, None),
+        ((0, 1), True, False, None),
+        ((1,), True, False, "Plain rows do not have a shared_through build boundary"),
+        (
+            (1,),
+            False,
+            False,
+            "Generated rows require an explicit shared_through boundary",
+        ),
+        ((0,), False, True, None),
+    ],
+    ids=[
+        "plain",
+        "generated",
+        "mixed-with-boundary",
+        "mixed-without-boundary",
+        "refused-generated",
+    ],
+)
+def test_study_checks_one_shared_boundary_across_all_pairs(
+    tmp_path, generated_trials, boundary, refused, error
+):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "design",
+        "baseline": "a",
+        "claims": {
+            "gain": {
+                "variant": "b",
+                "metric": "delivered",
+                "normalization": "difference",
+            }
+        },
+        "family": ["gain"],
+        "significance": 0.05,
+    }
+    if boundary:
+        report["shared_through"] = None
+    rows = [
+        ModelJob(
+            f"{design}{trial}",
+            _scaled_link(5),
+            tmp_path / f"{design}{trial}.run.json",
+            coordinates={"design": design, "trial": trial},
+            recipe=({"identity": {}},) if trial in generated_trials else (),
+            workers=0 if refused and (design, trial) == ("b", 0) else 1,
+            **netlab.readings(report),
+        )
+        for trial in (0, 1)
+        for design in ("a", "b")
+    ]
+    previous = b"previous publication\n"
+    for row in rows:
+        row.output.write_bytes(previous)
+    events = []
+    steps = {"identity": tg.Step(_identity)}
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            run_jobs(rows, steps=steps, report=report, on_event=events.append)
+        assert events == []
+        assert [row.output.read_bytes() for row in rows] == [previous] * 4
+        return
+
+    batch = run_jobs(rows, steps=steps, report=report, on_event=events.append)
+    path = tmp_path / "plan.json"
+    digest = netlab.write_plan(path, batch.study)
+    plan = netlab.read_plan(path, expected_sha256=digest)
+    records = {row.row: read_run(row.output) for row in rows}
+    assert plan.receipts == {
+        name: record.content_sha256 for name, record in records.items()
+    }
+    result = netlab.compare(plan, records)
+    assert result["pairs"] == (("a0", "b0"), ("a1", "b1"))
+    gain = result["claims"]["gain"]
+    if refused:
+        assert gain["estimate"] is None and "workers" in gain["reason"]
+        changed = _wire(rows[1].output)
+        changed["issues"][0]["message"] += " (changed)"
+        with pytest.raises(ValueError, match="'b0'.*receipt"):
+            netlab.compare(plan, {**records, "b0": _seal_record(changed)})
+    else:
+        assert gain["exact_estimate"] == 0
+
+
+def test_log_ratio_interval_out_of_range_serializes_after_reopening(tmp_path, capsys):
+    from netlab.cli import main
+    from netlab.views import comparison_view
+
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "capacity",
+        "baseline": 8,
+        "claims": {
+            "gain": {"variant": 80, "metric": "delivered", "normalization": "log_ratio"}
+        },
+        "family": ["gain"],
+        "significance": 0.001,
+    }
+    jobs = []
+    for offer in (8, 80):
+        for capacity in (8, 80):
+            name = f"offer{offer}-cap{capacity}"
+            model = _one_link_document(capacity)
+            model["demands"]["d"]["rate"] = offer
+            jobs.append(
+                ModelJob(
+                    name,
+                    model,
+                    tmp_path / f"{name}.run.json",
+                    workers=1,
+                    coordinates={"offer": offer, "capacity": capacity},
+                    **netlab.readings(report),
+                )
+            )
+    batch = run_jobs(jobs, report=report)
+    plan_path = tmp_path / "plan.json"
+    digest = netlab.write_plan(plan_path, batch.study)
+    plan = netlab.read_plan(plan_path, expected_sha256=digest)
+    records = {job.row: read_run(job.output) for job in jobs}
+    result = netlab.compare(plan, records)
+    claim = result["claims"]["gain"]
+    assert claim["estimate"] == pytest.approx(10**0.5) and claim["p"] == pytest.approx(
+        0.5
+    )
+    assert claim["status"] == "tested" and claim["conclusion"] == "no difference shown"
+    assert 0 < claim["ci_low"] and claim["ci_high"] is None
+    assert "upper confidence limit" in claim["reason"]
+
+    projected = comparison_view(result, plan=plan)
+    json.dumps(projected, allow_nan=False)
+    capsys.readouterr()
+    main(
+        [
+            "compare",
+            str(plan_path),
+            *(str(job.output) for job in jobs),
+            "--plan-sha256",
+            digest,
+            "--json",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    reply = json.loads(captured.out)
+    assert reply["ok"] and reply["data"] == projected
+
+
+@pytest.mark.parametrize("field", ["build_steps", "recipe"])
+def test_study_isolates_a_malformed_build_field_with_ambiguous_truth(tmp_path, field):
+    import numpy as np
+
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "design",
+        "baseline": 0,
+    }
+    first = ModelJob(
+        "healthy",
+        _scaled_link(5),
+        tmp_path / "healthy.run.json",
+        workers=1,
+        coordinates={"design": 0},
+        **netlab.readings(report),
+    )
+    bad = replace(
+        first,
+        row="bad",
+        output=tmp_path / "bad.run.json",
+        coordinates={"design": 1},
+        **{field: np.array([1, 2])},
+    )
+    batch = run_jobs([first, bad], report=report)
+    assert batch["healthy"]["placed"].cases[0].delivered["d"].amount == 5
+    assert batch["bad"].status == "refused"
+    assert batch["bad"].issues[0]["rule"] == "process-input"
+    assert read_run(bad.output).content_sha256 == batch["bad"].content_sha256
+    with pytest.raises(ValueError, match=rf"unrepresentable.*bad.*{field}"):
+        netlab.compare(batch.study, batch)
+
+
+def test_reopened_study_keeps_a_refused_prebuilt_row(tmp_path):
+    start = Path(__file__).resolve().parents[1] / "experiments/two_site/network.yaml"
+    marker = tmp_path / "marker.txt"
+    marker.write_text("input\n")
+    source_files = (start, marker)
+    original = ModelJob(
+        "build",
+        start,
+        tmp_path / "build.run.json",
+        workers=1,
+        recipe=({"wan": {"capacity": 10, "marker": marker}},),
+    )
+    set_wan = tg.Step(_wan_capacity, files=("marker",), writes=("network.links",))
+    built = run_jobs([original], steps={"wan": set_wan}, inputs=source_files)
+    assert built["build"].status == "completed", built["build"].issues
+    (prebuilt,) = built.plan
+    assert prebuilt.build_steps and prebuilt.build_input_files and not prebuilt.recipe
+
+    report = {
+        "metrics": ["delivered"],
+        "placement": "fit",
+        "failure_study": "one-wan",
+        "shared_through": None,
+        "axis": "choice",
+        "baseline": "first",
+        "significance": 0.05,
+        "claims": {
+            "gain": {
+                "variant": "second",
+                "metric": "delivered",
+                "normalization": "difference",
+            },
+        },
+        "family": ["gain"],
+    }
+    settings = netlab.readings(report)
+    for problem in ("missing", "workers", "none"):
+        folder = tmp_path / problem
+        folder.mkdir()
+        table = folder / "optional-results.yaml"
+        if problem != "missing":
+            table.write_text("{}\n")
+        grants = (*source_files, table)
+        rows = [
+            replace(
+                prebuilt,
+                row=name,
+                output=folder / f"{name}.run.json",
+                coordinates={"choice": name},
+                results=(table,) if name == "second" else (),
+                workers=0 if name == "second" and problem == "workers" else 1,
+                **settings,
+            )
+            for name in ("first", "second")
+        ]
+        batch = run_jobs(rows, report=report, inputs=grants)
+        path = folder / "plan.json"
+        digest = netlab.write_plan(path, batch.study)
+        plan = netlab.read_plan(path, inputs=grants, expected_sha256=digest)
+        runs = {job.row: read_run(job.output) for job in rows}
+        first, second = runs.values()
+        assert first.status == "completed" and first.build is not None
+        assert plan.receipts == {name: run.content_sha256 for name, run in runs.items()}
+        assert all(job.build_steps == prebuilt.build_steps for job in plan.rows)
+        result = netlab.compare(plan, runs)
+        assert result["pairs"] == (("first", "second"),)
+        gain = result["claims"]["gain"]
+        if problem != "none":
+            assert second.status == "refused" and second.build is None
+            assert result["rows"]["second"]["delivered"]["status"] == "not established"
+            assert gain["estimate"] is None and gain["p"] is None
+            if problem == "missing":
+                assert second.issues[0]["rule"] == "read-error" and not table.exists()
+                assert table.name in gain["reason"]
+            else:
+                assert second.issues[0]["rule"] == "process-input" and table.is_file()
+                assert plan.rows[1].workers == 0 and "workers" in gain["reason"]
+            marker.write_text("changed\n")
+            with pytest.raises(
+                ValueError, match=r"marker\.txt changed since preparation"
+            ):
+                netlab.check_row(plan.rows[1], second)
+            marker.write_text("input\n")
+        else:
+            assert second.status == "completed" and second.build is not None
+            assert gain["exact_estimate"] == 0 and gain["p"] is None
+            without_build = _wire(rows[1].output)
+            del without_build["build"]
+            stripped = _seal_record(without_build)
+            with pytest.raises(ValueError, match="no completed build evidence"):
+                netlab.check_row(plan.rows[1], stripped)
+
+    # Failed settings can leave both normalized rows without build steps at
+    # preflight. The declared cohort still consists of two prebuilt rows.
+    all_refused = [
+        replace(
+            prebuilt,
+            row=name,
+            output=tmp_path / f"refused-{name}.run.json",
+            coordinates={"choice": name},
+            workers=0,
+            **settings,
+        )
+        for name in ("first", "second")
+    ]
+    batch = run_jobs(all_refused, report=report, inputs=source_files)
+    assert all(run.status == "refused" and run.build is None for run in batch.values())
+    path = tmp_path / "refusals.json"
+    digest = netlab.write_plan(path, batch.study)
+    plan = netlab.read_plan(path, inputs=source_files, expected_sha256=digest)
+    gain = netlab.compare(plan, batch)["claims"]["gain"]
+    assert gain["estimate"] is None and "workers" in gain["reason"]
 
 
 def test_cost_rates_keep_the_rate_unit_of_their_row(tmp_path):
@@ -2707,19 +3181,37 @@ def test_the_reading_type_alias_is_gone():
 
 
 def test_violation_rows_are_selected_by_study_and_state_only():
-    from netlab.cli import _verdict_text
+    from tests.test_delay_bound import _drained
 
-    drained = [["upgrade", "nodes", "A"]]
-    rows = [
-        {"study": "s", "state": [], "bound": "max_loss", "case": 1},
-        {"study": "s", "state": [], "bound": "max_delay", "case": 2},
-        {"study": "s", "state": drained, "bound": "max_loss", "case": 3},
-        {"study": "t", "state": [], "bound": "max_loss", "case": 4},
+    model = nm.build_model(
+        _drained(
+            {
+                "groups": {
+                    "type": "placement",
+                    "demands": "gold",
+                    "max_delay": {"gold/ny-small": 13, "gold/ny-chi": 7, "gold": 10},
+                    "delay_percentile": 95,
+                }
+            }
+        )
+    )
+    outcome = netlab.run(model, workers=1)["groups"]
+    # Each of the two drains chooses between the same two failure sets.
+    # With Cleveland drained, both the parent and one child break delay bounds.
+    expected = [
+        ("cle-once", "cle", (0, 1)),
+        ("pit-once", "cle", (0, 1)),
+        ("cle-once", "pit", (1,)),
+        ("pit-once", "pit", ()),
     ]
-    judged = [{"index": index} for index in range(5)]
-    study = {"name": "s", "state": [], "kind": "exact"}
-    # Cases 3 and 4 break bounds of another maintenance state and study.
-    answer = {"violations": rows}
-    assert _verdict_text(answer, study, judged) == "violated in 2 of 5 cases"
-    during = {**study, "state": drained}
-    assert _verdict_text(answer, during, judged) == "violated in 1 of 5 cases"
+    assert [
+        (
+            study.name,
+            study.state[0][2],
+            tuple(case.index for case in study.violated_cases),
+        )
+        for study in outcome.static_studies
+    ] == expected
+    first = outcome.static_studies[0]
+    assert len(first.violations) > len(first.violated_cases) == 2
+    assert [case.weight for case in first.violated_cases] == [0, 1]

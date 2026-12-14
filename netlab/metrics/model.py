@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from math import lcm
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..run_record import priced_totals
-from .bandwidth import Availability, DeliveryObservation, bandwidth_availability
+from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
 
 if TYPE_CHECKING:
-    from ..results import Case, Outcome, Run
+    from ..results import Case, Delay, Outcome, Run, _Task
 
 BANDWIDTH_AVAILABILITY_VERSION = "3"
 
@@ -38,24 +38,32 @@ class EquipmentTotals:
     power: Fraction
 
 
-@dataclass(frozen=True)
-class DelayCase:
-    """One delay bound group in one judged case, in whole units of the answer's q."""
+@dataclass(frozen=True, slots=True)
+class StaticStudy:
+    """Judged cases and their limiting evidence in one static study and state."""
 
-    study: str | None
-    state: list
-    case: int
-    causes: list[dict]
-    key: str | None  # the max_delay key; None for one bound over all demands
-    limit: Fraction  # in the record's time_unit
-    within: int  # delivered over paths whose delay is at most the limit
-    delivered: int
-    offered: int
+    name: str | None
+    seed: int | None
+    iterations: int | None
+    judged_cases: tuple[Case, ...]
+    worst_scale_case: Case | None
+    worst_delay_case: Case | None
+    worst_delay: Delay | None
+    _violations: tuple[dict[str, Any], ...] = field(repr=False)
 
     @property
-    def share(self) -> Fraction | None:
-        """The share of the offered volume within the limit; None when nothing is offered."""
-        return Fraction(self.within, self.offered) if self.offered else None
+    def state(self) -> tuple[_Task, ...]:
+        return self.judged_cases[0].state
+
+    @property
+    def violations(self) -> tuple[dict[str, Any], ...]:
+        return deepcopy(self._violations)
+
+    @property
+    def violated_cases(self) -> tuple[Case, ...]:
+        """The distinct judged cases that broke one or more bounds."""
+        indices = {row["case"] for row in self._violations}
+        return tuple(case for case in self.judged_cases if case.index in indices)
 
 
 @dataclass(frozen=True)
@@ -82,29 +90,29 @@ class _StudyChoice(ValueError):
     """A reading's study is unnamed among several, or its name selects no single one."""
 
 
-def _study_index(answer: dict, name: str | None) -> int:
+def _study_index(
+    question: str, names: Sequence[str | None], name: str | None, *, timed: bool = False
+) -> int:
     """The position of the named study of an answered question.
 
     Without a name, the question must have one study. A name that studies in
     several maintenance states share selects none of them.
     """
-    studies = answer["result"]["studies"]
-    question = answer["question"]
     if name is None:
-        if len(studies) == 1:
+        if len(names) == 1:
             return 0
-        names = ", ".join(repr(study["name"]) for study in studies)
+        listing = ", ".join(map(repr, names))
         raise _StudyChoice(
-            f"Question {question!r} has studies {names}; name the one to read"
+            f"Question {question!r} has studies {listing}; name the one to read"
         )
-    matches = [i for i, study in enumerate(studies) if study["name"] == name]
+    matches = [i for i, candidate in enumerate(names) if candidate == name]
     if not matches:
         raise _StudyChoice(f"Question {question!r} has no study {name!r}")
     if len(matches) > 1:
-        states = "; ".join(repr(studies[i]["state"]) for i in matches)
+        contexts = "tasks" if timed else "maintenance states"
         raise _StudyChoice(
-            f"Question {question!r} has study {name!r} in several maintenance "
-            f"states ({states}); a reading takes one"
+            f"Question {question!r} has study {name!r} in several {contexts}; "
+            "a reading takes one"
         )
     return matches[0]
 
@@ -120,96 +128,81 @@ def _outcome(record: Run, question: str, kind: str) -> Outcome:
     return outcome
 
 
-def _weight(study: dict, case: dict) -> Fraction:
-    return Fraction(case["occurrences"] if study["kind"] == "drawn" else case["chance"])
+def _case_groups(cases: tuple[Case, ...]) -> Iterable[tuple[Case, ...]]:
+    """Case indices restart at zero for each study, including each state."""
+    start = 0
+    for end, case in enumerate(cases):
+        if end and case.index == 0:
+            yield cases[start:end]
+            start = end
+    if cases:
+        yield cases[start:]
 
 
-def _judged(study: dict) -> list[dict]:
-    """The cases the module judges: the healthy reference and every case with weight."""
-    return [
-        case
-        for case in study["cases"]
-        if case["index"] == 0 or _weight(study, case) > 0
-    ]
+def _scale_key(case: Case) -> tuple[bool, Fraction]:
+    scale = case.scale
+    return scale is not None, scale if scale is not None else Fraction(0)
 
 
-def _delay_cases(answer: dict, study: dict, judged: list[dict]) -> list[DelayCase]:
-    """Each judged case's delay groups in one study, with the counts the module judged."""
-    result = answer["result"]
-    limits = {
-        bound["key"]: Fraction(bound["limit"]) for bound in result["delay_bounds"]
-    }
-    return [
-        DelayCase(
-            study["name"],
-            deepcopy(study["state"]),
-            case["index"],
-            deepcopy(case["causes"]),
-            entry["key"],
-            limits[entry["key"]],
-            entry["within"],
-            entry["delivered"],
-            entry["offered"],
-        )
-        for case in judged
-        for entry in case.get("delay_within", ())
-    ]
+def worst_scale_case(studies: Iterable[StaticStudy]) -> Case | None:
+    """Select the limiting case in study order, with no fit ordered first."""
+    return min(
+        (case for study in studies if (case := study.worst_scale_case) is not None),
+        key=_scale_key,
+        default=None,
+    )
 
 
-def _least(cases: Iterable[DelayCase]) -> DelayCase | None:
-    """The case with the least share; the first wins a tie and nothing offered sets no limit."""
-    worst = least = None
+def _worst_delay(cases: tuple[Case, ...]) -> tuple[Case | None, Delay | None]:
+    least = None
+    witness = group = None
     for case in cases:
-        share = case.share
-        if share is not None and (least is None or share < least):
-            worst, least = case, share
-    return worst
+        if not case.has_delay_bounds or case.failure is not None:
+            continue
+        for delay in case.delay_within:
+            share = delay.share
+            if share is not None and (least is None or share < least):
+                least, witness, group = share, case, delay
+    return witness, group
 
 
-@dataclass(frozen=True)
-class _Minima:
-    """A max_scale question's least scales, from one pass over its cases."""
-
-    worst: WorstCase  # the question's
-    # Each study with its least limited case, in study order; None when every
-    # judged case of the study fits every multiple.
-    studies: list[tuple[dict, WorstCase | None]]
-    judged: int  # judged cases, all studies
-
-
-def _scale_minima(answer: dict, question: str) -> _Minima:
-    result = answer["result"]
-    least: list[tuple[dict, WorstCase | None]] = []
-    judged = 0
-    for study in result["studies"]:
-        worst = None
-        for case in _judged(study):
-            judged += 1
-            if case["stop_reason"] == "unbounded":
-                # Every multiple fits: the case sets no limit.
-                continue
-            scale = None if case["scale"] is None else Fraction(case["scale"])
-            if _below(scale, worst):
-                worst = WorstCase(
-                    study["name"],
-                    deepcopy(study["state"]),
-                    case["index"],
-                    deepcopy(case["causes"]),
-                    scale,
-                    case["stop_reason"],
-                )
-        least.append((study, worst))
-    limited = [worst for _, worst in least if worst is not None]
-    # NetLab-Model refuses a question none of whose judged cases is limited.
-    assert limited
-    worst = limited[0]
-    for candidate in limited[1:]:  # In study order: the first study wins a tie.
-        if _below(candidate.scale, worst):
-            worst = candidate
-    scalar = result["scale"]
-    if worst.scale != (None if scalar is None else Fraction(scalar)):
-        raise ValueError(f"Question {question!r} answer does not match its cases")
-    return _Minima(worst, least, judged)
+def _static_studies(outcome: Outcome) -> tuple[StaticStudy, ...]:
+    """Summarize checked or live cases using the same judgement and tie order."""
+    violations = outcome.violations
+    studies = []
+    for cases in _case_groups(outcome.cases):
+        first = cases[0]
+        name, state = first.study, first.state
+        judged = tuple(case for case in cases if case.index == 0 or case.weight > 0)
+        scale = None
+        if outcome.type == "max_scale":
+            scale = min(
+                (
+                    case
+                    for case in judged
+                    if case.failure is None and case.stop_reason != "unbounded"
+                ),
+                key=_scale_key,
+                default=None,
+            )
+        delay_case, delay = _worst_delay(judged)
+        studies.append(
+            StaticStudy(
+                name,
+                first.seed,
+                first.iterations,
+                judged,
+                scale,
+                delay_case,
+                delay,
+                tuple(
+                    row
+                    for row in violations
+                    if row["study"] == name and row["state"] == state
+                ),
+            )
+        )
+    return tuple(studies)
 
 
 def scale_worst_case(record: Run, question: str) -> WorstCase | None:
@@ -225,13 +218,16 @@ def scale_worst_case(record: Run, question: str) -> WorstCase | None:
     outcome = _outcome(record, question, "max_scale")
     if outcome.status != "answered":
         return None
-    return _scale_minima(record._answers[outcome.name], outcome.name).worst
-
-
-def _below(scale: Fraction | None, worst: WorstCase | None) -> bool:
-    """Whether ``scale`` is less than the worst so far; no fit is the least."""
-    return worst is None or (
-        worst.scale is not None and (scale is None or scale < worst.scale)
+    worst = worst_scale_case(outcome.static_studies)
+    if worst is None:
+        return None
+    return WorstCase(
+        worst.study,
+        [list(task) for task in worst.state],
+        worst.index,
+        list(worst.causes),
+        worst.scale,
+        worst.stop_reason,
     )
 
 
@@ -288,7 +284,9 @@ def placement_bandwidth(
     if outcome.status != "answered":
         return None
     answer = record._answers[outcome.name]
-    index = _study_index(answer, study)
+    index = _study_index(
+        outcome.name, [item["name"] for item in answer["result"]["studies"]], study
+    )
     cases = outcome._published_cases(index)
     try:
         curve, healthy, area, draws = _placement_availability(
@@ -302,7 +300,7 @@ def placement_bandwidth(
         outcome.rate_unit,
         area,
         {} if curve is None else {p: curve.bw_at(p) for p in probabilities},
-        draws if cases[0].weight_kind == "occurrences" else None,
+        draws,
     )
 
 
@@ -334,7 +332,7 @@ class _UnavailableReading(ValueError):
 
 def _placement_availability(
     cases: Sequence[Case], *, curve: bool
-) -> tuple[Availability | None, Fraction, Fraction, int]:
+) -> tuple[Availability | None, Fraction, Fraction, int | None]:
     """Reduce one event population against its separately measured reference."""
     reference = cases[0]
     if reference.study is None:
@@ -366,19 +364,16 @@ def _placement_availability(
         weighted += share * weight
         if curve:
             multiplier = lcm(multiplier, weight.denominator)
-            draws.append((float(share), weight))
+            draws.append((share, weight))
     if not total:
         raise _UnavailableReading("Failure study has no positively weighted cases")
     display = None
     if curve:
-        display = bandwidth_availability(
-            (
-                DeliveryObservation(share, int(weight * multiplier))
-                for share, weight in draws
-            ),
-            1.0,
+        display = _availability(
+            (share, int(weight * multiplier)) for share, weight in draws
         )
-    return display, healthy, weighted / total, int(total)
+    draw_count = int(total) if reference.weight_kind == "occurrences" else None
+    return display, healthy, weighted / total, draw_count
 
 
 _STRETCH = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")

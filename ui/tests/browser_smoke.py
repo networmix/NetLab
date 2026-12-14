@@ -1,0 +1,637 @@
+"""Smoke-test the installed UI and SDK from outside the checkout.
+
+Run with python -IB after installing both wheels, the UI sim extra,
+Python Playwright, and its Chromium browser.
+"""
+
+import hashlib
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import sysconfig
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, suppress
+from fractions import Fraction
+from importlib import import_module, metadata
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+from urllib.parse import urlsplit
+
+from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
+    Browser,
+    ConsoleMessage,
+    Locator,
+    Page,
+    Response,
+    Route,
+    expect,
+    sync_playwright,
+)
+
+from netlab import compare, read_plan, read_run
+from netlab.results import Quantity, Run
+
+WAIT = 15_000
+JOB_WAIT = 90_000
+VARIANTS = {
+    "shared": (0, ("a", "b")),
+    "upgraded": (0, ("a", "b")),
+    "rerouted": (80, ("a",)),
+}
+INTERVALS = ((0, 1, 2), (1, 3, 0), (3, 4, 2))
+CAPTURES = (Fraction(1, 2), Fraction(3))
+MODEL = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  trial: {source: A, destination: B, rate: 3}
+questions:
+  delivery: {type: placement, demands: trial, max_loss: 0}
+"""
+
+
+def installed_entrypoint() -> Path:
+    assert sys.flags.isolated, "Run this script with the selected Python and -I"
+    assert sys.prefix != sys.base_prefix, "Use a virtual environment with both wheels"
+    prefix = Path(sys.prefix).resolve()
+    for package, module in (("netlab", "netlab"), ("netlab-ui", "netlab_ui")):
+        filename = import_module(module).__file__
+        assert filename is not None, f"{module} needs a wheel-installed module file"
+        origin = Path(filename).resolve()
+        dist = metadata.distribution(package)
+        assert dist.read_text("WHEEL"), f"{package} has no wheel metadata"
+        assert origin.is_relative_to(prefix), f"{module} is outside the venv"
+        member = f"{module}/__init__.py"
+        installed = Path(str(dist.locate_file(member))).resolve()
+        recorded = any(str(file) == member for file in dist.files or ())
+        assert recorded and origin == installed, f"{module} did not load from its wheel"
+    return Path(sysconfig.get_path("scripts")) / "netlab-ui"
+
+
+def launch_url(server: subprocess.Popen[bytes]) -> str:
+    assert server.stdout is not None
+    data = b""
+    deadline = monotonic() + 30
+    while b"\n" not in data and len(data) < 4096:
+        remaining = max(0, deadline - monotonic())
+        readable, _, _ = select.select([server.stdout], [], [], remaining)
+        if not readable:
+            break
+        chunk = os.read(server.stdout.fileno(), 4096 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    match = re.fullmatch(rb"http://127\.0\.0\.1:(\d{1,5})/#([A-Za-z0-9_-]+)\r?\n", data)
+    assert match and 0 < int(match[1]) <= 65535, (
+        f"Expected a loopback launch URL on stdout (server exit: {server.poll()})"
+    )
+    return data.decode("ascii").strip()
+
+
+def clean_error(error: Exception, token: str = "") -> str:
+    message = str(error).replace(token, "[redacted]") if token else str(error)
+    return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
+
+
+@contextmanager
+def workspace(
+    browser: Browser,
+    entrypoint: Path,
+    directory: Path,
+    project: Path | None = None,
+    refusals: tuple[str, ...] = (),
+) -> Iterator[Page]:
+    home = directory / "home"
+    home.mkdir(parents=True, mode=0o700)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYTHON", "NETLAB", "XDG_"))
+        and not key.lower().endswith("_proxy")
+    }
+    env.update(HOME=str(home), TMPDIR=str(directory))
+    args = [sys.executable, "-IB", str(entrypoint), "--no-browser"]
+    if project is not None:
+        args.append(str(project))
+    with subprocess.Popen(
+        args,
+        cwd=directory,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as server:
+        token = ""
+        try:
+            url = launch_url(server)
+            origin, _, token = url.partition("/#")
+            errors: list[str] = []
+            rejected: list[str] = []
+            with closing(browser.new_context(service_workers="block")) as context:
+                context.set_default_timeout(WAIT)
+
+                def route_request(route: Route) -> None:
+                    target = urlsplit(route.request.url)
+                    if f"{target.scheme}://{target.netloc}" == origin:
+                        route.continue_()
+                    else:
+                        errors.append("Browser attempted an off-origin request")
+                        route.abort()
+
+                context.route("**/*", route_request)
+                page = context.new_page()
+
+                def response_seen(response: Response) -> None:
+                    path = urlsplit(response.url).path
+                    status = response.status
+                    if 400 <= status < 500 and path in refusals:
+                        rejected.append(path)
+                    elif status >= 400 and (path, status) != ("/favicon.ico", 404):
+                        errors.append(f"HTTP {status} for {path}")
+
+                def console_seen(message: ConsoleMessage) -> None:
+                    # Check Chromium's HTTP diagnostics through response_seen.
+                    if message.type == "error" and not message.text.startswith(
+                        "Failed to load resource: the server responded with a status of"
+                    ):
+                        errors.append(message.text)
+
+                context.on("response", response_seen)
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("websocket", lambda _: errors.append("Unexpected WebSocket"))
+                page.on("console", console_seen)
+                page.goto(url, wait_until="domcontentloaded")
+                expect(page).to_have_url(origin + "/")
+                yield page
+            assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
+            assert not errors, "\n".join(errors)
+        except Exception as error:
+            raise RuntimeError(clean_error(error, token)) from None
+        finally:
+            if server.poll() is None:
+                server.send_signal(signal.SIGINT)
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(server.pid, signal.SIGKILL)
+                    server.wait(timeout=5)
+                    raise RuntimeError("The UI server needed forced shutdown") from None
+
+
+def view(page: Page, name: str) -> Locator:
+    page.get_by_role("navigation", name="Workspace", exact=True).get_by_role(
+        "button", name=name, exact=True
+    ).click()
+    return page.get_by_role("main").get_by_role("region", name=name, exact=True)
+
+
+def fact(scope: Locator, term: str) -> Locator:
+    label = json.dumps(term, ensure_ascii=False)
+    return scope.locator(f"dt:text-is({label}) + dd")
+
+
+def demand_detail(page: Page, name: str, offered: int, delivered: int) -> None:
+    details = page.get_by_role("complementary", name="Case details").locator("section")
+    demand = details.filter(has=page.get_by_role("heading", name=name, exact=True))
+    amounts = {"Offered": offered, "Delivered": delivered, "Excused": 0}
+    for label, amount in amounts.items():
+        expect(fact(demand, label)).to_have_text(f"{amount} Gb/s", timeout=JOB_WAIT)
+
+
+def selected_option(select_box: Locator, name: str | re.Pattern[str]) -> None:
+    expect(select_box.locator("option:checked")).to_have_text(name, timeout=JOB_WAIT)
+
+
+def glyph(page: Page, layer: str, *identity: str) -> Locator:
+    value = json.dumps(json.dumps(identity, separators=(",", ":")))
+    return page.locator(f'figure[data-layer="{layer}"] [data-object-id={value}]')
+
+
+def shared_cases(page: Page) -> None:
+    variant = page.get_by_role("combobox", name="Run variant", exact=True)
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    evidence = explorer.get_by_role("complementary", name="Questions and cases")
+    question = evidence.get_by_role("combobox", name="Question", exact=True)
+    cases = evidence.get_by_role("group", name="Case", exact=True)
+    cause = explorer.locator(".case-cause-row")
+    details = explorer.get_by_role("complementary", name="Case details")
+    objects = details.get_by_role("combobox", name="Topology objects", exact=True)
+
+    for name, (delivered, down) in VARIANTS.items():
+        if name != "shared":
+            variant.select_option(label=name)
+        selected_option(variant, name)
+        selected_option(question, "duct-cut")
+        cut = cases.get_by_role("radio", name="Case 1 · duct", exact=True)
+        expect(cut).to_be_checked(timeout=JOB_WAIT)
+        demand_detail(page, "sync", 80, delivered)
+        expect(cause.get_by_text(re.compile(r"\bduct-down\b"))).to_be_visible()
+        buttons = cause.get_by_role("button")
+        expect(buttons).to_have_count(1 + len(down))
+        assert set(buttons.all_text_contents()) == {"duct", *down}
+
+        if name == "shared":
+            objects.select_option(label="duct")
+            duct = glyph(page, "physical", "physical", "duct")
+            expect(duct).to_have_attribute("data-selected", "")
+            for link, end in (("a", "PoP1"), ("b", "PoP2")):
+                wire = glyph(page, "logical", "wire", link, "DC1", end)
+                expect(wire).to_have_attribute("data-related", "")
+            using_duct = details.locator("section").filter(
+                has=page.get_by_role(
+                    "heading", name="Links using this route", exact=True
+                )
+            )
+            using_duct.get_by_role("button", name="b", exact=True).click()
+            wire = glyph(page, "logical", "wire", "b", "DC1", "PoP2")
+            expect(wire).to_have_attribute("data-selected", "")
+            expect(duct).to_have_attribute("data-related", "")
+
+    objects.select_option(label="b")
+    direction = details.locator("div.wire-direction").filter(
+        has=page.get_by_role("heading", name="DC1 → PoP2", exact=True)
+    )
+    expect(fact(direction, "Load · domain / wan")).to_have_text("80 Gb/s")
+    expect(fact(direction, "Capacity")).to_have_text("100 Gb/s")
+    expect(glyph(page, "physical", "physical", "bypass")).to_have_attribute(
+        "data-related", ""
+    )
+
+    healthy = cases.get_by_role("radio", name="Case 0 · No failure", exact=True)
+    healthy.press("Space")
+    expect(healthy).to_be_checked()
+    demand_detail(page, "sync", 80, 80)
+    expect(cause).to_have_count(0)
+    question.select_option(label="single-link")
+
+    page.set_viewport_size({"width": 360, "height": 800})
+    case = evidence.get_by_role("combobox", name="Case", exact=True)
+    expect(case).to_be_visible()
+    case.select_option(label="Case 1 · a")
+    selected_option(case, "Case 1 · a")
+    demand_detail(page, "sync", 80, 80)
+    expect(cause.get_by_role("button", name="a", exact=True).first).to_be_visible()
+    expect(cause.get_by_text(re.compile(r"\ba-down\b"))).to_be_visible()
+
+    physical = explorer.get_by_role("group", name="Topology layer").get_by_role(
+        "button", name="Physical", exact=True
+    )
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        if physical.evaluate("(button) => button === document.activeElement"):
+            break
+    expect(physical).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(physical).to_have_attribute("aria-pressed", "true")
+    diagram = page.get_by_role("img", name=re.compile(r"^Physical topology"))
+    expect(diagram).to_be_visible()
+    page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth")
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+
+def project_files(page: Page) -> Locator:
+    return view(page, "Project").get_by_role("complementary", name="Files", exact=True)
+
+
+def open_disclosure(scope: Locator, name: str) -> Locator:
+    label = json.dumps(name, ensure_ascii=False)
+    disclosure = scope.locator(f"details:has(> summary:text-is({label}))")
+    summary = disclosure.locator(":scope > summary")
+    expect(summary).to_be_visible()
+    if disclosure.get_attribute("open") is None:
+        summary.click()
+    return disclosure
+
+
+def directory_input(scope: Locator, name: str, root: Path) -> Path:
+    path = scope.get_by_role("textbox", name=name, exact=True)
+    expect(path).to_have_value(re.compile(rf"^{re.escape(str(root))}/"))
+    directory = Path(path.input_value()).resolve(strict=True)
+    assert directory.is_relative_to(root) and directory.is_dir()
+    return directory
+
+
+def project_directory(files: Locator, root: Path) -> Path:
+    location = open_disclosure(files, "Project location")
+    return directory_input(location, "Project path", root)
+
+
+def records_at(paths: list[Path], names: set[str]) -> dict[str, Run]:
+    records: dict[str, Run] = {}
+    for path in paths:
+        record = read_run(path)
+        row = record.row
+        assert row is not None and row in names and row not in records, (
+            f"Unexpected row in {path.name}"
+        )
+        records[row] = record
+    assert records.keys() == names, f"Expected rows {names}, got {records.keys()}"
+    assert all(record.status == "completed" for record in records.values())
+    return records
+
+
+def check_shared_records(records: dict[str, Run]) -> None:
+    for name, (delivered, down) in VARIANTS.items():
+        run = records[name]
+        healthy, cut = run["duct-cut"].cases
+        assert not healthy.causes
+        assert healthy.delivered["sync"] == Quantity(Fraction(80), "Gb/s")
+        assert cut.causes == (
+            {"failure": "duct-down", "effect": "down", "element": {"physical": "duct"}},
+        )
+        assert tuple(link["link"] for link in cut.down["links"]) == down
+        assert cut.offered["sync"] == Quantity(Fraction(80), "Gb/s")
+        assert cut.delivered["sync"] == Quantity(Fraction(delivered), "Gb/s")
+        assert cut.excused["sync"] == Quantity(Fraction(0), "Gb/s")
+        assert run["duct-cut"].verdict == ("held" if delivered else "violated")
+        _, single = run["single-link"].cases
+        assert single.causes[0]["failure"] == "a-down"
+        assert single.delivered["sync"] == Quantity(Fraction(80), "Gb/s")
+    _, bypass = records["rerouted"]["duct-cut"].cases
+    loads = bypass.loads[("domain", "wan")]
+    assert loads[("b", "DC1", None)] == Quantity(Fraction(80), "Gb/s")
+
+
+def timed_outage(page: Page, root: Path) -> None:
+    files = project_files(page)
+    files.get_by_role("combobox", name="Examples", exact=True).select_option(
+        label="Timed outage"
+    )
+    files.get_by_role("button", name="Open example", exact=True).click()
+    timeline = page.get_by_role("region", name="Timeline", exact=True)
+    intervals = timeline.get_by_role("region", name="Delivery intervals", exact=True)
+    expect(intervals).to_be_visible(timeout=JOB_WAIT)
+    selected_option(
+        timeline.get_by_role("combobox", name="Question", exact=True), "timed"
+    )
+    expect(fact(timeline, "Covered")).to_have_text("[0, 4) s")
+    loss = re.compile(r"^4 Gb/s\s*[×·]\s*s$")
+    expect(fact(timeline, "Covered loss")).to_have_text(loss)
+    expect(fact(timeline, "Certified stable from")).to_have_text("3 s")
+    for start, end, rate in INTERVALS:
+        row = intervals.get_by_role("row").filter(
+            has=page.get_by_role("rowheader", name=f"[{start}, {end}) s", exact=True)
+        )
+        expect(row.get_by_role("cell").nth(1)).to_have_text(f"{rate} Gb/s")
+    captures = timeline.get_by_role("region", name="Forwarding captures", exact=True)
+    for instant in CAPTURES:
+        row = captures.get_by_role("row").filter(
+            has=page.get_by_role("rowheader", name=f"{instant} s", exact=True)
+        )
+        expect(row.get_by_role("cell", name="recorded", exact=True)).to_be_visible()
+
+    project = project_directory(project_files(page), root)
+    records = records_at(list(project.glob("*/*.run.json")), {"timed"})
+    (study,) = records["timed"]["timed"].time_studies
+    (observed,) = study.runs
+    assert observed.covered == (Quantity(Fraction(0), "s"), Quantity(Fraction(4), "s"))
+    assert observed.lost == Quantity(Fraction(4), ("Gb/s", "s"))
+    assert observed.convergence == Quantity(Fraction(3), "s")
+    assert observed.delivery is not None and observed.tables_at is not None
+    assert (
+        tuple(
+            (row.interval[0].amount, row.interval[1].amount, row.delivered.amount)
+            for row in observed.delivery
+        )
+        == INTERVALS
+    )
+    assert [(row.instant.amount, row.status) for row in observed.tables_at] == [
+        (instant, "recorded") for instant in CAPTURES
+    ]
+
+
+def compare_reopened(
+    page: Page, project: Path, plan_path: Path, paths: list[Path], receipt: str
+) -> None:
+    files = project_files(page)
+    files.get_by_role("button", name=plan_path.parent.name, exact=True).click()
+    files.get_by_role("button", name=plan_path.name, exact=True).click()
+    opened = page.get_by_role("region", name="Project", exact=True).get_by_role(
+        "heading", name="Study plan", exact=True
+    )
+    expect(opened).to_be_visible()
+    panel = view(page, "Compare")
+    setup = open_disclosure(panel, "Comparison setup")
+    setup.get_by_role("combobox", name="Study plan", exact=True).select_option(
+        label=plan_path.relative_to(project).as_posix()
+    )
+    sources = [project / f"{name}.yaml" for name in VARIANTS]
+    for group, selected in (("Run records", paths), ("Original inputs", sources)):
+        fields = setup.get_by_role("group", name=group, exact=True)
+        for path in selected:
+            label = path.relative_to(project).as_posix()
+            fields.get_by_role("checkbox", name=label, exact=True).check()
+    submit = panel.get_by_role("button", name="Compare selected files", exact=True)
+    result = panel.get_by_role("region", name="Comparison result", exact=True)
+    refused = result.get_by_role("alert")
+    study = result.get_by_role("heading", name="Study comparison", exact=True)
+    digest = setup.get_by_role("textbox", name="Independent plan SHA-256", exact=True)
+
+    expect(digest).to_have_value("")
+    submit.click()
+    expect(refused).to_contain_text(re.compile(r"trust|digest|SHA-?256", re.I))
+    expect(study).to_have_count(0)
+    digest.fill(receipt)
+    submit.click()
+    expect(study).to_be_visible(timeout=JOB_WAIT)
+    expect(fact(result, "Axis")).to_have_text("design")
+    expect(fact(result, "Baseline")).to_have_text(re.compile(r"^shared\b"))
+    delivery_rate = re.compile(r"(?:^|\s)80 Gb/s(?:\s|$)")
+    for name, area in (("upgraded", 0), ("rerouted", 1)):
+        pair = result.locator("section").filter(
+            has=page.get_by_role("heading", name=f"shared → {name}", exact=True)
+        )
+        expect(pair.get_by_role("heading")).to_be_visible()
+        delivered = pair.get_by_role("row").filter(
+            has=page.get_by_role("rowheader", name="Healthy delivered", exact=True)
+        )
+        expect(delivered.get_by_role("cell")).to_have_text(
+            [delivery_rate, delivery_rate], use_inner_text=True
+        )
+        expect(fact(pair, "Area")).to_have_text(["0", str(area)])
+    claim = result.get_by_role("article").filter(
+        has=page.get_by_role("heading", name="gain", exact=True)
+    )
+    expect(claim.get_by_text("not established", exact=True)).to_be_visible()
+    expect(fact(claim, "Planned pairs")).to_have_text("1")
+    expect(claim.get_by_text("Usable pairs", exact=True)).to_have_count(0)
+
+    open_disclosure(panel, "Comparison setup")
+    expect(digest).to_have_value(receipt)
+    source = sources[0]
+    content = source.read_bytes()
+    try:
+        source.write_bytes(content + b"\n# Original input identity changed.\n")
+        submit.click()
+        expect(refused).to_contain_text(re.compile(r"chang|match|differ", re.I))
+        expect(study).to_have_count(0)
+        expect(claim).to_have_count(0)
+    finally:
+        source.write_bytes(content)
+    submit.click()
+    expect(study).to_be_visible(timeout=JOB_WAIT)
+
+    comparison = compare(
+        read_plan(plan_path, inputs=sources, expected_sha256=receipt),
+        records_at(paths, set(VARIANTS)),
+    )
+    assert comparison["pairs"] == (("shared", "upgraded"), ("shared", "rerouted"))
+    for name, area in (("shared", 0), ("upgraded", 0), ("rerouted", 1)):
+        row = comparison["rows"][name]
+        assert row["delivered"]["value"] == {"amount": 80, "rate_unit": "Gb/s"}
+        assert row["bac"]["value"]["area"] == area
+    assert comparison["claims"]["gain"]["status"] == "not established"
+    assert comparison["claims"]["gain"]["n"] == 1
+
+
+def edit_run_reopen(page: Page, project: Path) -> None:
+    panel = view(page, "Project")
+    files = panel.get_by_role("complementary", name="Files", exact=True)
+    expect(panel.get_by_role("region", name="Run results", exact=True)).to_have_count(0)
+    files.get_by_role("button", name="New model", exact=True).click()
+    source = project / "trial.yaml"
+    panel.get_by_role("textbox", name="File name", exact=True).fill(source.name)
+    editor = panel.get_by_role("textbox", name="Source text", exact=True)
+    save = panel.get_by_role("button", name="Save", exact=True)
+    preview = panel.get_by_role("button", name="Preview", exact=True)
+    editor.fill(MODEL)
+    save.click()
+    expect(files.get_by_role("button", name=source.name, exact=True)).to_be_visible()
+
+    editor.fill(MODEL + "invalid: [}\n")
+    preview.click()
+    alert = panel.get_by_role("alert").filter(has_text="Preview failed")
+    line = len(MODEL.splitlines()) + 1
+    alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).click()
+    expect(editor).to_be_focused()
+    assert source.read_text(encoding="utf-8") == MODEL
+
+    edited = MODEL.replace("rate: 3", "rate: 7")
+    editor.fill(edited)
+    preview.click()
+    checked_preview = panel.locator(".project-preview")
+    expect(
+        checked_preview.get_by_role("heading", name="Preview", exact=True)
+    ).to_be_visible()
+    expect(checked_preview.get_by_text("delivery", exact=True)).to_be_visible()
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path == "/api/v1/save"
+        and response.request.method == "POST"
+    ) as saved:
+        save.click()
+    assert saved.value.ok, "Updated source could not be saved"
+    files.get_by_role("checkbox", name=f"Run {source.name}", exact=True).check()
+    panel.get_by_role("textbox", name="Row name", exact=True).fill("trial")
+    panel.get_by_role("button", name="Run batch", exact=True).click()
+    progress = panel.get_by_role("region", name="Batch progress", exact=True)
+    status = progress.get_by_role("status")
+    expect(status.locator(":scope > .project-status-mark")).to_have_text(
+        "completed", timeout=JOB_WAIT
+    )
+    expect(status.locator(":scope > .project-job-count")).to_have_text(
+        "1 of 1 published"
+    )
+    batch = open_disclosure(progress, "Batch details")
+    expect(batch.get_by_role("listitem").filter(has_text="trial")).to_contain_text(
+        "published"
+    )
+
+    output = directory_input(batch, "Results folder", project)
+    (publication,) = output.glob("*.run.json")
+    page.reload(wait_until="domcontentloaded")
+    files = project_files(page)
+    files.get_by_role("button", name=publication.parent.name, exact=True).click()
+    files.get_by_role("button", name=publication.name, exact=True).click()
+    results = panel.get_by_role("region", name="Run results", exact=True)
+    trial = results.get_by_role("row").filter(
+        has=page.get_by_role("button", name="trial", exact=True)
+    )
+    trial.get_by_role("button", name="delivery", exact=True).click()
+    checked = panel.locator(".project-inspection")
+    selected_option(
+        checked.get_by_role("combobox", name="Case", exact=True),
+        re.compile(r"^Case 0\b"),
+    )
+    checked.get_by_role("button", name="Open case", exact=True).click()
+    demand_detail(page, "trial", 7, 7)
+
+    record = read_run(publication)
+    (healthy,) = record["delivery"].cases
+    assert record.row == "trial" and record.status == "completed" and not healthy.causes
+    seven = Quantity(Fraction(7), "Gb/s")
+    assert healthy.offered["trial"] == healthy.delivered["trial"] == seven
+    assert source.read_text(encoding="utf-8") == edited
+    sha256 = "sha256:" + hashlib.sha256(edited.encode("utf-8")).hexdigest()
+    assert record.input_files == (
+        {"kind": "model", "path": str(source), "sha256": sha256},
+    ), "The published row must identify the edited source"
+
+
+def main() -> None:
+    for key in ("DEBUG", "PWDEBUG", "NODE_DEBUG"):
+        os.environ.pop(key, None)
+    entrypoint = installed_entrypoint()
+    expect.set_options(timeout=WAIT)
+    with (
+        TemporaryDirectory(prefix="netlab-ui-smoke-") as temporary,
+        sync_playwright() as pw,
+        closing(pw.chromium.launch()) as browser,
+    ):
+        root = Path(temporary).resolve()
+        with workspace(browser, entrypoint, root / "demo") as page:
+            with closing(page.context.new_page()) as anonymous:
+                anonymous.goto(page.url, wait_until="domcontentloaded")
+                gate = anonymous.get_by_role("heading", name="Launch NetLab")
+                expect(gate).to_be_visible()
+            shared_cases(page)
+            files = project_files(page)
+            project = project_directory(files, root)
+            receipt = page.get_by_role(
+                "region", name="Project", exact=True
+            ).get_by_role("textbox", name="Plan SHA-256", exact=True)
+            expect(receipt).to_have_value(re.compile(r"^[0-9a-f]{64}$"))
+            original_digest = receipt.input_value()
+            (plan,) = project.glob("*/plan.json")
+            records = sorted(plan.parent.glob("*.run.json"))
+            check_shared_records(records_at(records, set(VARIANTS)))
+            print("PASS shared duct and keyboard navigation", flush=True)
+            timed_outage(page, root)
+        print("PASS timed outage and checked publications", flush=True)
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / "reopened",
+            project,
+            refusals=("/api/v1/compare", "/api/v1/compare"),
+        ) as page:
+            compare_reopened(page, project, plan, records, original_digest)
+        print("PASS comparison after restart with original inputs", flush=True)
+
+        fresh = root / "fresh-project"
+        fresh.mkdir()
+        with workspace(
+            browser, entrypoint, root / "editor", fresh, refusals=("/api/v1/preview",)
+        ) as page:
+            edit_run_reopen(page, fresh)
+        print("PASS source edit, publication and reopening", flush=True)
+    print("PASS installed NetLab UI browser smoke", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        raise SystemExit(clean_error(error)) from None

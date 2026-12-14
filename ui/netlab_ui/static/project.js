@@ -1,0 +1,1129 @@
+import { element, issueDetails } from "./dom.js";
+import { auxiliaryPayload, createEditor } from "./project-editor.js";
+
+const active = job => job?.status === "running" || job?.status === "cancelling";
+const readable = value => String(value ?? "Unavailable").replaceAll("_", " ");
+const tones = new Map([
+  ...["violated", "refused", "failed", "timeout"].map(value => [value, "danger"]),
+  ...["completed", "held"].map(value => [value, "good"]),
+  ...["running", "started"].map(value => [value, "active"]),
+  ...["cancelling", "cancelled", "not_answered", "partial"].map(value => [value, "caution"]),
+]);
+const tone = value => tones.get(value);
+
+function button(label, action, style = "") {
+  const node = element("button", { class: ["action", style].filter(Boolean).join(" "), type: "button" }, label);
+  node.addEventListener("click", action);
+  return node;
+}
+
+function heading(label, id) {
+  return element("h2", { id, tabindex: "-1" }, label);
+}
+
+function field(label, control) {
+  return element("label", { class: "project-field" }, element("span", { class: "field-label" }, label), control);
+}
+
+function pathControl(label, context) {
+  const input = element("input", { type: "text", spellcheck: "false" });
+  input.readOnly = true;
+  input.addEventListener("focus", () => input.select());
+  const copy = button("Copy", async () => {
+    try {
+      await navigator.clipboard.writeText(input.value);
+      if (!context.signal.aborted) context.status("Path copied");
+    } catch {
+      if (context.signal.aborted) return;
+      input.focus();
+      input.select();
+      context.status("Path selected. Press Ctrl+C or Command+C to copy.");
+    }
+  });
+  copy.setAttribute("aria-label", `Copy ${label.toLowerCase()}`);
+  const node = element("div", { class: "project-path" }, field(label, input), copy);
+  return {
+    node,
+    set(value = "") {
+      if (input.value !== value) {
+        input.value = value;
+        input.title = value;
+      }
+      node.hidden = !value;
+    },
+  };
+}
+
+function statusMark(value, label = readable(value)) {
+  return element("span", { class: "project-status-mark", "data-tone": tone(value) }, label);
+}
+
+function checked(label, value, change) {
+  const input = element("input", { type: "checkbox" });
+  input.checked = value;
+  input.addEventListener("change", () => change(input.checked));
+  return element("label", { class: "project-check" }, input, element("span", {}, label));
+}
+
+function details(label, ...contents) {
+  return element("details", {}, element("summary", {}, label), ...contents);
+}
+
+function errorMessage(error) {
+  return [element("p", {}, error.message), issueDetails(error.issues)];
+}
+
+function coordinateValue({ type, value }) {
+  if (type === "str") return JSON.stringify(value);
+  return Object.is(value, -0) ? "-0" : String(value);
+}
+
+function coordinateKey(name, coordinate) {
+  return JSON.stringify([name, coordinate.type, coordinateValue(coordinate)]);
+}
+
+function coordinateLabel(name, coordinate) {
+  return `${name} = ${coordinateValue(coordinate)} (${coordinate.type})`;
+}
+
+function coordinatesEditor(row, changed) {
+  const entries = element("div", {});
+
+  function coordinate(entry) {
+    const name = element("input", { type: "text" });
+    name.value = entry.name;
+    name.addEventListener("input", () => { entry.name = name.value; changed(); });
+    const kind = element("select", {}, ...[
+      ["str", "Text"], ["int", "Integer"], ["float", "Float"], ["bool", "Boolean"], ["null", "Null"],
+    ].map(([value, label]) => element("option", { value }, label)));
+    kind.value = entry.type;
+    const valueField = element("div", {});
+    const item = element("div", { class: "project-coordinate" },
+      field("Coordinate", name), field("Type", kind), valueField,
+      button("Remove", () => {
+        row.coordinates.splice(row.coordinates.indexOf(entry), 1);
+        item.remove();
+        add.focus();
+        changed();
+      }));
+
+    function drawValue() {
+      if (entry.type === "null") {
+        valueField.replaceChildren();
+        return;
+      }
+      const value = entry.type === "bool" ? element("select", {},
+        element("option", { value: "false" }, "False"), element("option", { value: "true" }, "True"))
+        : element("input", { type: "text", inputmode: ["int", "float"].includes(entry.type) ? "decimal" : null });
+      value.value = entry.value;
+      value.addEventListener("input", () => { entry.value = value.value; });
+      valueField.replaceChildren(field("Value", value));
+    }
+
+    kind.addEventListener("change", () => {
+      entry.type = kind.value;
+      entry.value = entry.type === "bool" ? "false" : "";
+      drawValue();
+    });
+    drawValue();
+    entries.append(item);
+    return name;
+  }
+
+  const add = button("Add coordinate", () => {
+    const entry = { name: "", type: "str", value: "" };
+    row.coordinates.push(entry);
+    coordinate(entry).focus();
+    changed();
+  });
+  for (const entry of row.coordinates) coordinate(entry);
+  return details("Coordinates", entries, add);
+}
+
+function rowCoordinates(entries) {
+  return Object.fromEntries(entries.map(({ name, type, value }) => [name, {
+    type,
+    value: type === "null" ? null : type === "bool" ? value === "true" : value,
+  }]));
+}
+
+function deadline(value) {
+  return value.trim() ? Number(value) : null;
+}
+
+function exceedsDeadline(value, maximum) {
+  const seconds = deadline(value);
+  return Number.isFinite(seconds) && Number.isFinite(maximum) && seconds > maximum;
+}
+
+function deadlineField(label, control, hint) {
+  control.setAttribute("aria-describedby", hint.id);
+  return element("div", { class: "project-deadline" }, field(label, control), hint);
+}
+
+function showDeadlineLimit(hint, maximum) {
+  hint.hidden = !Number.isFinite(maximum);
+  const text = hint.hidden ? "" : `Up to ${maximum} s`;
+  if (hint.textContent !== text) hint.textContent = text;
+}
+
+function provenanceInputs(label, files) {
+  if (!files.length) return "";
+  return element("div", {},
+    element("p", { class: "field-label" }, label),
+    element("ul", { class: "project-evidence" }, ...files.map(file => element("li", {},
+      element("strong", {}, file.kind, file.parameter ? ` · ${file.parameter}` : ""),
+      element("span", {}, file.path), element("code", {}, file.sha256)))));
+}
+
+function provenanceDetails(row) {
+  const evidence = row.provenance;
+  const tables = evidence?.tables ?? [];
+  const build = evidence?.build;
+  return details("Evidence",
+    element("dl", { class: "project-facts" },
+      element("dt", {}, "Record digest"),
+      element("dd", { class: "value" }, row.content_sha256 ?? "Unavailable"),
+      element("dt", {}, "Reuse"),
+      element("dd", { class: "value" }, row.reuse_key ?? row.reuse_refusal ?? "Unavailable")),
+    provenanceInputs("Solve inputs", evidence?.input_files ?? []),
+    provenanceInputs("Build inputs", build?.input_files ?? []),
+    tables.length ? element("ul", { class: "project-evidence" }, ...tables.map(table => element("li", {},
+      element("strong", {}, table.name), element("span", {}, table.input ?? ""),
+      table.content_sha256 ? element("code", {}, table.content_sha256) : ""))) : "",
+    build ? element("div", { class: "project-evidence" },
+      element("p", {}, ["Build", build.source, build.status, build.step].filter(Boolean).join(" · ")),
+      ...(build.steps ?? []).map(step => element("p", { class: "value" }, step.name))) : "",
+    row.reason ? element("p", {}, row.reason) : "",
+    issueDetails(row.issues));
+}
+
+function refreshOptions(select, label, entries) {
+  const current = select.value;
+  select.replaceChildren(element("option", { value: "" }, label),
+    ...Array.from(entries, ([value, name]) => element("option", { value }, name)));
+  select.value = entries.has(current) ? current : "";
+}
+
+export function mount(root, context) {
+  root.classList.add("project-view");
+
+  const files = element("div", { class: "project-file-list" });
+  const location = pathControl("Project path", context);
+  const locationDetails = details("Project location", location.node,
+    element("p", { class: "project-muted" }, "Use this path with netlab-ui to reopen the project."));
+  locationDetails.className = "project-location-details";
+  const batchColumn = element("div", { class: "project-files-heading" },
+    element("span", {}, "Name"), element("span", {}, "Batch"));
+  const examples = element("select", {}, element("option", { value: "" }, "Choose an example"));
+  const openExample = button("Open example", () => {
+    if (examples.value) openEntry({ example: examples.value });
+  });
+  openExample.disabled = true;
+  examples.addEventListener("change", updateRun);
+  const newModel = button("New model", () => {
+    if (!editor.busy && editor.leave()) {
+      followDemo = false;
+      editor.open({ kind: "model", text: "" });
+    }
+  });
+  const newModelHint = element("p", { class: "project-muted", hidden: true },
+    "Launch NetLab with a writable project folder to create a model.");
+  const problem = element("div", { class: "project-error", role: "alert", hidden: true });
+  const sidebar = element("aside", { class: "project-sidebar", "aria-labelledby": "project-files-heading" },
+    heading("Files", "project-files-heading"), locationDetails, newModel, newModelHint, batchColumn, files,
+    field("Examples", examples), openExample, problem);
+
+  const stateFilter = element("select", {});
+  const coordinateFilter = element("select", {});
+  const filters = element("div", { class: "project-filters" },
+    field("Run status", stateFilter), field("Coordinate", coordinateFilter));
+  stateFilter.addEventListener("change", renderRows);
+  coordinateFilter.addEventListener("change", renderRows);
+  const rowsArea = element("div", {});
+  const inspected = element("section", { class: "project-inspection", hidden: true });
+  const planArea = element("section", { class: "project-panel", hidden: true });
+  const jobArea = element("section", { class: "project-panel project-job-panel",
+    "aria-labelledby": "project-progress-heading", hidden: true });
+  const jobStatus = statusMark(null);
+  const jobCount = element("span", { class: "project-job-count" });
+  const jobNote = element("span", { class: "project-job-note", hidden: true });
+  const progress = element("div", { role: "status", class: "project-job-status" },
+    jobStatus, " ", jobCount, " ", jobNote);
+  const jobLocation = pathControl("Results folder", context);
+  const jobRows = element("ul", { class: "project-job-rows" });
+  const progressActions = element("div", { class: "project-actions project-job-actions" });
+  const jobDetails = details("Batch details", jobLocation.node, jobRows);
+  jobDetails.className = "project-job-details";
+  jobDetails.addEventListener("toggle", renderJobDetails);
+  jobArea.append(element("div", { class: "project-job-bar" },
+    heading("Batch progress", "project-progress-heading"), progress, progressActions), jobDetails);
+  const batchRows = element("div", {});
+  const run = button("Run batch", startJob, "action--primary");
+  const buildDeadline = element("input", { type: "text", inputmode: "decimal" });
+  const buildHint = element("small", { id: "project-build-limit" });
+  const buildField = deadlineField("Batch build deadline (s)", buildDeadline, buildHint);
+  buildDeadline.addEventListener("input", updateRun);
+  const batchNotice = element("span", { class: "project-muted", role: "status" });
+  const batchError = element("div", { class: "project-error", role: "alert", hidden: true });
+  const batch = element("section", { class: "project-panel", hidden: true },
+    heading("Batch settings", "project-batch-heading"), batchRows,
+    element("div", { class: "project-actions" }, buildField, run, batchNotice),
+    batchError);
+
+  let project = context.project;
+  let job = project?.job;
+  let selectionRead;
+  let inspectedId;
+  let followDemo = false;
+  let changingProject = false;
+  let starting = false;
+  let checkingInput;
+  let inputControlsDisabled;
+  let batchControlsDisabled;
+  let cancelling = false;
+  let disconnected = false;
+  let streamError = "";
+  let refreshRevision = 0;
+  let refreshDeferred = false;
+  let refreshing;
+  let fileStamp;
+  let rowsStamp;
+  let planStamp;
+  let watch;
+  let retryTimer;
+  const knownFiles = new Map();
+  const batchSources = new Map();
+  const previews = new Map();
+  const auxiliarySelections = new Map();
+
+  const editor = createEditor(context, {
+    button, inputChoices, onState: updateRun, auxiliariesFor,
+    onSaved(source) {
+      const row = batchSources.get(source.id);
+      if (row) row.revision = source.revision;
+      renderBatch();
+    },
+    onSaveFinished: refreshAfterSave,
+    onPreview(source, questions) {
+      if (questions) previews.set(source.id, { revision: source.revision, names: new Set(questions.map(question => question.name)) });
+      else previews.delete(source.id);
+      renderBatch();
+    },
+  });
+
+  root.replaceChildren(sidebar, element("div", { class: "project-work" },
+    jobArea,
+    element("section", { class: "project-panel", "aria-labelledby": "project-results-heading" },
+      heading("Results", "project-results-heading"), filters, rowsArea, inspected),
+    planArea, editor.root, batch));
+
+  context.beforeLeave(({ reason }) => {
+    if (selectionNotice() || starting || editor.saving) return false;
+    return reason === "unload" ? !editor.dirty() : editor.leave();
+  });
+  context.onSelectionChange(() => {
+    if (context.project !== project) {
+      ++refreshRevision;
+      updateProject(context.project, { publish: false });
+      if (active(job)) connect();
+    }
+    markSelectedRun();
+  });
+  context.onPlanChange(renderPlan);
+
+  function report(error) {
+    if (context.signal.aborted) return;
+    problem.replaceChildren(...errorMessage(error));
+    problem.hidden = false;
+    context.status(error.message, { error: true });
+  }
+
+  function auxiliariesFor(id) {
+    if (!auxiliarySelections.has(id)) {
+      auxiliarySelections.set(id, { inputs: new Map(), libraries: new Map(), results: new Map() });
+    }
+    return auxiliarySelections.get(id);
+  }
+
+  function sourceControlsLocked() {
+    return !!checkingInput || editor.busy || starting || changingProject;
+  }
+
+  function pendingSource(row) {
+    return row != null && row.revision === undefined;
+  }
+
+  function selectionNotice() {
+    if (checkingInput) return `Checking ${checkingInput.file.name}…`;
+    const pending = Array.from(batchSources.values()).filter(pendingSource);
+    if (pending.length > 1) return `Checking ${pending.length} sources…`;
+    return pending.length ? `Checking ${pending[0].name}…` : "";
+  }
+
+  function inputsLocked() {
+    return sourceControlsLocked() || !!selectionNotice();
+  }
+
+  function syncBatchChecks() {
+    const locked = sourceControlsLocked();
+    batchControlsDisabled = locked;
+    for (const input of files.querySelectorAll("input[data-batch-source]")) {
+      const row = batchSources.get(input.dataset.batchSource);
+      input.checked = !!row;
+      input.disabled = locked || pendingSource(row);
+    }
+  }
+
+  function syncSelection() {
+    syncBatchChecks();
+    editor.setInputPending(selectionNotice());
+  }
+
+  function inputChoices(label, selected, change, kinds = ["model"], primaryId = null) {
+    const candidates = Array.from(knownFiles.values()).filter(file => file.id !== primaryId && kinds.includes(file.kind));
+    const notice = element("div", { class: "project-error", role: "alert", hidden: true });
+    const options = candidates.map(file => {
+      const awaiting = checkingInput?.file.id === file.id && checkingInput.selected === selected;
+      const option = checked(file.name, selected.has(file.id) || awaiting, async value => {
+        if (inputsLocked()) {
+          input.checked = selected.has(file.id);
+          return;
+        }
+        notice.hidden = true;
+        if (!value) {
+          selected.delete(file.id);
+          change();
+          return;
+        }
+        const origin = project.location;
+        const restoreFocus = document.activeElement === input;
+        checkingInput = { file, selected };
+        context.status("");
+        syncSelection();
+        try {
+          const revision = await context.request("/input", { id: file.id });
+          if (context.signal.aborted || project.location !== origin) return;
+          selected.set(file.id, revision);
+          change();
+        } catch (error) {
+          if (context.signal.aborted || project.location !== origin) return;
+          if (notice.isConnected) {
+            notice.replaceChildren(...errorMessage(error));
+            notice.hidden = false;
+            context.status(error.message, { error: true });
+          } else {
+            report(error);
+          }
+        } finally {
+          checkingInput = undefined;
+          if (!context.signal.aborted) {
+            syncSelection();
+            input.checked = selected.has(file.id);
+            if (project.location === origin && !input.isConnected) {
+              editor.filesChanged();
+              renderBatch();
+            } else if (restoreFocus && document.activeElement === document.body) {
+              input.focus();
+            }
+          }
+        }
+      });
+      const input = option.firstElementChild;
+      input.dataset.auxiliary = "";
+      input.disabled = inputsLocked();
+      return option;
+    });
+    return details(label, element("div", { class: "project-checkboxes" }, ...options),
+      options.length ? "" : element("p", { class: "project-muted" }, "Open a folder with the input files."), notice);
+  }
+
+  function renderFiles() {
+    const listed = project?.files ?? [];
+    for (const file of project?.inventory ?? []) knownFiles.set(file.id, file);
+    for (const file of listed) {
+      if (!knownFiles.has(file.id)) knownFiles.set(file.id, file);
+    }
+    const capability = project?.can_create_model === true;
+    newModel.hidden = !capability;
+    newModelHint.hidden = capability || !project || project.can_create_model == null;
+    location.set(project?.location);
+    locationDetails.hidden = !project?.location;
+    batchColumn.hidden = !listed.some(file => file.kind === "model" || file.kind === "recipe");
+    refreshOptions(examples, "Choose an example",
+      new Map((project?.examples ?? []).map(example => [example.id, example.name])));
+    openExample.disabled = !examples.value;
+    files.replaceChildren(...listed.map(file => {
+      const source = file.kind === "model" || file.kind === "recipe";
+      const label = file.name === ".." ? "Parent folder" : file.name;
+      const name = element("span", { class: "project-file-name", title: label }, label);
+      const open = file.kind === "input" ? name
+        : button(name, event => {
+          if (source) openSource(file, event.currentTarget);
+          else openEntry({ id: file.id }, file, event.currentTarget);
+        });
+      if (file.kind !== "input") {
+        open.dataset.fileOpen = "";
+        open.disabled = inputsLocked();
+      }
+      const choice = source ? checked(`Run ${file.name}`, batchSources.has(file.id), selected =>
+        selectBatchSource(file, selected, choice.firstElementChild)) : "";
+      if (choice) {
+        const input = choice.firstElementChild;
+        input.dataset.batchSource = file.id;
+        input.disabled = sourceControlsLocked() || pendingSource(batchSources.get(file.id));
+        choice.lastElementChild.className = "visually-hidden";
+        choice.title = `Include ${file.name} in the batch`;
+      }
+      return element("div", { class: "project-file" }, open,
+        element("small", { class: "project-muted" }, file.kind), choice);
+    }));
+    if (!listed.length) files.append(element("p", { class: "project-muted" }, "No files in this folder."));
+    editor.filesChanged();
+  }
+
+  async function selectBatchSource(file, selected, input) {
+    if (sourceControlsLocked() || pendingSource(batchSources.get(file.id))) {
+      syncBatchChecks();
+      return;
+    }
+    if (!selected) {
+      batchSources.delete(file.id);
+      renderBatch();
+      return;
+    }
+    const shown = editor.source?.id === file.id ? editor.source : null;
+    const item = { id: file.id, name: file.name, revision: shown?.revision,
+      recipe: file.kind === "recipe", ...auxiliariesFor(file.id),
+      questions: new Set(), coordinates: [], timeout: "" };
+    batchSources.set(file.id, item);
+    if (shown) {
+      renderBatch();
+      return;
+    }
+    const restoreFocus = document.activeElement === input;
+    syncSelection();
+    renderBatch();
+    problem.hidden = true;
+    const isCurrent = () => !context.signal.aborted && batchSources.get(file.id) === item;
+    try {
+      const loaded = await context.request("/source", { id: file.id });
+      if (isCurrent()) item.revision = loaded.revision;
+    } catch (error) {
+      if (isCurrent()) {
+        batchSources.delete(file.id);
+        report(error);
+      }
+    } finally {
+      if (!context.signal.aborted) {
+        syncSelection();
+        renderBatch();
+        const current = Array.from(files.querySelectorAll("input[data-batch-source]"))
+          .find(control => control.dataset.batchSource === file.id);
+        if (restoreFocus && document.activeElement === document.body) current?.focus();
+      }
+    }
+  }
+
+  function previewNames(row) {
+    const preview = previews.get(row.id);
+    return preview && preview.revision === row.revision ? preview.names : null;
+  }
+
+  function questionNotice(row) {
+    if (!row.questions.size) return "";
+    const names = previewNames(row);
+    const label = row.name || knownFiles.get(row.id)?.name;
+    if (!names) return `Preview the saved source for ${label}, or clear the selection to run all questions.`;
+    const missing = Array.from(row.questions).filter(name => !names.has(name));
+    return missing.length
+      ? `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} no longer available for ${label}. Update the question selection.`
+      : "";
+  }
+
+  function renderBatch() {
+    batch.hidden = batchSources.size === 0;
+    const ready = Array.from(batchSources.values()).filter(row => !pendingSource(row));
+    batchRows.replaceChildren(...ready.map(row => {
+      const name = element("input", { type: "text" });
+      name.value = row.name;
+      name.addEventListener("input", () => { row.name = name.value; updateRun(); });
+      const timeout = element("input", { type: "text", inputmode: "decimal" });
+      timeout.value = row.timeout;
+      timeout.addEventListener("input", () => { row.timeout = timeout.value; updateRun(); });
+      const solveHint = element("small", { id: `project-solve-limit-${row.id}` });
+      showDeadlineLimit(solveHint, project?.limits?.solve_seconds);
+      const questionChoices = element("div", {});
+      function drawQuestions() {
+        const names = previewNames(row);
+        const options = new Set([...(names ?? []), ...row.questions]);
+        const choices = options.size ? details("Questions",
+          element("div", { class: "project-checkboxes" },
+            ...Array.from(options, name => element("div", { class: "project-actions" },
+              checked(name, row.questions.has(name), selected => {
+                if (selected) row.questions.add(name);
+                else row.questions.delete(name);
+                updateRun();
+              }),
+              names && !names.has(name) ? element("small", { class: "project-muted" }, "No longer available") : ""))))
+          : element("p", { class: "project-muted" }, "All questions. Preview the saved source to choose questions.");
+        if (names && Array.from(row.questions).some(name => !names.has(name))) choices.open = true;
+        questionChoices.replaceChildren(choices);
+      }
+      drawQuestions();
+      function auxiliaryChanged() {
+        if (editor.source?.id === row.id) editor.inputsChanged();
+        previews.delete(row.id);
+        drawQuestions();
+      }
+      return element("fieldset", { class: "project-batch-row" },
+        element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
+        element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
+        questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, auxiliaryChanged, ["model", "input"], row.id) : "",
+        inputChoices("Libraries", row.libraries, auxiliaryChanged, ["model"], row.id),
+        inputChoices("Table inputs", row.results, auxiliaryChanged, ["model"], row.id),
+        details("Recorded readings",
+          checked("Link loads", row.loads, value => { row.loads = value; }),
+          checked("Timeline delivery", row.delivery, value => { row.delivery = value; })),
+        coordinatesEditor(row, updateRun));
+    }));
+    updateRun();
+  }
+
+  function updateRun() {
+    if (sourceControlsLocked() !== batchControlsDisabled) syncBatchChecks();
+    const locked = inputsLocked();
+    if (locked !== inputControlsDisabled) {
+      inputControlsDisabled = locked;
+      for (const input of root.querySelectorAll("input[data-auxiliary]")) input.disabled = locked;
+      for (const button of files.querySelectorAll("button[data-file-open]")) button.disabled = locked;
+    }
+    const shown = editor.source;
+    const selectedSource = batchSources.get(shown?.id);
+    const dirtyBatchSource = selectedSource && editor.dirty();
+    const differentRevision = selectedSource && selectedSource.revision !== shown.revision;
+    const selected = Array.from(batchSources.values());
+    const selectionIssue = selected.map(questionNotice).find(Boolean);
+    const buildLimit = project?.limits?.build_seconds;
+    const solveLimit = project?.limits?.solve_seconds;
+    showDeadlineLimit(buildHint, buildLimit);
+    const overLimitRow = selected.find(row => exceedsDeadline(row.timeout, solveLimit));
+    const rowName = overLimitRow && (overLimitRow.name || knownFiles.get(overLimitRow.id)?.name);
+    const deadlineNotice = [
+      exceedsDeadline(buildDeadline.value, buildLimit) ? `Batch build deadline exceeds the service limit of ${buildLimit} s.` : "",
+      overLimitRow ? `Solve deadline for ${rowName} exceeds the service limit of ${solveLimit} s.` : "",
+    ].filter(Boolean).join(" ");
+    const duplicate = selected.some(row =>
+      new Set(row.coordinates.map(({ name }) => name)).size !== row.coordinates.length);
+    run.disabled = locked || active(job) || !!dirtyBatchSource || !!differentRevision
+      || duplicate || !!deadlineNotice || !!selectionIssue;
+    batchNotice.textContent = selectionNotice() || deadlineNotice || selectionIssue || (duplicate ? "Use each coordinate name once per row."
+      : dirtyBatchSource ? "Save changes to the selected source before running."
+      : differentRevision ? "Reselect the open source to use its displayed revision." : "");
+    run.textContent = selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
+    newModel.disabled = locked || active(job);
+    openExample.disabled = !examples.value || locked || active(job);
+  }
+
+  function markSelectedRun() {
+    const row = inspectedId ?? context.selection.row;
+    for (const item of rowsArea.querySelectorAll("tbody > tr")) {
+      const link = item.querySelector("th > button");
+      if (item.dataset.row === row) {
+        item.dataset.selected = "true";
+        link.setAttribute("aria-current", "true");
+      } else {
+        delete item.dataset.selected;
+        link.removeAttribute("aria-current");
+      }
+    }
+  }
+
+  function renderRows() {
+    const rows = project?.rows ?? [];
+    const states = new Map(rows.map(row => [row.status, readable(row.status)]));
+    const coordinates = new Map();
+    for (const row of rows) {
+      for (const [name, coordinate] of Object.entries(row.coordinates ?? {})) {
+        coordinates.set(coordinateKey(name, coordinate), coordinateLabel(name, coordinate));
+      }
+    }
+    refreshOptions(stateFilter, "All statuses", states);
+    refreshOptions(coordinateFilter, "All coordinates", coordinates);
+    stateFilter.classList.toggle("project-filter-active", !!stateFilter.value);
+    coordinateFilter.classList.toggle("project-filter-active", !!coordinateFilter.value);
+    filters.hidden = !rows.length;
+    coordinateFilter.disabled = !coordinates.size;
+    const visible = rows.filter(row => (!stateFilter.value || row.status === stateFilter.value)
+      && (!coordinateFilter.value || Object.entries(row.coordinates ?? {}).some(([name, value]) =>
+        coordinateKey(name, value) === coordinateFilter.value)));
+    if (!visible.length) {
+      rowsArea.replaceChildren(element("p", { class: "project-muted" }, rows.length
+        ? "No results match these filters."
+        : active(job) ? "Results appear after publication." : "Open a run record or select sources to run."));
+      return;
+    }
+    const tableRows = visible.map(row => {
+      const rowQuestions = row.questions ?? [];
+      const items = rowQuestions.map(question => element("li", {},
+        button(question.name, () => inspectRow(row, question.name)),
+        element("span", { class: "project-question-status", "data-tone": tone(question.status) }, readable(question.status)),
+        question.verdict ? statusMark(question.verdict) : "",
+        question.time_complete === false ? statusMark("partial", "Partial coverage") : ""));
+      return element("tr", { "data-row": row.id },
+        element("th", { scope: "row" }, button(row.name, () => inspectRow(row, null))),
+        element("td", {}, ...Object.entries(row.coordinates ?? {}).map(([name, coordinate]) =>
+          element("span", { class: "project-coordinate-value value" },
+            element("span", { class: "project-coordinate-name" }, name), " = ",
+            element("code", {}, coordinateValue(coordinate)),
+            element("span", { class: "project-coordinate-type" }, ` (${coordinate.type})`)))),
+        element("td", {}, statusMark(row.status)),
+        element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
+          : element("span", { class: "project-muted" }, row.questions ? "No recorded questions" : "Summary unavailable")),
+        element("td", {}, provenanceDetails(row)));
+    });
+    const table = element("table", { class: "data-table project-results-table", "aria-labelledby": "project-results-heading" },
+      element("thead", {}, element("tr", {}, ...["Run", "Coordinates", "Status", "Questions", "Provenance"]
+        .map(label => element("th", { scope: "col" }, label)))),
+      element("tbody", {}, ...tableRows));
+    rowsArea.replaceChildren(element("div", {
+      class: "scroll-x", role: "region", "aria-label": "Run results", tabindex: "0",
+    }, table));
+    markSelectedRun();
+  }
+
+  function openChecked(row, question, target, type) {
+    followDemo = false;
+    const base = { row, question, case: null, time: null, object: null };
+    context.navigate(type, { ...base, ...target });
+  }
+
+  function inspectRow(row, selectedQuestion) {
+    const previousEvidence = inspectedId === row.id ? inspected.querySelector("details") : null;
+    selectionRead?.abort();
+    const operation = new AbortController();
+    selectionRead = operation;
+    inspectedId = row.id;
+    markSelectedRun();
+    followDemo = false;
+    inspected.hidden = false;
+    const title = element("h3", { tabindex: "-1" }, row.name);
+    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "");
+    title.focus();
+    load();
+
+    async function load() {
+      try {
+        const detail = await context.request(`/rows/${encodeURIComponent(row.id)}`, undefined, { signal: operation.signal });
+        if (operation.signal.aborted || context.signal.aborted) return;
+        const evidence = provenanceDetails(detail);
+        evidence.open = previousEvidence?.open ?? false;
+        inspected.replaceChildren(title, evidence);
+        if (!detail.questions.length) {
+          inspected.append(element("p", { class: "project-muted" }, detail.reason ?? "No questions to open."));
+          return;
+        }
+        const questions = element("select", {});
+        for (const question of detail.questions) {
+          questions.append(element("option", { value: question.name }, question.name));
+        }
+        if (selectedQuestion) questions.value = selectedQuestion;
+        const selected = element("div", {});
+        function choose() {
+          const question = detail.questions.find(item => item.name === questions.value);
+          selected.replaceChildren(question ? questionDetails(row.id, question)
+            : element("p", { class: "project-muted" }, "This question is no longer available."));
+        }
+        questions.addEventListener("change", choose);
+        inspected.append(field("Question", questions), selected);
+        choose();
+      } catch (error) {
+        if (operation.signal.aborted || context.signal.aborted) return;
+        const stale = error.code === "conflict" || error.code === "not_found";
+        inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
+          stale ? button("Go to Files", () => root.querySelector("#project-files-heading").focus())
+            : button("Retry", () => inspectRow(row, selectedQuestion)), previousEvidence ?? "");
+      }
+    }
+  }
+
+  function questionDetails(row, question) {
+    function picker(label, options, activate) {
+      const select = element("select", {});
+      for (const [index, option] of options.entries()) {
+        select.append(element("option", { value: index }, option.label));
+      }
+      return element("div", { class: "project-actions" }, field(label, select),
+        button(`Open ${label.toLowerCase()}`, () => activate(options[select.value].target)));
+    }
+    let cases;
+    let timelines;
+    if (question.cases.length && context.hasView("cases")) {
+      const options = question.cases.map(item => {
+        const { ref, causes } = item;
+        const states = ref.state.map(value => String(value)).join(", ");
+        const failures = causes.map(cause => cause.failure).filter(value => value !== ref.study).join(", ");
+        const label = [`Case ${ref.index}`, ref.study, failures, states].filter(Boolean).join(" · ");
+        return { label, target: { case: { row, ref, causes } } };
+      });
+      cases = picker("Case", options, target => openChecked(row, question.name, target, "cases"));
+    }
+    if (context.hasView("timeline")) {
+      const options = question.time_studies.flatMap(study => study.runs.map(item => {
+        const { study_index, run_index, index, task, control, occurrence } = item.ref;
+        const label = [`Run ${index}`, study.name ?? item.ref.study, task,
+          control ? "Control" : occurrence, readable(item.status)]
+          .filter(value => value != null && value !== "").join(" · ");
+        return { label, target: { time: { study_index, run_index } } };
+      }));
+      if (options.length) timelines = picker("Timeline", options, target => openChecked(row, question.name, target, "timeline"));
+    }
+    return element("section", { class: "project-question" },
+      element("h4", {}, question.name),
+      element("p", {}, [readable(question.status), question.verdict, question.reason].filter(Boolean).join(" · ")),
+      question.time_complete === false ? statusMark("partial", "Partial coverage") : "",
+      issueDetails(question.issues),
+      cases ?? "", timelines ?? "",
+      cases || timelines ? "" : element("p", { class: "project-muted" }, "No case or timeline available."));
+  }
+
+  function renderPlan(plan) {
+    const nextPlan = JSON.stringify(plan);
+    if (nextPlan === planStamp) return;
+    planStamp = nextPlan;
+    planArea.hidden = !plan;
+    if (!plan) return;
+    const receipt = plan.sha256 ? element("input", { type: "text", class: "value", spellcheck: "false" }) : null;
+    if (receipt) {
+      receipt.readOnly = true;
+      receipt.value = plan.sha256;
+      receipt.addEventListener("focus", () => receipt.select());
+    }
+    planArea.replaceChildren(heading("Study plan", "project-plan-heading"),
+      element("p", {}, element("strong", {}, plan.name), " · ", readable(plan.status)),
+      plan.reason ? element("p", { class: "project-muted" }, plan.reason) : "",
+      receipt ? field("Plan SHA-256", receipt) : "",
+      receipt && !plan.reason ? element("p", { class: "project-muted" },
+        "Keep this SHA-256 separately to verify the plan after reopening.") : "",
+      context.hasView("compare") ? button("Compare study", () => context.navigate("compare")) : "");
+  }
+
+  function updateProject(data, { publish = true, preserveSelection = true } = {}) {
+    const changed = project?.location !== data.location;
+    const limitsChanged = project?.limits?.solve_seconds !== data.limits?.solve_seconds
+      || project?.limits?.build_seconds !== data.limits?.build_seconds;
+    if (changed) {
+      editor.open(null);
+      knownFiles.clear();
+      batchSources.clear();
+      previews.clear();
+      auxiliarySelections.clear();
+      batchError.hidden = true;
+      stateFilter.value = coordinateFilter.value = "";
+      syncSelection();
+    }
+    if (inspectedId && (changed || !data.rows.some(row => row.id === inspectedId))) {
+      selectionRead?.abort();
+      inspected.hidden = true;
+      inspectedId = undefined;
+    }
+    project = data;
+    if (publish) context.setProject(data, { preserveSelection: !changed && preserveSelection });
+    if (data.job && (!job || data.job.id !== job.id || data.job.revision > job.revision)) {
+      if (data.job.id !== job?.id || !active(data.job)) stopWatching();
+      job = data.job;
+    } else if (!data.job && job) {
+      stopWatching();
+      job = undefined;
+    }
+    const nextFiles = JSON.stringify([data.location, data.files, data.inventory, data.can_create_model, data.examples]);
+    const filesChanged = nextFiles !== fileStamp;
+    if (filesChanged) {
+      fileStamp = nextFiles;
+      renderFiles();
+    }
+    if (filesChanged || limitsChanged) renderBatch();
+    const nextRows = JSON.stringify([data.rows, data.job?.status]);
+    if (nextRows !== rowsStamp) {
+      rowsStamp = nextRows;
+      renderRows();
+    }
+    renderPlan(data.plan);
+    renderJob();
+  }
+
+  function refreshProject() {
+    if (changingProject || refreshing || starting) {
+      refreshDeferred = true;
+      return refreshing;
+    }
+    const revision = ++refreshRevision;
+    refreshing = context.request("/project").then(data => {
+      if (context.signal.aborted || revision !== refreshRevision) return;
+      updateProject(data);
+      if (active(job)) connect();
+      else maybeOpenDemo();
+    }).catch(error => {
+      if (revision === refreshRevision) report(error);
+    }).finally(() => {
+      refreshing = undefined;
+      flushRefresh();
+    });
+    return refreshing;
+  }
+
+  async function refreshAfterSave() {
+    if (refreshing) {
+      ++refreshRevision;
+      await refreshing;
+    }
+    if (!context.signal.aborted) await (refreshing ?? refreshProject());
+  }
+
+  function flushRefresh() {
+    if (!context.signal.aborted && refreshDeferred && !changingProject && !refreshing && !starting) {
+      refreshDeferred = false;
+      refreshProject();
+    }
+  }
+
+  function finishChange() {
+    changingProject = false;
+    editor.setMoving(false);
+    if (context.signal.aborted) return;
+    updateRun();
+    flushRefresh();
+  }
+
+  async function openSource(file, control) {
+    if (inputsLocked() || !editor.leave()) return;
+    changingProject = true;
+    editor.setMoving(true);
+    followDemo = false;
+    problem.hidden = true;
+    try {
+      const source = await context.request("/source", { id: file.id });
+      if (context.signal.aborted) return;
+      editor.open(source);
+    } catch (error) {
+      report(error);
+      control?.focus();
+    } finally {
+      finishChange();
+    }
+  }
+
+  async function openEntry(body, file, control) {
+    const example = Object.hasOwn(body, "example");
+    const record = file?.kind === "run";
+    const switchesSelection = example || record;
+    if (changingProject || starting || selectionNotice()
+      || (switchesSelection && (inputsLocked() || !editor.leave()))) return;
+    changingProject = true;
+    editor.setMoving(true);
+    if (!example) followDemo = false;
+    ++refreshRevision;
+    updateRun();
+    problem.hidden = true;
+    try {
+      const data = await context.request("/open", body);
+      if (context.signal.aborted) return;
+      if (example) followDemo = true;
+      if (record && editor.dirty()) editor.open(null);
+      updateProject(data, { preserveSelection: !record });
+      if (active(job)) connect();
+      if (example) {
+        if (!active(job)) maybeOpenDemo();
+        else root.querySelector("#project-progress-heading").focus();
+      } else if (file.kind === "plan") {
+        root.querySelector("#project-plan-heading")?.focus();
+      } else if (file.kind === "folder") {
+        root.querySelector("#project-files-heading").focus();
+      } else {
+        const row = data.rows.find(item => item.id === data.selection?.row_id);
+        if (row) inspectRow(row, data.selection.question);
+        else root.querySelector("#project-results-heading").focus();
+      }
+    } catch (error) {
+      report(error);
+      control?.focus();
+    } finally {
+      finishChange();
+    }
+  }
+
+  async function startJob() {
+    if (inputsLocked() || run.disabled || !batchSources.size) return;
+    const buildTimeout = buildDeadline.value.trim() ? { build_timeout: deadline(buildDeadline.value) } : {};
+    const rows = Array.from(batchSources.values(), row => ({
+      id: row.id, name: row.name, revision: row.revision, ...auxiliaryPayload(row), questions: [...row.questions],
+      coordinates: rowCoordinates(row.coordinates),
+      settings: {
+        ...(row.loads ? { outputs: { loads: true } } : {}),
+        ...(row.delivery ? { time_outputs: { delivery: true, tables_at: [] } } : {}),
+      },
+      ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}),
+      ...buildTimeout,
+    }));
+    starting = true;
+    ++refreshRevision;
+    const previous = job;
+    followDemo = false;
+    batchError.hidden = true;
+    updateRun();
+    try {
+      const started = await context.request("/jobs", { rows });
+      if (context.signal.aborted) return;
+      stopWatching();
+      job = started;
+      renderJob();
+      connect();
+      root.querySelector("#project-progress-heading").focus();
+      refreshProject();
+    } catch (error) {
+      job = previous;
+      if (!context.signal.aborted) {
+        batchError.replaceChildren(...errorMessage(error));
+        if (error.code === "conflict") {
+          batchError.append(element("p", {}, "Reopen a changed source from Files, then select it again for the batch.",
+            rows.some(row => row.inputs.length || row.libraries.length || row.results.length)
+              ? " To accept a changed auxiliary file, clear its checkbox and select it again." : ""));
+        }
+        batchError.hidden = false;
+        context.status(error.message, { error: true });
+      }
+    } finally {
+      starting = false;
+      if (!context.signal.aborted) updateRun();
+      flushRefresh();
+    }
+  }
+
+  const cancel = button("Cancel batch", cancelJob);
+  const reconnect = button("Reconnect", () => connect());
+  const refresh = button("Refresh results", () => refreshProject());
+  progressActions.append(cancel, reconnect, refresh);
+
+  function renderJob() {
+    jobArea.hidden = !job;
+    editor.setBlocked(active(job) || starting);
+    if (!job) return;
+    const status = readable(job.status);
+    if (jobStatus.textContent !== status) {
+      jobStatus.textContent = status;
+      jobStatus.dataset.tone = tone(job.status) ?? "";
+    }
+    const published = job.rows.filter(row => row.state === "published").length;
+    const count = `${published} of ${job.rows.length} published`;
+    if (jobCount.textContent !== count) jobCount.textContent = count;
+    const current = job.rows.find(row => row.state === "started");
+    const note = [
+      disconnected ? (streamError || "Progress connection closed") : "",
+      job.reason,
+      active(job) && current ? `${current.name} · ${readable(current.stage ?? current.state)}` : "",
+    ].filter(Boolean).join(" · ");
+    if (jobNote.textContent !== note) jobNote.textContent = note;
+    jobNote.hidden = !note;
+    if (jobDetails.open) renderJobDetails();
+    cancel.hidden = !active(job);
+    cancel.disabled = cancelling || job.status !== "running";
+    reconnect.hidden = !disconnected || !active(job);
+    refresh.hidden = active(job) && !disconnected;
+  }
+
+  function renderJobDetails() {
+    if (!job || !jobDetails.open) return;
+    jobLocation.set(job.location ?? "");
+    jobRows.replaceChildren(...job.rows.map(row => element("li", {},
+      element("strong", {}, row.name),
+      element("span", { "data-tone": tone(row.status) }, [row.stage, row.state, row.status]
+        .filter(Boolean).map(readable).join(" · ")))));
+  }
+
+  function stopWatching() {
+    clearTimeout(retryTimer);
+    watch?.abort();
+    watch = undefined;
+    disconnected = false;
+    streamError = "";
+  }
+
+  function maybeOpenDemo() {
+    const selection = project?.selection;
+    if (!followDemo || active(job) || editor.dirty() || editor.source || !selection) return;
+    const { row_id: row, question, case_index, study_index, run_index } = selection;
+    if (case_index != null && context.hasView("cases")) {
+      openChecked(row, question, { case: { row, question, offset: case_index } }, "cases");
+    } else if (study_index != null && run_index != null && context.hasView("timeline")) {
+      openChecked(row, question, { time: { study_index, run_index } }, "timeline");
+    }
+  }
+
+  function accept(snapshot) {
+    if (snapshot.id !== job?.id || snapshot.revision <= job.revision) return;
+    const published = new Set(job.rows.filter(row => row.state === "published").map(row => row.id));
+    job = snapshot;
+    disconnected = false;
+    renderJob();
+    if (!active(snapshot)) {
+      stopWatching();
+      refreshProject();
+    } else if (snapshot.rows.some(row => row.state === "published" && !published.has(row.id))) {
+      refreshProject();
+    }
+  }
+
+  async function connect(retry = false) {
+    if (!active(job) || watch) return;
+    clearTimeout(retryTimer);
+    const operation = new AbortController();
+    watch = operation;
+    const id = job.id;
+    try {
+      for await (const snapshot of context.stream(`/jobs/${encodeURIComponent(id)}/events`, { signal: operation.signal })) {
+        if (operation.signal.aborted || context.signal.aborted || id !== job?.id) return;
+        const reconnected = disconnected;
+        disconnected = false;
+        streamError = "";
+        accept(snapshot);
+        if (!active(job)) return;
+        if (reconnected) renderJob();
+      }
+    } catch (error) {
+      if (!operation.signal.aborted && !context.signal.aborted && id === job?.id) streamError = error.message;
+    } finally {
+      if (watch === operation) watch = undefined;
+    }
+    if (operation.signal.aborted || context.signal.aborted || id !== job?.id || !active(job)) return;
+    disconnected = true;
+    renderJob();
+    if (!retry) retryTimer = setTimeout(() => connect(true), 1000);
+  }
+
+  async function cancelJob() {
+    if (cancelling || job?.status !== "running") return;
+    const id = job.id;
+    if (document.activeElement === cancel) root.querySelector("#project-progress-heading").focus();
+    cancelling = true;
+    renderJob();
+    try {
+      const snapshot = await context.request(`/jobs/${encodeURIComponent(id)}/cancel`, {});
+      if (!context.signal.aborted) accept(snapshot);
+    } catch (error) {
+      report(error);
+    } finally {
+      cancelling = false;
+      if (!context.signal.aborted) renderJob();
+    }
+  }
+
+  updateProject(project, { publish: false });
+  if (active(job)) {
+    connect();
+    refreshProject();
+  }
+  return () => {
+    stopWatching();
+    selectionRead?.abort();
+  };
+}

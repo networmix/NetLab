@@ -17,7 +17,7 @@ from .artifacts import fingerprint
 if TYPE_CHECKING:
     from netlab_model import Model, RequestUnits, Source
 
-    from .results import Run
+    from .results import Run, StaticSelection, TimeSelection
 
 RUN_SCHEMA = "netlab-run/3"
 # The statuses run_jobs publishes; only a completed row has answers.
@@ -44,8 +44,8 @@ OUTPUTS = frozenset(
 _ENGINES = {"netgraph": ("ngraph", "netgraph-core"), "netlab-sim": ("netlab-sim",)}
 
 
-class _PublicationError(ValueError):
-    """The producer returned invalid evidence for a row."""
+class PublicationError(ValueError):
+    """A row could not be published."""
 
 
 def _digest(data: bytes) -> str:
@@ -236,28 +236,64 @@ def _input_name(entry: object) -> bool:
 
 def _readable_issue(issue: object) -> bool:
     """An issue with a rule, and the message and places the command prints."""
-    if not isinstance(issue, dict) or not _input_name(issue.get("rule")):
+    from .results import Issue, _path_step
+
+    if (
+        not isinstance(issue, dict)
+        or issue.keys() - Issue.__annotations__.keys()
+        or not _input_name(issue.get("rule"))
+    ):
         return False
     if "message" in issue and not isinstance(issue["message"], str):
         return False
-    if "elements" in issue and not isinstance(issue["elements"], list):
-        return False
+    for field in ("elements", "names"):
+        if field in issue and (
+            not isinstance(issue[field], list)
+            or not all(isinstance(name, str) for name in issue[field])
+            or (field == "names" and (not issue[field] or not all(issue[field])))
+        ):
+            return False
     if issue.get("missing_rule") is not None and not _input_name(issue["missing_rule"]):
         return False
-    if "applied" in issue and (
-        issue["applied"] is not None or "requested" not in issue
-    ):
+    if ("applied" in issue) != ("requested" in issue) or issue.get(
+        "applied"
+    ) is not None:
         return False
     places = issue.get("places", [])
     return isinstance(places, list) and all(
         isinstance(place, dict)
-        and _input_name(place.get("source"))
-        and type(place.get("line")) is int
+        and place.keys() == {"source", "line", "column", "key_path"}
+        and _input_name(place["source"])
+        and type(place["line"]) is int
         and place["line"] >= 0
-        and (not place["line"] or type(place.get("column")) is int)
-        and ("key_path" not in place or isinstance(place["key_path"], list))
+        and type(place["column"]) is int
+        and place["column"] >= 0
+        and isinstance(place["key_path"], list)
+        and all(_path_step(step, rule=issue["rule"]) for step in place["key_path"])
         for place in places
     )
+
+
+def _check_rejected_issues(record: dict) -> None:
+    from .results import _rejected_field
+
+    rejected = record.get("rejected_settings", {})
+    if not rejected:
+        return
+    attributed = set()
+    message = "rejected_settings must match the row's process-input issues"
+    for issue in record["issues"]:
+        field = _rejected_field(issue, record["row"])
+        if field not in rejected:
+            continue
+        if field in attributed or (
+            "requested" in issue
+            and not _same_typed(issue["requested"], rejected[field]["requested"])
+        ):
+            raise ValueError(message)
+        attributed.add(field)
+    if attributed != rejected.keys():
+        raise ValueError(message)
 
 
 def _time_runs(observation: dict):
@@ -269,10 +305,9 @@ def _time_runs(observation: dict):
 
 def _complete_time_window(row: dict) -> bool:
     run = row["run"]
-    return run["status"] in {"converged", "deadline_exceeded"} and run["covered"] == [
-        0,
-        run["horizon"],
-    ]
+    return run["status"] in {"converged", "deadline_exceeded"} and tuple(
+        map(Fraction, run["covered"])
+    ) == (0, Fraction(run["horizon"]))
 
 
 def _time_captures(observation: dict) -> list[dict]:
@@ -347,87 +382,122 @@ def _check_document(question: dict, provenance: dict, solver: str) -> dict:
     return answers[0]
 
 
-def _check_static_answer(question: dict, record: dict) -> dict:
-    """A NetGraph answer, and the reference costs a computed placement keeps.
+_CASE_READINGS = {"edge_flows", "edge_reservations", "residual"}
+_ROW_READINGS = _CASE_READINGS | {
+    "min_cut",
+    "saturated_boundary_edges",
+    "cost_distribution",
+}
+_DELIVERY_READINGS = {
+    "by_source": "by_source",
+    "by_tunnel": "by_tunnel",
+    "plan": "plan",
+    "edge_drops": "drops_by_edge",
+}
 
-    The costs are present exactly when the row's outputs ask for
-    ``reference_cost`` and the answer is a computed placement: one least
-    healthy path cost (or ``None`` for an unreachable row) per placement row
-    of each answered case, in row order.
-    """
+
+def _check_readings(
+    question: dict, data: dict, where: str, expected: set[str], fields: set[str]
+) -> None:
+    present = data.keys() & fields
+    if missing := expected - present:
+        raise _invalid(
+            question, f"{where}.{min(missing)}", "is required by settings.outputs"
+        )
+    if extra := present - expected:
+        raise _invalid(
+            question, f"{where}.{min(extra)}", "was not requested by settings.outputs"
+        )
+
+
+def _check_static_answer(question: dict, record: dict) -> dict:
+    """Check which diagnostics the producer publishes at each answer coordinate."""
     observation, expected = question["observation"], question["expected"]
     answer = _check_document(question, record["provenance"], "netgraph")
     result = answer["result"]
     kind = result["kind"]
-    outputs = record["settings"]["outputs"]
+    outputs = record["settings"]["outputs"].keys()
+    cost_requested = "reference_cost" in outputs and kind == "placement"
     costs = observation.get("reference_cost")
-    if (costs is not None) != ("reference_cost" in outputs and kind == "placement"):
+    if cost_requested != ("reference_cost" in observation):
         raise _invalid(
             question, "observation.reference_cost", "does not match the row's outputs"
         )
-    if costs is None:
-        if "reference_cost_sha256" in expected:
-            raise _invalid(question, "expected.reference_cost_sha256")
-    elif (
-        fingerprint(costs) != expected.get("reference_cost_sha256")
-        or not isinstance(costs, list)
+    if cost_requested != ("reference_cost_sha256" in expected):
+        raise _invalid(question, "expected.reference_cost_sha256")
+    if cost_requested and (
+        not isinstance(costs, list)
         or any(
             cost is not None and (type(cost) is not int or cost < 0) for cost in costs
         )
+        or fingerprint(costs) != expected["reference_cost_sha256"]
     ):
         raise _invalid(question, "observation.reference_cost")
     if kind == "replay":
-        if outputs.keys() - {"edge_flows", "loads", "reference_cost"}:
+        if outputs - {"edge_flows", "loads", "reference_cost"}:
             raise _invalid(
                 question, "settings.outputs", "cannot give these readings for replay"
             )
-        _check_replay(question, result)
+        _check_replay(
+            question, result, require_flows=bool(outputs & {"loads", "edge_flows"})
+        )
         return answer
     if "loads" in outputs and kind != "placement":
         raise _invalid(
             question, "settings.outputs.loads", "requires a computed placement"
         )
-    required = outputs.keys() & {"edge_flows", "cost_distribution"}
-    if costs is not None or required or "loads" in outputs:
-        for study_index, study in enumerate(result["studies"]):
-            for case in study["cases"]:
-                if "failed" in case:
-                    continue
-                rows = (
-                    case.get("pairs", ())
-                    if kind == "max_flow"
-                    else case.get("rows", ())
-                )
-                where = f"observation.document result.studies[{study_index}].cases[{case['index']}]"
+    row_fields = _ROW_READINGS | ({"loads"} if kind == "max_flow" else set())
+    row_readings = outputs & _ROW_READINGS
+    if kind == "max_flow" and "edge_flows" in outputs:
+        row_readings.add("loads")
+    delivery_fields = set(_DELIVERY_READINGS)
+    delivery_readings = {
+        field for field, flag in _DELIVERY_READINGS.items() if flag in outputs
+    }
+    placement_loads = {"loads"} if outputs & {"loads", "edge_flows"} else set()
+    for study_index, study in enumerate(result["studies"]):
+        for case in study["cases"]:
+            if "failed" in case:
+                continue
+            where = f"observation.document result.studies[{study_index}].cases[{case['index']}]"
+            row_key = "pairs" if kind == "max_flow" else "rows"
+            rows = case.get(row_key, ())
+            if kind == "placement":
                 if costs is not None and len(rows) != len(costs):
                     raise _invalid(
                         question,
                         "observation.reference_cost",
                         f"does not give one cost per placement row of case {case['index']}",
                     )
-                if "loads" in outputs and any(
-                    "loads" not in scope for scope in case["scopes"]
-                ):
-                    raise _invalid(
+                _check_readings(
+                    question, case, where, outputs & _CASE_READINGS, _CASE_READINGS
+                )
+                for index, scope in enumerate(case["scopes"]):
+                    _check_readings(
                         question,
-                        f"{where}.scopes.loads",
-                        "is required by settings.outputs",
+                        scope,
+                        f"{where}.scopes[{index}]",
+                        placement_loads,
+                        {"loads"},
                     )
-                if required:
-                    row_field = "pairs" if kind == "max_flow" else "rows"
-                    for index, row in enumerate(rows):
-                        if missing := required - row.keys():
-                            flag = sorted(missing)[0]
-                            raise _invalid(
-                                question,
-                                f"{where}.{row_field}[{index}].{flag}",
-                                "is required by settings.outputs",
-                            )
+            for index, row in enumerate(rows):
+                at = f"{where}.{row_key}[{index}]"
+                _check_readings(question, row, at, row_readings, row_fields)
+                _check_readings(
+                    question,
+                    row["result"],
+                    f"{at}.result",
+                    delivery_readings,
+                    delivery_fields,
+                )
     return answer
 
 
 def _check_time_answer(
-    question: dict, record: dict, units: RequestUnits
+    question: dict,
+    record: dict,
+    units: RequestUnits,
+    time_outputs: TimeSelection | None,
 ) -> tuple[dict, list, bool]:
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
@@ -454,9 +524,11 @@ def _check_time_answer(
         raise _invalid(
             question, "observation.time_metrics", "does not match the answer"
         )
-    options = record["settings"].get("time_outputs", {})
     model = record["provenance"]["model"]
-    offsets = [Fraction(at) for at in options.get("tables_at", ())]
+    offsets = (
+        [] if time_outputs is None else [Fraction(at) for at in time_outputs.tables_at]
+    )
+    delivery = time_outputs is not None and time_outputs.delivery
     complete = True
     for _, row in _time_runs(observation):
         for field, expected_unit in (
@@ -478,13 +550,15 @@ def _check_time_answer(
                 "observation.document context.model",
                 "does not match the model",
             )
-        if ("delivery" in row) != options.get("delivery", False):
+        if ("delivery" in row) != delivery:
             raise _invalid(
                 question,
                 "observation.document delivery",
                 "does not match settings.time_outputs",
             )
-        if [Fraction(at["instant"]) for at in row.get("tables_at", ())] != offsets:
+        if ("tables_at" in row) != bool(offsets) or [
+            Fraction(at["instant"]) for at in row.get("tables_at", ())
+        ] != offsets:
             raise _invalid(
                 question,
                 "observation.document tables_at",
@@ -539,7 +613,11 @@ _RECORD_DIGEST = re.compile(r"[0-9a-f]{64}").fullmatch
 _SOURCE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}").fullmatch
 
 
-def _check_settings(record: dict) -> None:
+def _check_settings(
+    record: dict,
+) -> tuple[StaticSelection | None, TimeSelection | None]:
+    from .results import _read_static_settings, _read_time_settings
+
     settings = record.get("settings")
     if not isinstance(settings, dict):
         raise ValueError("settings must be an object")
@@ -579,31 +657,20 @@ def _check_settings(record: dict) -> None:
     workers = settings.get("workers")
     if "workers" not in rejected and (type(workers) is not int or workers < 1):
         raise ValueError("settings.workers must be a positive integer")
-    outputs = settings.get("outputs")
-    if "outputs" not in rejected and (
-        not isinstance(outputs, dict)
-        or outputs.keys() - OUTPUTS
-        or any(flag is not True for flag in outputs.values())
-    ):
-        raise ValueError("settings.outputs must contain only enabled publishable flags")
+    static_selection = (
+        None
+        if "outputs" in rejected
+        else _read_static_settings(settings.get("outputs"))
+    )
     if "price_equipment" in settings and "price_equipment" not in rejected:
         if settings["price_equipment"] is not True:
             raise ValueError("settings.price_equipment must be true when present")
-    if "time_outputs" in settings and "time_outputs" not in rejected:
-        time = settings["time_outputs"]
-        if not isinstance(time, dict) or time.keys() != {"delivery", "tables_at"}:
-            raise ValueError("settings.time_outputs must give delivery and tables_at")
-        if type(time["delivery"]) is not bool:
-            raise ValueError("settings.time_outputs.delivery must be a boolean")
-        if not isinstance(time["tables_at"], list) or any(
-            type(at) not in (int, float, str)
-            or type(at) is float
-            and not math.isfinite(at)
-            or type(at) is str
-            and _exact(at) is None
-            for at in time["tables_at"]
-        ):
-            raise ValueError("settings.time_outputs.tables_at must give exact offsets")
+    time_selection = (
+        _read_time_settings(settings["time_outputs"])
+        if "time_outputs" in settings and "time_outputs" not in rejected
+        else None
+    )
+    return static_selection, time_selection
 
 
 def _check_files(files: object, label: str, kinds: set[str]) -> list[dict]:
@@ -711,12 +778,14 @@ def _checked_model(provenance: dict) -> Model:
     return model
 
 
-def _check_sources(provenance: dict) -> None:
+def _check_sources(provenance: dict, *, required: bool) -> None:
     count = provenance.get("results_count")
-    if type(count) is not int or count < 0:
+    if (required or "results_count" in provenance) and (
+        type(count) is not int or count < 0
+    ):
         raise ValueError("provenance.results_count must be a nonnegative integer")
     files = _check_files(
-        provenance.get("input_files"),
+        provenance.get("input_files", None if required else []),
         "provenance.input_files",
         {"model", "library", "results"},
     )
@@ -724,14 +793,18 @@ def _check_sources(provenance: dict) -> None:
     for index, item in enumerate(files):
         if item["kind"] == "results":
             slot = item.get("input")
-            if type(slot) is not int or not prior < slot < count:
+            if (
+                type(slot) is not int
+                or slot <= prior
+                or (count is not None and slot >= count)
+            ):
                 raise ValueError(
                     f"provenance.input_files[{index}].input is not an increasing results slot"
                 )
             prior = slot
         elif "input" in item or prior >= 0:
             raise ValueError(f"provenance.input_files[{index}] is out of source order")
-    tables = provenance.get("tables")
+    tables = provenance.get("tables", None if required else [])
     if not isinstance(tables, list):
         raise ValueError("provenance.tables must be a list")
     prior = -1
@@ -745,7 +818,11 @@ def _check_sources(provenance: dict) -> None:
             raise ValueError(f"{label} must give a name and input slot")
         slot = table["input"]
         if slot is not None:
-            if type(slot) is not int or not max(0, prior) <= slot < count:
+            if (
+                type(slot) is not int
+                or slot < max(0, prior)
+                or (count is not None and slot >= count)
+            ):
                 raise ValueError(f"{label}.input is not an ordered results slot")
             prior = slot
         elif prior >= 0:
@@ -760,8 +837,25 @@ def _check_sources(provenance: dict) -> None:
         for field in ("view_digest", "producer", "case", "captures"):
             if field not in table:
                 raise ValueError(f"{label}.{field} is missing")
-        if not isinstance(table["captures"], list):
-            raise ValueError(f"{label}.captures must be a list")
+        for field in ("view_digest", "producer"):
+            if table[field] is not None and not _input_name(table[field]):
+                raise ValueError(f"{label}.{field} must be text or null")
+        if table["case"] is not None and not isinstance(table["case"], dict):
+            raise ValueError(f"{label}.case must be an object or null")
+        if not isinstance(table["captures"], list) or any(
+            not isinstance(capture, dict)
+            or capture.keys() != {"context", "moment", "time_unit"}
+            or not isinstance(capture["context"], dict)
+            or not _input_name(capture["time_unit"])
+            or type(capture["moment"]) not in (int, float, str)
+            or (
+                type(capture["moment"]) is float
+                and not math.isfinite(capture["moment"])
+            )
+            or (type(capture["moment"]) is str and _exact(capture["moment"]) is None)
+            for capture in table["captures"]
+        ):
+            raise ValueError(f"{label}.captures has invalid entries")
 
 
 def _check_packages(packages: object, label: str) -> None:
@@ -815,11 +909,17 @@ def _check_question_shape(question: dict) -> None:
         raise _invalid(question, "status", "does not match issues or missing_inputs")
 
 
-def _check_replay(question: dict, result: dict) -> None:
+def _check_replay(question: dict, result: dict, *, require_flows: bool) -> None:
     for index, study in enumerate(result["studies"]):
         for case in study["cases"]:
             if "failed" in case:
                 continue
+            if require_flows and "edge_flows" not in case:
+                raise _invalid(
+                    question,
+                    f"observation.document result.studies[{index}].cases[{case['index']}].edge_flows",
+                    "is required by settings.outputs",
+                )
             sums = dict.fromkeys((demand["demand"] for demand in case["demands"]), 0)
             for pair in case["pairs"]:
                 sums[pair["demand"]] += pair["delivered_units"]
@@ -837,6 +937,7 @@ def _check_answers(
     model: Model,
     order: tuple[str, ...],
     record: dict,
+    time_outputs: TimeSelection | None,
 ) -> tuple[list, bool, bool]:
     from netlab_model import (
         State,
@@ -852,6 +953,10 @@ def _check_answers(
     seed_column = table.get_column("seed")
     iteration_column = table.get_column("iterations")
     rows = {name: index for index, name in enumerate(table.addresses)}
+    if time_outputs is not None and not any(
+        kind_column.value_at(rows[name]) == "loss_over_time" for name in order
+    ):
+        raise ValueError("settings.time_outputs requires a selected time question")
     dependencies = question_dependencies(model)
     units = (
         resolved_network(model).units
@@ -905,6 +1010,22 @@ def _check_answers(
             _check_question_shape(question)
             status = question["status"]
             if status == "refused":
+                for issue in question["issues"]:
+                    if issue["rule"] != "unpublishable-output":
+                        continue
+                    places = issue.get("places", [])
+                    path = places[0]["key_path"] if len(places) == 1 else []
+                    if (
+                        len(path) != 2
+                        or path[0] != "outputs"
+                        or type(path[1]) is not str
+                        or path[1] not in record["settings"]["outputs"]
+                        or places[0]["source"] != "<outputs>"
+                        or issue.get("elements") != [name]
+                    ):
+                        raise _invalid(
+                            question, "issues", "must identify a requested output"
+                        )
                 complete = False
                 continue
             own, producer = references(name)
@@ -972,10 +1093,20 @@ def _check_answers(
                 timed = True
                 for path, field_type in _TIME_ENVELOPE:
                     _required(question, path, field_type)
-                answer, observed, covered = _check_time_answer(question, record, units)
+                if "reference_cost" in question["observation"]:
+                    raise _invalid(question, "observation.reference_cost")
+                if "reference_cost_sha256" in question["expected"]:
+                    raise _invalid(question, "expected.reference_cost_sha256")
+                answer, observed, covered = _check_time_answer(
+                    question, record, units, time_outputs
+                )
                 captures.extend(observed)
                 complete &= covered
             else:
+                for path, _ in _TIME_ENVELOPE:
+                    section, field = path.split(".")
+                    if field in question[section]:
+                        raise _invalid(question, path, "requires a time answer")
                 answer = _check_static_answer(question, record)
                 result = answer["result"]
                 if kind == "placement":
@@ -1040,15 +1171,18 @@ def _check_answers(
     return captures, complete, timed
 
 
-def _check_record(record: dict) -> tuple[Model | None, bool, bool]:
+def _check_record(
+    record: dict,
+) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
     from netlab_model import question_order
 
     if not isinstance(record, dict) or record.get("schema") != RUN_SCHEMA:
         raise ValueError(f"expected a {RUN_SCHEMA} record")
     if record.get("status") not in STATUSES:
         raise ValueError("status is missing or invalid")
-    if not _input_name(record.get("row")):
-        raise ValueError("row must be a nonempty string")
+    row = record.get("row")
+    if not isinstance(row, str) or not row.strip():
+        raise ValueError("row must be a nonblank string")
     coordinates = record.get("coordinates")
     if not isinstance(coordinates, dict):
         raise ValueError("coordinates must be an object")
@@ -1061,8 +1195,9 @@ def _check_record(record: dict) -> tuple[Model | None, bool, bool]:
             raise ValueError(f"coordinates[{key!r}] must be a finite JSON scalar")
     completed = record["status"] == "completed"
     _check_elapsed(record, "duration", "record")
-    _check_settings(record)
+    outputs, time_outputs = _check_settings(record)
     _check_issue_list(record.get("issues"), "issues", required=not completed)
+    _check_rejected_issues(record)
     questions = record.get("questions")
     if not isinstance(questions, list) or (not completed and questions):
         raise ValueError("questions does not match the run status")
@@ -1088,8 +1223,37 @@ def _check_record(record: dict) -> tuple[Model | None, bool, bool]:
             raise ValueError(
                 f"build step {final_step['name']!r} output_digest does not match the model document"
             )
+    _check_sources(provenance, required=completed)
+    if completed or "packages" in provenance:
+        _check_packages(provenance.get("packages"), "provenance.packages")
+    if (completed or "failure_laws" in provenance) and not isinstance(
+        provenance.get("failure_laws"), dict
+    ):
+        raise ValueError("provenance.failure_laws must be an object")
+    metrics = provenance.get("metrics", None if completed else {})
+    if not isinstance(metrics, dict) or not all(
+        _input_name(name) and _input_name(version) for name, version in metrics.items()
+    ):
+        raise ValueError("provenance.metrics must map metric names to versions")
+    if "time_metrics" in metrics:
+        from .metrics.time import TIME_METRICS_VERSION
+
+        if metrics["time_metrics"] != TIME_METRICS_VERSION:
+            raise ValueError(
+                "provenance.metrics.time_metrics does not match the implementation"
+            )
+    if "equipment_totals" in provenance:
+        if record["settings"].get("price_equipment") is not True:
+            raise ValueError(
+                "provenance.equipment_totals requires settings.price_equipment"
+            )
+        priced_totals(provenance["equipment_totals"])
     if not completed:
-        return model, False, False
+        if {"time_captures", "time_metrics_version"} & provenance.keys():
+            raise ValueError(
+                "provenance.time_captures and time_metrics_version require a time answer"
+            )
+        return model, False, False, outputs, time_outputs
     if model is None:
         raise ValueError("provenance.model is missing")
     if "requested_questions" not in record or any(
@@ -1105,38 +1269,16 @@ def _check_record(record: dict) -> tuple[Model | None, bool, bool]:
         raise ValueError(
             f"requested_questions and questions must match model order {list(ordered)!r}"
         )
-    _check_sources(provenance)
-    _check_packages(provenance.get("packages"), "provenance.packages")
-    if not isinstance(provenance.get("failure_laws"), dict):
-        raise ValueError("provenance.failure_laws must be an object")
-    metrics = provenance.get("metrics")
-    if not isinstance(metrics, dict) or not all(
-        _input_name(name) and _input_name(version) for name, version in metrics.items()
-    ):
-        raise ValueError("provenance.metrics must map metric names to versions")
-    if "time_metrics" in provenance["metrics"]:
-        from .metrics.time import TIME_METRICS_VERSION
-
-        if provenance["metrics"]["time_metrics"] != TIME_METRICS_VERSION:
-            raise ValueError(
-                "provenance.metrics.time_metrics does not match the implementation"
-            )
-    if "equipment_totals" in provenance:
-        if record["settings"].get("price_equipment") is not True:
-            raise ValueError(
-                "provenance.equipment_totals requires settings.price_equipment"
-            )
-        priced_totals(provenance["equipment_totals"])
-    captures, complete, timed = _check_answers(model, ordered, record)
+    captures, complete, timed = _check_answers(model, ordered, record, time_outputs)
     if (
-        (timed and "time_captures" not in provenance)
+        timed != ("time_captures" in provenance)
         or not _same_typed(provenance.get("time_captures", []), captures)
         or (not timed and "time_metrics_version" in provenance)
     ):
         raise ValueError(
             "provenance.time_captures or time_metrics_version does not match the observations"
         )
-    return model, complete, timed
+    return model, complete, timed, outputs, time_outputs
 
 
 def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
@@ -1235,12 +1377,12 @@ def _seal_record(record: dict) -> Run:
     try:
         with _located(f"Record {record.get('row')!r}"):
             record["schema"] = RUN_SCHEMA
-            model, complete, timed = _check_record(record)
+            model, complete, timed, outputs, time_outputs = _check_record(record)
             record["reuse_key"] = _reuse_key(record, complete, timed)
             record["content_sha256"] = _content_digest(record)
-            return _from_record(record, model)
+            return _from_record(record, model, outputs, time_outputs)
     except ValueError as error:
-        raise _PublicationError(str(error)) from error
+        raise PublicationError(str(error)) from error
 
 
 def _decode_record(record: dict) -> Run:
@@ -1249,7 +1391,7 @@ def _decode_record(record: dict) -> Run:
 
     label = f"Record {record.get('row')!r}" if isinstance(record, dict) else "Record"
     with _located(label):
-        model, complete, timed = _check_record(record)
+        model, complete, timed, outputs, time_outputs = _check_record(record)
         reuse = record.get("reuse_key", False)
         if reuse is not None and (
             not isinstance(reuse, str) or reuse != _reuse_key(record, complete, timed)
@@ -1257,7 +1399,7 @@ def _decode_record(record: dict) -> Run:
             raise ValueError("reuse_key does not match the checked inputs")
         if record.get("content_sha256") != _content_digest(record):
             raise ValueError("content_sha256 does not match the record")
-        return _from_record(record, model)
+        return _from_record(record, model, outputs, time_outputs)
 
 
 def _json_object(pairs: list[tuple[str, object]]) -> dict:

@@ -10,8 +10,8 @@ Save each example as a Python script and run it so the spawned workers
 can import it.
 
 Name every metric and claim before running the rows. Records keep the metric
-versions they ran for, and `measure` and `compare` refuse a report that asks
-for others.
+versions they ran for. For a comparison you can reopen and pass to another
+client, submit a declared [study plan](study_plan.md).
 
 ```python
 from pathlib import Path
@@ -127,8 +127,15 @@ Each metric has status `established` with a `value`, or
 `not established` with a `reason`. Metrics follow the report's order. What
 the run did not yield is not established, for example when a row timed out,
 a prerequisite was missing or a search reached only a lower bound.
-Independent metrics can still be established from a valid run. `measure`
-rejects a completed run made with different readings or metric versions.
+Independent metrics can still be established from a valid run. On a
+completed published run, `measure` requires the declared versions of the
+requested metrics and enough output evidence, including any exact capture
+instants requested. It allows extra readings and ignores the paired
+inference version. On a live `run` it can preview `delivered`,
+`alpha_star`, `bac` and `time_metrics` from available evidence without
+claiming versions. Missing publication-only evidence leaves the relevant
+metrics unavailable. Formal comparison and `check_row` require
+checked publications.
 `read_run` validates the whole record, including answers the report does
 not select. A structurally invalid record raises `ValueError` before any
 metrics can be read.
@@ -139,9 +146,10 @@ metrics can be read.
 |---|---|---|
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
-| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, its floating-point area and bandwidth shares, with the healthy delivery and unit. For the exact area, use [`placement_bandwidth`](../metrics.md#verdicts-in-a-model-study). |
+| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, exact area and bandwidth shares, with the healthy delivery and unit. |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
+| `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
 
 Use the model's [question selectors](python.md#select-questions) in
 `ModelJob.names` and in the report. Leave the job's selection empty to run
@@ -203,17 +211,26 @@ For example, set `report["outputs"] = Outputs(edge_flows=True)` before
 calling `readings(report)`. Use the outcome's `evidence` to inspect the
 published diagnostic detail.
 
+For time metrics, use
+`readings({"metrics": ["time_metrics"], "loss_over_time": "/timed"})`.
+Add a `time_outputs` entry with a `TimeSelection` to request delivery
+intervals or forwarding captures. Claims can select
+`time_metrics.worst_loss`, `time_metrics.weighted_loss` or
+`time_metrics.largest_convergence`.
+
 ## Pairing and results
 
 For recipes with gravity or hose traffic, install
 `netlab-topogen[geography]` as described in the [command-line
 guide](cli.md#build-and-run-generated-models).
 
-Use `compare(batch.plan, batch, report=report)` to check and compare the
-rows from one batch. The report names the `axis` and `baseline`. The
-plan records what each job was expected to run. For a recipe, NetLab
-retains the effective model, ordered step trace and build inputs in
-`batch.plan` before solving.
+Use `compare(batch.plan, batch, report=report)` when you supplied the
+ordinary jobs independently and already trust the producer of the
+records. The check binds the records to those jobs. A record with a
+resealed answer can still pass job membership. For handed-off evidence
+or a declared study, use the [study plan](study_plan.md) with its report
+and publication receipts. Reopening it for comparison requires the
+independently retained digest. Pass the whole plan, including refusals.
 
 For generated or prebuilt pairs, set `shared_through=None` when the
 variants share the starting model and may diverge at the first step.
@@ -257,12 +274,8 @@ if __name__ == "__main__":
 The example prints `10 20`. Both healthy routes prefer the direct WAN
 link. When that link fails the other can carry the same amount.
 
-For later comparisons, keep the effective jobs' documents, build traces,
-build input facts, coordinates and settings separately from the result
-files. Keep the original paths and bytes for file inputs. Reconstruct the
-plan from those saved job inputs. Opening a result needs only the result
-file. Checking that it belongs to a plan also checks the independently
-supplied inputs.
+For later comparisons, [save the declared study](study_plan.md#save-the-study)
+and keep its digest separately.
 
 `check_row(job, result)` binds the row name and typed coordinates.
 For a completed row it also checks the effective model, selected
@@ -280,9 +293,13 @@ establish shared build evidence. A prebuilt trace alone does not
 establish an installation identity for reuse.
 
 `compare` returns each row's measurements as in `measure`, the baseline
-and variant job names in each pair, and the named claims. A row reading that is not established
-gives a reason instead of a number. An established reading can also carry a
-`reason` for missing failure statistics or infinite reliable rates.
+and variant job names in each planned pair, and the named claims. A
+claim's `n` counts its planned pairs, including any with unusable readings.
+A row reading that is not established gives a `reason`. An established
+reading can also carry a `reason` for missing failure statistics or
+infinite reliable rates. A partly established time metric keeps known
+quantities in `value` and uses `None` for missing components. Its
+`reasons` mapping explains each missing component.
 
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
@@ -293,7 +310,15 @@ claim's result records it. Leave `claims`, `family` and `significance` out of
 a report with no claims. All answers used by a claim must
 use the same rate unit, even for shares, scales or stretch. `compare`
 checks units before reading values and names conflicting rows and units.
+Every time claim, including convergence, also requires matching time
+units and equal exact horizons. For example, a 2 Gb/s outage on
+`[1, 5)` loses 4 over `[0, 3)` and 8 over `[0, 5)` in rate × time
+units. You can measure either run on its own. Comparing these windows
+as a time claim raises an error naming the claim, rows and windows.
 A row without an answer contributes no unit or metric value.
+Comparison requires exact declared settings and metric versions,
+including the order and types of capture offsets and paired version
+`"3"` for claims. A record with paired version `"2"` retains that version.
 Without enough complete pairs there is no p-value.
 Equivalence needs a positive `equivalence_margin`, not just a failure to
 show a difference.

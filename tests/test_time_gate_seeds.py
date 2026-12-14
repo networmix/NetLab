@@ -1,5 +1,6 @@
 """Maintenance decisions and reproducible draw seeds through the real engines."""
 
+import hashlib
 import json
 import os
 import re
@@ -20,8 +21,8 @@ from ngraph import Outputs
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.cli import _seeded_models
 from netlab.jobs import _publish
+from netlab.pipeline import preview
 from tests.record_samples import with_wheel_identities
 
 pytest.importorskip("netlab_sim")
@@ -36,9 +37,14 @@ def documented_time_run(tmp_path):
     root = Path(__file__).resolve().parents[1]
     text = (root / "docs/time_runs.md").read_text()
     shutil.copytree(MODELS, tmp_path / "tests/data/models")
+    # The console script and pytest must import the same NetLab producer.
+    python_path = str(Path(netlab.__file__).resolve().parents[1])
+    if inherited_path := os.environ.get("PYTHONPATH"):
+        python_path += os.pathsep + inherited_path
     env = {
         **os.environ,
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": python_path,
     }
 
     def run(example):
@@ -75,6 +81,30 @@ def test_documented_outage(tmp_path, documented_time_run):
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "netlab.cli",
+            "inspect",
+            str(out / "timed_outage.run.json"),
+            "--question",
+            "/timed",
+            "--timeline",
+            "0",
+            "0",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    timeline = json.loads(result.stdout)["data"]["timeline"]
+    assert timeline["complete"] is True
+    assert timeline["lost"] == {"exact": "4/1", "approx": 4, "unit": ["Gb/s", "s"]}
+    assert timeline["convergence"]["exact"] == "3/1"
 
 
 def _time_study(model, **kwargs):
@@ -215,6 +245,17 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     result = _cli(source, tmp_path / "cli")
     assert result.returncode == 1, result.stderr
     assert "timed: gate_refused" in result.stderr.splitlines()
+    result = _cli(source, tmp_path / "cli", "--json")
+    assert result.returncode == 1, result.stderr
+    response = json.loads(result.stdout)
+    assert response["ok"] is False
+    (issue,) = response["issues"]
+    assert (issue["rule"], issue["question"]) == ("incomplete-window", "timed")
+    assert [instant["exact"] for instant in issue["window"]["covered"]] == [
+        "0/1",
+        "10/1",
+    ]
+    assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
 def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
@@ -244,12 +285,13 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     jobs = [
         ModelJob(
             f"drawn_time__seed{seed}",
-            document,
+            source,
             tmp_path / f"python{seed}.json",
             names="/timed",
             coordinates={"seed": seed},
+            time_seed=seed,
         )
-        for seed, document in _seeded_models(source, ("/timed",), [3, 4]).items()
+        for seed in (3, 4)
     ]
     run_jobs(jobs)
     python = {job.row: json.loads(job.output.read_text()) for job in jobs}
@@ -280,6 +322,10 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
             )
             opened = read_run(out / f"{job.row}.run.json")
             assert opened["/timed"].failure_seeds == (seed,)
+            (input_file,) = opened.input_files
+            assert input_file["path"] == "tests/data/models/drawn_time.yaml"
+            source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            assert input_file["sha256"] == f"sha256:{source_sha256}"
             (question,) = record["questions"]
             assert question["failure_seeds"] == [seed]
             answer = question["observation"]
@@ -384,8 +430,8 @@ def test_a_seeded_model_draws_only_its_drawn_time_questions_anew(tmp_path):
     )
     path = tmp_path / "mixed.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    (seeded,) = _seeded_models(path, (), [3]).values()
-    mixed = netlab.run(nm.build_model(seeded), workers=1)
+    seeded = preview(ModelJob("mixed", path, tmp_path / "unused.json", time_seed=3))
+    mixed = netlab.run(seeded, workers=1)
     assert [
         (name, mixed[name].status, mixed[name].failure_seeds) for name in mixed
     ] == [
@@ -393,6 +439,47 @@ def test_a_seeded_model_draws_only_its_drawn_time_questions_anew(tmp_path):
         ("static", "answered", (9,)),
         ("timed", "answered", (3,)),
     ]
+
+
+@pytest.mark.parametrize("seeds", [(3,), (3, 4)])
+def test_seeded_question_errors_keep_original_places_and_row_context(tmp_path, seeds):
+    authored = yaml.safe_load(DRAWN.read_text())
+    authored["questions"]["bad"] = {"type": "placement"}
+    source = tmp_path / "mixed.yaml"
+    source.write_text(yaml.safe_dump(authored), encoding="utf-8")
+    out = tmp_path / "out"
+    args = [
+        sys.executable,
+        "-B",
+        "-m",
+        "netlab.cli",
+        "run",
+        str(source),
+        "--seeds",
+        *map(str, seeds),
+        "--output-dir",
+        str(out),
+        "--json",
+    ]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1, result.stderr
+    response = json.loads(result.stdout)
+    assert response["ok"] is False
+    assert len(response["issues"]) == len(response["data"]["rows"]) == len(seeds)
+    for seed, issue, row in zip(
+        seeds, response["issues"], response["data"]["rows"], strict=True
+    ):
+        name = f"mixed__seed{seed}"
+        assert row["row"] == issue["row"] == name
+        assert issue["seed"] == str(seed)
+        assert (issue["question"], issue["places"][0]["source"]) == (
+            "bad",
+            str(source),
+        )
+        assert issue["places"][0]["line"] > 0
+        assert f"{name}: bad:" in result.stderr
+        timed = next(q for q in row["questions"] if q["name"] == "timed")
+        assert timed["failure_seeds"] == [str(seed)]
 
 
 @pytest.mark.parametrize("offset", [0.1, Fraction(1, 10)])

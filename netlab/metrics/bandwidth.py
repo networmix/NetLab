@@ -66,6 +66,7 @@ class Availability:
     thresholds: tuple[float, ...]
     event_shares: tuple[float, ...]
     _cumulative_counts: tuple[int, ...]
+    _rank_thresholds: tuple[float | Fraction, ...]
 
     @property
     def draw_count(self) -> int:
@@ -73,8 +74,11 @@ class Availability:
 
     def bw_at(self, probability: float | Fraction) -> float:
         """Largest fraction met by at least this share of draws, not time."""
+        return float(self._bw_at(probability))
+
+    def _bw_at(self, probability: float | Fraction) -> float | Fraction:
         rank = survival_rank(self.draw_count, probability)
-        return self.thresholds[bisect_left(self._cumulative_counts, rank + 1)]
+        return self._rank_thresholds[bisect_left(self._cumulative_counts, rank + 1)]
 
 
 def bandwidth_availability(
@@ -82,19 +86,28 @@ def bandwidth_availability(
 ) -> Availability | None:
     """Normalize once using the reference, with no synthetic draws."""
     observations = _normalized(draws, healthy)
-    if observations is None:
-        return None
-    counts: dict[float, int] = defaultdict(int)
+    return None if observations is None else _availability(observations)
+
+
+def _availability(observations: Iterable[tuple[float | Fraction, int]]) -> Availability:
+    """Index normalized shares in their original precision and project a float curve."""
+    counts: dict[float | Fraction, int] = defaultdict(int)
     for share, count in observations:
         counts[share] += count
     total = sum(counts.values())
-    thresholds = tuple(sorted(counts))
+    rank_thresholds = tuple(sorted(counts))
+    thresholds = []
     cumulative = []
     events = []
     seen = 0
-    for share in thresholds:
-        events.append((total - seen) / total)
+    for share in rank_thresholds:
+        threshold = float(share)
+        if not thresholds or threshold != thresholds[-1]:
+            thresholds.append(threshold)
+            events.append((total - seen) / total)
         seen += counts[share]
         cumulative.append(seen)
-    area = fsum(share * (counts[share] / total) for share in thresholds)
-    return Availability(area, thresholds, tuple(events), tuple(cumulative))
+    area = fsum(float(share) * (counts[share] / total) for share in rank_thresholds)
+    return Availability(
+        area, tuple(thresholds), tuple(events), tuple(cumulative), rank_thresholds
+    )

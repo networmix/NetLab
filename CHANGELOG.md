@@ -6,13 +6,13 @@
 
 ### Changed
 
-- **Installation**: **BREAKING** Require `ngraph>=0.28.0,<0.29`, `netlab-model>=0.3.0,<0.4`, `netlab-topogen>=0.9.0,<0.10` and `networkx>=3.4,<4`. Install `netlab[sim]` for time questions.
+- **Installation**: **BREAKING** Require `ngraph>=0.28.0,<0.29`, `netlab-model>=0.3.0,<0.4` and `netlab-topogen>=0.9.0,<0.10`. Install `netlab[sim]` for time questions and `netlab[visualization]` for the SVG/PNG renderer.
 - **Command line**: **BREAKING** Give both commands an input file or directory and `--output-dir`. Use `--jobs` for concurrency and `--deadline` to limit each worker task. Use `run --question` to select questions and `run --seeds` to repeat drawn time questions with specified seeds.
 - **Results**: **BREAKING** [Run records](dev/ARCHITECTURE.md#run-records) replace the scenario results and timing files. Answered questions carry `netlab-answers/2` documents. In Python, use `run` for in-process results, `ModelJob` and `run_jobs` for published batches, and `read_run` to reopen records. All three expose named outcomes and cases.
 - **Bandwidth**: **BREAKING** NetGraph rounds available capacity down and offers up. It refuses positive capacity below one quantum, including after a failure. Placements that use a `max_scale` answer inherit its quantum.
 - **Sampling**: **BREAKING** The same seed can produce different draws. Set each study's draw seed in the model.
 - **Availability**: Normalize each case to the row's healthy delivery and cap the share at one. The healthy case contributes only its actual weight. Cost and power rates use each row's own healthy and reliable delivery.
-- **Paired tests**: **BREAKING** Use `compare_claims` with an explicit `alpha` in place of `paired_t`. Zero spread gives no p-value. `holm_adjust` keeps unavailable tests in the family. Equivalence needs a positive margin and two one-sided tests.
+- **Paired tests**: **BREAKING** Use `compare_claims` with an explicit `alpha` in place of `paired_t`. Declared claims use paired version `"3"`, which evaluates exact differences and ratios before rounding. Zero spread gives no p-value. `holm_adjust` keeps unavailable tests in the family.
 - **Logging**: **BREAKING** Set `NETLAB_LOG_LEVEL` to a standard level name such as `INFO` or `DEBUG`. `set_global_log_level` also accepts numeric levels. Invalid names raise `ValueError`.
 
 ### Added
@@ -23,6 +23,12 @@
 - **Time runs**: [Answer `loss_over_time`](docs/time_runs.md) with NetLab-Sim, including maintenance gates, delivery intervals and forwarding captures. `time_metrics` reads worst and weighted loss and convergence from an answers document.
 - **Failure policies**: `build_failure_policies` puts designs on one weight scale and checks shared modes. Length-based rates use the model's length unit. See [Failure policies](docs/failure_law.md).
 - **Studies**: Use `readings`, `measure` and `compare` to [compare planned rows](docs/studies.md). A pair differs along the comparison axis and has the same other coordinates. Claims use answers in one rate unit. `check_row` checks the planned row name and coordinates for every record. For completed rows, it also checks the model, settings and declared build evidence.
+- **Study plans**: Save declared intent and publication receipts with `write_plan`. Reopen with `read_plan`, explicit original input grants and the separately retained SHA-256 for comparison. Time claims also check equal horizons and matching time units.
+- **Command line**: Validate sources with `netlab check`, browse checked evidence with `netlab inspect`, and verify a pinned study with `netlab compare`. Use `--json` for one structured response.
+- **Jobs and topology**: Preview input, observe worker and publication events, cancel a batch, and link effective physical and logical topology to a selected case through the public SDK.
+- **Publication**: Pass `overwrite=False` to `run_jobs` or `write_plan` to require unused output names. Published job events carry the producer's checked run digest.
+- **Local workspace**: Install the separate `netlab-ui` package for the editable examples, linked cases, timelines, batch controls and reopened study comparison.
+- **External clients**: Work through the shared-duct example using the versioned [NetLab skill](skills/netlab/SKILL.md) and public CLI and Python APIs.
 - **Metrics**: Read bandwidth availability, scale and priced equipment from records or calculate [metrics](metrics.md) on plain observations. `placement_bandwidth` returns the exact event area. Specify `probabilities` and name the study when several are available.
 - **Path stretch**: Compare delivered path costs with each flow's least healthy path cost. `best_path_share` counts exact matches. The two threshold shares use inclusive limits of `6/5` and `3/2`.
 - **Examples**: The [DC–BB study](experiments/dc_bb_interconnect/README.md) compares failures and draws the topology from the published records.
@@ -32,7 +38,7 @@
 - **Scenario tools**: **BREAKING** Removed the scenario batch and experiment APIs, archived-result readers, `netlab metrics` and `netlab test`. Use `ModelJob` with `run_jobs` for batches and `measure` and `compare` with run records.
 - **Autoresearch**: **BREAKING** Removed `netlab autoresearch`, its Python modules and research project support, including sweeps and the DC–BB scenario generator.
 - **Visualization**: **BREAKING** Removed `GraphVisualizer.from_results`, `render_svg_split`, `split_disconnected_components`, `layout_column`, `layout_grid` and `merge_layouts`.
-- **Utilities**: **BREAKING** Removed `get_logger`, `load_run_record`, `write_csv_atomic`, `package_provenance`, `ensure_run_identity`, `cache_path`, `cache_matches` and `record_cache`.
+- **Utilities**: **BREAKING** Removed `get_logger`, `load_run_record`, `write_csv_atomic`, `package_provenance`, `ensure_run_identity`, `cache_path`, `cache_matches`, `record_cache`, `netlab.artifacts.package_versions` and the executable lookup helpers `resolve_executable` and `require_executable` in `netlab.runtime`.
 - **Dependencies**: NetLab no longer installs pandas, matplotlib, seaborn or rich as direct dependencies.
 
 ## [0.7.0] - 2026-11-04

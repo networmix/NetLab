@@ -27,13 +27,20 @@ converges.
 
 ## Install
 
-In an empty directory, use Python 3.11 or later and install the base package.
+From the root of this checkout, use Python 3.11–3.13, Git and a C++20
+toolchain for NetGraph-Core. This pre-release source-checkout setup uses the
+sibling revisions pinned for verification.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install netlab
+python -m pip install --upgrade pip
+python -m pip install -c dev/requirements-ci.txt .
 ```
+
+To start with the duct cut on screen, follow the
+[local workspace quickstart](ui/README.md#install-and-open). If you have local
+wheel builds, use the NetLab and NetLab UI wheels built from the same commit.
 
 If you also use ipSpace's `networklab`, keep it in a separate environment.
 Both packages install a `netlab` command.
@@ -155,7 +162,11 @@ Each delivery has an exact `amount` and the model's rate `unit`.
 - [Run model jobs in Python][python] to publish records from separate worker processes.
 - [Compare designs in a study][studies] with [metrics][metrics] for delivery,
   equipment cost, power and the largest demand multiplier the routing policy can support.
+- [Save and reopen a checked comparison](docs/study_plan.md) with its original
+  inputs, published runs and independently retained plan digest.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
+- [External-client skill](skills/netlab/SKILL.md) shows the same public commands
+  and Python calls for automation.
 
 [NetLab-Model][model] defines the model and its questions. [NetGraph][graph]
 solves placement and capacity questions, [NetLab-TopoGen][topogen] generates
@@ -166,17 +177,17 @@ models from recipes, and [NetLab-Sim][sim] simulates changes over time.
 See [developer setup and checks][development], the [model fixtures][fixtures]
 and the [run record format][records]. [Changelog][changelog] · [MIT license][license]
 
-[cli]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/cli.md
-[python]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/python.md
-[studies]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/studies.md
-[metrics]: https://github.com/networmix/NetLab/blob/v0.8.0/metrics.md
-[time]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/time_runs.md
-[model]: https://github.com/networmix/NetLab-Model/blob/v0.3.0/README.md
-[graph]: https://github.com/networmix/NetGraph/blob/v0.28.0/README.md
-[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md
-[sim]: https://github.com/networmix/NetLab-Sim/blob/v0.2.0/README.md
-[development]: https://github.com/networmix/NetLab/blob/v0.8.0/docs/development.md
-[fixtures]: https://github.com/networmix/NetLab/blob/v0.8.0/tests/data/README.md
-[records]: https://github.com/networmix/NetLab/blob/v0.8.0/dev/ARCHITECTURE.md#run-records
-[changelog]: https://github.com/networmix/NetLab/blob/v0.8.0/CHANGELOG.md
-[license]: https://github.com/networmix/NetLab/blob/v0.8.0/LICENSE
+[cli]: docs/cli.md
+[python]: docs/python.md
+[studies]: docs/studies.md
+[metrics]: metrics.md
+[time]: docs/time_runs.md
+[model]: https://github.com/networmix/NetLab-Model/blob/f0b5687a3d168e3503202a8206f95fdb57c1f9d8/README.md
+[graph]: https://github.com/networmix/NetGraph/blob/37b30394c76c37e40aa3988f702e99345cc35955/README.md
+[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/294d52cd4df3b3e3dfc1c7802faa30710943631b/README.md
+[sim]: https://github.com/networmix/NetLab-Sim/blob/57bbab118091ff6a5fac7a54786bf82c3d7cc598/README.md
+[development]: docs/development.md
+[fixtures]: tests/data/README.md
+[records]: dev/ARCHITECTURE.md#run-records
+[changelog]: CHANGELOG.md
+[license]: LICENSE

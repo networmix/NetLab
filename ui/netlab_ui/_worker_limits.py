@@ -1,0 +1,95 @@
+"""Process-group resource limits for local checked operations."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import signal
+import sys
+from contextlib import suppress
+from functools import cache
+from typing import Any
+
+from .errors import WorkspaceError
+
+PROCESS_MEMORY = 3 * 1024**3
+_MAX_GROUP_PROCESSES = 16
+
+
+def enter_worker(memory: int = PROCESS_MEMORY) -> None:
+    os.setsid()
+    if sys.platform != "darwin":
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard != resource.RLIM_INFINITY:
+            memory = min(memory, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+
+
+@cache
+def _libproc() -> ctypes.CDLL:
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    lib.proc_listpids.argtypes = [
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    lib.proc_listpids.restype = ctypes.c_int
+    lib.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    lib.proc_pidinfo.restype = ctypes.c_int
+    return lib
+
+
+def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
+    if pid is None or sys.platform != "darwin":
+        return
+    lib = _libproc()
+    members = (ctypes.c_int * (_MAX_GROUP_PROCESSES + 1))()
+    # PROC_PGRP_ONLY restricts the scan to the operation's own descendants.
+    length = lib.proc_listpids(2, pid, members, ctypes.sizeof(members))
+    if length < 0:
+        raise WorkspaceError(
+            "The local process group could not be inspected.", code="failed", status=500
+        )
+    if length == 0:
+        return
+    count = length // ctypes.sizeof(ctypes.c_int)
+    if count > _MAX_GROUP_PROCESSES:
+        raise WorkspaceError(
+            "Too many processes in the local operation.", code="too_large", status=413
+        )
+    total = 0
+    for member in members[:count]:
+        if not member:
+            continue
+        # proc_taskinfo contains six 64-bit counters followed by twelve 32-bit
+        # fields. The second counter is the resident size in bytes.
+        task = (ctypes.c_uint64 * 12)()
+        if lib.proc_pidinfo(member, 4, 0, task, ctypes.sizeof(task)) == ctypes.sizeof(
+            task
+        ):
+            total += task[1]
+    if total > memory:
+        raise WorkspaceError(
+            "The local operation exceeded its memory budget.",
+            code="too_large",
+            status=413,
+        )
+
+
+def stop_worker(process: Any) -> None:
+    if process.is_alive():
+        with suppress(ProcessLookupError):
+            if os.getpgid(process.pid) == process.pid:
+                os.killpg(process.pid, signal.SIGKILL)
+        if process.is_alive():
+            process.kill()
+        process.join()

@@ -6,8 +6,11 @@ The designs differ only in the capacity of the secondary wires (`wan-b`):
 50 or 100 Gb/s in each plane. Each design places traffic at its own healthy
 maximum scale, starting from 100 Gb/s of demand in each direction.
 
-Save this as a Python script in the repository root and run it there; the
-`experiments` package is not installed with NetLab. The jobs publish two
+Install the `visualization` extra for this experiment's renderer. In the
+[checkout setup](../../README.md#install), use `'.[visualization]'` in
+place of `.`. SVG uses NetworkX for layout. Install native Cairo for PNG.
+Save the example as a Python script and run it from the checkout root,
+where the `experiments` package is available. The jobs publish two
 `netlab-run/3` records. The report reopens and checks the published runs.
 It shows each variant's secondary-wire capacity and draws one SVG of the
 shared topology without solving again.

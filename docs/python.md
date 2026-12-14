@@ -2,7 +2,8 @@
 
 Use `run` to answer questions in the current Python process, `run_jobs`
 to publish independent rows, and `read_run` to open a published file.
-All three let you read the same answer by question name. Run the examples
+Use `preview` to validate inputs or build an effective model before solving.
+Read answers by question name. Run the examples
 from the NetLab source tree with the [development environment](development.md)
 active. Save each example as a Python script.
 
@@ -42,15 +43,18 @@ uses the forwarding definition of `healthy` and runs only `stale`.
 
 Iterating a `Run` yields canonical question names in execution order.
 Use `result[name]` to get an outcome. An invalid selector raises
-`ValueError`. A valid question absent from the run, or a lookup on a run
-without an effective model, raises `KeyError`.
+`netlab_model.Refused`. A valid question absent from the run, or a lookup
+on a run without an effective model, raises `KeyError`. Membership and
+`get(name, default)` handle these misses and non-text keys.
 
 ### Read outcomes and cases
 
 Check `outcome.status` before reading measurements. An `answered`
 outcome can have a `held` or `violated` `verdict`. A `refused`
 outcome has `issues` with rules, messages and source locations when
-available. A `not_answered` outcome names its `missing_inputs`, such
+available. In an issue's `places`, line and column are one-based (zero
+if unknown), and a list position uses `{"position": i}` in `key_path`.
+A `not_answered` outcome names its `missing_inputs`, such
 as a scale search that was refused. Both expose a display `reason`.
 Independent questions can still answer.
 
@@ -64,28 +68,43 @@ solver's rate quantum. The quantities already include it. For example, a
 159/2 Gb/s. A measured zero is a quantity. A failed case has a `failure`
 and reading a measurement from it raises `ValueError`.
 
-Use `case.study` and `case.state` before selecting `case.index`. The
-same failure study may run under different maintenance states. For
-example, a plan `upgrade` that drains only B has state
-`(("upgrade", "nodes", "B"),)`. In a diamond with a 5 Gb/s branch through
-C, a cut of `bd` leaves 5 Gb/s with B drained and zero with C drained. A report
-that requires one study rejects a name shared by both states.
+Use `case.study` and `case.state` with `case.index`. The same failure
+study can run under several maintenance states. A report that requires
+one study rejects a name shared by multiple states.
 `case.causes` identifies the failures, effects and affected elements.
 Read `case.weight` with `case.weight_kind`. The weight is a `Fraction`
 probability for `"chance"` or an integer draw count for `"occurrences"`.
 
+### Link a case to the physical network
+
+For the [shared-duct example](../README.md#run-and-build-models-from-the-command-line),
+get the cut with `read_run("records/shared.run.json")["duct-cut"].cases[1]`.
+Pass its model and case to `topology(cut.model, case=cut)`. The overlay
+requires the case's own model instance. `wires_over("duct")` follows route
+segments and returns the two wire IDs in model order. Wire IDs include
+the link address and both endpoints, preserving parallel wires.
+Membership in the route describes the structure. Read `effects` and
+`cut.causes` for what the cut did and why. Use case demand and direction
+readings for offered, delivered, excused or loaded rates when available.
+Aggregate link loads describe traffic on each direction. A demand's
+individual route cannot be recovered from those totals.
+
 ### Set execution options
 
-Pass external forwarding tables as NetLab-Model `Results` in `results=`
-and set the NetGraph thread budget with `workers=`. For static diagnostics
-pass `ngraph.Outputs`, for example `Outputs(loads=True)` for link loads.
+Pass one or a sequence of prepared NetLab-Model `Results` to a direct
+`run` and set the NetGraph thread budget with `workers=`. For static
+diagnostics use `StaticSelection(loads=True)` or native `ngraph.Outputs`.
 For a computed placement, `case.loads` gives physical rates keyed first by
 `(kind, address)` of the scope and then by `(link, sender, receiver)`
 of the wire. The receiver is `None` when the link and sender identify
 the direction.
-For time questions use `netlab_sim.frontend.Outputs` as `time_outputs`.
-Omit either setting to use its defaults. The local outcome's `answer`
-holds the attached model answer, including native diagnostics where supplied.
+Check `case.has_loads` before reading loads. Use `TimeSelection` or
+`netlab_sim.frontend.Outputs` for [time outputs](time_runs.md).
+The settings take typed selections. Their constructors validate flags,
+and `run` and `ModelJob` reject raw dictionaries as output settings.
+`Run.outputs` and `Run.time_outputs` expose reusable immutable
+selections when present. The live outcome's `answer` holds the attached
+model answer, with native diagnostics when supplied.
 
 The model defines the units, scale search and draw settings. The default
 rate unit is Gb/s and the default time unit is s. For static questions,
@@ -103,8 +122,8 @@ batches and exact time readings.
 
 `ModelJob` and `run_jobs` run independent rows in spawned processes.
 `processes` limits concurrent tasks. `workers` limits threads in each
-row's solver. A row's `timeout` and the batch's `build_timeout` set
-separate wall-clock limits in seconds, starting when each task begins.
+row's solver. Place script entry points under `if __name__ == "__main__"`
+so the workers can import the module safely.
 
 ```python
 from pathlib import Path
@@ -152,31 +171,139 @@ A `completed` row can contain an answered question alongside a refusal
 or a missing prerequisite. In the example, `healthy` publishes path
 costs and kept forwarding in `stale` reports a refusal. A refused,
 failed or timed-out row gives its `reason` and has no outcomes. NetLab
-publishes each finalized row atomically while other jobs run. Retry by
-submitting the rows you want to replace.
+publishes each finalized row atomically while other jobs run.
 
-A job accepts a model document mapping or a `Path`. Supply external
-forwarding sources in `results` as paths or result documents. Use `recipe`
-to build with TopoGen first, as in the
-[two-site study](../experiments/two_site/study.py). `run_jobs` uses the
-built-in steps by default. Pass `steps` for a custom registry. Use the
-independent effective jobs in `batch.plan` for
-[strict comparisons](studies.md#pairing-and-results).
+A job takes a model document mapping or a `Path`, and an output `Path`.
+Supply libraries and external forwarding sources as ordered tuples of
+paths or documents. The worker loads them. Invalid global arguments or
+duplicate row names raise before publication. Bad row inputs or settings
+publish a refusal with issues and leave independent rows eligible to run.
+`batch.plan` contains the effective jobs. Pass `report` before dispatch
+to get a [declared study](study_plan.md) in `batch.study`.
 
-Job options use the same typed output selections. Set
-`price_equipment=True` to publish CAPEX and operating watts. Use
-`Outputs(reference_cost=True)` for the least cost of each computed
-placement's healthy paths under the transit rules and exclusions.
-A static flag unsupported in job records refuses the row. A supported
-flag can still fail for one question. For example, `loads` on a
-maximum-scale search produces `unpublishable-output` in a job. A
-placement that needs the refused scale becomes `not_answered`, while
-an independent placement can still answer. Use
-`Outputs(edge_flows=True)` to publish the search's best-placement
-flows. Kept forwarding refuses `cost_distribution` with `engine-refused`.
+Job options use the same typed selections. Set `price_equipment=True`
+for CAPEX and watts. An unsupported publication flag refuses the row.
+A supported flag can still refuse one question. For example, jobs can
+publish `edge_flows` on a maximum-scale search, while `loads` on that
+search gives `unpublishable-output`.
 
 `read_run` checks the whole file and opens it without solving or reading
 the original inputs. Use the outcome's `evidence` for published diagnostic
 detail, such as the scale probe history. For ordinary rates and verdicts,
-read the named outcome and its cases. See
-[run records](../dev/ARCHITECTURE.md#run-records) for provenance and reuse.
+read the named outcome and its cases. The public Run also gives provenance,
+input files, build facts, content digest and reuse eligibility. See
+[run records](../dev/ARCHITECTURE.md#run-records) for the checked fields.
+
+## Choose how to publish
+
+`run_jobs` and `write_plan` take a keyword-only boolean `overwrite`.
+The default, `True`, atomically replaces an existing eligible
+destination. Pass `overwrite=False` to publish only to unused names.
+For example, use `run_jobs(jobs, overwrite=False)` for a new batch or
+`write_plan(path, batch.study, overwrite=False)` for a new plan.
+Other values raise `ValueError` before work starts.
+
+With `overwrite=False`, NetLab checks all run output names before
+dispatch or events, and checks the plan name before writing.
+An occupied name, including a file arriving during the write, prevents
+that commit and preserves the file already at that path. Publication
+requires atomic creation on the destination filesystem. NetLab refuses
+the write where that operation is unsupported. Previously committed
+outputs remain available.
+
+## Preview and grant inputs
+
+`preview(job, inputs=files)` returns the effective Model. It can build
+a recipe but does not solve questions or publish. A refusal gives
+`InputError.issues` with source places where available.
+
+For `preview` and `run_jobs`, use a collection of allowed `Path` values
+or a mapping from `Path` to the expected SHA-256 of the selected bytes.
+Pass input paths explicitly when limiting a caller's file access.
+Restricted reads reject ungranted paths, symbolic links and changed revisions.
+For a named model or recipe, `preview(job, inputs=files, source=draft_bytes)`
+uses the draft under that source's name and relative path base. The
+original and its dependencies still need grants, and any pinned revision
+of the original must match.
+
+## Follow and cancel a batch
+
+`on_event` receives immutable `JobEvent` values serially on the caller's
+thread. Each row emits `queued` in submission order. A stage entered by a
+worker emits `started`, then `finished` with a stage status. A failed
+build never enters solve. A `JobEvent` has `kind`, `row`, `stage`,
+`status` and `content_sha256`. After a successful commit, `published`
+carries the producer's `Run.content_sha256` for that row, including a
+published refusal or a row run without a study report. Other events
+carry `None` in that field. A failed commit emits no `published` event.
+Existing four-argument event construction still works. Equality and
+hashing use the first four fields.
+
+`build_timeout` and a row's `timeout` set separate positive limits in
+seconds for build and solve. The clock measures from worker entry to
+arrival in the parent, using monotonic time. Queueing and time spent in
+the callback after arrival are outside that interval. A watchdog stops
+stuck workers on its own check schedule.
+
+Pass a `threading.Event` as `cancel` and set it to stop a batch. Once
+cancellation is observed, unpublished rows emit `cancelled` in submission
+order and the call raises `concurrent.futures.CancelledError` after
+stopping the workers. An interrupted stage ends with the row's
+`cancelled` event in place of `finished`. Committed rows remain. If every
+row already committed, the batch returns normally. Cancellation is a batch event.
+It produces no cancelled run record or partial study plan.
+
+## Compose recipe steps
+
+`run_jobs` uses the built-ins when you omit `steps`. When you supply a
+mapping, it is the entire step set. Start with `builtin_steps()` to
+combine built-in steps with trusted, importable TopoGen `Step` functions.
+
+Create `build/cli/recipes/metro.yaml` as shown in the
+[CLI recipe example](cli.md#build-and-run-generated-models).
+Save the following script and run it from the checkout root. It adds
+the metro geography and raises link `ab`'s capacity from 11 to 20 Gb/s.
+The healthy 10 Gb/s demand still arrives in full.
+
+```python
+from pathlib import Path
+
+from netlab_model import Model, build_model, model_document
+from netlab_topogen import Step
+
+from netlab import ModelJob, builtin_steps, read_run, run_jobs, topology
+
+
+def set_wan(model: Model, *, capacity: int) -> Model:
+    document = model_document(model)
+    document["network"]["links"]["ab"]["capacity"] = capacity
+    return build_model(document)
+
+
+if __name__ == "__main__":
+    source = Path("tests/data/models/placement_diamond.yaml")
+    geography = Path("build/cli/recipes/metro.yaml")
+    output = Path("build/cli/recipes/metro-custom.run.json")
+    job = ModelJob(
+        "metro-custom",
+        source,
+        output,
+        names="/healthy",
+        workers=1,
+        recipe=(
+            {"geography": {"file": str(geography)}},
+            {"set_wan": {"capacity": 20}},
+        ),
+    )
+    steps = {
+        **builtin_steps(),
+        "set_wan": Step(set_wan, reads=("network.links",), writes=("network.links",)),
+    }
+    run_jobs([job], steps=steps, inputs=(source, geography))
+    (healthy,) = read_run(output)["healthy"].cases
+    graph = topology(healthy.model)
+    assert "A" in graph.physical
+    assert graph.wires["ab", "A", "B"].directions[0].capacity.amount == 20
+    delivery = healthy.delivered["d"]
+    print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
+```

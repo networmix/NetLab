@@ -16,10 +16,57 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install dependencies
+      - name: Build both distributions
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r dev/requirements-ci.txt '.[dev,sim]'
-      - name: CI checks (lint + tests)
+          python -m venv venv
+          venv/bin/python -m pip install --upgrade pip build
+          venv/bin/python -m build --outdir "$RUNNER_TEMP/netlab-dist" .
+          venv/bin/python -m build --outdir "$RUNNER_TEMP/netlab-dist" ui
+      - name: Verify the installed wheels
         run: |
-          make check-ci
+          dist="$RUNNER_TEMP/netlab-dist"
+          core=("$dist"/netlab-*.whl)
+          ui=("$dist"/netlab_ui-*.whl)
+          python="$GITHUB_WORKSPACE/venv/bin/python"
+          pins="$GITHUB_WORKSPACE/dev/requirements-ci.txt"
+          verify="$GITHUB_WORKSPACE/dev/check_distributions.py"
+          cd "$RUNNER_TEMP"
+          "$python" -m pip install -c "$pins" "${core[0]}"
+          "$python" -m pip check
+          "$python" -I "$verify" core "$dist"
+          "$python" -m pip install -c "$pins" "${ui[0]}"
+          "$python" -m pip check
+          "$python" -I "$verify" ui "$dist"
+          "$python" -m pip install -c "$pins" "${ui[0]}[sim]"
+          "$python" -I "$verify" sim "$dist"
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2
+          core=("$RUNNER_TEMP/netlab-dist"/netlab-*.whl)
+          venv/bin/python -m pip install -r dev/requirements-ci.txt "${core[0]}[dev,sim]"
+          venv/bin/python -m pip check
+          venv/bin/python -I -c 'import netlab_sim.frontend'
+      - name: Lint and type-check both packages, test NetLab
+        run: make check-ci
+      - name: Test installed NetLab UI
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/venv/bin/python" -I -m pytest --import-mode=importlib \
+            -c "$GITHUB_WORKSPACE/ui/pyproject.toml" "$GITHUB_WORKSPACE/ui/tests"
+      - name: Smoke-test installed NetLab UI with Chromium
+        if: matrix.python-version == '3.12'
+        timeout-minutes: 10
+        run: |
+          dist="$RUNNER_TEMP/netlab-dist"
+          core=("$dist"/netlab-*.whl)
+          ui=("$dist"/netlab_ui-*.whl)
+          browser="$RUNNER_TEMP/netlab-browser"
+          python -m venv "$browser"
+          cd "$RUNNER_TEMP"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/netlab-chromium"
+          "$browser/bin/python" -m pip install -c "$GITHUB_WORKSPACE/dev/requirements-ci.txt" \
+            "${core[0]}" "${ui[0]}[sim]" playwright==1.55.0
+          "$browser/bin/python" -m playwright install --with-deps chromium
+          cp "$GITHUB_WORKSPACE/ui/tests/browser_smoke.py" .
+          "$browser/bin/python" -I browser_smoke.py

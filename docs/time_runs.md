@@ -1,7 +1,9 @@
 # Time runs
 
 NetLab sends `loss_over_time` questions to NetLab-Sim and static questions to
-NetGraph. Install time support with `python -m pip install 'netlab[sim]'`.
+NetGraph. In the [source-checkout installation](../README.md#install),
+replace `.` with `'.[sim]'` to enable time execution. Saved time evidence
+opens with the base installation.
 Without NetLab-Sim, selecting a time question gives a refusal before any
 question runs, with the source location and the install command.
 You can still select static questions from the same model.
@@ -54,9 +56,11 @@ The offer is 2 Gb/s and the outage covers `[1, 3)` s, so the loss is 4 Gb.
 Delivery is stable again at 3 s. If the time unit is milliseconds, the same
 values mean 4 (Gb/s, ms), or 4 Mb, and convergence at 3 ms.
 `time_outputs` requests optional delivery intervals and post-event
-forwarding captures. Offsets use the model's time unit. Use `Fraction` for
-an exact fractional offset. Pass the same setting as `ModelJob.time_outputs`
-to publish those readings from a worker.
+forwarding captures. Offsets use the model's time unit. Use native `Outputs`
+or `TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3))`.
+The selection preserves the order and types of integers, finite floats
+and fractions. `Fraction(1, 10)` specifies the exact tenth. Pass the same
+selection as `ModelJob.time_outputs` to publish those readings.
 
 `time_studies` gives one result per study in plan order.
 `worst_loss` is the maximum total loss for a full window.
@@ -64,8 +68,11 @@ to publish those readings from a worker.
 represented by each run. A zero-weight control stays in the evidence and
 contributes nothing. With no positive weight all three metrics are `None`.
 If a participating run stops early, both loss metrics are unestablished.
-`largest_convergence` is the largest start of a certified stable interval.
-It is unestablished if any participating run lacks one. A full window
+`largest_convergence` is the largest start of a certified stable interval,
+measured from time zero. Stable forwarding may still deliver zero and can
+be followed by a later outage. Inspect delivery intervals separately to
+find restoration. Convergence is unestablished if any participating run
+lacks a certified start. A full window
 without certified convergence still establishes its loss. Loss uses the
 recorded rate unit times the time unit, and convergence uses the time unit.
 
@@ -76,8 +83,9 @@ appear in `events`. The run gives its coverage, horizon and reason for
 an early stop. Its `lost` is for the covered period and is absent when
 the baseline is incomplete. When requested, `delivery` keeps rates by
 demand and expansion, and `tables_at` identifies each captured table or
-gives the reason it is missing. A partial window is readable and ineligible
-for reuse as a complete run.
+gives the reason it is missing. `TimeRun.complete` requires full coverage
+and status `converged` or `deadline_exceeded`. A partial window is readable
+and ineligible for reuse as a complete run.
 
 For a standalone NetLab-Model answers document, use
 `netlab.metrics.time.time_metrics(document)` to check and reduce its
@@ -121,7 +129,7 @@ and violations of these conditions are usage errors (exit 2) and write
 no records. The flag is available on `netlab run`. For generated rows,
 write the seed in each recipe's start model.
 
-In Python, build each row's model with `model.with_seed(question, seed)`.
-Give the job `netlab_model.model_document(seeded)` as its model, with a
-distinct row name, output path and `coordinates={"seed": seed}`, then
-submit them together to `run_jobs`.
+In Python, give each plain job the original model path, a distinct row
+name and output path, and pass `time_seed=seed` with
+`coordinates={"seed": seed}`. Submit the rows together to `run_jobs`.
+For an in-process run, use `model.with_seed(question, seed)`.

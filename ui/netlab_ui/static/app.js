@@ -1,0 +1,539 @@
+import { element, issueDetails } from "./dom.js";
+import { mount as mountCases } from "./cases.js";
+import { mount as mountCompare } from "./compare.js";
+import { mount as mountProject } from "./project.js";
+import { mount as mountTimeline } from "./timeline.js";
+
+const views = [
+  { id: "project", label: "Project", mount: mountProject },
+  { id: "cases", label: "Case explorer", mount: mountCases },
+  { id: "timeline", label: "Timeline", mount: mountTimeline },
+  { id: "compare", label: "Compare", mount: mountCompare },
+];
+
+const emptySelection = Object.freeze({
+  project: null, row: null, question: null, case: null, time: null, object: null,
+});
+const running = new Set(["running", "cancelling"]);
+const rowPath = /^\/rows\/[\w-]+$/;
+// Open, save and job start already refresh project state on success.
+const verificationPaths = new Map([
+  ["/source", true], ["/input", true], ["/case", true], ["/time", true], ["/preview", true],
+  ["/open", false], ["/save", false], ["/jobs", false],
+]);
+
+function planStatusText(plan) {
+  return `${plan.name} · ${plan.status}${plan.reason ? ` · ${plan.reason}` : ""}`;
+}
+
+export function createWorkspace(root, views, transport) {
+  const toolbar = root.querySelector("#workspace-project");
+  const navigation = root.querySelector("#workspace-nav");
+  const main = root.querySelector("#workspace-main");
+  const statusLine = root.querySelector("#workspace-status");
+  const exampleStatus = root.querySelector("#workspace-example");
+  const change = new EventTarget();
+  let selection = emptySelection;
+  let active;
+  let lifetime;
+  let cleanup;
+  let draftGuard;
+  let project;
+  let projectLifetime = new AbortController();
+  let exampleLifetime;
+  let exampleJob;
+
+  const entries = new Map(views.map(view => [
+    view.id,
+    { ...view, button: element("button", { class: "workspace-link", type: "button" }, view.label) },
+  ]));
+
+  function status(message, { error = false } = {}) {
+    statusLine.textContent = message;
+    statusLine.hidden = !message;
+    statusLine.classList.toggle("is-error", error);
+  }
+
+  async function syncPlanStatus(location, expected) {
+    const snapshot = project;
+    const plan = snapshot?.plan;
+    if (expected?.status !== "verified" || plan?.status !== "verified" ||
+        snapshot.location !== location || expected.plan_id !== plan.plan_id ||
+        expected.sha256 !== plan.sha256) return;
+
+    const { signal } = projectLifetime;
+    let updated;
+    try {
+      updated = await transport.request("/project", undefined, { signal });
+    } catch {
+      // The action's own result or diagnostic still belongs to its view.
+      return;
+    }
+    if (signal.aborted || project !== snapshot || snapshot.plan !== plan || !updated.plan ||
+        updated.location !== location || updated.plan.plan_id !== plan.plan_id ||
+        updated.plan.sha256 !== plan.sha256) return;
+    const { status, reason } = updated.plan;
+    if (status === plan.status && reason === plan.reason) return;
+
+    snapshot.plan = { ...plan, status, reason };
+    const heading = toolbar.querySelector(".project-plan-status");
+    if (heading) heading.textContent = planStatusText(snapshot.plan);
+    change.dispatchEvent(new Event("plan"));
+  }
+
+  async function requestWithPlanSync(path, body, options) {
+    const { location, plan } = project ?? {};
+    const syncOnSuccess = rowPath.test(path) || verificationPaths.get(path) === true;
+    if (plan?.status !== "verified" || (!syncOnSuccess && !verificationPaths.has(path))) {
+      return transport.request(path, body, options);
+    }
+
+    let sync = syncOnSuccess;
+    try {
+      return await transport.request(path, body, options);
+    } catch (error) {
+      sync = Boolean(error?.status);
+      throw error;
+    } finally {
+      if (sync) await syncPlanStatus(location, plan);
+    }
+  }
+
+  function applySelection(patch) {
+    const next = Object.freeze({ ...selection, ...patch });
+    if (Object.keys(next).every(key => Object.is(next[key], selection[key]))) return false;
+    selection = next;
+    change.dispatchEvent(new Event("selection"));
+    return true;
+  }
+
+  function canLeave(reason = "navigation") {
+    return draftGuard?.({ reason }) !== false;
+  }
+
+  function changesProjectOrRow(patch) {
+    return ["project", "row"].some(key => Object.hasOwn(patch, key) && patch[key] !== selection[key]);
+  }
+
+  function select(patch) {
+    if (changesProjectOrRow(patch) && !canLeave()) return;
+    applySelection(patch);
+  }
+
+  function navigate(id, patch = {}) {
+    switchView(id, patch);
+  }
+
+  function switchView(id, patch, approved = false) {
+    const entry = entries.get(id);
+    if (!entry) throw new RangeError(`Unknown workspace view: ${id}`);
+    if (!approved && (active !== id || changesProjectOrRow(patch)) && !canLeave()) return;
+    if (active === id) {
+      applySelection(patch);
+      return;
+    }
+
+    const restoreFocus = active !== undefined;
+    lifetime?.abort();
+    exampleLifetime?.abort();
+    exampleStatus.replaceChildren();
+    cleanup?.();
+    cleanup = undefined;
+    draftGuard = undefined;
+    applySelection(patch);
+    active = id;
+    for (const [name, item] of entries) {
+      if (name === id) item.button.setAttribute("aria-current", "page");
+      else item.button.removeAttribute("aria-current");
+    }
+
+    const outlet = element("section", { class: "view", "aria-label": entry.label });
+    main.replaceChildren(outlet);
+    status("");
+    lifetime = new AbortController();
+    const { signal } = lifetime;
+    const lifetimeSignal = current => current ? AbortSignal.any([signal, current]) : signal;
+    window.addEventListener("beforeunload", event => {
+      if (canLeave("unload")) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }, { signal });
+    cleanup = entry.mount(outlet, {
+      get selection() { return selection; },
+      get project() { return project; },
+      setProject(data, options) {
+        const sameProject = data.location === project?.location;
+        const target = data.selection?.row_id ?? data.rows[0]?.id ?? null;
+        if (sameProject && (options?.preserveSelection || target === selection.row) || canLeave()) {
+          replaceProject(data, options);
+        }
+      },
+      select,
+      onSelectionChange(listener) {
+        change.addEventListener("selection", () => listener(selection), { signal });
+      },
+      onPlanChange(listener) {
+        change.addEventListener("plan", () => listener(project.plan), { signal });
+      },
+      beforeLeave(callback) { draftGuard = callback; },
+      navigate,
+      hasView: name => entries.has(name),
+      status,
+      request(path, body, options = {}) {
+        return requestWithPlanSync(path, body, { signal: lifetimeSignal(options.signal) });
+      },
+      stream(path, options = {}) {
+        return transport.stream(path, { signal: lifetimeSignal(options.signal) });
+      },
+      signal,
+    });
+    if (restoreFocus && !outlet.contains(root.activeElement)) {
+      main.focus({ preventScroll: true });
+    }
+    if (id === "cases" && exampleJob) watchExample();
+  }
+
+  function replaceProject(data, { preserveSelection = false, followExample = false } = {}) {
+    const sameProject = data.location === project?.location;
+    project = data;
+    projectLifetime.abort();
+    projectLifetime = new AbortController();
+    let changed = false;
+    if (!sameProject || !preserveSelection) {
+      const initial = data.selection;
+      const identity = initial?.case_index == null ? null : {
+        row: initial.row_id, question: initial.question, offset: initial.case_index,
+      };
+      changed = applySelection({
+        project: data.location,
+        row: initial?.row_id ?? data.rows[0]?.id ?? null,
+        question: initial?.question ?? null,
+        case: identity,
+        time: initial?.study_index == null || initial?.run_index == null ? null : {
+          study_index: initial.study_index, run_index: initial.run_index,
+        },
+        object: null,
+      });
+    } else if (selection.row != null && !data.rows.some(row => row.id === selection.row)) {
+      changed = applySelection({ row: null, question: null, case: null, time: null, object: null });
+    }
+    if (!changed) change.dispatchEvent(new Event("selection"));
+    renderProject(data);
+    const replacedJob = exampleJob && exampleJob.id !== data.job?.id;
+    if (followExample || !sameProject || replacedJob) {
+      exampleLifetime?.abort();
+      exampleJob = followExample && running.has(data.job?.status) ? data.job : null;
+      if (exampleJob && active === "cases") watchExample();
+    }
+  }
+
+  function openSelectedView(approved = false) {
+    const view = selection.time ? "timeline" : selection.row || exampleJob ? "cases" : "project";
+    switchView(view, {}, approved);
+  }
+
+  async function watchExample() {
+    exampleLifetime?.abort();
+    exampleLifetime = new AbortController();
+    const { signal } = exampleLifetime;
+    const path = `/jobs/${encodeURIComponent(exampleJob.id)}`;
+    const label = element("p", { class: "case-muted", role: "status" });
+    const cancel = element("button", { class: "action", type: "button" }, "Cancel example");
+    const error = element("div", { class: "workspace-open-error" });
+    const retry = element("button", { class: "action", type: "button" }, "Reconnect");
+    retry.hidden = true;
+    retry.addEventListener("click", watchExample, { signal });
+    exampleStatus.replaceChildren(label, cancel, retry, error);
+    function show(snapshot) {
+      exampleJob = snapshot;
+      const row = snapshot.rows.find(item => item.state === "started");
+      label.textContent = row
+        ? `${row.name} · ${row.stage ?? row.state}`
+        : `Example ${snapshot.status}`;
+      cancel.disabled = snapshot.status !== "running";
+    }
+    function failed(problem) {
+      if (signal.aborted) return;
+      error.replaceChildren(element("p", {}, problem.message), issueDetails(problem.issues));
+    }
+    cancel.addEventListener("click", async () => {
+      cancel.disabled = true;
+      try {
+        const snapshot = await transport.request(`${path}/cancel`, {}, { signal });
+        if (!signal.aborted && snapshot.revision >= exampleJob.revision) show(snapshot);
+      } catch (problem) {
+        failed(problem);
+        if (!signal.aborted) cancel.disabled = exampleJob.status !== "running";
+      }
+    }, { signal });
+    show(exampleJob);
+    try {
+      for await (const snapshot of transport.stream(`${path}/events`, { signal })) {
+        if (signal.aborted) return;
+        if (snapshot.revision < exampleJob.revision) continue;
+        show(snapshot);
+        if (running.has(snapshot.status)) continue;
+        const updated = await transport.request("/project", undefined, { signal });
+        if (signal.aborted) return;
+        exampleJob = null;
+        exampleLifetime.abort();
+        exampleStatus.replaceChildren();
+        replaceProject(updated);
+        openSelectedView();
+        if (snapshot.status !== "completed") {
+          status(snapshot.reason ?? `Example ${snapshot.status}`, { error: snapshot.status === "failed" });
+        }
+        return;
+      }
+      if (!signal.aborted) {
+        label.textContent = "Example progress connection closed";
+        retry.hidden = false;
+      }
+    } catch (problem) {
+      failed(problem);
+      if (!signal.aborted) retry.hidden = false;
+    }
+  }
+
+  function renderProject(data) {
+    const variants = element("select", { "aria-label": "Run variant", class: "project-selector" },
+      ...data.rows.map(row => element("option", { value: row.id }, row.name)));
+    const activeVariant = element("p", { class: "project-location value" });
+    function showVariant() {
+      variants.value = selection.row ?? "";
+      const option = variants.selectedOptions[0];
+      activeVariant.hidden = !option;
+      activeVariant.textContent = option ? `Run variant · ${option.textContent}` : "";
+    }
+    showVariant();
+    variants.addEventListener("change", () => {
+      navigate("cases", { row: variants.value, time: null });
+      variants.value = selection.row ?? "";
+    });
+    const menu = element("details", { class: "project-menu" },
+      element("summary", {}, element("strong", { class: "project-name" }, data.name)));
+    const files = element("div", { class: "project-files" },
+      element("p", { class: "project-location value" }, data.location), activeVariant);
+    menu.append(files);
+    const alert = element("div", { role: "alert", class: "workspace-open-error" });
+
+    async function open(body, button, preserveSelection) {
+      if (!canLeave()) return;
+      for (const control of files.querySelectorAll("button")) control.disabled = true;
+      alert.replaceChildren();
+      status("Opening…");
+      const { signal } = projectLifetime;
+      try {
+        const updated = await requestWithPlanSync("/open", body, { signal });
+        if (signal.aborted) return;
+        replaceProject(updated, { preserveSelection, followExample: Object.hasOwn(body, "example") });
+        if (!preserveSelection) openSelectedView(true);
+        status("");
+        toolbar.querySelector("summary").focus();
+      } catch (error) {
+        if (signal.aborted) return;
+        alert.append(element("p", {}, error.message), issueDetails(error.issues));
+        status("Open failed", { error: true });
+        for (const control of files.querySelectorAll("button")) control.disabled = false;
+        button.focus();
+      }
+    }
+
+    function openButton(label, body, preserveSelection = false) {
+      const button = element("button", { class: "action", type: "button" }, label);
+      button.addEventListener("click", () => open(body, button, preserveSelection));
+      return button;
+    }
+
+    const records = data.files.filter(file => ["folder", "run", "plan"].includes(file.kind));
+    if (records.length) {
+      files.append(element("h2", {}, "Artifacts"),
+        ...records.map(file => openButton(file.name, { id: file.id }, file.kind !== "run")));
+    }
+    if (data.examples.length) {
+      files.append(element("h2", {}, "Examples"),
+        ...data.examples.map(example => openButton(example.name, { example: example.id })));
+    }
+    if (data.plan) {
+      files.append(element("p", { class: "project-location project-plan-status" }, planStatusText(data.plan)));
+      if (data.plan.sha256) {
+        const pin = element("input", {
+          class: "plan-receipt value", value: data.plan.sha256, readonly: "", "aria-label": "Original plan SHA-256",
+        });
+        pin.addEventListener("focus", () => pin.select());
+        files.append(pin, element("p", { class: "project-location" },
+          "Keep this receipt separately to verify the plan in a later session."));
+      }
+    }
+    files.append(alert);
+    toolbar.replaceChildren(menu);
+    if (data.rows.length > 1 || selection.row == null && data.rows.length) toolbar.append(variants);
+    change.addEventListener("selection", showVariant, { signal: projectLifetime.signal });
+  }
+
+  for (const [id, entry] of entries) {
+    entry.button.addEventListener("click", () => navigate(id));
+  }
+  navigation.replaceChildren(...Array.from(entries.values(), entry => entry.button));
+
+  return { navigate, status, setProject: replaceProject, openSelectedView };
+}
+
+export function createTransport(token) {
+  const readerSlotPaths = new Set(["/case", "/time", "/preview", "/open", "/compare", "/save"]);
+  const pendingOperations = [];
+  let readerSlotBusy = false;
+
+  function send(path, { body, signal, accept }) {
+    const url = new URL(`/api/v1${path}`, window.location.origin);
+    if (!path.startsWith("/") || !url.pathname.startsWith("/api/v1/")) {
+      throw new TypeError("Expected a workspace API path");
+    }
+    const writes = body !== undefined;
+    const headers = { Accept: accept, Authorization: `Bearer ${token}` };
+    if (writes) headers["Content-Type"] = "application/json";
+    return fetch(url, {
+      method: writes ? "POST" : "GET",
+      mode: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+      headers,
+      body,
+      ...(writes ? { referrerPolicy: "same-origin" } : {}),
+      signal,
+    });
+  }
+
+  async function responseError(response) {
+    const payload = await response.json().catch(() => null);
+    return Object.assign(
+      new Error(payload?.error?.message ?? `Request failed (${response.status}).`),
+      { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status },
+    );
+  }
+
+  async function requestNow(path, body, signal) {
+    const response = await send(path, { body, signal, accept: "application/json" });
+    if (!response.ok) throw await responseError(response);
+    return response.json();
+  }
+
+  async function drainReaderSlot() {
+    if (readerSlotBusy) return;
+    readerSlotBusy = true;
+    while (pendingOperations.length) {
+      const operation = pendingOperations.shift();
+      try {
+        // The workspace can still hold its reader slot after a client disconnects.
+        // Let the dispatched request finish even if its view has moved on.
+        operation.resolve(await requestNow(operation.path, operation.payload));
+      } catch (error) {
+        operation.reject(error);
+      } finally {
+        operation.detach();
+      }
+    }
+    readerSlotBusy = false;
+  }
+
+  async function request(path, body, { signal } = {}) {
+    signal?.throwIfAborted();
+    const payload = JSON.stringify(body);
+    if (!readerSlotPaths.has(path) && !rowPath.test(path)) {
+      return requestNow(path, payload, signal);
+    }
+    return new Promise((resolve, reject) => {
+      const operation = { path, payload, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) };
+      function abort() {
+        const index = pendingOperations.indexOf(operation);
+        if (index !== -1) pendingOperations.splice(index, 1);
+        reject(signal.reason);
+      }
+      signal?.addEventListener("abort", abort, { once: true });
+      pendingOperations.push(operation);
+      drainReaderSlot();
+    });
+  }
+
+  async function* stream(path, { signal } = {}) {
+    const response = await send(path, { signal, accept: "text/event-stream" });
+    if (!response.ok) throw await responseError(response);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    let data = [];
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += value;
+        let end;
+        while ((end = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, end).replace(/\r$/, "");
+          buffer = buffer.slice(end + 1);
+          if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+          if (line === "" && data.length) {
+            const snapshot = JSON.parse(data.join("\n"));
+            data = [];
+            yield snapshot;
+          }
+        }
+      }
+    } finally {
+      // The reader can already be in the aborted state when a view leaves.
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
+  return { request, stream };
+}
+
+export function launchToken() {
+  const fragment = window.location.hash.slice(1);
+  // A launch bearer is the URL-safe encoding of the host's 32 random bytes.
+  if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    window.sessionStorage.setItem("netlab-ui-token", fragment);
+    return fragment;
+  }
+  return window.sessionStorage.getItem("netlab-ui-token");
+}
+
+async function openWorkspace(root) {
+  const view = root.querySelector("#workspace-main");
+  const message = (heading, ...content) => view.replaceChildren(
+    element("section", { class: "empty-state" }, element("h1", {}, heading), ...content),
+  );
+  let token;
+  try {
+    token = launchToken();
+  } catch {
+    message("Unable to start session", element("p", {},
+      "Allow session storage for this local page and reopen the launch URL."));
+    return;
+  }
+  if (!token) {
+    message("Launch NetLab", element("p", {}, "Open the session URL printed by netlab-ui."));
+    return;
+  }
+  const transport = createTransport(token);
+  async function loadProject() {
+    message("Opening project", element("p", { role: "status" }, "Loading workspace…"));
+    let project;
+    try {
+      project = await transport.request("/project");
+    } catch (error) {
+      const retry = element("button", { class: "action", type: "button" }, "Try again");
+      retry.addEventListener("click", loadProject, { once: true });
+      message("Unable to open project", element("p", { role: "alert" }, error.message),
+        issueDetails(error.issues), retry);
+      return;
+    }
+    const workspace = createWorkspace(root, views, transport);
+    workspace.setProject(project, { followExample: true });
+    workspace.openSelectedView();
+  }
+  await loadProject();
+}
+
+if (typeof document !== "undefined") openWorkspace(document);

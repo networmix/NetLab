@@ -15,15 +15,17 @@ from math import ceil
 import netlab_model as nm
 import pytest
 import yaml
+from ngraph import Outputs
 from ngraph.frontend import run
 
 import netlab
-from netlab import read_run
+from netlab import PublicationError, read_run
 from netlab.artifacts import fingerprint
 from netlab.cli import _answer_line
 from netlab.failure_law import Rate, build_failure_policies
 from netlab.jobs import ModelJob, _publish, _snapshots, run_jobs
 from netlab.metrics.model import WorstCase, max_scale_factor, scale_worst_case
+from netlab.results import _issue
 from tests.record_samples import with_wheel_identities
 from tests.test_failure_law import _STUB_MODES, _STUB_RATES, _stub
 from tests.test_jobs import _deliveries, _snap
@@ -849,6 +851,180 @@ def test_unknown_selection_is_a_located_refusal_in_both_records(tmp_path):
     assert record.issues[0]["rule"] == refused["rule"]
     assert "absent" in record.issues[0]["message"]
     assert record.issues[0]["places"]
+
+
+def _write_resealed(path, record):
+    record.pop("content_sha256", None)
+    record["reuse_key"] = None
+    record["content_sha256"] = _hash(record)
+    path.write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize("invalid_key", [True, False])
+def test_invalid_boolean_model_key_refuses_only_its_row(tmp_path, invalid_key):
+    authored = tmp_path / "bad.yaml"
+    doc = yaml.safe_load(DIAMOND.read_text())
+    inline = {**doc, "questions": {**doc["questions"], invalid_key: {}}}
+    text = yaml.safe_dump(inline, sort_keys=False)
+    authored.write_text(text)
+    line_number, line = next(
+        (number, line)
+        for number, line in enumerate(text.splitlines(), start=1)
+        if line.startswith(f"  {str(invalid_key).lower()}:")
+    )
+    jobs = tuple(
+        ModelJob(name, source, tmp_path / f"{name}.json", names="healthy", workers=1)
+        for name, source in (
+            ("bad-file", authored),
+            ("bad-inline", inline),
+            ("good", DIAMOND),
+        )
+    )
+    batch = run_jobs(jobs, processes=2)
+    for job in jobs[:2]:
+        run = read_run(job.output)
+        assert run.status == batch[job.row].status == "refused"
+        assert run.issues == batch[job.row].issues
+        (issue,) = run.issues
+        assert issue["rule"] == "invalid-name" and str(invalid_key) in issue["message"]
+        (place,) = issue["places"]
+        assert place["key_path"][:-1] == ["questions"]
+        assert place["key_path"][-1] is invalid_key
+        assert batch[job.row].issues[0]["places"][0]["key_path"][-1] is invalid_key
+        if job.row == "bad-file":
+            assert place["source"] == str(authored)
+            assert (place["line"], place["column"]) == (
+                line_number,
+                line.index("{") + 1,
+            )
+    for result in (batch["good"], read_run(jobs[-1].output)):
+        assert result["healthy"].cases[0].delivered["d"].amount == 10
+
+
+def test_nested_boolean_keys_keep_the_full_invalid_yaml_path(tmp_path):
+    authored = tmp_path / "nested.yaml"
+    authored.write_text("questions:\n  true:\n    false: {}\n")
+    job = ModelJob("nested", authored, tmp_path / "nested.json", workers=1)
+    batch = run_jobs((job,))
+    run = read_run(job.output)
+    assert run.status == "refused" and run.issues == batch["nested"].issues
+    (inner_issue,) = [issue for issue in run.issues if "False" in issue["message"]]
+    (nested,) = inner_issue["places"]
+    assert nested["line"] == 3
+    field, outer, inner = nested["key_path"]
+    assert field == "questions" and outer is True and inner is False
+
+
+@pytest.mark.parametrize(
+    ("rule", "unsupported"),
+    [
+        ("address", True),
+        ("address", False),
+        ("invalid-name", None),
+        ("invalid-name", float("inf")),
+        ("invalid-name", nm.Index(-1)),
+    ],
+)
+def test_diagnostic_keeps_only_the_representable_path_prefix(rule, unsupported):
+    place = nm.Place(
+        "input.yaml", 3, 5, ("model", 1, 1.5, nm.Index(2), unsupported, "leaf")
+    )
+    issue = _issue(nm.Refusal(rule, "Invalid key in the document", (place,)))
+    assert issue["places"] == [
+        {
+            "source": "input.yaml",
+            "line": 3,
+            "column": 5,
+            "key_path": ["model", 1, 1.5, {"position": 2}],
+        }
+    ]
+
+
+def test_resealed_partial_record_checks_places_and_provenance(tmp_path):
+    job = ModelJob("no", DIAMOND, tmp_path / "no.json", names="absent", workers=1)
+    run_jobs((job,))
+    saved = json.loads(job.output.read_text())
+    assert read_run(job.output).input_files[0]["path"] == str(DIAMOND)
+    candidate = tmp_path / "candidate.json"
+    for rule, fields in (
+        ("address", {"column": -4}),
+        ("address", {"key_path": [{"position": -1}]}),
+        ("address", {"key_path": [True]}),
+        ("address", {"key_path": [False, "leaf"]}),
+        ("invalid-name", {"key_path": [{"position": True}]}),
+    ):
+        broken = deepcopy(saved)
+        broken["issues"][0]["rule"] = rule
+        broken["issues"][0]["places"][0].update(fields)
+        _write_resealed(candidate, broken)
+        with pytest.raises(ValueError, match=r"issues\[0\]"):
+            read_run(candidate)
+    broken = deepcopy(saved)
+    broken["provenance"]["input_files"] = 1
+    _write_resealed(candidate, broken)
+    with pytest.raises(ValueError, match="provenance.input_files"):
+        read_run(candidate)
+    reduced = deepcopy(saved)
+    del reduced["provenance"]
+    _write_resealed(candidate, reduced)
+    assert read_run(candidate).input_files == ()
+
+
+def test_resealed_record_requires_requested_readings_at_their_actual_locations(
+    tmp_path,
+):
+    job = ModelJob(
+        "readings",
+        DIAMOND,
+        tmp_path / "readings.json",
+        names="healthy",
+        workers=1,
+        outputs=Outputs(
+            loads=True,
+            residual=True,
+            edge_reservations=True,
+            min_cut=True,
+            plan=True,
+            by_source=True,
+            by_tunnel=True,
+            drops_by_edge=True,
+        ),
+    )
+    run_jobs((job,))
+    assert read_run(job.output)["healthy"].cases[0].delivered["d"].amount == 10
+    saved = json.loads(job.output.read_text())
+    candidate = tmp_path / "candidate.json"
+    for path in (
+        ("residual",),
+        ("rows", 0, "residual"),
+        ("rows", 0, "min_cut"),
+        ("rows", 0, "edge_reservations"),
+        ("rows", 0, "result", "plan"),
+        ("rows", 0, "result", "by_source"),
+        ("rows", 0, "result", "by_tunnel"),
+        ("rows", 0, "result", "edge_drops"),
+        ("scopes", 0, "loads"),
+    ):
+        broken = deepcopy(saved)
+        (question,) = broken["questions"]
+        document = question["observation"]["document"]
+        owner = document["answers"][0]["result"]["studies"][0]["cases"][0]
+        for key in path[:-1]:
+            owner = owner[key]
+        del owner[path[-1]]
+        question["expected"]["answer_sha256"] = _hash(document)
+        _write_resealed(candidate, broken)
+        with pytest.raises(ValueError, match=path[-1]):
+            read_run(candidate)
+    broken = deepcopy(saved)
+    del broken["settings"]["outputs"]["plan"]
+    _write_resealed(candidate, broken)
+    with pytest.raises(ValueError, match="plan"):
+        read_run(candidate)
+    previous = job.output.read_bytes()
+    with pytest.raises(PublicationError, match="plan"):
+        _publish(job, broken)
+    assert job.output.read_bytes() == previous
 
 
 def test_same_path_replacement_breaks_plan_binding_but_preserves_the_saved_run(

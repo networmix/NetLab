@@ -1,0 +1,24 @@
+units: {time: s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+demands:
+  gold: {source: A, destination: B, rate: 2}
+failures:
+  cut: {links: wire}
+questions:
+  static: {type: placement, demands: gold}
+  timed:
+    type: loss_over_time
+    demands: gold
+    horizon: 4
+    outages:
+      - {failures: cut, start: 1, end: 3}

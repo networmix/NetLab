@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
-from .results import Outcome, Run, _issue, _output_flags, _search_facts, _time_selection
+from .results import (
+    Outcome,
+    Run,
+    StaticSelection,
+    TimeSelection,
+    _issue,
+    _normalize_static_outputs,
+    _normalize_time_outputs,
+    _search_facts,
+)
 
 if TYPE_CHECKING:
     from netlab_model import (
@@ -66,11 +75,11 @@ def _make_gate(
 def run(
     model: Model,
     *,
-    names: Iterable[str] = (),
+    names: str | Iterable[str] = (),
     results: Results | Sequence[Results] | None = None,
     workers: int | None = None,
-    outputs: Outputs | None = None,
-    time_outputs: TimeOutputs | None = None,
+    outputs: Outputs | StaticSelection | None = None,
+    time_outputs: TimeOutputs | TimeSelection | None = None,
 ) -> Run:
     """Answer selected model questions in-process and index them by address.
 
@@ -96,11 +105,11 @@ def run(
 def _run_questions(
     model: Model,
     *,
-    names: Iterable[str],
+    names: str | Iterable[str],
     results: Results | Sequence[Results] | None,
     workers: int | None,
-    outputs: Outputs | None,
-    time_outputs: TimeOutputs | None,
+    outputs: Outputs | StaticSelection | None,
+    time_outputs: TimeOutputs | TimeSelection | None,
     publish: bool,
 ) -> Run:
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
@@ -113,6 +122,7 @@ def _run_questions(
     """
     from netlab_model import (
         MissingInput,
+        Model,
         Place,
         Refusal,
         Refused,
@@ -121,43 +131,47 @@ def _run_questions(
         attach,
         question_order,
     )
-    from ngraph import InputError, Outputs
-    from ngraph.frontend import run as run_static
 
     start = perf_counter()
+    if not isinstance(model, Model):
+        raise ValueError(
+            f"model: expected a NetLab-Model Model, got {type(model).__name__}"
+        )
     if workers is not None and (type(workers) is not int or workers < 1):
         raise ValueError(
             f"workers: expected a positive integer or None, got {workers!r}"
         )
-    flags = _output_flags(outputs)
-    time_selection = None
-    if time_outputs is not None:
+    if isinstance(names, str):
+        selected = (names,)
+    elif isinstance(names, (Mapping, Set, bytes, bytearray)):
+        raise ValueError("names: expected a selector or ordered iterable of selectors")
+    else:
         try:
-            from netlab_sim.frontend import Outputs as SimOutputs
-        except ModuleNotFoundError as error:
-            if error.name != "netlab_sim":
-                raise
+            selected = tuple(names)
+        except TypeError as error:
             raise ValueError(
-                "time_outputs: expected NetLab-Sim Outputs or None"
+                "names: expected a selector or ordered iterable of selectors"
             ) from error
-        if not isinstance(time_outputs, SimOutputs):
-            raise ValueError(
-                f"time_outputs: expected NetLab-Sim Outputs, got {time_outputs!r}"
-            )
-        time_selection = _time_selection(
-            {
-                "delivery": time_outputs.delivery,
-                "tables_at": time_outputs.tables_at,
-            }
-        )
-    selected = (names,) if isinstance(names, str) else tuple(names)
-    recorded = (
-        results if results is None or isinstance(results, Results) else tuple(results)
-    )
-    readings = Outputs() if outputs is None else outputs
+    for index, name in enumerate(selected):
+        if not isinstance(name, str):
+            raise ValueError(f"names[{index}]: expected a text selector")
+    if results is None or isinstance(results, Results):
+        recorded = results
+    else:
+        if not isinstance(results, Sequence) or isinstance(
+            results, (str, bytes, bytearray)
+        ):
+            raise ValueError("results: expected Results or a sequence of Results")
+        recorded = tuple(results)
+        for index, item in enumerate(recorded):
+            if not isinstance(item, Results):
+                raise ValueError(f"results[{index}]: expected NetLab-Model Results")
+    flags = _normalize_static_outputs(outputs)
+    time_selection = _normalize_time_outputs(time_outputs)
     answers: dict[str, Answer[Study | TimeStudy]] = {}
     outcomes: dict[str, Outcome] = {}
     run_time = None
+    time_readings: TimeOutputs | None = None
     try:
         ordered = question_order(model, selected)
         kinds = model.questions.column("type")
@@ -177,6 +191,7 @@ def _run_questions(
         )
         if first_time is not None:
             try:
+                from netlab_sim.frontend import Outputs as SimOutputs
                 from netlab_sim.frontend import run as run_time
             except ModuleNotFoundError as error:
                 if error.name != "netlab_sim":
@@ -192,7 +207,11 @@ def _run_questions(
                         ),
                     )
                 ) from error
-        elif time_outputs is not None:
+            if time_selection is not None:
+                time_readings = SimOutputs(
+                    delivery=time_selection.delivery, tables_at=time_selection.tables_at
+                )
+        elif time_selection is not None:
             raise Refused(
                 (
                     Refusal(
@@ -213,6 +232,10 @@ def _run_questions(
             _outputs=flags,
             _time_outputs=time_selection,
         )
+    from ngraph import InputError, Outputs
+    from ngraph.frontend import run as run_static
+
+    readings = Outputs(**flags)
     gate = (
         None
         if run_time is None
@@ -231,7 +254,7 @@ def _run_questions(
             if request.solver == "netlab-sim":
                 assert run_time is not None
                 try:
-                    timed = run_time(request, outputs=time_outputs, gate=gate)
+                    timed = run_time(request, outputs=time_readings, gate=gate)
                 except (Refused, MissingInput):
                     raise
                 except ValueError as error:

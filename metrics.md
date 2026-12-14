@@ -144,8 +144,10 @@ drawn study. The caller states the probability levels, each in (0, 1]; there
 is no default set. Pass a list or tuple. An empty one omits BW thresholds
 but still returns the healthy delivery, area and draw count when available.
 The function returns `None` for a standalone healthy case or when
-availability cannot be established. Its `area` is an exact `Fraction`.
-The study report's `bac.area` and the bandwidth shares use floats. If the question has several studies, such as
+availability cannot be established. Its `area` and the study report's
+`bac.area` are exact fractions. Claims on bandwidth at a selected
+availability level use the exact share. The plotted curve uses
+approximations. If the question has several studies, such as
 `cut` and `partial`, name one with `study`. A name shared across
 maintenance states is ambiguous and raises `ValueError`.
 
@@ -172,14 +174,14 @@ units, all in units of the answer's q. The module
 judges a case broken when the offered volume that is late or lost exceeds
 1 − percentile/100 of the offer, and reports it among the violating cases.
 
-Read `case.delay_within` to get each group's limit with its time unit and
-its within-limit, delivered and offered quantities with their rate unit.
+Read `case.delay_within` to get each group's `Delay`, with its limit,
+within-limit, delivered and offered quantities, or its refusal.
 Traffic arriving at the limit counts. At q = 1/2 Gb/s, 6 of 10 quanta reads
 as 3 of 5 Gb/s. The outcome carries the verdict and violating cases.
 
 For each study with several judged cases, `netlab run` and `netlab build`
-name the case and group with the smallest `within/offered` share.
-Groups with zero offer are skipped. Ties go to the first case, then the
+name the case and group with the smallest `Delay.share`, the within-limit
+rate divided by the offer. Zero offers and refusals are skipped. Ties go to the first case, then the
 first group. A healthy reference with no weight, such as the case with
 nothing failed under `any: 1`, is judged and can be the worst case.
 
@@ -249,8 +251,13 @@ that row and names the reason. Any other infinite value has no such reason.
 Infinite values cannot support finite paired inference.
 
 Compare the same planned coordinates on both sides. A difference targets
-zero and a ratio targets one. Log-ratios require positive finite inputs and
-report a geometric mean of the per-pair ratios. A missing or unusable pair
+zero and a ratio targets one. A ratio needs a nonzero baseline. Log-ratios
+need positive finite inputs and report a geometric mean of the per-pair
+ratios. Exact differences and ratios are combined before binary rounding.
+For example, effects of 1 and −1 + 2⁻⁵⁴ have mean and median 2⁻⁵⁵.
+When available, `exact_estimate` keeps the exact aggregate alongside the
+numeric `estimate`. A numerical limit may leave inference unavailable
+with a reason even when the estimate is known. A missing or unusable pair
 leaves a named claim not established. A paired Student test needs at least
 two complete pairs and assumes normality of the paired differences or
 log-ratios, as applicable. Zero spread preserves an estimate without a

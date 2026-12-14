@@ -14,7 +14,7 @@ import pytest
 import yaml
 from ngraph import Outputs
 
-from netlab import ModelJob, read_run, run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.results import Batch, Leaf, Pair, Quantity
@@ -86,6 +86,11 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
         assert delivery.violations[0]["case"] == 0
         assert delivery.violations[0]["value"] == 5 - branch
         healthy, cut = delivery.cases
+        assert delivery.cases[1] is cut
+        assert cut.model is result.model and cut.question == "delivery"
+        assert cut.kind == "placement" and cut.rate_unit == unit
+        assert cut.has_loads and not cut.has_delay_bounds
+        assert not cut.has_delay_reading
         assert (
             healthy.offered
             == cut.offered
@@ -139,11 +144,18 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
         "sha256": "sha256:" + sha256(source.read_bytes()).hexdigest(),
     }
     assert local.input_files == ()
+    assert local.provenance is None and local.content_sha256 is None
     for result in (solved, reopened):
         assert result.input_files == (expected_input,)
         result.input_files[0]["path"] = "elsewhere"
         assert result.input_files == (expected_input,)
     wire = json.loads(job.output.read_text())
+    assert solved.content_sha256 == reopened.content_sha256 == wire["content_sha256"]
+    assert reopened.provenance["input_files"] == (expected_input,)
+    assert "document" not in reopened.provenance["model"]
+    with pytest.raises(TypeError):
+        reopened.provenance["input_files"][0]["path"] = "elsewhere"
+    assert reopened.model is not solved.model
     _, cut_wire = cases_of(wire, "delivery")
     assert units(cut_wire) == [int(branch / Fraction(resolution)), 0]
 
@@ -156,6 +168,7 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
             "-c",
             """
 from fractions import Fraction
+from importlib import import_module
 from pathlib import Path
 import sys
 
@@ -164,6 +177,12 @@ sys.path.insert(0, root)
 import netlab
 import netlab_model
 assert Path(netlab.__file__).resolve().parent == Path(root) / "netlab"
+project = netlab.topology
+assert callable(project)
+assert import_module("netlab.topology").topology is project
+assert netlab.topology is project
+assert dict(netlab.StaticSelection(loads=True)) == {"loads": True}
+assert netlab.TimeSelection(tables_at=(Fraction(1, 10),)).tables_at == (Fraction(1, 10),)
 def forbidden(*args, **kwargs):
     raise AssertionError("an answer was requested while reopening")
 netlab_model.ask = forbidden
@@ -172,7 +191,9 @@ reopened = netlab.read_run(record)
 reading = reopened["delivery"].cases[1].delivered["branches"]
 assert reading.amount == Fraction(amount) and reading.unit == unit
 assert reopened["scaled"].missing_inputs == ("most",)
-assert "ngraph.frontend" not in sys.modules and "netlab_sim.frontend" not in sys.modules
+assert not {
+    "ngraph", "netlab_sim", "netlab_topogen", "networkx", "cairosvg", "pebble",
+}.intersection(sys.modules)
 """,
             str(root),
             str(job.output),
@@ -219,6 +240,7 @@ def test_live_case_facts_are_projected_on_demand(monkeypatch, metadata_first):
     cause["element"]["link"] = "elsewhere"
     assert cut.causes[0]["element"]["link"] == "bd"
     assert healthy.causes == () and healthy.state == cut.state == ()
+    assert outcome.cases == (healthy, cut) and outcome.cases[1].causes == cut.causes
     assert projected == ["cut-bd"]
 
 
@@ -337,9 +359,16 @@ def test_named_lookup_checks_the_target_and_settings_before_solving(
         for settings, match in [
             ({"workers": True, "outputs": {}}, "workers:"),
             ({"outputs": {"loads": True}}, "outputs:"),
+            ({"names": {"healthy": None}}, "names:"),
+            ({"names": {"healthy"}}, "names:"),
+            ({"names": 3}, "names:"),
+            ({"names": ["healthy", 3]}, r"names\[1\]"),
+            ({"results": [object()]}, r"results\[0\]"),
         ]:
             with pytest.raises(ValueError, match=match):
                 run(model, **settings)
+        with pytest.raises(ValueError, match="model:"):
+            run({})
         refused = run(model, names="night/*")
     assert refused.status == "refused" and not refused
     assert "must name one row" in refused.reason
@@ -354,18 +383,36 @@ def test_named_lookup_checks_the_target_and_settings_before_solving(
         assert rejected.status == "refused" and not rejected
         assert "must name one row" in rejected.reason
     for result in (
-        run(model, names="**/grow", workers=1),
+        run(model, names=(name for name in ("**/grow",)), workers=1),
         batch["grow"],
         read_run(valid.output),
     ):
         assert tuple(result) == ("night/grow",)
         assert result["/night/grow"] is result["**/grow"] is result["night/grow"]
-        for selector in ("night/*", "night", "missing"):
-            with pytest.raises(ValueError):
+        missing = object()
+        for selector in ("night/*", "night", "missing", 3, []):
+            with pytest.raises(nm.Refused):
                 _ = result[selector]
+            assert result.get(selector, missing) is missing and selector not in result
         with pytest.raises(KeyError, match="healthy"):
             _ = result["healthy"]
+        assert result.get("healthy", missing) is missing and "healthy" not in result
         assert result["night/grow"].cases[0].scale == 2
+        assert isinstance(result.outputs, StaticSelection) and result.outputs == {}
+        repeated = run(model, names="**/grow", workers=1, outputs=result.outputs)
+        assert repeated["night/grow"].cases[0].scale == 2
+
+
+def test_optional_lookup_does_not_hide_unrelated_lookup_errors(monkeypatch):
+    source = _DATA / "question_group.yaml"
+    result = run(nm.read_model(source), names="healthy", workers=1)
+
+    def broken(*args, **kwargs):
+        raise KeyError("inside Model")
+
+    monkeypatch.setattr(nm, "question_order", broken)
+    with pytest.raises(KeyError, match="inside Model"):
+        result.get("/healthy")
 
 
 def test_scale_diagnostics_and_batch_order(tmp_path):
@@ -413,6 +460,8 @@ def test_scale_diagnostics_and_batch_order(tmp_path):
     assert tuple(Batch(reversed_runs, batch.plan)) == tuple(batch)
     with pytest.raises(ValueError, match="match the plan"):
         Batch({**reversed_runs, "extra": batch["flows"]}, batch.plan)
+    with pytest.raises(ValueError, match="match the plan"):
+        Batch({"loads": batch["flows"], "flows": batch["loads"]}, batch.plan)
     plan = batch.plan
     plan[0].model["demands"]["d"]["rate"] = 1
     assert batch.plan[0].model["demands"]["d"]["rate"] == 10

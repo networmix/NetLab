@@ -1,0 +1,900 @@
+"""Save an independent study and bind its expectations to authorized sources."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
+from fractions import Fraction
+from math import isfinite
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+from .artifacts import (
+    _AtomicTarget,
+    _require_output_parents,
+    _validate_overwrite,
+    atomic_path,
+)
+from .failure_law import DesignFailurePolicy, ModeRecord
+from .jobs import ModelJob, _check_paths, _input, _job_coordinates, _path_location
+from .run_record import (
+    _RECORD_DIGEST,
+    _SOURCE_DIGEST,
+    _check_build_inputs,
+    _check_build_steps,
+    _checked_model,
+    _digest,
+    _json_float,
+    _json_object,
+    _located,
+    _same_typed,
+)
+
+if TYPE_CHECKING:
+    from .inputs import _Inputs
+    from .study import StudyReport
+
+_SCHEMA = "netlab-plan/1"
+_JOB_FIELDS = (
+    "row",
+    "model",
+    "output",
+    "libraries",
+    "names",
+    "results",
+    "workers",
+    "outputs",
+    "timeout",
+    "coordinates",
+    "failure_laws",
+    "metrics",
+    "price_equipment",
+    "build_steps",
+    "time_outputs",
+    "recipe",
+    "build_input_files",
+    "time_seed",
+    "base",
+)
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class StudyPlan:
+    """Independent expected jobs, report and receipts of their publications."""
+
+    _study_plan_document: dict = field(repr=False)
+    _jobs: tuple[ModelJob, ...] = field(repr=False)
+    _originals: dict[Path, _Inputs] = field(repr=False)
+    _destinations: tuple[Path, ...] | None = field(repr=False)
+    _trusted: bool = field(repr=False)
+    _positions: dict[str, int] = field(repr=False)
+    _unrepresentable: tuple[str, ...] = field(repr=False)
+
+    def __init__(self) -> None:
+        raise TypeError("use run_jobs or read_plan to obtain a StudyPlan")
+
+    @classmethod
+    def _checked(
+        cls,
+        data: dict,
+        jobs: tuple[ModelJob, ...],
+        originals: dict[Path, _Inputs],
+        destinations: tuple[Path, ...] | None,
+        *,
+        trusted: bool,
+        unrepresentable: tuple[str, ...] = (),
+    ) -> StudyPlan:
+        plan = object.__new__(cls)
+        object.__setattr__(plan, "_study_plan_document", data)
+        object.__setattr__(plan, "_jobs", jobs)
+        object.__setattr__(plan, "_originals", originals)
+        object.__setattr__(plan, "_destinations", destinations)
+        object.__setattr__(plan, "_trusted", trusted)
+        object.__setattr__(plan, "_unrepresentable", unrepresentable)
+        object.__setattr__(
+            plan, "_positions", {job.row: i for i, job in enumerate(jobs)}
+        )
+        return plan
+
+    @property
+    def rows(self) -> tuple[ModelJob, ...]:
+        """Detached effective jobs in submission order, with bound inputs."""
+        return deepcopy(self._jobs)
+
+    @property
+    def report(self) -> StudyReport:
+        """The detached report retained before execution."""
+        return _read_report(deepcopy(self._study_plan_document["report"]))
+
+    @property
+    def receipts(self) -> Mapping[str, str]:
+        """Detached sealed publication digests by row name."""
+        return self._study_plan_document["receipts"].copy()
+
+    def _require_representable(self) -> None:
+        if self._unrepresentable:
+            detail = "; ".join(self._unrepresentable)
+            raise ValueError(
+                f"Study plan has unrepresentable refused intent ({detail})"
+            )
+
+    def _row_evidence(self, name: str) -> tuple[tuple[str, str] | None, float | None]:
+        row = self._study_plan_document["rows"][self._positions[name]]
+        model = row["effective"]
+        evidence = None if model is None else (model["sha256"], model["view_digest"])
+        return evidence, row["build_timeout"]
+
+
+@dataclass(slots=True)
+class _Preparation:
+    report: dict
+    rows: dict[str, dict]
+    submitted: tuple[ModelJob, ...]
+    unrepresentable: tuple[str, ...]
+
+
+def _object(
+    value: object, required: Sequence[str], optional: Sequence[str] = ()
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError("expected an object")
+    missing = set(required) - value.keys()
+    extra = value.keys() - set(required) - set(optional)
+    if missing or extra:
+        raise ValueError(
+            f"invalid fields (missing {sorted(missing)}, unknown {sorted(extra)})"
+        )
+    return value
+
+
+def _array(value: object) -> list:
+    if not isinstance(value, list):
+        raise ValueError("expected an array")
+    return value
+
+
+def _text(value: object) -> str:
+    if type(value) is not str or not value.strip() or "\0" in value:
+        raise ValueError("expected nonempty text without NUL")
+    return value
+
+
+def _integer(value: object) -> int:
+    if type(value) is not int:
+        raise ValueError("expected an integer")
+    return value
+
+
+def _number(value: object) -> int | float:
+    if type(value) is int or (type(value) is float and isfinite(value)):
+        return value
+    raise ValueError("expected a finite number")
+
+
+def _scalar(value: object) -> Any:
+    if value is None or type(value) in (str, bool):
+        return value
+    return _number(value)
+
+
+def _path(value: object) -> Path:
+    if type(value) is not str or not value or "\0" in value:
+        raise ValueError("expected a nonempty path without NUL")
+    path = Path(value)
+    if str(path) != value:
+        raise ValueError(f"invalid path spelling {value!r}")
+    return path
+
+
+def _fraction(value: object) -> Fraction:
+    text = _text(value)
+    try:
+        fraction = Fraction(text)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError("expected an exact fraction") from error
+    if str(fraction) != text:
+        raise ValueError("expected a canonical fraction")
+    return fraction
+
+
+def _mapping(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict) or any(type(key) is not str for key in value):
+        raise ValueError("expected an object with text keys")
+    return value
+
+
+def _write_document(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            "map": [
+                [_scalar(key), _write_document(item)] for key, item in value.items()
+            ]
+        }
+    if isinstance(value, Path):
+        return {"path": str(value)}
+    if isinstance(value, (tuple, list)):
+        return [_write_document(item) for item in value]
+    return _scalar(value)
+
+
+def _read_document(value: Any, *, paths: bool = False) -> Any:
+    if isinstance(value, dict):
+        if paths and value.keys() == {"path"}:
+            return _path(value["path"])
+        entries = _array(_object(value, ("map",))["map"])
+        result = {}
+        for pair in entries:
+            if len(_array(pair)) != 2:
+                raise ValueError("a document map entry must be a key/value pair")
+            key, item = pair
+            key = _scalar(key)
+            if key in result:
+                raise ValueError(f"duplicate document key {key!r}")
+            result[key] = _read_document(item, paths=paths)
+        return result
+    if isinstance(value, list):
+        return [_read_document(item, paths=paths) for item in value]
+    return _scalar(value)
+
+
+def _read_model_input(value: object) -> Any:
+    if isinstance(value, dict) and value.keys() == {"path"}:
+        return _path(value["path"])
+    document = _read_document(value)
+    if not isinstance(document, dict):
+        raise ValueError("expected a document or a path")
+    return document
+
+
+def _law_record(law: DesignFailurePolicy) -> dict:
+    if not isinstance(law, DesignFailurePolicy):
+        raise ValueError("failure_laws values must be DesignFailurePolicy objects")
+    if not isinstance(law.modes, Sequence) or any(
+        not isinstance(mode, ModeRecord) for mode in law.modes
+    ):
+        raise ValueError("failure_laws modes must contain ModeRecord values")
+    return {
+        "policy": _write_document(_input(law.policy, "failure_laws policy")),
+        "modes": [
+            {
+                "name": mode.name,
+                "pool_size": mode.pool_size,
+                "weight": str(mode.weight),
+                "take": mode.take,
+            }
+            for mode in law.modes
+        ],
+        "common_total": str(law.common_total),
+        "multiplier": law.multiplier,
+        "rates_sha256": law.rates_sha256,
+    }
+
+
+def _read_law(value: object) -> DesignFailurePolicy:
+    law = _object(
+        value, ("policy", "modes", "common_total", "multiplier", "rates_sha256")
+    )
+    modes = []
+    for value in _array(law["modes"]):
+        mode = _object(value, ("name", "pool_size", "weight", "take"))
+        modes.append(
+            ModeRecord(
+                None if mode["name"] is None else _text(mode["name"]),
+                _integer(mode["pool_size"]),
+                _fraction(mode["weight"]),
+                _integer(mode["take"]),
+            )
+        )
+    policy = _mapping(_read_document(law["policy"]))
+    if policy.keys() != {"modes"} or not all(
+        isinstance(mode, dict) for mode in _array(policy["modes"])
+    ):
+        raise ValueError("expected a failure policy with ordered modes")
+    multiplier = _integer(law["multiplier"])
+    common = _fraction(law["common_total"])
+    rates = _text(law["rates_sha256"])
+    if (
+        multiplier < 1
+        or common <= 0
+        or not _RECORD_DIGEST(rates)
+        or len(modes) != len(policy["modes"])
+        or any(
+            not 0 <= mode.take <= mode.pool_size or mode.weight < 0 for mode in modes
+        )
+        or sum((mode.weight for mode in modes), Fraction()) != common
+    ):
+        raise ValueError("invalid design failure law evidence")
+    return DesignFailurePolicy(policy, tuple(modes), common, multiplier, rates)
+
+
+def _read_static(value: object, *, publish: bool):
+    from .results import StaticSelection, _normalize_static_outputs
+
+    if value is None:
+        return None
+    flags = _mapping(value)
+    if any(flag is not True for flag in flags.values()):
+        raise ValueError("expected enabled static flags")
+    return _normalize_static_outputs(StaticSelection(**flags), publish=publish)
+
+
+def _report_record(report: StudyReport) -> dict:
+    from .results import (
+        _normalize_static_outputs,
+        _normalize_time_outputs,
+        _time_settings,
+    )
+
+    data = dict(report)
+    if "outputs" in data and data["outputs"] is not None:
+        data["outputs"] = dict(_normalize_static_outputs(data["outputs"], publish=True))
+    if "time_outputs" in data:
+        data["time_outputs"] = _time_settings(
+            _normalize_time_outputs(data["time_outputs"])
+        )
+    return _input(data, "Study report")
+
+
+def _read_report(value: object) -> StudyReport:
+    from .results import _read_time_settings
+    from .study import StudyReport
+
+    data = dict(_object(value, ("metrics",), tuple(StudyReport.__annotations__)))
+    for field_name in ("metrics", "bw_levels"):
+        if field_name in data:
+            _array(data[field_name])
+    if "family" in data and data["family"] != "per_metric":
+        _array(data["family"])
+    if "outputs" in data:
+        data["outputs"] = _read_static(data["outputs"], publish=True)
+    if data.get("time_outputs") is not None:
+        data["time_outputs"] = _read_time_settings(data["time_outputs"])
+    return cast(StudyReport, data)
+
+
+def _trace(value: object) -> list[dict]:
+    steps = _array(value)
+    if steps:
+        for step in steps:
+            _object(
+                step,
+                (
+                    "name",
+                    "parameters",
+                    "input_digest",
+                    "input_digests",
+                    "output_digest",
+                ),
+                ("failure_pools",),
+            )
+        _check_build_steps(steps)
+    return steps
+
+
+def _file_facts(value: object) -> list[dict]:
+    facts = _array(value)
+    for fact in facts:
+        kind = _mapping(fact).get("kind")
+        extras = {"results": ("input",), "step": ("step", "parameter")}
+        if kind not in ("model", "library", "recipe", "results", "step"):
+            raise ValueError("unknown plan source kind")
+        item = _object(fact, ("kind", "path", "sha256", *extras.get(kind, ())))
+        _path(item["path"])
+        if item["sha256"] is not None and not _SOURCE_DIGEST(_text(item["sha256"])):
+            raise ValueError("invalid source SHA-256")
+        if kind == "results" and _integer(item["input"]) < 0:
+            raise ValueError("invalid results slot")
+        if kind == "step":
+            _text(item["parameter"])
+            if _integer(item["step"]) < 0:
+                raise ValueError("invalid step index")
+    return facts
+
+
+def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
+    from .results import (
+        _normalize_static_outputs,
+        _normalize_time_outputs,
+        _time_settings,
+    )
+
+    names = _input(submitted.names, "names")
+    outputs = submitted.outputs
+    failure_laws = submitted.failure_laws
+    if not isinstance(failure_laws, Mapping) or any(
+        type(name) is not str for name in failure_laws
+    ):
+        raise ValueError("failure_laws must map policy names to built failure laws")
+    return {
+        "row": prepared.row,
+        "model": _write_document(_input(submitted.model, "model", files=True)),
+        "output": str(submitted.output),
+        "libraries": _write_document(
+            _input(submitted.libraries, "libraries", files=True)
+        ),
+        "names": [names] if isinstance(names, str) else names,
+        "results": _write_document(_input(submitted.results, "results", files=True)),
+        "workers": _input(
+            prepared.workers if submitted.workers is None else submitted.workers,
+            "workers",
+        ),
+        "outputs": None
+        if outputs is None
+        else dict(_normalize_static_outputs(outputs)),
+        "timeout": _input(
+            submitted.timeout if prepared.timeout is None else prepared.timeout,
+            "timeout",
+        ),
+        "coordinates": dict(prepared.coordinates),
+        "failure_laws": {name: _law_record(law) for name, law in failure_laws.items()},
+        "metrics": _input(submitted.metrics, "metrics"),
+        "price_equipment": _input(submitted.price_equipment, "price_equipment"),
+        "build_steps": _input(submitted.build_steps, "build_steps"),
+        "time_outputs": _time_settings(_normalize_time_outputs(submitted.time_outputs)),
+        "recipe": _write_document(_input(submitted.recipe, "recipe", files=True)),
+        "build_input_files": _input(submitted.build_input_files, "build_input_files"),
+        "time_seed": _input(submitted.time_seed, "time_seed"),
+        "base": str(base),
+    }
+
+
+def _read_job(value: object, binding: _Inputs) -> ModelJob:
+    from .results import _read_time_settings
+
+    data = _object(value, _JOB_FIELDS)
+    model = _read_model_input(data["model"])
+    libraries = tuple(map(_read_model_input, _array(data["libraries"])))
+    results = tuple(map(_read_model_input, _array(data["results"])))
+    recipe = _read_document(data["recipe"], paths=True)
+    if not isinstance(recipe, (Path, list)):
+        raise ValueError("expected a recipe path or ordered steps")
+    steps = _trace(data["build_steps"])
+    files = _file_facts(data["build_input_files"])
+    if files:
+        if not steps:
+            raise ValueError("build input files require a trace")
+        _check_build_inputs(files, steps)
+    names = _array(data["names"])
+    if any(type(name) is not str for name in names):
+        raise ValueError("expected question selectors as text")
+    if type(data["price_equipment"]) is not bool:
+        raise ValueError("expected a boolean price_equipment")
+    return ModelJob(
+        row=_text(data["row"]),
+        model=model,
+        output=_path(data["output"]),
+        libraries=libraries,
+        names=tuple(names),
+        results=results,
+        workers=_integer(data["workers"]),
+        outputs=_read_static(data["outputs"], publish=False),
+        timeout=None if data["timeout"] is None else _number(data["timeout"]),
+        coordinates={
+            key: _scalar(item) for key, item in _mapping(data["coordinates"]).items()
+        },
+        failure_laws={
+            key: _read_law(item) for key, item in _mapping(data["failure_laws"]).items()
+        },
+        metrics={key: _text(item) for key, item in _mapping(data["metrics"]).items()},
+        price_equipment=data["price_equipment"],
+        build_steps=tuple(steps),
+        time_outputs=(
+            None
+            if data["time_outputs"] is None
+            else _read_time_settings(data["time_outputs"])
+        ),
+        recipe=recipe if isinstance(recipe, Path) else tuple(recipe),
+        build_input_files=tuple(files),
+        time_seed=None if data["time_seed"] is None else _integer(data["time_seed"]),
+        _inputs=binding,
+    )
+
+
+def _recipe_paths(value: object) -> Iterator[Path]:
+    if isinstance(value, Path):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from _recipe_paths(item)
+    elif isinstance(value, (tuple, list)):
+        for item in value:
+            yield from _recipe_paths(item)
+
+
+def _source_references(job: ModelJob, files: Sequence[dict]) -> Iterator[Path]:
+    for value in (job.model, *job.libraries, *job.results, *_recipe_paths(job.recipe)):
+        if isinstance(value, Path):
+            yield value
+    for fact in (*files, *job.build_input_files):
+        path = _path(fact["path"])
+        if fact["kind"] == "results":
+            slot = _integer(fact["input"])
+            if not 0 <= slot < len(job.results) or job.results[slot] != path:
+                raise ValueError(f"results source {path!s} does not match slot {slot}")
+        yield path
+
+
+def _declared_sources(job: ModelJob, files: Sequence[dict]) -> tuple[Path, ...]:
+    references = tuple(dict.fromkeys(_source_references(job, files)))
+    frozen_paths = {_path(fact["path"]) for fact in files}
+    for path in references:
+        if path not in frozen_paths:
+            raise ValueError(f"the plan is missing a source fact for {path}")
+    return references
+
+
+def _authorize(
+    job: ModelJob, files: Sequence[dict], binding: _Inputs
+) -> dict[Path, _Inputs]:
+    return {binding.require(path): binding for path in _declared_sources(job, files)}
+
+
+def _built_job(
+    job: ModelJob, value: object, effective: dict | None, model: Any
+) -> ModelJob:
+    if not job.recipe or job.build_steps or job.libraries or effective is None:
+        raise ValueError(f"{job.row!r} has unexpected generated build evidence")
+    build = _object(value, ("trace", "files"))
+    trace = _trace(build["trace"])
+    _check_build_steps(trace, model_digest=effective["sha256"])
+    files = _file_facts(build["files"])
+    _check_build_inputs(files, trace, require_bindings=True)
+    if not isinstance(job.recipe, Path):
+        _check_inline_trace(job.recipe, trace, files)
+    return replace(
+        job,
+        model=model,
+        recipe=(),
+        build_steps=tuple(trace),
+        build_input_files=tuple(files),
+    )
+
+
+def _check_inline_trace(recipe: Sequence, trace: list[dict], files: list[dict]) -> None:
+    step_files: dict[int, dict[str, Path]] = {}
+    for fact in files:
+        if fact["kind"] == "step":
+            step_files.setdefault(fact["step"], {})[fact["parameter"]] = _path(
+                fact["path"]
+            )
+    for index, (entry, step) in enumerate(zip(recipe, trace, strict=True)):
+        name = step["name"]
+        arguments = _mapping(_object(entry, (name,))[name]).copy()
+        for parameter, path in step_files.get(index, {}).items():
+            supplied = arguments.pop(parameter)
+            if not isinstance(supplied, (str, Path)) or Path(supplied) != path:
+                raise ValueError(
+                    f"step {name!r} input {parameter!r} has a different path"
+                )
+        if not _same_typed(arguments, step["parameters"]):
+            raise ValueError(f"step {name!r} parameters differ from the planned recipe")
+
+
+def _read_effective(value: object) -> dict | None:
+    if value is None:
+        return None
+    data = _object(value, ("document", "sha256", "view_digest"))
+    if (
+        type(data["document"]) is not str
+        or data["sha256"] != _digest(data["document"].encode("utf-8"))
+        or not _SOURCE_DIGEST(_text(data["view_digest"]))
+    ):
+        raise ValueError("invalid effective model evidence")
+    return data
+
+
+def _receipts(value: object, names: Sequence[str]) -> dict[str, str]:
+    data = _mapping(value)
+    if set(names) != data.keys() or any(
+        not _RECORD_DIGEST(_text(seal)) for seal in data.values()
+    ):
+        raise ValueError(
+            "publication receipts must cover exactly the planned rows with valid SHA-256"
+        )
+    return data
+
+
+def _bind_study(job: ModelJob) -> ModelJob:
+    if job._inputs is None:
+        raise ValueError(f"Row {job.row!r} is missing bound study inputs")
+    return replace(job, _inputs=replace(job._inputs, declared_study=True))
+
+
+def _prepare_study(
+    submitted: Sequence[ModelJob],
+    prepared: Sequence[ModelJob],
+    *,
+    report: StudyReport,
+    build_timeout: float | None,
+    refused: Sequence[str] | Mapping[str, object] = (),
+) -> _Preparation:
+    from .inputs import _AccessError
+    from .study import _planned_report
+
+    refused_names = frozenset(refused)
+    report_record = _report_record(
+        _planned_report(report, prepared, refused=refused_names, authored=submitted)
+    )
+    rows = {}
+    frozen = []
+    unrepresentable = []
+    for authored, job in zip(submitted, prepared, strict=True):
+        _, issues = _job_coordinates(authored)
+        if issues:
+            raise ValueError(f"Row {job.row!r} has invalid study coordinates")
+        binding = _bind_study(job)._inputs
+        assert binding is not None
+        files = list(binding.files)
+        for fact in files:
+            binding.require(Path(cast(str, fact["path"])))
+        try:
+            submitted_record = _job_record(authored, job, binding.base)
+            submitted_job = _read_job(submitted_record, binding)
+            _authorize(submitted_job, _file_facts(files), binding)
+        except _AccessError:
+            raise
+        except (ValueError, TypeError, RecursionError) as error:
+            if job.row not in refused_names:
+                raise ValueError(f"Row {job.row!r}: {error}") from error
+            unrepresentable.append(f"row {job.row!r}: {error}")
+            submitted_record = None
+            submitted_job = ModelJob(
+                job.row,
+                job.model if isinstance(job.model, Path) else {},
+                job.output,
+                coordinates=dict(job.coordinates),
+                _inputs=binding,
+            )
+        rows[job.row] = {
+            "job": submitted_record,
+            "build_timeout": build_timeout if submitted_job.recipe else None,
+            "files": files,
+            "effective": None,
+            "steps": None,
+        }
+        frozen.append(submitted_job)
+    return _Preparation(report_record, rows, tuple(frozen), tuple(unrepresentable))
+
+
+def _remember_model(
+    preparation: _Preparation, row: str, document: str, view_digest: str
+) -> None:
+    # A generated model is retained before solve; its solve uses the same model.
+    evidence = {
+        "document": document,
+        "sha256": _digest(document.encode("utf-8")),
+        "view_digest": view_digest,
+    }
+    prior = preparation.rows[row]["effective"]
+    if prior is not None and prior != evidence:
+        raise ValueError(f"Row {row!r} changed its prepared model before publication")
+    preparation.rows[row]["effective"] = _read_effective(evidence)
+
+
+def _require_model(preparation: _Preparation, row: str) -> None:
+    expected = preparation.rows[row]
+    if expected["effective"] is None:
+        raise ValueError(f"Row {row!r} is missing independent effective model evidence")
+    for fact in expected["files"]:
+        if fact["sha256"] is None:
+            raise ValueError(
+                f"Row {row!r} has no frozen input digest for {fact['path']!r}"
+            )
+
+
+def _finish_study(
+    preparation: _Preparation,
+    effective: Sequence[ModelJob],
+    receipts: Mapping[str, str],
+) -> StudyPlan:
+    names = tuple(preparation.rows)
+    if tuple(job.row for job in effective) != names:
+        raise ValueError("effective study rows must match the submitted rows in order")
+    rows = []
+    jobs = []
+    originals = {}
+    destinations = []
+    for job, stored, submitted in zip(
+        effective, preparation.rows.values(), preparation.submitted, strict=True
+    ):
+        row = dict(stored)
+        binding = submitted._inputs
+        assert binding is not None
+        if row["job"] is not None:
+            originals.update(_authorize(submitted, row["files"], binding))
+        if submitted.recipe and job.build_steps:
+            row["steps"] = {
+                "trace": _input(job.build_steps, "prepared build steps"),
+                "files": _input(job.build_input_files, "prepared build files"),
+            }
+            submitted = _built_job(
+                submitted, row["steps"], row["effective"], deepcopy(job.model)
+            )
+            originals.update(_authorize(submitted, row["files"], binding))
+        destinations.append(binding.base / submitted.output)
+        rows.append(row)
+        jobs.append(submitted)
+    return StudyPlan._checked(
+        {
+            "schema": _SCHEMA,
+            "report": preparation.report,
+            "rows": rows,
+            "receipts": _receipts(dict(receipts), names),
+        },
+        tuple(jobs),
+        originals,
+        tuple(destinations),
+        trusted=True,
+        unrepresentable=preparation.unrepresentable,
+    )
+
+
+def write_plan(
+    path: str | Path,
+    plan: StudyPlan,
+    *,
+    output_parent: tuple[int, int] | None = None,
+    overwrite: bool = True,
+) -> str:
+    """Save a locally produced plan atomically and return its exact byte digest.
+
+    An output_parent pins the immediate publication directory to its device and inode.
+    Set overwrite=False to publish only if the destination does not exist.
+    """
+    from .inputs import _Inputs
+
+    _validate_overwrite(overwrite)
+    if not isinstance(plan, StudyPlan) or plan._destinations is None:
+        raise ValueError("only a locally produced study plan can be saved")
+    plan._require_representable()
+    destinations = plan._destinations
+    destination = Path(path)
+    encoded = (
+        json.dumps(
+            plan._study_plan_document,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+
+    restricted = any(
+        job._inputs is not None and job._inputs.allowed is not None
+        for job in plan._jobs
+    )
+    target = (
+        _AtomicTarget.capture(
+            destination, output_parent=output_parent, overwrite=overwrite
+        )
+        if restricted or output_parent is not None or not overwrite
+        else None
+    )
+    if target is not None:
+        destination = target.path
+    protected = (*plan._originals, *destinations)
+    published_runs = _Inputs.from_paths(destinations)
+
+    def locate_source(source: Path):
+        binding = plan._originals.get(source, published_runs)
+        return (
+            _path_location(source)
+            if binding.allowed is None
+            else binding.location(source)
+        )
+
+    def check_destinations() -> None:
+        if output_parent is not None:
+            _require_output_parents((destination,), output_parent)
+        _check_paths(
+            protected,
+            (destination,),
+            locate_source=locate_source if target is not None else None,
+        )
+
+    check_destinations()
+    if target is not None:
+        with target.open(validate=check_destinations) as stream:
+            stream.write(encoded)
+    else:
+        with atomic_path(destination, before_replace=check_destinations) as temporary:
+            temporary.write_bytes(encoded)
+    return _digest(encoded).removeprefix("sha256:")
+
+
+def read_plan(
+    path: str | Path,
+    *,
+    inputs: Collection[Path] | Mapping[Path, str] = (),
+    expected_sha256: str | None = None,
+    input_max_bytes: int | None = None,
+) -> StudyPlan:
+    """Open one plan for inspection or bind it to a digest and source grants.
+
+    Without a digest or grants, inspect the structure without authorizing any
+    referenced files. input_max_bytes governs later reads of authorized sources.
+    """
+    from netlab_model import model_document
+
+    from .inputs import _Inputs
+    from .study import _planned_report
+
+    if inputs is None:
+        raise ValueError("reading a plan requires explicit input permissions")
+    structure_only = not inputs and expected_sha256 is None
+    with _located(str(path)):
+        if expected_sha256 is not None and not _RECORD_DIGEST(_text(expected_sha256)):
+            raise ValueError("invalid expected plan SHA-256")
+        raw = Path(path).read_bytes()
+        if expected_sha256 is not None and expected_sha256 != _digest(raw).removeprefix(
+            "sha256:"
+        ):
+            raise ValueError(
+                "plan SHA-256 does not match the independently supplied digest"
+            )
+        data = _object(
+            json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=_json_object,
+                parse_float=_json_float,
+                parse_constant=_json_float,
+            ),
+            ("schema", "report", "rows", "receipts"),
+        )
+        if data["schema"] != _SCHEMA:
+            raise ValueError("unsupported study plan schema")
+        jobs = []
+        unavailable = []
+        originals = {}
+        for value in _array(data["rows"]):
+            row = _object(
+                value, ("job", "build_timeout", "files", "effective", "steps")
+            )
+            base = _path(_mapping(row["job"]).get("base"))
+            if not base.is_absolute() or ".." in base.parts:
+                raise ValueError("plan rows require an absolute submission base")
+            files = _file_facts(row["files"])
+            binding = _Inputs.from_paths(inputs, base=base, max_bytes=input_max_bytes)
+            binding = replace(
+                binding.with_files(files, authorize=not structure_only),
+                declared_study=True,
+                imported=True,
+            )
+            job = _read_job(row["job"], binding)
+            if structure_only:
+                _declared_sources(job, files)
+            else:
+                originals.update(_authorize(job, files, binding))
+            timeout = row["build_timeout"]
+            if timeout is not None and (not job.recipe or not _number(timeout) > 0):
+                raise ValueError("invalid build timeout")
+            if row["steps"] is not None:
+                build = _object(row["steps"], ("trace", "files"))
+                for item in _file_facts(build["files"]):
+                    if item not in files:
+                        raise ValueError(
+                            "build sources must match the frozen source facts"
+                        )
+                    if not structure_only:
+                        binding.require(_path(item["path"]))
+            effective = _read_effective(row["effective"])
+            if effective is None:
+                unavailable.append(job.row)
+                model = None
+            else:
+                model = _checked_model({"model": effective})
+            if row["steps"] is not None:
+                job = _built_job(
+                    job,
+                    row["steps"],
+                    effective,
+                    None if model is None else model_document(model),
+                )
+            jobs.append(job)
+        _receipts(data["receipts"], tuple(job.row for job in jobs))
+        _planned_report(_read_report(data["report"]), jobs, refused=unavailable)
+        return StudyPlan._checked(
+            data, tuple(jobs), originals, None, trusted=expected_sha256 is not None
+        )
