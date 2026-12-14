@@ -41,7 +41,6 @@ class HypothesisTemplate:
     """
 
     def __init__(self, path: Path) -> None:
-        self._path = path
         self._params: dict[str, ParamDef] = {}
         self._parse(path)
 

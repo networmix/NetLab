@@ -127,21 +127,17 @@ def _study_index(answer: dict, name: str | None) -> int:
     return matches[0]
 
 
-@dataclass(frozen=True)
-class _Answer:
-    """An answered static question and its checked answer."""
-
-    outcome: dict  # the record's entry for the question
-    answer: dict  # its answer, from the answers document
-
-    @property
-    def studies(self) -> list[dict]:
-        return self.answer["result"]["studies"]
+def _typed_answer(checked: Checked, question: str, kind: str) -> dict:
+    """The checked static answer of the requested kind."""
+    answer = checked.get(question)
+    if answer is None or answer["type"] != kind:
+        raise ValueError(f"Question {question!r} is not a {kind} question")
+    return answer
 
 
 def _answered(
     record: dict, question: str, kind: str, checked: Checked | None = None
-) -> _Answer | None:
+) -> dict | None:
     """The question's checked answer, or ``None`` when the row or question has none.
 
     The whole record passes the record check first (``checked`` holds its
@@ -151,13 +147,9 @@ def _answered(
         checked = _checked(record)
         if checked is None:
             return None
-    outcome = _question(record, question)
-    if outcome["status"] != "answered":
+    if _question(record, question)["status"] != "answered":
         return None
-    answer = checked.get(question)
-    if answer is None or answer["type"] != kind:
-        raise ValueError(f"Question {question!r} is not a {kind} question")
-    return _Answer(outcome, answer)
+    return _typed_answer(checked, question, kind)
 
 
 def _weight(study: dict, case: dict) -> Fraction:
@@ -173,17 +165,16 @@ def _judged(study: dict) -> list[dict]:
     ]
 
 
-def _delay_cases(answered: _Answer, study: int) -> list[DelayCase]:
+def _delay_cases(answer: dict, study: dict, judged: list[dict]) -> list[DelayCase]:
     """Each judged case's delay groups in one study, with the counts the module judged."""
-    result = answered.answer["result"]
+    result = answer["result"]
     limits = {
         bound["key"]: Fraction(bound["limit"]) for bound in result["delay_bounds"]
     }
-    selected = answered.studies[study]
     return [
         DelayCase(
-            selected["name"],
-            selected["state"],
+            study["name"],
+            study["state"],
             case["index"],
             case["causes"],
             entry["key"],
@@ -192,7 +183,7 @@ def _delay_cases(answered: _Answer, study: int) -> list[DelayCase]:
             entry["delivered"],
             entry["offered"],
         )
-        for case in _judged(selected)
+        for case in judged
         for entry in case.get("delay_within", ())
     ]
 
@@ -218,15 +209,11 @@ class _Minima:
     judged: int  # judged cases, all studies
 
 
-def _scale_minima(
-    record: dict, question: str, checked: Checked | None = None
-) -> _Minima | None:
-    answered = _answered(record, question, "max_scale", checked)
-    if answered is None:
-        return None
+def _scale_minima(answer: dict, question: str) -> _Minima:
+    result = answer["result"]
     least: list[tuple[dict, WorstCase | None]] = []
     judged = 0
-    for study in answered.studies:
+    for study in result["studies"]:
         worst = None
         for case in _judged(study):
             judged += 1
@@ -246,7 +233,7 @@ def _scale_minima(
     for candidate in limited[1:]:  # In study order: the first study wins a tie.
         if _below(candidate.scale, worst):
             worst = candidate
-    scalar = answered.answer["result"]["scale"]
+    scalar = result["scale"]
     if worst.scale != (None if scalar is None else Fraction(scalar)):
         raise ValueError(f"Question {question!r} answer does not match its cases")
     return _Minima(worst, least, judged)
@@ -259,8 +246,8 @@ def scale_worst_case(record: dict, question: str) -> WorstCase | None:
     (stop reason ``unbounded``) sets no limit. The first study, then the first
     case, wins a tie. ``None`` means the row or the question has no answer.
     """
-    minima = _scale_minima(record, question)
-    return None if minima is None else minima.worst
+    answer = _answered(record, question, "max_scale")
+    return None if answer is None else _scale_minima(answer, question).worst
 
 
 def _below(scale: Fraction | None, worst: WorstCase | None) -> bool:
@@ -316,20 +303,29 @@ def placement_bandwidth(
         for level in probabilities
     ):
         raise ValueError("probabilities must be a sequence of levels in (0, 1]")
-    answered = _answered(record, question, "placement")
-    if answered is None:
+    answer = _answered(record, question, "placement")
+    if answer is None:
         return None
-    index = _study_index(answered.answer, study)
-    selected = answered.studies[index]
+    index = _study_index(answer, study)
+    selected = answer["result"]["studies"][index]
     if selected["name"] is None:
         return None  # The standalone healthy reading is not a failure population.
-    measured = _placement_availability(answered.answer, index)
+    measured = _placement_availability(answer, index)
     if measured is None:
         return None
-    result, healthy, area = measured
+    result, healthy, volumes, counts = measured
+    # The float curve gives the shares; the area is recomputed exactly.
+    weighted = [
+        (min(Fraction(1), volume / healthy), count)
+        for volume, count in zip(volumes, counts, strict=True)
+        if count and volume is not None
+    ]
+    area = sum((share * count for share, count in weighted), Fraction(0)) / sum(
+        count for _, count in weighted
+    )
     return PlacementBandwidth(
         healthy,
-        answered.answer["rate_unit"],
+        answer["rate_unit"],
         area,
         {p: result.bw_at(p) for p in probabilities},
         result.draw_count if selected["kind"] == "drawn" else None,
@@ -363,8 +359,8 @@ def _healthy(study: dict) -> dict:
 
 def _placement_availability(
     answer: dict, study: int
-) -> tuple[Availability, Fraction, Fraction] | None:
-    """The study's bandwidth availability, its healthy delivery and its exact area."""
+) -> tuple[Availability, Fraction, list[Fraction | None], list[int]] | None:
+    """The study's bandwidth availability and the delivery and weights behind it."""
     selected = answer["result"]["studies"][study]
     _healthy(selected)
     volumes = [_delivered(answer, case) for case in selected["cases"]]
@@ -381,16 +377,7 @@ def _placement_availability(
     )
     if result is None:
         return None
-    # The float curve gives the shares; the area is recomputed exactly.
-    weighted = [
-        (min(Fraction(1), volume / healthy), count)
-        for volume, count in zip(volumes, counts, strict=True)
-        if count and volume is not None
-    ]
-    area = sum((share * count for share, count in weighted), Fraction(0)) / sum(
-        count for _, count in weighted
-    )
-    return result, healthy, area
+    return result, healthy, volumes, counts
 
 
 _STRETCH = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")

@@ -137,10 +137,11 @@ class ExperimentLog:
     def append(self, entry: LogEntry) -> None:
         """Append an entry by writing a temporary file and replacing the log."""
         try:
-            check_row(asdict(entry))
+            record = asdict(entry)
+            check_row(record)
         except ValueError as error:
             raise ValueError(f"{entry.exp_id} cannot be logged: {error}") from None
-        self._append_record(asdict(entry))
+        self._append_record(record)
 
     def _append_record(self, record: dict) -> None:
         text, _, _ = self._read()

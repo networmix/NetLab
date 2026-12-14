@@ -171,7 +171,6 @@ class AutoResearchRunner:
             memory_section=render_memory_section(self._memory),
             best=best,
         )
-        params: dict = {}
         try:
             response = self._generate(user, system)
             params = parse_hypothesis_response(response)
@@ -183,11 +182,12 @@ class AutoResearchRunner:
         errors = hypothesis.validate()
         if errors:
             return self._error(exp_id, "invalid_hypothesis", "; ".join(errors), params)
-        if (cached := seen.get(hypothesis.params_hash)) is not None:
+        params_hash = hypothesis.params_hash
+        if (cached := seen.get(params_hash)) is not None:
             return LogEntry(
                 exp_id=exp_id,
                 params=hypothesis.params,
-                params_hash=hypothesis.params_hash,
+                params_hash=params_hash,
                 status="cached",
                 metrics=cached.metrics,
                 objective_score=cached.objective_score,
@@ -204,7 +204,7 @@ class AutoResearchRunner:
             inputs = candidate_inputs(self._project, candidate)
         except Exception as error:
             return self._error(
-                exp_id, "generation_error", str(error), params, hypothesis.params_hash
+                exp_id, "generation_error", str(error), params, params_hash
             )
         records = run_candidates(
             self._project,

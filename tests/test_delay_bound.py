@@ -58,31 +58,35 @@ def _completed(record: dict) -> dict:
     return record
 
 
-def _bounded(record: dict, question: str) -> metrics_model._Answer | None:
-    answered = metrics_model._answered(record, question, "placement")
-    if answered is not None and "delay_bounds" not in answered.answer["result"]:
+def _bounded(record: dict, question: str) -> dict | None:
+    answer = metrics_model._answered(record, question, "placement")
+    if answer is not None and "delay_bounds" not in answer["result"]:
         raise ValueError(f"Question {question!r} states no max_delay bound")
-    return answered
+    return answer
 
 
 def _delays(record: dict, question: str, study: int = 0) -> list[DelayCase] | None:
     """One study's delay counts per judged case and group, as the verdict line reads them."""
-    answered = _bounded(record, question)
-    if answered is None:
+    answer = _bounded(record, question)
+    if answer is None:
         return None
-    return metrics_model._delay_cases(answered, study)
+    selected = answer["result"]["studies"][study]
+    return metrics_model._delay_cases(answer, selected, metrics_model._judged(selected))
 
 
 def _worst(record: dict, question: str, study: int | None = None) -> DelayCase | None:
     """The judged case and group with the least share, as the verdict line reads it."""
-    answered = _bounded(record, question)
-    if answered is None:
+    answer = _bounded(record, question)
+    if answer is None:
         return None
-    studies = range(len(answered.studies)) if study is None else (study,)
+    studies = answer["result"]["studies"]
+    selected_studies = studies if study is None else (studies[study],)
     return metrics_model._least(
         case
-        for index in studies
-        for case in metrics_model._delay_cases(answered, index)
+        for selected in selected_studies
+        for case in metrics_model._delay_cases(
+            answer, selected, metrics_model._judged(selected)
+        )
     )
 
 

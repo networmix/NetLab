@@ -249,12 +249,12 @@ def _installed_identity(
                         if _importable(path := Path(directory, name))
                     )
         # A .pyc beside its module's source is never loaded; a sourceless one is.
-        sources = {
+        ordered_sources = sorted(
             path
             for path in sources
             if path.suffix not in BYTECODE_SUFFIXES or _loads_bytecode_file(path)
-        }
-        for path in sorted(sources):
+        )
+        for path in ordered_sources:
             mode, _, expected = manifest.get(path, "").partition("=")
             if not mode or not expected:
                 reason = (
@@ -275,7 +275,7 @@ def _installed_identity(
                 identity["reuse_refusal"] = f"{path}: does not match RECORD hash"
                 return identity
         # Sources are verified; the cache the interpreter would run must be their code.
-        for path in sorted(sources):
+        for path in ordered_sources:
             if path.suffix in SOURCE_SUFFIXES and (reason := _bytecode_refusal(path)):
                 identity["reuse_refusal"] = reason
                 return identity

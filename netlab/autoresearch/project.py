@@ -209,12 +209,12 @@ def make_candidate(project: Project, params: Mapping[str, Any]) -> Candidate:
     A base model takes the values as its ``vars``; its candidate is the
     written effective document.
     """
-    hypothesis = Hypothesis(dict(params), project.template)
+    values = dict(params)
     if project.base_model is not None:
-        model = project.base_model.with_vars(hypothesis.params)
+        model = project.base_model.with_vars(values)
         return Candidate(model_document(model))
     assert project.generator is not None
-    candidate = project.generator(**hypothesis.params)
+    candidate = project.generator(**values)
     if not isinstance(candidate, Candidate):
         raise ValueError(
             f"The generator returned {type(candidate).__name__}, not a Candidate"
@@ -225,10 +225,11 @@ def make_candidate(project: Project, params: Mapping[str, Any]) -> Candidate:
 
 
 def default_params(project: Project) -> dict[str, Any]:
-    missing = [n for n, p in project.template.params.items() if p.default is None]
+    definitions = project.template.params
+    missing = [n for n, p in definitions.items() if p.default is None]
     if missing:
         raise ValueError(f"Parameters without a default: {', '.join(missing)}")
-    params = {n: p.default for n, p in project.template.params.items()}
+    params = {n: p.default for n, p in definitions.items()}
     errors = project.template.validate_hypothesis(params)
     if errors:
         raise ValueError(f"Default parameters are invalid: {'; '.join(errors)}")

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from .artifacts import fingerprint
 
@@ -199,14 +199,13 @@ def _invalid(
     return ValueError(f"Question {question.get('name')!r}: {field} {problem}")
 
 
-def _required(question: dict, path: str, kind: type) -> Any:
-    """The question's field at the dotted ``path``, of type ``kind``; a located error if not."""
+def _required(question: dict, path: str, kind: type) -> None:
+    """Require a field of type ``kind`` at the question's dotted ``path``."""
     value: object = question
     for key in path.split("."):
         value = value.get(key) if isinstance(value, dict) else None
     if not isinstance(value, kind):
         raise _invalid(question, path)
-    return value
 
 
 def _study_seeds(question: dict, answer: dict) -> bool:
@@ -222,16 +221,12 @@ def _study_seeds(question: dict, answer: dict) -> bool:
     )
 
 
-def _exact(value: object) -> Fraction | None:
-    """An exact amount as the record writes it (an integer or a rational string)."""
-    if type(value) is int:
+def _exact(value: str) -> Fraction | None:
+    """Read the exact amount written as a string in the record."""
+    try:
         return Fraction(value)
-    if isinstance(value, str):
-        try:
-            return Fraction(value)
-        except (ValueError, ZeroDivisionError):
-            return None
-    return None
+    except (ValueError, ZeroDivisionError):
+        return None
 
 
 # The statuses of a question without an answer, each with the field that says why.
@@ -450,12 +445,13 @@ def check_observations(record: dict, *, complete: bool = True) -> dict[str, dict
     """
     record_status(record)
     settings = record.get("settings")
-    selected = settings.get("names") if isinstance(settings, dict) else None
-    if not isinstance(selected, list) or not all(
-        isinstance(name, str) for name in selected
+    if (
+        not isinstance(settings, dict)
+        or not isinstance(selected := settings.get("names"), list)
+        or not all(isinstance(name, str) for name in selected)
     ):
         raise ValueError("Record settings.names is missing or invalid")
-    outputs = settings.get("outputs") if isinstance(settings, dict) else None
+    outputs = settings.get("outputs")
     if not isinstance(outputs, dict) or any(
         name not in OUTPUTS or type(flag) is not bool for name, flag in outputs.items()
     ):

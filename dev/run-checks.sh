@@ -44,12 +44,6 @@ if ! "$PYTHON" -m pre_commit run --all-files; then
     exit 1
 fi
 
-# Track whether auto-fixes were applied and resolved issues
-autofixed=0
-if [ $first_pass_status -ne 0 ]; then
-    autofixed=1
-fi
-
 echo ""
 echo "✅ Pre-commit checks passed!"
 echo ""
@@ -60,19 +54,9 @@ echo ""
 echo "🧪 Running tests with coverage..."
 "$PYTHON" -m pytest
 
-if [ $? -eq 0 ]; then
-    echo ""
-    if [ $autofixed -eq 1 ]; then
-        echo "🎉 All checks and tests passed. Auto-fixes were applied by pre-commit."
-    else
-        echo "🎉 All checks and tests passed."
-    fi
+echo ""
+if [ $first_pass_status -ne 0 ]; then
+    echo "🎉 All checks and tests passed. Auto-fixes were applied by pre-commit."
 else
-    echo ""
-    if [ $autofixed -eq 1 ]; then
-        echo "❌ Some tests failed. Note: auto-fixes were applied earlier by pre-commit."
-    else
-        echo "❌ Some tests failed."
-    fi
-    exit 1
+    echo "🎉 All checks and tests passed."
 fi

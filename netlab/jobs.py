@@ -185,8 +185,9 @@ def _static_answer(
         assert isinstance(healthy, PlacementAnalysis)
         costs = healthy.reference_cost
         assert costs is not None
-        expected["reference_cost_sha256"] = fingerprint(list(costs))
-        observation["reference_cost"] = list(costs)
+        reference = list(costs)
+        expected["reference_cost_sha256"] = fingerprint(reference)
+        observation["reference_cost"] = reference
     return expected, observation
 
 

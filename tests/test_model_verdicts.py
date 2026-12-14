@@ -313,8 +313,9 @@ def test_each_study_has_its_least_scale(backup):
         1,
         Fraction(28, 25),
     )
-    minima = model._scale_minima(backup, "two_sets")
-    assert minima is not None
+    answer = model._answered(backup, "two_sets", "max_scale")
+    assert answer is not None
+    minima = model._scale_minima(answer, "two_sets")
     (first, least), (second, other) = minima.studies
     assert (first["name"], least) == ("mb-down", worst)
     assert other is not None and second["name"] == other.study == "mc-down"

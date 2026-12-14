@@ -301,11 +301,12 @@ def build_failure_policies(
     baseline = next(iter(designs))
     reference: dict[str, _Members] = {}
     records = {}
+    length_weighted = any(mode.length_weighted for mode in law)
     lengths = None
     for design, model in designs.items():
         row = []
         pools, unit = _pool_facts(model, law)
-        if any(mode.length_weighted for mode in law):
+        if length_weighted:
             if lengths is None:
                 lengths = unit
             elif unit != lengths:

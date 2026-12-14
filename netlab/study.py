@@ -35,6 +35,7 @@ from .metrics.model import (
     _placement_latency,
     _question,
     _study_index,
+    _typed_answer,
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
 from .run_record import (
@@ -276,12 +277,13 @@ def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
         if not _name(name) or name in keys:
             raise ValueError(f"Empty or duplicate row name: {name!r}")
         coordinates, issues = _job_coordinates(row)
+        row_axes = coordinates.keys() - {axis}
         if axes is None:
-            axes = set(coordinates) - {axis}
+            axes = row_axes
         if (
             issues
             or axis not in coordinates
-            or set(coordinates) - {axis} != axes
+            or row_axes != axes
             or not all(map(_name, coordinates))
         ):
             raise ValueError(
@@ -293,12 +295,12 @@ def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
         if (variant, unswept) in points:
             raise ValueError(f"Duplicate coordinate point at row {name!r}")
         points[variant, unswept] = name
-        keys[name] = (key, variant, unswept)
+        keys[name] = (variant, unswept)
     variants = {variant for variant, _ in points}
     if baseline not in variants or len(variants) < 2:
         raise ValueError("A study needs the named baseline and at least one variant")
     pairs = []
-    for name, (_, variant, unswept) in keys.items():
+    for name, (variant, unswept) in keys.items():
         if variant == baseline:
             if any((v, unswept) not in points for v in variants):
                 raise ValueError(
@@ -343,9 +345,7 @@ def _measurement(
         raise ValueError(
             f"Question {question!r} is {outcome['status'].replace('_', ' ')}"
         )
-    answered = _answered(record, question, kind, checked)
-    assert answered is not None
-    answer = answered.answer
+    answer = _typed_answer(checked, question, kind)
     if metric in ("alpha_star", "delivered"):
         index = _study_index(answer, report.get(_STUDY[kind]))
         healthy = answer["result"]["studies"][index]["cases"][0]
@@ -376,7 +376,7 @@ def _measurement(
         )
         # One reference; the reading names it.
         return {**stretch, "reference": STRETCH_REFERENCE}, reason
-    curve, healthy, _ = availability(answer, report.get("failure_study"))
+    curve, healthy = availability(answer, report.get("failure_study"))
     if metric == "bac":
         return {
             "curve": curve,
@@ -417,9 +417,12 @@ def _measurements(
     def availability(answer, name):
         nonlocal measured
         if measured is None:
-            measured = _placement_availability(answer, _study_index(answer, name))
-        if measured is None:
-            raise ValueError(f"Study {name!r} has no established event availability")
+            result = _placement_availability(answer, _study_index(answer, name))
+            if result is None:
+                raise ValueError(
+                    f"Study {name!r} has no established event availability"
+                )
+            measured = result[:2]
         return measured
 
     values = {}
@@ -502,9 +505,9 @@ def _check_run(
         if name is None or checked is None:
             continue
         try:
-            answered = _answered(cast(JobRecord, record), name, key, checked)
-            if answered is not None:
-                _study_index(answered.answer, report.get(_STUDY[key]))
+            answer = _answered(cast(JobRecord, record), name, key, checked)
+            if answer is not None:
+                _study_index(answer, report.get(_STUDY[key]))
         except ValueError as error:
             raise ValueError(f"{label}: {error}") from error
     return checked
@@ -614,7 +617,7 @@ def _check_claim_units(
         variant = _coordinate(claim["variant"], name)
         units: dict[str, str] = {}
         for before, after in pairs:
-            if keys[after][1] != variant:
+            if keys[after][0] != variant:
                 continue
             for row in (before, after):
                 record = records[row]
@@ -691,7 +694,7 @@ def compare(
         variant = _coordinate(claim["variant"], name)
         left_values, right_values = {}, {}
         for before, after in pairs:
-            if keys[after][1] == variant:
+            if keys[after][0] == variant:
                 for dest, row in ((left_values, before), (right_values, after)):
                     dest[before] = _scalar(values[row], metric, levels)
         if not right_values:

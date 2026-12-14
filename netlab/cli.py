@@ -126,12 +126,12 @@ def _answer_line(
     check; the line then reads each study's validated cases once.
     """
     from .metrics.model import (
-        _answered,
         _checked,
         _delay_cases,
         _judged,
         _least,
         _scale_minima,
+        _typed_answer,
     )
 
     if checked is None:
@@ -139,31 +139,28 @@ def _answer_line(
     if checked is None or outcome["status"] != "answered":
         return None
     name, kind = outcome["name"], outcome["observation"]["kind"]
+    if kind not in ("placement", "max_scale"):
+        return None
+    answer = _typed_answer(checked, name, kind)
     if kind == "placement":
-        answered = _answered(record, name, "placement", checked)
-        assert answered is not None
-        answer = answered.answer
         # A bounded placement keeps its verdict; one without bounds has none.
         if "verdict" not in answer:
             return None
-        several = len(answered.studies) > 1
+        studies = answer["result"]["studies"]
+        several = len(studies) > 1
         delays = "delay_bounds" in answer["result"]
         texts = []
-        for index, study in enumerate(answered.studies):
+        for study in studies:
             judged = _judged(study)
             text = _verdict_text(answer, study, judged)
             if delays and len(judged) > 1:
-                worst = _least(_delay_cases(answered, index))
+                worst = _least(_delay_cases(answer, study, judged))
                 text += _delay_text(worst, answer)
             texts.append(
                 text + (_study_label(study["name"], study["state"]) if several else "")
             )
         return "; ".join(texts)
-    if kind != "max_scale":
-        return None
-    minima = _scale_minima(record, name, checked)
-    if minima is None:
-        return None
+    minima = _scale_minima(answer, name)
     worst = minima.worst
     text = _scale_text(worst)
     several = len(minima.studies) > 1
