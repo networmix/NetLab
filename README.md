@@ -110,7 +110,8 @@ Case 1 removes link `a` alone (`single-link`) or cuts the duct
 both cases. In the shared and upgraded designs, `violated in 1 of 2 cases`
 means the healthy case delivered 80 Gb/s and the duct cut left 0 Gb/s.
 The command completes successfully even when a design violates the bound.
-Each `.run.json` records the model, the cases and their deliveries.
+Each `.run.json` records the model, the cases and their deliveries. Open
+one with `read_run` to read answers by question name.
 
 Use `netlab build` when you want to generate models from a TopoGen recipe
 and run their questions in one command. See the [command-line guide][cli]
@@ -119,20 +120,25 @@ for batch inputs, verdicts and recipe examples.
 ## Read the delivery in Python
 
 Save this as `delivery.py` and run `python delivery.py` in the same directory.
-It prints the healthy and duct-cut rates for each model.
+It prints the healthy and duct-cut rates for each model and checks them
+against the published runs.
 
 ```python
+from pathlib import Path
+
 from netlab_model import read_model
 
-from netlab.simulation import run_model
+from netlab import read_run, run
 
 for design in ("shared", "upgraded", "rerouted"):
     model = read_model(f"plans/{design}.yaml")
-    (question,) = run_model(model, names=("duct-cut",)).questions
-    (study,) = question.answer.studies
-    (healthy,) = study.leaf_value("delivered", 0)
-    (after_cut,) = study.leaf_value("delivered", 1)
-    print(f"{design}: {healthy} -> {after_cut} Gb/s")
+    local = run(model, names="/duct-cut")["duct-cut"]
+    saved = read_run(Path(f"records/{design}.run.json"))["duct-cut"]
+    assert local.status == saved.status == "answered"
+    assert local.verdict == saved.verdict
+    healthy, after_cut = (case.delivered["sync"] for case in local.cases)
+    assert (healthy, after_cut) == tuple(case.delivered["sync"] for case in saved.cases)
+    print(f"{design}: {healthy.amount} -> {after_cut.amount} {after_cut.unit}")
 ```
 
 ```text
@@ -140,6 +146,9 @@ shared: 80 -> 0 Gb/s
 upgraded: 80 -> 0 Gb/s
 rerouted: 80 -> 80 Gb/s
 ```
+
+The same question lookup works on a row returned by `run_jobs`.
+Each delivery has an exact `amount` and the model's rate `unit`.
 
 ## Next steps
 

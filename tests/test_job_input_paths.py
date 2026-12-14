@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 import netlab.jobs as jobs
-from netlab.jobs import ModelJob, run_jobs
-from tests.test_jobs import DIAMOND, _deliveries, _read
+from netlab import ModelJob, read_run, run_jobs
+from tests.test_jobs import DIAMOND, _amounts
 
 
 @pytest.mark.parametrize("bad_first", (True, False))
@@ -43,10 +43,10 @@ def test_bad_input_paths_and_values_do_not_prevent_neighbor_publication(
 
     records = run_jobs((bad, good) if bad_first else (good, bad))
     # Both healthy branches fit the full 10-unit offer.
-    assert _deliveries(records["good"], "healthy") == [10]
+    assert _amounts(records["good"], "healthy") == [10]
     refusal = records["bad"]
-    assert refusal["status"] == "refused" and refusal["questions"] == []
-    (issue,) = refusal["issues"]
+    assert refusal.status == "refused" and not tuple(refusal)
+    (issue,) = refusal.issues
     assert issue["rule"] == rule
     (place,) = issue["places"]
     assert place["key_path"] == field_path
@@ -57,7 +57,7 @@ def test_bad_input_paths_and_values_do_not_prevent_neighbor_publication(
         if case in ("model", "libraries", "results"):
             assert repr(str(invalid)) in issue["message"]
     for row in (bad, good):
-        assert _read(row.output) == records[row.row]
+        assert read_run(row.output).issues == records[row.row].issues
 
 
 def test_an_input_check_oserror_is_not_retried_as_a_read(tmp_path, monkeypatch):
@@ -76,15 +76,15 @@ def test_an_input_check_oserror_is_not_retried_as_a_read(tmp_path, monkeypatch):
     )
     bad = replace(good, row="bad", model=readable, output=tmp_path / "bad.json")
     records = run_jobs((bad, good))
-    assert _deliveries(records["good"], "healthy") == [10]
+    assert _amounts(records["good"], "healthy") == [10]
     refusal = records["bad"]
-    assert refusal["status"] == "refused" and refusal["questions"] == []
-    (issue,) = refusal["issues"]
+    assert refusal.status == "refused" and not tuple(refusal)
+    (issue,) = refusal.issues
     assert issue["rule"] == "read-error"
     assert issue["places"][0]["source"] == str(readable)
     assert "injected input path inspection error" in issue["message"]
-    assert _read(bad.output) == refusal
-    assert _read(good.output) == records["good"]
+    assert read_run(bad.output).issues == refusal.issues
+    assert _amounts(read_run(good.output), "healthy") == [10]
 
 
 def test_unusable_input_in_a_missing_directory_does_not_break_path_comparison(tmp_path):
@@ -95,11 +95,11 @@ def test_unusable_input_in_a_missing_directory_does_not_break_path_comparison(tm
     )
     bad = replace(good, row="bad", model=invalid, output=tmp_path / "bad.json")
     records = run_jobs((bad, good))
-    assert _deliveries(records["good"], "healthy") == [10]
-    assert records["bad"]["status"] == "refused"
-    (issue,) = records["bad"]["issues"]
+    assert _amounts(records["good"], "healthy") == [10]
+    assert records["bad"].status == "refused"
+    (issue,) = records["bad"].issues
     assert issue["rule"] == "read-error"
     assert issue["places"][0]["source"] == str(invalid)
-    assert _read(bad.output) == records["bad"]
-    assert _read(good.output) == records["good"]
+    assert read_run(bad.output).issues == records["bad"].issues
+    assert _amounts(read_run(good.output), "healthy") == [10]
     assert not invalid.parent.exists()

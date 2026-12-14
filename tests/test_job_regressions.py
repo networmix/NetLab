@@ -7,6 +7,8 @@ import sys
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
@@ -16,13 +18,15 @@ import numpy as np
 import pytest
 import yaml
 from netlab_topogen import Step
+from ngraph import Outputs
 
 import netlab.jobs as jobs
+import netlab.pipeline as pipeline
+from netlab import ModelJob, check_row, read_run, run_jobs
 from netlab.artifacts import atomic_path
-from netlab.jobs import ModelJob, _run_job, run_jobs
-from netlab.pipeline import run_pipeline
+from netlab.jobs import _run_job
 from tests.record_samples import answer_of, units
-from tests.test_jobs import DIAMOND, _cases, _deliveries, _snap
+from tests.test_jobs import DIAMOND, _amounts, _cases, _read, _snap
 
 
 def _row(root, name, **kwargs):
@@ -50,8 +54,8 @@ def test_case_aliases_do_not_overwrite_inputs_or_missing_outputs(tmp_path):
     else:
         # Distinct spellings may legally publish distinct files on this volume.
         records = run_jobs((a, b), processes=2)
-        assert _deliveries(records["one"], "healthy") == [10]
-        assert _deliveries(records["two"], "healthy") == [10]
+        assert _amounts(records["one"], "healthy") == [10]
+        assert _amounts(records["two"], "healthy") == [10]
         assert not output.samefile(alias)
 
 
@@ -61,27 +65,208 @@ def _read_rate(model, *, data):
     return nm.build_model(document)
 
 
+def _counted_rate(model, *, data, calls):
+    with Path(calls).open("ab") as output:
+        output.write(data)
+    return _read_rate(model, data=data)
+
+
 def test_a_recipe_file_is_an_input_of_the_entire_plan(tmp_path):
     data = tmp_path / "rate.txt"
     data.write_bytes(b"7\n")
     ready = _row(tmp_path, "ready", workers=1)
-    build = _row(tmp_path, "build", workers=1)
     recipe = ({"rate": {"data": str(data)}},)
+    build = _row(tmp_path, "build", workers=1, recipe=recipe)
     steps = {"rate": Step(_read_rate, writes=("demands",), files=("data",))}
     for output, other in ((ready, build), (build, ready)):
-        left = replace(output, output=data)
-        rows = (
-            (left if output == ready else other, ()),
-            (left if output == build else other, recipe),
-        )
+        rows = (replace(output, output=data), other)
         with pytest.raises(ValueError) as error:
-            run_pipeline(rows, steps=steps, processes=2)
+            run_jobs(rows, steps=steps, processes=2)
         assert str(error.value).count(str(data)) == 2
         assert data.read_bytes() == b"7\n"
         assert not output.output.exists() and not other.output.exists()
-    records = run_pipeline(((ready, ()), (build, recipe)), steps=steps, processes=2)
-    assert _deliveries(records["build"], "healthy") == [7]
+    records = run_jobs((ready, build), steps=steps, processes=2)
+    assert _amounts(records["build"], "healthy") == [7]
     assert data.read_bytes() == b"7\n"
+
+
+def test_effective_plan_keeps_ordered_builder_inputs_and_detaches_them(tmp_path):
+    source = tmp_path / "source.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    data = tmp_path / "rate.txt"
+    data.write_bytes(b"7\n")
+    calls = tmp_path / "calls.txt"
+    recipe = tmp_path / "variant.recipe.yaml"
+    recipe.write_text(
+        "model: source.yaml\nrecipe:\n"
+        + (f"  - rate: {{data: rate.txt, calls: {calls}}}\n" * 2)
+    )
+    job = replace(_row(tmp_path, "recipe", workers=1, recipe=recipe), model={})
+    steps = {"rate": Step(_counted_rate, writes=("demands",), files=("data",))}
+    for protected in (recipe, source, data):
+        prior = protected.read_bytes()
+        neighbor = _row(tmp_path, "plain", workers=1)
+        with pytest.raises(ValueError, match="Output overlaps"):
+            run_jobs([job, replace(neighbor, output=protected)], steps=steps)
+        assert protected.read_bytes() == prior
+        assert not job.output.exists() and not calls.exists()
+
+    batch = run_jobs([job], steps=steps)
+    result = batch[job.row]
+    assert _amounts(result, "healthy") == [7]
+    assert calls.read_bytes() == b"7\n7\n"
+    (effective,) = batch.plan
+    expected = [
+        {
+            "kind": "recipe",
+            "path": str(recipe),
+            "sha256": "sha256:" + sha256(recipe.read_bytes()).hexdigest(),
+        },
+        {
+            "kind": "model",
+            "path": str(source),
+            "sha256": "sha256:" + sha256(source.read_bytes()).hexdigest(),
+        },
+        *(
+            {
+                "kind": "step",
+                "step": step,
+                "parameter": "data",
+                "path": str(data),
+                "sha256": "sha256:" + sha256(b"7\n").hexdigest(),
+            }
+            for step in (0, 1)
+        ),
+    ]
+    assert result.build["input_files"] == expected
+    assert _read(job.output)["build"]["input_files"] == expected
+    assert effective.build_input_files == tuple(expected)
+    assert effective.recipe == ()
+    assert nm.build_model(effective.model).demands.column("rate").value_at(0) == 7
+    assert [step["name"] for step in effective.build_steps] == ["rate", "rate"]
+    assert all("duration" not in step for step in effective.build_steps)
+    result.build["input_files"][0]["path"] = "altered"
+    effective.build_input_files[0]["path"] = "changed"
+    assert batch.plan[0].build_input_files == tuple(expected)
+    assert read_run(job.output).build["input_files"] == expected
+
+
+@pytest.mark.parametrize("with_files", [False, True], ids=["trace", "trace-and-files"])
+def test_invalid_prebuilt_evidence_refuses_only_its_row(tmp_path, with_files):
+    source = _row(tmp_path, "built", workers=1, recipe=({"same": {}},))
+    batch = run_jobs([source], steps={"same": Step(_identity)})
+    (effective,) = batch.plan
+    (step,) = effective.build_steps
+    assert effective.build_input_files
+    good = replace(
+        effective,
+        row="prebuilt",
+        output=tmp_path / "prebuilt.json",
+        build_input_files=effective.build_input_files if with_files else (),
+        build_steps=({**step, "failure_pools": {"outer": {"inner": [1, -0.0]}}},),
+    )
+    invalid_steps = [
+        replace(
+            good,
+            row=name,
+            output=tmp_path / f"{name}.json",
+            build_steps=({**step, "failure_pools": pools},),
+        )
+        for name, pools in (
+            ("null-pools", None),
+            ("mixed-keys", {"segment": 0, 1: 3}),
+            ("numeric-keys", {1: 3}),
+            ("nested-key", {"outer": [{1: 3}]}),
+        )
+    ]
+    invalid_files = []
+    if with_files:
+        (file,) = good.build_input_files
+        invalid_files = [
+            replace(
+                good,
+                row=name,
+                output=tmp_path / f"{name}.json",
+                build_input_files=({**file, **change},),
+            )
+            for name, change in (
+                ("bad-file-digest", {"sha256": "invalid"}),
+                ("nonfinite-file", {"extra": [float("inf")]}),
+                ("numeric-file-key", {"extra": {1: 3}}),
+            )
+        ]
+    wrong_digest = replace(
+        good,
+        row="wrong-digest",
+        output=tmp_path / "wrong-digest.json",
+        build_steps=({**step, "output_digest": "sha256:" + "0" * 64},),
+    )
+    sibling = _row(tmp_path, "sibling", workers=1)
+
+    runs = run_jobs([*invalid_steps, *invalid_files, wrong_digest, good, sibling])
+    for rows, field in (
+        (invalid_steps, "build_steps"),
+        (invalid_files, "build_input_files"),
+    ):
+        for bad in rows:
+            refused = read_run(bad.output)
+            assert runs[bad.row].status == refused.status == "refused", bad.row
+            assert refused.duration is None and not tuple(refused)
+            (issue,) = refused.issues
+            assert issue["rule"] == "process-input"
+            assert issue["places"][0]["key_path"] == [field]
+            if field == "build_steps":
+                assert "failure_pools" in issue["message"]
+    mismatched = read_run(wrong_digest.output)
+    assert mismatched.status == "refused" and not tuple(mismatched)
+    (issue,) = mismatched.issues
+    assert issue["rule"] == "process-input"
+    assert issue["places"][0]["key_path"] == ["build_steps"]
+    assert (
+        issue["message"]
+        == "step 'same' output digest does not match the model document"
+    )
+    for row in (good, sibling):
+        assert _amounts(runs[row.row], "healthy") == [10]
+        reopened = read_run(row.output)
+        assert _amounts(reopened, "healthy") == [10]
+        check_row(row, reopened)
+    assert _read(good.output)["build"]["input_files"] == list(good.build_input_files)
+
+
+def _corrupt_build(*args, part):
+    document, reason, step, places, evidence = pipeline._build_document(*args)
+    trace = evidence["steps"]
+    digest = "sha256:" + "0" * 64
+    if part == "first":
+        trace[0]["input_digest"] = digest
+    elif part == "middle":
+        trace[1]["input_digest"] = digest
+    else:
+        trace[-1]["output_digest"] = digest
+    return document, reason, step, places, evidence
+
+
+@pytest.mark.parametrize(
+    ("part", "message"),
+    [
+        ("first", "First build step input digest"),
+        ("middle", "does not continue the preceding step digest"),
+        ("last", "output digest does not match the model document"),
+    ],
+)
+def test_inconsistent_build_trace_cannot_publish(tmp_path, monkeypatch, part, message):
+    job = _row(
+        tmp_path, "recipe", names="healthy", workers=1, recipe=({"same": {}},) * 2
+    )
+    steps = {"same": Step(_identity)}
+    assert _amounts(run_jobs([job], steps=steps)[job.row], "healthy") == [10]
+    original = job.output.read_bytes()
+    monkeypatch.setattr(pipeline, "_build_document", partial(_corrupt_build, part=part))
+    with pytest.raises(ValueError, match=message):
+        run_jobs([job], steps=steps)
+    assert job.output.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [job.output]
 
 
 def _near_deadline_worker(job):
@@ -111,9 +296,29 @@ def test_parent_rejects_a_completed_result_arriving_after_the_limit(
     job = _row(tmp_path, "late", names="healthy", workers=1, timeout=0.25)
     record = run_jobs((job,))["late"]
     # All ten could fit, but even a numerically right late answer must not publish.
-    assert record["status"] == "timeout", record
-    assert record["duration"] >= 0.26 and record["questions"] == []
-    assert json.loads(job.output.read_text()) == record
+    assert record.status == "timeout", record
+    assert record.duration >= 0.26 and not tuple(record)
+    assert read_run(job.output).duration == record.duration
+
+
+def _damaged_solve(job):
+    record = _run_job(job)
+    record["questions"][0]["duration"] = float("inf")
+    return record
+
+
+@pytest.mark.parametrize("recipe", [(), ({"same": {}},)], ids=["plain", "recipe"])
+def test_malformed_worker_result_preserves_previous_row(tmp_path, monkeypatch, recipe):
+    job = _row(tmp_path, "same", names="healthy", workers=1, recipe=recipe)
+    steps = {"same": Step(_identity)}
+    assert _amounts(run_jobs([job], steps=steps)[job.row], "healthy") == [10]
+    previous = job.output.read_bytes()
+    monkeypatch.setattr(jobs, "_run_job", _damaged_solve)
+    with pytest.raises(ValueError, match="duration"):
+        run_jobs([job], steps=steps)
+    assert job.output.read_bytes() == previous
+    assert _amounts(read_run(job.output), "healthy") == [10]
+    assert list(tmp_path.iterdir()) == [job.output]
 
 
 def _slow_builder(model, *, marker, sibling):
@@ -132,27 +337,27 @@ def test_build_limit_runs_in_its_own_process_without_holding_ready_rows(tmp_path
     slow = _row(tmp_path, "slow", workers=1, timeout=5)
     marker = tmp_path / "build.pid"
     recipe = ({"slow": {"marker": str(marker), "sibling": str(ready.output)}},)
-    records = run_pipeline(
-        ((ready, ()), (slow, recipe)),
+    records = run_jobs(
+        (ready, replace(slow, recipe=recipe)),
         steps={"slow": Step(_slow_builder)},
         processes=2,
         build_timeout=0.9,
     )
-    assert _deliveries(records["ready"], "healthy") == [10]
+    assert _amounts(records["ready"], "healthy") == [10]
     assert int(marker.read_text()) != os.getpid()
     assert marker.with_suffix(".sibling").exists()
     assert not marker.with_suffix(".finished").exists()
-    assert records["slow"]["status"] == "timeout"
-    assert records["slow"]["settings"]["timeout"] == 5
-    assert records["slow"]["build"]["timeout"] == 0.9
+    assert records["slow"].status == "timeout"
+    assert records["slow"].timeout == 5
+    assert records["slow"].build["timeout"] == 0.9
     # Successful builds separately record an actual build duration and solve time.
-    okay = run_pipeline(
-        ((slow, ({"identity": {}},)),),
+    okay = run_jobs(
+        (replace(slow, recipe=({"identity": {}},)),),
         steps={"identity": Step(_identity)},
         build_timeout=5,
     )["slow"]
-    assert _deliveries(okay, "healthy") == [10]
-    assert 0 <= okay["build"]["duration"] <= 5 and 0 <= okay["duration"] <= 5
+    assert _amounts(okay, "healthy") == [10]
+    assert 0 <= okay.build["duration"] <= 5 and 0 <= okay.duration <= 5
 
 
 def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
@@ -164,12 +369,12 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
             names="healthy",
             workers=np.int64(1),
             timeout=np.int64(3),
-            outputs=MappingProxyType({"loads": np.bool_(True)}),
+            outputs=Outputs(loads=np.bool_(True)),
         ),
         model=document,
     )
     result = run_jobs((job,))[job.row]
-    assert _deliveries(result, "healthy") == [10]
+    assert _amounts(result, "healthy") == [10]
     assert json.loads(job.output.read_text())["settings"] == {
         "names": ["healthy"],
         "workers": 1,
@@ -179,9 +384,9 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
     untouched = _row(tmp_path, "untouched", workers=1)
     unknown = replace(job, model={"network": object()})
     adjacent = run_jobs((untouched, unknown))
-    assert _deliveries(adjacent["untouched"], "healthy") == [10]
-    assert adjacent[unknown.row]["status"] == "refused"
-    assert "model['network']" in adjacent[unknown.row]["issues"][0]["message"]
+    assert _amounts(adjacent["untouched"], "healthy") == [10]
+    assert adjacent[unknown.row].status == "refused"
+    assert "model['network']" in adjacent[unknown.row].issues[0]["message"]
 
 
 def test_selected_demands_name_accounts_and_map_each_leaf_to_the_model(tmp_path):
@@ -199,21 +404,17 @@ def test_selected_demands_name_accounts_and_map_each_leaf_to_the_model(tmp_path)
     job = replace(_row(tmp_path, "demand-positions", workers=1), model=model)
     result = run_jobs((job,))[job.row]
     # The self pairs discard 7 and 3. Only a contributes a delivery row.
-    accounting = answer_of(result, "selected")["result"]["accounting"]
+    accounting = answer_of(_read(job.output), "selected")["result"]["accounting"]
     assert [(entry["demand"], entry["discarded"]) for entry in accounting] == [
         ("a", 0),
         ("to-self", 7),
         ("z-self", 3),
     ]
-    assert _deliveries(result, "selected") == [8]
+    assert _amounts(result, "selected", "a") == [8]
     # The only selected demand is named by its address and fits one unit.
-    (case,) = _cases(result, "sparse")
-    (row,) = case["rows"]
-    assert (row["demand"], row["expansion"], row["result"]["delivered_units"]) == (
-        "skip",
-        0,
-        1,
-    )
+    (case,) = result["sparse"].cases
+    (row,) = case.leaves
+    assert (row.demand, row.expansion, row.delivered.amount) == ("skip", 0, 1)
 
 
 def test_cases_keep_first_draw_identity_and_selected_table(tmp_path):
@@ -263,10 +464,11 @@ def test_cases_keep_first_draw_identity_and_selected_table(tmp_path):
     records = run_jobs((*sampled, replay), processes=3)
     # With the compact JSON seed/draw keys, both seeds cut wan2 once, but
     # on different draws. The case counts alone cannot recover the trace.
-    for seed, first in ((3, 5), (18, 4)):
-        (study,) = answer_of(records[str(seed)], "fit")["result"]["studies"]
+    for job, (seed, first) in zip(sampled, ((3, 5), (18, 4)), strict=True):
+        record = _read(job.output)
+        (study,) = answer_of(record, "fit")["result"]["studies"]
         assert (study["seed"], study["iterations"]) == (seed, 6)
-        cases = _cases(records[str(seed)], "fit")
+        cases = _cases(record, "fit")
         assert [x["occurrences"] for x in cases] == [0, 5, 1]
         # The healthy reference was never drawn: it has no trace.
         assert "trace" not in cases[0]
@@ -282,21 +484,21 @@ def test_cases_keep_first_draw_identity_and_selected_table(tmp_path):
         ]
         assert [units(x) for x in cases] == [[10], [10], [10]]
     # Each table uses a different live path, each can carry all ten.
-    cases = _cases(records["replay"], "capture")
-    assert [x["table"] for x in cases] == ["table-clear", "table-cut"]
-    assert [units(x) for x in cases] == [[10], [10]]
+    cases = records["replay"]["capture"].cases
+    assert [case.table for case in cases] == ["table-clear", "table-cut"]
+    assert _amounts(records["replay"], "capture") == [10, 10]
 
 
 def test_failure_case_keeps_the_disabled_wire_not_just_the_cause(tmp_path):
     job = _row(tmp_path, "physical", names=("stale",), workers=1)
-    base, cut = _cases(run_jobs((job,))[job.row], "stale")
+    base, cut = run_jobs((job,))[job.row]["stale"].cases
     # Cutting B–D leaves only the 5 units on A–C–D under the installed split.
-    assert base["down"]["links"] == []
-    assert cut["causes"] == [
+    assert not base.down["links"]
+    assert list(cut.causes) == [
         {"failure": "cut-bd", "effect": "down", "element": {"link": "bd"}}
     ]
-    assert cut["down"]["links"] == [{"link": "bd"}]
-    assert units(cut) == [5]
+    assert list(cut.down["links"]) == [{"link": "bd"}]
+    assert cut.delivered["d"].amount == 5
 
 
 def _check_engine_budget(job):
@@ -322,8 +524,8 @@ def test_cpu_budget_is_divided_over_the_pool_and_passed_to_the_engine(
     result = run_jobs(rows, processes=4)
     for job in rows:
         rec = result[job.row]
-        assert _deliveries(rec, "healthy") == [10]
-        assert rec["settings"]["workers"] == (3 if job.row == "explicit" else 2)
+        assert _amounts(rec, "healthy") == [10]
+        assert rec.workers == (3 if job.row == "explicit" else 2)
 
 
 def _identity(model):
@@ -347,26 +549,28 @@ def test_build_diagnostic_carries_step_and_preserves_known_authored_places(tmp_p
     )
     params = tmp_path / "model-path.txt"
     params.write_bytes(os.fsencode(invalid))
-    records = run_pipeline(
+    records = run_jobs(
         (
-            (failed, ({"first": {}}, {"second": {"model_file": str(params)}})),
-            (diagnosed, ({"first": {}},)),
+            replace(
+                failed, recipe=({"first": {}}, {"second": {"model_file": str(params)}})
+            ),
+            replace(diagnosed, recipe=({"first": {}},)),
         ),
         steps=steps,
         processes=2,
     )
     error = records["failed"]
-    assert error["status"] == "refused" and error["build"]["step"] == "second"
-    assert error["issues"][0]["places"][0] == {
+    assert error.status == "refused" and error.build["step"] == "second"
+    assert error.issues[0]["places"][0] == {
         "source": str(invalid),
         "line": 5,
         "column": 34,
         "key_path": ["network", "links", "ab", "capacity"],
     }
     completed = records["diagnosed"]
-    assert _deliveries(completed, "healthy") == [10]
-    assert completed["build"]["source"] == str(source)
-    (issue,) = completed["questions"][0]["issues"]
+    assert _amounts(completed, "healthy") == [10]
+    assert completed.build["source"] == str(source)
+    (issue,) = completed["bad"].issues
     assert issue["places"] == [
         {
             "source": str(source),
@@ -431,4 +635,4 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
         run_jobs((job,))
     assert list(tmp_path.iterdir()) == [job.output]
     assert job.output.read_bytes() == original
-    assert _deliveries(prior, "healthy") == [10]
+    assert _amounts(prior, "healthy") == [10]

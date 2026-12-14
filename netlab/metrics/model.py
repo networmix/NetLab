@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm
+from typing import TYPE_CHECKING
 
-from ..run_record import check_observations, priced_totals, record_status
+from ..run_record import priced_totals
 from .bandwidth import Availability, DeliveryObservation, bandwidth_availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
+
+if TYPE_CHECKING:
+    from ..results import Case, Outcome, Run
 
 BANDWIDTH_AVAILABILITY_VERSION = "3"
 
@@ -62,38 +67,15 @@ class WorstCase:
     case: int
     causes: list[dict]
     scale: Fraction | None  # None: no scale fits
+    stop_reason: str
 
 
-# Each answered static question's answer from its answers document, by name.
-Checked = dict[str, dict]
+def _published(record: Run) -> dict:
+    from ..results import Run
 
-
-def _checked(record: dict) -> Checked | None:
-    """The checked answers of a completed record; ``None`` for a row without answers.
-
-    The record must be a run record with a run status. The check is the
-    record check without completeness: a question the runner refused or could
-    not answer reads as none, and every answered question must pass. It runs
-    before any reading looks at the selected question.
-    """
-    if record_status(record) != "completed":
-        return None
-    try:
-        return check_observations(record, complete=False)
-    except (KeyError, TypeError, ZeroDivisionError, AttributeError) as error:
-        raise ValueError(
-            f"Row {record.get('row')!r} fails the record check: {error!r}"
-        ) from error
-
-
-def _question(record: dict, question: str) -> dict:
-    """The record's entry for a question name; a name it does not list is an error."""
-    outcome = next(
-        (item for item in record["questions"] if item["name"] == question), None
-    )
-    if outcome is None:
-        raise ValueError(f"The record has no question {question!r}")
-    return outcome
+    if not isinstance(record, Run) or record._record is None:
+        raise ValueError("A reading requires a published Run")
+    return record._record
 
 
 class _StudyChoice(ValueError):
@@ -127,29 +109,15 @@ def _study_index(answer: dict, name: str | None) -> int:
     return matches[0]
 
 
-def _typed_answer(checked: Checked, question: str, kind: str) -> dict:
-    """The checked static answer of the requested kind."""
-    answer = checked.get(question)
-    if answer is None or answer["type"] != kind:
+def _outcome(record: Run, question: str, kind: str) -> Outcome:
+    """Require a published question of the requested type, even if unanswered."""
+    try:
+        outcome = record[question]
+    except KeyError as error:
+        raise ValueError(f"The record has no question {question!r}") from error
+    if outcome.type != kind:
         raise ValueError(f"Question {question!r} is not a {kind} question")
-    return answer
-
-
-def _answered(
-    record: dict, question: str, kind: str, checked: Checked | None = None
-) -> dict | None:
-    """The question's checked answer, or ``None`` when the row or question has none.
-
-    The whole record passes the record check first (``checked`` holds its
-    result when the caller already ran it).
-    """
-    if checked is None:
-        checked = _checked(record)
-        if checked is None:
-            return None
-    if _question(record, question)["status"] != "answered":
-        return None
-    return _typed_answer(checked, question, kind)
+    return outcome
 
 
 def _weight(study: dict, case: dict) -> Fraction:
@@ -174,9 +142,9 @@ def _delay_cases(answer: dict, study: dict, judged: list[dict]) -> list[DelayCas
     return [
         DelayCase(
             study["name"],
-            study["state"],
+            deepcopy(study["state"]),
             case["index"],
-            case["causes"],
+            deepcopy(case["causes"]),
             entry["key"],
             limits[entry["key"]],
             entry["within"],
@@ -223,7 +191,12 @@ def _scale_minima(answer: dict, question: str) -> _Minima:
             scale = None if case["scale"] is None else Fraction(case["scale"])
             if _below(scale, worst):
                 worst = WorstCase(
-                    study["name"], study["state"], case["index"], case["causes"], scale
+                    study["name"],
+                    deepcopy(study["state"]),
+                    case["index"],
+                    deepcopy(case["causes"]),
+                    scale,
+                    case["stop_reason"],
                 )
         least.append((study, worst))
     limited = [worst for _, worst in least if worst is not None]
@@ -239,15 +212,20 @@ def _scale_minima(answer: dict, question: str) -> _Minima:
     return _Minima(worst, least, judged)
 
 
-def scale_worst_case(record: dict, question: str) -> WorstCase | None:
+def scale_worst_case(record: Run, question: str) -> WorstCase | None:
     """Read the judged case of a max_scale question with the least scale.
 
     A case where no scale fits is the least; a case where every multiple fits
     (stop reason ``unbounded``) sets no limit. The first study, then the first
     case, wins a tie. ``None`` means the row or the question has no answer.
     """
-    answer = _answered(record, question, "max_scale")
-    return None if answer is None else _scale_minima(answer, question).worst
+    _published(record)
+    if record.status != "completed":
+        return None
+    outcome = _outcome(record, question, "max_scale")
+    if outcome.status != "answered":
+        return None
+    return _scale_minima(record._answers[outcome.name], outcome.name).worst
 
 
 def _below(scale: Fraction | None, worst: WorstCase | None) -> bool:
@@ -257,7 +235,7 @@ def _below(scale: Fraction | None, worst: WorstCase | None) -> bool:
     )
 
 
-def max_scale_factor(record: dict, question: str) -> Fraction | None:
+def max_scale_factor(record: Run, question: str) -> Fraction | None:
     """Read a maximum-scale answer: the smallest scale over its judged cases.
 
     ``None`` means the row or the question has no answer, or no scale fits.
@@ -266,22 +244,23 @@ def max_scale_factor(record: dict, question: str) -> Fraction | None:
     return None if worst is None else worst.scale
 
 
-def equipment_totals(record: dict) -> EquipmentTotals:
+def equipment_totals(record: Run) -> EquipmentTotals:
     """Read the CAPEX and power (watts) a row priced with ``price_equipment``.
 
     The row must have completed and its record must pass the record check.
     Each total is the exact number the worker wrote.
     """
-    if _checked(record) is None:
-        raise ValueError(f"Row {record['row']!r} did not complete")
-    totals = record.get("provenance", {}).get("equipment_totals")
+    payload = _published(record)
+    if record.status != "completed":
+        raise ValueError(f"Row {record.row!r} did not complete: {record.reason}")
+    totals = payload["provenance"].get("equipment_totals")
     if totals is None:
-        raise ValueError(f"Row {record['row']!r} has no priced equipment totals")
+        raise ValueError(f"Row {record.row!r} has no priced equipment totals")
     return EquipmentTotals(**priced_totals(totals))
 
 
 def placement_bandwidth(
-    record: dict,
+    record: Run,
     question: str,
     *,
     study: str | None = None,
@@ -291,8 +270,7 @@ def placement_bandwidth(
 
     ``study`` names the failure study; without it, the question must have
     one study. ``probabilities`` are the levels whose bandwidth shares the
-    reading reports, each in (0, 1]; an empty list or tuple omits the shares. The
-    record must pass the record check before the question is read. ``None``
+    reading reports, each in (0, 1]; an empty list or tuple omits the shares. ``None``
     means the row or the question has no answer, the study is the healthy
     reading alone, or it has no established availability.
     """
@@ -303,41 +281,34 @@ def placement_bandwidth(
         for level in probabilities
     ):
         raise ValueError("probabilities must be a sequence of levels in (0, 1]")
-    answer = _answered(record, question, "placement")
-    if answer is None:
+    _published(record)
+    if record.status != "completed":
         return None
+    outcome = _outcome(record, question, "placement")
+    if outcome.status != "answered":
+        return None
+    answer = record._answers[outcome.name]
     index = _study_index(answer, study)
-    selected = answer["result"]["studies"][index]
-    if selected["name"] is None:
-        return None  # The standalone healthy reading is not a failure population.
-    measured = _placement_availability(answer, index)
-    if measured is None:
+    cases = outcome._published_cases(index)
+    try:
+        curve, healthy, area, draws = _placement_availability(
+            cases, curve=bool(probabilities)
+        )
+    except _UnavailableReading:
         return None
-    result, healthy, volumes, counts = measured
-    # The float curve gives the shares; the area is recomputed exactly.
-    weighted = [
-        (min(Fraction(1), volume / healthy), count)
-        for volume, count in zip(volumes, counts, strict=True)
-        if count and volume is not None
-    ]
-    area = sum((share * count for share, count in weighted), Fraction(0)) / sum(
-        count for _, count in weighted
-    )
+    assert outcome.rate_unit is not None
     return PlacementBandwidth(
         healthy,
-        answer["rate_unit"],
+        outcome.rate_unit,
         area,
-        {p: result.bw_at(p) for p in probabilities},
-        result.draw_count if selected["kind"] == "drawn" else None,
+        {} if curve is None else {p: curve.bw_at(p) for p in probabilities},
+        draws if cases[0].weight_kind == "occurrences" else None,
     )
 
 
-def _delivered(answer: dict, case: dict) -> Fraction | None:
-    """A case's delivered amount over its demands; ``None`` for a failed case."""
-    if "failed" in case:
-        return None
-    units = sum(demand["delivered_units"] for demand in case["demands"])
-    return Fraction(answer["q"]) * units
+def _delivered(case: Case) -> Fraction:
+    """A case's exact total delivered rate over its demands."""
+    return sum((rate.amount for rate in case.delivered.values()), Fraction(0))
 
 
 def _case_counts(study: dict) -> list[int]:
@@ -357,27 +328,57 @@ def _healthy(study: dict) -> dict:
     return healthy
 
 
+class _UnavailableReading(ValueError):
+    """A valid study without the evidence needed to establish a measurement."""
+
+
 def _placement_availability(
-    answer: dict, study: int
-) -> tuple[Availability, Fraction, list[Fraction | None], list[int]] | None:
-    """The study's bandwidth availability and the delivery and weights behind it."""
-    selected = answer["result"]["studies"][study]
-    _healthy(selected)
-    volumes = [_delivered(answer, case) for case in selected["cases"]]
-    healthy = volumes[0]
-    if healthy is None or healthy <= 0:
-        return None
-    counts = _case_counts(selected)
-    result = bandwidth_availability(
-        (
-            DeliveryObservation(None if volume is None else float(volume), count)
-            for volume, count in zip(volumes, counts, strict=True)
-        ),
-        float(healthy),
-    )
-    if result is None:
-        return None
-    return result, healthy, volumes, counts
+    cases: Sequence[Case], *, curve: bool
+) -> tuple[Availability | None, Fraction, Fraction, int]:
+    """Reduce one event population against its separately measured reference."""
+    reference = cases[0]
+    if reference.study is None:
+        raise _UnavailableReading("Availability requires a named failure study")
+    if reference.causes:
+        raise ValueError("Placement study has no healthy reference")
+    if reference.failure is not None:
+        raise _UnavailableReading(
+            f"Healthy reference failed: {reference.failure.message}"
+        )
+    healthy = _delivered(reference)
+    if healthy <= 0:
+        raise _UnavailableReading("Healthy reference delivers no traffic")
+    total = Fraction(0)
+    weighted = Fraction(0)
+    multiplier = 1
+    draws = []
+    for case in cases:
+        weight = Fraction(case.weight)
+        if weight <= 0:
+            continue
+        if case.failure is not None:
+            raise _UnavailableReading(
+                f"Case {case.index} failed: {case.failure.message}"
+            )
+        volume = healthy if case is reference else _delivered(case)
+        share = min(Fraction(1), volume / healthy)
+        total += weight
+        weighted += share * weight
+        if curve:
+            multiplier = lcm(multiplier, weight.denominator)
+            draws.append((float(share), weight))
+    if not total:
+        raise _UnavailableReading("Failure study has no positively weighted cases")
+    display = None
+    if curve:
+        display = bandwidth_availability(
+            (
+                DeliveryObservation(share, int(weight * multiplier))
+                for share, weight in draws
+            ),
+            1.0,
+        )
+    return display, healthy, weighted / total, int(total)
 
 
 _STRETCH = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")
@@ -403,7 +404,7 @@ def _case_paths(case: dict) -> list[PathObservation]:
 
 
 def _placement_latency(
-    outcome: dict, answer: dict, study: int
+    observation: dict, answer: dict, study: int
 ) -> tuple[dict[str, float | None], str | None]:
     """Compare delivered path costs with healthy shortest paths, using case weights.
 
@@ -416,7 +417,7 @@ def _placement_latency(
     soft = selected["drained"]["soft"]
     if any(soft.values()):
         raise ValueError("Latency stretch is not established under a soft drain")
-    references = outcome["observation"].get("reference_cost")
+    references = observation.get("reference_cost")
     if references is None:
         raise ValueError("The row kept no reference costs")
     # The record check gives one cost per placement row, in row order.

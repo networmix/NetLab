@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import netlab_model as nm
 
-from netlab import check_row, measure, readings
-from netlab.jobs import ModelJob
-from netlab.run_record import check_observations
+from netlab import ModelJob, check_row, measure, read_run, readings
 from netlab.study import StudyReport
 
 from .drawing import DcBbVisualizer, topology
+
+if TYPE_CHECKING:
+    from netlab.results import Case, Outcome, Run
 
 _REPORT: StudyReport = {"metrics": ["alpha_star"], "max_scale": "scale"}
 _DIRECTIONS = ("east", "west")
@@ -77,31 +78,39 @@ def plan(output: Path) -> list[ModelJob]:
     return jobs
 
 
-def _failure(
-    study: dict, quantum: Fraction, directions: dict[str, int]
-) -> FailureReading:
-    cases = study["cases"]
-    if cases[0]["causes"]:
-        raise ValueError(f"Study {study['name']!r} has no healthy reference")
-    weight_kind = "occurrences" if study["kind"] == "drawn" else "chance"
-    positive = [
-        (weight, case) for case in cases if (weight := Fraction(case[weight_kind])) > 0
-    ]
-    if any("failed" in case for case in (cases[0], *(case for _, case in positive))):
-        raise ValueError(f"Study {study['name']!r} has a judged case without delivery")
-    reference = [demand["delivered_units"] for demand in cases[0]["demands"]]
-    observed = tuple(
-        FailureCase(
-            case["index"],
-            case["causes"],
-            weight,
-            *(
-                quantum * sum(demand[f"{key}_units"] for demand in case["demands"])
-                for key in ("delivered", "offered", "excused")
-            ),
+def _failure(name: str, cases: list[Case]) -> FailureReading:
+    healthy = cases[0]
+    if healthy.index != 0 or healthy.causes:
+        raise ValueError(f"Study {name!r} has no healthy reference")
+    positive = [case for case in cases if case.weight > 0]
+    for case in (healthy, *positive):
+        if case.failure is not None:
+            raise ValueError(
+                f"Study {name!r} has a judged case without delivery: {case.failure.message}"
+            )
+    reference = {key: value.amount for key, value in healthy.delivered.items()}
+    if reference.keys() != set(_DIRECTIONS):
+        raise ValueError("Question 'placed' needs the east and west demands")
+    weighted_directions = dict.fromkeys(_DIRECTIONS, Fraction())
+    observed = []
+    for case in positive:
+        weight = Fraction(case.weight)
+        delivered = {key: value.amount for key, value in case.delivered.items()}
+        observed.append(
+            FailureCase(
+                case.index,
+                [dict(cause) for cause in case.causes],
+                weight,
+                sum(delivered.values(), Fraction()),
+                sum((value.amount for value in case.offered.values()), Fraction()),
+                sum((value.amount for value in case.excused.values()), Fraction()),
+            )
         )
-        for weight, case in positive
-    )
+        for direction in _DIRECTIONS:
+            if reference[direction]:
+                weighted_directions[direction] += weight * min(
+                    1, delivered[direction] / reference[direction]
+                )
     ratios = [(entry.delivery_ratio, entry) for entry in observed]
     measured = [(ratio, entry) for ratio, entry in ratios if ratio is not None]
     worst = min(measured, key=lambda pair: pair[0])[1] if measured else None
@@ -112,66 +121,66 @@ def _failure(
         else None
     )
     directional = {
-        name: sum(
-            weight
-            * min(
-                Fraction(1),
-                Fraction(case["demands"][i]["delivered_units"], reference[i]),
-            )
-            for weight, case in positive
-        )
-        / weight_total
-        if reference[i] and weight_total
-        else None
-        for name, i in directions.items()
+        key: value / weight_total if reference[key] and weight_total else None
+        for key, value in weighted_directions.items()
     }
-    return FailureReading(weight_kind, observed, worst, mean, directional)
+    return FailureReading(
+        healthy.weight_kind, tuple(observed), worst, mean, directional
+    )
 
 
-def _placement(answer: dict) -> tuple[str, dict[str, FailureReading]]:
+def _placement(answer: Outcome) -> tuple[str, dict[str, FailureReading]]:
     """The checked answer of question 'placed': each failure study's delivery."""
-    if answer["type"] != "placement" or answer["result"]["kind"] != "placement":
+    if answer.status != "answered":
+        raise ValueError(f"Question 'placed' is {answer.status}: {answer.reason}")
+    cases = answer.cases
+    if answer.type != "placement" or any(case.table is not None for case in cases):
         raise ValueError("Question 'placed' must be a computed placement")
-    result = {}
-    quantum = Fraction(answer["q"])
-    for study in answer["result"]["studies"]:
-        name = study["name"]
-        if not name or study["state"] or name in result:
+    studies: dict[str, list[Case]] = {}
+    for case in cases:
+        name = case.study
+        if not name or case.state:
             raise ValueError(
                 "Question 'placed' needs distinct named failure studies without maintenance"
             )
-        demands = [demand["demand"] for demand in study["cases"][0]["demands"]]
-        directions = {demand: i for i, demand in enumerate(demands)}
-        if directions.keys() != set(_DIRECTIONS) or len(demands) != len(directions):
-            raise ValueError("Question 'placed' needs the east and west demands")
-        result[name] = _failure(study, quantum, directions)
-    return answer["rate_unit"], result
+        study = studies.setdefault(name, [])
+        if study and case.index == 0:
+            raise ValueError("Question 'placed' needs distinct named failure studies")
+        study.append(case)
+    assert answer.rate_unit is not None
+    return answer.rate_unit, {
+        name: _failure(name, study) for name, study in studies.items()
+    }
 
 
 def report(rows: Sequence[ModelJob]) -> dict[str, DesignReading]:
     """Read the plan's published runs and prepare SVG layouts without solving again."""
-    records = {}
+    records: dict[str, Run] = {}
     result = {}
     for row in rows:
         if not isinstance(row.row, str) or not row.row.strip() or row.row in records:
             raise ValueError(f"Empty or duplicate row name: {row.row!r}")
         try:
-            record = json.loads(row.output.read_text(encoding="utf-8"))
+            record = read_run(row.output)
             # The record was run for this row: its name, coordinates and model.
             check_row(row, record)
-            if record["status"] != "completed":
-                raise ValueError("Expected a completed run")
-            answers = check_observations(record)
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+            if record.status != "completed":
+                raise ValueError(f"Expected a completed run: {record.reason}")
+        except ValueError as error:
             raise ValueError(f"{row.output}: {error}") from error
-        records[row.row] = record, answers
+        records[row.row] = record
     for row in rows:
-        record, answers = records[row.row]
+        record = records[row.row]
         scale = measure(record, report=_REPORT)["alpha_star"]
         if scale["status"] != "established":
             raise ValueError(f"{row.row}: {scale['reason']}")
-        unit, failures = _placement(answers["placed"])
+        try:
+            answer = record["placed"]
+        except KeyError:
+            raise ValueError(f"{row.row}: The run has no answer for 'placed'") from None
+        unit, failures = _placement(answer)
+        assert record.model is not None
         result[row.row] = DesignReading(
-            scale["value"], unit, failures, topology(record)
+            scale["value"], unit, failures, topology(record.model)
         )
     return result

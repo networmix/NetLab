@@ -8,10 +8,8 @@ from typing import Any, cast
 from netlab_model import Model, build_model, model_document
 from netlab_topogen import Step
 
+from netlab import ModelJob, run_jobs
 from netlab.artifacts import atomic_path
-from netlab.jobs import ModelJob
-from netlab.pipeline import run_pipeline
-from netlab.run_record import check_observations
 
 
 def _scale_question(model: Model) -> Model:
@@ -42,18 +40,24 @@ def regenerate_fixtures(output_dir: Path) -> Path:
             model,
             candidate,
             workers=1,
+            recipe=({"scale_question": {}},),
         )
-        record = run_pipeline(
-            [(job, [{"scale_question": {}}])],
+        result = run_jobs(
+            [job],
             steps={
                 "scale_question": Step(_scale_question, writes=("units", "questions"))
             },
         )[job.row]
-        if record["status"] != "completed":
+        if result.status != "completed":
             raise RuntimeError(
-                f"Cannot regenerate the diamond fixture: {record['issues']}"
+                f"Cannot regenerate the diamond fixture: {result.reason}"
             )
-        check_observations(record)
+        for name in result:
+            outcome = result[name]
+            if outcome.status != "answered":
+                raise RuntimeError(
+                    f"Cannot regenerate the diamond fixture: {name}: {outcome.reason}"
+                )
         with atomic_path(target) as temporary:
             copyfile(candidate, temporary)
     return target

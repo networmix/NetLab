@@ -1,16 +1,16 @@
 # How NetLab runs model questions
 
-`netlab.simulation.run_model` takes an already validated NetLab-Model model.
+`netlab.run` takes a validated NetLab-Model model.
 NetLab-Model orders the selected questions and resolves each request.
 NetGraph answers static questions and NetLab-Sim answers
 [time questions](../docs/time_runs.md). NetLab-Model attaches each result
 before later questions can use it. A refusal keeps its location when
 available. An unavailable input is recorded by name. Either can coexist
-with successful answers in the same record.
+with successful answers in the same run.
 
 An in-process run writes no files and starts no subprocesses. NetLab keeps
 the requested output flags, model, input tables, worker budget, ordered
-outcomes and wall times in memory. Use `run_model` for engine diagnostics
+outcomes and wall times in memory. Use `run` for engine diagnostics
 such as `forwarding` that cannot be published in a job record.
 See the [Python guide](../docs/python.md#run-a-netlab-model-model-in-python).
 
@@ -20,7 +20,7 @@ See the [Python guide](../docs/python.md#run-a-netlab-model-model-in-python).
 processes using [Pebble](https://pebble.readthedocs.io/en/stable/). A task's
 timeout starts when the task begins executing. The pool replaces a worker
 that times out or crashes. Other tasks can continue, without automatic
-retries. `run_model` does not use this queue.
+retries. `run` executes in the caller's process.
 
 ## Model jobs
 
@@ -42,11 +42,11 @@ forwarding replay reports `engine-refused` when asked for `cost_distribution`.
 
 Choose the pool size with `processes=`. The default engine thread budget
 divides available CPUs among the pool slots, with at least one thread
-per slot. The row's `workers` setting overrides it. `outputs` selects
+per slot. The row's `workers` setting overrides it. `ngraph.Outputs` selects
 readings such as `cost_distribution`, `min_cut` or `loads`. Use the
 in-process API for `calls`, `cost`, `forwarding` or `delay_distribution`.
-A row has no search or seed settings: a maximum-scale question's grid and a
-drawn study's seed are written in the row's model.
+A maximum-scale question's grid and a drawn study's seed come from the
+row's effective model.
 
 The parent receives plain data. A `completed` row has one outcome per
 selected question and prerequisite, including refusals and missing
@@ -63,12 +63,13 @@ key and its text spelling stay distinct.
 A timed-out job has no observations and retains its configured limit.
 NetLab discards results that arrive after the deadline.
 
-In static answers, fields such as `offered_units` and
-`delivered_units` count quanta. Multiply a count by `q` to get a rate.
-The `loads` maps already give rates. Placement rows name their demands by
-model address. Directional link flows identify the sending node. Exact
-case chances use integers or rational strings. In a static study,
-`state` lists the active maintenance tasks by address.
+Live and published cases expose the same physical quantities. In stored
+static evidence, fields such as `offered_units` and `delivered_units`
+count quanta. NetLab applies `q` once when exposing their physical rates.
+Loads that already have physical units keep their values. Placement
+demands and directional links are identified by model address. Exact
+case chances use integers or rational strings. A static case includes the
+ordered maintenance operations in `state`.
 `drained.hard` and `drained.soft` use the same target groups as case
 effects. `down` and `drop` each contain `nodes`, `links` and `edges`,
 identified by model address. `circuits` records partial circuit losses.
@@ -78,17 +79,20 @@ Drawn studies retain their `seed` and `iterations`. Their cases carry
 occurrence counts and, for cases drawn at least once, a `trace` with the first
 `draw`, `mode` and `causes`. Replay cases retain their selected table name.
 
-The worker does not write the destination. The parent replaces the
-destination atomically after writing the complete row to a temporary file
-in the same directory. The file is compact JSON with a trailing newline.
+The parent validates and seals the worker's result before writing the row
+to a temporary file in the destination directory. It then replaces the
+destination atomically and returns the checked `Run`. Malformed worker
+data or a write error propagates and preserves any prior record. A valid
+refusal or timeout is published as the row's outcome.
 The operation propagates Ctrl-C after stopping its
 pool, preserving published records and leaving unfinished rows unpublished.
 There is no automatic retry or reuse of earlier results.
 
-`netlab.pipeline.run_pipeline` takes pairs of a job and a TopoGen recipe,
-or of a job and the `Path` of a recipe file (a mapping with a nonempty
-`recipe` list and an optional `model` start; its paths are relative to the file),
-with step definitions importable by a spawned process. Declared recipe files
+`ModelJob.recipe` takes a TopoGen step sequence or the `Path` of a recipe
+file. A file has a nonempty `recipe` list and an optional `model` start.
+Its paths are relative to the recipe file. `run_jobs` uses the built-in
+steps by default or accepts an explicit registry of definitions importable
+by spawned processes. Declared recipe files
 join the inputs checked before execution. An empty recipe uses the job's source
 as supplied. A nonempty recipe builds from a self-contained model source in a
 separate task with its own optional `build_timeout`. Ready rows can run while
@@ -101,16 +105,19 @@ TopoGen and its steps pass models on; the solve receives the written document
 of the final model, since it runs in another process. Unchanged fields in a
 returned model keep the locations from the authored version the builder read.
 When a step refuses without returning a model, its synthetic locations do not
-acquire authored file places.
+acquire authored file places. Before starting the solve, the parent retains
+the effective model, ordered trace and actual build input facts in the
+independent job in `Batch.plan`.
 
 ## Run records
 
-The published `netlab-run/2` document has a row name and optional
+The published `netlab-run/3` document has a row name and optional
 `ModelJob.coordinates`, such as design and generation seed. It stores the
 effective model as written by NetLab-Model, the SHA-256 of that text and the
 model's network view digest. Authored input paths carry digests of the bytes
-the module parsed. Generated rows retain TopoGen's step parameters, input
-and output digests and the time spent in each step function. Workers identify
+the module parsed. Generated rows retain ordered file reads and TopoGen's
+step parameters, input and output digests and the time spent in each step
+function. A step file is tied to its step index and parameter. Workers identify
 the installed distributions by package name, version and the SHA-256 of their
 wheel `RECORD`, including the compiled core. They verify the bytes of each
 importable source and extension module against its recorded hash at load.
@@ -130,9 +137,11 @@ means for reuse.
 
 Each recorded forwarding table has a digest of its forwarding rows and
 source offers. The record also keeps its producer and capture case when
-supplied. A table captured by a timed result retains each recorded instant
-with its time unit and run context. The case targeted by a replay is not
-the case that produced its table. Each answered question keeps
+supplied. The record carries the external source count, including empty
+sources, and the zero-based slot of each external file and table. Tables
+in the model have no external slot. A table captured by a timed result
+retains each recorded instant with its time unit and run context. A replay
+uses the captured table in its own case. Each answered question keeps
 `failure_seeds`, one per study in the answer's order: the drawn study's seed,
 or `null` for a study that draws nothing. The record check requires them to
 be the answer's study seeds, each a whole number or `null`.
@@ -151,17 +160,18 @@ violations. A maximum-scale case includes its scale, search bound, stop
 reason and ordered probe history. A case where every multiple fits has
 stop reason `unbounded`.
 
-The record check validates each document with `build_answers`. It checks
-the question name, type, solver, model view and installed versions, and
-compares the document's digest with `expected.answer_sha256`.
+The decoder validates every answer with `build_answers` and compares its
+digest with `expected.answer_sha256`. It checks question names, types,
+solvers, model view, units and dependency order against the effective
+model and selection. A placement must also agree with its resolved scale,
+the scale of its forwarding producer when applicable, and its own scale
+answer's quantum when inherited. A missing prerequisite must be one the
+model requests and the run lacks.
 
-The record check does not recompute the answers from the model.
-`build_answers` checks what the document's own fields show, and
-the digest refuses a document changed after it was sealed. A document edited
-by hand and sealed again with a recomputed `answer_sha256` is outside what
-NetLab guards: for example, a delay `limit` changed from 10 to 11 together
-with its digest passes the check. Treat a record as evidence only when you
-trust whoever wrote it.
+The whole-row checksum covers the model, settings, inputs and all outcomes,
+including on rows ineligible for reuse. It detects a swapped answer even
+when the answer's own digest is intact. This is an integrity check.
+It does not authenticate the producer or replay the solve.
 
 With `ModelJob.price_equipment=True`, the worker also prices the installed
 equipment in its loaded model. The exact CAPEX and operating power are
@@ -170,7 +180,7 @@ rational strings in `provenance.equipment_totals.capex` and
 refusal refuses the row. When pricing is not requested, the record has no
 pricing fields.
 
-With `reference_cost` in a row's `outputs`, each computed placement keeps
+With `Outputs(reference_cost=True)`, each computed placement keeps
 NetGraph's `reference_cost` in `observation.reference_cost`: per placement
 row, in row order, the least cost of a path the healthy network can forward
 from its sources to its destinations, or `null` if none reaches. The
@@ -178,130 +188,86 @@ reference honours transit restrictions and exclusions. It ignores failures
 and drains. The record stores one list for the question, shared across cases,
 and its digest in `expected.reference_cost_sha256`.
 
-For a completed row, every public reading in `netlab.metrics.model` runs
-`check_observations(record, complete=False)` on the whole record before
-reading any answer. `complete=False` leaves out
-completeness only: a question the runner refused or could not answer, in the
-shape the runner writes (refusals with a rule, missing inputs as names),
-reads as `None` and a time window that stopped early
-is allowed, while every answered question is checked as for reuse. The check
-returns each answered static question's checked answer; the readings, the
-verdict line and the CLI read it instead of checking the document again.
-The CLI checks each completed record once before printing any of its lines. An error raised while checking one question is prefixed with the
-question's name unless it already names it. A missing or mistyped field
-inside the answer envelope is reported with the question and field path,
-such as `Question 'flow': observation.document is missing or invalid`. A
-missing observation marks the question incomplete.
+Publication and `read_run` use the same decoder. It checks every outcome
+before returning a `Run`. It accepts valid refusals, named missing inputs
+and partial time windows. Malformed JSON or evidence raises `ValueError`
+with the file, question and field where available. Opening uses the
+embedded effective model and requires neither the original files nor a
+solver frontend. CLI and metric readers consume the checked run.
+`Outcome.evidence` returns a detached copy of one published observation,
+including the checked Model answer and its optional diagnostics.
 
 Job, build, step and question durations and timeouts use wall-clock seconds,
 independent of the model's time unit. The record check first
-requires the record's current form: the `netlab-run/2` schema and a run
+requires the record's current form: the `netlab-run/3` schema and a run
 status, then `duration` on the row, its build and each question, and
 `settings.timeout` on the row and `timeout` on its build. Each is a number of
-seconds or `null`. A record without them is refused and has no key. Steps that NetLab runs record their
-`duration`; prebuilt steps have none, and the check does not read step
-timings.
+seconds or `null`. NetLab records `duration` for the steps it runs. The
+decoder checks each supplied step duration for a finite nonnegative number
+of seconds or `null`. The whole-record checksum covers step durations.
+Plan matching and reuse identity exclude them.
 
-A record eligible for reuse carries `reuse_key` and a separate
-`content_sha256` over the rest of the record. `run_key(record)` checks the
-answers and their digests before it computes a key from the row name,
-coordinates, settings, input and package identities, build steps, failure
-laws, metric versions, question names and study seeds. Timed runs also
-include capture metadata and the time metrics version. Elapsed durations
-and the answer documents themselves are outside the key. Rows without
-answers, refusals, timeouts, incomplete windows and unverified installations
-give no key.
+Every record carries `content_sha256` over the rest of the record,
+including the stored `reuse_key`, even when that key is null.
+The decoder verifies any advertised reuse key against the row name,
+coordinates, settings, ordered inputs and package identities, build steps,
+failure laws, metric versions, question names and study seeds. Timed runs
+also include capture metadata and the time metrics version. Elapsed
+durations and the answer documents themselves are outside the reuse key.
+Empty, unanswered or unfinished runs and unverified installations give
+no key. Read the verified value from `Run.reuse_key`.
 Jobs never skip execution merely because an output already exists.
-
-For model observations, `netlab.metrics.model.placement_bandwidth` reads a
-named placement study and uses its recorded unit, quantum and case
-probabilities or counts. A standalone healthy reading is not a failure
-population. For a populated study the healthy reference normalizes the
-curve and counts only at its recorded chance or occurrence count.
-A damaged answer fails validation. If a positive-weight case has a
-forwarding failure, availability is unavailable. A measured zero is
-a valid delivery.
 
 ### Repeat a recorded run
 
-Repeat the calculation on the effective model, not the original TopoGen
-build. A build's input hashes let you check original files you already hold.
-Use the package identities in `provenance.packages` to choose the same
-implementation, including the solver for each question. If you cannot
-establish the implementation or a required input, do not claim a matching
-run. Replaying a calculation does not reproduce wall times or establish
-an identical reuse key.
+Repeat the calculation from the effective model and the experiment's
+separately saved job inputs and settings. For matching execution, retain
+the package versions and the original paths and bytes of any file inputs.
+The record can check those identities. A new execution has its own wall
+times and may have a different reuse key.
 
 After running the [job example](../docs/python.md#run-model-jobs-in-python), save
-this as a Python script and run it from the same directory. It checks the
-effective YAML before passing it to a new job, without reading the original
-model file. It prints `[5]`.
+this as a Python script and run it from the same directory. It uses the
+checked effective model and the known settings of the `kept` job. This job
+has no external input tables. The example prints `5 Gb/s`.
 
 ```python
-import json
-from hashlib import sha256
 from pathlib import Path
 
-from netlab.jobs import ModelJob, run_jobs
-from netlab.run_record import check_observations
+from netlab_model import model_document
+
+from netlab import ModelJob, read_run, run_jobs
 
 if __name__ == "__main__":
-    record = json.loads(Path("build/kept.run.json").read_text())
-    check_observations(record)
-    model = record["provenance"]["model"]
-    written = model["document"].encode("utf-8")
-    if "sha256:" + sha256(written).hexdigest() != model["sha256"]:
-        raise ValueError("The effective model digest does not match the record")
-    options = record["settings"]
-    if (
-        set(options) != {"names", "workers", "outputs", "timeout"}
-        or record["requested_questions"] != ["stale"]
-        or any(table["input"] is not None for table in record["provenance"]["tables"])
-    ):
-        raise ValueError("This example requires the stale-placement job without external inputs")
-    effective = Path("build/kept.effective.yaml")
-    effective.write_bytes(written)
+    saved = read_run(Path("build/kept.run.json"))
+    assert saved.status == "completed" and saved.model is not None
     job = ModelJob(
-        record["row"],
-        effective,
+        "kept",
+        model_document(saved.model),
         Path("build/kept.repeated.run.json"),
-        names=tuple(options["names"]),
-        workers=options["workers"],
-        outputs=options["outputs"],
-        timeout=options["timeout"],
+        names="/stale",
+        workers=1,
+        timeout=10,
     )
-    repeated = run_jobs([job])[job.row]
-    (answer,) = check_observations(repeated).values()
-    cases = answer["result"]["studies"][0]["cases"]
-    print([demand["delivered_units"] for demand in cases[1]["demands"]])
+    repeated = run_jobs([job])["kept"]
+    delivery = repeated["stale"].cases[1].delivered["d"]
+    assert delivery == saved["stale"].cases[1].delivered["d"]
+    print(f"{delivery.amount} {delivery.unit}")
 ```
 
-For other records, use the same settings, without filling a missing required
-field with a default:
-
-- For recorded external forwarding, group `provenance.tables` by their
-  non-null `input` in input order. For each group, pass a `results` document
-  with each table under its `name`, including its `model.digest` from
-  `view_digest`, `model.producer` when supplied, `case` when supplied, and
-  the written `forwarding` and `offers` from `content`. Check the content
-  digest before using it. Tables with a null `input` are already written in
-  the effective model. Captures' original provenance is not a new input.
-- For a timed run, pass `netlab_sim.frontend.Outputs` if
-  `settings.time_outputs` is present; the seeds are in the model document.
-  Decode rational capture offsets with `Fraction`. Keep the equipment
-  pricing and shortest-path reading flags if requested.
+For other jobs retain the original sources of external forwarding tables in
+order. Use the same typed output selections, time capture offsets and
+pricing options. The effective model includes the draw seeds.
 
 ## Read published observations
 
-`netlab.study` measures a row from its record (`measure`) after checking
-that the record was run with the report's readings and metric versions and,
-for a completed row, that it passes the record check the readings of
-`metrics/model.py` run; the error of a record it refuses names the row. A
-comparison (`compare`) runs these checks once for every record before it
-reads any row. It also checks each row's identity against the plan,
-pairs rows by their coordinates, and passes the declared scalar claims to
-`netlab.metrics.paired`. The elementary calculations accept observations
-independently of the model runner. See the [metric reference](../metrics.md).
+`measure` checks a published run against the report's readings and metric
+versions. `compare` also binds every row to its independently retained
+plan, checks common build evidence where required, and pairs rows by their
+typed coordinates. It passes the declared scalar claims to
+`netlab.metrics.paired`. The elementary calculations also accept plain
+observations. See the [study guide](../docs/studies.md) and
+[metric reference](../metrics.md).
 
 ## Research runs
 
@@ -311,13 +277,13 @@ the model module, or the project generator's document or recipe. Project files
 and proposals are read with the model module's document reader, so their
 refusals carry the file place, and the files `init` and the mock backend write
 quote every text (`autoresearch/_documents.py`). `run_candidates` submits every candidate as a
-`ModelJob` through `run_pipeline`, so a recipe and a plain document share one
-path, and the objective (`autoresearch/objective.py`) scores the returned
-record through `metrics/model.py`: `scale_worst_case`, `placement_bandwidth`
+`ModelJob` through `run_jobs`. The objective (`autoresearch/objective.py`)
+scores the published run through `metrics/model.py`: `scale_worst_case`, `placement_bandwidth`
 and `equipment_totals`. The default candidate is built once at startup in a
 worker process, within the build deadline (`pipeline.model_questions`: a model
 file read, a recipe run with only the steps it names, as a row's build sends
-them), and its questions are checked against the objective. The research loop (`autoresearch/runner.py`) runs the
+them), and the objective's question selectors are resolved on that model.
+The research loop (`autoresearch/runner.py`) runs the
 loaded project it is given, with an absolute directory, and gives that project
 to the seeded mock backend with each request (the mock holds none; the seed is
 read only from the project's `config`, which the log identity includes). It rebuilds
@@ -332,19 +298,21 @@ proposal. A failed retry stops the run with the update still due.
 Sweeps (`autoresearch/sweep.py`) use the same candidate, run and scoring
 functions and log format. Each sweep has its own output directory.
 Both runs and sweeps bind the log to a fingerprint of the project files,
-settings and installed packages. Entries for evaluated candidates keep
-digests of what the candidate read (keys `model document`,
-`recipe` and `file <path>`), taken at submission (`candidate_inputs`) and
-equal to every read the record says the worker made (`read_inputs`), or the
-row is refused. A scored result is reused or replayed only while those inputs
-are unchanged, checked at every call. Log rows and notes are JSON objects of
+settings and installed packages. The log entry's `inputs` holds the
+digests collected independently at submission by `candidate_inputs`.
+Before scoring, `score_entry` checks the ordered file reads in
+`Run.build["input_files"]` when present, followed by `Run.input_files`.
+It compares each digest with the submitted digest for its path, including
+repeated reads of the same path. A mismatch prevents
+scoring. When reusing a result, NetLab checks the saved input digests again.
+Log rows and notes are JSON objects of
 known fields, each written once and of its kind (`check_fields`, `read_json`);
 one check per record kind (`check_row`, the log metadata check, `check_note`)
 runs on read and before every write.
 
 The [DC–BB study](../experiments/dc_bb_interconnect/README.md)
-reads the recorded placement cases and reconstructs the physical topology
-from the effective model in each run record.
+reads the checked placement cases and draws the physical topology from
+the effective model in the run.
 
 | Area | Source |
 | --- | --- |

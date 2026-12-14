@@ -1,5 +1,7 @@
 """Model studies through the public NetLab and TopoGen APIs."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -9,25 +11,58 @@ from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
+from math import copysign
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import netlab_model as nm
 import netlab_topogen as tg
 import pytest
 import yaml
+from ngraph import Outputs
 
 import netlab
 from dev import verify_metrics
+from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.jobs import ModelJob, run_jobs
-from netlab.pipeline import run_pipeline
-from tests.record_samples import answer_of, cases_of
+from netlab.jobs import _publish
+from netlab.metrics.model import placement_bandwidth, scale_worst_case
+from netlab.run_record import _seal_record
+from tests.record_samples import answer_of, cases_of, with_wheel_identities
+
+if TYPE_CHECKING:
+    from netlab.results import Run
 
 FORWARDING = {
     "routing": "centralized_te",
     "admission": "controlled",
     "source_allocation": "optimized",
 }
+
+
+def _wire(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _record_file(path: Path, payload: dict) -> Run:
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return read_run(path)
+
+
+def _timed_out(path: Path, *, built: bool = False) -> Run:
+    row = _wire(path)
+    for field in ("provenance", "requested_questions", "reuse_refusal"):
+        row.pop(field, None)
+    if not built:
+        row.pop("build", None)
+    row.update(
+        status="timeout",
+        questions=[],
+        issues=[
+            {"rule": "timeout", "message": "Solve deadline exceeded", "elements": []}
+        ],
+    )
+    return _seal_record(row)
 
 
 def _diamond(tmp_path, report):
@@ -98,12 +133,15 @@ def test_cost_diamond(tmp_path):
     for row, expected, p50, wes in zip(
         rows, (16, 20), (2, 1), (Fraction(11, 16), Fraction(9, 20)), strict=True
     ):
-        record = records[row.row]
-        assert json.loads(row.output.read_text()) == record
-        assert record["settings"]["outputs"] == {
-            "cost_distribution": True,
-            "reference_cost": True,
-        }
+        record = _wire(row.output)
+        assert (
+            records[row.row].outputs
+            == record["settings"]["outputs"]
+            == {
+                "cost_distribution": True,
+                "reference_cost": True,
+            }
+        )
         assert _reference(record, "healthy") == [2]
         (placed,) = cases_of(record, "healthy")[0]["rows"]
         assert placed["cost_distribution"]["kind"] == "delivered_by_path_cost"
@@ -132,7 +170,7 @@ def test_cost_diamond(tmp_path):
     assert stretch["n"] == 1 and "reason" not in stretch
     # (9/20) / (11/16) = 36/55.
     assert stretch["estimate"] == pytest.approx(36 / 55)
-    assert netlab.readings({**report, "outputs": ["cost_distribution"]}) == (
+    assert netlab.readings({**report, "outputs": Outputs(cost_distribution=True)}) == (
         netlab.readings(report)
     )
 
@@ -174,8 +212,9 @@ def _stretch_row(tmp_path, report, document, name="base"):
 
 
 def _stretch(tmp_path, report, document):
-    record = run_jobs([_stretch_row(tmp_path, report, document)])["base"]
-    return record, netlab.measure(record, report=report)["latency_stretch"]
+    job = _stretch_row(tmp_path, report, document)
+    record = run_jobs([job])["base"]
+    return _wire(job.output), netlab.measure(record, report=report)["latency_stretch"]
 
 
 def _stretch_pair(tmp_path, report, document):
@@ -353,9 +392,10 @@ def test_a_damaged_soft_drain_group_is_not_an_empty_one(tmp_path):
             "value": {"amount": 15, "rate_unit": "Gb/s"},
         },
     }
-    (study,) = answer_of(records["same"], "placed")["result"]["studies"]
+    wire = _wire(rows[1].output)
+    (study,) = answer_of(wire, "placed")["result"]["studies"]
     assert study["drained"]["soft"] == {"nodes": ["B"], "links": [], "edges": []}
-    message = re.escape("Record 'same' fails the record check: Question 'placed': ")
+    message = re.escape("Record 'same': Question 'placed': ")
     for damage in (
         lambda soft: soft.pop("nodes"),
         lambda soft: soft.update(nodes=None),
@@ -363,12 +403,10 @@ def test_a_damaged_soft_drain_group_is_not_an_empty_one(tmp_path):
         lambda soft: soft.update(nodes=[]),
         lambda soft: soft.pop("links"),
     ):
-        damaged = deepcopy(records["same"])
+        damaged = deepcopy(wire)
         damage(answer_of(damaged, "placed")["result"]["studies"][0]["drained"]["soft"])
         with pytest.raises(ValueError, match=message):
-            netlab.measure(damaged, report=report)
-        with pytest.raises(ValueError, match=message):
-            netlab.compare(rows, {**records, "same": damaged}, report=report)
+            _record_file(tmp_path / "damaged.json", damaged)
 
 
 def test_latency_counts_physical_links_not_the_pool_ingress(tmp_path):
@@ -472,8 +510,8 @@ def test_latency_healthy_values_stay_when_no_weighted_case_delivers(tmp_path):
     )
     rows = _stretch_pair(tmp_path, report, document)
     records = run_jobs(rows)
-    cases = cases_of(records["base"], "placed")
-    assert [case["chance"] for case in cases] == [0, 1]
+    cases = records["base"]["placed"].cases
+    assert [case.weight for case in cases] == [0, 1]
     result = netlab.compare(rows, records, report=report)
     stretch = result["rows"]["base"]["latency_stretch"]
     assert stretch["status"] == "established", stretch.get("reason")
@@ -506,9 +544,9 @@ def test_latency_reads_only_the_sealed_reference(tmp_path, stored):
     _named(changed, "placed")["observation"]["reference_cost"] = [stored]
     # The record check refuses the changed reference before any reading.
     with pytest.raises(ValueError) as refused:
-        netlab.measure(changed, report=_stretch_report())
-    assert str(refused.value) == (
-        "Record 'base' fails the record check: "
+        _record_file(tmp_path / "damaged.json", changed)
+    assert str(refused.value).endswith(
+        "Record 'base': "
         "Question 'placed': observation.reference_cost is missing or invalid"
     )
 
@@ -571,11 +609,11 @@ def test_latency_reads_only_conserved_path_costs(tmp_path):
                     placement["observation"]["document"]
                 )
             with pytest.raises(ValueError) as refused:
-                netlab.measure(changed, report=report)
-            assert str(refused.value).startswith(
-                "Record 'base' fails the record check: Question 'placement': "
+                _record_file(tmp_path / "damaged.json", changed)
+            assert (
+                "Record 'base': Question 'placement': "
                 "answers /answers/0/result/studies/0/cases/0/rows/0/"
-            ), (damage, resealed, str(refused.value))
+            ) in str(refused.value), (damage, resealed, str(refused.value))
             assert message in str(refused.value)
 
 
@@ -602,36 +640,39 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
         netlab.compare(rows, records, report=report)["claims"]["more"]["estimate"]
         == 1.25
     )
-    wrong_coordinates = {**records["11"], "coordinates": {"bd-cap": 5}}
-    with pytest.raises(ValueError, match="'11'.*planned row identity and coordinates"):
-        netlab.compare(rows, {**records, "11": wrong_coordinates}, report=report)
-    other_schema = {**records["11"], "schema": "netlab-run/0"}
-    with pytest.raises(ValueError, match="Record '11' is not a netlab-run/2 record"):
-        netlab.compare(rows, {**records, "11": other_schema}, report=report)
-
     variant = rows[1]
-    without_report = run_jobs([replace(variant, metrics={})])["11"]
-    assert without_report["status"] == "completed", without_report["issues"]
+    with pytest.raises(ValueError, match="'11'.*planned row identity and coordinates"):
+        netlab.check_row(replace(variant, coordinates={"bd-cap": 11.0}), records["11"])
+    with pytest.raises(ValueError, match="published Run"):
+        netlab.compare(rows, {**records, "11": _wire(variant.output)}, report=report)
+
+    unplanned = replace(variant, metrics={})
+    without_report = run_jobs([unplanned])["11"]
+    assert without_report.status == "completed", without_report.issues
+    with pytest.raises(ValueError, match="other metric versions"):
+        netlab.compare(rows, {**records, "11": without_report}, report=report)
     with pytest.raises(
         ValueError, match=r"'11' was run for metrics \{\}, the report asks for .*paired"
     ):
-        netlab.compare(rows, {**records, "11": without_report}, report=report)
-    extra_output = run_jobs(
-        [replace(variant, outputs={**variant.outputs, "residual": True})]
-    )["11"]
-    without_paths = run_jobs(
-        [replace(variant, outputs={**variant.outputs, "reference_cost": False})]
-    )["11"]
-    for changed in (extra_output, without_paths):
-        assert changed["status"] == "completed", changed["issues"]
+        netlab.compare(
+            [rows[0], unplanned], {**records, "11": without_report}, report=report
+        )
+    for flags in ({"residual": True}, {"reference_cost": False}):
+        changed_job = replace(variant, outputs=replace(variant.outputs, **flags))
+        changed = run_jobs([changed_job])["11"]
+        assert changed.status == "completed", changed.issues
+        with pytest.raises(ValueError, match="'11' was run with other settings"):
+            netlab.compare(rows, {**records, "11": changed}, report=report)
         with pytest.raises(
             ValueError, match="'11' was not run with the report's readings"
         ):
-            netlab.compare(rows, {**records, "11": changed}, report=report)
+            netlab.compare(
+                [rows[0], changed_job], {**records, "11": changed}, report=report
+            )
         # A record that is also not its planned row is named for that first.
-        moved = {**changed, "coordinates": {"bd-cap": 5}}
+        moved = replace(changed_job, coordinates={"bd-cap": 11.0})
         with pytest.raises(ValueError, match="'11'.*planned row identity"):
-            netlab.compare(rows, {**records, "11": moved}, report=report)
+            netlab.check_row(moved, changed)
 
 
 TOY_GEOGRAPHY = """\
@@ -800,11 +841,11 @@ def test_toy_pairs_shared_sizing(tmp_path):
     records = run_jobs(rows, processes=2)
     for planned in rows:
         record = records[planned.row]
-        assert record["status"] == "completed", record["issues"]
-        assert record["build"]["steps"] == planned.build_steps
+        assert record.status == "completed", record.issues
+        assert record.build["steps"] == planned.build_steps
         assert (
             "Prebuilt steps do not record the producer installation"
-            in record["reuse_refusal"]
+            in record.reuse_refusal
         )
     result = netlab.compare(rows, dict(reversed(list(records.items()))), report=report)
     assert result["pairs"] == (
@@ -856,11 +897,9 @@ def test_toy_pairs_shared_sizing(tmp_path):
 
     planted = row(11, "Clos", *size(11, headroom=10))
     changed = run_jobs([planted])[planted.row]
-    assert changed["status"] == "completed", changed["issues"]
+    assert changed.status == "completed", changed.issues
     changed_records = {**records, planted.row: changed}
-    with pytest.raises(
-        ValueError, match="'Clos-11' was built by other steps than its planned row"
-    ):
+    with pytest.raises(ValueError, match="'Clos-11'.*its planned row"):
         netlab.compare(
             rows, changed_records, report={**report, "shared_through": "traffic"}
         )
@@ -868,16 +907,14 @@ def test_toy_pairs_shared_sizing(tmp_path):
     with pytest.raises(ValueError, match="SingleRouter-11.*Clos-11.*sizing"):
         netlab.compare(changed_rows, changed_records, report=report)
 
-    malformed = deepcopy(records)
-    malformed["Clos-11"]["build"]["steps"][0]["output_digest"] = "missing"
-    malformed_rows = [
-        replace(job, build_steps=malformed[job.row]["build"]["steps"]) for job in rows
-    ]
-    with pytest.raises(ValueError, match="SingleRouter-11.*Clos-11.*geography"):
-        netlab.compare(malformed_rows, malformed, report=report)
+    original = _wire(planted.output)
+    malformed = deepcopy(original)
+    malformed["build"]["steps"][0]["output_digest"] = "missing"
+    with pytest.raises(ValueError, match="geography.*malformed parameters or digests"):
+        _record_file(tmp_path / "malformed.json", malformed)
 
-    edited = deepcopy(records)
-    model_evidence = edited["Clos-11"]["provenance"]["model"]
+    edited = deepcopy(original)
+    model_evidence = edited["provenance"]["model"]
     doc = yaml.safe_load(model_evidence["document"])
     doc["questions"]["placed"]["scale"] = 4
     document = nm.write_model(nm.build_model(doc))
@@ -885,33 +922,28 @@ def test_toy_pairs_shared_sizing(tmp_path):
         document=document, sha256="sha256:" + sha256(document.encode()).hexdigest()
     )
     with pytest.raises(
-        ValueError, match="'Clos-11' was run on another model than its planned row"
+        ValueError, match="output_digest does not match the model document"
     ):
-        netlab.compare(rows, edited, report=report)
+        _record_file(tmp_path / "edited.json", edited)
 
     no_boundary = {
         key: value for key, value in report.items() if key != "shared_through"
     }
     with pytest.raises(
-        ValueError, match="Generated rows require a shared_through step"
+        ValueError, match="Generated rows require an explicit shared_through boundary"
     ):
         netlab.compare(rows, records, report=no_boundary)
 
-    late = deepcopy(records["Clos-12"])
-    del late["provenance"]
-    late.update(status="timeout", questions=[])
     # Pipeline timeouts can retain a build record; prebuilt timeouts cannot.
-    for late_record in (
-        late,
-        {key: value for key, value in late.items() if key != "build"},
-    ):
+    for built in (False, True):
+        late_record = _timed_out(rows[-1].output, built=built)
         incomplete = netlab.compare(
             rows, {**records, "Clos-12": late_record}, report=report
         )
         assert incomplete["pairs"] == result["pairs"]
         assert incomplete["rows"]["SingleRouter-12"]["bac"]["status"] == "established"
         assert all(
-            metric == {"status": "not established", "reason": "Row status is timeout"}
+            metric == {"status": "not established", "reason": "Solve deadline exceeded"}
             for metric in incomplete["rows"]["Clos-12"].values()
         )
         claim = incomplete["claims"]["availability"]
@@ -933,20 +965,22 @@ def test_toy_pairs_shared_sizing(tmp_path):
     broken = deepcopy(baseline.build_steps)
     broken[-1]["output_digest"] = "sha256:" + "a" * 64
     refused = run_jobs([replace(baseline, build_steps=broken)])[baseline.row]
-    assert refused["status"] == "refused" and refused["questions"] == []
-    assert "does not match the model document" in refused["issues"][0]["message"]
-    duplicate = run_pipeline([(baseline, [{"analysis": {}}])], steps=steps)[
+    assert refused.status == "refused" and not refused
+    assert "does not match the model document" in refused.issues[0]["message"]
+    duplicate = run_jobs([replace(baseline, recipe=({"analysis": {}},))], steps=steps)[
         baseline.row
     ]
-    assert duplicate["status"] == "refused"
-    assert "both a recipe and build_steps" in duplicate["issues"][0]["message"]
+    assert duplicate.status == "refused"
+    assert "cannot combine a recipe with build_steps" in duplicate.reason
 
 
 @pytest.mark.parametrize(
     ("change", "error"),
     [
         ({"metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
-        ({"outputs": ["unlisted"]}, "Unknown engine reading 'unlisted'"),
+        ({"outputs": ["unlisted"]}, "expected ngraph.Outputs"),
+        ({"outputs": {"reference_cost": True}}, "expected ngraph.Outputs"),
+        ({"outputs": Outputs(forwarding=True)}, "Unknown engine reading 'forwarding'"),
         ({"metrics": ["alpha_star"]}, "alpha_star.*max_scale"),
         (
             {
@@ -988,10 +1022,9 @@ def test_toy_pairs_shared_sizing(tmp_path):
 )
 def test_invalid_report(change, error):
     report = _diamond_report()
-    assert netlab.readings(report)["outputs"] == {
-        "cost_distribution": True,
-        "reference_cost": True,
-    }
+    assert netlab.readings(report)["outputs"] == Outputs(
+        cost_distribution=True, reference_cost=True
+    )
     with pytest.raises(ValueError, match=error):
         netlab.readings({**report, **change})
 
@@ -1088,19 +1121,17 @@ def test_measure_reads_one_row(tmp_path):
     for metrics in (["delivered", "alpha_star"], ["alpha_star", "delivered"]):
         values = netlab.measure(record, report={**report, "metrics": metrics})
         assert list(values) == metrics
-    assert json.loads(jobs[0].output.read_text()) == record
+    assert netlab.measure(read_run(jobs[0].output), report=report) == netlab.measure(
+        record, report=report
+    )
     with pytest.raises(ValueError, match="comparison needs the report's axis and"):
         netlab.compare(jobs, records, report=report)
 
-    # A row that did not complete has no reading, and says so for each metric.
-    late = {key: value for key, value in record.items() if key != "provenance"}
-    late.update(status="timeout", questions=[])
+    late = _timed_out(jobs[0].output)
     assert netlab.measure(late, report=report) == dict.fromkeys(
         report["metrics"],
-        {"status": "not established", "reason": "Row status is timeout"},
+        {"status": "not established", "reason": "Solve deadline exceeded"},
     )
-
-    # An input that is not this report's run is an error naming the input.
     claimed = {
         **report,
         "axis": "capacity",
@@ -1111,87 +1142,27 @@ def test_measure_reads_one_row(tmp_path):
         "family": ["more"],
         "significance": 0.05,
     }
-    for changed, other, error in (
-        (record, {**report, "metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
+    priced = run_jobs([replace(jobs[0], price_equipment=True, metrics={})])["5"]
+    for result, other, error in (
+        ({}, {**report, "metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
         (record, {"metrics": ["alpha_star"]}, "alpha_star.*max_scale"),
-        ({}, report, "The record is not a netlab-run/2 record"),
-        ([record], report, "The record is not a netlab-run/2 record"),
-        (
-            {**record, "schema": "netlab-run/0"},
-            report,
-            "Record '5' is not a netlab-run/2 record",
-        ),
+        ({}, report, "published Run"),
+        ([record], report, "published Run"),
         (
             record,
             {**report, "metrics": [*report["metrics"], "latency_stretch"]},
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            {**record, "settings": {**record["settings"], "price_equipment": True}},
-            report,
             "Record '5' was not run with the report's readings",
         ),
         (record, claimed, r"Record '5' was run for metrics .*asks for .*paired"),
         (
             record,
             {"metrics": ["delivered"], "placement": "placed"},
-            r"Record '5' was run for metrics .*alpha_star.*asks for \{'delivered': '1'\}",
+            r"Record '5' was run for metrics .*alpha_star.*asks for",
         ),
-        (
-            {**record, "settings": None},
-            report,
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            {**record, "provenance": None},
-            report,
-            "Record '5' was run for metrics None, the report asks for",
-        ),
+        (priced, report, "Record '5' was not run with the report's readings"),
     ):
         with pytest.raises(ValueError, match=error):
-            netlab.measure(changed, report=other)
-
-    # With several faults at once, the first in the contract's order is named.
-    versions = netlab.readings(report)["metrics"]
-    for changed, other, error in (
-        (
-            {**record, "schema": "netlab-run/0", "settings": None},
-            {**report, "metrics": ["unlisted"]},
-            "Unknown metric 'unlisted': no reading declared",
-        ),
-        (
-            {"schema": "netlab-run/0", "settings": None, "provenance": None},
-            report,
-            "The record is not a netlab-run/2 record",
-        ),
-        (
-            {**record, "schema": "netlab-run/0", "settings": None, "provenance": None},
-            report,
-            "Record '5' is not a netlab-run/2 record",
-        ),
-        (
-            {**record, "settings": None, "provenance": None},
-            report,
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            {
-                **record,
-                "settings": {**record["settings"], "price_equipment": True},
-                "provenance": {**record["provenance"], "metrics": {}},
-            },
-            report,
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            {**record, "provenance": None},
-            report,
-            f"Record '5' was run for metrics None, the report asks for {versions}",
-        ),
-    ):
-        with pytest.raises(ValueError) as refused:
-            netlab.measure(changed, report=other)
-        assert str(refused.value) == error
+            netlab.measure(result, report=other)
 
 
 def test_one_damaged_field_stays_in_its_metric(tmp_path):
@@ -1226,8 +1197,20 @@ def test_one_damaged_field_stays_in_its_metric(tmp_path):
             f"number: {value!r}"
         )
 
-    # A damaged price, read only by cost_power, damages only that reading,
-    # and the reason names the field. A boolean is not a price.
+    # Missing prices are valid evidence and affect only cost_power.
+    wire = _wire(job.output)
+    missing = deepcopy(wire)
+    del missing["provenance"]["equipment_totals"]
+    reading = netlab.measure(_seal_record(missing), report=report)
+    assert reading == {
+        **values,
+        "cost_power": {
+            "status": "not established",
+            "reason": "Row 'row' has no priced equipment totals",
+        },
+    }
+
+    # An invalid stated price breaks the envelope even after recomputing its seal.
     whole = "provenance.equipment_totals must give capex and power"
     for damage, detail in (
         (lambda r: totals(r).pop("capex"), whole),
@@ -1237,14 +1220,13 @@ def test_one_damaged_field_stays_in_its_metric(tmp_path):
         (lambda r: totals(r).update(power=False), price("power", False)),
         (lambda r: totals(r).update(power="1/0"), price("power", "1/0")),
     ):
-        damaged = deepcopy(record)
+        damaged = deepcopy(wire)
         damage(damaged)
-        assert netlab.measure(damaged, report=report) == {
-            **values,
-            "cost_power": {"status": "not established", "reason": detail},
-        }
-    # The drained elements are part of the answer the record seals: a changed
-    # group is an error of the whole record, not a reading with nothing drained.
+        damaged["content_sha256"] = fingerprint(
+            {k: v for k, v in damaged.items() if k != "content_sha256"}
+        )
+        with pytest.raises(ValueError, match=re.escape(detail)):
+            _record_file(tmp_path / "damaged.json", damaged)
     for damage in (
         lambda drained: drained.pop("soft"),
         lambda drained: drained.update(soft=None),
@@ -1252,10 +1234,10 @@ def test_one_damaged_field_stays_in_its_metric(tmp_path):
         lambda drained: drained["soft"].update(edges={}),
         lambda drained: drained["hard"].update(nodes=["A"]),
     ):
-        damaged = deepcopy(record)
+        damaged = deepcopy(wire)
         damage(answer_of(damaged, "placed")["result"]["studies"][0]["drained"])
-        with pytest.raises(ValueError, match="^Record '.*' fails the record check: "):
-            netlab.measure(damaged, report=report)
+        with pytest.raises(ValueError, match="Record 'row': Question 'placed':"):
+            _record_file(tmp_path / "damaged.json", damaged)
 
 
 def _named(record, name):
@@ -1293,90 +1275,87 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
     ]
     records = run_jobs(jobs)
     partial = records["unanswered"]
-    assert partial["status"] == "completed"
-    assert {q["name"]: q["status"] for q in partial["questions"]} == {
+    assert partial.status == "completed"
+    assert {q: partial[q].status for q in partial} == {
         "placed": "not_answered",
         "most": "refused",
     }
+    assert partial["placed"].missing_inputs == ("most",)
+    assert partial["most"].issues[0]["rule"] == "presence"
+    assert "most" in partial["placed"].reason
+    assert "must state demands" in partial["most"].reason
     assert netlab.measure(partial, report=report) == {
-        "delivered": {
-            "status": "not established",
-            "reason": "Question 'placed' is not answered",
-        },
-        "alpha_star": {
-            "status": "not established",
-            "reason": "Question 'most' is refused",
-        },
+        "delivered": {"status": "not established", "reason": partial["placed"].reason},
+        "alpha_star": {"status": "not established", "reason": partial["most"].reason},
     }
+    with pytest.raises(
+        ValueError, match="Question '/most' is not a placement question"
+    ):
+        netlab.measure(partial, report={**report, "placement": "/most"})
 
-    record = records["5"]
-    digest = deepcopy(record)
+    wire = _wire(jobs[0].output)
+    digest = deepcopy(wire)
     (demand,) = cases_of(digest, "placed")[0]["demands"]
     assert demand["delivered_units"] == 5
     demand["lost_capacity_units"] = 1
-    unreadable = deepcopy(record)
+    unreadable = deepcopy(wire)
     del _named(unreadable, "most")["observation"]["kind"]
     unlisted = {
-        key: value for key, value in record.items() if key != "requested_questions"
+        key: value for key, value in wire.items() if key != "requested_questions"
     }
     for changed, reason in (
+        (digest, "Question 'placed': .*answer_sha256"),
+        (unreadable, "Question 'most': observation.kind"),
+        (unlisted, "requested_questions"),
         (
-            digest,
-            "Question 'placed': observation.document does not match "
-            "expected.answer_sha256",
+            {key: value for key, value in wire.items() if key != "status"},
+            "status is missing or invalid",
         ),
-        (unreadable, "Question 'most': observation.kind is missing or invalid"),
-        (unlisted, "Published question list does not match the requested questions"),
+        ({**wire, "status": None}, "status is missing or invalid"),
+        ({**wire, "status": "Completed"}, "status is missing or invalid"),
+        ({**wire, "schema": "netlab-run/0"}, "expected a netlab-run/3 record"),
+        ({**wire, "settings": None}, "settings"),
+        ({**wire, "provenance": None}, "provenance"),
     ):
-        with pytest.raises(ValueError) as refused:
-            netlab.measure(changed, report=report)
-        assert str(refused.value) == f"Record '5' fails the record check: {reason}"
+        with pytest.raises(ValueError, match=f"Record '5': {reason}"):
+            _record_file(tmp_path / "rejected.json", changed)
 
-    # A changed record without a run status does not pass as a row without
-    # answers; an explicit timeout keeps its result.
-    unstated = {key: value for key, value in digest.items() if key != "status"}
-    for changed in (
-        unstated,
-        {**digest, "status": None},
-        {**digest, "status": "Completed"},
-    ):
-        with pytest.raises(ValueError) as refused:
-            netlab.measure(changed, report=report)
-        assert str(refused.value) == "Record '5' status is missing or invalid"
-    assert netlab.measure({**digest, "status": "timeout"}, report=report) == (
-        dict.fromkeys(
-            report["metrics"],
-            {"status": "not established", "reason": "Row status is timeout"},
-        )
+
+def test_refused_question_rejects_an_impossible_named_study(tmp_path, monkeypatch):
+    model = _scaled_link(0.9)
+    model["failures"] = {"cut": {"links": "ab", "any": 1}}
+    model["questions"]["healthy"] = dict(model["questions"]["placed"])
+    model["questions"]["placed"]["failures"] = "cut"
+    report = {"metrics": ["delivered"], "placement": "/placed"}
+    job = ModelJob(
+        "refused",
+        model,
+        tmp_path / "refused.json",
+        names=("placed", "healthy"),
+        workers=1,
+        **netlab.readings(report),
     )
+    run_jobs([job])
+    record = read_run(job.output)
+    assert record["placed"].status == record["healthy"].status == "refused"
+    reason = record["placed"].reason
+    assert "below one unit of the quantum" in reason
 
-    # The record check follows the checks of the record's run.
-    versions = netlab.readings(report)["metrics"]
-    for changed, error in (
-        (
-            {**unstated, "schema": "netlab-run/0"},
-            "Record '5' is not a netlab-run/2 record",
-        ),
-        (
-            {**unstated, "settings": None},
-            "Record '5' status is missing or invalid",
-        ),
-        (
-            {**digest, "schema": "netlab-run/0"},
-            "Record '5' is not a netlab-run/2 record",
-        ),
-        (
-            {**digest, "settings": {**digest["settings"], "price_equipment": True}},
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            {**digest, "provenance": {**digest["provenance"], "metrics": {}}},
-            f"Record '5' was run for metrics {{}}, the report asks for {versions}",
-        ),
-    ):
-        with pytest.raises(ValueError) as refused:
-            netlab.measure(changed, report=report)
-        assert str(refused.value) == error
+    def ask_again(*args, **kwargs):
+        pytest.fail("Reading a refusal should not build the request again")
+
+    monkeypatch.setattr(nm, "ask", ask_again)
+    unavailable = {"delivered": {"status": "not established", "reason": reason}}
+    assert netlab.measure(record, report=report) == unavailable
+    assert (
+        netlab.measure(record, report={**report, "failure_study": "cut"}) == unavailable
+    )
+    with pytest.raises(ValueError, match="Question 'placed' has no study 'typo'"):
+        netlab.measure(record, report={**report, "failure_study": "typo"})
+    with pytest.raises(ValueError, match="Question 'healthy' has no study 'cut'"):
+        netlab.measure(
+            record, report={**report, "placement": "healthy", "failure_study": "cut"}
+        )
 
 
 def test_compare_checks_each_record_once_before_reading_any(tmp_path, monkeypatch):
@@ -1404,54 +1383,46 @@ def test_compare_checks_each_record_once_before_reading_any(tmp_path, monkeypatc
         for capacity in (5, 10)
     ]
     records = run_jobs(jobs)
+    supplied = dict(records)
     events = []
-    check, measurement = netlab.study._checked, netlab.study._measurement
+    check, measurement = netlab.study.check_row, netlab.study._measurement
 
-    def checked(record):
-        events.append(("check", record["row"]))
-        return check(record)
+    def checked(job, record):
+        events.append(("check", record.row))
+        check(job, record)
+        if record.row == "10":
+            supplied["10"] = records["5"]
 
     def measured(record, *args):
-        events.append(("read", record["row"]))
+        events.append(("read", record.row))
         return measurement(record, *args)
 
-    monkeypatch.setattr(netlab.study, "_checked", checked)
+    def decode_again(*args, **kwargs):
+        pytest.fail("A study must use already validated answers")
+
+    monkeypatch.setattr(netlab.study, "check_row", checked)
     monkeypatch.setattr(netlab.study, "_measurement", measured)
-    netlab.compare(jobs, records, report=report)
+    monkeypatch.setattr(nm, "build_answers", decode_again)
+    result = netlab.compare(jobs, supplied, report=report)
+    assert result["claims"]["more"]["estimate"] == 2
     assert events == [
         ("check", "5"),
         ("check", "10"),
         *[("read", row) for row in ("5", "10") for _ in report["metrics"]],
     ]
+    with pytest.raises(ValueError, match="'10'.*planned row identity"):
+        netlab.compare(jobs, supplied, report=report)
     events.clear()
     netlab.measure(records["10"], report=report)
-    assert events == [("check", "10"), ("read", "10"), ("read", "10")]
+    assert events == [("read", "10"), ("read", "10")]
 
-    # A changed row stops the comparison before any reading, and is named.
-    damaged = deepcopy(records["10"])
-    answer_of(damaged, "placed")["units_report"]["mode"] = "auto"
+    # A valid run for a different model stops comparison before any reading.
     events.clear()
-    with pytest.raises(ValueError) as refused:
-        netlab.compare(jobs, {**records, "10": damaged}, report=report)
-    assert str(refused.value) == (
-        "Record '10' fails the record check: Question 'placed': "
-        "observation.document does not match expected.answer_sha256"
-    )
+    with pytest.raises(ValueError, match="Record '10' was run on another model"):
+        netlab.compare(
+            [jobs[0], replace(jobs[1], model=jobs[0].model)], records, report=report
+        )
     assert events == [("check", "5"), ("check", "10")]
-
-    # So does the same row without a run status, before its record check.
-    unstated = {key: value for key, value in damaged.items() if key != "status"}
-    events.clear()
-    with pytest.raises(ValueError) as refused:
-        netlab.compare(jobs, {**records, "10": unstated}, report=report)
-    assert str(refused.value) == "Record '10' status is missing or invalid"
-    assert events == [("check", "5")]
-
-
-def _healthy_scale_case(record: dict) -> dict:
-    (outcome,) = record["questions"]
-    (answer,) = outcome["observation"]["document"]["answers"]
-    return answer["result"]["studies"][0]["cases"][0]
 
 
 def test_alpha_star_is_only_a_lower_bound_where_the_search_stops_at_up_to(tmp_path):
@@ -1512,8 +1483,9 @@ def test_alpha_star_is_only_a_lower_bound_where_the_search_stops_at_up_to(tmp_pa
     records = run_jobs(rows)
     result = netlab.compare(rows, records, report=report)
     assert result["rows"]["base"]["alpha_star"] == {"status": "established", "value": 1}
-    case = _healthy_scale_case(records["v"])
-    assert (case["stop_reason"], case["scale"]) == ("up_to", "1/2")
+    case = records["v"]["most"].cases[0]
+    assert (case.stop_reason, case.scale) == ("up_to", Fraction(1, 2))
+    assert scale_worst_case(records["v"], "/most").scale == Fraction(1, 2)
     assert result["rows"]["v"]["alpha_star"] == {
         "status": "not established",
         "reason": "Question 'most' scale search stopped at up_to; 1/2 is only a lower bound",
@@ -1542,14 +1514,114 @@ def test_alpha_star_is_not_established_where_every_scale_fits(tmp_path):
         **netlab.readings(report),
     )
     record = run_jobs([job])["base"]
-    ((refusal,),) = [q["issues"] for q in record["questions"]]
+    (refusal,) = record["most"].issues
     assert refusal["message"].endswith(
         "so there is no largest scale; write up_to to bound it"
     )
     assert netlab.measure(record, report=report)["alpha_star"] == {
         "status": "not established",
-        "reason": "Question 'most' is refused",
+        "reason": record["most"].reason,
     }
+
+
+def test_healthy_alpha_star_and_worst_scale_are_distinct(tmp_path):
+    model = _one_link_document(100)
+    model["network"]["links"]["spare"] = deepcopy(model["network"]["links"]["ab"])
+    model["demands"]["d"]["rate"] = 80
+    model["failures"] = {"one": {"links": "**", "any": 1}}
+    model["questions"]["most"] = {
+        "type": "max_scale",
+        "demands": "d",
+        "resolution": 0.25,
+        "failures": "one",
+    }
+    report = {"metrics": ["alpha_star"], "max_scale": "/most", "max_scale_study": "one"}
+    job = ModelJob(
+        "scale",
+        model,
+        tmp_path / "scale.json",
+        names="/most",
+        workers=1,
+        **netlab.readings(report),
+    )
+    record = run_jobs([job])[job.row]
+    assert netlab.measure(record, report=report)["alpha_star"] == {
+        "status": "established",
+        "value": Fraction(5, 2),
+    }
+    worst = scale_worst_case(record, "/most")
+    assert (worst.scale, worst.stop_reason, worst.case) == (
+        Fraction(5, 4),
+        "resolution",
+        1,
+    )
+    assert worst.causes == [
+        {"failure": "one", "effect": "down", "element": {"link": "ab"}}
+    ]
+    worst.causes[0]["element"]["link"] = "spare"
+    worst.state.append(["changed", "nodes", "A"])
+    again = scale_worst_case(record, "most")
+    assert again.state == [] and again.causes[0]["element"] == {"link": "ab"}
+
+
+def test_membership_binds_targets_even_when_their_dependency_order_agrees(tmp_path):
+    model = _scaled_link(5)
+    model["questions"]["placed"]["scale"] = "most"
+    job = ModelJob(
+        "scaled", model, tmp_path / "scaled.json", names="/placed", workers=1
+    )
+    record = run_jobs([job])[job.row]
+    assert tuple(record) == ("most", "placed")
+    netlab.check_row(job, record)
+    netlab.check_row(replace(job, names="**/placed"), record)
+    for selection in ((), ("most", "placed")):
+        with pytest.raises(ValueError, match="another question selection"):
+            netlab.check_row(replace(job, names=selection), record)
+    with pytest.raises(ValueError, match="other settings than its planned row"):
+        netlab.check_row(replace(job, workers=2), record)
+    with pytest.raises(ValueError, match="other settings than its planned row"):
+        netlab.check_row(replace(job, timeout=1), record)
+    with pytest.raises(ValueError, match="expected ngraph.Outputs"):
+        netlab.check_row(replace(job, outputs={"cost_distribution": True}), record)
+
+
+def test_plain_membership_binds_the_original_model_path_and_bytes(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_text(yaml.safe_dump(_scaled_link(5)))
+    job = ModelJob("file", source, tmp_path / "run.json", workers=1)
+    record = run_jobs([job])[job.row]
+    netlab.check_row(job, record)
+    copied = tmp_path / "copied.yaml"
+    copied.write_bytes(source.read_bytes())
+    with pytest.raises(ValueError, match="input files do not match"):
+        netlab.check_row(replace(job, model=copied), record)
+    source.write_bytes(copied.read_bytes() + b"# same effective model\n")
+    reopened = read_run(job.output)
+    assert reopened["placed"].cases[0].delivered["d"].amount == 5
+    with pytest.raises(ValueError, match="input files do not match"):
+        netlab.check_row(job, reopened)
+
+
+def test_timed_membership_binds_typed_capture_settings(tmp_path):
+    from netlab_sim.frontend import Outputs as TimeOutputs
+
+    model = Path(__file__).parent / "data/models/timed_outage.yaml"
+    options = TimeOutputs(delivery=True, tables_at=(Fraction(5, 2),))
+    job = ModelJob(
+        "timed", model, tmp_path / "timed.json", workers=1, time_outputs=options
+    )
+    record = run_jobs([job])[job.row]
+    reopened = read_run(job.output)
+    for run in (record, reopened):
+        netlab.check_row(job, run)
+        (study,) = run["timed"].time_studies
+        assert study.worst_loss.amount == Fraction(4)
+        assert study.worst_loss.unit == ("Gb/s", "s")
+        assert study.largest_convergence.amount == Fraction(3)
+        assert study.largest_convergence.unit == "s"
+        changed = replace(job, time_outputs=TimeOutputs(delivery=True, tables_at=(2,)))
+        with pytest.raises(ValueError, match="other settings than its planned row"):
+            netlab.check_row(changed, run)
 
 
 def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
@@ -1606,21 +1678,21 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
     assert comparison["narrow"]["p"] == pytest.approx(0.11509982054)
 
     # A row that did not complete leaves its pair without a reading.
-    late = {key: value for key, value in records["v2"].items() if key != "provenance"}
-    late.update(status="timeout", questions=[])
-    missing = netlab.compare(rows, {**records, "v2": late}, report=report)
-    missing = missing["claims"]["difference"]
+    variant = next(job for job in rows if job.row == "v2")
+    late = _timed_out(variant.output)
+    missing = netlab.compare(rows, {**records, "v2": late}, report=report)["claims"][
+        "difference"
+    ]
     assert missing["n"] == 5 and missing["p"] is None
     assert "b2" in missing["unusable_seeds"]
-    # A completed row whose reading changed without its digest is refused.
-    damaged = deepcopy(records)
-    cases_of(damaged["v2"], "placed")[0]["demands"][0].pop("delivered_units")
-    with pytest.raises(ValueError) as refused:
-        netlab.compare(rows, damaged, report=report)
-    assert str(refused.value).startswith(
-        "Record 'v2' fails the record check: Question 'placed': "
-        "answers /answers/0/result/studies/0/cases/0/demands/0"
-    )
+    assert "row 'v2'" in missing["unusable_seeds"]
+    assert "'replica': 2" in missing["unusable_seeds"]
+    damaged = _wire(variant.output)
+    cases_of(damaged, "placed")[0]["demands"][0].pop("delivered_units")
+    with pytest.raises(
+        ValueError, match=r"Record 'v2': Question 'placed': answers .*/demands/0"
+    ):
+        _record_file(tmp_path / "damaged.json", damaged)
     with pytest.raises(ValueError, match="missing.*v2"):
         netlab.compare(
             rows, {k: v for k, v in records.items() if k != "v2"}, report=report
@@ -1633,11 +1705,13 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
         )
 
 
-@pytest.mark.parametrize(("example", "printed"), [(0, "2.0"), (1, "5 1/2")])
+@pytest.mark.parametrize(
+    ("example", "printed"), [(0, "2.0"), (1, "5 1/2"), (2, "10 20")]
+)
 def test_study_documentation_example(tmp_path, example, printed):
     root = Path(__file__).resolve().parents[1]
     examples = (root / "docs/studies.md").read_text().split("```python\n")[1:]
-    assert len(examples) == 2
+    assert len(examples) == 3
     script = tmp_path / "study_example.py"
     script.write_text(examples[example].split("```", 1)[0], encoding="utf-8")
     temp = tmp_path / "temp"
@@ -1645,7 +1719,16 @@ def test_study_documentation_example(tmp_path, example, printed):
     temp_link = tmp_path / "temp-link"
     temp_link.symlink_to(temp, target_is_directory=True)
     result = subprocess.run(
-        [sys.executable, "-I", "-B", str(script)],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            "import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name='__main__')",
+            str(root),
+            str(script),
+        ],
+        cwd=root,
         env={**os.environ, "TMPDIR": str(temp_link)},
         capture_output=True,
         text=True,
@@ -1667,7 +1750,7 @@ def test_delivery_claim_rejects_mixed_rate_units(tmp_path):
     ]
     report["placement"] = "placed"
     records = run_jobs(rows)
-    assert {answer_of(r, "placed")["rate_unit"] for r in records.values()} == {
+    assert {r["placed"].rate_unit for r in records.values()} == {
         "Gb/s",
         "Mb/s",
     }
@@ -1747,7 +1830,7 @@ def test_report_named_levels_use_distinct_draw_ranks(tmp_path, monkeypatch):
     ]
     records = run_jobs(rows)
     for record in records.values():
-        assert record["status"] == "completed", record["issues"]
+        assert record.status == "completed", record.issues
     # Each call prepares the report's levels once, for every row it reads.
     prepared = []
     levels = netlab.study._levels
@@ -1828,7 +1911,7 @@ def test_reliable_cost_uses_the_report_level(tmp_path):
     assert variant["value"]["cost_per_reliable_delivery"] == float("inf")
     assert variant["reason"] == "no reliable delivery at level 0.999"
     assert tail["claims"]["reliable"]["unusable_seeds"] == (
-        "seed base: v has no value (no reliable delivery at level 0.999)"
+        "seed base: v has no value (row 'v' {'choice': 'v'}: no reliable delivery at level 0.999)"
     )
     assert tail["claims"]["reliable"]["p"] is None
     shorter = netlab.compare(rows, records, report=at_99)
@@ -1859,6 +1942,278 @@ def test_compare_refuses_a_record_of_another_model(tmp_path):
         netlab.check_row(stale[1], records["11"])
     with pytest.raises(ValueError, match=message):
         netlab.compare(stale, records, report=report)
+
+
+def test_planned_table_inputs_bind_files_mappings_and_whole_outcomes(tmp_path):
+    document = _stretch_diamond()
+    document["network"]["links"] = {
+        link: {"ends": list(link.upper()), "capacity": 11}
+        for link in ("ab", "bc", "cd", "ac")
+    }
+    document["demands"]["d"]["rate"] = 10
+    document["failures"] = {"single": {"links": "**", "any": 1}}
+    document["questions"] = {
+        "send": {
+            "type": "placement",
+            "demands": "d",
+            "failures": "single",
+            "forwarding": {"table": "snap"},
+        }
+    }
+    digest = nm.view_digest(nm.build_model(document))
+
+    def table(nodes):
+        rules = [
+            {
+                "node": source,
+                "domain": "net",
+                "destination": "D",
+                "next_hops": [{"link": (source + target).lower()}],
+            }
+            for source, target in zip(nodes[:-1], nodes[1:], strict=True)
+        ]
+        rules.append(
+            {"node": "D", "domain": "net", "destination": "D", "action": "receive"}
+        )
+        return {
+            "results": {
+                "snap": {
+                    "model": {"digest": digest, "producer": "hand"},
+                    "forwarding": rules,
+                }
+            }
+        }
+
+    first, second = table("ABCD"), table("ACD")
+    source = tmp_path / "table.yaml"
+    source.write_text(yaml.safe_dump(first))
+    original = source.read_bytes()
+    report = {
+        "metrics": ["bac"],
+        "placement": "/send",
+        "failure_study": "single",
+        "bw_levels": [1],
+    }
+    rows = [
+        ModelJob(
+            name,
+            document,
+            tmp_path / f"{name}.json",
+            results=sources,
+            workers=1,
+            **netlab.readings(report),
+        )
+        for name, sources in (("A", (first,)), ("B", (second,)), ("file", (source, {})))
+    ]
+    runs = run_jobs(rows)
+    # The fixed paths survive one and two of the four equally likely cuts.
+    for row, expected in zip(
+        rows, (Fraction(1, 4), Fraction(1, 2), Fraction(1, 4)), strict=True
+    ):
+        for record in (runs[row.row], read_run(row.output)):
+            netlab.check_row(row, record)
+            measured = placement_bandwidth(record, "/send", probabilities=(1,))
+            assert type(measured.area) is Fraction and measured.area == expected
+            displayed = netlab.measure(record, report=report)["bac"]["value"]["area"]
+            assert type(displayed) is float and displayed == float(expected)
+
+    first_job, second_job, file_job = rows
+    with pytest.raises(ValueError, match="forwarding tables do not match"):
+        netlab.check_row(replace(first_job, results=(second,)), runs["A"])
+    producer = deepcopy(first)
+    producer["results"]["snap"]["model"]["producer"] = "other"
+    with pytest.raises(ValueError, match="forwarding tables do not match"):
+        netlab.check_row(replace(first_job, results=(producer,)), runs["A"])
+    offered = deepcopy(first)
+    offered["results"]["snap"]["offers"] = {
+        "q": 1,
+        "rows": [
+            {"demand": "d", "expansion": 0, "sources": [{"node": "A", "units": 9}]}
+        ],
+    }
+    with pytest.raises(ValueError, match="forwarding tables do not match"):
+        netlab.check_row(replace(first_job, results=(offered,)), runs["A"])
+    omitted = {"results": {}}
+    with pytest.raises(ValueError, match="forwarding tables do not match"):
+        netlab.check_row(replace(first_job, results=(omitted,)), runs["A"])
+    extra = deepcopy(first)
+    extra["results"]["unused"] = deepcopy(extra["results"]["snap"])
+    with pytest.raises(ValueError, match="forwarding tables do not match"):
+        netlab.check_row(replace(first_job, results=(extra,)), runs["A"])
+    with pytest.raises(ValueError, match="input files do not match"):
+        netlab.check_row(replace(file_job, results=({}, source)), runs["file"])
+    with pytest.raises(ValueError, match="different number of external results inputs"):
+        netlab.check_row(replace(file_job, results=(source,)), runs["file"])
+    for edited in (
+        yaml.safe_dump(second).encode(),
+        original + b"# same table, new bytes\n",
+    ):
+        source.write_bytes(edited)
+        reopened = read_run(file_job.output)
+        with pytest.raises(ValueError, match="input files do not match"):
+            netlab.check_row(file_job, reopened)
+    source.write_bytes(original)
+    netlab.check_row(file_job, read_run(file_job.output))
+
+    saved_a, saved_b = _wire(first_job.output), _wire(second_job.output)
+    assert (
+        saved_a["questions"][0]["expected"]["answer_sha256"]
+        != saved_b["questions"][0]["expected"]["answer_sha256"]
+    )
+    installed = with_wheel_identities(saved_b)
+    unidentified = deepcopy(installed)
+    identity = unidentified["provenance"]["packages"]["netlab"]
+    del identity["record_sha256"]
+    identity["reuse_refusal"] = "no installed RECORD"
+
+    for label, payload, reusable in (
+        ("keyed", installed, True),
+        ("unkeyed", unidentified, False),
+    ):
+        job = replace(second_job, output=tmp_path / f"B-{label}.json")
+        written = _publish(job, payload)
+        intact = read_run(job.output)
+        netlab.check_row(job, intact)
+        assert (written.reuse_key is not None) is reusable
+        assert intact.reuse_key == written.reuse_key
+        assert placement_bandwidth(intact, "/send", probabilities=()).area == Fraction(
+            1, 2
+        )
+
+        # A's complete outcome brings its original inner hash. B keeps its
+        # input provenance, reuse key and whole-record seal.
+        swapped = {**_wire(job.output), "questions": saved_a["questions"]}
+        with pytest.raises(
+            ValueError, match="Record 'B': content_sha256 does not match"
+        ):
+            _record_file(tmp_path / f"swapped-{label}.json", swapped)
+
+    stale = deepcopy(saved_b)
+    stale["provenance"]["tables"][0]["content"]["offers"] = offered["results"]["snap"][
+        "offers"
+    ]
+    with pytest.raises(
+        ValueError,
+        match=r"provenance.tables\[0\].content does not match content_sha256",
+    ):
+        _record_file(tmp_path / "stale.json", stale)
+
+
+def _wan_capacity(model, *, capacity, marker):
+    document = nm.model_document(model)
+    for link in ("wan1", "wan2"):
+        document["network"]["links"][link]["capacity"] = capacity
+    return nm.build_model(document)
+
+
+def test_recipe_comparison_binds_start_prefix_and_actual_file_reads(tmp_path):
+    start = tmp_path / "start.yaml"
+    start.write_bytes(
+        (Path(__file__).parents[1] / "experiments/two_site/network.yaml").read_bytes()
+    )
+    marker = tmp_path / "marker.txt"
+    marker.write_text("input\n")
+    identical_marker = tmp_path / "other.txt"
+    identical_marker.write_bytes(marker.read_bytes())
+    set_wan = tg.Step(_wan_capacity, files=("marker",), writes=("network.links",))
+    report = {
+        "metrics": ["delivered"],
+        "placement": "fit",
+        "failure_study": "one-wan",
+        "axis": "wan",
+        "baseline": 10,
+        "shared_through": None,
+    }
+
+    def recipe(capacity, path=marker):
+        return ({"wan": {"capacity": capacity, "marker": path}},)
+
+    jobs = [
+        ModelJob(
+            name,
+            start,
+            tmp_path / f"{name}.json",
+            recipe=recipe(capacity),
+            coordinates={"wan": capacity},
+            workers=1,
+            **netlab.readings(report),
+        )
+        for name, capacity in (("base", 10), ("other", 20))
+    ]
+    batch = run_jobs(jobs, steps={"wan": set_wan})
+    base, other = batch.plan
+    result = netlab.compare(batch.plan, batch, report=report)
+    assert [result["rows"][name]["delivered"]["value"]["amount"] for name in batch] == [
+        10,
+        20,
+    ]
+    for name in batch:
+        assert [c.delivered["d"].amount for c in batch[name]["fit"].cases] == [
+            result["rows"][name]["delivered"]["value"]["amount"]
+        ] * 3
+    named = {**report, "shared_through": "wan"}
+    with pytest.raises(ValueError, match="shared steps differ through 'wan'"):
+        netlab.compare(batch.plan, batch, report=named)
+    missing = {key: value for key, value in report.items() if key != "shared_through"}
+    with pytest.raises(ValueError, match="require an explicit shared_through"):
+        netlab.compare(batch.plan, batch, report=missing)
+
+    same = replace(jobs[1], recipe=recipe(10), output=tmp_path / "same.json")
+    matching = run_jobs([same], steps={"wan": set_wan})
+    assert netlab.compare([base, *matching.plan], {**batch, **matching}, report=named)[
+        "pairs"
+    ] == (("base", "other"),)
+    duplicate = run_jobs([replace(same, recipe=recipe(10) * 2)], steps={"wan": set_wan})
+    with pytest.raises(ValueError, match="exactly one build step named 'wan'"):
+        netlab.compare([base, *duplicate.plan], {**batch, **duplicate}, report=named)
+
+    start2 = tmp_path / "other-start.yaml"
+    changed = yaml.safe_load(start.read_text())
+    changed["network"]["links"]["wan1"]["capacity"] = 15
+    start2.write_text(yaml.safe_dump(changed, sort_keys=False))
+    variant = replace(
+        jobs[1], model=start2, recipe=recipe(10), output=tmp_path / "changed.json"
+    )
+    overwritten = run_jobs([variant], steps={"wan": set_wan})
+    assert (
+        base.build_steps[-1]["output_digest"]
+        == overwritten.plan[0].build_steps[-1]["output_digest"]
+    )
+    with pytest.raises(ValueError, match="initial model digests differ"):
+        netlab.compare(
+            [base, *overwritten.plan], {**batch, **overwritten}, report=report
+        )
+
+    for source in (start, marker):
+        original = source.read_bytes()
+        source.write_bytes(original + b"# changed bytes\n")
+        with pytest.raises(ValueError, match=f"{source.name}'.*changed bytes"):
+            netlab.check_row(other, read_run(jobs[1].output))
+        source.write_bytes(original)
+        netlab.check_row(other, batch["other"])
+    moved = run_jobs(
+        [
+            replace(
+                jobs[1],
+                recipe=recipe(20, identical_marker),
+                output=tmp_path / "moved.json",
+            )
+        ],
+        steps={"wan": set_wan},
+    )
+    assert moved.plan[0].build_steps == other.build_steps
+    with pytest.raises(ValueError, match="build input files do not match"):
+        netlab.check_row(moved.plan[0], batch["other"])
+    wrong_binding = deepcopy(other.build_input_files)
+    next(entry for entry in wrong_binding if entry["kind"] == "step")["parameter"] = (
+        "renamed"
+    )
+    with pytest.raises(
+        ValueError, match="step bindings do not match build.steps input_digests"
+    ):
+        netlab.check_row(
+            replace(other, build_input_files=wrong_binding), batch["other"]
+        )
 
 
 def test_cost_rates_keep_the_rate_unit_of_their_row(tmp_path):
@@ -1978,11 +2333,14 @@ def test_every_claim_compares_rows_in_one_rate_unit(tmp_path):
 
     mixed = rows(mbps)
     records = run_jobs(mixed)
-    unpriced = deepcopy(records)
-    unpriced["mbps"]["provenance"]["equipment_totals"]["capex"] = True
+    unpriced = _wire(mixed[1].output)
+    del unpriced["provenance"]["equipment_totals"]
     for name in claims:
         one = claimed(name)
-        for recorded in (records, unpriced):
+        for recorded in (
+            records,
+            {**records, "mbps": _seal_record(deepcopy(unpriced))},
+        ):
             with pytest.raises(
                 ValueError,
                 match=f"Claim '{name}' compares rows in different rate units: "
@@ -2029,10 +2387,13 @@ def test_check_row_checks_the_planned_row_on_its_own(tmp_path):
     message = "Record '5' was run on another model than its planned row"
     steps = {"identity": tg.Step(_identity)}
     # The recipe ran row 11's model under row 5's name and coordinates.
-    built = run_pipeline(
-        [(replace(five, model=eleven.model), [{"identity": {}}])], steps=steps
-    )["5"]
-    assert built["status"] == "completed" and built["build"]["steps"]
+    raw = replace(five, model=eleven.model, recipe=({"identity": {}},))
+    batch = run_jobs([raw], steps=steps)
+    built = batch["5"]
+    assert built.status == "completed" and built.build["steps"]
+    netlab.check_row(batch.plan[0], built)
+    with pytest.raises(ValueError, match="requires an effective plan"):
+        netlab.check_row(raw, built)
     with pytest.raises(ValueError, match=message):
         netlab.check_row(five, built)
     model, trace = tg.run(
@@ -2053,10 +2414,10 @@ def test_check_row_checks_the_planned_row_on_its_own(tmp_path):
 
     # Two planned lines of capacity 5 whose records both ran capacity 11
     # share their steps through `identity`; each is still its own row's.
-    both = run_pipeline(
+    both = run_jobs(
         [
-            (replace(five, model=eleven.model), [{"identity": {}}]),
-            (eleven, [{"identity": {}}]),
+            replace(five, model=eleven.model, recipe=({"identity": {}},)),
+            replace(eleven, recipe=({"identity": {}},)),
         ],
         steps=steps,
     )
@@ -2093,7 +2454,7 @@ def test_check_row_compares_parameter_keys_by_type(tmp_path):
         )
         row = replace(five, model=nm.model_document(model), build_steps=trace)
         record = run_jobs([row])["5"]
-        on_disk = json.loads(row.output.read_text(encoding="utf-8"))
+        on_disk = read_run(row.output)
         for read in (record, on_disk):
             netlab.check_row(row, read)
         value = innermost(trace)["1"]
@@ -2108,32 +2469,57 @@ def test_check_row_compares_parameter_keys_by_type(tmp_path):
             else:
                 changed["1"] = new
             for read in (record, on_disk):
-                with pytest.raises(ValueError, match="'5' was built by other steps"):
+                message = (
+                    "parameters have a key that is not text"
+                    if part == "key" and type(new) is not str
+                    else "'5' was built by other steps"
+                )
+                with pytest.raises(ValueError, match=message):
                     netlab.check_row(replace(row, build_steps=declared), read)
 
-    # Keys are compared by type even where Python's == merges them: a record
-    # whose key is True is not the plan's key 1.
-    def keyed(steps, key):
-        changed = deepcopy(steps)
-        changed[0]["parameters"]["weights"] = {"a": [{key: 1}]}
-        return changed
-
-    recorded = deepcopy(record)
-    recorded["build"]["steps"] = keyed(record["build"]["steps"], True)
-    for key, accepted in ((1, False), (1.0, False), (True, True)):
-        declared = keyed(trace, key)
-        if accepted:
-            netlab.check_row(replace(row, build_steps=declared), recorded)
-        else:
-            with pytest.raises(ValueError, match="'5' was built by other steps"):
-                netlab.check_row(replace(row, build_steps=declared), recorded)
     # A plan with a key that is not text is refused before it runs: its
     # record could not repeat it.
     declared = deepcopy(trace)
     declared[0]["parameters"]["weights"] = {1: 5}
     refused = run_jobs([replace(row, build_steps=declared)])["5"]
-    assert refused["status"] == "refused"
-    assert "parameters have a key that is not text" in json.dumps(refused)
+    assert refused.status == "refused"
+    assert "parameters have a key that is not text" in refused.reason
+
+
+def test_check_row_distinguishes_signed_float_zero_in_step_parameters(tmp_path):
+    base = _diamond(tmp_path, _diamond_report())[0]
+    steps = {"weighted": tg.Step(_weighted)}
+    plans, records = [], []
+    for label, signed in (("minus", -0.0), ("plus", 0.0)):
+        model, trace = tg.run(
+            [{"weighted": {"weights": {"reserve": [signed]}}}],
+            steps=steps,
+            start=nm.build_model(base.model),
+        )
+        plan = replace(
+            base,
+            model=nm.model_document(model),
+            build_steps=trace,
+            output=tmp_path / f"{label}.json",
+        )
+        run_jobs([plan])
+        record = read_run(plan.output)
+        assert record.status == "completed", record.issues
+        stored = record.build["steps"][0]["parameters"]["weights"]["reserve"][0]
+        assert type(stored) is float and copysign(1, stored) == copysign(1, signed)
+        netlab.check_row(plan, record)
+        plans.append(plan)
+        records.append(record)
+
+    assert (
+        plans[0].build_steps[0]["output_digest"]
+        == plans[1].build_steps[0]["output_digest"]
+    )
+    for plan, record in zip(plans, reversed(records), strict=True):
+        with pytest.raises(
+            ValueError, match="was built by other steps than its planned row"
+        ):
+            netlab.check_row(plan, record)
 
 
 def test_check_row_compares_each_model_digest(tmp_path):
@@ -2141,14 +2527,65 @@ def test_check_row_compares_each_model_digest(tmp_path):
     rows = _diamond(tmp_path, report)
     record = run_jobs(rows[:1])["5"]
     netlab.check_row(rows[0], record)
-    message = "Record '5' was run on another model than its planned row"
-    digest_only = deepcopy(record)
+    wire = _wire(rows[0].output)
+    digest_only = deepcopy(wire)
     digest_only["provenance"]["model"]["sha256"] = "sha256:" + "0" * 64
-    document_only = deepcopy(record)
+    document_only = deepcopy(wire)
     document_only["provenance"]["model"]["document"] += "\n"
     for changed in (digest_only, document_only):
-        with pytest.raises(ValueError, match=message):
-            netlab.check_row(rows[0], changed)
+        with pytest.raises(
+            ValueError,
+            match=r"Record '5': provenance.model.document.*provenance.model.sha256",
+        ):
+            _record_file(tmp_path / "damaged.json", changed)
+
+
+def test_reading_constructs_only_the_selected_published_study(tmp_path, monkeypatch):
+    from netlab import results as result_values
+
+    model = _scaled_link(5)
+    model["failures"] = {
+        "partial": {"links": "ab", "probability": 0.25},
+        "cut": {"links": "ab", "any": 1},
+    }
+    model["questions"]["placed"]["failures"] = ["partial", "cut"]
+    report = {"metrics": ["delivered"], "placement": "placed", "failure_study": "cut"}
+    job = ModelJob(
+        "both",
+        model,
+        tmp_path / "both.json",
+        names="placed",
+        workers=1,
+        **netlab.readings(report),
+    )
+    run_jobs([job])
+    record = read_run(job.output)
+    assert [case.study for case in record["placed"].cases] == [
+        "partial",
+        "partial",
+        "cut",
+        "cut",
+    ]
+
+    construct = result_values.Case
+    seen = []
+
+    def track(*args, **kwargs):
+        case = construct(*args, **kwargs)
+        seen.append((case.study, case.index))
+        return case
+
+    monkeypatch.setattr(result_values, "Case", track)
+    assert netlab.measure(record, report=report)["delivered"] == {
+        "status": "established",
+        "value": {"amount": Fraction(5), "rate_unit": "Gb/s"},
+    }
+    assert seen == [("cut", 0), ("cut", 1)]
+    seen.clear()
+    assert placement_bandwidth(
+        record, "placed", study="partial", probabilities=()
+    ).area == Fraction(3, 4)
+    assert seen == [("partial", 0), ("partial", 1)]
 
 
 def test_a_max_scale_reading_is_read_in_its_named_study(tmp_path):
@@ -2191,84 +2628,76 @@ def test_a_max_scale_reading_is_read_in_its_named_study(tmp_path):
 
 
 def test_a_record_of_another_form_has_no_key_and_fails_the_check(tmp_path):
-    # A field with a unit suffix cannot satisfy a required timing field.
-    # The record then has neither a reuse key nor a reading.
-    from netlab.run_record import check_observations, run_key
-    from tests.record_samples import with_wheel_identities
-
-    report = _diamond_report()
-    five = _diamond(tmp_path, report)[0]
+    five = _diamond(tmp_path, _diamond_report())[0]
     steps = {"identity": tg.Step(_identity)}
-    direct = run_jobs([five])["5"]
-    built = run_pipeline([(five, [{"identity": {}}])], steps=steps)["5"]
-    for record in (direct, built):
-        assert run_key(with_wheel_identities(record))
+    direct = replace(five, output=tmp_path / "direct.json")
+    built = replace(five, recipe=({"identity": {}},))
+    run_jobs([direct])
+    run_jobs([built], steps=steps)
+    for job in (direct, built):
+        intact = with_wheel_identities(_wire(job.output))
+        sealed = _seal_record(intact)
+        assert (
+            sealed.reuse_key
+            and _record_file(job.output, intact).reuse_key == sealed.reuse_key
+        )
 
     def renamed(owner, field):
         owner[f"{field}_s"] = owner.pop(field)
 
     changes = [
-        (lambda r: renamed(r, "duration"), "Record duration"),
-        (lambda r: renamed(r["settings"], "timeout"), "Record settings.timeout"),
-        (lambda r: renamed(r["questions"][0], "duration"), "'cut' duration"),
-        (lambda r: r.update(duration=True), "Record duration"),
+        (lambda r: renamed(r, "duration"), "record.duration"),
+        (lambda r: renamed(r["settings"], "timeout"), "settings.*invalid fields"),
+        (lambda r: renamed(r["questions"][0], "duration"), "'cut'.*duration"),
+        (lambda r: r.update(duration=True), "record.duration"),
     ]
-    built_changes = [
-        (lambda r: renamed(r["build"], "timeout"), "Record build.timeout"),
-        (lambda r: renamed(r["build"], "duration"), "Record build.duration"),
+    build_changes = [
+        (lambda r: renamed(r["build"], "timeout"), "build.timeout"),
+        (lambda r: renamed(r["build"], "duration"), "build.duration"),
     ]
-    for record, cases in ((direct, changes), (built, changes + built_changes)):
+    for job, cases in ((direct, changes), (built, changes + build_changes)):
         for change, field in cases:
-            old = with_wheel_identities(record)
+            old = _wire(job.output)
             change(old)
-            with pytest.raises(ValueError, match=f"{field} is missing or invalid"):
-                check_observations(old)
-            assert run_key(old) is None
-            with pytest.raises(ValueError, match=f"{field} is missing or invalid"):
-                netlab.measure(old, report=report)
-    # The record check itself refuses a foreign or missing schema, and with
-    # it every caller: the key and the readers.
+            with pytest.raises(ValueError, match=field):
+                _record_file(tmp_path / "old.json", old)
     for schema in ("netlab-run/0", None):
-        foreign = with_wheel_identities(direct)
+        foreign = _wire(direct.output)
         foreign["schema"] = schema
         if schema is None:
             del foreign["schema"]
-        for check in (
-            check_observations,
-            lambda r: check_observations(r, complete=False),
-            lambda r: netlab.measure(r, report=report),
+        with pytest.raises(
+            ValueError, match="Record '5': expected a netlab-run/3 record"
         ):
-            with pytest.raises(ValueError, match="Record '5' is not a netlab-run/2"):
-                check(foreign)
-        assert run_key(foreign) is None
+            _record_file(tmp_path / "foreign.json", foreign)
 
 
 def test_step_timings_are_recorded_for_steps_netlab_runs_and_not_checked(tmp_path):
-    # As the changelog says: steps that NetLab runs record `duration`,
-    # prebuilt steps have none, and the record check does not read them.
-    from netlab.run_record import check_observations, run_key
-    from tests.record_samples import with_wheel_identities
-
+    # A generated step carries duration. Changing duration does not change
+    # membership or the key, though it does change the whole-record seal.
     five = _diamond(tmp_path, _diamond_report())[0]
     steps = {"identity": tg.Step(_identity)}
-    built = with_wheel_identities(
-        run_pipeline([(five, [{"identity": {}}])], steps=steps)["5"]
-    )
-    assert [type(step["duration"]) for step in built["build"]["steps"]] == [float]
-    key = run_key(built)
-    assert key
-    untimed = deepcopy(built)
+    batch = run_jobs([replace(five, recipe=({"identity": {}},))], steps=steps)
+    raw = with_wheel_identities(_wire(five.output))
+    assert [type(step["duration"]) for step in raw["build"]["steps"]] == [float]
+    built = _seal_record(raw)
+    assert built.reuse_key
+    netlab.check_row(batch.plan[0], built)
+    untimed = deepcopy(raw)
     del untimed["build"]["steps"][0]["duration"]
-    check_observations(untimed)
-    assert run_key(untimed) == key
+    resealed = _seal_record(untimed)
+    assert resealed.reuse_key == built.reuse_key
+    assert raw["content_sha256"] != untimed["content_sha256"]
+    netlab.check_row(batch.plan[0], resealed)
+
     model, trace = tg.run(
         [{"identity": {}}], steps=steps, start=nm.build_model(five.model)
     )
-    prebuilt = run_jobs(
-        [replace(five, model=nm.model_document(model), build_steps=trace)]
-    )["5"]
-    assert all("duration" not in step for step in prebuilt["build"]["steps"])
-    check_observations(prebuilt)
+    plan = replace(five, model=nm.model_document(model), build_steps=trace)
+    prebuilt = run_jobs([plan])["5"]
+    assert prebuilt.reuse_key is None
+    assert all("duration" not in step for step in prebuilt.build["steps"])
+    netlab.check_row(plan, read_run(plan.output))
 
 
 def test_the_reading_type_alias_is_gone():

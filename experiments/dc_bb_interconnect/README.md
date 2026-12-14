@@ -8,14 +8,15 @@ maximum scale, starting from 100 Gb/s of demand in each direction.
 
 Save this as a Python script in the repository root and run it there; the
 `experiments` package is not installed with NetLab. The jobs publish two
-`netlab-run/2` records. The report shows the secondary-wire capacity in each
-variant and draws one SVG of the shared topology without solving again.
+`netlab-run/3` records. The report reopens and checks the published runs.
+It shows each variant's secondary-wire capacity and draws one SVG of the
+shared topology without solving again.
 
 ```python
 from pathlib import Path
 
 from experiments.dc_bb_interconnect.study import plan, report
-from netlab.jobs import run_jobs
+from netlab import run_jobs
 
 if __name__ == "__main__":
     output = Path("build/dc-bb-study")
@@ -51,7 +52,7 @@ case lacks a ratio. The directional area instead measures availability against
 the healthy **delivered** traffic in each direction. For the directional
 cut in the 50 Gb/s design that area is 2/3 eastbound and 1 westbound.
 
-The SVG draws the shared healthy topology from the 50 Gb/s design's
-recorded effective model. Parallel wires remain separate; coordinates are a diagram layout,
-not geographic positions. Use `backbone_attachment_counts()` on the layout
+The SVG draws the shared healthy topology from the effective model of the
+50 Gb/s design. Parallel wires remain separate. The coordinates position
+devices on the diagram. Use `backbone_attachment_counts()` on the layout
 to inspect the number of DC wires per backbone device.

@@ -220,7 +220,6 @@ class AutoResearchRunner:
             records[exp_id],
             self._project.seed,
             inputs,
-            candidate,
         )
 
     def _reflect(

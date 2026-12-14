@@ -2,6 +2,7 @@
 
 import ast
 import importlib
+import json
 import logging
 import re
 import sys
@@ -12,10 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 import netlab.autoresearch.cli as research_cli
-from netlab import artifacts, pipeline
+from netlab import ModelJob, artifacts, pipeline, read_run, run_jobs
 from netlab.artifacts import package_versions
 from netlab.cli import main
-from netlab.jobs import ModelJob, run_jobs
 from netlab.log_config import configure_from_env, set_global_log_level
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 
@@ -36,6 +36,9 @@ DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
         ("netlab.visualize", "layout_grid"),
         ("netlab.visualize", "merge_layouts"),
         ("netlab.run_record", "lookup_run_record"),
+        ("netlab.run_record", "check_observations"),
+        ("netlab.pipeline", "run_pipeline"),
+        ("netlab.simulation", "run_model"),
         ("netlab.metrics.bandwidth", "area_gain_by_mode"),
         ("netlab.metrics.bandwidth", "bandwidth_share"),
         ("netlab.metrics.model", "bound_availability"),
@@ -184,9 +187,9 @@ def test_model_questions_reads_the_start_once_and_uses_the_returned_model(monkey
     monkeypatch.setattr(nm, "read_model", read)
     monkeypatch.setattr(nm, "build_model", unexpected_build)
     monkeypatch.setattr(netlab_topogen, "run", run)
-    assert pipeline._model_questions(DIAMOND, ({"step": {}},), {}) == {
-        "planned": "placement"
-    }
+    assert pipeline._model_questions(
+        DIAMOND, ({"step": {}},), {}, selectors=("/planned",)
+    ) == {"/planned": "placement"}
     assert [path for path, _ in opened] == [DIAMOND]
 
 
@@ -367,8 +370,11 @@ def test_a_record_names_no_unit_in_its_fields(tmp_path):
     job = ModelJob(
         "row", DIAMOND, tmp_path / "row.json", names=("healthy",), workers=1, timeout=60
     )
-    record = run_jobs([job])["row"]
-    assert record["status"] == "completed", record["issues"]
+    returned = run_jobs([job])["row"]
+    checked = read_run(job.output)
+    assert checked.status == returned.status == "completed", checked.issues
+    assert checked["healthy"].cases[0].delivered["d"].amount == 10
+    record = json.loads(job.output.read_text(encoding="utf-8"))
     keys = set()
 
     def walk(value):

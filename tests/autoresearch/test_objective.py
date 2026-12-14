@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import re
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
 import yaml
+from ngraph import Outputs
 
+from netlab import ModelJob, read_run, run_jobs
+from netlab.artifacts import fingerprint
 from netlab.autoresearch.objective import ObjectiveFunction
-from netlab.jobs import ModelJob, run_jobs
 from netlab.metrics.model import placement_bandwidth
-from tests.record_samples import max_scale_outcome, sample_record
+from tests.autoresearch.toy import two_paths_model
 
 DIAMOND = Path(__file__).parents[1] / "data/models/placement_diamond.yaml"
 
@@ -23,12 +26,39 @@ def _objective(tmp_path: Path, data: dict) -> ObjectiveFunction:
     return ObjectiveFunction(path)
 
 
-def _record(questions: list[dict], *, totals: dict | None = None) -> dict:
-    return sample_record(questions, totals=totals)
-
-
-def _scale(name: str, scalar: str | None, status: str = "answered") -> dict:
-    return max_scale_outcome(name, scalar, status=status)
+def _scale_job(
+    directory: Path,
+    row: str,
+    scales: dict[str, Fraction | int | None],
+    *,
+    power: Fraction | int | None = None,
+    outputs: Outputs | None = None,
+) -> ModelJob:
+    model = two_paths_model(1, 1)
+    if power is not None:
+        # Two links, two optics each. The chassis draw zero watts.
+        model["components"]["optic"].update(power=float(Fraction(power) / 4))
+        model["components"]["optic"]["power_max"] = model["components"]["optic"][
+            "power"
+        ]
+        model["components"]["optic"]["capex"] = 0
+    questions = {}
+    for (name, scale), side in zip(scales.items(), "AB"[: len(scales)], strict=True):
+        # The demand asks for 10. The next factor on the half-step grid will
+        # overflow the link. At capacity 1, even the first factor fails.
+        model["network"]["links"][f"{side.lower()}0"]["capacity"] = (
+            1 if scale is None else int(scale * 10)
+        )
+        questions[name] = {"type": "max_scale", "demands": side, "resolution": 0.5}
+    model["questions"] = questions
+    return ModelJob(
+        row,
+        model,
+        directory / f"{row}.run.json",
+        workers=1,
+        price_equipment=power is not None,
+        outputs=outputs,
+    )
 
 
 SCALE_AND_POWER = {
@@ -46,24 +76,43 @@ def test_reads_the_named_question_and_checks_an_exact_limit(tmp_path):
     objective = _objective(tmp_path, SCALE_AND_POWER)
     assert objective.questions == {"scale_a": "max_scale"}
     assert objective.needs_pricing
-    questions = [_scale("scale_b", "7"), _scale("scale_a", "5/2")]
-    at_limit = objective.evaluate(
-        _record(questions, totals={"capex": "3", "power": "40"})
-    )
+    scales = {"backup_scale": 7, "scale_a": Fraction(5, 2)}
+    before = _scale_job(tmp_path, "limit", scales, power=40)
+    after = _scale_job(tmp_path, "over", scales, power=Fraction(81, 2))
+    runs = run_jobs([before, after])
+    assert tuple(runs["limit"]) == ("backup_scale", "scale_a")
+    at_limit = objective.evaluate(read_run(before.output))
     assert (at_limit.status, at_limit.score, at_limit.violated_constraints) == (
         "feasible",
         Fraction(5, 2),
         [],
     )
     assert at_limit.all_metrics == {"a": Fraction(5, 2), "power": Fraction(40)}
-    over = objective.evaluate(
-        _record(questions, totals={"capex": "3", "power": "81/2"})
-    )
+    over = objective.evaluate(runs["over"])
     assert (over.status, over.score, over.violated_constraints) == (
         "infeasible",
         Fraction(5, 2),
         ["power_<=_40"],
     )
+
+
+def test_evaluate_calls_the_metric_hook_for_each_read(tmp_path, monkeypatch):
+    objective = _objective(tmp_path, SCALE_AND_POWER)
+    job = _scale_job(tmp_path, "limit", {"scale_a": 1}, power=40)
+    result = run_jobs([job])[job.row]
+    original = objective.read_metric
+    surcharge = Fraction()
+
+    def adjusted(run, name):
+        value = original(run, name)
+        return value + surcharge if name == "power" else value
+
+    monkeypatch.setattr(objective, "read_metric", adjusted)
+    assert objective.evaluate(result).status == "feasible"
+    surcharge = Fraction(1, 10**16)
+    evaluation = objective.evaluate(result)
+    assert evaluation.status == "infeasible"
+    assert evaluation.all_metrics == {"a": 1, "power": 40 + surcharge}
 
 
 @pytest.mark.parametrize(
@@ -79,7 +128,8 @@ def test_operators_compare_exact_values(tmp_path, operator, value, feasible):
             {"metric": "a", "operator": operator, "value": value, "name": "c"}
         ],
     }
-    result = _objective(tmp_path, data).evaluate(_record([_scale("q", "3")]))
+    job = _scale_job(tmp_path, "operators", {"q": 3})
+    result = _objective(tmp_path, data).evaluate(run_jobs([job])[job.row])
     assert result.score == -3 and result.primary_value == 3
     assert result.status == ("feasible" if feasible else "infeasible")
 
@@ -95,50 +145,55 @@ def test_decimal_limits_are_read_exactly(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("questions", "totals", "message"),
+    ("scales", "price", "outputs", "message"),
     [
         (
-            [_scale("scale_a", None)],
-            {"capex": "0", "power": "0"},
+            {"scale_a": None},
+            0,
+            None,
             "'scale_a' has no feasible scale",
         ),
         (
-            [_scale("scale_a", None, "refused")],
-            {"capex": "0", "power": "0"},
+            {"scale_a": 1},
+            0,
+            Outputs(loads=True),
             "'scale_a' is refused",
         ),
         (
-            [_scale("scale_b", "1")],
-            {"capex": "0", "power": "0"},
-            "no question 'scale_a'",
+            {"scale_b": 1},
+            0,
+            None,
+            "scale_a",
         ),
-        ([_scale("scale_a", "1")], None, "has no priced equipment totals"),
+        ({"scale_a": 1}, None, None, "has no priced equipment totals"),
     ],
 )
 def test_a_metric_without_a_value_is_an_error_naming_why(
-    tmp_path, questions, totals, message
+    tmp_path, scales, price, outputs, message
 ):
     objective = _objective(tmp_path, SCALE_AND_POWER)
+    job = _scale_job(tmp_path, "bad", scales, power=price, outputs=outputs)
+    control = _scale_job(tmp_path, "good", {"scale_a": 1}, power=0)
+    batch = run_jobs([job, control])
     with pytest.raises(ValueError, match=message):
-        objective.evaluate(_record(questions, totals=totals))
-    # The same objective scores a record that has the values.
-    assert (
-        objective.evaluate(
-            _record([_scale("scale_a", "1")], totals={"capex": "0", "power": "0"})
-        ).score
-        == 1
-    )
+        objective.evaluate(batch[job.row])
+    assert objective.evaluate(batch[control.row]).score == 1
 
 
 def test_a_question_of_another_type_is_refused(tmp_path):
     objective = _objective(tmp_path, SCALE_AND_POWER)
-    question = _scale("scale_a", "1")
-    # An answer of another type than its request fails the record check.
+    job = _scale_job(tmp_path, "scale", {"scale_a": 1}, power=0)
+    result = run_jobs([job])[job.row]
+    assert objective.evaluate(result).score == 1
+
+    record = json.loads(job.output.read_text())
+    (question,) = record["questions"]
     question["observation"]["kind"] = "placement"
-    with pytest.raises(
-        ValueError, match="'scale_a': expected.kind does not match the observation"
-    ):
-        objective.evaluate(_record([question], totals={"capex": "0", "power": "0"}))
+    record.pop("content_sha256")
+    record["content_sha256"] = fingerprint(record)
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match=r"'scale_a'.*observation.kind"):
+        read_run(job.output)
 
 
 @pytest.mark.parametrize(
@@ -297,9 +352,8 @@ def test_a_limit_keeps_the_digits_written_in_the_file(tmp_path, written, status)
         encoding="utf-8",
     )
     objective = ObjectiveFunction(path)
-    result = objective.evaluate(
-        _record([_scale("scale_a", "1")], totals={"capex": "0", "power": "40"})
-    )
+    job = _scale_job(tmp_path, "priced", {"scale_a": 1}, power=40)
+    result = objective.evaluate(run_jobs([job])[job.row])
     assert result.status == status
     digits = written.strip('"')
     if status == "infeasible" and digits.startswith("39"):

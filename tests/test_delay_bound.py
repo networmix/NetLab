@@ -32,9 +32,9 @@ import pytest
 import yaml
 
 import netlab
+from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.cli import _answer_line, _show_jobs
-from netlab.jobs import ModelJob, run_jobs
 from netlab.metrics import model as metrics_model
 from netlab.metrics.model import (
     DelayCase,
@@ -43,9 +43,10 @@ from netlab.metrics.model import (
     placement_bandwidth,
     scale_worst_case,
 )
-from netlab.run_record import check_observations, run_key
+from netlab.results import Quantity, Run
+from netlab.run_record import _seal_record
 from tests.record_samples import answer_of, with_wheel_identities
-from tests.test_study import _diamond
+from tests.test_study import _diamond, _record_file, _wire
 
 MODEL = Path(__file__).parent / "data/models/delay_bound.yaml"
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
@@ -53,19 +54,24 @@ WITHIN = [80, 80, 80, 0, 80, 40, 0, 80]
 CHANCES = [117649, 2401, 49, 1, 49, 2401, 49, 2401]
 
 
-def _completed(record: dict) -> dict:
-    assert record["status"] == "completed", record["issues"]
+def _completed(record: Run) -> Run:
+    assert record.status == "completed", record.issues
     return record
 
 
-def _bounded(record: dict, question: str) -> dict | None:
-    answer = metrics_model._answered(record, question, "placement")
-    if answer is not None and "delay_bounds" not in answer["result"]:
+def _bounded(record: Run, question: str) -> dict | None:
+    if record.status != "completed":
+        return None
+    outcome = metrics_model._outcome(record, question, "placement")
+    if outcome.status != "answered":
+        return None
+    answer = record._answers[outcome.name]
+    if "delay_bounds" not in answer["result"]:
         raise ValueError(f"Question {question!r} states no max_delay bound")
     return answer
 
 
-def _delays(record: dict, question: str, study: int = 0) -> list[DelayCase] | None:
+def _delays(record: Run, question: str, study: int = 0) -> list[DelayCase] | None:
     """One study's delay counts per judged case and group, as the verdict line reads them."""
     answer = _bounded(record, question)
     if answer is None:
@@ -74,7 +80,7 @@ def _delays(record: dict, question: str, study: int = 0) -> list[DelayCase] | No
     return metrics_model._delay_cases(answer, selected, metrics_model._judged(selected))
 
 
-def _worst(record: dict, question: str, study: int | None = None) -> DelayCase | None:
+def _worst(record: Run, question: str, study: int | None = None) -> DelayCase | None:
     """The judged case and group with the least share, as the verdict line reads it."""
     answer = _bounded(record, question)
     if answer is None:
@@ -91,27 +97,30 @@ def _worst(record: dict, question: str, study: int | None = None) -> DelayCase |
 
 
 @pytest.fixture(scope="module")
-def record(tmp_path_factory):
+def delay_job(tmp_path_factory):
     out = tmp_path_factory.mktemp("delay")
     job = ModelJob("delay", MODEL, out / "delay.json", workers=1)
-    return _completed(run_jobs([job])["delay"])
+    _completed(run_jobs([job])["delay"])
+    return job
 
 
-def test_the_metrics_guide_names_the_digest_a_delay_record_keeps(record):
-    (outcome,) = [q for q in record["questions"] if q["name"] == "ny-chi-10ms"]
+@pytest.fixture(scope="module")
+def record(delay_job):
+    return read_run(delay_job.output)
+
+
+@pytest.fixture(scope="module")
+def delay_wire(delay_job):
+    return _wire(delay_job.output)
+
+
+def test_the_record_keeps_a_digest_for_its_delay_document(delay_wire):
+    outcome = _outcome(delay_wire, "ny-chi-10ms")
     assert set(outcome["expected"]) == {"kind", "answer_sha256"}
-    guide = (Path(__file__).resolve().parents[1] / "metrics.md").read_text()
-    paragraph = guide.split("The run record keeps what the module states.", 1)[1]
-    paragraph = paragraph.split("\n\n", 1)[0]
-    # Each digest the guide describes is one the record keeps.
-    digests = [
-        sentence
-        for sentence in re.split(r"(?<=\.)\s+", paragraph)
-        if "digest" in sentence
-    ]
-    named = [re.findall(r"`expected\.(\w+)`", sentence) for sentence in digests]
-    assert digests and all(named)
-    assert {field for fields in named for field in fields} <= set(outcome["expected"])
+    assert outcome["expected"] == {
+        "kind": "placement",
+        "answer_sha256": fingerprint(outcome["observation"]["document"]),
+    }
 
 
 def _slow_and_fast():
@@ -200,7 +209,7 @@ def _merge_then_split():
 
 
 @pytest.fixture(scope="module")
-def small(tmp_path_factory):
+def small_jobs(tmp_path_factory):
     out = tmp_path_factory.mktemp("small")
     # Without a stated resolution NetGraph picks its own quantum.
     auto = yaml.safe_load(MODEL.read_text())
@@ -215,8 +224,14 @@ def small(tmp_path_factory):
         ModelJob("source_down", source_down, out / "down.json", workers=1),
         ModelJob("refused", _merge_then_split(), out / "refused.json", workers=1),
         ModelJob("auto", auto, out / "auto.json", names=("ny-chi-10ms",), workers=1),
+        ModelJob("invalid", auto, out / "invalid.json", names=("absent",), workers=1),
     ]
-    return run_jobs(jobs)
+    return jobs
+
+
+@pytest.fixture(scope="module")
+def small(small_jobs):
+    return run_jobs(small_jobs)
 
 
 def _outcome(record: dict, question: str) -> dict:
@@ -231,7 +246,8 @@ def _cases(record: dict, question: str, study: int = 0) -> list[dict]:
 # What the answer keeps
 
 
-def test_the_answer_keeps_the_stated_bounds_and_groups(record):
+def test_the_answer_keeps_the_stated_bounds_and_groups(delay_wire):
+    record = delay_wire
     result = answer_of(record, "mixed")["result"]
     assert result["delay_bounds"] == [
         {"key": "ny-chi", "limit": 10, "demands": ["ny-chi"]}
@@ -250,7 +266,8 @@ def test_the_answer_keeps_the_stated_bounds_and_groups(record):
         assert all("delay_within" not in case for case in _cases(record, question))
 
 
-def test_each_case_keeps_the_module_counts(record):
+def test_each_case_keeps_the_module_counts(delay_wire):
+    record = delay_wire
     cases = _cases(record, "ny-chi-10ms")
     assert [Fraction(case["chance"]) * 125000 for case in cases] == CHANCES
     assert [case["delay_within"] for case in cases] == [
@@ -275,14 +292,15 @@ def test_each_case_keeps_the_module_counts(record):
     ]
 
 
-def test_an_empty_loss_map_states_no_bound(record):
+def test_an_empty_loss_map_states_no_bound(delay_wire):
+    record = delay_wire
     # `max_loss: {}` names no demands: the module judges the delay bound only.
     answer = answer_of(record, "empty_loss")
     assert {row["bound"] for row in answer["violations"]} == {"max_delay"}
     # A question without any bound has no verdict at all.
     only = answer_of(record, "empty_only")
     assert not {"verdict", "violations"} & only.keys()
-    assert run_key(with_wheel_identities(record))
+    assert _seal_record(with_wheel_identities(record)).reuse_key
 
 
 # Readings
@@ -320,10 +338,10 @@ def test_worst_case_is_the_first_least_share(record):
     assert (worst.case, worst.share, worst.limit) == (0, 0, 6)
 
 
-def test_drawn_share_of_the_delay_bound(record):
+def test_drawn_share_of_the_delay_bound(record, delay_wire):
     # Seed 6 draws nothing cut 13 times, Cleveland twice (40 of 80 within)
     # and Pittsburgh once (all 80 within): 14 of 16 draws hold.
-    cases = _cases(record, "drawn")
+    cases = _cases(delay_wire, "drawn")
     assert [case["occurrences"] for case in cases] == [13, 2, 1]
     assert [[c["element"] for c in case["causes"]] for case in cases] == [
         [],
@@ -366,53 +384,76 @@ def test_weight_zero_reference_is_read_and_adds_nothing(small):
     assert (reference.case, reference.within, reference.offered) == (0, 0, 100)
     assert (cut.case, cut.within, cut.offered) == (1, 100, 100)
     assert _worst(record, "fast") == reference
-    assert answer_of(record, "fast")["verdict"] == "violated"
+    assert record["fast"].verdict == "violated"
 
 
-def test_a_case_offering_nothing_holds_and_sets_no_worst(small):
+def test_a_case_offering_nothing_holds_and_sets_no_worst(small, small_jobs):
     record = _completed(small["source_down"])
     up, down = _delays(record, "fast")
     assert (up.within, up.delivered, up.offered, up.share) == (100, 100, 100, 1)
     assert (down.within, down.delivered, down.offered, down.share) == (0, 0, 0, None)
-    assert answer_of(record, "fast")["verdict"] == "held"
+    assert record["fast"].verdict == "held"
     assert _worst(record, "fast") == up
-    assert _answer_line(record, _outcome(record, "fast")) == (
+    assert _answer_line(record, "fast") == (
         "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms)"
     )
-    assert run_key(with_wheel_identities(record))
+    assert _seal_record(with_wheel_identities(_wire(small_jobs[1].output))).reuse_key
 
 
 def test_counts_are_whole_units_of_the_quantum(small):
     # Without a stated resolution the quantum is finer than 1 Gb/s; the counts
     # are in its units and the verdict line converts them to the rate unit.
     record = _completed(small["auto"])
-    q = Fraction(answer_of(record, "ny-chi-10ms")["q"])
+    q = record["ny-chi-10ms"].q
     assert q < 1
     cases = _delays(record, "ny-chi-10ms")
     assert [case.within * q for case in cases] == WITHIN
     assert [case.offered * q for case in cases] == [80] * 8
     assert cases[5].share == Fraction(1, 2)
-    assert _answer_line(record, _outcome(record, "ny-chi-10ms")).endswith(
+    assert _answer_line(record, "ny-chi-10ms").endswith(
         "; 0 of 80 Gb/s for ny-chi within 10 ms)"
     )
+
+
+def test_typed_delay_quantities_convert_counts_once(tmp_path):
+    model = _slow_and_fast()
+    model["units"]["resolution"] = 0.5
+    model["network"]["links"]["fast"]["capacity"] = 3
+    model["demands"]["d"]["rate"] = 5
+    model["questions"]["fast"]["max_delay"] = 1
+    job = ModelJob("delay", model, tmp_path / "delay.json", workers=1)
+    result = run_jobs([job])[job.row]
+    reopened = read_run(job.output)
+    counts = _cases(_wire(job.output), "fast")[1]["delay_within"][0]
+    assert (counts["within"], counts["delivered"], counts["offered"]) == (6, 6, 10)
+    for run in (result, reopened):
+        healthy, cut = run["/fast"].cases
+        (reference,) = healthy.delay_within
+        (delay,) = cut.delay_within
+        assert healthy.weight == 0 and reference.share == 0
+        assert delay.limit == Quantity(Fraction(1), "ms")
+        assert delay.within == delay.delivered == Quantity(Fraction(3), "Gb/s")
+        assert delay.offered == Quantity(Fraction(5), "Gb/s")
+        assert delay.share == Fraction(3, 5)
 
 
 def test_delay_readings_refuse_what_they_cannot_read(record):
     for reading in (_delays, _worst):
         with pytest.raises(ValueError, match="'loss_only' states no max_delay bound"):
             reading(record, "loss_only")
-        with pytest.raises(ValueError, match="has no question 'absent'"):
+        with pytest.raises(ValueError, match="absent"):
             reading(record, "absent")
 
 
 def test_no_answer_and_a_refused_question_give_none(record, small):
     refused = small["refused"]
-    outcome = _outcome(_completed(refused), "refused")
-    assert outcome["status"] == "refused" and outcome["observation"] is None
-    (issue,) = outcome["issues"]
+    outcome = _completed(refused)["refused"]
+    assert outcome.status == "refused" and outcome.evidence is None
+    (issue,) = outcome.issues
     assert issue["rule"] == "engine-refused"
     assert "case 1, demand 'd': ambiguous: node 'M'" in issue["message"]
-    unanswered = {**record, "status": "refused"}
+    unanswered = small["invalid"]
+    assert unanswered.status == "refused"
     for row, question in ((refused, "refused"), (unanswered, "ny-chi-10ms")):
         assert _delays(row, question) is None
         assert _worst(row, question) is None
@@ -447,7 +488,7 @@ def _drained(questions: dict) -> dict:
 
 
 @pytest.fixture(scope="module")
-def groups(tmp_path_factory):
+def groups_job(tmp_path_factory):
     # A parent group of 100 Gb/s and its two children (80 and 20), each with
     # its own limit, under two drains of the same two failure studies.
     model = _drained(
@@ -461,13 +502,31 @@ def groups(tmp_path_factory):
         }
     )
     out = tmp_path_factory.mktemp("groups")
-    job = ModelJob("groups", model, out / "groups.json", workers=1)
-    return run_jobs([job])["groups"]
+    report = {
+        "metrics": ["delivered"],
+        "placement": "groups",
+        "failure_study": "cle-once",
+    }
+    job = ModelJob(
+        "groups", model, out / "groups.json", workers=1, **netlab.readings(report)
+    )
+    _completed(run_jobs([job])["groups"])
+    return job
 
 
-def test_each_group_keeps_its_own_counts(groups):
+@pytest.fixture(scope="module")
+def groups(groups_job):
+    return read_run(groups_job.output)
+
+
+@pytest.fixture(scope="module")
+def groups_wire(groups_job):
+    return _wire(groups_job.output)
+
+
+def test_each_group_keeps_its_own_counts(groups, groups_wire):
     keys = ["gold", "gold/ny-chi", "gold/ny-small"]
-    answer = answer_of(groups, "groups")
+    answer = answer_of(groups_wire, "groups")
     assert [g["key"] for g in answer["result"]["delay_bounds"]] == keys
     # Cleveland drained: both demands split equally over Pittsburgh (6.8 ms)
     # and Atlanta (12.5 ms). Within 10 ms the parent keeps 40 + 10 of 100,
@@ -508,7 +567,7 @@ def test_the_worst_case_is_the_first_least_share(groups):
     first = _worst(groups, "groups", study=0)
     assert (first.case, first.key, first.within, first.offered) == (0, "gold", 50, 100)
     # The verdict line names the same case and group in each study.
-    assert _answer_line(groups, _outcome(groups, "groups")) == "; ".join(
+    assert _answer_line(groups, "groups") == "; ".join(
         [
             "violated in 2 of 2 cases (worst: case 0, no failure; 50 of 100 Gb/s "
             "for gold within 10 ms) under cle-once during upgrade of cle",
@@ -522,22 +581,42 @@ def test_the_worst_case_is_the_first_least_share(groups):
     )
 
 
+def test_study_name_alone_cannot_choose_a_maintenance_state(groups):
+    cases = [
+        case
+        for case in groups["groups"].cases
+        if case.study == "pit-once" and case.index == 1
+    ]
+    assert [case.state for case in cases] == [
+        (("upgrade", "nodes", "cle"),),
+        (("upgrade", "nodes", "pit"),),
+    ]
+    assert [case.delay_within[0].share for case in cases] == [0, 1]
+    with pytest.raises(
+        ValueError, match="study 'pit-once' in several maintenance states"
+    ):
+        placement_bandwidth(groups, "groups", study="pit-once", probabilities=())
+    with pytest.raises(
+        ValueError, match="study 'pit-once' in several maintenance states"
+    ):
+        netlab.measure(
+            groups,
+            report={
+                "metrics": ["delivered"],
+                "placement": "groups",
+                "failure_study": "pit-once",
+            },
+        )
+
+
 # The record check
 
 
-def _refused(record: dict, question: str, message: str) -> None:
-    """The record check, the four readings and the verdict line all refuse the record."""
-    assert run_key(record) is None
+def _refused(tmp_path, record: dict, question: str, message: str) -> None:
+    """No reading can open the damaged record, even when it names another question."""
     pattern = re.escape(f"Question {question!r}: ") + message
-    for read in (
-        lambda: check_observations(record),
-        lambda: _delays(record, question),
-        lambda: _worst(record, question),
-        lambda: placement_bandwidth(record, question, probabilities=()),
-        lambda: _answer_line(record, _outcome(record, question)),
-    ):
-        with pytest.raises(ValueError, match=pattern):
-            read()
+    with pytest.raises(ValueError, match=pattern):
+        _record_file(tmp_path / "damaged.json", record)
 
 
 def _case(answer: dict, index: int, study: int = 0) -> dict:
@@ -638,11 +717,11 @@ _UNSEALED = "observation.document does not match expected.answer_sha256"
     ],
 )
 def test_a_changed_answer_is_refused_by_every_reading(
-    record, question, change, message
+    delay_wire, question, change, message, tmp_path
 ):
-    changed = with_wheel_identities(record)
+    changed = deepcopy(delay_wire)
     change(answer_of(changed, question))
-    _refused(changed, question, f"(answers .*: )?{re.escape(message)}")
+    _refused(tmp_path, changed, question, f"(answers .*: )?{re.escape(message)}")
 
 
 @pytest.mark.parametrize(
@@ -659,16 +738,18 @@ def test_a_changed_answer_is_refused_by_every_reading(
         (lambda a: a.update(verdict="held"), "breaks must agree with the verdict"),
     ],
 )
-def test_a_resealed_answer_still_meets_the_module_check(record, change, message):
+def test_a_resealed_answer_still_meets_the_module_check(
+    delay_wire, change, message, tmp_path
+):
     # The fingerprint is recomputed after the change: NetLab-Model's check of
     # the document still refuses counts, rows and verdict that disagree.
-    changed = with_wheel_identities(record)
+    changed = deepcopy(delay_wire)
     outcome = _outcome(changed, "ny-chi-10ms")
     change(answer_of(changed, "ny-chi-10ms"))
     outcome["expected"]["answer_sha256"] = fingerprint(
         outcome["observation"]["document"]
     )
-    _refused(changed, "ny-chi-10ms", f"answers .*: {re.escape(message)}")
+    _refused(tmp_path, changed, "ny-chi-10ms", f"answers .*: {re.escape(message)}")
 
 
 @pytest.mark.parametrize(
@@ -678,31 +759,26 @@ def test_a_resealed_answer_still_meets_the_module_check(record, change, message)
         ("offered", 110, "delay offered units disagree with the demands"),
     ],
 )
-def test_group_totals_are_the_sums_over_their_demands(groups, field, amount, message):
+def test_group_totals_are_the_sums_over_their_demands(
+    groups_wire, field, amount, message, tmp_path
+):
     # The parent group sums both demands (80 + 20), each field on its own.
-    changed = with_wheel_identities(groups)
+    changed = deepcopy(groups_wire)
     _case(answer_of(changed, "groups"), 0)["delay_within"][0][field] = amount
-    _refused(changed, "groups", f"answers .*/delay_within/0/{field}: {message}")
+    _refused(
+        tmp_path, changed, "groups", f"answers .*/delay_within/0/{field}: {message}"
+    )
 
 
-def test_each_study_keeps_its_own_maintenance_state(groups):
-    changed = with_wheel_identities(groups)
+def test_each_study_keeps_its_own_maintenance_state(groups_wire, tmp_path):
+    changed = deepcopy(groups_wire)
     studies = answer_of(changed, "groups")["result"]["studies"]
     # Study 3 (pit-once, Pittsburgh drained) takes study 1's Cleveland drain.
     studies[3]["state"] = deepcopy(studies[1]["state"])
-    _refused(changed, "groups", "answers .*: duplicate study and plan state")
+    _refused(tmp_path, changed, "groups", "answers .*: duplicate study and plan state")
 
 
-# Each reading checks the record once
-
-
-_KIND_READINGS = {
-    "scale": (
-        lambda record: scale_worst_case(record, "scale"),
-        lambda record: max_scale_factor(record, "scale"),
-    ),
-    "flow": (lambda record: metrics_model._checked(record),),
-}
+# Validate once on open and keep all selected answers checked.
 
 
 @pytest.fixture(scope="module")
@@ -715,96 +791,70 @@ def kinds(tmp_path_factory):
     )
     out = tmp_path_factory.mktemp("kinds")
     job = ModelJob("kinds", model, out / "kinds.json", workers=1)
-    return _completed(run_jobs([job])["kinds"])
+    _completed(run_jobs([job])["kinds"])
+    return job
 
 
-def test_each_reading_checks_each_answer_once(kinds, groups, tmp_path, capsys):
-    # The record check validates each answer; the readings, the line and the
-    # command read what it validated instead of checking it again.
-    row = deepcopy(kinds)
-    row["questions"] = [_outcome(row, "scale")]
-    row["requested_questions"] = ["scale"]
-    assert len(answer_of(row, "scale")["result"]["studies"]) == 4
-    job = ModelJob("scale", MODEL, tmp_path / "scale.json")
+def test_each_answer_is_checked_once_at_open(kinds, groups_job, capsys):
     visits = Mock(wraps=nm.build_answers)
     with patch.object(nm, "build_answers", visits):
-        for read in (
-            *_KIND_READINGS["scale"],
-            lambda record: _answer_line(record, _outcome(record, "scale")),
-            lambda record: _show_jobs([job], {"scale": record}, identify_rows=False),
-            lambda _: _delays(groups, "groups"),
-            lambda _: _answer_line(groups, _outcome(groups, "groups")),
-        ):
-            visits.reset_mock()
-            read(row)
-            assert visits.call_count == 1
-        # With a max-flow question beside it, the command checks each once.
-        visits.reset_mock()
-        _show_jobs([job], {"scale": kinds}, identify_rows=False)
+        row = read_run(kinds.output)
+        assert tuple(row) == ("flow", "scale")
         assert visits.call_count == 2
-    assert capsys.readouterr().out.startswith(f"{job.output}\nscale: ")
+        worst = scale_worst_case(row, "scale")
+        assert worst.scale == max_scale_factor(row, "scale")
+        assert _answer_line(row, "scale") is not None
+        assert row["flow"].cases[0].pairs
+        _show_jobs([kinds], {kinds.row: row}, identify_rows=False)
+        assert visits.call_count == 2
+        groups = read_run(groups_job.output)
+        assert visits.call_count == 3
+        assert _delays(groups, "groups")
+        assert groups["groups"].cases[0].delay_within
+        assert _answer_line(groups, "groups") is not None
+        assert visits.call_count == 3
+    assert capsys.readouterr().out.startswith(f"{kinds.output}\nscale: ")
 
 
-def test_every_reading_runs_the_record_check(record, kinds):
-    # A change to one question stops the readings of every other question.
-    changed = with_wheel_identities(record)
+def test_open_checks_answers_a_reading_does_not_use(delay_wire, kinds, tmp_path):
+    changed = deepcopy(delay_wire)
     _case(answer_of(changed, "loss_only"), 5)["demands"][0]["delivered_units"] = 0
-    message = re.escape("Question 'loss_only': answers ")
-    for read in (
-        lambda: placement_bandwidth(changed, "empty_only", probabilities=()),
-        lambda: _delays(changed, "ny-chi-10ms"),
-        lambda: _worst(changed, "drawn"),
-        lambda: _answer_line(changed, _outcome(changed, "utilization_only")),
-    ):
-        with pytest.raises(ValueError, match=message):
-            read()
-    changed = with_wheel_identities(kinds)
+    _refused(tmp_path, changed, "loss_only", "answers ")
+    original = _wire(kinds.output)
+    changed = deepcopy(original)
     studies = answer_of(changed, "flow")["result"]["studies"]
     studies[3]["state"] = deepcopy(studies[1]["state"])
-    message = re.escape("Question 'flow': answers ")
-    for read in _KIND_READINGS["scale"]:
-        with pytest.raises(ValueError, match=message):
-            read(changed)
-    # A priced row's totals are read only from a record that passes its check.
-    changed["provenance"]["equipment_totals"] = {"capex": "1", "power": "1"}
-    with pytest.raises(ValueError, match=message):
-        equipment_totals(changed)
-    # A record without its question list is refused with the check's error.
-    del changed["requested_questions"]
-    with pytest.raises(ValueError, match="Published question list does not match"):
-        equipment_totals(changed)
-    # A missing field of a question's record is named by question and path.
-    changed = with_wheel_identities(kinds)
+    _refused(tmp_path, changed, "flow", "answers ")
+    changed = deepcopy(original)
     del _outcome(changed, "flow")["observation"]["document"]
-    for read in (*_KIND_READINGS["scale"], equipment_totals):
-        with pytest.raises(
-            ValueError,
-            match="^Question 'flow': observation.document is missing or invalid$",
-        ):
-            read(changed)
-    # A record the check cannot read is an error of the readings too.
-    changed = with_wheel_identities(kinds)
-    del changed["provenance"]["packages"]
-    for read in (*_KIND_READINGS["scale"], equipment_totals):
-        with pytest.raises(
-            ValueError, match="'kinds' fails the record check: KeyError"
-        ):
-            read(changed)
+    _refused(
+        tmp_path,
+        changed,
+        "flow",
+        re.escape("observation.document is missing or invalid"),
+    )
+    for field in ("requested_questions", "packages"):
+        changed = deepcopy(original)
+        if field == "packages":
+            del changed["provenance"][field]
+        else:
+            del changed[field]
+        with pytest.raises(ValueError, match=field):
+            _record_file(tmp_path / "damaged.json", changed)
 
 
 @pytest.mark.parametrize("question", ["loss_only", "empty_only"])
-def test_the_bandwidth_reading_checks_the_record(record, question):
-    changed = with_wheel_identities(record)
-    assert placement_bandwidth(changed, question, probabilities=()).area == Fraction(
+def test_the_bandwidth_reading_checks_the_record(
+    record, delay_wire, question, tmp_path
+):
+    assert placement_bandwidth(record, question, probabilities=()).area == Fraction(
         124999, 125000
     )
-    # Case 5's delivered changed from 80 to 0, demand and leaf together.
+    changed = deepcopy(delay_wire)
     case = _case(answer_of(changed, question), 5)
     case["demands"][0]["delivered_units"] = 0
     case["rows"][0]["result"]["delivered_units"] = 0
-    assert run_key(changed) is None
-    with pytest.raises(ValueError, match=re.escape(f"Question {question!r}: ")):
-        placement_bandwidth(changed, question, probabilities=())
+    _refused(tmp_path, changed, question, "")
 
 
 # Refused and unanswered questions
@@ -839,52 +889,35 @@ def partial(tmp_path_factory):
     return job, _completed(run_jobs([job])["partial"])
 
 
-def _partial_readings(record: dict) -> list:
-    """The readings of the refused question, then those of the answered ones."""
-
-    def line(name: str) -> str | None:
-        return _answer_line(
-            record, next(q for q in record["questions"] if q["name"] == name)
-        )
-
-    return [
-        lambda: _delays(record, "refused"),
-        lambda: placement_bandwidth(record, "refused", probabilities=()),
-        lambda: line("refused"),
-        lambda: max_scale_factor(record, "most"),
-        lambda: line("most"),
-        lambda: placement_bandwidth(record, "scaled", probabilities=()),
-        lambda: line("scaled"),
-        lambda: placement_bandwidth(record, "loss", probabilities=()),
-        lambda: line("loss"),
-        lambda: metrics_model._checked(record),
-    ]
-
-
 def test_a_refused_question_reads_as_none_beside_answered_ones(partial, capsys):
     job, record = partial
     shapes = {
-        q["name"]: (q["status"], q["expected"], q["observation"], q["missing_inputs"])
-        for q in record["questions"]
-        if q["status"] != "answered"
+        name: (record[name].status, record[name].evidence, record[name].missing_inputs)
+        for name in record
+        if record[name].status != "answered"
     }
     assert shapes == {
-        "most": ("refused", None, None, []),
-        "refused": ("refused", None, None, []),
-        "scaled": ("not_answered", None, None, ["most"]),
+        "most": ("refused", None, ()),
+        "refused": ("refused", None, ()),
+        "scaled": ("not_answered", None, ("most",)),
     }
-    assert _outcome(record, "refused")["issues"] and _outcome(record, "most")["issues"]
-    assert _outcome(record, "scaled")["issues"] == []
-    with pytest.raises(ValueError, match="Question 'most' is incomplete"):
-        check_observations(record)
-    assert run_key(record) is None
-    assert set(check_observations(record, complete=False)) == {"loss", "flow"}
-    readings = [read() for read in _partial_readings(record)]
-    assert readings[:7] == [None] * 7
-    assert all(reading is not None for reading in readings[7:])
-    # The command prints the answered question's line and each refusal.
-    with pytest.raises(SystemExit):
+    assert record["refused"].issues and record["most"].issues
+    assert record["scaled"].issues == ()
+    assert record.reuse_key is None
+    for name in ("refused", "scaled"):
+        assert not record[name].cases
+        assert placement_bandwidth(record, name, probabilities=()) is None
+        assert _answer_line(record, name) is None
+    assert _delays(record, "refused") is None
+    assert max_scale_factor(record, "most") is None
+    assert _answer_line(record, "most") is None
+    # Both the direct route and the two detours deliver all three units.
+    assert placement_bandwidth(record, "loss", probabilities=()).area == Fraction(1)
+    assert record["flow"].cases[0].pairs
+    assert _answer_line(record, "loss") is not None
+    with pytest.raises(SystemExit) as exited:
         _show_jobs([job], {"partial": record}, identify_rows=False)
+    assert exited.value.code == 1
     out, err = capsys.readouterr()
     assert [line.split(":")[0] for line in out.splitlines()[1:]] == ["loss"]
     assert [line.split(":")[0] for line in err.splitlines()] == [
@@ -905,19 +938,13 @@ def test_a_model_without_questions_has_nothing_to_read(tmp_path):
         "empty", model, tmp_path / "empty.json", workers=1, price_equipment=True
     )
     record = _completed(run_jobs([job])["empty"])
-    assert record["settings"]["names"] == []
-    assert record["questions"] == record["requested_questions"] == []
-    message = "Published question list does not match the requested questions"
-    with pytest.raises(ValueError, match=message):
-        check_observations(record)
-    assert run_key(with_wheel_identities(record)) is None
-    assert check_observations(record, complete=False) == {}
+    assert record.names == () and tuple(record) == ()
+    assert _seal_record(with_wheel_identities(_wire(job.output))).reuse_key is None
     assert equipment_totals(record) is not None
     _show_jobs([job], {"empty": record}, identify_rows=False)
-    # The question lists are lists, even when empty.
     for field in ("questions", "requested_questions"):
-        with pytest.raises(ValueError, match=message):
-            check_observations({**record, field: {}}, complete=False)
+        with pytest.raises(ValueError, match=field):
+            _record_file(tmp_path / "damaged.json", {**_wire(job.output), field: {}})
 
 
 @pytest.mark.parametrize(
@@ -947,52 +974,36 @@ def test_a_model_without_questions_has_nothing_to_read(tmp_path):
         ("refused", lambda q: q.pop("expected"), "expected"),
     ],
 )
-def test_a_refusal_reason_must_be_readable(partial, capsys, question, change, field):
+def test_a_refusal_reason_must_be_readable(partial, question, change, field, tmp_path):
     job, record = partial
-    changed = deepcopy(record)
+    assert record[question].reason
+    changed = _wire(job.output)
     change(_outcome(changed, question))
-    message = f"Question {question!r}: {field} is missing or invalid"
-    with pytest.raises(ValueError, match=re.escape(message)):
-        check_observations(changed, complete=False)
-    # The answered sibling is not read, and the command prints the error.
-    with pytest.raises(ValueError, match=re.escape(message)):
-        placement_bandwidth(changed, "loss", probabilities=())
-    with pytest.raises(SystemExit):
-        _show_jobs([job], {"partial": changed}, identify_rows=False)
-    assert capsys.readouterr() == (f"{job.output}\n", f"{message}\n")
+    _refused(tmp_path, changed, question, re.escape(field))
 
 
-def test_a_named_question_must_be_published(tmp_path, capsys):
-    # The row selects `cut`; a record that lost both question lists is not
-    # a model without questions.
+def test_a_named_question_must_be_published(tmp_path):
+    # A model with a selected question cannot reopen as an empty result.
     job = ModelJob("diamond", DIAMOND, tmp_path / "diamond.json", names=("cut",))
     record = _completed(run_jobs([job])["diamond"])
-    assert record["settings"]["names"] == record["requested_questions"] == ["cut"]
-    changed = deepcopy(record)
+    assert record.names == tuple(record) == ("cut",)
+    changed = _wire(job.output)
     changed["questions"] = changed["requested_questions"] = []
-    message = "Published question list does not match the requested questions"
-    with pytest.raises(ValueError, match=message):
-        check_observations(changed, complete=False)
-    with pytest.raises(ValueError, match=message):
-        placement_bandwidth(changed, "cut", probabilities=())
-    with pytest.raises(SystemExit):
-        _show_jobs([job], {"diamond": changed}, identify_rows=False)
-    assert capsys.readouterr() == (f"{job.output}\n", f"{message}\n")
+    with pytest.raises(
+        ValueError, match="requested_questions and questions must match model order"
+    ):
+        _record_file(tmp_path / "damaged.json", changed)
 
 
-def test_a_record_names_each_question_once(partial):
-    # Each reading finds its question by name: a second "loss" is refused.
-    _, record = partial
-    changed = deepcopy(record)
+def test_a_record_names_each_question_once(partial, tmp_path):
+    job, _ = partial
+    changed = _wire(job.output)
     changed["questions"].append(deepcopy(_outcome(changed, "loss")))
     changed["requested_questions"].append("loss")
-    message = "Published question list does not match the requested questions"
-    for read in (
-        lambda: check_observations(changed, complete=False),
-        *_partial_readings(changed),
+    with pytest.raises(
+        ValueError, match="requested_questions and questions must match model order"
     ):
-        with pytest.raises(ValueError, match=message):
-            read()
+        _record_file(tmp_path / "damaged.json", changed)
 
 
 def _answers_of(question: dict) -> list[dict]:
@@ -1043,8 +1054,16 @@ def _answers_of(question: dict) -> list[dict]:
             "status does not match the attached answer",
         ),
         # An answered question with refusals, without an answer or a request.
-        ("loss", lambda q: q.update(issues=_ISSUES), "is incomplete"),
-        ("loss", lambda q: q.update(observation=None), "is incomplete"),
+        (
+            "loss",
+            lambda q: q.update(issues=_ISSUES),
+            "status does not match issues or missing_inputs",
+        ),
+        (
+            "loss",
+            lambda q: q.update(observation=None),
+            "observation is missing or invalid",
+        ),
         ("flow", lambda q: q.pop("expected"), "expected is missing or invalid"),
         ("flow", lambda q: q.update(expected=None), "expected is missing or invalid"),
         # A study without its cases, or an answer to another question.
@@ -1060,93 +1079,69 @@ def _answers_of(question: dict) -> list[dict]:
         ),
     ],
 )
-def test_only_a_genuine_refusal_is_skipped(partial, capsys, question, change, message):
-    job, record = partial
-    changed = deepcopy(record)
+def test_only_a_genuine_refusal_is_skipped(
+    partial, question, change, message, tmp_path
+):
+    job, _ = partial
+    changed = _wire(job.output)
     change(_outcome(changed, question))
-    pattern = re.escape(f"Question {question!r}") + ".*" + re.escape(message)
-    with pytest.raises(ValueError, match=pattern):
-        check_observations(changed, complete=False)
-    # Every reading of every question refuses the row, not only the changed one.
-    for read in _partial_readings(changed):
-        with pytest.raises(ValueError, match=pattern):
-            read()
-    with pytest.raises(SystemExit):
-        _show_jobs([job], {"partial": changed}, identify_rows=False)
-    out, err = capsys.readouterr()
-    assert out == f"{job.output}\n"
-    assert re.match(pattern, err)
+    _refused(tmp_path, changed, question, ".*" + re.escape(message))
 
 
 # The command
 
 
-def test_the_cli_checks_a_lone_reference_before_its_verdict(record, tmp_path, capsys):
-    # The zero-draw study prints no worst case; its reference is still checked.
-    # 79 of 80 within still holds the bound: only the fingerprint tells.
-    changed = deepcopy(record)
+def test_the_record_checks_a_lone_reference_before_its_verdict(
+    record, delay_wire, tmp_path
+):
+    # The zero-draw study prints no worst case. Its reference still has evidence.
+    assert _answer_line(record, "no_draws") == "held in the healthy reference (0 draws)"
+    changed = deepcopy(delay_wire)
     _cases(changed, "no_draws")[0]["delay_within"][0]["within"] = 79
-    message = f"Question 'no_draws': {_UNSEALED}"
-    with pytest.raises(ValueError, match=re.escape(message)):
-        _answer_line(changed, _outcome(changed, "no_draws"))
-    changed["questions"] = [_outcome(changed, "no_draws")]
-    changed["requested_questions"] = ["no_draws"]
-    job = ModelJob("delay", MODEL, tmp_path / "delay.json")
-    with pytest.raises(SystemExit):
-        _show_jobs([job], {"delay": changed}, identify_rows=False)
-    out, err = capsys.readouterr()
-    assert "held" not in out
-    assert err.startswith(message)
+    _refused(tmp_path, changed, "no_draws", re.escape(_UNSEALED))
 
 
-def test_the_cli_checks_a_row_without_answer_lines(kinds, tmp_path, capsys):
-    # An unbounded placement and a max-flow question print no line of their
-    # own; the command still checks their record before it reports success.
+def test_a_record_checks_questions_without_verdict_lines(kinds, tmp_path, capsys):
+    # Unbounded placement and max-flow have no verdict lines of their own.
     diamond = ModelJob(
         "diamond", DIAMOND, tmp_path / "diamond.json", names=("cut",), workers=1
     )
-    unbounded = _completed(run_jobs([diamond])["diamond"])
-    flow_job = ModelJob("flow", MODEL, tmp_path / "flow.json")
-    flow = deepcopy(kinds)
-    flow["questions"] = [_outcome(flow, "flow")]
-    flow["requested_questions"] = ["flow"]
-    for job, row in ((diamond, unbounded), (flow_job, flow)):
-        _show_jobs([job], {job.row: row}, identify_rows=False)
+    flow_job = ModelJob(
+        "flow", kinds.model, tmp_path / "flow.json", names=("flow",), workers=1
+    )
+    jobs = (diamond, flow_job)
+    batch = run_jobs(jobs)
+    for job in jobs:
+        _show_jobs([job], batch, identify_rows=False)
         assert capsys.readouterr() == (f"{job.output}\n", "")
+    unbounded, flow = (_wire(job.output) for job in jobs)
     _cases(unbounded, "cut")[0]["demands"][0]["delivered_units"] = 9
     _cases(flow, "flow")[0]["pairs"][0]["result"]["delivered_units"] = None
-    for job, row, message in (
-        (diamond, unbounded, "Question 'cut': answers /answers/0/result/studies/0"),
-        (flow_job, flow, "Question 'flow': answers /answers/0/result/studies/0"),
-    ):
-        with pytest.raises(SystemExit):
-            _show_jobs([job], {job.row: row}, identify_rows=False)
-        out, err = capsys.readouterr()
-        assert out == f"{job.output}\n"
-        assert err.startswith(message)
+    for row, name in ((unbounded, "cut"), (flow, "flow")):
+        _refused(tmp_path, row, name, "answers /answers/0/result/studies/0")
 
 
 def test_verdict_line_names_the_worst_delay_case(record):
-    assert _answer_line(record, _outcome(record, "ny-chi-10ms")) == (
+    assert _answer_line(record, "ny-chi-10ms") == (
         "violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, "
         "physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi "
         "within 10 ms)"
     )
-    assert _answer_line(record, _outcome(record, "drawn")) == (
+    assert _answer_line(record, "drawn") == (
         "violated in 2 of 16 draws (worst: case 1, physical NYC-CLE down; "
         "40 of 80 Gb/s for ny-chi within 10 ms)"
     )
-    assert _answer_line(record, _outcome(record, "two_sets")) == (
+    assert _answer_line(record, "two_sets") == (
         "violated in 1 of 2 cases (worst: case 1, physical NYC-CLE down; "
         "40 of 80 Gb/s within 10 ms) under cle-once; "
         "held in 2 of 2 cases (worst: case 0, no failure; "
         "80 of 80 Gb/s within 10 ms) under pit-once"
     )
     # One judged case: the verdict alone, as for a maximum scale.
-    assert _answer_line(record, _outcome(record, "no_draws")) == (
+    assert _answer_line(record, "no_draws") == (
         "held in the healthy reference (0 draws)"
     )
-    assert _answer_line(record, _outcome(record, "loss_only")) == "held in 8 of 8 cases"
+    assert _answer_line(record, "loss_only") == "held in 8 of 8 cases"
 
 
 def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):
@@ -1165,15 +1160,11 @@ def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):
     }
     rows = _diamond(tmp_path, report)
     records = run_jobs(rows)
-    damaged = deepcopy(records["11"])
-    # The healthy case's delivered amount changed after the run.
+    assert netlab.compare(rows, records, report=report)["pairs"] == (("5", "11"),)
+    damaged = _wire(rows[1].output)
     _cases(damaged, "cut")[0]["demands"][0]["delivered_units"] = 5
-    message = "Question 'cut': answers /answers/0/result/studies/0/cases/0"
-    with pytest.raises(ValueError, match=re.escape(message)):
-        check_observations(damaged, complete=False)
-    # compare refuses the row, as the record check does, and names it.
     with pytest.raises(
         ValueError,
-        match=re.escape(f"Record '11' fails the record check: {message}"),
+        match="Record '11': Question 'cut': answers /answers/0/result/studies/0/cases/0",
     ):
-        netlab.compare(rows, {**records, "11": damaged}, report=report)
+        _record_file(tmp_path / "damaged.json", damaged)

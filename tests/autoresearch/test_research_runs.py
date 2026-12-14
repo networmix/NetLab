@@ -7,15 +7,17 @@ import os
 import re
 from dataclasses import replace
 from fractions import Fraction
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
 import yaml
-from netlab_model import Model, build_model, model_document
+from netlab_model import Model, build_model, model_document, write_model
 from netlab_topogen import Step
 
+from netlab import ModelJob, read_run, run
 from netlab.autoresearch.backend import LLMBackend, SeededMockBackend
 from netlab.autoresearch.candidate import Candidate
 from netlab.autoresearch.experiment_log import ExperimentLog, LogEntry
@@ -38,8 +40,9 @@ from netlab.autoresearch.prompt import (
 from netlab.autoresearch.runner import AutoResearchRunner, RunConfig
 from netlab.autoresearch.sweep import run_sweep
 from netlab.cli import main
+from netlab.jobs import _publish, _record
+from netlab.results import Batch
 from tests.autoresearch.toy import STEPS, two_paths_model
-from tests.record_samples import max_scale_outcome, sample_provenance
 
 MODELS = Path(__file__).parents[1] / "data/models"
 
@@ -236,9 +239,9 @@ def test_scale_of_a_under_a_power_limit_while_the_model_also_asks_b(tmp_path):
     ]
     best = yaml.safe_load((project / "best_hypothesis.yml").read_text("utf-8"))
     assert (best["exp_id"], best["params"]) == ("exp_003", {"a_links": 3, "b_links": 1})
-    record = json.loads((project / "results/exp_001.run.json").read_text("utf-8"))
-    assert [q["name"] for q in record["questions"]] == ["backup_scale", "transit_scale"]
-    assert record["coordinates"] == {"a_links": 1, "b_links": 3}
+    result = read_run(project / "results/exp_001.run.json")
+    assert tuple(result) == ("backup_scale", "transit_scale")
+    assert result.coordinates == {"a_links": 1, "b_links": 3}
 
 
 # Resume proposes what an uninterrupted run proposes.
@@ -570,13 +573,92 @@ def test_time_limit_stops_a_candidate_and_the_log_continues(tmp_path):
     assert _outcomes(project) == [
         ("exp_001", proposal, "timeout_no_result", None, "Build exceeded its 1 s limit")
     ]
-    record = json.loads((project / "results/exp_001.run.json").read_text("utf-8"))
-    assert record["status"] == "timeout"
+    assert read_run(project / "results/exp_001.run.json").status == "timeout"
     _run(project, Scripted([{"a_links": 2, "b_links": 1}]), 1, timeout_s=1)
     assert [e.exp_id for e in ExperimentLog(project).load()] == ["exp_001", "exp_002"]
 
 
 # One- and two-parameter sweeps on the two-parameter toy.
+
+
+_SWEEP_CAPACITY = {"capacity": 10}
+
+
+def detached_sweep_model(a_links, b_links):
+    document = two_paths_model(1, b_links)
+    document["network"]["links"]["a0"]["capacity"] = 10 * a_links
+    return Candidate(document)
+
+
+def shared_sweep_model(a_links, b_links):
+    document = two_paths_model(1, b_links)
+    _SWEEP_CAPACITY["capacity"] = 10 * a_links
+    document["vars"] = MappingProxyType(_SWEEP_CAPACITY)
+    document["network"]["links"]["a0"]["capacity"] = "$capacity"
+    return Candidate(MappingProxyType(document))
+
+
+def shared_sweep_recipe(a_links, b_links):
+    _SWEEP_CAPACITY["capacity"] = 10 * a_links
+    recipe = ({"set_capacity": {"options": _SWEEP_CAPACITY}},)
+    return Candidate(two_paths_model(1, b_links), recipe)
+
+
+def _set_sweep_capacity(model, *, options):
+    document = model_document(model)
+    document["network"]["links"]["a0"]["capacity"] = options["capacity"]
+    return build_model(document)
+
+
+SWEEP_STEPS = {"set_capacity": Step(_set_sweep_capacity, writes=("network.links",))}
+
+
+@pytest.mark.parametrize(
+    "generator", ["detached_sweep_model", "shared_sweep_model", "shared_sweep_recipe"]
+)
+def test_sweep_keeps_each_generated_candidate(tmp_path, generator):
+    from_recipe = generator == "shared_sweep_recipe"
+    module = "tests.autoresearch.test_research_runs"
+    project = _toy_project(
+        tmp_path / "toy",
+        a_links=_int(1, 2, 1),
+        generator=f"{module}:{generator}",
+        steps=f"{module}:SWEEP_STEPS" if from_recipe else None,
+    )
+    output = tmp_path / "sweep"
+    entries = run_sweep(project, output, ["a_links"], workers=1)
+    files = [output / "experiment_log.jsonl"]
+    for scale, entry in zip((1, 2), entries, strict=True):
+        path = output / "results" / f"{entry.exp_id}.run.json"
+        files.append(path)
+        solved = read_run(path)
+        assert solved.model is not None
+        assert solved.coordinates == entry.params == {"a_links": scale, "b_links": 1}
+        capacity = 10 * scale
+        link = int(solved.model.links.rows(("a0",))[0])
+        assert solved.model.links.column("capacity").value_at(link) == capacity
+        if from_recipe:
+            written = json.dumps(
+                [{"set_capacity": {"options": {"capacity": capacity}}}]
+            )
+            assert solved.build is not None
+            (step,) = solved.build["steps"]
+            assert step["parameters"] == {"options": {"capacity": capacity}}
+            assert (
+                entry.inputs["recipe"]
+                == "sha256:" + sha256(written.encode()).hexdigest()
+            )
+        else:
+            written = write_model(solved.model)
+            assert (
+                entry.inputs["model document"]
+                == "sha256:" + sha256(written.encode()).hexdigest()
+            )
+        assert solved["transit_scale"].cases[0].scale == scale
+        assert (entry.status, entry.exact_score) == ("success", str(scale))
+    saved = [path.read_bytes() for path in files]
+    assert run_sweep(project, output, ["a_links"], workers=1) == entries
+    assert [path.read_bytes() for path in files] == saved
 
 
 @pytest.mark.slow
@@ -611,29 +693,31 @@ def test_sweep_retries_only_unscored_points(tmp_path, monkeypatch):
     project = _toy_project(tmp_path / "toy", a_links=_int(1, 2, 1))
     output = tmp_path / "out"
     calls: list[list[str]] = []
+    real = sweep.run_candidates
 
     def fake(project_, rows, results_dir, **settings):
         calls.append([row for row, _, _ in rows])
         status = "timeout" if len(calls) == 1 else "failed"
-        return {
-            row: {
-                "schema": "netlab-run/2",
-                "row": row,
-                "status": status if row == "point_002" else "completed",
-                "duration": None,
-                "settings": {"timeout": None, "names": [], "outputs": {}},
-                "questions": [
-                    max_scale_outcome("transit_scale", "1"),
-                ],
-                "requested_questions": ["transit_scale"],
-                "issues": [{"rule": status, "message": f"{status} here"}],
-                "provenance": {
-                    **sample_provenance(),
-                    "equipment_totals": {"capex": "0", "power": "0"},
-                },
-            }
-            for row, _, _ in rows
-        }
+        successful = [item for item in rows if item[0] == "point_001"]
+        batch = (
+            real(project_, successful, results_dir, **settings) if successful else None
+        )
+        results = {} if batch is None else dict(batch)
+        planned = () if batch is None else batch.plan
+        ((row, parameters, candidate),) = [
+            item for item in rows if item[0] == "point_002"
+        ]
+        job = ModelJob(
+            row,
+            candidate.model,
+            results_dir / f"{row}.run.json",
+            coordinates=parameters,
+            workers=1,
+        )
+        record = _record(job, status, duration=0.1)
+        record["issues"] = [{"rule": status, "message": f"{status} here"}]
+        results[row] = _publish(job, record)
+        return Batch(results, (*planned, job))
 
     monkeypatch.setattr(sweep, "run_candidates", fake)
     first = run_sweep(project, output, ["a_links"])
@@ -652,6 +736,45 @@ def test_sweep_with_one_value_runs_one_point(tmp_path):
     )
     (entry,) = run_sweep(project, tmp_path / "one", ["a_links"], workers=1)
     assert (entry.params, entry.objective_score) == ({"a_links": 2, "b_links": 1}, 2.0)
+
+
+def test_sweep_compares_the_written_power_limit_exactly(tmp_path):
+    project = _toy_project(tmp_path / "toy", a_links=_int(3, 3, 3))
+    objective = project / "objective.yml"
+    config = objective.read_text(encoding="utf-8")
+    objective.write_text(
+        config.replace("value: 40", "value: 39.9999999999999999"), encoding="utf-8"
+    )
+    (over,) = run_sweep(project, tmp_path / "over", ["a_links"], workers=1)
+    # Three transit links and one backup link use two 5 W optics each.
+    assert (over.status, over.exact_score, over.error_detail) == (
+        "infeasible",
+        "3",
+        "violated: power_<=_39.9999999999999999",
+    )
+    assert over.metrics == {"transit_scale": 3.0, "power": 40.0}
+    objective.write_text(config, encoding="utf-8")
+    (at_limit,) = run_sweep(project, tmp_path / "limit", ["a_links"], workers=1)
+    assert (at_limit.status, at_limit.exact_score, at_limit.metrics) == (
+        "success",
+        "3",
+        over.metrics,
+    )
+
+
+def test_sweep_logs_the_score_returned_by_the_objective_hook(tmp_path, monkeypatch):
+    project = _toy_project(tmp_path / "toy", a_links=_int(2, 2, 2))
+    evaluate = ObjectiveFunction.evaluate
+
+    def adjusted(self, result):
+        baseline = evaluate(self, result)
+        assert baseline.score == 2
+        return replace(baseline, score=baseline.score + Fraction(1, 3))
+
+    monkeypatch.setattr(ObjectiveFunction, "evaluate", adjusted)
+    (entry,) = run_sweep(project, tmp_path / "sweep", ["a_links"], workers=1)
+    assert (entry.status, entry.exact_score) == ("success", "7/3")
+    assert entry.metrics == {"transit_scale": 2.0, "power": 30.0}
 
 
 def test_zero_experiments_complete_with_an_empty_log(tmp_path):
@@ -681,7 +804,7 @@ def test_zero_experiments_complete_with_an_empty_log(tmp_path):
                     },
                 }
             },
-            "The model asks no question 'scale_c'",
+            "'scale_c' names no record",
         ),
         (
             {
@@ -820,10 +943,6 @@ def test_a_base_model_is_read_by_the_model_reader(tmp_path, capacity, message, p
 
 
 def test_a_parameter_sets_its_vars_value_with_its_type(tmp_path):
-    from netlab_model import build_model
-
-    from netlab.simulation import run_model
-
     model = tmp_path / "model.yml"
     model.write_text(
         _TWO_NODES.replace("CAPACITY", "capacity: $cap").replace(
@@ -855,8 +974,8 @@ def test_a_parameter_sets_its_vars_value_with_its_type(tmp_path):
         "list": [1],
     }
     # The demand offers 1 over one link: the largest scale is its capacity.
-    (question,) = run_model(build_model(candidate.model), workers=1).questions
-    assert question.answer.scalar == 7
+    result = run(build_model(candidate.model), workers=1)
+    assert result["q"].cases[0].scale == 7
 
 
 def test_a_parameter_needs_a_vars_value(tmp_path):
@@ -883,13 +1002,26 @@ def test_init_names_the_max_scale_leaf_not_its_group(tmp_path):
         "metrics": {"night/grow": {"reading": "max_scale", "question": "night/grow"}},
     }
     refused = tmp_path / "refused"
-    with pytest.raises(ValueError) as stopped:
+    with pytest.raises(ValueError, match="ask each question that 'night' holds"):
         init_project(model, refused, question="night")
-    assert str(stopped.value) == (
-        "'night' is not a max_scale question of the model; "
-        "max_scale questions: night/grow"
-    )
     assert not refused.exists()
+
+
+@pytest.mark.parametrize("selector", ["/night/grow", "**/grow"])
+def test_search_resolves_selectors_on_the_effective_model(tmp_path, selector):
+    source = MODELS / "question_group.yaml"
+    with pytest.raises(
+        ValueError, match="question address 'night/\\*' must name one row"
+    ):
+        init_project(source, tmp_path / "ambiguous", question="night/*")
+    model = tmp_path / "group.yml"
+    model.write_text("vars: {spare: 1}\n" + source.read_text(), encoding="utf-8")
+    project = init_project(model, tmp_path / "p", question=selector)
+    (entry,) = run_sweep(project, tmp_path / "sweep", ["spare"], workers=1)
+    # One 10 Gb/s wire carries a demand of 5 Gb/s.
+    assert (entry.status, entry.exact_score) == ("success", "2")
+    result = read_run(tmp_path / "sweep/results/point_001.run.json")
+    assert result[selector].name == "night/grow"
 
 
 def test_init_needs_a_question_when_the_model_asks_several(tmp_path):
@@ -899,7 +1031,7 @@ def test_init_needs_a_question_when_the_model_asks_several(tmp_path):
         ValueError, match="max_scale questions: backup_scale, transit_scale"
     ):
         init_project(model, tmp_path / "p")
-    with pytest.raises(ValueError, match="'nope' is not a max_scale question"):
+    with pytest.raises(ValueError, match="'nope' names no record"):
         init_project(model, tmp_path / "p", question="nope")
     project = init_project(model, tmp_path / "p", question="transit_scale")
     objective = yaml.safe_load((project / "objective.yml").read_text("utf-8"))
@@ -1191,10 +1323,13 @@ def test_a_reordered_recipe_is_another_input(tmp_path):
         assert document["network"]["links"]["ab"]["capacity"] == capacity
 
 
-def test_a_recipe_value_that_is_not_plain_json_is_refused(tmp_path):
+def test_a_nonportable_recipe_value_is_refused_when_acquired(tmp_path):
+    valid = _route_project(tmp_path, {"routes": {"north": 0.5}})
+    assert make_candidate(valid, {}).recipe == ({"choose": {"routes": {"north": 0.5}}},)
     project = _route_project(tmp_path, {"routes": {"north": Fraction(1, 2)}})
-    with pytest.raises(TypeError, match="recipe value Fraction.*is not plain JSON"):
-        candidate_inputs(project, make_candidate(project, {}))
+    message = "Recipe[0]['choose']['routes']['north']: cannot send Fraction to a worker"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        make_candidate(project, {})
 
 
 def test_a_candidate_that_cannot_be_rebuilt_names_its_entry(tmp_path):
@@ -1285,9 +1420,9 @@ def test_a_default_model_built_by_a_recipe_is_checked_before_any_run(tmp_path):
         generator="tests.autoresearch.toy:unchanged_without_transit",
         steps="tests.autoresearch.toy:STEPS",
     )
-    with pytest.raises(ValueError, match="The model asks no question 'transit_scale'"):
+    with pytest.raises(ValueError, match="'transit_scale' names no record"):
         AutoResearchRunner(RunConfig(load_project(project), Scripted([])))
-    with pytest.raises(ValueError, match="The model asks no question 'transit_scale'"):
+    with pytest.raises(ValueError, match="'transit_scale' names no record"):
         run_sweep(project, tmp_path / "sweep", ["b_links"])
     assert not (project / "results").exists()
     assert not (tmp_path / "sweep/results").exists()

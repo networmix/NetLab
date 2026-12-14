@@ -17,8 +17,7 @@ for others.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from netlab import compare, readings
-from netlab.jobs import ModelJob, run_jobs
+from netlab import ModelJob, check_row, compare, read_run, readings, run_jobs
 
 
 if __name__ == "__main__":
@@ -60,7 +59,10 @@ if __name__ == "__main__":
             )
             for capacity in (5, 10)
         ]
-        result = compare(rows, run_jobs(rows), report=report)
+        batch = run_jobs(rows)
+        reopened = read_run(rows[0].output)
+        check_row(batch.plan[0], reopened)
+        result = compare(batch.plan, batch, report=report)
         print(result["claims"]["more"]["estimate"])  # 2.0
 ```
 
@@ -71,9 +73,9 @@ or duplicate row is an error. Worker completion order does not affect pairing.
 
 ## Read one row
 
-`measure(record, report=report)` reads the report's metrics from one published
-record: the mapping `run_jobs` returns for a row, or the row's JSON file as
-parsed by `json.loads`. It runs nothing. A report that only reads names its
+`measure(result, report=report)` reads the report's metrics from one
+published `Run`. Get it from `batch[row]` or open a file with
+`read_run(path)`. A report that only reads names its
 metrics and what they require. `axis`, `baseline`, `claims`, `family`,
 `significance` and `shared_through` belong to a comparison: name `axis` and
 `baseline` together, and the other four only with them.
@@ -82,8 +84,7 @@ metrics and what they require. `axis`, `baseline`, `claims`, `family`,
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from netlab import measure, readings
-from netlab.jobs import ModelJob, run_jobs
+from netlab import ModelJob, measure, read_run, readings, run_jobs
 
 
 if __name__ == "__main__":
@@ -116,26 +117,21 @@ if __name__ == "__main__":
             workers=1,
             **readings(report),
         )
-        record = run_jobs([job])["row"]
-    values = measure(record, report=report)
+        run_jobs([job])
+        values = measure(read_run(job.output), report=report)
     # The link carries 5 of the 10 Gb/s; the whole demand fits at scale 1/2.
     print(values["delivered"]["value"]["amount"], values["alpha_star"]["value"])  # 5 1/2
 ```
 
 Each metric has status `established` with a `value`, or
 `not established` with a `reason`. Metrics follow the report's order. What
-the run did not yield is not established: a row that timed out, a question
-the runner refused or could not answer, a search that did not converge. An
-input that is not this report's run is an error that names it: an invalid
-report, a record that is not a `netlab-run/2` record or has no run status, or
-a completed record run with other readings or for other metric versions. A
-completed record must
-then pass the record check that every reading of `netlab.metrics.model` runs
-first; a record it refuses, such as one whose readings changed without their
-digest, is an error that names the record and the check's reason. A missing or
-damaged field that the record check does not cover affects only the metrics
-that read it. `measure` reads all of the report's metrics; pick the one you
-need from the result.
+the run did not yield is not established, for example when a row timed out,
+a prerequisite was missing or a search reached only a lower bound.
+Independent metrics can still be established from a valid run. `measure`
+rejects a completed run made with different readings or metric versions.
+`read_run` validates the whole record, including answers the report does
+not select. A structurally invalid record raises `ValueError` before any
+metrics can be read.
 
 ## What a report can read
 
@@ -147,16 +143,24 @@ need from the result.
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 
-Use the model's question names in `ModelJob.names`, or leave it empty to run
-all questions. Name the failure population as recorded under the placement
-question. When the placement question has several studies, every reading of
-it, the healthy ones too, needs `failure_study`: a record whose question has
-studies `cut` and `drawn` and a report without `failure_study` is an error
-that names both. A name that studies in several maintenance states share is
-an error too. A maximum-scale question with several studies needs its own
-`max_scale_study`; `failure_study` names only the placement's. Each name
-reaches every check that reads its question. Every question named in the report must be present in a completed
-record. The curve counts actual draws, including any healthy draws, but does
+Use the model's [question selectors](python.md#select-questions) in
+`ModelJob.names` and in the report. Leave the job's selection empty to run
+all questions. For an answered question, the report checks that the choice
+selects exactly one study from the answer. `bac` and `cost_power` always
+require `failure_study`. For other readings, you can omit the study name
+if the answer has only one study. With several placement studies, every
+reading needs `failure_study`, including healthy readings. With several maximum-scale
+studies, use `max_scale_study`. A name shared across maintenance states is
+ambiguous. Inspect individual cases by `study`, `state` and `index` when
+you need those states separately.
+
+If a question was refused or has missing inputs, the report checks that any
+named study is a failure set or policy in the model and that the question
+specifies failures. Exact study membership requires an answer. If those
+checks pass, the reading stays `not established` with the question's reason.
+
+Every question named in the report must be present in a completed run.
+The curve counts actual draws, including any healthy draws, but does
 not add the healthy reference to the sample. With `bw_levels=[0.99, 0.999]`,
 the claim names are `bac.bw_at_99` and `bac.bw_at_99_9`. The curve's area is
 `bac.area`. Cost and power claim names are
@@ -166,10 +170,15 @@ the claim names are `bac.bw_at_99` and `bac.bw_at_99_9`. The curve's area is
 `reliable_bw_level=0.99` to use BW@99 for the reliable rates. When no
 delivery is reliable at that level, the reliable rates are infinite and the
 reading's reason says so, for example "no reliable delivery at level 0.99";
-a claim on them has no value for that row and names the reason. The equipment
-totals must be the exact nonnegative numbers the worker writes; anything else,
-a boolean for example, leaves `cost_power` not established with a reason that
-names the field.
+a claim on them has no value for that row and names the reason. A completed
+run must first match the report's readings, including `price_equipment=True`
+for `cost_power`. If a matching run lacks priced equipment totals,
+`cost_power` is `not established` with a reason, and other metrics can
+still be established.
+When equipment totals are present, `read_run` requires both values as strings
+representing exact nonnegative numbers. For example, a JSON boolean
+`true` at `provenance.equipment_totals.capex` raises `ValueError` that
+names the field and rejects the whole record.
 
 A latency claim names one phase and one statistic:
 `latency_stretch.healthy_<s>` or `latency_stretch.failure_<s>`, where `<s>`
@@ -189,10 +198,10 @@ outputs apply to static questions. NetLab requests `reference_cost` only
 for computed placements. Forwarding replay refuses `cost_distribution`,
 so run replay questions in rows without latency.
 
-The report may name additional engine readings in `outputs`. Use a list
-of names, for example `report["outputs"] = ["edge_flows"]`, before calling
-`readings(report)`. Read them in the job records. This
-does not enable a metric whose required engine reading is unavailable.
+The report may request additional engine readings through `ngraph.Outputs`.
+For example, set `report["outputs"] = Outputs(edge_flows=True)` before
+calling `readings(report)`. Use the outcome's `evidence` to inspect the
+published diagnostic detail.
 
 ## Pairing and results
 
@@ -200,37 +209,75 @@ For recipes with gravity or hose traffic, install
 `netlab-topogen[geography]` as described in the [command-line
 guide](cli.md#build-and-run-generated-models).
 
-Reuse shared recipe results through ordinary Python variables. For example,
-pass the sized model a TopoGen recipe returned to each design's recipe with
-`start=sized`. Each design starts from that same immutable model.
-Concatenate TopoGen's common, per-seed and per-row step records
-in execution order and set `ModelJob.build_steps` on each row. The last step
-must produce the exact model the job runs. If a separate step adds model
-questions, include that step in the trace. Jobs built with `run_pipeline`
-already have a trace and cannot also supply `build_steps`.
+Use `compare(batch.plan, batch, report=report)` to check and compare the
+rows from one batch. The report names the `axis` and `baseline`. The
+plan records what each job was expected to run. For a recipe, NetLab
+retains the effective model, ordered step trace and build inputs in
+`batch.plan` before solving.
 
-Set `shared_through="sizing"` to require matching step names and output
-digests through sizing, inclusive. Later steps may differ. Comparison refuses
-missing or different shared evidence for completed pairs. A row that did not
-complete stays in its planned pair but contributes no metric. A completed
-record with prebuilt steps must also match its planned row's trace.
-Prebuilt traces can establish the
-shared prefix, but cannot authorize answer reuse because they lack the
-producer's installation record.
+For generated or prebuilt pairs, set `shared_through=None` when the
+variants share the starting model and may diverge at the first step.
+Use a step name, such as `shared_through="sizing"`, to also require matching
+step names and output digests through that step, inclusive. Each side
+must contain the named step exactly once. Leave the field out of a
+comparison of plain jobs. A completed generated row paired with a plain
+row cannot establish shared build evidence.
 
-`compare` needs the report's `axis` and `baseline`. It checks every record
-as `measure` does before reading any row. `check_row(row, record)` compares
-the name and coordinates for every row. For completed rows it also checks
-the model and any declared build steps. NetLab-Model writes the
-row's model, and the record must have run that document; a record left from
-an earlier version of the row's model is an error that names it. The check
-reads only the plan's row, whatever else the record carries: a record built
-by a recipe belongs to a row whose model is the recipe's output, and a
-declared step's parameters compare in type and value at every level, so
-`True`, `1` and `1.0` differ, and so do the keys `1` and `"1"`. Declared
-parameters need text keys, as the record's JSON writes them; a row with any
-other key is refused before it runs. Matching shared steps alone cannot
-establish that a record belongs to a planned row.
+The [two-site experiment](../experiments/two_site/study.py) starts with
+two WAN links and gives each variant a different capacity in the first
+recipe step. A single cut leaves 10 or 20 Gb/s of the 30 Gb/s offer.
+The comparison uses their common start. Requiring a common `wan` step
+would fail because its outputs differ. Run this example from the
+repository root so Python can import the experiment.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from experiments.two_site.study import run_experiment
+from netlab import compare, read_run
+
+if __name__ == "__main__":
+    report = {
+        "metrics": ["delivered"],
+        "placement": "fit",
+        "failure_study": "one-wan",
+        "axis": "wan",
+        "baseline": 10,
+        "shared_through": None,
+    }
+    with TemporaryDirectory() as output:
+        batch = run_experiment(Path(output))
+        plan = batch.plan
+        reopened = {job.row: read_run(job.output) for job in plan}
+        result = compare(plan, reopened, report=report)
+        print(*(result["rows"][job.row]["delivered"]["value"]["amount"] for job in plan))
+```
+
+The example prints `10 20`. Both healthy routes prefer the direct WAN
+link. When that link fails the other can carry the same amount.
+
+For later comparisons, keep the effective jobs' documents, build traces,
+build input facts, coordinates and settings separately from the result
+files. Keep the original paths and bytes for file inputs. Reconstruct the
+plan from those saved job inputs. Opening a result needs only the result
+file. Checking that it belongs to a plan also checks the independently
+supplied inputs.
+
+`check_row(job, result)` binds the row name and typed coordinates.
+For a completed row it also checks the effective model, selected
+questions, readings, settings, metric versions, build trace and input
+identity. A different same-name table, a changed source file at the
+same path or a copy at a different path fails the check. It compares
+external sources in order, even empty mappings and unused tables.
+Trace parameters compare by type and value, so `True`, `1` and `1.0`
+differ. Matching a shared prefix is an additional comparison check.
+
+For jobs built before submission, pass the ordered trace in
+`build_steps` and any verified file facts in `build_input_files`. The
+last step must produce the exact model the job runs. These jobs can
+establish shared build evidence. A prebuilt trace alone does not
+establish an installation identity for reuse.
 
 `compare` returns each row's measurements as in `measure`, the baseline
 and variant job names in each pair, and the named claims. A row reading that is not established

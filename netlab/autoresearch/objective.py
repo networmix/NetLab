@@ -1,4 +1,4 @@
-"""Score a published model run record against an objective with constraints."""
+"""Score a published model run against an objective with constraints."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from netlab_model import Document, Index, read_document
 
@@ -20,6 +20,9 @@ from netlab.metrics.model import (
 )
 
 from ._documents import refusal
+
+if TYPE_CHECKING:
+    from netlab.results import Run
 
 # Reading name -> (question type it reads, or None when it reads the row).
 READINGS: dict[str, str | None] = {
@@ -283,21 +286,32 @@ class ObjectiveFunction:
                     f"the objective reads a {kind} answer"
                 )
 
-    def read_metric(self, record: dict, name: str) -> Fraction:
+    def read_metric(self, result: Run, name: str) -> Fraction:
         """Read one metric; raise ValueError naming why it has no value."""
         spec = self.metrics[name]
         if spec.reading in ("power", "capex"):
-            return getattr(equipment_totals(record), spec.reading)
+            return getattr(equipment_totals(result), spec.reading)
         assert spec.question is not None
+        try:
+            outcome = result[spec.question]
+        except KeyError:
+            raise ValueError(
+                f"Metric {name!r}: the run has no question {spec.question!r}"
+            ) from None
+        if outcome.status != "answered":
+            raise ValueError(
+                f"Metric {name!r}: question {spec.question!r} is "
+                f"{outcome.status}: {outcome.reason}"
+            )
         if spec.reading == "max_scale":
-            worst = scale_worst_case(record, spec.question)
+            worst = scale_worst_case(result, outcome.name)
             value = None if worst is None else worst.scale
         else:
             # The area reads no probability level; a question with several
             # studies is read at the study the metric names.
             try:
                 reading = placement_bandwidth(
-                    record, spec.question, study=spec.study, probabilities=()
+                    result, outcome.name, study=spec.study, probabilities=()
                 )
             except _StudyChoice as error:
                 raise refusal(
@@ -310,17 +324,6 @@ class ObjectiveFunction:
             value = None if reading is None else reading.area
         if value is not None:
             return value
-        outcome = next(
-            (q for q in record["questions"] if q["name"] == spec.question), None
-        )
-        if outcome is None:
-            raise ValueError(
-                f"Metric {name!r}: the record has no question {spec.question!r}"
-            )
-        if outcome["status"] != "answered":
-            raise ValueError(
-                f"Metric {name!r}: question {spec.question!r} is {outcome['status']}"
-            )
         reason = (
             "has no feasible scale"
             if spec.reading == "max_scale"
@@ -328,9 +331,9 @@ class ObjectiveFunction:
         )
         raise ValueError(f"Metric {name!r}: question {spec.question!r} {reason}")
 
-    def evaluate(self, record: dict) -> ObjectiveResult:
+    def evaluate(self, result: Run) -> ObjectiveResult:
         """Read every metric and check the constraints on exact values."""
-        values = {name: self.read_metric(record, name) for name in self.metrics}
+        values = {name: self.read_metric(result, name) for name in self.metrics}
         violated = [
             c.name
             for c in self.constraints

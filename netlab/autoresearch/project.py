@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import (
     Document,
@@ -26,16 +26,20 @@ from netlab_model import (
 )
 from netlab_topogen import Step
 
+from netlab import ModelJob, run_jobs
 from netlab.artifacts import fingerprint, package_versions, sha256_file
-from netlab.jobs import JobRecord, ModelJob
-from netlab.pipeline import _question_types, model_questions, run_pipeline
-from netlab.run_record import _file_inputs
+from netlab.jobs import _input
+from netlab.pipeline import _question_types, model_questions
+from netlab.results import _resolve
 
 from ._documents import is_number, refusal, write_yaml
 from .candidate import Candidate
 from .experiment_log import ExperimentLog, LogEntry
 from .hypothesis import Hypothesis, HypothesisTemplate
 from .objective import ObjectiveFunction
+
+if TYPE_CHECKING:
+    from netlab.results import Batch, Run
 
 PROJECT_FILES = (
     "program.md",
@@ -221,7 +225,15 @@ def make_candidate(project: Project, params: Mapping[str, Any]) -> Candidate:
         )
     if candidate.recipe and not project.steps:
         raise ValueError("The candidate has a recipe but the project names no steps")
-    return candidate
+    # A generator can reuse nested data on its next call. Own the same values
+    # the worker would accept before the caller hashes or queues this candidate.
+    model = _input(candidate.model, "Model", files=True)
+    if not isinstance(model, (Path, dict)):
+        raise ValueError("Model must be a path or a document")
+    recipe = _input(candidate.recipe, "Recipe", files=True)
+    if not isinstance(recipe, list):
+        raise ValueError("Recipe must be a sequence")
+    return Candidate(model, tuple(recipe))
 
 
 def default_params(project: Project) -> dict[str, Any]:
@@ -245,7 +257,11 @@ def check_project(project: Project, *, timeout: float | None = None) -> None:
     candidate = make_candidate(project, default_params(project))
     try:
         questions = model_questions(
-            candidate.model, candidate.recipe, project.steps, timeout=timeout
+            candidate.model,
+            candidate.recipe,
+            project.steps,
+            timeout=timeout,
+            selectors=tuple(project.objective.questions),
         )
     except Exception as error:
         raise ValueError(
@@ -265,11 +281,15 @@ def candidate_inputs(project: Project, candidate: Candidate) -> dict[str, str]:
     inputs: dict[str, str] = {}
     if isinstance(candidate.model, Path):
         try:
-            sources = _file_inputs(read_model(candidate.model).sources, "model")
+            sources = read_model(candidate.model).sources
         except (OSError, ValueError) as error:
             inputs[file_key(candidate.model)] = f"unreadable: {error}"
         else:
-            inputs.update((file_key(item["path"]), item["sha256"]) for item in sources)
+            inputs.update(
+                (file_key(source.name), _digest(source.data))
+                for source in sources
+                if source.data is not None
+            )
     else:
         inputs["model document"] = _digest(write_model(build_model(candidate.model)))
     if candidate.recipe:
@@ -305,38 +325,15 @@ def file_key(path: str | Path) -> str:
     return f"file {path}"
 
 
-def _digest(text: str) -> str:
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _digest(value: str | bytes) -> str:
+    content = value.encode("utf-8") if isinstance(value, str) else value
+    return "sha256:" + hashlib.sha256(content).hexdigest()
 
 
 def _recipe_path(value: object) -> str:
     if isinstance(value, Path):
         return str(value)
     raise TypeError(f"recipe value {value!r} is not plain JSON")
-
-
-def read_inputs(candidate: Candidate, record: JobRecord) -> list[tuple[str, str]]:
-    """Every file read a run record reports, as (path, digest), in order.
-
-    Model and library files come from the job's and the build's input files;
-    a recipe step's declared files from its build step's input digests. A file
-    read twice appears twice.
-    """
-    provenance = record.get("provenance") or {}
-    build = record.get("build") or {}
-    reads = [
-        (item["path"], item["sha256"])
-        for item in [*provenance.get("input_files", []), *build.get("input_files", [])]
-    ]
-    named = [
-        (name, params) for entry in candidate.recipe for name, params in entry.items()
-    ]
-    for (_, parameters), step in zip(named, build.get("steps") or [], strict=False):
-        for key, digest in (step.get("input_digests") or {}).items():
-            path = parameters.get(key) if isinstance(parameters, Mapping) else None
-            if isinstance(path, (str, Path)):
-                reads.append((str(path), digest))
-    return reads
 
 
 def check_reuse(project: Project, entries: Iterable[LogEntry]) -> None:
@@ -445,78 +442,66 @@ def run_candidates(
     timeout: float | None,
     workers: int | None,
     processes: int = 1,
-) -> dict[str, JobRecord]:
-    """Run each (row, parameters, candidate) as a model job and return its record."""
+) -> Batch:
+    """Run each (row, parameters, candidate) as a model job."""
     results_dir.mkdir(parents=True, exist_ok=True)
     jobs = [
-        (
-            ModelJob(
-                row,
-                candidate.model,
-                results_dir / f"{row}.run.json",
-                workers=workers,
-                timeout=timeout,
-                coordinates=dict(params),
-                price_equipment=project.objective.needs_pricing,
-            ),
-            candidate.recipe,
+        ModelJob(
+            row,
+            candidate.model,
+            results_dir / f"{row}.run.json",
+            workers=workers,
+            timeout=timeout,
+            coordinates=dict(params),
+            price_equipment=project.objective.needs_pricing,
+            recipe=candidate.recipe,
         )
         for row, params, candidate in rows
     ]
-    return run_pipeline(
+    return run_jobs(
         jobs, steps=project.steps, processes=processes, build_timeout=timeout
     )
-
-
-def _first_issue(record: JobRecord) -> str:
-    issues = record["issues"] or [
-        issue for question in record["questions"] for issue in question["issues"]
-    ]
-    if not issues:
-        return record["status"]
-    issue = issues[0]
-    return f"{record['status']}: {issue.get('message') or issue['rule']}"
 
 
 def score_entry(
     project: Project,
     exp_id: str,
     hypothesis: Hypothesis,
-    record: JobRecord,
+    result: Run,
     seed: int | None,
     inputs: Mapping[str, str],
-    candidate: Candidate,
 ) -> LogEntry:
-    """Turn a published record into a log entry, scored by the objective.
+    """Turn a published run into a log entry, scored by the objective.
 
     ``inputs`` are the digests taken when the candidate was submitted. A row
     whose worker read other bytes is refused, never scored as those inputs.
     """
     status, metrics, score, exact, detail = "crash", None, None, None, None
+    build = result.build or {}
     moved = sorted(
         {
-            path
-            for path, digest in read_inputs(candidate, record)
-            if inputs.get(file_key(path), digest) != digest
+            item["path"]
+            for item in (*build.get("input_files", ()), *result.input_files)
+            if inputs.get(file_key(item["path"])) != item["sha256"]
         }
     )
     if moved:
         detail = f"refused: inputs changed during the run: {', '.join(moved)}"
-    elif record["status"] == "timeout":
-        status, detail = "timeout_no_result", record["issues"][0]["message"]
-    elif record["status"] != "completed":
-        detail = _first_issue(record)
+    elif result.status == "timeout":
+        status, detail = "timeout_no_result", result.reason
+    elif result.status != "completed":
+        detail = f"{result.status}: {result.reason}" if result.reason else result.status
     else:
         try:
-            result = project.objective.evaluate(record)
+            evaluation = project.objective.evaluate(result)
         except ValueError as error:
             status, detail = "validation_error", f"Objective evaluation failed: {error}"
         else:
-            status = "success" if result.status == "feasible" else "infeasible"
-            metrics = {k: float(v) for k, v in result.all_metrics.items()}
-            score, exact = float(result.score), str(result.score)
-            if result.violated_constraints:
-                detail = "violated: " + ", ".join(result.violated_constraints)
+            status = "success" if evaluation.status == "feasible" else "infeasible"
+            metrics = {k: float(v) for k, v in evaluation.all_metrics.items()}
+            score, exact = float(evaluation.score), str(evaluation.score)
+            if evaluation.violated_constraints:
+                detail = "violated: " + ", ".join(evaluation.violated_constraints)
     return LogEntry(
         exp_id=exp_id,
         params=hypothesis.params,
@@ -525,7 +510,7 @@ def score_entry(
         metrics=metrics,
         objective_score=score,
         error_detail=detail,
-        execution_time_s=record["duration"],
+        execution_time_s=result.duration,
         seed=seed,
         timestamp=now_iso(),
         exact_score=exact,
@@ -570,7 +555,7 @@ def init_project(
                 f"max_scale questions: {', '.join(scales) or 'none'}"
             )
         question = scales[0]
-    elif question not in scales:
+    elif _resolve(model, question) not in scales:
         raise ValueError(
             f"{question!r} is not a max_scale question of the model; "
             f"max_scale questions: {', '.join(scales) or 'none'}"

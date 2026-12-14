@@ -1,6 +1,6 @@
 # Read NetLab metrics
 
-[Model studies](docs/studies.md) compare published `netlab-run/2` records.
+[Model studies](docs/studies.md) compare checked published runs.
 Name the questions, failure populations, readings and claims before running
 the rows. The same record can provide measurements as well as a verdict, such
 as whether an explicit placement bound held.
@@ -13,10 +13,11 @@ and contributes its actual weight. The separate healthy placement provides a
 reference for bandwidth and latency. It does not add a draw or any probability
 mass. A question with no failure policy has no failure population.
 
-Fields such as `delivered_units` count quanta. Multiply a count by `q`
-once to obtain a rate in the answer's `rate_unit`. For example, 600 units
-at `q = 1/256` give 600/256 of that rate unit. Model rates and the
-answer's `loads` already use physical units.
+For a placement with one study, read physical rates from its cases, for example
+`result["placed"].cases[0].delivered["d"]`. The amount is exact and
+already includes the rate quantum. The answer's `q` describes solver
+rounding. The [Python guide](docs/python.md#read-outcomes-and-cases)
+explains how to select cases and read quantities.
 
 ## Capacity and delivered bandwidth
 
@@ -122,18 +123,18 @@ can reduce the stretch of traffic that survives while delivering much less.
 
 ## Verdicts in a model study
 
-`netlab.metrics.model` reads published model-job records:
+`netlab.metrics.model` reads published `Run` values:
 `placement_bandwidth`, `scale_worst_case`, `max_scale_factor` and
-`equipment_totals`. Each checks the schema and status first. For a
-completed row it checks the whole record, including each answer document
-and its digest. See [run records](dev/ARCHITECTURE.md#run-records) for the
-limits of this check. An incomplete time window or a refused question
-does not prevent reading another answer.
+`equipment_totals`. Pass a row from `run_jobs` or open a file with
+`read_run`. Publication and opening both check the entire record. A
+structurally invalid record raises `ValueError` in `read_run` before any
+metric is read. An incomplete time window or a refused question can
+coexist with an independent answer. See [run records](dev/ARCHITECTURE.md#run-records).
 
 A question reading returns `None` if the row did not complete or the
 question was refused or missing an input. An unknown question name on a
-completed row raises `ValueError`, as does an invalid record or a question
-of the wrong type. A case counts towards the verdict when it is the
+completed row or a question of the wrong type raises `ValueError`.
+A case counts towards the verdict when it is the
 healthy reference or has positive probability or a positive draw count.
 
 `placement_bandwidth(record, question, *, study=None, probabilities)`
@@ -146,9 +147,13 @@ The function returns `None` for a standalone healthy case or when
 availability cannot be established. Its `area` is an exact `Fraction`.
 The study report's `bac.area` and the bandwidth shares use floats. If the question has several studies, such as
 `cut` and `partial`, name one with `study`. A name shared across
-maintenance states is ambiguous and raises `ValueError`. `equipment_totals(record)` reads the exact CAPEX and power of a priced,
-completed row; a total that is not the exact nonnegative number the worker
-writes, a boolean for example, is an error that names the field.
+maintenance states is ambiguous and raises `ValueError`.
+
+`equipment_totals(record)` reads the exact CAPEX and power of a priced,
+completed row and raises `ValueError` when totals are absent. A completed
+run must first match the study report's readings, including
+`price_equipment=True` for `cost_power`. If a matching run lacks priced
+equipment totals, `cost_power` is `not established`.
 
 A placement question with `max_loss`, `max_utilization` or `max_delay` gets
 the module's verdict and every violating case. `max_loss` counts offered minus delivered
@@ -167,11 +172,10 @@ units, all in units of the answer's q. The module
 judges a case broken when the offered volume that is late or lost exceeds
 1 − percentile/100 of the offer, and reports it among the violating cases.
 
-The run record keeps what the module states. The answer document contains
-the delay bounds, case counts, verdict and violations. One digest,
-`expected.answer_sha256`, covers the whole document. See
-[Run records](dev/ARCHITECTURE.md#run-records) for the checks and their
-limits.
+Read `case.delay_within` to get each group's limit with its time unit and
+its within-limit, delivered and offered quantities with their rate unit.
+Traffic arriving at the limit counts. At q = 1/2 Gb/s, 6 of 10 quanta reads
+as 3 of 5 Gb/s. The outcome carries the verdict and violating cases.
 
 For each study with several judged cases, `netlab run` and `netlab build`
 name the case and group with the smallest `within/offered` share.
@@ -185,14 +189,14 @@ Atlanta (12.5 ms, 30), and each first cable fails with chance 1/50. At 10 ms
 and percentile 95, the eight cases deliver shares 1, 1, 1, 0, 1, 1/2, 0 and 1
 within the limit. All three cut (case 3) delivers nothing. With Cleveland cut
 (case 5), the traffic splits over the two routes of metric 30 and the 40
-units through Atlanta are late. Cleveland and Pittsburgh cut (case 6) leaves
+Gb/s through Atlanta are late. Cleveland and Pittsburgh cut (case 6) leaves
 Atlanta alone. The worst case is 3, which ties with 6 and comes first.
 
 ### Worst case and scale
 
 `scale_worst_case(record, question)` returns the judged case of a
 maximum-scale question with the least scale over all its studies: its study,
-maintenance state, case number, causes and scale. A case where no scale fits
+maintenance state, case number, causes, scale and stop reason. A case where no scale fits
 is the least, and the first study, then the first case, wins a tie. A case
 where every multiple fits (stop `unbounded`, for example a failure that
 excuses every demand) sets no limit. A question none of whose judged cases is
@@ -204,6 +208,15 @@ named `bound` to the placement model. Two paths of 11 carry an offer of
 10, and the worst case is the `bd` cut. With `bd` down, the
 physical limit is 11/10, a multiple of the question's resolution 1/100, so
 the search records that scale.
+
+Inspect the named outcome's cases for `scale`, `bound`, `stop_reason`
+and `best_probe`. The published outcome's `evidence` includes the ordered
+probe history. With two independent 100 Gb/s paths and an 80 Gb/s offer,
+the healthy maximum is 5/2 and the maximum after one cut is 5/4 on a
+grid containing both. When a fit stops at `up_to` or `offer_range`,
+`case.scale` gives the established lower bound. For example, with
+`up_to: 1` the fitting case can have `case.scale == 1`,
+`case.stop_reason == "up_to"` and `case.bound is None`.
 
 The search excuses traffic whose own source or destination is down. It rounds
 each probe's offer up to whole units of `q` and tests it against capacities

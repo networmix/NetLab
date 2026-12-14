@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from collections.abc import Mapping
-from hashlib import sha256
 from math import hypot
 from typing import Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -293,15 +292,8 @@ class DcBbVisualizer(GraphVisualizer):
         return None
 
 
-def topology(record: dict) -> DcBbVisualizer:
+def topology(model: nm.Model) -> DcBbVisualizer:
     """Project the recorded effective model to physical wires, preserving parallel links."""
-    proof = record["provenance"]["model"]
-    document = proof["document"]
-    if f"sha256:{sha256(document.encode('utf-8')).hexdigest()}" != proof["sha256"]:
-        raise ValueError("The effective model digest does not match the record")
-    model = nm.build_model(nm.read_document(document, name="the recorded model"))
-    if nm.view_digest(model) != proof["view_digest"]:
-        raise ValueError("The effective model view does not match the record")
     graph = nx.MultiGraph()
     nodes = model.nodes
     nodes_attrs = nodes.column("attrs")

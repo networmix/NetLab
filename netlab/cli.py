@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING
 from .log_config import configure_from_env, set_global_log_level
 
 if TYPE_CHECKING:
-    from .jobs import JobRecord, ModelJob
-    from .metrics.model import Checked, DelayCase, WorstCase
+    from .jobs import ModelJob
+    from .metrics.model import DelayCase, WorstCase
+    from .results import Batch, Run
 
 _DEADLINE = (
     "The timeout applies to TopoGen recipe execution and to the model job. "
@@ -88,6 +89,11 @@ def _verdict_text(answer: dict, study: dict, judged: list[dict]) -> str:
 def _scale_text(worst: WorstCase | None) -> str:
     if worst is None:
         return "every multiple fits"
+    if worst.stop_reason in ("up_to", "offer_range"):
+        text = (
+            "no scale fits" if worst.scale is None else f"scale at least {worst.scale}"
+        )
+        return f"{text} ({worst.stop_reason})"
     return "no scale fits" if worst.scale is None else f"scale {worst.scale}"
 
 
@@ -117,32 +123,19 @@ def _delay_text(worst: DelayCase | None, answer: dict) -> str:
     )
 
 
-def _answer_line(
-    record: dict, outcome: dict, checked: Checked | None = None
-) -> str | None:
-    """A placement verdict or a max_scale answer in one line; ``None`` for others.
-
-    The record is checked first, unless ``checked`` holds the result of that
-    check; the line then reads each study's validated cases once.
-    """
+def _answer_line(result: Run, name: str) -> str | None:
+    """Render a checked placement verdict or scale in one line."""
     from .metrics.model import (
-        _checked,
         _delay_cases,
         _judged,
         _least,
         _scale_minima,
-        _typed_answer,
     )
 
-    if checked is None:
-        checked = _checked(record)
-    if checked is None or outcome["status"] != "answered":
+    answer = result._answers.get(name)
+    if answer is None or answer["type"] not in ("placement", "max_scale"):
         return None
-    name, kind = outcome["name"], outcome["observation"]["kind"]
-    if kind not in ("placement", "max_scale"):
-        return None
-    answer = _typed_answer(checked, name, kind)
-    if kind == "placement":
+    if answer["type"] == "placement":
         # A bounded placement keeps its verdict; one without bounds has none.
         if "verdict" not in answer:
             return None
@@ -210,10 +203,16 @@ def _seeded_models(
     draw with the seed; every other question, and a gate a plan asks, keeps
     the seed its model writes.
     """
-    from netlab_model import State, model_document, read_model
+    from netlab_model import State, model_document, question_order, read_model
+
+    from .results import _resolve
 
     model = read_model(path)
-    selected = set(names) or set(model.questions.addresses)
+    selected = (
+        {_resolve(model, selector) for selector in names}
+        if names
+        else set(question_order(model))
+    )
     kinds = model.questions.column("type")
     iterations = model.questions.get_column("iterations")
     drawn = [
@@ -235,46 +234,40 @@ def _seeded_models(
     return documents
 
 
-def _show_jobs(
-    jobs: list[ModelJob], records: dict[str, JobRecord], *, identify_rows: bool
-) -> None:
-    from .metrics.model import _checked
-    from .run_record import _complete_time_window, _time_runs
+def _show_jobs(jobs: list[ModelJob], batch: Batch, *, identify_rows: bool) -> None:
+    from .run_record import _complete_time_window
 
     unsuccessful = False
     for job in jobs:
-        record = records[job.row]
+        result = batch[job.row]
         prefix = f"{job.row}: " if identify_rows else ""
-        # Each completed record is checked once, before any of its lines.
-        try:
-            checked, failure = _checked(record), None
-        except ValueError as error:
-            checked, failure = None, error
         print(job.output)
-        unsuccessful |= record["status"] != "completed"
-        for issue in record["issues"]:
+        unsuccessful |= result.status != "completed"
+        for issue in result.issues:
             print(f"{prefix}{_issue_text(issue)}", file=sys.stderr)
-        if failure is not None:
-            unsuccessful = True
-            print(f"{prefix}{failure}", file=sys.stderr)
-            continue
-        for question in record["questions"]:
-            name, status = question["name"], question["status"]
-            if status != "answered":
+        for name in result:
+            outcome = result[name]
+            if outcome.status != "answered":
                 unsuccessful = True
-                details = [_issue_text(issue) for issue in question["issues"]]
-                message = ", ".join(details or question["missing_inputs"]) or status
+                details = [_issue_text(issue) for issue in outcome.issues]
+                message = (
+                    ", ".join(details)
+                    if details
+                    else f"missing answers: {', '.join(outcome.missing_inputs)}"
+                )
                 print(f"{prefix}{name}: {message}", file=sys.stderr)
-            elif (answer := question["observation"])["kind"] == "loss_over_time":
-                for _, row in _time_runs(answer):
-                    if not _complete_time_window(row):
-                        unsuccessful = True
-                        print(
-                            f"{prefix}{name}: {row['run']['status']}", file=sys.stderr
-                        )
-            elif checked is not None:
+            elif outcome.type == "loss_over_time":
+                for study in result._answers[name]["result"]["studies"]:
+                    for row in study["runs"]:
+                        if not _complete_time_window(row):
+                            unsuccessful = True
+                            print(
+                                f"{prefix}{name}: {row['run']['status']}",
+                                file=sys.stderr,
+                            )
+            else:
                 try:
-                    line = _answer_line(record, question, checked)
+                    line = _answer_line(result, name)
                 except ValueError as error:
                     unsuccessful = True
                     print(f"{prefix}{name}: {error}", file=sys.stderr)
@@ -287,6 +280,7 @@ def _show_jobs(
 
 def _cmd_model(args: argparse.Namespace) -> None:
     from .jobs import ModelJob, run_jobs
+    from .run_record import _PublicationError
 
     parser: argparse.ArgumentParser = args.parser
     source: Path = args.source
@@ -330,20 +324,17 @@ def _cmd_model(args: argparse.Namespace) -> None:
                     output=args.output_dir / f"{stem}.run.json",
                     names=names,
                     timeout=deadline,
+                    recipe=path if build else (),
                 )
             )
-        if build:
-            from .pipeline import _public_steps, run_pipeline
-
-            records = run_pipeline(
-                zip(jobs, paths, strict=True),
-                steps=_public_steps(),
-                processes=args.jobs,
-                build_timeout=deadline,
+        try:
+            batch = run_jobs(
+                jobs, processes=args.jobs, build_timeout=deadline if build else None
             )
-        else:
-            records = run_jobs(jobs, processes=args.jobs)
-        _show_jobs(jobs, records, identify_rows=directory or build)
+        except (OSError, _PublicationError) as error:
+            print(error, file=sys.stderr)
+            raise SystemExit(1) from None
+        _show_jobs(jobs, batch, identify_rows=directory or build)
     except KeyboardInterrupt:
         print("Interrupted", file=sys.stderr)
         raise SystemExit(130) from None

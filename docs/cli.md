@@ -9,8 +9,12 @@ environment](development.md) active. The inputs come from the
 `netlab run MODEL_OR_DIR --output-dir OUT` answers questions in an authored
 NetLab-Model file or in a directory of models. A directory contributes its
 immediate `.yaml`, `.yml` and `.json` files, except recipe files and
-`*.run.json` records. Repeat `--question NAME` to select the same questions
-from each model. Without a selection, each model supplies its own questions.
+`*.run.json` records. Repeat `--question SELECTOR` to select the same
+questions from each model. Each selector must identify one model question,
+such as `/healthy` or `'**/grow'` when there is one matching nested
+question. NetLab runs the selected questions and their prerequisites in
+model order. Omit the selection to run every leaf question. See
+[question selection](python.md#select-questions).
 
 Run a valid model alongside one with a negative link capacity.
 
@@ -19,10 +23,10 @@ mkdir -p build/cli/models
 cp tests/data/models/placement_diamond.yaml build/cli/models/good.yaml
 sed 's/ab: {ends: \[A, B\], capacity: 11}/ab: {ends: [A, B], capacity: -1}/' \
   build/cli/models/good.yaml > build/cli/models/bad.yaml
-netlab run build/cli/models --question healthy --jobs 2 --output-dir build/cli/records
+netlab run build/cli/models --question /healthy --jobs 2 --output-dir build/cli/records
 ```
 
-`good.run.json` records delivery of all 10 units. `bad.run.json` records a
+`good.run.json` records delivery of all 10 Gb/s. `bad.run.json` records a
 refusal at the negative link capacity. The command reports the bad row and
 exits with code 1. Both files are under `build/cli/records`.
 
@@ -55,6 +59,8 @@ line gives the answer and, when more than one case is judged, the case
 with the least scale. A case in which every multiple fits, such as a failure
 that excuses every demand, sets no limit. With several studies it adds the
 least scale of each, or `every multiple fits` for a study with no limited case.
+A search that reaches its `up_to` or offer-range limit with a fit
+prints `scale at least` with its lower bound and stop reason.
 The `two_sets` question of `tests/data/models/backup_path.yaml` prints this line.
 
 ```text
@@ -103,13 +109,26 @@ YAML
 netlab build build/cli/recipes/metro.recipe.yaml --deadline 15 --output-dir build/cli/records
 ```
 
-`build/cli/records/metro.run.json` contains the geography step and its input
-digest, the effective model in `provenance.model.document`, and the answers.
-It adds metro A and still delivers 10 units for `healthy`. The available
-steps are `geography`, `geography_from_census`, `sites`, `site_links`,
-`traffic`, `sizing`, `ports`, `wiring` and `equipment`. Use the Python
-pipeline to supply your own steps. Reading a saved geography works with
-the base installation. For Census generation, gravity traffic or hose
+`build/cli/records/metro.run.json` contains the checked effective model and
+the geography step and its input digest. It adds metro A and still delivers
+10 Gb/s for `healthy`. Open the file in Python to read that delivery.
+
+```python
+from pathlib import Path
+
+from netlab import read_run
+
+metro = read_run(Path("build/cli/records/metro.run.json"))
+(healthy,) = metro["healthy"].cases
+delivery = healthy.delivered["d"]
+print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
+```
+
+The available steps are `geography`, `geography_from_census`, `sites`,
+`site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
+Pass `steps` to Python's `run_jobs` to supply your own step registry.
+Reading a saved geography works with the base installation. For Census
+generation, gravity traffic or hose
 traffic, run `python -m pip install 'netlab-topogen[geography]'`.
 
 ## Published records and exit codes
@@ -123,8 +142,12 @@ input directory and overlapping inputs and outputs are usage errors
 to building and answering.
 
 Each row is published when it finishes, including refusals and timeouts.
-The command exits with 0 when all rows succeed or 1 when a row fails, a
-question goes unanswered or a time run stops early. Ctrl-C exits with 130
+A completed row can have both answered and unanswered questions.
+`read_run` checks the record and exposes each outcome with its status
+and any reason. The command exits with 0 when all rows complete and
+answer every question they run, or 1 for an unsuccessful row, an
+unanswered question or an incomplete time window. A violated bound is
+a completed answer. Ctrl-C exits with 130
 and preserves published records, including any previous record for an
 unfinished row. See [time runs](../docs/time_runs.md) for running one model
 with several draw seeds.

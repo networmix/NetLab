@@ -46,23 +46,26 @@ metrics:
 ```
 
 The readings are `max_scale` and `bandwidth_area` (`placement_bandwidth`'s
-area) of a named question, and the priced `power` and `capex` of the model,
+exact area) of a named question, and the priced `power` and `capex` of the model,
 which turn on `price_equipment`. A `bandwidth_area` metric of a question with
 several failure studies must name one, for example
 `{reading: bandwidth_area, question: q, study: cut}`. NetLab locates a
-missing name at the metric. The area uses the whole distribution of
-delivery across events. Constraints compare exact values (`>=`, `<=`,
+missing name at the metric and refuses a study name shared by multiple
+maintenance states. The area uses the whole distribution of delivery
+across events. Constraints compare exact values (`>=`, `<=`,
 `==`). Write a decimal limit such as `39.9999999999999999`, which stays
 below 40, or a quoted fraction such as `"2/3"`. `040.00` is 40. An unquoted
 `017` is refused because YAML reads it two ways. The bandwidth area uses
-the record's exact delivery units. A candidate that fails a constraint is
+the exact share of healthy delivery for each event, capped at one.
+A candidate that fails a constraint is
 `infeasible`. The best feasible candidate is chosen on exact scores, with
 ties going to the earliest candidate. A metric with no value, such as a
 `max_scale` question where no scale fits, makes the entry a
 `validation_error` with the reason. Before any candidate runs, the model built
-from the default values, its recipe included, must ask each named question with
-the right type, and an objective that reads one question as two types is
-refused.
+from the default values, its recipe included, must resolve each selector
+to one question of the required type. For example, `/night/grow` selects
+the nested question and `'**/grow'` works if there is exactly one match.
+An objective that reads one question as two types is refused.
 
 ## Start and resume a search
 
@@ -104,8 +107,9 @@ recipe and declared input files. The log's `inputs` identify the model
 as written by NetLab-Model
 (`model document`), the recipe in step order (`recipe`) and each file's
 bytes (`file <path>`). Reordering steps or routes can invalidate a result.
-If a worker reads different file contents from those recorded at
-submission, the candidate gets no score.
+NetLab checks the actual build and solve file reads from the published run
+against the digests taken at submission. If a worker reads different file
+contents, the candidate gets no score.
 
 NetLab checks each JSON entry in `experiment_log.jsonl` and the notes
 logs in `memory/` on read and before writing. A repeated key, invalid

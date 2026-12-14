@@ -23,6 +23,18 @@ def _exact(value: int | str) -> Exact:
     return value if isinstance(value, int) else Fraction(value)
 
 
+def _covered_loss(row: dict) -> Fraction | None:
+    """Sum each leaf's loss for the observed period of a checked time run."""
+    run = row["run"]
+    if run.get("status") == "incomplete_baseline":
+        return None
+    covered = run["covered"]
+    return sum(
+        (Fraction(leaf["volume"]) for leaf in row["loss"] if leaf["period"] == covered),
+        Fraction(0),
+    )
+
+
 def time_metrics(document: Mapping[str, object]) -> dict[str, list[TimeMetrics]]:
     """Each time question's metrics, one per study, from a NetLab-Model answers document.
 
@@ -56,12 +68,8 @@ def _study_metrics(study: dict) -> TimeMetrics:
             continue
         weight_total += weight
         covered = row["run"]["covered"]
-        if covered == [0, row["run"]["horizon"]]:
-            loss = sum(
-                _exact(leaf["volume"])
-                for leaf in row["loss"]
-                if leaf["period"] == covered
-            )
+        loss = _covered_loss(row) if covered == [0, row["run"]["horizon"]] else None
+        if loss is not None:
             weighted += weight * loss
             worst = max(worst, loss)
         else:
@@ -73,6 +81,8 @@ def _study_metrics(study: dict) -> TimeMetrics:
             latest = max(latest, _exact(start))
     if not weight_total:
         return TimeMetrics(None, None, None)
+    if isinstance(worst, Fraction) and worst.denominator == 1:
+        worst = worst.numerator
     return TimeMetrics(
         worst if loss_established else None,
         weighted / weight_total if loss_established else None,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
@@ -16,14 +18,12 @@ import yaml
 from ngraph.frontend import run
 
 import netlab
+from netlab import read_run
 from netlab.artifacts import fingerprint
 from netlab.cli import _answer_line
 from netlab.failure_law import Rate, build_failure_policies
 from netlab.jobs import ModelJob, _publish, _snapshots, run_jobs
 from netlab.metrics.model import WorstCase, max_scale_factor, scale_worst_case
-from netlab.pipeline import run_pipeline
-from netlab.run_record import run_key
-from netlab.simulation import run_model
 from tests.record_samples import with_wheel_identities
 from tests.test_failure_law import _STUB_MODES, _STUB_RATES, _stub
 from tests.test_jobs import _deliveries, _snap
@@ -91,8 +91,10 @@ def test_snap_content_prevents_reusing_zero_for_ten(tmp_path):
     right_forwarding[1].update(node="C", next_hops=[{"link": "cd"}])
     job = ModelJob("same", doc, tmp_path / "left.json", names=("replay",), workers=1)
     other = replace(job, output=tmp_path / "right.json")
-    a = run_jobs([replace(job, results=(left,))])["same"]
-    b = run_jobs([replace(other, results=(right,))])["same"]
+    run_jobs([replace(job, results=(left,))])
+    run_jobs([replace(other, results=(right,))])
+    a = json.loads(job.output.read_text())
+    b = json.loads(other.output.read_text())
     # Each complete path has capacity 11, above the offer of 10. Only A-C-D
     # survives the cut. Replay does not choose a new next hop for the A-B-D table.
     assert _deliveries(a, "replay") == [10, 0]
@@ -139,28 +141,26 @@ def test_snap_content_prevents_reusing_zero_for_ten(tmp_path):
         names=tuple(a["settings"]["names"]),
         workers=a["settings"]["workers"],
     )
-    repeated = run_jobs([replay])[replay.row]
+    run_jobs([replay])
+    repeated = json.loads(replay.output.read_text())
     assert _deliveries(repeated, "replay") == [10, 0]
     assert a["questions"][0]["observation"] == repeated["questions"][0]["observation"]
-    a, b = (
+    first, second = (
         _publish(job, with_wheel_identities(a)),
         _publish(other, with_wheel_identities(b)),
     )
-    assert a["reuse_key"] and b["reuse_key"] and a["reuse_key"] != b["reuse_key"]
-    assert json.loads(job.output.read_text(encoding="utf-8")) == a
-    assert json.loads(other.output.read_text(encoding="utf-8")) == b
+    assert first.reuse_key and second.reuse_key and first.reuse_key != second.reuse_key
+    assert read_run(job.output).reuse_key == first.reuse_key
+    assert read_run(other.output).reuse_key == second.reuse_key
 
-    def without_table_content(record):
-        # Abbreviated, deliberately wrong key on these otherwise identical runs.
-        stripped = deepcopy(record)
-        table = stripped["provenance"]["tables"][0]
-        table["content_sha256"] = tables[0]["content_sha256"]
-        table["content"] = tables[0]["content"]
-        return run_key(stripped)
-
-    bad_cache = {without_table_content(a): a}
-    wrongly_reused = bad_cache[without_table_content(b)]
-    assert _deliveries(wrongly_reused, "replay")[1] == 0 != _deliveries(b, "replay")[1]
+    changed = json.loads(other.output.read_text())
+    changed["provenance"]["tables"][0]["content"] = tables[0]["content"]
+    other.output.write_text(json.dumps(changed))
+    with pytest.raises(
+        ValueError,
+        match=r"provenance.tables\[0\].content does not match content_sha256",
+    ):
+        read_run(other.output)
 
 
 @pytest.fixture
@@ -220,9 +220,10 @@ def _cases(answer: dict) -> list[dict]:
 
 
 def test_model_job_records_each_max_scale_search_on_the_question_grid(scale_job):
-    record = run_jobs([scale_job])[scale_job.row]
-    assert record["status"] == "completed", record["issues"]
-    assert json.loads(scale_job.output.read_text(encoding="utf-8")) == record
+    result = run_jobs([scale_job])[scale_job.row]
+    record = json.loads(scale_job.output.read_text())
+    assert result.status == record["status"] == "completed", result.issues
+    assert list(result) == ["most", "none"]
     assert [(q["name"], q["status"]) for q in record["questions"]] == [
         ("most", "answered"),
         ("none", "answered"),
@@ -284,8 +285,10 @@ def test_model_job_records_each_max_scale_search_on_the_question_grid(scale_job)
 
 
 def test_any_change_to_the_search_evidence_stops_reuse(scale_job):
-    record = with_wheel_identities(run_jobs([scale_job])[scale_job.row])
-    assert run_key(record)
+    run_jobs([scale_job])
+    eligible = with_wheel_identities(json.loads(scale_job.output.read_text()))
+    assert _publish(scale_job, eligible).reuse_key
+    record = json.loads(scale_job.output.read_text())
 
     def changed(change, *, reseal: bool) -> dict:
         copy = deepcopy(record)
@@ -304,14 +307,20 @@ def test_any_change_to_the_search_evidence_stops_reuse(scale_job):
     )
     for edit in proved:
         # Resealed, NetLab-Model refuses a search that does not prove its factor.
-        assert run_key(changed(edit, reseal=True)) is None
+        scale_job.output.write_text(json.dumps(changed(edit, reseal=True)))
+        with pytest.raises(ValueError, match="Question 'most': answers "):
+            read_run(scale_job.output)
     for edit in (
         *proved,
         lambda case: case.update(stop_reason="up_to"),
         lambda case: case["history"][0]["totals"].update(delivered_units=1),
     ):
         # Unsealed, the request digest no longer matches the document.
-        assert run_key(changed(edit, reseal=False)) is None
+        scale_job.output.write_text(json.dumps(changed(edit, reseal=False)))
+        with pytest.raises(
+            ValueError, match="Question 'most': (answers |observation.document)"
+        ):
+            read_run(scale_job.output)
 
 
 def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
@@ -352,8 +361,8 @@ def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
         request = nm.ask(model, "bound")
         direct = nm.attach(model, request, run(request, workers=1))
         assert direct.scalar == scale
-        record = records[row]
-        assert json.loads((tmp_path / f"{row}.json").read_bytes()) == record
+        record = json.loads((tmp_path / f"{row}.json").read_bytes())
+        assert list(records[row]) == ["bound", "placed"]
         assert [q["name"] for q in record["questions"]] == ["bound", "placed"]
         bound, placed = _answer(record, "bound"), _answer(record, "placed")
         assert Fraction(bound["result"]["scale"]) == scale
@@ -369,7 +378,7 @@ def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
             offered,
             offered,
         )
-    saved = records["coarse"]
+    saved = json.loads((tmp_path / "coarse.json").read_text())
     path = tmp_path / "effective.yaml"
     path.write_text(saved["provenance"]["model"]["document"], encoding="utf-8")
     replay = ModelJob(
@@ -379,7 +388,8 @@ def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
         names=tuple(saved["settings"]["names"]),
         workers=saved["settings"]["workers"],
     )
-    repeated = run_jobs([replay])[replay.row]
+    run_jobs([replay])
+    repeated = json.loads(replay.output.read_text())
     assert [q["observation"] for q in saved["questions"]] == [
         q["observation"] for q in repeated["questions"]
     ]
@@ -388,7 +398,8 @@ def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
 def test_a_search_that_stops_at_up_to_keeps_its_last_step(scale_job):
     document = deepcopy(scale_job.model)
     document["questions"]["most"]["up_to"] = 2
-    record = run_jobs([replace(scale_job, model=document)])[scale_job.row]
+    run_jobs([replace(scale_job, model=document)])
+    record = json.loads(scale_job.output.read_text())
     healthy = _cases(_answer(record, "most"))[0]
     # The healthy links carry 10 of the offer 4 x 5/2, but the grid ends at 2.
     assert (healthy["scale"], healthy["stop_reason"]) == (2, "up_to")
@@ -403,7 +414,8 @@ def test_a_search_that_stops_at_up_to_keeps_its_last_step(scale_job):
 def test_a_search_records_an_offer_out_of_range_without_a_feasible_step(scale_job):
     document = deepcopy(scale_job.model)
     document["questions"]["most"]["resolution"] = 1e30
-    record = run_jobs([replace(scale_job, model=document)])[scale_job.row]
+    run_jobs([replace(scale_job, model=document)])
+    record = json.loads(scale_job.output.read_text())
     healthy = _cases(_answer(record, "most"))[0]
     (probe,) = healthy["history"]
     assert (healthy["scale"], healthy["stop_reason"], healthy["best_probe"]) == (
@@ -416,10 +428,10 @@ def test_a_search_records_an_offer_out_of_range_without_a_feasible_step(scale_jo
     assert refusal["reason"] == "amount"
     assert Fraction(refusal["value"]) == 4 * 10**30
     assert refusal["units"] == 4 * 10**30 * 128
-    assert run_key(with_wheel_identities(record))
+    assert _publish(scale_job, with_wheel_identities(record)).reuse_key
 
 
-def _open_scale(tmp_path, **report) -> dict:
+def _open_scale(tmp_path, **report):
     """A scale question whose case without D excuses its only demand, A to D."""
     doc = {
         "network": {
@@ -446,13 +458,13 @@ def _open_scale(tmp_path, **report) -> dict:
     settings = netlab.readings(report) if report else {}
     job = ModelJob("open", doc, tmp_path / "open.json", workers=1, **settings)
     record = run_jobs([job])["open"]
-    assert record["status"] == "completed", record["issues"]
+    assert record.status == "completed", record.issues
     return record
 
 
 def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
     record = _open_scale(tmp_path)
-    answer = _answer(record, "most")
+    answer = _answer(json.loads((tmp_path / "open.json").read_text()), "most")
     lost = answer["result"]["studies"][0]["cases"][1]
     # Without D nothing is asked, so every multiple fits: no scale, no bound.
     assert [lost[key] for key in ("scale", "stop_reason", "bound", "best_probe")] == [
@@ -465,10 +477,10 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
     # Link ad carries 6 of the offer 4: the limited cases fit 3/2.
     assert answer["result"]["scale"] == "3/2"
     assert scale_worst_case(record, "most") == WorstCase(
-        "lose-d", [], 0, [], Fraction(3, 2)
+        "lose-d", [], 0, [], Fraction(3, 2), "resolution"
     )
     assert max_scale_factor(record, "most") == Fraction(3, 2)
-    assert _answer_line(record, record["questions"][0]) == (
+    assert _answer_line(record, "most") == (
         "scale 3/2 (worst: case 0 under lose-d, no failure); "
         "scale 3/2 under lose-d; scale 3/2 under lose-ab"
     )
@@ -487,7 +499,9 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     }
     # NetLab-Model's document check has no model, so it accepts a healthy case
     # in which every multiple fits; only the demands' rates rule it out.
-    (outcome,) = record["questions"]
+    path = tmp_path / "open.json"
+    wire = json.loads(path.read_text())
+    (outcome,) = wire["questions"]
     document = outcome["observation"]["document"]
     healthy = document["answers"][0]["result"]["studies"][0]["cases"][0]
     del healthy["rows"], healthy["totals"]
@@ -495,13 +509,17 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
         scale=None, stop_reason="unbounded", bound=None, best_probe=None, history=[]
     )
     outcome["expected"]["answer_sha256"] = fingerprint(document)
+    del wire["content_sha256"]
+    wire["content_sha256"] = fingerprint(wire)
+    path.write_text(json.dumps(wire))
+    record = read_run(path)
     assert netlab.measure(record, report=report)["alpha_star"] == {
         "status": "not established",
         "reason": "Question 'most' healthy case fits every multiple of its grid; "
         "it has no largest scale",
     }
     # The study then sets no limit; the other study's healthy case is the worst.
-    assert _answer_line(record, outcome) == (
+    assert _answer_line(record, "most") == (
         "scale 3/2 (worst: case 0 under lose-ab, no failure); "
         "every multiple fits under lose-d; scale 3/2 under lose-ab"
     )
@@ -515,7 +533,9 @@ def test_diamond_search_finds_exact_healthy_bound_and_places_it():
         bound={"type": "max_scale", "resolution": 0.01, "demands": "d"},
         scaled={"type": "placement", "demands": "d", "scale": "bound"},
     )
-    bound, scaled = run_model(nm.build_model(doc), names="scaled", workers=1).questions
+    result = netlab.run(nm.build_model(doc), names="/scaled", workers=1)
+    assert tuple(result) == ("bound", "scaled")
+    bound, scaled = result["bound"], result["scaled"]
     # Two independent paths carry 11 each for a base offer of 10.
     assert bound.answer.scalar == Fraction(11, 5)
     assert scaled.answer.studies[0].value("delivered", 0) == [22]
@@ -528,7 +548,8 @@ def test_timed_snapshot_records_original_case_and_moment(tmp_path):
     job = ModelJob(
         "same", DIAMOND, tmp_path / "row.json", names=("healthy",), workers=1
     )
-    original = with_wheel_identities(run_jobs([job])[job.row])
+    run_jobs([job])
+    original = with_wheel_identities(json.loads(job.output.read_text()))
     ids = []
     for moment in (Fraction(3, 2), Fraction(5, 2)):
         study = nm.TimeRunResult(
@@ -548,8 +569,9 @@ def test_timed_snapshot_records_original_case_and_moment(tmp_path):
         ]
         assert captured["producer"] == "hand"
         record = deepcopy(original)
+        record["provenance"]["results_count"] = 1
         record["provenance"]["tables"] = [captured]
-        ids.append(run_key(record))
+        ids.append(_publish(job, record).reuse_key)
     assert None not in ids and ids[0] != ids[1]
 
 
@@ -580,10 +602,11 @@ def test_stub_rate_table_and_common_total_survive_publication(tmp_path):
             },
         }
         output = job.output.with_name(f"stub-{index}.json")
-        record = run_jobs(
+        result = run_jobs(
             [replace(job, model=doc, output=output, failure_laws={"mix": law})]
         )[job.row]
-        assert json.loads(output.read_text()) == record
+        record = json.loads(output.read_text())
+        assert result.status == record["status"]
         records.append(record)
         # Cable rate 5 or 7, segment lengths 10+30, eight ports, one device,
         # two cards, and no fabric. Only the peer reaches 101 or 103.
@@ -618,12 +641,13 @@ def test_stub_rate_table_and_common_total_survive_publication(tmp_path):
         }
         assert record["questions"][0]["failure_seeds"] == [11]
     a, b = (with_wheel_identities(record) for record in records)
-    assert run_key(a) and run_key(b) and run_key(a) != run_key(b)
+    keys = [_publish(job, record).reuse_key for record in (deepcopy(a), deepcopy(b))]
+    assert all(keys) and keys[0] != keys[1]
     changed = deepcopy(a)
     changed["provenance"]["failure_laws"]["mix"]["rates_sha256"] = b["provenance"][
         "failure_laws"
     ]["mix"]["rates_sha256"]
-    assert run_key(a) != run_key(changed)
+    assert keys[0] != _publish(job, changed).reuse_key
 
 
 def _add_capacity(model, *, delta, adjustment):
@@ -655,14 +679,16 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
         tmp_path / "more.json",
         coordinates={"design": "larger", "seed": 7},
         metrics={"capacity": "1"},
+        recipe=({"add": {"delta": 1, "adjustment": adjustment}},),
     )
-    record = run_pipeline(
-        [(job, [{"add": {"delta": 1, "adjustment": adjustment}}])],
+    result = run_jobs(
+        [job],
         steps={
             "add": Step(_add_capacity, writes=("network.links",), files=("adjustment",))
         },
     )[job.row]
-    assert json.loads(job.output.read_text()) == record
+    record = json.loads(job.output.read_text())
+    assert result.coordinates == record["coordinates"]
     assert record["coordinates"] == {"design": "larger", "seed": 7}
     assert record["provenance"]["metrics"] == {"capacity": "1"}
     packages = record["provenance"]["packages"]
@@ -688,7 +714,14 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
             "kind": "model",
             "path": str(source),
             "sha256": "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest(),
-        }
+        },
+        {
+            "kind": "step",
+            "path": str(adjustment),
+            "step": 0,
+            "parameter": "adjustment",
+            "sha256": "sha256:" + hashlib.sha256(adjustment.read_bytes()).hexdigest(),
+        },
     ]
     (step,) = record["build"]["steps"]
     assert step["name"] == "add" and step["parameters"] == {"delta": 1}
@@ -706,24 +739,39 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
     assert [pair["result"]["delivered_units"] for pair in case["pairs"]] == [8]
     assert 0 <= step["duration"] <= record["build"]["duration"]
     assert 0 <= question["duration"] <= record["duration"]
-    record = _publish(job, with_wheel_identities(record))
-    key = record["reuse_key"]
-    assert json.loads(job.output.read_text(encoding="utf-8")) == record
-    changed = deepcopy(record)
+    installed = _publish(job, with_wheel_identities(record))
+    key = installed.reuse_key
+    assert key and read_run(job.output).reuse_key == key
+    previous = job.output.read_bytes()
+    for damage, problem in (
+        ("steps", "missing build steps"),
+        ("binding", "step bindings"),
+    ):
+        invalid = json.loads(previous)
+        if damage == "steps":
+            invalid["build"]["steps"] = []
+        else:
+            invalid["build"]["input_files"][1]["sha256"] = "sha256:" + "0" * 64
+        with pytest.raises(ValueError, match=problem):
+            _publish(job, invalid)
+        assert job.output.read_bytes() == previous
+    changed = json.loads(job.output.read_text())
     changed["build"]["steps"][0]["duration"] = 3
     changed["questions"][0]["duration"] = 5
-    assert run_key(changed) == key
+    assert _publish(job, changed).reuse_key == key
     changed["settings"]["workers"] += 1
-    assert run_key(changed) != key
+    assert _publish(job, changed).reuse_key != key
 
 
 def test_record_keys_hash_file_contents_and_require_known_package_identity(tmp_path):
     source = tmp_path / "source.yaml"
     source.write_bytes(DIAMOND.read_bytes())
     job = ModelJob("same", source, tmp_path / "row.json", names=("healthy",), workers=1)
-    before = run_jobs([job])[job.row]
+    run_jobs([job])
+    before = json.loads(job.output.read_text())
     source.write_bytes(source.read_bytes() + b"# Same model, different bytes.\n")
-    after = run_jobs([job])[job.row]
+    run_jobs([job])
+    after = json.loads(job.output.read_text())
     assert _deliveries(before, "healthy") == _deliveries(after, "healthy") == [10]
     a, b = before["provenance"], after["provenance"]
     assert a["model"] == b["model"]
@@ -735,33 +783,46 @@ def test_record_keys_hash_file_contents_and_require_known_package_identity(tmp_p
         }
     ]
     before, after = with_wheel_identities(before), with_wheel_identities(after)
-    assert run_key(before) and run_key(after) and run_key(before) != run_key(after)
+    first, second = (_publish(job, item).reuse_key for item in (before, after))
+    assert first and second and first != second
     changed = deepcopy(after)
     changed["provenance"]["packages"]["ngraph"]["record_sha256"] = "1" * 64
-    assert run_key(changed) != run_key(after)
+    assert _publish(job, changed).reuse_key != second
     changed["provenance"]["packages"]["ngraph"]["record_sha256"] = None
-    assert run_key(changed) is None
+    assert _publish(job, changed).reuse_key is None
 
 
 def test_reuse_key_rejects_modified_and_partial_records(tmp_path):
     job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("stale",), workers=1)
-    record = run_jobs([job])[job.row]
-    record = _publish(job, with_wheel_identities(record))
-    key = record["reuse_key"]
+    run_jobs([job])
+    raw = json.loads(job.output.read_text())
+    key = _publish(job, with_wheel_identities(raw)).reuse_key
+    previous = job.output.read_bytes()
+    record = json.loads(previous)
     assert key and _deliveries(record, "stale") == [10, 5]
     _, cut = _cases(_answer(record, "stale"))
     cut["demands"][0]["delivered_units"] = 0
-    assert run_key(record) is None
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="Question 'stale': answers "):
+        read_run(job.output)
     cut["demands"][0]["delivered_units"] = 5
-    assert run_key(record) == key
+    job.output.write_text(json.dumps(record))
+    assert read_run(job.output).reuse_key == key
     cut.pop("rows")
-    assert run_key(record) is None
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="Question 'stale': answers "):
+        read_run(job.output)
+    refused = run_jobs([replace(job, names="absent")])[job.row]
+    assert refused.status == "refused" and refused.reuse_key is None
+    assert read_run(job.output).status == "refused"
+    assert job.output.read_bytes() != previous
 
 
 def test_legacy_static_case_does_not_pass_the_reuse_checks(tmp_path):
     job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("stale",), workers=1)
-    record = with_wheel_identities(run_jobs([job])[job.row])
-    assert run_key(record)
+    run_jobs([job])
+    record = with_wheel_identities(json.loads(job.output.read_text()))
+    assert _publish(job, record).reuse_key
     _, case = _cases(_answer(record, "stale"))
     case.pop("drop")
     case.pop("circuits")
@@ -772,17 +833,248 @@ def test_legacy_static_case_does_not_pass_the_reuse_checks(tmp_path):
         down_circuits=[],
         causes=[["cut-bd", "bd"]],
     )
-    assert run_key(record) is None
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="Question 'stale': answers "):
+        read_run(job.output)
 
 
 def test_unknown_selection_is_a_located_refusal_in_both_records(tmp_path):
     model = nm.read_model(DIAMOND)
-    typed = run_model(model, names="absent")
-    assert typed.questions == () and typed.refusals
-    (refused,) = typed.refusals
+    typed = netlab.run(model, names="absent")
+    assert list(typed) == [] and typed.issues
+    (refused,) = typed.issues
     job = ModelJob("no", DIAMOND, tmp_path / "no.json", names=("absent",), workers=1)
     record = run_jobs([job])[job.row]
-    assert record["status"] == "refused" and record["reuse_key"] is None
-    assert record["issues"][0]["rule"] == refused.rule
-    assert "absent" in record["issues"][0]["message"]
-    assert record["issues"][0]["places"]
+    assert record.status == "refused" and record.reuse_key is None
+    assert record.issues[0]["rule"] == refused["rule"]
+    assert "absent" in record.issues[0]["message"]
+    assert record.issues[0]["places"]
+
+
+def test_same_path_replacement_breaks_plan_binding_but_preserves_the_saved_run(
+    tmp_path,
+):
+    model = yaml.safe_load(DIAMOND.read_text())
+    model["questions"]["send"] = {
+        "type": "placement",
+        "demands": "d",
+        "failures": "cut-bd",
+        "forwarding": {"table": "snap"},
+    }
+    left = _snap(nm.build_model(model))
+    right = deepcopy(left)
+    forwarding = right["results"]["snap"]["forwarding"]
+    forwarding[0]["next_hops"] = [{"link": "ac"}]
+    forwarding[1].update(node="C", next_hops=[{"link": "cd"}])
+    path = tmp_path / "snap.yaml"
+    old = ModelJob(
+        "same", model, tmp_path / "old.json", names="/send", results=(path,), workers=1
+    )
+    new = replace(old, output=tmp_path / "new.json")
+    path.write_text(yaml.safe_dump(left))
+    before = run_jobs([old])[old.row]
+    netlab.check_row(old, before)
+    assert [case.delivered["d"].amount for case in before["send"].cases] == [10, 0]
+    path.write_text(yaml.safe_dump(right))
+    after = run_jobs([new])[new.row]
+    netlab.check_row(new, after)
+    with pytest.raises(ValueError, match="(input|table|source|results)"):
+        netlab.check_row(new, before)
+    assert [case.delivered["d"].amount for case in after["send"].cases] == [10, 10]
+    path.unlink()
+    assert read_run(old.output)["/send"].cases[1].delivered["d"].amount == 0
+    script = """
+import sys
+from netlab import read_run
+run = read_run(sys.argv[1])
+assert run['/send'].cases[1].delivered['d'].amount == 0
+assert not {'ngraph.frontend', 'netlab_sim.frontend'} & sys.modules.keys()
+"""
+    opened = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", script, str(old.output)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert opened.returncode == 0, opened.stderr
+
+    old_wire, new_wire = (json.loads(job.output.read_text()) for job in (old, new))
+    new_wire["questions"] = old_wire["questions"]
+    new.output.write_text(json.dumps(new_wire))
+    with pytest.raises(ValueError, match="content_sha256"):
+        read_run(new.output)
+
+
+def test_replay_demand_must_equal_its_grouped_pairs(tmp_path):
+    model = yaml.safe_load(DIAMOND.read_text())
+    model["demands"]["d"].update(source=["B", "C"], mode="pairwise")
+    model["questions"]["replay"] = {
+        "type": "placement",
+        "demands": "d",
+        "failures": "cut-bd",
+        "forwarding": {"table": "snap"},
+    }
+    table = _snap(nm.build_model(model))
+    forwarding = table["results"]["snap"]["forwarding"]
+    forwarding.insert(2, {**forwarding[1], "node": "C", "next_hops": [{"link": "cd"}]})
+    job = ModelJob(
+        "group",
+        model,
+        tmp_path / "group.json",
+        names="replay",
+        results=(table,),
+        workers=1,
+    )
+    result = run_jobs([job])[job.row]
+    healthy, cut = read_run(job.output)["replay"].cases
+    assert [leaf.delivered.amount for leaf in healthy.leaves] == [5, 5]
+    assert [leaf.delivered.amount for leaf in cut.leaves] == [0, 5]
+    assert (
+        healthy.delivered["d"].amount
+        == result["replay"].cases[0].delivered["d"].amount
+        == 10
+    )
+    record = json.loads(job.output.read_text())
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    document["answers"][0]["result"]["studies"][0]["cases"][0]["pairs"][0][
+        "delivered_units"
+    ] = 0
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    nm.build_answers(document)
+    previous = job.output.read_bytes()
+    problem = "Question 'replay': .*delivered_units does not match delivered units across replay pairs"
+    with pytest.raises(ValueError, match=problem):
+        _publish(job, deepcopy(record))
+    assert job.output.read_bytes() == previous
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match=problem):
+        read_run(job.output)
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        ("/night/grow", ("night/grow",)),
+        ("**/grow", ("night/grow",)),
+        ("*", None),
+        ("/night", None),
+        ("missing", None),
+        ("night/*", None),
+    ],
+)
+def test_saved_question_selection_uses_model_addresses(tmp_path, names, expected):
+    job = ModelJob(
+        "group",
+        DIAMOND.with_name("question_group.yaml"),
+        tmp_path / "group.json",
+        names=names,
+        workers=1,
+    )
+    result = run_jobs([job])[job.row]
+    opened = read_run(job.output)
+    assert opened.names == (names,)
+    if expected is None:
+        assert result.status == opened.status == "refused"
+        assert not tuple(opened) and opened.issues
+    else:
+        assert result.status == opened.status == "completed"
+        assert tuple(opened) == expected
+        assert opened[names].cases[0].scale == 2
+
+
+def test_scale_links_reject_an_intact_answer_from_another_run(tmp_path):
+    from ngraph import Outputs
+
+    jobs = []
+    for row, cap, quantum in (("one", 1, 1), ("two", 2, "auto"), ("half", 2, 0.5)):
+        model = yaml.safe_load(DIAMOND.read_text())
+        model["units"]["resolution"] = quantum
+        model["questions"].update(
+            most={"type": "max_scale", "demands": "d", "resolution": 0.1, "up_to": cap},
+            scaled={"type": "placement", "demands": "d", "scale": "most"},
+            kept={
+                "type": "placement",
+                "demands": "d",
+                "scale": 1,
+                "forwarding": {"from": "scaled"},
+            },
+        )
+        jobs.append(
+            ModelJob(
+                row,
+                model,
+                tmp_path / f"{row}.json",
+                names=("/scaled", "kept"),
+                workers=1,
+                outputs=Outputs(edge_flows=True),
+            )
+        )
+    batch = run_jobs(jobs)
+    for row, cap in (("one", 1), ("two", 2), ("half", 2)):
+        result = batch[row]
+        assert tuple(result) == ("most", "kept", "scaled")
+        assert result["most"].cases[0].scale == cap
+        assert result["scaled"].cases[0].delivered["d"].amount == 10 * cap
+        assert result["scaled"].q == result["most"].q
+    assert batch["two"]["scaled"].q != batch["half"]["scaled"].q
+    assert _answer_line(batch["two"], "most") == "scale at least 2 (up_to)"
+    assert batch["one"]["kept"].status == "answered"
+    assert batch["two"]["kept"].status == "refused"
+    originals = {job.row: json.loads(job.output.read_text()) for job in jobs}
+    proof = replace(jobs[1], output=tmp_path / "transfer.json")
+    for row, name, problem in (
+        ("one", "scaled", "result.scale expected effective scale 2"),
+        ("one", "kept", "forwarding.from .*uses scale 2, expected 1"),
+        ("half", "scaled", "document q must match rate quantum"),
+    ):
+        damaged = deepcopy(originals["two"])
+        index = damaged["requested_questions"].index(name)
+        damaged["questions"][index] = originals[row]["questions"][index]
+        with pytest.raises(ValueError, match=problem):
+            _publish(proof, deepcopy(damaged))
+        assert not proof.output.exists()
+        proof.output.write_text(json.dumps(damaged))
+        with pytest.raises(ValueError, match=problem):
+            read_run(proof.output)
+        proof.output.unlink()
+
+
+def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
+    from ngraph import Outputs
+
+    model = yaml.safe_load(DIAMOND.read_text())
+    model["questions"].update(
+        most={"type": "max_scale", "demands": "d", "resolution": 0.01},
+        scaled={"type": "placement", "demands": "d", "scale": "most"},
+    )
+    job = ModelJob(
+        "partial",
+        model,
+        tmp_path / "partial.json",
+        names=("/scaled", "healthy"),
+        outputs=Outputs(loads=True),
+        workers=1,
+    )
+    result = run_jobs([job])[job.row]
+    assert result["healthy"].cases[0].delivered["d"].amount == 10
+    assert result["most"].issues[0]["rule"] == "unpublishable-output"
+    assert result["scaled"].missing_inputs == ("most",)
+    original = json.loads(job.output.read_text())
+    wrong_missing = deepcopy(original)
+    wrong_missing["questions"][-1]["missing_inputs"] = ["healthy"]
+    job.output.write_text(json.dumps(wrong_missing))
+    with pytest.raises(
+        ValueError, match="missing_inputs must report unavailable prerequisite 'most'"
+    ):
+        read_run(job.output)
+    for order in ((0, 2), (0, 2, 1), (0, 1, 2, 0)):
+        damaged = deepcopy(original)
+        damaged["questions"] = [original["questions"][index] for index in order]
+        damaged["requested_questions"] = [
+            question["name"] for question in damaged["questions"]
+        ]
+        job.output.write_text(json.dumps(damaged))
+        with pytest.raises(ValueError, match="must match model order"):
+            read_run(job.output)

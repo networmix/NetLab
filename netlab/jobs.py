@@ -10,11 +10,13 @@ import struct
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from fractions import Fraction
 from pathlib import Path
 from queue import SimpleQueue
+from sys import float_info
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
@@ -23,9 +25,10 @@ from numpy import floating, generic, ndarray
 
 from .artifacts import atomic_path, fingerprint, recheck_run_packages, run_packages
 from .failure_law import DesignFailurePolicy, _resolved_law
-from .metrics.time import TIME_METRICS_VERSION, time_metrics
+from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
     OUTPUTS,
+    _check_build_inputs,
     _check_build_steps,
     _digest,
     _file_inputs,
@@ -38,10 +41,14 @@ from .tasks import TaskQueue
 if TYPE_CHECKING:
     from netlab_model import Answer, Model, Refusal, Refused, Results, Table, TimeStudy
     from netlab_sim.frontend import Outputs as TimeOutputs
+    from netlab_topogen import Step
+    from ngraph import Outputs
+
+    from .results import Batch, Run
 
 Document = Mapping[str, object]
 ModelInput = Document | Path
-JobRecord = dict[str, Any]
+_JobRecord = dict[str, Any]
 Coordinate = str | int | float | bool | None
 
 
@@ -56,7 +63,7 @@ class ModelJob:
     names: str | tuple[str, ...] = ()
     results: tuple[ModelInput, ...] = ()
     workers: int | None = None
-    outputs: Mapping[str, bool] = field(default_factory=dict)
+    outputs: Outputs | None = None
     timeout: float | None = None
     coordinates: Mapping[str, Coordinate] = field(default_factory=dict)
     failure_laws: Mapping[str, DesignFailurePolicy] = field(default_factory=dict)
@@ -64,6 +71,8 @@ class ModelJob:
     price_equipment: bool = False
     build_steps: Sequence[Mapping[str, object]] = ()
     time_outputs: TimeOutputs | None = None
+    recipe: Sequence[Mapping[str, Mapping[str, object]]] | Path = ()
+    build_input_files: tuple[Mapping[str, object], ...] = ()
 
 
 def _plain(value: Any) -> Any:
@@ -101,7 +110,9 @@ def _issues(refusals: Iterable[Refusal]) -> list[dict]:
     ]
 
 
-def _record(job: ModelJob, status: str, *, duration: float | None = None) -> JobRecord:
+def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _JobRecord:
+    from .results import _output_flags
+
     return {
         "row": job.row,
         "coordinates": dict(job.coordinates),
@@ -111,7 +122,7 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> Job
             "timeout": job.timeout,
             "names": list(job.names),
             "workers": job.workers,
-            "outputs": dict(job.outputs),
+            "outputs": _output_flags(job.outputs),
             **(
                 {"time_outputs": _plain(job.time_outputs)}
                 if job.time_outputs is not None
@@ -129,7 +140,7 @@ def _error(
     error: Exception,
     *,
     duration: float | None = None,
-) -> JobRecord:
+) -> _JobRecord:
     from netlab_model import MissingInput, Refused
 
     if isinstance(error, Refused):
@@ -240,7 +251,10 @@ def _snapshots(
 def _time_answer(model: Model, answer: Answer[TimeStudy]) -> tuple[dict, dict]:
     assert answer.request is not None
     document = _projected(model, answer, ("netlab-sim",))
-    metrics = _plain(time_metrics(document)[answer.question])
+    (projected,) = document["answers"]
+    metrics = [
+        _plain(_study_metrics(study)) for study in projected["result"]["studies"]
+    ]
     return (
         {
             "kind": "loss_over_time",
@@ -263,25 +277,46 @@ def _written_model(job: ModelJob) -> tuple[Model, str]:
     return model, write_model(model)
 
 
-def _run_job(job: ModelJob) -> JobRecord:
+def _table_inputs(
+    model: Model, sources: Sequence[ModelInput]
+) -> tuple[tuple[Results, ...], list[dict], list[dict]]:
+    """Keep ordered table facts and the identity of each parsed external file."""
+    from netlab_model import build_results, read_results
+
+    tables = []
+    snapshots = _snapshots(model.results, None, None)
+    files = []
+    for index, source in enumerate(sources):
+        table = (
+            read_results(source) if isinstance(source, Path) else build_results(source)
+        )
+        tables.append(table)
+        files.extend(
+            {**entry, "input": index}
+            for entry in _file_inputs(table.sources, "results")
+        )
+        snapshots.extend(_snapshots(table.results, table, index))
+    return tuple(tables), snapshots, files
+
+
+def _run_job(job: ModelJob) -> _JobRecord:
     start = perf_counter()
     provenance: dict = {}
     try:
-        from netlab_model import (
-            build_results,
-            model_cost,
-            read_results,
-            view_digest,
-        )
-        from ngraph import Outputs
+        from netlab_model import model_cost, view_digest
 
         model, document = _written_model(job)
         document_digest = _digest(document.encode("utf-8"))
         if job.build_steps:
-            try:
-                _check_build_steps(job.build_steps, model_digest=document_digest)
-            except ValueError as error:
-                return _refuse_input(job, "build_steps", error)
+            last_step = job.build_steps[-1]
+            if last_step["output_digest"] != document_digest:
+                return _refuse_input(
+                    job,
+                    "build_steps",
+                    ValueError(
+                        f"step {last_step['name']!r} output digest does not match the model document"
+                    ),
+                )
         provenance.update(
             model={
                 "document": document,
@@ -318,27 +353,23 @@ def _run_job(job: ModelJob) -> JobRecord:
                     if key != "policy"
                 }
         provenance["failure_laws"] = law_records
-        tables = tuple(
-            read_results(source) if isinstance(source, Path) else build_results(source)
-            for source in job.results
-        )
-        provenance["tables"] = _snapshots(model.results, None, None)
-        for index, table in enumerate(tables):
-            provenance["input_files"].extend(_file_inputs(table.sources, "results"))
-            provenance["tables"].extend(_snapshots(table.results, table, index))
+        tables, snapshots, files = _table_inputs(model, job.results)
+        provenance["tables"] = snapshots
+        provenance["results_count"] = len(job.results)
+        provenance["input_files"].extend(files)
         run = _run_questions(
             model,
             names=job.names,
             results=tables or None,
             workers=job.workers,
-            outputs=Outputs(**job.outputs),
+            outputs=job.outputs,
             time_outputs=job.time_outputs,
             publish=True,
         )
-        if run.refusals:
+        if run.status != "completed":
             return {
-                **_record(job, "refused", duration=perf_counter() - start),
-                "issues": _issues(run.refusals),
+                **_record(job, run.status, duration=perf_counter() - start),
+                "issues": list(run.issues),
                 "provenance": provenance,
             }
         if job.price_equipment:
@@ -348,10 +379,10 @@ def _run_job(job: ModelJob) -> JobRecord:
                 "power": str(cost.power),
             }
         questions = []
-        for item in run.questions:
+        names = list(run)
+        for name in names:
+            item = run[name]
             expected = observation = None
-            issues = _issues(item.refusals)
-            status = item.status
             if item.answer is not None:
                 request = item.answer.request
                 if request is not None and request.solver == "netlab-sim":
@@ -363,16 +394,18 @@ def _run_job(job: ModelJob) -> JobRecord:
                     )
                 else:
                     expected, observation = _static_answer(
-                        model, item.answer, job.outputs.get("reference_cost") is True
+                        model,
+                        item.answer,
+                        bool(job.outputs and job.outputs.reference_cost),
                     )
             questions.append(
                 {
-                    "name": item.name,
-                    "status": status,
+                    "name": name,
+                    "status": item.status,
                     "duration": item.duration,
                     "expected": expected,
                     "observation": observation,
-                    "issues": issues,
+                    "issues": list(item.issues),
                     "missing_inputs": list(item.missing_inputs),
                     "failure_seeds": list(item.failure_seeds),
                 }
@@ -390,7 +423,7 @@ def _run_job(job: ModelJob) -> JobRecord:
     return {
         **_record(job, "completed", duration=perf_counter() - start),
         "questions": questions,
-        "requested_questions": list(run.requested_questions),
+        "requested_questions": names,
         "provenance": provenance,
     }
 
@@ -485,7 +518,7 @@ def _input_issue(job: ModelJob, field_name: str, error: Exception) -> dict:
     }
 
 
-def _refuse_input(job: ModelJob, field_name: str, error: Exception) -> JobRecord:
+def _refuse_input(job: ModelJob, field_name: str, error: Exception) -> _JobRecord:
     return {**_record(job, "refused"), "issues": [_input_issue(job, field_name, error)]}
 
 
@@ -493,7 +526,7 @@ def _limit(value: object, location: str) -> float | None:
     number = _input(value, location)
     if number is None:
         return None
-    if type(number) not in (int, float) or not math.isfinite(number) or number <= 0:
+    if type(number) not in (int, float) or not 0 < number <= float_info.max:
         raise ValueError(f"{location} needs a finite positive timeout or None")
     return float(number)
 
@@ -616,6 +649,12 @@ def _source_paths(job: ModelJob) -> Iterable[tuple[Path, tuple[str, ...]]]:
                 for index, item in enumerate(value)
                 if isinstance(item, Path)
             )
+    if isinstance(job.build_input_files, Sequence):
+        for index, entry in enumerate(job.build_input_files):
+            if isinstance(entry, Mapping) and isinstance(
+                path := entry.get("path"), str
+            ):
+                yield Path(path), ("build_input_files", str(index), "path")
 
 
 def _read_error(path: Path, error: OSError) -> Refused:
@@ -643,7 +682,7 @@ def _read_input(path: Path) -> bytes:
 
 def _refuse_path(
     job: ModelJob, path: Path, field_path: tuple[str, ...], error: Exception
-) -> JobRecord:
+) -> _JobRecord:
     if isinstance(error, OSError):
         return _error(job, _read_error(path, error))
     field, *parts = field_path
@@ -658,13 +697,26 @@ def _job_setting(job: ModelJob, name: str, prefix: str, default_workers: int):
     value = getattr(job, name)
     if name == "time_outputs" and value is not None:
         # NetLab-Sim's Outputs check their own fields when they are made.
-        from netlab_sim.frontend import Outputs
+        try:
+            from netlab_sim.frontend import Outputs
+        except ImportError as error:
+            raise ValueError("time_outputs requires NetLab-Sim Outputs") from error
 
         if not isinstance(value, Outputs):
             raise ValueError("time_outputs must be NetLab-Sim Outputs")
         return value
     if name == "timeout":
         return _limit(value, f"{prefix} timeout")
+    if name == "outputs":
+        from .results import _output_flags
+
+        flags = _output_flags(value)
+        if unsupported := sorted(flags.keys() - OUTPUTS):
+            raise _InputError(
+                f"{prefix} has unsupported job outputs: {', '.join(unsupported)}",
+                (unsupported[0],),
+            )
+        return value
     if name == "workers" and value is None:
         return default_workers
     if name == "names" and isinstance(value, str):
@@ -682,18 +734,6 @@ def _job_setting(job: ModelJob, name: str, prefix: str, default_workers: int):
         ):
             raise _InputError(f"{prefix} names must be question names")
         return tuple(value)
-    elif name == "outputs":
-        if not isinstance(value, dict) or any(
-            type(flag) is not bool for flag in value.values()
-        ):
-            raise _InputError(
-                f"{prefix} outputs must map reading names to boolean flags"
-            )
-        unsupported = value.keys() - OUTPUTS
-        if unsupported:
-            raise _InputError(
-                f"{prefix} has unsupported job outputs: {', '.join(map(str, sorted(unsupported, key=str)))}"
-            )
     return value
 
 
@@ -758,8 +798,9 @@ def _job_coordinates(job: ModelJob) -> tuple[dict, list[dict]]:
 
 def _normalize_job(
     job: ModelJob, default_workers: int
-) -> tuple[ModelJob, JobRecord | None]:
-    clean = ModelJob(job.row, job.model, job.output)
+) -> tuple[ModelJob, _JobRecord | None]:
+    start = job.model if isinstance(job.model, Path) else {}
+    clean = ModelJob(job.row, start, job.output, recipe=job.recipe)
     prefix = f"Row {job.row!r}"
     errors = {}
     for name in (
@@ -813,8 +854,7 @@ def _normalize_job(
         if not isinstance(build_steps, list):
             raise _InputError(f"{prefix} build_steps must be a sequence")
         if build_steps:
-            _check_build_steps(build_steps)
-            for step in build_steps:
+            for step in _check_build_steps(build_steps):
                 if step.keys() - {
                     "name",
                     "parameters",
@@ -828,6 +868,18 @@ def _normalize_job(
                     )
             json.dumps(build_steps, allow_nan=False)
         clean = replace(clean, build_steps=tuple(build_steps))
+        field_name = "build_input_files"
+        build_inputs = _input(job.build_input_files, f"{prefix} build_input_files")
+        if not isinstance(build_inputs, list):
+            raise _InputError(
+                f"{prefix} build_input_files must be a sequence of mappings"
+            )
+        if build_inputs:
+            if not build_steps:
+                raise _InputError(f"{prefix} build_input_files requires build_steps")
+            _check_build_inputs(build_inputs, build_steps)
+            json.dumps(build_inputs, allow_nan=False)
+        clean = replace(clean, build_input_files=tuple(build_inputs))
         field_name = "failure_laws"
         if not isinstance(job.failure_laws, Mapping) or any(
             type(name) is not str or not isinstance(law, DesignFailurePolicy)
@@ -836,7 +888,7 @@ def _normalize_job(
             raise _InputError(
                 f"{prefix} failure_laws must map policy names to built failure laws"
             )
-        clean = replace(clean, failure_laws=dict(job.failure_laws))
+        clean = replace(clean, failure_laws=deepcopy(dict(job.failure_laws)))
         field_name = "model"
         model = _input(job.model, f"{prefix} model", files=True)
         if not isinstance(model, (Path, dict)):
@@ -874,26 +926,20 @@ def _check_jobs(
     processes: int,
     *,
     extra_inputs: Iterable[Path] = (),
-) -> tuple[list[ModelJob], dict[str, JobRecord], dict[Path, Exception]]:
-    if type(processes) is not int or processes < 1:
-        raise ValueError("processes must be a positive integer")
+) -> tuple[list[ModelJob], dict[str, _JobRecord], dict[Path, Exception]]:
     rows = list(jobs)
     if not rows:
         return [], {}, {}
     default_workers = max(1, _available_cpus() // min(processes, len(rows)))
-    keys: set[str] = set()
     normalized = []
     refused = {}
     sources: dict[str, tuple[tuple[Path, tuple[str, ...]], ...]] = {}
     inputs = list(extra_inputs)
     for job in rows:
-        row = _input(job.row, "Row name")
-        if type(row) is not str or not row or row in keys:
-            raise ValueError(f"Empty or duplicate row name: {row!r}")
-        keys.add(row)
+        row = job.row
         sources[row] = tuple(_source_paths(job))
         inputs.extend(path for path, _ in sources[row])
-        clean, refusal = _normalize_job(replace(job, row=row), default_workers)
+        clean, refusal = _normalize_job(job, default_workers)
         normalized.append(clean)
         if refusal is not None:
             refused[row] = refusal
@@ -909,17 +955,21 @@ def _check_jobs(
     return normalized, refused, input_errors
 
 
-def _publish(job: ModelJob, record: JobRecord) -> JobRecord:
+def _prebuilt(job: ModelJob) -> dict:
+    return {
+        "status": "completed",
+        "source": None,
+        "step": None,
+        "duration": None,
+        "timeout": None,
+        "input_files": list(job.build_input_files),
+        "steps": list(job.build_steps),
+    }
+
+
+def _publish(job: ModelJob, record: _JobRecord) -> Run:
     if job.build_steps and "model" in record.get("provenance", {}):
-        record["build"] = {
-            "status": "completed",
-            "source": None,
-            "step": None,
-            "duration": None,
-            "timeout": None,
-            "input_files": [],
-            "steps": list(job.build_steps),
-        }
+        record["build"] = _prebuilt(job)
     if record["status"] == "completed":
         packages = record["provenance"]["packages"]
         build_packages = record.get("build", {}).get("packages", {})
@@ -948,14 +998,14 @@ def _publish(job: ModelJob, record: JobRecord) -> JobRecord:
             record["reuse_refusal"] = "; ".join(reasons)
         packages = {**build_packages, **packages}
         record["provenance"] = {**record["provenance"], "packages": packages}
-    _seal_record(record)
+    run = _seal_record(record)
     with (
         atomic_path(job.output) as temporary,
         temporary.open("w", encoding="utf-8") as file,
     ):
         file.write(json.dumps(record, allow_nan=False, separators=(",", ":")))
         file.write("\n")
-    return record
+    return run
 
 
 @dataclass(frozen=True)
@@ -963,7 +1013,6 @@ class _Build:
     function: Callable
     arguments: tuple
     timeout: float | None
-    solve: Callable
 
 
 def _timed(
@@ -980,7 +1029,7 @@ def _timed(
 
 def _timed_out(
     job: ModelJob, limit: float, stage: str, duration: float | None
-) -> JobRecord:
+) -> _JobRecord:
     record = _record(job, "timeout", duration=duration if stage == "Row" else None)
     record["issues"] = [
         {"rule": "timeout", "message": f"{stage} exceeded its {limit:g} s limit"}
@@ -991,14 +1040,16 @@ def _timed_out(
 def _run_jobs(
     jobs: list[ModelJob],
     processes: int,
-    builds: Mapping[str, _Build] | None = None,
-    refused: Mapping[str, JobRecord] | None = None,
-) -> dict[str, JobRecord]:
-    records: dict[str, JobRecord] = {}
+    builds: Mapping[str, _Build],
+    refused: Mapping[str, _JobRecord],
+) -> Batch:
+    from .pipeline import _restore_places
+    from .results import Batch
+
+    records: dict[str, Run] = {}
+    plan = {job.row: job for job in jobs}
     if not jobs:
-        return records
-    builds = builds or {}
-    refused = refused or {}
+        return Batch(records, ())
     ready = []
     for job in jobs:
         if job.row in refused:
@@ -1006,8 +1057,10 @@ def _run_jobs(
         else:
             ready.append(job)
     if not ready:
-        return records
-    pending: dict[Future, tuple[ModelJob, _Build | None, dict | None, Path | None]] = {}
+        return Batch(records, tuple(plan.values()))
+    pending: dict[
+        Future, tuple[ModelJob, _Build | None, dict | None, dict | None, Path | None]
+    ] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     clocks = TemporaryDirectory(prefix="netlab-build-") if builds else nullcontext()
 
@@ -1025,10 +1078,7 @@ def _run_jobs(
         ) -> None:
             nonlocal clock_index
             clock = None
-            if info is not None:
-                assert build is not None
-                function, arguments, limit = build.solve, (job, places), job.timeout
-            elif build is not None:
+            if build is not None and info is None:
                 function, arguments, limit = (
                     build.function,
                     (job, *build.arguments),
@@ -1040,7 +1090,7 @@ def _run_jobs(
             else:
                 function, arguments, limit = _run_job, (job,), job.timeout
             future = queue.submit(_timed, function, arguments, clock, timeout=limit)
-            pending[future] = (job, build, info, clock)
+            pending[future] = (job, build, info, places, clock)
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
             )
@@ -1050,7 +1100,7 @@ def _run_jobs(
 
         while pending:
             future, arrived = done.get()
-            job, build, info, clock = pending.pop(future)
+            job, build, info, places, clock = pending.pop(future)
             building = build is not None and info is None
             limit = build.timeout if building and build is not None else job.timeout
             duration = None
@@ -1089,6 +1139,30 @@ def _run_jobs(
                     assert value is not None
                     document, reason, step, places, evidence = value
                     metadata["step"] = step
+                    if reason is None:
+                        trace = _check_build_steps(
+                            evidence["steps"], model_digest=evidence.pop("model_digest")
+                        )
+                        if trace[0]["input_digest"] != evidence.pop("start_digest"):
+                            raise ValueError(
+                                "First build step input digest does not match the starting model"
+                            )
+                        plan[job.row] = replace(
+                            job,
+                            model=document,
+                            recipe=(),
+                            build_steps=tuple(
+                                deepcopy(
+                                    {
+                                        key: value
+                                        for key, value in item.items()
+                                        if key != "duration"
+                                    }
+                                )
+                                for item in trace
+                            ),
+                            build_input_files=tuple(deepcopy(evidence["input_files"])),
+                        )
                     metadata.update(evidence)
                     if reason is None:
                         submit(replace(job, model=document), build, metadata, places)
@@ -1097,9 +1171,20 @@ def _run_jobs(
                 reason["build"] = metadata
             else:
                 if reason is None:
-                    assert value is not None
+                    if not isinstance(value, dict) or value.get("row") != job.row:
+                        raise ValueError(f"Malformed worker result for row {job.row!r}")
                     reason = value
                     reason["duration"] = duration
+                    if places:
+                        issues = [
+                            *reason["issues"],
+                            *(
+                                issue
+                                for item in reason["questions"]
+                                for issue in item["issues"]
+                            ),
+                        ]
+                        _restore_places(issues, places)
                 if info is not None:
                     reason["build"] = {**info, "status": "completed"}
             if reason["status"] == "completed":
@@ -1122,10 +1207,46 @@ def _run_jobs(
                     if problems:
                         reason["reuse_refusal"] = "; ".join(problems)
             records[job.row] = _publish(job, reason)
-    return records
+    return Batch(records, tuple(plan.values()))
 
 
-def run_jobs(jobs: Iterable[ModelJob], *, processes: int = 1) -> dict[str, JobRecord]:
-    """Publish each completed row without waiting for earlier submissions."""
-    normalized, refused, _ = _check_jobs(jobs, processes)
-    return _run_jobs(normalized, processes, refused=refused)
+def run_jobs(
+    jobs: Iterable[ModelJob],
+    *,
+    processes: int = 1,
+    steps: Mapping[str, Step] | None = None,
+    build_timeout: float | None = None,
+) -> Batch:
+    """Run independent rows and publish each finalized row atomically."""
+    from .pipeline import _prepare_jobs
+
+    if type(processes) is not int or processes < 1:
+        raise ValueError("processes must be a positive integer")
+    limit = _limit(build_timeout, "Build timeout")
+    if steps is not None:
+        from netlab_topogen import Step
+
+        if not isinstance(steps, Mapping) or any(
+            not isinstance(name, str) or not name.strip() or not isinstance(step, Step)
+            for name, step in steps.items()
+        ):
+            raise ValueError("steps must map nonempty names to TopoGen Step values")
+    if not isinstance(jobs, Iterable) or isinstance(jobs, (str, bytes, Mapping)):
+        raise ValueError("jobs must be an iterable of ModelJob values")
+    rows = list(jobs)
+    if not all(
+        isinstance(job, ModelJob) and isinstance(job.output, Path) for job in rows
+    ):
+        raise ValueError("jobs must contain ModelJob values with output paths")
+    keys = set()
+    normalized_rows = []
+    for job in rows:
+        row = _input(job.row, "Row name")
+        if type(row) is not str or not row or row in keys:
+            raise ValueError(f"Empty or duplicate row name: {row!r}")
+        keys.add(row)
+        normalized_rows.append(replace(job, row=row))
+    normalized, builds, refused = _prepare_jobs(
+        normalized_rows, steps, processes, limit
+    )
+    return _run_jobs(normalized, processes, builds, refused)

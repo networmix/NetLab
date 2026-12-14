@@ -1,8 +1,10 @@
 # Check metric calculations
 
-The live verifier builds model jobs, reopens their published records and
-compares placement, capacity, availability and paired readings with
-independent calculations. The metric unit tests also use plain observations.
+The live verifier builds model jobs and opens their records with
+`read_run`. It compares named placement, capacity, availability and
+paired readings with independent calculations. Wire checks compare
+emitted counts and proof fields separately from the public quantities.
+The metric unit tests also use plain observations.
 
 From the repository root in the project's development environment:
 

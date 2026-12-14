@@ -16,10 +16,11 @@ import yaml
 from netlab_model import read_model
 from ngraph import Outputs
 
+import netlab
+from netlab import ModelJob, read_run, run_jobs
 from netlab.cli import main
 from netlab.jobs import _run_job
 from netlab.pipeline import _build_document
-from netlab.simulation import run_model
 from tests.record_samples import answer_of, cases_of, units
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ def _cli(cwd, *args):
 
 def _read(path):
     record = json.loads(path.read_text())
-    assert record["schema"] == "netlab-run/2"
+    assert record["schema"] == "netlab-run/3"
     return record
 
 
@@ -50,6 +51,53 @@ def _healthy(record):
     (case,) = cases_of(record, "healthy")
     # One surviving A-D path can carry the full 10-unit offer.
     assert units(case) == [10]
+
+
+def test_cli_publishes_and_reads_an_absolute_question_selector(tmp_path):
+    model = yaml.safe_load(DIAMOND.read_text())
+    model["questions"] = {"send": model["questions"]["healthy"]}
+    source = tmp_path / "diamond.yaml"
+    source.write_text(yaml.safe_dump(model))
+    assert (
+        _cli(
+            tmp_path, "run", source, "--question", "/send", "--output-dir", "out"
+        ).returncode
+        == 0
+    )
+    path = tmp_path / "out/diamond.run.json"
+    wire = _read(path)
+    assert wire["settings"]["names"] == ["/send"]
+    assert wire["requested_questions"] == ["send"]
+    result = read_run(path)
+    assert list(result) == ["send"]
+    (healthy,) = result["/send"].cases
+    assert healthy.delivered["d"].amount == 10
+
+
+def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
+    tmp_path, monkeypatch, capsys
+):
+    import netlab.jobs as jobs
+
+    out = tmp_path / "out"
+    arguments = ["run", str(DIAMOND), "--question", "healthy", "--output-dir", str(out)]
+    main(arguments)
+    path = out / "placement_diamond.run.json"
+    previous = path.read_bytes()
+    assert read_run(path)["healthy"].cases[0].delivered["d"].amount == 10
+    capsys.readouterr()
+    publish = jobs._publish
+
+    def incomplete(job, worker):
+        del answer_of(worker, "healthy")["q"]
+        return publish(job, worker)
+
+    monkeypatch.setattr(jobs, "_publish", incomplete)
+    with pytest.raises(SystemExit) as failure:
+        main(arguments)
+    assert failure.value.code == 1
+    assert "Question 'healthy': answers /answers/0/q" in capsys.readouterr().err
+    assert path.read_bytes() == previous
 
 
 def _recipes(root):
@@ -105,9 +153,9 @@ def test_readme_duct_cut_quickstart(tmp_path):
     assert result.stdout == cli_output
 
     shared = read_model(tmp_path / "plans/shared.yaml")
-    (question,) = run_model(
-        shared, names=("duct-cut",), outputs=Outputs(loads=True)
-    ).questions
+    question = netlab.run(shared, names=("duct-cut",), outputs=Outputs(loads=True))[
+        "duct-cut"
+    ]
     assert question.status == "answered"
     (study,) = question.answer.studies
     healthy_loads = study.load_rows(0, range(len(shared.links)))
@@ -142,6 +190,12 @@ def test_readme_duct_cut_quickstart(tmp_path):
             assert failed["down"]["links"] == down
             assert units(healthy) == [80]
             assert units(failed) == [delivered]
+            loaded = read_model(tmp_path / f"plans/{design}.yaml")
+            live = netlab.run(loaded, names=question)[question]
+            saved = read_run(tmp_path / f"records/{design}.run.json")[question]
+            assert tuple(case.delivered["sync"] for case in live.cases) == tuple(
+                case.delivered["sync"] for case in saved.cases
+            )
 
     (code,) = re.findall(r"```python\n(.*?)```", examples, re.DOTALL)
     (tmp_path / "delivery.py").write_text(code, encoding="utf-8")
@@ -166,7 +220,9 @@ def test_cli_guide_run_examples(tmp_path):
             )
         if script == verdicts:
             assert result.stdout == printed
-    _healthy(_read(out / "good.run.json"))
+    healthy = _read(out / "good.run.json")
+    _healthy(healthy)
+    assert healthy["settings"]["names"] == ["/healthy"]
     bad = _read(out / "bad.run.json")
     assert bad["status"] == "refused" and bad["issues"][0]["rule"] == "range"
 
@@ -182,6 +238,11 @@ def test_cli_guide_build_example_runs_on_its_own(tmp_path):
     metro = _read(tmp_path / "build/cli/records/metro.run.json")
     _check_geography(metro)
     _healthy(metro)
+    (code,) = re.findall(r"```python\n(.*?)```", examples, re.DOTALL)
+    (tmp_path / "built.py").write_text(code)
+    result = _shell(tmp_path, "python built.py")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "10 Gb/s\n"
 
 
 @pytest.mark.parametrize("command", ["run", "build"])
@@ -445,10 +506,17 @@ def test_inline_model_refusals_keep_recipe_locations(tmp_path):
     digest = hashlib.sha256((folder / "question.recipe.yml").read_bytes()).hexdigest()
     assert record["build"]["input_files"] == [
         {
-            "kind": "model",
+            "kind": "recipe",
             "path": "recipes/question.recipe.yml",
             "sha256": f"sha256:{digest}",
-        }
+        },
+        {
+            "kind": "step",
+            "step": 0,
+            "parameter": "file",
+            "path": "recipes/metro.yaml",
+            "sha256": "sha256:" + hashlib.sha256(GEOGRAPHY.encode()).hexdigest(),
+        },
     ]
 
 
@@ -555,9 +623,6 @@ def _plain_document(model):
 def test_recipe_file_does_not_disguise_generator_faults(tmp_path):
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import run_pipeline
-
     steps = {
         "broken": Step(_broken_step),
         "writes": Step(_undeclared_write),
@@ -567,15 +632,15 @@ def test_recipe_file_does_not_disguise_generator_faults(tmp_path):
     for name in steps:
         recipe = tmp_path / f"{name}.recipe.yml"
         recipe.write_text(f"recipe: [{{{name}: {{}}}}]\n")
-        rows.append((ModelJob(name, {}, tmp_path / f"{name}.run.json"), recipe))
-    records = run_pipeline(rows, steps=steps)
+        rows.append(ModelJob(name, {}, tmp_path / f"{name}.run.json", recipe=recipe))
+    records = run_jobs(rows, steps=steps)
     for name, rule in (
         ("broken", "RuntimeError"),
         ("writes", "ValueError"),
         ("document", "TypeError"),
     ):
-        record = records[name]
-        assert record == _read(tmp_path / f"{name}.run.json")
+        record = _read(tmp_path / f"{name}.run.json")
+        assert records[name].status == record["status"]
         assert record["status"] == record["build"]["status"] == "failed"
         assert record["build"]["step"] == name
         assert record["issues"][0]["rule"] == rule
@@ -591,8 +656,7 @@ def test_a_later_entry_is_located_from_the_failed_recipe_position(tmp_path):
     # stays a failure.
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import _public_steps, run_pipeline
+    from netlab.pipeline import _public_steps
 
     (tmp_path / "metro.yaml").write_text(GEOGRAPHY)
     steps = {
@@ -606,9 +670,10 @@ def test_a_later_entry_is_located_from_the_failed_recipe_position(tmp_path):
         recipe.write_text(
             f"recipe:\n  - geography: {{file: metro.yaml}}\n  - {name}: {{}}\n"
         )
-        rows.append((ModelJob(name, {}, tmp_path / f"{name}.run.json"), recipe))
-    records = run_pipeline(rows, steps=steps)
-    refused = records["bad"]
+        rows.append(ModelJob(name, {}, tmp_path / f"{name}.run.json", recipe=recipe))
+    records = run_jobs(rows, steps=steps)
+    refused = _read(rows[0].output)
+    assert records["bad"].issues == tuple(refused["issues"])
     assert refused["status"] == refused["build"]["status"] == "refused"
     assert refused["build"]["step"] == "bad"
     (issue,) = refused["issues"]
@@ -619,7 +684,8 @@ def test_a_later_entry_is_located_from_the_failed_recipe_position(tmp_path):
     assert [(p["key_path"], p["line"]) for p in issue["places"]] == [
         (["recipe", {"position": 1}, "bad"], 3)
     ]
-    failed = records["writes"]
+    failed = _read(rows[1].output)
+    assert records["writes"].status == failed["status"]
     assert failed["status"] == failed["build"]["status"] == "failed"
     assert failed["build"]["step"] == "writes"
     assert failed["issues"][0]["rule"] == "ValueError"
@@ -637,8 +703,6 @@ def test_a_build_records_the_bytes_its_model_was_built_from(tmp_path, monkeypatc
     # the digest it records both come from that one read.
     import netlab_model
     from netlab_topogen import Step
-
-    from netlab.jobs import ModelJob
 
     path = tmp_path / "start.yaml"
     before = DIAMOND.read_bytes()
@@ -669,8 +733,6 @@ def test_a_build_passes_the_authored_start_on_without_rebuilding(tmp_path, monke
     import netlab_model
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-
     original = netlab_model.build_model
     built = []
 
@@ -692,8 +754,6 @@ def test_pipeline_passes_a_recipe_parameter_named_model(tmp_path):
     from netlab_model import build_model, model_document
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-
     def choose(start, /, *, model):
         assert model == "uniform"
         return build_model({**model_document(start), "physical": {"A": {}}})
@@ -711,25 +771,24 @@ def test_pipeline_passes_a_recipe_parameter_named_model(tmp_path):
 
 
 def test_a_missing_recipe_file_refuses_its_own_row(tmp_path):
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import run_pipeline
-
     valid = ModelJob(
         "valid", DIAMOND, tmp_path / "valid.json", names="healthy", workers=1
     )
-    missing = ModelJob("missing", {}, tmp_path / "missing.json", workers=1)
     absent = tmp_path / "absent.recipe.yaml"
-    records = run_pipeline([(valid, ()), (missing, absent)], steps={})
-    assert records["valid"]["status"] == "completed"
+    missing = ModelJob(
+        "missing", {}, tmp_path / "missing.json", workers=1, recipe=absent
+    )
+    records = run_jobs([valid, missing], steps={})
+    assert records["valid"].status == "completed"
     refused = records["missing"]
-    assert refused["status"] == "refused"
-    (issue,) = refused["issues"]
+    assert refused.status == "refused"
+    (issue,) = refused.issues
     assert issue["rule"] == "read-error"
     assert issue["places"] == [
         {"source": str(absent), "line": 1, "column": 1, "key_path": []}
     ]
-    assert _read(valid.output) == records["valid"]
-    assert _read(missing.output) == refused
+    _healthy(_read(valid.output))
+    assert read_run(missing.output).issues == refused.issues
 
 
 def _unchanged(model):
@@ -740,22 +799,20 @@ def test_a_missing_start_model_refuses_its_own_row(tmp_path):
     # The start is named by the row and by a recipe file; neither exists.
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import run_pipeline
-
     absent = tmp_path / "absent.yaml"
     recipe_file = tmp_path / "start.recipe.yaml"
     recipe_file.write_text("model: absent.yaml\nrecipe:\n  - copy: {}\n")
     recipe = ({"copy": {}},)
     rows = [
-        (ModelJob("sound", DIAMOND, tmp_path / "sound.json", workers=1), recipe),
-        (ModelJob("path", absent, tmp_path / "path.json", workers=1), recipe),
-        (ModelJob("file", {}, tmp_path / "file.json", workers=1), recipe_file),
+        ModelJob("sound", DIAMOND, tmp_path / "sound.json", workers=1, recipe=recipe),
+        ModelJob("path", absent, tmp_path / "path.json", workers=1, recipe=recipe),
+        ModelJob("file", {}, tmp_path / "file.json", workers=1, recipe=recipe_file),
     ]
-    records = run_pipeline(rows, steps={"copy": Step(_unchanged)})
-    assert records["sound"]["status"] == "completed"
-    for row in ("path", "file"):
-        refused = records[row]
+    records = run_jobs(rows, steps={"copy": Step(_unchanged)})
+    assert records["sound"].status == "completed"
+    for job in rows[1:]:
+        refused = _read(job.output)
+        assert records[job.row].status == refused["status"]
         assert refused["status"] == refused["build"]["status"] == "refused"
         assert refused["build"]["step"] is None
         (issue,) = refused["issues"]
@@ -764,8 +821,8 @@ def test_a_missing_start_model_refuses_its_own_row(tmp_path):
         assert issue["places"] == [
             {"source": str(absent), "line": 1, "column": 1, "key_path": []}
         ]
-    for job, _ in rows:
-        assert _read(job.output) == records[job.row]
+    for job in rows:
+        assert read_run(job.output).issues == records[job.row].issues
 
 
 def test_a_refusal_inside_a_later_step_keeps_its_places_and_names_the_entry(
@@ -775,15 +832,15 @@ def test_a_refusal_inside_a_later_step_keeps_its_places_and_names_the_entry(
     # refusal keeps its own places and gains the recipe entry that ran it.
     from netlab_topogen import Step
 
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import _public_steps, run_pipeline
+    from netlab.pipeline import _public_steps
 
     (tmp_path / "metro.yaml").write_text(GEOGRAPHY)
     recipe = tmp_path / "refusing.recipe.yml"
     recipe.write_text("recipe:\n  - geography: {file: metro.yaml}\n  - refusing: {}\n")
-    job = ModelJob("refusing", {}, tmp_path / "refusing.run.json")
+    job = ModelJob("refusing", {}, tmp_path / "refusing.run.json", recipe=recipe)
     steps = {**_public_steps(), "refusing": Step(_refusing_model)}
-    record = run_pipeline([(job, recipe)], steps=steps)["refusing"]
+    run_jobs([job], steps=steps)
+    record = _read(job.output)
     assert record["status"] == record["build"]["status"] == "refused"
     assert record["build"]["step"] == "refusing"
     (issue,) = record["issues"]
@@ -807,17 +864,15 @@ def test_a_refusal_inside_a_later_step_keeps_its_places_and_names_the_entry(
 def test_refused_geography_result_keeps_the_model_place_and_names_the_entry(tmp_path):
     from netlab_topogen import geography
 
-    from netlab.jobs import ModelJob
-    from netlab.pipeline import run_pipeline
-
     (tmp_path / "metro.yaml").write_text("physical: {B: {}}\n")
     recipe = tmp_path / "geo.recipe.yml"
     recipe.write_text(
         "model: {physical: {A: {}}, network: {nodes: {a: {location: A}}}}\n"
         "recipe:\n  - geography: {file: metro.yaml}\n"
     )
-    job = ModelJob("geo", {}, tmp_path / "geo.run.json")
-    record = run_pipeline([(job, recipe)], steps={"geography": geography})["geo"]
+    job = ModelJob("geo", {}, tmp_path / "geo.run.json", recipe=recipe)
+    run_jobs([job], steps={"geography": geography})
+    record = _read(job.output)
     assert record["status"] == record["build"]["status"] == "refused"
     assert record["build"]["step"] == "geography"
     (issue,) = record["issues"]
@@ -844,8 +899,6 @@ def test_refusal_after_a_step_returns_keeps_all_places_and_names_the_entry(
     import netlab_model as nm
     import netlab_topogen._recipe as recipes
     from netlab_topogen import Step
-
-    from netlab.jobs import ModelJob
 
     result = nm.build_model({"physical": {"A": {}, "B": {}}})
     model_places = (
@@ -1004,9 +1057,9 @@ def _slow_job(job):
     return _run_job(job)
 
 
-def _slow_build(job, recipe, steps, file_inputs, recipe_source):
+def _slow_build(job, recipe, steps, file_inputs, recipe_source, recipe_file):
     _block(job)
-    return _build_document(job, recipe, steps, file_inputs, recipe_source)
+    return _build_document(job, recipe, steps, file_inputs, recipe_source, recipe_file)
 
 
 @pytest.mark.parametrize("command", ["run", "build"])
@@ -1172,17 +1225,8 @@ def test_seeds_write_one_model_per_seed_reseeding_drawn_time_questions(tmp_path)
     assert not out.exists()
 
 
-def test_run_model_and_jobs_take_no_seed_or_search_override(tmp_path):
+def test_run_and_jobs_take_no_seed_or_search_override():
     import inspect
 
-    from netlab.jobs import ModelJob
-    from netlab.simulation import run_model
-
-    assert {"draw_seed", "search"}.isdisjoint(inspect.signature(run_model).parameters)
+    assert {"draw_seed", "search"}.isdisjoint(inspect.signature(netlab.run).parameters)
     assert {"draw_seed", "search"}.isdisjoint(ModelJob.__dataclass_fields__)
-    # Nor does the roadmap promise them for the implemented run API.
-    roadmap = (ROOT / "docs/roadmap.md").read_text()
-    (row,) = [line for line in roadmap.splitlines() if "| NL-MODEL-RUN-1 |" in line]
-    assert not re.search(
-        r"search controls|search status and settings|seed overrides", row
-    )

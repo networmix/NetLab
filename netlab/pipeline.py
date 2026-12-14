@@ -11,23 +11,21 @@ from typing import TYPE_CHECKING
 
 from .artifacts import run_packages
 from .jobs import (
-    JobRecord,
     ModelInput,
     ModelJob,
     _Build,
     _check_jobs,
     _error,
     _input,
+    _JobRecord,
     _limit,
     _plain,
     _read_error,
     _read_input,
     _refuse_input,
     _refuse_path,
-    _run_job,
-    _run_jobs,
 )
-from .run_record import _file_inputs, _same_typed
+from .run_record import _digest, _file_inputs, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
@@ -110,8 +108,9 @@ def model_questions(
     steps: Mapping[str, Step],
     *,
     timeout: float | None = None,
+    selectors: Iterable[str] = (),
 ) -> dict[str, str]:
-    """Build a model as a row does and return each question leaf's type.
+    """Build a model and return the types for selectors or all canonical leaves.
 
     In a worker process and within one build deadline: a model file is read, a
     recipe runs on the built start with only the steps it uses, and the final
@@ -128,8 +127,17 @@ def model_questions(
     entries = tuple(recipe)
     normalized = _input(entries, "Recipe", files=True)
     used = _used_steps(entries, steps)
+    if not isinstance(selectors, Iterable) or isinstance(
+        selectors, (str, bytes, Mapping)
+    ):
+        raise ValueError("selectors must be an iterable of question names")
+    names = tuple(_input(tuple(selectors), "Selectors"))
+    if not all(type(name) is str for name in names):
+        raise ValueError("selectors must be question names")
     with TaskQueue(1) as queue:
-        future = queue.submit(_model_questions, start, normalized, used, timeout=limit)
+        future = queue.submit(
+            _model_questions, start, normalized, used, selectors=names, timeout=limit
+        )
         try:
             return future.result()
         except TimeoutError:
@@ -138,7 +146,11 @@ def model_questions(
 
 
 def _model_questions(
-    start: Mapping[str, object] | Path, recipe: tuple, steps: Mapping[str, Step]
+    start: Mapping[str, object] | Path,
+    recipe: Sequence,
+    steps: Mapping[str, Step],
+    *,
+    selectors: Iterable[str] = (),
 ) -> dict[str, str]:
     from netlab_model import build_model, read_model
     from netlab_topogen import run
@@ -154,6 +166,16 @@ def _model_questions(
     except Exception as error:
         # The provider's refusal may not cross the process boundary as it is.
         raise ValueError(str(error)) from None
+    if selectors:
+        from .results import _resolve
+
+        kinds = model.questions.column("type")
+        selected = {}
+        for selector in selectors:
+            name = _resolve(model, selector)
+            (row,) = model.questions.rows((name,))
+            selected[selector] = str(kinds.value_at(int(row)))
+        return selected
     return _question_types(model)
 
 
@@ -224,10 +246,11 @@ def _entry_error(
 
 def _build_document(
     job: ModelJob,
-    recipe: Recipe,
+    recipe: Sequence[Mapping[str, Mapping[str, object]]],
     steps: Mapping[str, Step],
     file_inputs: tuple[Path, ...],
     recipe_document: Document | None = None,
+    recipe_file: dict | None = None,
 ):
     from netlab_model import (
         Model,
@@ -235,12 +258,13 @@ def _build_document(
         build_model,
         model_document,
         read_document,
+        write_model,
     )
     from netlab_topogen import run
 
     places: tuple[Place, ...] = ()
     previous: Mapping[str, object] | None = None
-    inputs: list[dict] = []
+    inputs = [] if recipe_file is None else [recipe_file]
     timings: list[dict] = []
     # TopoGen calls one step function per entry, in recipe order.
     returned = 0
@@ -267,9 +291,10 @@ def _build_document(
     start = job.model
     inline_source = None
     starting = True
+    start_digest: str | None = None
 
     def prepare_start() -> Model:
-        nonlocal inputs, inline_source, places, previous, starting
+        nonlocal inline_source, places, previous, start_digest, starting
         authored = source = None
         if isinstance(start, Path):
             # One read: the recorded digest, the places and TopoGen's start
@@ -288,7 +313,8 @@ def _build_document(
             assert not isinstance(start, Path)  # A path start is read above.
             authored = build_model(start)
         else:
-            inputs = _file_inputs(authored.sources, "model")
+            if source != inline_source:
+                inputs.extend(_file_inputs(authored.sources, "model"))
             places = tuple(
                 place
                 for place in authored.places
@@ -297,6 +323,7 @@ def _build_document(
             if places:
                 previous = model_document(authored)
         starting = False
+        start_digest = _digest(write_model(authored).encode("utf-8"))
         return authored
 
     try:
@@ -343,7 +370,22 @@ def _build_document(
         # synthetic place. Keep only the file places the refusal already has.
         record = _error(job, error)
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
+    assert start_digest is not None
+    for index, (entry, trace) in enumerate(zip(recipe, build, strict=True)):
+        parameters = entry[trace["name"]]
+        inputs.extend(
+            {
+                "kind": "step",
+                "step": index,
+                "parameter": parameter,
+                "path": str(parameters[parameter]),
+                "sha256": digest,
+            }
+            for parameter, digest in trace["input_digests"].items()
+        )
     evidence = {
+        "start_digest": start_digest,
+        "model_digest": _digest(write_model(model).encode("utf-8")),
         "input_files": inputs,
         "packages": packages,
         "steps": [
@@ -358,16 +400,6 @@ def _build_document(
         _place_index(places, inline_source),
         evidence,
     )
-
-
-def _solve_generated(job: ModelJob, places: dict[str, dict]) -> JobRecord:
-    record = _run_job(job)
-    issues = [
-        *record["issues"],
-        *(issue for item in record["questions"] for issue in item["issues"]),
-    ]
-    _restore_places(issues, places)
-    return record
 
 
 def _public_steps() -> dict[str, Step]:
@@ -391,10 +423,11 @@ def _public_steps() -> dict[str, Step]:
 
 def _read_recipe(
     path: Path, start: ModelInput, steps: Mapping[str, Step]
-) -> tuple[ModelInput, Recipe, Document]:
+) -> tuple[ModelInput, Recipe, Document, dict]:
     from netlab_model import Refusal, Refused, read_document
 
-    document = read_document(_read_input(path), name=str(path))
+    data = _read_input(path)
+    document = read_document(data, name=str(path))
     row = document.data()
     assert isinstance(row, dict)
 
@@ -441,12 +474,21 @@ def _read_recipe(
                 }
             resolved[name] = parameters
         entries.append(resolved)
-    return start, entries, document
+    return (
+        start,
+        entries,
+        document,
+        {
+            "kind": "recipe",
+            "path": str(path),
+            "sha256": _digest(data),
+        },
+    )
 
 
 def _unstarted_build(
-    record: JobRecord, job: ModelJob, timeout: float | None, step: str | None = None
-) -> JobRecord:
+    record: _JobRecord, job: ModelJob, timeout: float | None, step: str | None = None
+) -> _JobRecord:
     record["build"] = {
         "status": record["status"],
         "timeout": timeout,
@@ -457,34 +499,42 @@ def _unstarted_build(
     return record
 
 
-def run_pipeline(
-    rows: Iterable[tuple[ModelJob, Recipe | Path]],
-    *,
-    steps: Mapping[str, Step],
-    processes: int = 1,
-    build_timeout: float | None = None,
-) -> dict[str, JobRecord]:
-    """Build nonempty recipes in bounded tasks, submitting ready rows independently.
-
-    A recipe file is a YAML mapping with a nonempty `recipe` list and an
-    optional `model` starting document or path. The default start is the job's
-    model. Paths in the file are relative to its directory.
-    """
+def _prepare_jobs(
+    rows: Sequence[ModelJob],
+    steps: Mapping[str, Step] | None,
+    processes: int,
+    limit: float | None,
+) -> tuple[list[ModelJob], dict[str, _Build], dict[str, _JobRecord]]:
+    """Prepare recipes and validate the inputs and destinations of the whole batch."""
     from netlab_model import Refused
 
-    limit = _limit(build_timeout, "Build timeout")
     plan = []
     inputs = []
     builds = {}
     read_errors: dict[str, Refused] = {}
     recipe_errors: dict[str, Exception] = {}
     recipe_files: dict[str, list[tuple[Path, str, str]]] = {}
-    for job, recipe_input in rows:
+    for job in rows:
+        recipe_input = job.recipe
         recipe_document = None
+        recipe_file = None
+        if not isinstance(recipe_input, (Path, Sequence)) or isinstance(
+            recipe_input, (str, bytes, bytearray)
+        ):
+            plan.append(replace(job, recipe=()))
+            recipe_errors[job.row] = ValueError(
+                f"Row {job.row!r} recipe must be a sequence of steps or a path"
+            )
+            continue
+        if not isinstance(recipe_input, Path) and not recipe_input:
+            plan.append(job)
+            continue
+        if steps is None:
+            steps = _public_steps()
         if isinstance(recipe_input, Path):
             inputs.append(recipe_input)
             try:
-                start, recipe_input, recipe_document = _read_recipe(
+                start, recipe_input, recipe_document, recipe_file = _read_recipe(
                     recipe_input, job.model, steps
                 )
             except Refused as error:
@@ -492,16 +542,8 @@ def run_pipeline(
                 plan.append(job)
                 continue
             job = replace(job, model=start)
-        plan.append(job)
-        try:
-            recipe = tuple(recipe_input)
-        except TypeError:
-            recipe_errors[job.row] = ValueError(
-                f"Row {job.row!r} recipe must be a sequence of steps"
-            )
-            continue
-        if not recipe:
-            continue
+        plan.append(job if isinstance(job.recipe, Path) else replace(job, recipe=()))
+        recipe = tuple(recipe_input)
         definitions = _used_steps(recipe, steps)
         file_inputs = []
         # Include every declared file even when another argument refuses the row.
@@ -526,15 +568,17 @@ def run_pipeline(
                 read_errors[job.row] = error
                 continue
         try:
-            if job.build_steps:
+            if job.build_steps or job.build_input_files:
                 raise ValueError(
-                    f"Row {job.row!r} cannot supply both a recipe and build_steps"
+                    f"Row {job.row!r} cannot combine a recipe with build_steps or build_input_files"
                 )
             if isinstance(job.libraries, Sequence) and job.libraries:
                 raise ValueError(
                     f"Row {job.row!r} recipe requires a self-contained starting model"
                 )
             normalized = _input(recipe, f"Row {job.row!r} recipe", files=True)
+            if not isinstance(job.recipe, Path):
+                plan[-1] = replace(job, recipe=tuple(normalized))
             for name, step in definitions.items():
                 try:
                     pickle.dumps(step)
@@ -547,9 +591,14 @@ def run_pipeline(
         else:
             builds[job.row] = _Build(
                 _build_document,
-                (normalized, definitions, tuple(file_inputs), recipe_document),
+                (
+                    normalized,
+                    definitions,
+                    tuple(file_inputs),
+                    recipe_document,
+                    recipe_file,
+                ),
                 limit,
-                _solve_generated,
             )
     ready, refused, input_errors = _check_jobs(plan, processes, extra_inputs=inputs)
     for job in ready:
@@ -568,4 +617,4 @@ def run_pipeline(
                 )
                 refused[job.row] = _unstarted_build(record, job, limit, step_name)
                 break
-    return _run_jobs(ready, processes, builds, refused)
+    return ready, builds, refused

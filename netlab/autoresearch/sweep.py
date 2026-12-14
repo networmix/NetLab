@@ -116,7 +116,7 @@ def run_sweep(
             processes=processes,
         )
         hypotheses = dict(points)
-        for point, _, candidate in rows:
+        for point, _, _ in rows:
             entry = score_entry(
                 project,
                 point,
@@ -124,7 +124,6 @@ def run_sweep(
                 records[point],
                 None,
                 inputs[point],
-                candidate,
             )
             log.append(entry)
             latest[point] = entry
