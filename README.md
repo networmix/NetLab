@@ -39,8 +39,10 @@ python -m pip install -c dev/requirements-ci.txt .
 ```
 
 To start with the duct cut on screen, follow the
-[local workspace quickstart](ui/README.md#install-and-open). If you have local
-wheel builds, use the NetLab and NetLab UI wheels built from the same commit.
+[local workspace quickstart](ui/README.md#install-and-open). Install the UI
+from `./ui` in this checkout or use the local NetLab and NetLab UI wheels
+built from the same commit. The PyPI project named `netlab-ui` is a different
+application.
 
 If you also use ipSpace's `networklab`, keep it in a separate environment.
 Both packages install a `netlab` command.
@@ -182,7 +184,7 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [studies]: docs/studies.md
 [metrics]: metrics.md
 [time]: docs/time_runs.md
-[model]: https://github.com/networmix/NetLab-Model/blob/f0b5687a3d168e3503202a8206f95fdb57c1f9d8/README.md
+[model]: https://github.com/networmix/NetLab-Model/blob/89718ed87e74fbf493cfe8dd88899bf0ac79b3c9/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/37b30394c76c37e40aa3988f702e99345cc35955/README.md
 [topogen]: https://github.com/networmix/NetLab-TopoGen/blob/294d52cd4df3b3e3dfc1c7802faa30710943631b/README.md
 [sim]: https://github.com/networmix/NetLab-Sim/blob/57bbab118091ff6a5fac7a54786bf82c3d7cc598/README.md
