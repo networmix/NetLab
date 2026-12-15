@@ -1795,3 +1795,195 @@ def test_worker_limits_small_and_oversized_memory(tmp_path):
                 worker.kill()
                 worker.wait()
         assert worker.returncode == 0
+
+
+def test_focus_verifies_open_row_and_file_around_the_warm_reader(tmp_path, monkeypatch):
+    example = make_example("shared", tmp_path)
+    job = example.jobs[0]
+    netlab.run_jobs((job,))
+    workspace = open_workspace(job.output)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        opened = workspace.open_file({"id": entry["id"]})
+        (row,) = opened["rows"]
+        row_id = row["id"]
+        detail = workspace.row_view(row_id)
+        question = detail["questions"][0]["name"]
+        case = workspace.cases_view({"row_id": row_id, "question": question})["items"][
+            0
+        ]["ref"]
+        selection = {
+            "row": job.row,
+            "content_sha256": detail["content_sha256"],
+            "case_question": question,
+            "case": {
+                name: case[name] for name in ("study", "state", "index", "offset")
+            },
+            "object": {"kind": "wire", "id": ["b", "DC1", "PoP2"]},
+            "view": {"layer": "logical", "projection": "plan"},
+        }
+        request = {
+            "row_id": row_id,
+            "record_revision": detail["record_revision"],
+            "operation": "restore",
+            "selection": selection,
+        }
+        session = workspace._run_session
+        reader = session.reader
+        view = Mock(wraps=reader.view)
+        monkeypatch.setattr(reader, "view", view)
+        accepted = workspace.focus_view(request)
+        assert accepted == {
+            "status": "accepted",
+            "selection": selection,
+            "row_id": row_id,
+            "content_sha256": detail["content_sha256"],
+            "record_revision": detail["record_revision"],
+        }
+        for field in ("row", "content_sha256", "case_question"):
+            changed = {**selection, field: "another"}
+            reply = workspace.focus_view({**request, "selection": changed})
+            assert (reply["status"], reply["field"]) == ("rejected", field)
+            assert workspace._run_session is session
+        view.reset_mock()
+        for change in ({"row_id": entry["id"]}, {"record_revision": "a" * 64}):
+            with pytest.raises(WorkspaceError) as error:
+                workspace.focus_view({**request, **change})
+            assert (error.value.status, error.value.code) == (409, "invalid_run")
+            assert error.value.opening_lost is ("row_id" in change)
+        with workspace._reader, pytest.raises(WorkspaceError) as error:
+            workspace.focus_view(request)
+        assert (error.value.status, error.value.code) == (409, "busy")
+        assert not error.value.opening_lost
+        view.assert_not_called()
+        assert workspace._run_session is session
+
+        def change_during_view(*args):
+            receipt = view(*args)
+            with job.output.open("ab") as file:
+                file.write(b"\n")
+            return receipt
+
+        monkeypatch.setattr(reader, "view", change_during_view)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.focus_view(request)
+        assert (error.value.status, error.value.code) == (409, "invalid_run")
+        assert error.value.opening_lost
+        assert workspace._run_session is None
+        with pytest.raises(WorkspaceError) as error:
+            workspace.focus_view(request)
+        assert error.value.code == "invalid_run"
+        assert error.value.opening_lost
+    finally:
+        workspace.close()
+
+
+def test_run_reads_preserve_diagnostics_and_identify_opening_loss(
+    tmp_path, monkeypatch
+):
+    example = make_example("shared", tmp_path)
+    job = example.jobs[0]
+    netlab.run_jobs((job,))
+    original = job.output.read_bytes()
+    workspace = open_workspace(job.output)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        (row,) = workspace.project_view()["rows"]
+        row_id = row["id"]
+        request = {"row_id": row_id, "question": "missing"}
+        views = (
+            (workspace.cases_view, request),
+            (workspace.case_view, {**request, "case_index": 0}),
+            (workspace.objects_view, {**request, "case_index": 0}),
+            (workspace.facts_view, {**request, "case_index": 0, "section": "causes"}),
+            (workspace.time_view, {**request, "study_index": 0, "run_index": 0}),
+        )
+        for view, body in views:
+            with pytest.raises(WorkspaceError, match="Unknown question") as error:
+                view(body)
+            assert (error.value.status, error.value.code, error.value.opening_lost) == (
+                404,
+                "not_found",
+                False,
+            )
+        assert workspace.row_view(row_id)["record_revision"] == row["record_revision"]
+
+        workspace._close_run_reader()
+        open_file = Path.open
+
+        class UnwritableSnapshot:
+            def write(self, data):
+                raise OSError("the workspace scratch is full")
+
+        @contextmanager
+        def fail_snapshot(path, mode="r", *args, **kwargs):
+            if mode == "xb":
+                yield UnwritableSnapshot()
+            else:
+                with open_file(path, mode, *args, **kwargs) as file:
+                    yield file
+
+        with monkeypatch.context() as patches:
+            patches.setattr(Path, "open", fail_snapshot)
+            with pytest.raises(
+                WorkspaceError, match="selected file or folder is unavailable"
+            ) as error:
+                workspace.row_view(row_id)
+            assert (error.value.status, error.value.code, error.value.opening_lost) == (
+                404,
+                "not_found",
+                False,
+            )
+            with pytest.raises(WorkspaceError) as error:
+                workspace.focus_view(
+                    {
+                        "row_id": row_id,
+                        "record_revision": row["record_revision"],
+                        "operation": "restore",
+                        "selection": {},
+                    }
+                )
+            assert (error.value.status, error.value.code, error.value.opening_lost) == (
+                409,
+                "invalid_run",
+                False,
+            )
+        assert job.output.read_bytes() == original
+        assert workspace.row_view(row_id)["id"] == row_id
+
+        reader = workspace._run_session.reader
+        view_before = reader.view
+
+        def vanish_during_question(*args):
+            try:
+                return view_before(*args)
+            finally:
+                job.output.unlink()
+
+        monkeypatch.setattr(reader, "view", vanish_during_question)
+        with pytest.raises(
+            WorkspaceError, match="selected file or folder is unavailable"
+        ) as error:
+            workspace.case_view({**request, "case_index": 0})
+        assert (error.value.status, error.value.code, error.value.opening_lost) == (
+            404,
+            "not_found",
+            True,
+        )
+        for view, body in (*views, (workspace.row_view, row_id)):
+            with pytest.raises(WorkspaceError) as error:
+                view(body)
+            assert (error.value.status, error.value.code, error.value.opening_lost) == (
+                404,
+                "not_found",
+                True,
+            )
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file({"id": entry["id"]})
+        assert not error.value.opening_lost
+        job.output.write_bytes(original)
+        (reopened,) = workspace.open_file({"id": entry["id"]})["rows"]
+        assert reopened == row
+        assert workspace.row_view(row_id)["content_sha256"] == row["content_sha256"]
+    finally:
+        workspace.close()

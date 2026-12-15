@@ -236,8 +236,8 @@
 .project-file-state[data-unsaved="true"] { color: #744b15; }
 .project-source-actions > div { gap: 5px; }
 .project-source-actions > div + button { margin-inline-start: 4px; }
-.project-editor-heading .action, .project-layer-buttons .action { min-height: 30px; }
-.project-mode-buttons, .project-layer-buttons {
+.project-editor-heading .action { min-height: 30px; }
+.project-mode-buttons {
   display: inline-flex;
   max-width: 100%;
   padding: 2px;
@@ -245,8 +245,8 @@
   border-radius: 6px;
   background: var(--paper);
 }
-.project-mode-buttons .action, .project-layer-buttons .action { border-color: transparent; background: transparent; padding-inline: 8px; }
-.project-mode-buttons [aria-pressed="true"], .project-layer-buttons [aria-pressed="true"] {
+.project-mode-buttons .action { border-color: transparent; background: transparent; padding-inline: 8px; }
+.project-mode-buttons [aria-pressed="true"] {
   border-color: var(--line);
   background: var(--surface);
   color: var(--accent);
@@ -296,17 +296,10 @@
 .project-comparison details ul { max-height: 9rem; overflow: auto; }
 .project-view .project-delta li { display: block; overflow-wrap: anywhere; }
 .project-leading-change, .project-delta > .project-comparison > ul { font-size: 13px; font-weight: 615; }
-.project-layer-buttons { margin-block: 6px; }
-.project-view .project-preview-diagrams {
-  min-width: 0;
-}
-.project-preview-diagrams[data-layer="logical"] [data-layer="physical"],
-.project-preview-diagrams[data-layer="physical"] [data-layer="logical"] { display: none; }
-.project-view .project-preview-diagrams .topology { min-width: 0; }
-.project-view .project-preview-diagrams .topology[data-layer] .topology-canvas {
+.project-preview-diagrams { display: grid; min-width: 0; gap: 6px; margin-block: 6px; }
+.project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas {
   height: clamp(165px, 31vh, 290px);
 }
-.project-unplaced { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 6px; }
 .project-object-search {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -331,13 +324,12 @@
 .project-route[data-route-change] { border-color: var(--accent); background: var(--accent-light); }
 .project-view .project-route p { margin: 0; }
 .project-route p span { display: block; font-size: 12px; color: var(--muted); }
-.project-route strong { font-size: 15px; }
+.project-route strong { font-size: 15px; overflow-wrap: anywhere; }
 .project-route .action, .project-field-actions .action { min-height: 27px; padding: 2px 6px; font-size: 12px; }
 .project-object-details { margin-block-start: 4px; }
 .project-preview-questions, .project-preview-questions ul { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .project-preview-questions { margin-block-start: 6px; font-size: 12px; }
 .project-preview-questions li { gap: 3px !important; }
-.project-empty-topology { padding: 6px; background: var(--paper); }
 .project-view .project-place-status:empty, .project-view .project-editor p[role="status"]:empty { display: none; }
 .project-place-status span { display: block; overflow-wrap: anywhere; }
 .project-view .project-error { overflow-wrap: anywhere; }
@@ -374,5 +366,5 @@
   .project-editor-heading, .project-view-controls { gap: 4px 6px; }
   .project-editor-heading .action { font-size: 13px; padding-inline: 7px; }
   .project-preview-counts { grid-template-columns: 1fr 1fr; }
-  .project-view .project-preview-diagrams .topology[data-layer] .topology-canvas { height: clamp(140px, 46vw, 212px); }
+  .project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas { height: clamp(140px, 46vw, 212px); }
 }

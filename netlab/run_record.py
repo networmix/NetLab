@@ -498,6 +498,7 @@ def _check_time_answer(
     record: dict,
     units: RequestUnits,
     time_outputs: TimeSelection | None,
+    timing: Mapping[str, Fraction],
 ) -> tuple[dict, list, bool]:
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
@@ -531,6 +532,13 @@ def _check_time_answer(
     delivery = time_outputs is not None and time_outputs.delivery
     complete = True
     for _, row in _time_runs(observation):
+        for field, value in timing.items():
+            if Fraction(row["run"][field]) != value:
+                raise _invalid(
+                    question,
+                    f"observation.document run.{field}",
+                    f"must match the effective model value {value}",
+                )
         for field, expected_unit in (
             ("rate_unit", units.rate),
             ("time_unit", units.time),
@@ -1004,6 +1012,22 @@ def _check_answers(
             and "table" in value
         )
 
+    def time_setting(
+        question: dict, field: str, *, default: int | None = None
+    ) -> Fraction:
+        row = rows[question["name"]]
+        column = table.get_column(field)
+        value = (
+            column.value_at(row)
+            if column is not None and column.state[row] == State.STATED
+            else default
+        )
+        if type(value) is float and math.isfinite(value):
+            return Fraction(repr(value))
+        if isinstance(value, Fraction) or type(value) is int:
+            return Fraction(value)
+        raise _invalid(question, field, "requires an exact effective model value")
+
     for question in record["questions"]:
         name = question["name"]
         with _located(f"Question {name!r}"):
@@ -1098,7 +1122,15 @@ def _check_answers(
                 if "reference_cost_sha256" in question["expected"]:
                     raise _invalid(question, "expected.reference_cost_sha256")
                 answer, observed, covered = _check_time_answer(
-                    question, record, units, time_outputs
+                    question,
+                    record,
+                    units,
+                    time_outputs,
+                    {
+                        "horizon": time_setting(question, "horizon"),
+                        "quiet_time": time_setting(question, "quiet_time", default=0),
+                        "precision": Fraction(units.precision),
+                    },
                 )
                 captures.extend(observed)
                 complete &= covered

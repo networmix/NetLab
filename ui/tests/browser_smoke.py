@@ -36,7 +36,15 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     sync_playwright,
 )
 
-from netlab import ModelJob, StaticSelection, compare, read_plan, read_run, run_jobs
+from netlab import (
+    ModelJob,
+    StaticSelection,
+    TimeSelection,
+    compare,
+    read_plan,
+    read_run,
+    run_jobs,
+)
 from netlab.results import Quantity, Run
 
 WAIT = 15_000
@@ -413,6 +421,288 @@ def timed_outage(page: Page, root: Path) -> None:
     assert [(row.instant.amount, row.status) for row in observed.tables_at] == [
         (instant, "recorded") for instant in CAPTURES
     ]
+
+
+def copy_case_focus(page: Page, focus: Locator) -> str:
+    copy = focus.get_by_role("button", name="Copy focus", exact=True)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "focus", operation="restore")
+    ) as checked:
+        copy.press("Enter")
+    text = focus.get_by_role("textbox", name="Focus text", exact=True)
+    expect(text).to_be_focused()
+    assert text.get_attribute("readonly") is not None
+    raw = text.input_value()
+    assert json.loads(raw) == checked.value.json()["selection"]
+    assert text.evaluate(
+        "e => e.selectionStart === 0 && e.selectionEnd === e.value.length"
+    )
+    text.press("Escape")
+    expect(copy).to_be_focused()
+    return raw
+
+
+def static_and_timed_cut(page: Page, root: Path) -> tuple[Path, str]:
+    files = project_files(page)
+    files.get_by_role("combobox", name="Examples", exact=True).select_option(
+        label="Static and timed cut"
+    )
+    files.get_by_role("button", name="Open example", exact=True).click()
+    case = page.get_by_role("region", name="Case explorer", exact=True)
+    focus = case.get_by_role("region", name="Case focus", exact=True)
+    cut = case.get_by_role("radio", name="Case 1 · duct", exact=True)
+    expect(cut).to_be_checked(timeout=JOB_WAIT)
+    variant = page.get_by_role("combobox", name="Run variant", exact=True)
+    objects = case.get_by_role("combobox", name="Topology objects", exact=True)
+    instant = focus.get_by_role("textbox", name="Time instant", exact=True)
+    selected_option(variant, "shared")
+    objects.select_option(label="b")
+    instant.fill("1.1")
+    instant.press("Enter")
+    expect(fact(focus, "Static delivery")).to_have_text("0 / 80 Gb/s")
+    expect(fact(focus, "At 1.1 s")).to_have_text("0 / 80 Gb/s")
+    expect(fact(focus, "Loss over window")).to_have_text("172 Gb · [0, 4) s")
+    open_disclosure(focus, "Comparison details")
+    expect(fact(focus, "Loss during matched conditions")).to_have_text(
+        "160 Gb · [1, 3) s"
+    )
+    expect(fact(focus, "Loss in following unaffected period")).to_have_text(
+        "12 Gb · [3, 4) s"
+    )
+
+    variant.select_option(label="rerouted")
+    expect(cut).to_be_checked()
+    demand_detail(page, "sync", 80, 80)
+    objects.select_option(label="b")
+    expect(
+        focus.get_by_text("Link b · DC1 ↔ PoP2 · carrier bypass", exact=True)
+    ).to_be_visible()
+    for value, interval, delivered in (
+        ("1.09999999999999999", "[1, 1.1) s", 40),
+        ("1.24999999999999999", "[1.1, 1.25) s", 40),
+        ("1.25", "[1.25, 3) s", 80),
+    ):
+        instant.fill(value)
+        expect(
+            focus.get_by_role("heading", name="Static case", exact=True)
+        ).to_be_visible()
+        with page.expect_response(
+            lambda reply: inspection_reply(reply, "focus", operation="find_time")
+        ) as found:
+            instant.press("Enter")
+        assert (
+            found.value.request.post_data_json["selection"]["instant"] == f"{value} s"
+        )
+        assert found.value.json()["comparison"]["observed"]["delivered"]["exact"] == (
+            f"{delivered}/1"
+        )
+        expect(fact(focus, "Recorded interval")).to_have_text(interval)
+
+    page.set_viewport_size({"width": 375, "height": 780})
+    instant.fill("")
+    instant.press("Enter")
+    observation = focus.get_by_role("combobox", name="Recorded observation", exact=True)
+    expect(observation).to_be_focused()
+    expect(observation).to_have_value("")
+    expect(observation.locator("option")).to_have_count(4)
+    expect(fact(focus, "Static delivery")).to_have_count(0)
+    descriptions = open_disclosure(focus, "Observation descriptions")
+    expect(
+        descriptions.get_by_role("listitem").filter(
+            has_text="At 1.1 s · matched conditions [1, 3) s · recorded "
+            "[1.1, 1.25) s · duct-timeline"
+        )
+    ).to_be_visible()
+    for width in (320, 375):
+        page.set_viewport_size({"width": width, "height": 780})
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+    option = observation.locator("option").filter(has_text="[1.1, 1.25) s")
+    value = option.get_attribute("value")
+    assert value is not None
+    observation.select_option(value=value)
+    expect(fact(focus, "Recorded interval")).to_have_text("[1.1, 1.25) s")
+    expect(fact(focus, "At 1.1 s")).to_have_text("40 / 80 Gb/s")
+    expect(fact(focus, "Difference")).to_have_text("-40 Gb/s")
+    expect(fact(focus, "Delivery at this level")).to_have_text("[1, 1.25) s · 250 ms")
+    expect(fact(focus, "Recorded recovery")).to_have_text("80 Gb/s from 1.25 s")
+    expect(fact(focus, "Loss over window")).to_have_text("10 Gb · [0, 4) s")
+
+    for label in ("Physical", "Isometric"):
+        control = case.get_by_role("button", name=label, exact=True)
+        control.press("Enter")
+        expect(control).to_have_attribute("aria-pressed", "true")
+    raw = copy_case_focus(page, focus)
+    project = project_directory(project_files(page), root)
+    paths = sorted(project.glob("*/*.run.json"))
+    records = records_at(paths, {"shared", "rerouted"})
+    assert json.loads(raw) == {
+        "row": "rerouted",
+        "content_sha256": records["rerouted"].content_sha256,
+        "case_question": "duct-cut",
+        "case": {"study": "duct-down", "state": [], "index": 1, "offset": 1},
+        "object": {"kind": "wire", "id": ["b", "DC1", "PoP2"]},
+        "flow": {"demand": "sync", "expansion": 0},
+        "time_question": "duct-timeline",
+        "time": {"study_index": 0, "run_index": 0, "instant": "11/10 s"},
+        "view": {"layer": "physical", "projection": "isometric"},
+    }
+    return next(path for path in paths if read_run(path).row == "rerouted"), raw
+
+
+def resume_timed_cut(page: Page, publication: Path, raw: str) -> None:
+    page.set_viewport_size({"width": 375, "height": 780})
+    case = page.get_by_role("region", name="Case explorer", exact=True)
+    focus = case.get_by_role("region", name="Case focus", exact=True)
+    restore = focus.get_by_role("button", name="Restore focus", exact=True)
+    text = focus.get_by_role("textbox", name="Focus text", exact=True)
+    apply = focus.get_by_role("button", name="Apply focus", exact=True)
+    question = case.get_by_role("combobox", name="Question", exact=True)
+    question.select_option(label="duct-timeline")
+    expect(focus.get_by_role("heading", name="Saved focus", exact=True)).to_be_visible()
+    refused = json.dumps({**json.loads(raw), "content_sha256": "0" * 64})
+    for index, candidate in enumerate((refused, raw, refused)):
+        restore.press("Enter")
+        expect(text).to_be_focused()
+        text.fill(candidate)
+        with page.expect_response(
+            lambda reply: inspection_reply(reply, "focus", operation="restore")
+        ) as checked:
+            apply.press("Enter")
+        assert checked.value.request.post_data_json["selection"] == candidate
+        if candidate == raw:
+            expect(focus.get_by_role("status")).to_have_text("Focus restored.")
+            expect(restore).to_be_focused()
+            expect(
+                focus.get_by_text("Link b · DC1 ↔ PoP2 · carrier bypass", exact=True)
+            ).to_be_in_viewport()
+            expect(focus.get_by_text("Static delivery", exact=True)).to_be_in_viewport()
+            expect(fact(focus, "Static delivery")).to_have_text("80 / 80 Gb/s")
+            expect(fact(focus, "At 1.1 s")).to_be_in_viewport()
+        else:
+            assert checked.value.json()["field"] == "content_sha256"
+            expect(focus.get_by_role("status")).to_contain_text("content_sha256")
+            expect(apply).to_be_focused()
+            selected_option(question, "duct-cut" if index == 2 else "duct-timeline")
+            if index == 2:
+                expect(fact(focus, "At 1.1 s")).to_have_text("40 / 80 Gb/s")
+            text.press("Escape")
+            expect(restore).to_be_focused()
+    for label in ("Physical", "Isometric"):
+        expect(case.get_by_role("button", name=label, exact=True)).to_have_attribute(
+            "aria-pressed", "true"
+        )
+
+    open_time = focus.get_by_role("button", name="Open full timeline", exact=True)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "time", study_index=0, run_index=0)
+    ):
+        open_time.press("Enter")
+    timeline = page.get_by_role("region", name="Timeline", exact=True)
+    selected_option(
+        timeline.get_by_role("combobox", name="Question", exact=True), "duct-timeline"
+    )
+    selected_option(
+        timeline.get_by_role("combobox", name="Demand expansion", exact=True),
+        "sync · expansion 0",
+    )
+    expect(timeline.get_by_text(re.compile(r"Selected instant 1\.1 s"))).to_be_visible()
+    expect(fact(timeline, "Covered")).to_have_text("[0, 4) s")
+    plot = timeline.get_by_role("region", name="Time plot", exact=True)
+    expect(plot).to_be_visible()
+    expect(plot.locator(".focus-time-marker")).to_have_count(1)
+    marker = plot.evaluate("""region => {
+        const [left, right] = Array.from(region.querySelectorAll(".timeline-boundary"),
+            line => line.x1.baseVal.value);
+        const line = region.querySelector(".focus-time-marker");
+        const band = region.querySelector(".focus-time-interval");
+        const stroke = getComputedStyle(line), fill = getComputedStyle(band);
+        const time = x => 4 * (x - left) / (right - left);
+        const visible = node => node.checkVisibility({
+            opacityProperty: true, visibilityProperty: true
+        });
+        return {
+            point: time(line.x1.baseVal.value),
+            end: time(line.x2.baseVal.value),
+            from: time(band.x.baseVal.value),
+            to: time(band.x.baseVal.value + band.width.baseVal.value),
+            height: line.getBoundingClientRect().height,
+            stroke: visible(line) && stroke.stroke !== "none" &&
+                parseFloat(stroke.strokeWidth) > 0 && parseFloat(stroke.strokeOpacity) > 0,
+            fill: visible(band) && fill.fill !== "none" && parseFloat(fill.fillOpacity) > 0
+        };
+    }""")
+    assert marker["height"] > 50 and marker["stroke"] and marker["fill"], marker
+    for key, value in (("point", 1.1), ("end", 1.1), ("from", 1.1), ("to", 1.25)):
+        assert abs(marker[key] - value) < 1e-6, marker
+    intervals = timeline.get_by_role("region", name="Delivery intervals", exact=True)
+    sample = intervals.get_by_role("row").filter(has_text="selected observation")
+    expect(sample).to_have_count(1)
+    expect(sample.get_by_role("rowheader")).to_have_text(
+        "[11/10, 5/4) s · selected observation"
+    )
+    expect(sample.get_by_role("cell").nth(1)).to_have_text("40 Gb/s")
+    timeline.get_by_role("button", name="Back to case", exact=True).press("Enter")
+    expect(open_time).to_be_focused()
+    expect(fact(focus, "Recorded interval")).to_have_text("[1.1, 1.25) s")
+
+    held: list[Route] = []
+
+    def hold_focus(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/focus", hold_focus, times=1)
+    restore.press("Enter")
+    text.fill(raw)
+    with page.expect_request("**/api/v1/focus"):
+        apply.press("Enter")
+    expect(focus).to_have_attribute("aria-busy", "true")
+    expect(focus.get_by_role("status")).to_have_text("Checking focus…")
+    status = focus.locator(".focus-status")
+    plan = case.get_by_role("button", name="Plan", exact=True)
+    plan.press("Enter")
+    expect(status).to_be_empty()
+    expect(status).to_be_hidden()
+    expect(focus).not_to_have_attribute("aria-busy", re.compile(r".*"))
+
+    late_reads: list[str] = []
+
+    def observe_late_reads(request: Request) -> None:
+        path = urlsplit(request.url).path
+        if path in {"/api/v1/case", "/api/v1/cases"}:
+            late_reads.append(path)
+
+    page.on("request", observe_late_reads)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "focus", operation="restore")
+    ) as obsolete:
+        held.pop().continue_()
+    checked_focus = obsolete.value.json()
+    assert checked_focus["status"] == "accepted"
+    assert checked_focus["selection"] == json.loads(raw)
+    expect(status).to_be_empty()
+    expect(status).to_be_hidden()
+    expect(focus).not_to_have_attribute("aria-busy", re.compile(r".*"))
+    expect(text).to_be_visible()
+    expect(plan).to_have_attribute("aria-pressed", "true")
+    expect(plan).to_be_focused()
+    text.press("Escape")
+    expect(restore).to_be_focused()
+    switched = json.loads(raw)
+    switched["view"]["projection"] = "plan"
+    assert json.loads(copy_case_focus(page, focus)) == switched
+    page.remove_listener("request", observe_late_reads)
+    assert not late_reads, late_reads
+
+    publication.write_bytes(publication.read_bytes() + b"\n")
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "focus", operation="restore")
+    ) as lost:
+        focus.get_by_role("button", name="Copy focus", exact=True).press("Enter")
+    assert lost.value.status == 409
+    assert lost.value.json()["error"]["code"] == "invalid_run"
+    assert lost.value.json()["error"]["opening_lost"] is True
+    expect(focus).not_to_be_visible()
+    expect(case.get_by_role("heading", name="Run no longer available")).to_be_focused()
 
 
 def compare_reopened(
@@ -1235,7 +1525,103 @@ def publish_paged_duct(project: Path) -> Path:
     return publication
 
 
-def paged_duct_marker(page: Page) -> None:
+def publish_paged_timed_cut(project: Path) -> Path:
+    project.mkdir()
+    example = package_files("netlab_ui").joinpath("examples/static-timed-cut.yaml")
+    authored = example.read_text(encoding="utf-8")
+    for before, after in (
+        ("south-via: south-route", "south-via: bypass"),
+        ("\nnetwork:\n  nodes:\n", "\nnetwork:\n  nodes:\n    reserve: {count: 12}\n"),
+        ("\nfailures:\n", "\nfailures:\n  spares: {nodes: reserve, any: 2}\n"),
+        (
+            "failures: duct-down, max_loss: 0",
+            "failures: [duct-down, spares], max_loss: 0",
+        ),
+    ):
+        assert authored.count(before) == 1, f"Timed cut example changed at {before}"
+        authored = authored.replace(before, after)
+    source = project / "timed-cut.yaml"
+    source.write_text(authored, encoding="utf-8")
+    publication = project / "timed-cut.run.json"
+    job = ModelJob(
+        "paged-timed-cut",
+        source,
+        publication,
+        workers=1,
+        timeout=30,
+        time_outputs=TimeSelection(delivery=True),
+    )
+    run_jobs((job,), inputs=(source,))
+    record = read_run(publication)
+    assert record["duct-cut"].status == record["duct-timeline"].status == "answered"
+    assert len(record["duct-cut"].cases) == 69
+    return publication
+
+
+def paged_disclosure_priority(page: Page) -> None:
+    case = page.get_by_role("region", name="Case explorer", exact=True)
+    rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
+    focus = case.get_by_role("region", name="Case focus", exact=True)
+    offset = rail.get_by_role("spinbutton", name="Case offset", exact=True)
+    next_page = rail.get_by_role("button", name="Next cases", exact=True)
+    picked = rail.get_by_role("combobox", name="Case", exact=True)
+    picked.select_option(value="1")
+    expect(offset).to_have_value("1")
+    expect(rail).to_contain_text("Offsets 0–31 · 69 cases")
+    case.get_by_role("combobox", name="Topology objects", exact=True).select_option(
+        label="b"
+    )
+    instant = focus.get_by_role("textbox", name="Time instant", exact=True)
+    instant.fill("1.1")
+    instant.press("Enter")
+    expect(fact(focus, "Static delivery")).to_have_text("80 / 80 Gb/s")
+    expect(fact(focus, "At 1.1 s")).to_have_text("40 / 80 Gb/s")
+    summary = focus.locator("summary").filter(
+        has_text=re.compile(r"^Comparison details$")
+    )
+    loss = fact(focus, "Loss during matched conditions")
+    held: list[Route] = []
+
+    def hold_page(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/cases", hold_page)
+    with page.expect_request("**/api/v1/cases"):
+        next_page.press("Enter")
+    expect(rail).to_have_attribute("aria-busy", "true")
+    summary.press("Enter")
+    expect(rail).not_to_have_attribute("aria-busy", "true")
+    expect(loss).to_be_visible()
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "cases", offset=32)
+    ) as obsolete:
+        held.pop(0).continue_()
+    assert obsolete.value.json()["offset"] == 32
+    expect(offset).to_have_value("1")
+    expect(summary).to_be_focused()
+    expect(loss).to_have_text("10 Gb · [1, 3) s")
+    copied = json.loads(copy_case_focus(page, focus))
+    assert copied["case"]["offset"] == 1 and copied["time"]["instant"] == "11/10 s"
+
+    summary.evaluate("el => el.parentElement.open = false")
+    with page.expect_request("**/api/v1/cases"):
+        next_page.press("Enter")
+    expect(rail).to_have_attribute("aria-busy", "true")
+    summary.evaluate("el => el.parentElement.open = true")
+    expect(loss).to_be_visible()
+    expect(rail).to_have_attribute("aria-busy", "true")
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", case_index=32)
+    ):
+        held.pop(0).continue_()
+    page.unroute("**/api/v1/cases", hold_page)
+    expect(rail).not_to_have_attribute("aria-busy", "true")
+    expect(offset).to_have_value("32")
+    expect(focus.get_by_role("heading", name="Static case", exact=True)).to_be_visible()
+    expect(next_page).to_be_focused()
+
+
+def paged_duct_marker(page: Page, publication: Path) -> None:
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
     demand_detail(page, "sync", 80, 80)
     cut = explorer.get_by_role("radio", name="Case 1 · duct", exact=True)
@@ -1262,6 +1648,32 @@ def paged_duct_marker(page: Page) -> None:
     cut_marker = duct.locator(".topology-cut")
     expect(cut_marker).to_have_count(1)
     expect(cut_marker).to_be_visible()
+    more = explorer.get_by_text("More case evidence", exact=True)
+    held: list[Route] = []
+
+    def hold_facts(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/facts", hold_facts, times=1)
+    with page.expect_request("**/api/v1/facts"):
+        more.press("Enter")
+    more.press("Enter")
+    expect(
+        explorer.get_by_role("combobox", name="Evidence section", exact=True)
+    ).to_be_hidden()
+    publication.write_bytes(publication.read_bytes() + b"\n")
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "facts", case_index=1)
+    ) as lost:
+        held.pop().continue_()
+    assert lost.value.status == 409
+    error = lost.value.json()["error"]
+    assert error["code"] == "conflict" and error["opening_lost"] is True
+    expect(explorer.locator(".case-measure")).to_have_count(0)
+    expect(explorer.get_by_role("button", name="Copy focus", exact=True)).to_be_hidden()
+    expect(
+        explorer.get_by_role("heading", name="Run no longer available", exact=True)
+    ).to_be_focused()
 
 
 def visible_object_page(results: Locator, subject: str, page: dict) -> int:
@@ -1359,11 +1771,41 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     wire_label = f"fabric ({left} ↔ {right})"
     assert wire["label"] == wire_label
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")
+    heading = details.get_by_role(
+        "heading", name=f"fabric · {left} ↔ {right}", exact=True
+    )
+    expect(heading).to_be_focused()
+    expect(heading).to_be_in_viewport()
+    back = details.get_by_role("button", name="Return to case", exact=True)
+    page.keyboard.press("Tab")
+    expect(back).to_be_focused()
     direction = details.locator(".wire-direction").filter(
         has=page.get_by_role("heading", name=f"{left} → {right}", exact=True)
     )
     expect(fact(direction, "Capacity")).to_have_text("100 Gb/s")
-    details.get_by_role("button", name="Return to case", exact=True).press("Enter")
+    viewport = page.viewport_size
+    assert viewport is not None
+    page.set_viewport_size({"width": 320, "height": viewport["height"]})
+    assert page.evaluate("document.documentElement.scrollWidth") == 320
+    focus = explorer.get_by_role("region", name="Case focus", exact=True)
+    expect(
+        focus.get_by_text("This record has no time question.", exact=True)
+    ).to_be_visible()
+    expect(
+        focus.get_by_role("button", name="Compare with time", exact=True)
+    ).to_have_count(0)
+    demand = focus.get_by_label("Demand", exact=True)
+    expect(focus.get_by_role("combobox", name="Demand", exact=True)).to_have_value(
+        "replication"
+    )
+    demand.select_option(label="No demand")
+    expect(details.get_by_text("No demand selected.", exact=True)).to_be_visible()
+    static = json.loads(copy_case_focus(page, focus))
+    assert static["object"] == wire["ref"]
+    assert not {"flow", "time", "time_question"}.intersection(static)
+    page.set_viewport_size(viewport)
+    back.press("Enter")
+    expect(find).to_be_focused()
     expect(direction).to_have_count(0)
     expect(outage).to_be_visible()
     expect(find).to_have_value("spine[16]")
@@ -1427,6 +1869,23 @@ def main() -> None:
             print("PASS shared duct and keyboard navigation", flush=True)
             timed_outage(page, root)
         print("PASS timed outage and checked publications", flush=True)
+
+        with workspace(browser, entrypoint, root / "focus-source") as page:
+            timed, block = static_and_timed_cut(page, root)
+        transferred = root / "transferred.run.json"
+        shutil.copyfile(timed, transferred)
+        with workspace(
+            browser,
+            entrypoint,
+            root / "focus-recipient",
+            transferred,
+            refusals=("/api/v1/focus",),
+        ) as page:
+            resume_timed_cut(page, transferred, block)
+        print(
+            "PASS static and timed cut, portable focus and record revocation",
+            flush=True,
+        )
 
         with workspace(
             browser,
@@ -1503,9 +1962,22 @@ def main() -> None:
         )
 
         paged_duct = publish_paged_duct(root / "paged-duct-project")
-        with workspace(browser, entrypoint, root / "paged-duct", paged_duct) as page:
-            paged_duct_marker(page)
+        with workspace(
+            browser,
+            entrypoint,
+            root / "paged-duct",
+            paged_duct,
+            refusals=("/api/v1/facts",),
+        ) as page:
+            paged_duct_marker(page, paged_duct)
         print("PASS compact duct cut with paged load facts", flush=True)
+
+        paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
+        with workspace(
+            browser, entrypoint, root / "paged-timed-cut", paged_time
+        ) as page:
+            paged_disclosure_priority(page)
+        print("PASS manual disclosure and page priority on a timed cut", flush=True)
     print("PASS installed NetLab UI browser smoke", flush=True)
 
 

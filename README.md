@@ -167,6 +167,10 @@ Each delivery has an exact `amount` and the model's rate `unit`.
 - [Save and reopen a checked comparison](docs/study_plan.md) with its original
   inputs, published runs and independently retained plan digest.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
+- Try [Static and timed cut](ui/README.md#compare-a-case-with-recorded-delivery)
+  in the local workspace to compare a static case with recorded delivery at a
+  selected instant. Running the example requires NetLab-Sim. The base
+  installation can open saved results.
 - [External-client skill](skills/netlab/SKILL.md) shows the same public commands
   and Python calls for automation.
 

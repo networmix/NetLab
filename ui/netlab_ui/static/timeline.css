@@ -118,6 +118,7 @@
 .timeline-view .timeline-witness-title { margin: 0 0 4px; font-weight: 650; }
 .timeline-view .timeline-witness-state { margin: 4px 0 0; color: var(--muted); }
 .timeline-view .timeline-events .data-table :is(th, td) { padding: 6px; }
+.timeline-view .timeline-events .scroll-x { position: relative; }
 .timeline-view .timeline-events .data-table :is(th, td):is(:first-child, :nth-child(3)) {
   width: 1%;
   white-space: nowrap;

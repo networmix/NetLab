@@ -1,7 +1,6 @@
-import { objectIndex } from "./cases.js";
 import { element, exactText } from "./dom.js";
 import { sameInputs } from "./project-evidence.js";
-import { mountTopology, objectKey, projectDrawing } from "./topology.js";
+import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
 
 const countLabels = { nodes: "Nodes", wires: "Links", demands: "Demands", physical: "Physical objects" };
 const objectLabels = { nodes: "Node", wires: "Link", demands: "Demand", physical: "Physical object" };
@@ -97,12 +96,6 @@ export function previewDelta(previous, current) {
   return { state: "compared", changes, routes, countChanges, scope: scope + detail };
 }
 
-const refKey = ({ kind, id }) => objectKey(kind, ...(kind === "wire" ? id : [id]));
-function keyRef(key) {
-  const [kind, ...id] = JSON.parse(key);
-  return { kind, id: kind === "wire" ? id : id[0] };
-}
-
 export function createPreview({ button, signal, reveal }) {
   const title = element("h3", {}, "Preview");
   const waiting = element("p", { class: "project-muted" }, "No accepted preview for this source.");
@@ -118,42 +111,21 @@ export function createPreview({ button, signal, reveal }) {
   const searchTools = element("div", { class: "project-object-search" }, search, picker, matches);
   const selection = element("section", { class: "project-object", "aria-label": "Selected topology object", hidden: "" });
   const objectDetails = element("details", { class: "project-object-details", hidden: "" });
-  const layers = element("div", { class: "project-layer-buttons", role: "group", "aria-label": "Topology layer" });
   const diagrams = element("div", { class: "project-preview-diagrams" });
-  const noDiagram = element("p", { class: "project-muted project-empty-topology", hidden: "" });
-  const diagramSizes = new Map();
-  const unplaced = element("div", { class: "project-unplaced", hidden: "" });
   const questionsBar = element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions);
-  changes.append(selection, leadingRoute, layers, diagrams, noDiagram, unplaced, objectDetails, totals, coverage, comparison);
+  changes.append(selection, leadingRoute, diagrams, objectDetails, totals, coverage, comparison);
   const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
-  const renderers = new Map();
-  const layerButtons = new Map();
+  const scene = mountTopology(diagrams, {
+    signal, planLayers: "active", onSelect: ref => select(refKey(ref), { reveal: true }),
+  });
   let topology;
   let index;
   let locations;
   let difference;
   let focused = false;
   let selected = "";
-  let layer = "logical";
-
-  for (const [id, name] of [["logical", "Logical"], ["physical", "Physical"]]) {
-    const control = button(name, () => {
-      layer = id;
-      showLayer();
-    });
-    layers.append(control);
-    layerButtons.set(id, control);
-  }
-
-  function showLayer() {
-    diagrams.dataset.layer = layer;
-    diagrams.hidden = !diagramSizes.get(layer);
-    noDiagram.hidden = !diagrams.hidden;
-    noDiagram.textContent = `No drawable ${layer} objects in this view.`;
-    for (const [id, control] of layerButtons) control.setAttribute("aria-pressed", String(layer === id));
-    unplaced.hidden = layer !== "physical" || !unplaced.childElementCount;
-  }
+  let resetLayout = true;
 
   function showMatches() {
     const query = search.value.trim().toLowerCase();
@@ -187,20 +159,15 @@ export function createPreview({ button, signal, reveal }) {
       : []), ...(remaining.length ? [lines] : []), summary);
   }
 
-  function select(key, missing = false) {
+  function select(key, { missing = false, reveal: show = false } = {}) {
     const item = index.objects.get(key);
     selected = item?.id ?? "";
     selection.hidden = !item && !missing;
     objectDetails.hidden = !item;
     if (!selected) delete selection.dataset.objectRef;
     picker.value = [...picker.options].some(option => option.value === selected) ? selected : "";
-    const related = new Set(item?.related ?? []);
-    const endpoints = new Set();
-    if (item?.kind === "Link") {
-      for (const address of item.value.identity.slice(1)) endpoints.add(objectKey("node", address));
-      for (const { address } of item.value.carriers) related.add(objectKey("physical", address));
-    }
-    for (const renderer of renderers.values()) renderer.highlight(selected, related, endpoints);
+    const ref = selected ? keyRef(selected) : null;
+    scene.select(ref, { reveal: show });
     showChanges();
     if (!item) {
       selection.replaceChildren(element("p", { class: "project-muted" }, missing
@@ -209,7 +176,6 @@ export function createPreview({ button, signal, reveal }) {
       objectDetails.replaceChildren();
       return;
     }
-    const ref = keyRef(selected);
     selection.dataset.objectRef = JSON.stringify(ref);
     const location = locations.get(selected);
     const name = ref.kind === "wire" ? wireName(ref.id) : item.label;
@@ -252,11 +218,12 @@ export function createPreview({ button, signal, reveal }) {
   search.addEventListener("input", showMatches, { signal });
   search.addEventListener("keydown", event => {
     if (event.key === "Enter" && picker.options.length > 1) {
-      select(picker.options[1].value);
+      event.preventDefault();
+      if (picker.options.length === 2) select(picker.options[1].value, { reveal: true });
       picker.focus();
     }
   }, { signal });
-  picker.addEventListener("change", () => select(picker.value), { signal });
+  picker.addEventListener("change", () => select(picker.value, { reveal: true }), { signal });
 
   function render(reply, delta) {
     ({ topology } = reply);
@@ -283,23 +250,14 @@ export function createPreview({ button, signal, reveal }) {
       ? reply.questions.map(({ name, type }) =>
         element("li", {}, element("span", {}, name), element("small", { class: "project-muted" }, type)))
       : [element("li", {}, "None")]));
-    unplaced.replaceChildren(...topology.nodes.filter(node => node.site === null).map(node =>
-      button(`Unplaced node ${node.address}`, () => select(objectKey("node", node.address)))));
     waiting.hidden = true;
     content.hidden = false;
     const graph = projectDrawing(topology, [], topology.demands[0]?.sources[0], null, index.wireLabels);
-    for (const id of ["logical", "physical"]) {
-      if (!renderers.has(id)) renderers.set(id, mountTopology(diagrams, {
-        layer: id, title: id === "logical" ? "Logical topology" : "Physical topology", signal, onSelect: select,
-      }));
-      const nodes = new Set(graph[id].nodes.map(node => node.id));
-      graph[id].edges = graph[id].edges.filter(edge => nodes.has(edge.from) && nodes.has(edge.to));
-      diagramSizes.set(id, nodes.size);
-      renderers.get(id).render(graph[id], graph[`${id}Start`], { reset: false, focused, focusWireLabels: focused });
-    }
-    showLayer();
+    scene.render({ graph, index, mode: navigation.mode, demandEnds: [], physicalCount: navigation.counts.physical },
+      { reset: resetLayout });
+    resetLayout = false;
     showMatches();
-    select(selected, Boolean(selected));
+    select(selected, { missing: Boolean(selected) });
   }
 
   return {
@@ -311,6 +269,7 @@ export function createPreview({ button, signal, reveal }) {
       delete root.dataset.coverage;
       delete selection.dataset.objectRef;
       if (reset) {
+        resetLayout = true;
         selected = "";
         search.value = "";
       }

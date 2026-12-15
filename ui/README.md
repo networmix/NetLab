@@ -17,8 +17,9 @@ python -m pip install -c dev/requirements-ci.txt . ./ui
 netlab-ui
 ```
 
+Install NetLab's UI from `./ui` in the matching checkout as shown above.
 For local wheel installs, pass the exact paths to the core and UI wheels
-built from the same commit to `python -m pip install` in one environment.
+built from the same revision to `python -m pip install` in one environment.
 If you are verifying pre-release wheels, use the checkout's
 `-c dev/requirements-ci.txt` with that command. For time execution, use
 `'./ui[sim]'` in the source command, or request `[sim]` on the UI wheel.
@@ -36,7 +37,7 @@ terminal ends the session. Project files stay on your machine.
    topology** to see links `a` and `b` in **Logical topology**. The cut
    delivers 0 Gb/s of the 80 Gb/s offer.
 2. Select the corresponding case for `upgraded` and `rerouted`. The upgrade
-   also delivers 0 Gb/s. The bypass carries 80 Gb/s. Read the loss and
+   also delivers 0 Gb/s. The rerouted case delivers 80 Gb/s. Read the loss and
    limit above the diagrams for the violated case. Open **Case details**
    to see the demand's offered and delivered rates.
 3. In **Project**, open `shared.yaml` in **Project files**. In the **Split**
@@ -65,6 +66,66 @@ coverage, forwarding stability and the gate decisions. **Two-plane
 backbone** shows parallel links and a paired study. Use **Metro fibre
 recipe** to try a recipe with a local input, or **Leaf–spine fabric** to
 explore a larger topology.
+
+## Compare a case with recorded delivery
+
+1. In **Project**, open **Static and timed cut** from **Examples**. After
+   publication, choose the `rerouted` run, question `duct-cut` and **Case 1 ·
+   duct**. Select `b` in **Topology objects** to see **Link b · DC1 ↔ PoP2**
+   and its carrier `bypass`. Choose `sync` under **Demand**. The carrier
+   describes the selected link. The delivery readings belong to the demand.
+2. Enter `1.1` in **Time instant** and choose **Compare with time**. The field
+   shows the record's unit and accepts decimals and fractions. For the
+   bypass, the static case delivers 80 of 80 Gb/s and the recorded delivery
+   is 40 of 80 Gb/s in [1.1, 1.25) s. Loss over the four-second window is
+   10 Gb. Repeat with the `shared` run, where `b` uses `south-route` and both
+   answers deliver 0 of 80 Gb/s. **Comparison details** shows 160 Gb lost
+   under the matching conditions and 12 Gb in the following unaffected
+   period, for 172 Gb over the window.
+3. Use **Open full timeline** to see the selected instant, expansion and
+   interval in the time plot and delivery table. **Back to case** returns to
+   the original choice and camera. **Plan** and **Isometric** use the same
+   topology. **Logical** and **Physical** set the active layer.
+
+Comparison requires a deterministic down outage on a complete static
+placement, matching effective forwarding, causes, offers and excused rates,
+and matching demands with one expansion each and complete recorded delivery. Leave
+**Time instant** empty to browse possible matches. If several observations
+match, choose one in **Recorded observation**. For a large record, narrow
+the search with an instant or demand. If comparison is unavailable or the
+search budget is exceeded, read the reason and use the ordinary
+**Timeline** for independent inspection. The example requires Sim to run.
+Saved records can be opened with the base installation. To publish new
+delivery observations after editing, select **Timeline delivery** when
+running the batch.
+
+### Transfer the exact selection
+
+With an object selected, choose **Copy focus** in **Case explorer**. Wait
+for **Focus text ready to copy**, then copy the selected **Focus text**
+with the system copy command. Share the saved run file and the text.
+In a new session, open the same run file in **Case explorer**, choose
+**Restore focus**, paste the JSON into **Focus text**, then choose
+**Apply focus**. You can apply the text while a time question is selected.
+Wait for **Focus restored** or the reason for refusal.
+The panel reports **Checking focus…** and exposes `aria-busy="true"` while
+the selection is being checked. Escape closes the text form.
+
+A static focus carries the exact case, object, optional demand or expansion,
+and view. Choose **No demand** to transfer an empty flow selection. A focus
+with time also carries the recorded question, study, run and exact instant.
+For automation, read the case and time evidence separately from the same
+publication and verify that both responses have the same `row` and
+`content_sha256` before assembling the block.
+
+```bash
+netlab --json inspect RECORD --question duct-cut --case 1
+netlab --json inspect RECORD --question duct-timeline --timeline 0 0
+```
+
+For static focus, the case command is sufficient. The [checked run explorer
+API](../docs/python.md#explore-a-checked-run) defines the selection fields
+and response statuses.
 
 ## Edit and check a model
 

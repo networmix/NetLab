@@ -13,9 +13,11 @@ class WorkspaceError(ValueError):
         code: str = "invalid",
         issues: Sequence[object] | None = None,
         status: int = 400,
+        opening_lost: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.issues = list(issues) if issues is not None else []
         self.status = status
+        self.opening_lost = opening_lost

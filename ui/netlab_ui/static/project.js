@@ -1,4 +1,5 @@
 import { element, issueDetails } from "./dom.js";
+import { missingSimulation } from "./focus.js";
 import { auxiliaryPayload, createEditor } from "./project-editor.js";
 import { recordKey, recordNotice, sameInputs, showRecordNotice } from "./project-evidence.js";
 
@@ -708,6 +709,7 @@ export function mount(root, context) {
 
   function renderRows() {
     const rows = project?.rows ?? [];
+    const missingSim = rows.map(missingSimulation).find(Boolean);
     const states = new Map(rows.map(row => [row.status, readable(row.status)]));
     const coordinates = new Map();
     for (const row of rows) {
@@ -753,7 +755,8 @@ export function mount(root, context) {
       element("thead", {}, element("tr", {}, ...["Run", "Coordinates", "Status", "Questions", "Provenance"]
         .map(label => element("th", { scope: "col" }, label)))),
       element("tbody", {}, ...tableRows));
-    rowsArea.replaceChildren(element("div", {
+    rowsArea.replaceChildren(missingSim ? element("p", { class: "project-error", role: "status" }, missingSim) : "",
+      element("div", {
       class: "scroll-x", role: "region", "aria-label": "Run results", tabindex: "0",
     }, table));
     markSelectedRun();

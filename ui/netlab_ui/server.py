@@ -49,6 +49,7 @@ _POST_ROUTES = {
     "/api/v1/objects": "objects_view",
     "/api/v1/facts": "facts_view",
     "/api/v1/time": "time_view",
+    "/api/v1/focus": "focus_view",
     "/api/v1/open": "open_file",
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
@@ -139,6 +140,15 @@ def _finite_float(number: str) -> float:
     if not float("-inf") < value < float("inf"):
         raise ValueError("Nonfinite JSON number")
     return value
+
+
+def _strict_json(data: str) -> Any:
+    return json.loads(
+        data,
+        object_pairs_hook=_unique_keys,
+        parse_float=_finite_float,
+        parse_constant=_finite_float,
+    )
 
 
 def _json_bytes(obj: JsonObject) -> bytes:
@@ -232,12 +242,12 @@ class Handler(BaseHTTPRequestHandler):
         *,
         issues: list[object] | None = None,
         allow: str | None = None,
+        opening_lost: bool = False,
     ) -> None:
-        self._json(
-            status,
-            {"error": {"code": code, "message": message, "issues": issues or []}},
-            allow=allow,
-        )
+        error: JsonObject = {"code": code, "message": message, "issues": issues or []}
+        if opening_lost:
+            error["opening_lost"] = True
+        self._json(status, {"error": error}, allow=allow)
 
     def _dispatch(self) -> None:
         if (
@@ -302,7 +312,11 @@ class Handler(BaseHTTPRequestHandler):
         except WorkspaceError as error:
             if not self._started:
                 self._error(
-                    error.status, error.code, error.message, issues=error.issues
+                    error.status,
+                    error.code,
+                    error.message,
+                    issues=error.issues,
+                    opening_lost=error.opening_lost,
                 )
         except Exception:
             if not self._started:
@@ -334,6 +348,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._method("POST")
                 return
             body = self._body(self.path in _EDITOR_ROUTES)
+            if action == "focus_view" and body.get("operation") == "restore":
+                try:
+                    selection = body.get("selection")
+                    if not isinstance(selection, str):
+                        raise ValueError("Restore requires JSON text")
+                    body["selection"] = _strict_json(selection)
+                except (ValueError, RecursionError):
+                    raise WorkspaceError(
+                        "Selection must contain valid JSON with unique keys and finite numbers.",
+                        code="invalid_focus",
+                    ) from None
             if action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
@@ -363,12 +388,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(data) != size:
             raise WorkspaceError("Incomplete request body")
         try:
-            body = json.loads(
-                data.decode("utf-8"),
-                object_pairs_hook=_unique_keys,
-                parse_float=_finite_float,
-                parse_constant=_finite_float,
-            )
+            body = _strict_json(data.decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")
             text = body.get("text") if editor else None

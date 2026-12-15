@@ -1,4 +1,6 @@
 import { element, exactText, issueDetails, svgElement } from "./dom.js";
+import { timeRange, timeText } from "./focus.js";
+import { recordKey } from "./project-evidence.js";
 
 const eventNames = {
   outage_start: "Outage starts",
@@ -116,7 +118,7 @@ function eventDetails(event) {
 const top = 26;
 const bottom = 148;
 
-function timelinePlot(view, intervals, marks, compact) {
+function timelinePlot(view, intervals, marks, compact, observation) {
   const width = compact ? 320 : 760;
   const left = 60;
   const right = width - 20;
@@ -153,6 +155,10 @@ function timelinePlot(view, intervals, marks, compact) {
       lossBoundaries.set(from.exact, { instant: from, position: a });
       lossBoundaries.set(to.exact, { instant: to, position: b });
     }
+  }
+  if (observation) {
+    const [from, to] = observation.sample.map(x);
+    if (from !== null && to !== null && to > from) plot.append(rect("focus-time-interval", from, to));
   }
 
   let max = 0;
@@ -198,6 +204,10 @@ function timelinePlot(view, intervals, marks, compact) {
   }
   const stable = x(view.convergence);
   if (stable !== null) plot.append(line("timeline-stable", stable, top, stable, bottom));
+  if (observation) {
+    const at = x(observation.instant);
+    if (at !== null) plot.append(line("focus-time-marker", at, top, at, bottom));
+  }
   const originLabel = `0 ${view.horizon.unit}`;
   const horizonLabel = exactText(view.horizon);
   plot.append(text(originLabel, left, 170), text(horizonLabel, right, 170, "end"));
@@ -237,17 +247,18 @@ function timelinePlot(view, intervals, marks, compact) {
       "Some intervals cannot be drawn at display precision. Their exact values are in the table.") : "");
 }
 
-function intervalTable(intervals, reading) {
+function intervalTable(intervals, reading, sample) {
   if (!intervals.length) return element("p", {}, readingMessage(reading, "No delivery intervals were recorded."));
   return table("Delivery intervals", ["Interval", "Offered", "Delivered", "Excused", "Loss"],
     intervals.map(({ interval, offered, delivered, excused, loss }) => [
-      instantRange(interval), exactText(offered), exactText(delivered), exactText(excused),
+      interval === sample ? `${instantRange(interval)} · selected observation` : instantRange(interval),
+      exactText(offered), exactText(delivered), exactText(excused),
       loss.length ? element("ul", { class: "timeline-loss-list" }, ...loss.map(({ reason, amount }) =>
         element("li", {}, `${words(reason)} · ${exactText(amount)}`))) : "None",
     ]));
 }
 
-function timelineView(view, study, signal) {
+function timelineView(view, study, signal, confirmed) {
   const ref = view.ref;
   const overview = [
     ["Status", words(view.status)], ["Covered", instantRange(view.covered)],
@@ -329,17 +340,37 @@ function timelineView(view, study, signal) {
   for (const [key, [{ demand, expansion }]] of byLeaf) {
     leaf.append(element("option", { value: key }, `${demand} · expansion ${expansion}`));
   }
+  const observation = element("p", { class: "focus-timeline-reading" });
+  let marker;
+  if (confirmed) {
+    const { selection, comparison } = confirmed;
+    const key = JSON.stringify([selection.flow.demand, selection.flow.expansion]);
+    const sample = byLeaf.get(key)?.find(row => row.interval.every((value, index) =>
+      value.exact === comparison.sample[index].exact && value.unit === comparison.sample[index].unit));
+    if (sample) {
+      leaf.value = key;
+      const [exact, unit] = selection.time.instant.split(" ");
+      const [n, d] = exact.split("/");
+      marker = { key, sample: sample.interval, instant: { exact, unit, approx: Number(n) / Number(d) } };
+    } else {
+      observation.textContent = "The confirmed observation is absent from the returned delivery intervals.";
+    }
+  }
   function showLeaf() {
     const rows = byLeaf.get(leaf.value) ?? [];
+    const visible = marker?.key === leaf.value ? marker : undefined;
+    if (marker) observation.textContent = visible
+      ? `Selected instant ${timeText(marker.instant)} ${marker.instant.unit} · Recorded interval ${timeRange(marker.sample)}`
+      : "";
     plot.replaceChildren(timelinePlot(view, rows, marks.map(({ name, instant, type }, index) =>
-      ({ name, instant, kind: type, index })), compact.matches));
-    intervals.replaceChildren(element("h3", {}, "Delivery intervals"), intervalTable(rows, view.delivery));
+      ({ name, instant, kind: type, index })), compact.matches, visible));
+    intervals.replaceChildren(element("h3", {}, "Delivery intervals"), intervalTable(rows, view.delivery, visible?.sample));
     if (activeMark !== null) plot.querySelector(`[data-mark="${activeMark}"]`)?.classList.add("is-selected");
   }
   leaf.addEventListener("change", showLeaf, { signal });
   compact.addEventListener("change", showLeaf, { signal });
   showLeaf();
-  if (marks.length) activate(0);
+  if (marks.length && !confirmed) activate(0);
 
   const summary = element("div", { class: "timeline-study" },
     element("h3", {}, "Study summary"),
@@ -354,7 +385,7 @@ function timelineView(view, study, signal) {
         element("li", {}, element("span", { class: `timeline-key--${key}`, "aria-hidden": "true" }), name))),
     plot, intervals);
   return element("div", {},
-    facts(overview), view.reason == null ? "" : reasonDetails(view.reason),
+    observation, facts(overview), view.reason == null ? "" : reasonDetails(view.reason),
     element("div", { class: "timeline-workbench" }, chart, eventList), summary);
 }
 
@@ -373,8 +404,16 @@ export function mount(root, context) {
   const question = element("select");
   const study = element("select");
   const run = element("select");
+  const back = element("button", { class: "action", type: "button", hidden: "" }, "Back to case");
+  back.addEventListener("click", () => {
+    const caseLink = context.selection.caseLink;
+    if (caseLink && context.isCaseOpening(caseLink.record)) context.navigate("cases", {
+      caseLink, time: null, case: caseLink.selection, question: caseLink.selection.ref.question,
+      object: caseLink.object,
+    });
+  }, { signal });
   const result = element("div", { class: "timeline-result", tabindex: "-1" });
-  root.replaceChildren(element("h1", {}, "Timeline"),
+  root.replaceChildren(element("h1", {}, "Timeline"), back,
     element("div", { class: "timeline-selectors" },
       element("label", { class: "field-label" }, "Run record", row),
       element("label", { class: "field-label" }, "Question", question),
@@ -382,7 +421,9 @@ export function mount(root, context) {
       element("label", { class: "field-label" }, "Time run", run)), result);
 
   let project;
+  let projectEpoch;
   let rowId = null;
+  let revoked = false;
   let detail;
   let rowRequest;
   let timeRequest;
@@ -398,14 +439,15 @@ export function mount(root, context) {
   }
 
   function requestFailure(error, retry) {
-    const button = element("button", { class: "action", type: "button" }, "Try again");
-    button.addEventListener("click", () => { result.focus(); retry(); }, { once: true, signal });
+    const button = error.openingLost ? "" : element("button", { class: "action", type: "button" }, "Try again");
+    if (button) button.addEventListener("click", () => { result.focus(); retry(); }, { once: true, signal });
     result.replaceChildren(element("div", { role: "alert" }, element("p", {}, error.message),
       issueDetails(error.issues)), button);
     context.status("Timeline unavailable", { error: true });
   }
 
   async function showTime(selection) {
+    const link = selection.caseLink;
     const questions = detail?.questions.filter(item => item.type === "loss_over_time") ?? [];
     const outcome = questions.find(item => item.name === selection.question)
       ?? (!selection.time ? questions[0] : null);
@@ -443,9 +485,13 @@ export function mount(root, context) {
     try {
       const view = await context.request("/time", {
         row_id: rowId, question: outcome.name, study_index, run_index,
-      }, { signal: current.signal });
+      }, { signal: current.signal, opening: detail });
       if (signal.aborted || current.signal.aborted) return;
-      result.replaceChildren(timelineView(view, selectedStudy, current.signal));
+      if (view.ref.question !== outcome.name || view.ref.study_index !== study_index || view.ref.run_index !== run_index) {
+        throw new Error("The returned time run has a different identity.");
+      }
+      result.replaceChildren(timelineView(view, selectedStudy, current.signal,
+        selection.time && selection.time === link?.time ? link.confirmed : undefined));
       context.status("");
     } catch (error) {
       if (signal.aborted || current.signal.aborted) return;
@@ -454,16 +500,22 @@ export function mount(root, context) {
   }
 
   async function update(selection, retry = false) {
+    back.hidden = !selection.caseLink;
     const next = context.project;
     const rows = next?.rows ?? [];
     const selected = rows.find(item => item.id === selection.row);
     choices(row, rows.map(item => [item.id, item.name]), selected?.id, "Choose a run record");
-    if (!retry && project === next && rowId === selected?.id) {
+    const sameOpening = projectEpoch === context.projectEpoch && rowId === selected?.id;
+    if (revoked && sameOpening) return;
+    if (!retry && sameOpening && (project === next || detail && recordKey(detail) === recordKey(selected))) {
+      project = next;
       if (detail) showTime(selection);
       return;
     }
     project = next;
+    projectEpoch = context.projectEpoch;
     rowId = selected?.id;
+    revoked = false;
     rowRequest?.abort();
     clearTime();
     detail = null;
@@ -478,12 +530,16 @@ export function mount(root, context) {
     message("Opening run record…");
     context.status("Opening run record…");
     try {
-      const opened = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined, { signal: current.signal });
+      const link = selection.caseLink;
+      const opened = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined,
+        { signal: current.signal, opening: link?.record });
       if (signal.aborted || current.signal.aborted) return;
+      if (link && recordKey(opened) !== recordKey(link.record)) throw new Error("The run changed. Reopen it from Project.");
       detail = opened;
       showTime(context.selection);
     } catch (error) {
       if (signal.aborted || current.signal.aborted) return;
+      revoked = Boolean(error.openingLost);
       requestFailure(error, () => update(context.selection, true));
     }
   }
@@ -508,6 +564,19 @@ export function mount(root, context) {
     },
   }), { signal });
   context.onSelectionChange(update);
+  context.onRecordLost(error => {
+    const active = document.activeElement;
+    const moveFocus = [back, question, study, run].includes(active) || result.contains(active);
+    revoked = true;
+    rowRequest?.abort();
+    clearTime();
+    detail = null;
+    back.hidden = true;
+    for (const field of [question, study, run]) choices(field, [], null, "Unavailable");
+    message(error.message, error.issues);
+    if (moveFocus) result.focus();
+    context.status("Run no longer available", { error: true });
+  });
   update(context.selection);
   return () => { rowRequest?.abort(); clearTime(); };
 }

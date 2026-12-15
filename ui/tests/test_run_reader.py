@@ -75,6 +75,10 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
     explorer.cases.return_value = {"total": 19901}
     explorer.case.return_value = {"ref": {"offset": 19900}}
     explorer.facts.return_value = {"total": 2}
+    explorer.focus_context.return_value = {
+        "status": "rejected",
+        "field": "case_question",
+    }
     opened = Mock(return_value=run)
     constructor = Mock(return_value=explorer)
     monkeypatch.setattr(netlab, "read_run", opened)
@@ -86,6 +90,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
         b'["cases",["placed",{"offset":19900,"limit":1}]]',
         b'["case",["placed",19900,{}]]',
         b'["facts",["placed",19900,{"section":"down"}]]',
+        b'["focus",["find_time",{"case_question":false}]]',
         EOFError(),
     ]
 
@@ -96,11 +101,15 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
     explorer.cases.assert_called_once_with("placed", offset=19900, limit=1)
     explorer.case.assert_called_once_with("placed", 19900)
     explorer.facts.assert_called_once_with("placed", 19900, section="down")
+    explorer.focus_context.assert_called_once_with(
+        {"case_question": False}, find_time=True
+    )
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
         {"value": {"row": "checked"}},
         {"value": {"total": 19901}},
         {"value": {"ref": {"offset": 19900}}},
         {"value": {"total": 2}},
+        {"value": {"status": "rejected", "field": "case_question"}},
     ]
 
 

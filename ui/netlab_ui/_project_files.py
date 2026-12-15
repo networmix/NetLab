@@ -49,8 +49,12 @@ def file_kind(name: str) -> str | None:
     return None
 
 
-def _unavailable() -> WorkspaceError:
-    return WorkspaceError(
+class SnapshotWriteError(WorkspaceError):
+    """The workspace could not stage its own copy."""
+
+
+def _unavailable(kind: type[WorkspaceError] = WorkspaceError) -> WorkspaceError:
+    return kind(
         "The selected file or folder is unavailable.", code="not_found", status=404
     )
 
@@ -244,7 +248,10 @@ class ProjectFiles:
                         raise _too_large()
                     sha256.update(data)
                     if snapshot is not None:
-                        snapshot.write(data)
+                        try:
+                            snapshot.write(data)
+                        except OSError as error:
+                            raise _unavailable(SnapshotWriteError) from error
         # Recheck the authorized directory name after reading through the anchor.
         current = ProjectFiles(self.path)
         try:

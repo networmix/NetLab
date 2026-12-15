@@ -1320,6 +1320,12 @@ class RunExplorer:
         """Return row detail with bounded static case previews."""
         return _run_view(self._run, detail=True, paged=True)
 
+    def focus_context(self, selection: object, *, find_time: bool = False) -> dict:
+        """Check a portable case selection or find a comparable recorded observation."""
+        from ._case_time import focus_context
+
+        return focus_context(self, self._run, selection, find_time=find_time)
+
     def cases(self, question: str, *, offset: int = 0, limit: int = 32) -> dict:
         """Return one page in the question's original case order."""
         _check_page(offset, limit)

@@ -98,7 +98,7 @@ function button(label) {
   return element("button", { class: "action", type: "button" }, label);
 }
 
-export function caseFacts(context, rowId, detail, onStale) {
+export function caseFacts(context, opening, detail, lifetime) {
   const { focus, focus_details: focusDetails, omitted } = detail.navigation ?? {};
   const options = sections.filter(([id, , kind]) =>
     kind ? focus?.kind === kind && focusDetails?.[id] > 0 : omitted?.[id] > 0);
@@ -135,8 +135,9 @@ export function caseFacts(context, rowId, detail, onStale) {
   async function load(offset, trail, trigger) {
     if (!disclosure.isConnected || context.signal.aborted) return;
     pending?.abort();
-    pending = new AbortController();
-    const { signal } = pending;
+    const operation = new AbortController();
+    pending = operation;
+    const signal = AbortSignal.any([operation.signal, lifetime]);
     const section = picker.value;
     const focused = options.some(([id, , kind]) => id === section && kind);
     const restoreFocus = trigger && document.activeElement === trigger;
@@ -147,9 +148,9 @@ export function caseFacts(context, rowId, detail, onStale) {
     result.setAttribute("aria-busy", "true");
     try {
       const received = await context.request("/facts", {
-        row_id: rowId, question, case_index: caseIndex, section, offset, limit: pageLimit,
+        row_id: opening.id, question, case_index: caseIndex, section, offset, limit: pageLimit,
         ...(focused ? { focus } : {}),
-      }, { signal });
+      }, { signal, opening });
       if (!current()) return;
       page = received;
       back = trail;
@@ -164,19 +165,15 @@ export function caseFacts(context, rowId, detail, onStale) {
         fact(section, item, page.offset + index)))));
     } catch (error) {
       if (!current()) return;
-      if (error.status === 409 || error.status === 404) {
-        onStale(error);
-        return;
-      }
       status.textContent = "Unable to read case evidence";
       const retry = button("Retry evidence");
       retry.addEventListener("click", () => load(offset, trail, retry));
       result.append(element("div", { class: "case-diagnostic" },
         element("p", { role: "alert" }, error.message), issueDetails(error.issues), retry));
     } finally {
-      if (current()) {
+      if (pending === operation) {
         result.removeAttribute("aria-busy");
-        if (restoreFocus && (document.activeElement === trigger || document.activeElement === document.body)) {
+        if (current() && restoreFocus && (document.activeElement === trigger || document.activeElement === document.body)) {
           (trigger.disabled || !trigger.isConnected ? picker : trigger).focus();
         }
       }
