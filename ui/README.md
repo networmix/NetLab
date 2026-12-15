@@ -39,10 +39,13 @@ terminal ends the session. Project files stay on your machine.
    also delivers 0 Gb/s. The bypass carries 80 Gb/s. Read the loss and
    limit above the diagrams for the violated case. Open **Case details**
    to see the demand's offered and delivered rates.
-3. In **Project**, open a source to edit it. Use **Preview** to validate
-   the draft and review its questions and topology before solving.
-   **Save** before adding the source to a batch, and choose any recipe
-   dependencies explicitly. Follow row progress until publication.
+3. In **Project**, open `shared.yaml` in **Project files**. In the **Split**
+   view, find `b` in **Find topology objects** and select
+   **Link b · DC1 ↔ PoP2**. Choose **Go to via** and type `bypass`.
+   The next accepted preview shows the route changing from `south-route`
+   to `bypass` while the model still has four links. Choose **Save**, check
+   **Run shared.yaml** in **Project files**, and choose **Run batch**.
+   Follow **Batch progress** until publication.
    Open the published run in **Case explorer** to inspect delivery and
    failure effects. **Cancel batch** stops unfinished work.
    Published records stay available. Open a refused or incomplete row to
@@ -62,6 +65,83 @@ coverage, forwarding stability and the gate decisions. **Two-plane
 backbone** shows parallel links and a paired study. Use **Metro fibre
 recipe** to try a recipe with a local input, or **Leaf–spine fabric** to
 explore a larger topology.
+
+## Edit and check a model
+
+Open an authorized project folder with `netlab-ui PROJECT`. You can also
+open a single source with `netlab-ui PROJECT/shared.yaml`. Open the folder
+when you need libraries, recipe inputs, or a new model. **Project location**
+shows the path to use when reopening the project.
+
+To create a model, open the intended folder in **Project files**, choose
+**New model**, and enter a file name. Expand **Save location** to check
+the full destination before choosing **Save**. If the folder has changed,
+return to the intended folder in **Project files**, check the location again,
+and retry. The draft stays open.
+
+**Model**, **Split** and **Network** share one draft. **Show network** and
+**Show source** switch the active pane in narrow Split. **Find in text**
+searches the whole draft, including folded text. **Find topology objects**
+searches the accepted view by name or endpoint. The object picker preserves
+the wire name and both endpoints even where the diagram uses shorter labels.
+When the SDK can prove an editable source location, **Go to via** selects the
+value in that draft.
+
+With focus in **Source text**, press **Ctrl+F** (**Command+F** on macOS) to
+open **Find in text**. Use **Enter** and **Shift+Enter** in **Find** for the
+next and previous matches. Search is literal and **Match case** is optional.
+**Ctrl+Z** (**Command+Z** on macOS) undoes an edit or a single **Replace all**.
+Open **Outline** to choose a named section or field and return focus to its
+source location. Use **Tab** to move among editor controls and the network
+picker. A source location action moves focus back into the text.
+
+Press **Ctrl+Space** in the text to request completions. YAML and JSON
+offer a small set of documented field names and known references in context.
+YAML uses indentation for section context, while JSON uses explicit
+structure and inserts quoted names. Suggestions depend on what the current
+text, accepted preview and file inventory can establish. The SDK still
+checks the completed model and its inputs.
+
+The editor reports local syntax while you type. NetLab checks the draft
+automatically after editing or changing inputs and takes the old topology out
+of view while it checks. **Preview** retries the check. Follow any reported SDK
+location to correct the draft. The preview compares an accepted draft with the
+last accepted preview of that file when the selected inputs agree in
+role and order. Counts describe the whole model. In a neighborhood, the
+diagram and comparison cover only the displayed objects and available fields.
+Search also matches the endpoints of physical objects. A neighborhood may
+show only part of a route or demand, as indicated next to its lists.
+
+**Save** validates and writes the draft. **Run batch** runs the selected
+saved revisions with their selected inputs. Set recipe dependencies explicitly.
+The source panel and **Batch settings** show the same selected dependencies
+for a file. If a selected dependency changes on disk, clear its checkbox
+and select it again. If the main source changes, use **Reopen source**.
+You can run all questions from an already saved file without first previewing it.
+
+Open a saved record from **Project files** or from **Artifacts** in the project
+menu. Opening a record asks before discarding an unsaved draft. Canceling or
+failing to open the record leaves that draft available for editing.
+
+**Run provenance** attributes answers to their checked record. Expand
+**Details** to compare input bytes in role and order, input paths and the
+built model document. A comment can change the source bytes and leave the
+built document unchanged. A renamed copy can retain its bytes and change
+its input path. If the record and checked draft cannot establish which
+inputs a recipe used, the comparison reports unknown. A failed launch
+leaves earlier publications available.
+
+For keyboard or browser automation, open **Source text** by its accessible
+name and wait on the named **Source validation** status. Its
+`data-preview-state` reports `pending`, `checking`, `accepted` or the current
+failure state. `data-source-id`, `data-source-revision`, `data-draft-version`
+and `data-preview-request` identify the checked draft. `data-object-ref` on
+**Selected topology object** gives the typed identity of the selection.
+**Run provenance** exposes separate `data-inputs`, `data-paths` and
+`data-document` values for the record comparison.
+Use **Save**, **Run batch** and **Batch progress** as separate actions and
+observations. Use the record digest to verify a reopened publication, for example
+`netlab --json inspect RECORD --question duct-cut --case 1`.
 
 ## Inspect a saved run
 
@@ -132,8 +212,7 @@ workspace recognizes these case-sensitive filenames and suffixes.
 | Auxiliary input | `*.csv` or `*.tsv` |
 
 Use a name such as `row.run.json` for a run record. `row.json` opens as
-a model source. Select the file revisions for preview, save, run and
-comparison. If a file changes on disk, reopen it before using it.
+a model source. Select the file revisions for preview, save, run and comparison.
 Opening just a plan shows its report and planned rows. Open
 the containing project to select the original files for comparison.
 The workspace creates runs and plans in a fresh output folder inside

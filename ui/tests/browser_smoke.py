@@ -29,6 +29,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     ConsoleMessage,
     Locator,
     Page,
+    Request,
     Response,
     Route,
     expect,
@@ -504,18 +505,95 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     expect(panel.get_by_role("region", name="Run results", exact=True)).to_have_count(0)
     files.get_by_role("button", name="New model", exact=True).click()
     source = project / "trial.yaml"
-    panel.get_by_role("textbox", name="File name", exact=True).fill(source.name)
+    prefix = str(project) + os.sep
+    name = panel.get_by_role("textbox", name="File name", exact=True)
+    name.fill(source.name)
+    location = open_disclosure(panel, "Save location")
+    expect(location.get_by_text(str(source), exact=True)).to_be_visible()
+    location.locator(":scope > summary").press("Enter")
     editor = panel.get_by_role("textbox", name="Source text", exact=True)
     save = panel.get_by_role("button", name="Save", exact=True)
     preview = panel.get_by_role("button", name="Preview", exact=True)
+    starts: list[Request] = []
+
+    def observe_start(request: Request) -> None:
+        if request.method == "POST" and urlsplit(request.url).path == "/api/v1/jobs":
+            starts.append(request)
+
+    page.on("request", observe_start)
+    line = len(MODEL.splitlines()) + 1
+    editor.fill(MODEL + "invalid: [}\n")
+    with page.expect_response(
+        lambda response: inspection_reply(response, "save", name=source.name)
+    ) as refused:
+        save.click()
+    assert refused.value.status == 400
+    assert refused.value.request.post_data_json["new_model_prefix"] == prefix
+    alert = panel.get_by_role("alert").filter(has_text="Save failed")
+    alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).press(
+        "Enter"
+    )
+    expect(editor).to_be_focused()
+    assert not source.exists()
+    name.fill("renamed.yaml")
+    expect(alert).to_have_count(0)
+    name.fill(source.name)
     editor.fill(MODEL)
+
+    attempts: list[dict] = []
+
+    def simulate_destination_failure(route: Route) -> None:
+        attempts.append(route.request.post_data_json)
+        if len(attempts) == 2:
+            route.fulfill(
+                json={
+                    "id": "unrelated",
+                    "revision": "unrelated",
+                    "name": source.name,
+                    "source": str(project / "other" / source.name),
+                    "kind": "model",
+                    "text": MODEL,
+                }
+            )
+        else:
+            route.fulfill(
+                status=409,
+                json={
+                    "error": {
+                        "code": "conflict",
+                        "message": "The destination folder changed. Return to the intended folder and try again.",
+                    }
+                },
+            )
+
+    validation = panel.get_by_role("status", name="Source validation", exact=True)
+    version = validation.get_attribute("data-draft-version") or ""
+    page.route("**/api/v1/save", simulate_destination_failure)
+    for message in (
+        "The destination folder changed. Return to the intended folder and try again.",
+        "The save response does not match the requested destination.",
+    ):
+        save.press("Enter")
+        expect(panel.get_by_role("alert").filter(has_text=message)).to_be_visible()
+        expect(editor).to_be_editable()
+        expect(name).to_have_value(source.name)
+        expect(validation).to_have_attribute("data-draft-version", version)
+        expect(validation).to_have_attribute("data-source-id", "")
+        assert not source.exists()
+    page.unroute("**/api/v1/save", simulate_destination_failure)
+    assert (
+        attempts
+        == [{"name": source.name, "text": MODEL, "new_model_prefix": prefix}] * 2
+    )
     save.click()
     expect(files.get_by_role("button", name=source.name, exact=True)).to_be_visible()
+    expect(panel.get_by_role("button", name="Split", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
 
     editor.fill(MODEL + "invalid: [}\n")
     preview.click()
     alert = panel.get_by_role("alert").filter(has_text="Preview failed")
-    line = len(MODEL.splitlines()) + 1
     alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).click()
     expect(editor).to_be_focused()
     assert source.read_text(encoding="utf-8") == MODEL
@@ -534,6 +612,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     ) as saved:
         save.click()
     assert saved.value.ok, "Updated source could not be saved"
+    assert "new_model_prefix" not in saved.value.request.post_data_json
     files.get_by_role("checkbox", name=f"Run {source.name}", exact=True).check()
     panel.get_by_role("textbox", name="Row name", exact=True).fill("trial")
     panel.get_by_role("button", name="Run batch", exact=True).click()
@@ -560,12 +639,17 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     trial = results.get_by_role("row").filter(
         has=page.get_by_role("button", name="trial", exact=True)
     )
-    trial.get_by_role("button", name="delivery", exact=True).click()
     checked = panel.locator(".project-inspection")
+    evidence = open_disclosure(checked, "Evidence")
+    trial.get_by_role("button", name="delivery", exact=True).click()
     selected_option(
         checked.get_by_role("combobox", name="Case", exact=True),
         re.compile(r"^Case 0\b"),
     )
+    expect(evidence).to_have_attribute("open", "")
+    expect(
+        checked.get_by_role("status", name="Run provenance", exact=True)
+    ).to_be_visible()
     checked.get_by_role("button", name="Open case", exact=True).click()
     demand_detail(page, "trial", 7, 7)
 
@@ -579,7 +663,503 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     assert record.input_files == (
         {"kind": "model", "path": str(source), "sha256": sha256},
     ), "The published row must identify the edited source"
+    assert len(starts) == 1, "Only the explicit Run batch may start a job"
+    page.remove_listener("request", observe_start)
     return publication
+
+
+def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
+    panel = view(page, "Project")
+    files = panel.get_by_role("complementary", name="Files", exact=True)
+    validation = panel.get_by_role("status", name="Source validation", exact=True)
+    editor = panel.get_by_role("textbox", name="Source text", exact=True)
+    graph = panel.get_by_role("region", name="Source preview", exact=True)
+    selected = graph.get_by_role("region", name="Selected topology object", exact=True)
+    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
+    picker = graph.get_by_role("combobox", name="Topology object", exact=True)
+    original = duct.read_text(encoding="utf-8")
+    rerouted = original.replace("via: $south-via", "via: bypass")
+    requests: list[dict] = []
+    held: list[Route] = []
+    hold_texts: set[str] = set()
+
+    def button(name: str) -> Locator:
+        return panel.get_by_role("button", name=name, exact=True)
+
+    def watch_preview(route: Route) -> None:
+        body = route.request.post_data_json
+        requests.append(body)
+        if body["text"] in hold_texts:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/preview", watch_preview)
+    button(duct.name).press("Enter")
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    expect(validation).to_have_attribute("data-source-id", requests[0]["id"])
+    search.fill("PoP2")
+    picker.select_option(label="Link b · DC1 ↔ PoP2")
+    wire = glyph(page, "logical", "wire", "b", "DC1", "PoP2")
+    expect(wire).to_have_attribute("data-selected", "")
+    expect(wire.locator(".topology-wire").first).to_have_css("stroke-width", "4px")
+    expect(selected).to_have_attribute(
+        "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
+    )
+
+    invalid = rerouted + "invalid: [}\n"
+    with page.expect_response(
+        lambda response: inspection_reply(response, "preview", text=invalid)
+    ) as refusal:
+        editor.fill(invalid)
+    assert refusal.value.status == 400
+    expect(validation).to_have_attribute("data-preview-state", "refused")
+    expect(graph.locator("[data-count]:visible")).to_have_count(0)
+    button("Line 35, column 11").press("Enter")
+    expect(editor).to_be_focused()
+    editor.fill(original)
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+
+    search_version = validation.get_attribute("data-draft-version") or ""
+    button("Fold all").press("Enter")
+    find = panel.get_by_role("textbox", name="Find", exact=True)
+    button("Find in text").press("Enter")
+    expect(find).to_be_focused()
+    page.keyboard.type("$south-via")
+    expect(find).to_have_value("$south-via")
+    expect(validation).to_have_attribute("data-draft-version", search_version)
+    find.press("Enter")
+    expect(panel.locator(".model-editor-find output").first).to_have_text("1 of 1")
+    expect(editor).to_contain_text("$south-via")
+    expect(search).to_have_value("PoP2")
+    selected_option(picker, "Link b · DC1 ↔ PoP2")
+    button("Close search").press("Enter")
+    expect(find).to_have_count(0)
+    expect(editor).to_be_focused()
+    page.keyboard.press("ControlOrMeta+f")
+    expect(find).to_be_focused()
+    find.fill("$south-via")
+    find.press("Enter")
+    expect(panel.locator(".model-editor-find output").first).to_have_text("1 of 1")
+    button("Close search").press("Enter")
+    expect(find).to_have_count(0)
+    expect(editor).to_be_focused()
+    expect(validation).to_have_attribute("data-draft-version", search_version)
+    selected.get_by_role("button", name="Go to via", exact=True).press("Enter")
+    expect(editor).to_be_focused()
+    before = len(requests)
+    with page.expect_response(
+        lambda response: inspection_reply(response, "preview", text=rerouted)
+    ):
+        page.keyboard.insert_text("bypass")
+        button("Network").press("Enter")
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    expect(selected.locator("[data-route-change]")).to_contain_text(
+        "south-route → bypass"
+    )
+    expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-value", "4")
+    expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-delta", "0")
+    assert len(requests) == before + 1
+    button("Physical").press("Enter")
+    expect(glyph(page, "physical", "physical", "bypass")).to_have_attribute(
+        "data-related", ""
+    )
+    expect(button("Unplaced node DC2")).to_be_visible()
+    button("Logical").press("Enter")
+
+    page.set_viewport_size({"width": 320, "height": 760})
+    expect(panel.locator(".project-files-disclosure")).not_to_have_attribute("open", "")
+    page.evaluate("window.scrollTo(0, 0)")
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    canvas = graph.get_by_role("img", name=re.compile(r"^Logical topology\."))
+    assert canvas.evaluate("(svg) => svg.getBoundingClientRect().top") < 600
+    selected.get_by_role("button", name="Go to via", exact=True).focus()
+    page.keyboard.press("Tab")
+    expect(button("Logical")).to_be_focused()
+    button("Split").press("Enter")
+    if button("Show source").is_visible():
+        button("Show source").press("Enter")
+    expect(editor).to_be_visible()
+    page.set_viewport_size({"width": 1280, "height": 820})
+    expect(editor).to_be_visible()
+    expect(selected).to_have_attribute(
+        "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
+    )
+
+    # Repeat the same buffer before the old response arrives.
+    hold_texts.add(rerouted)
+    with page.expect_request("**/api/v1/preview"):
+        button("Preview").press("Enter")
+    expect(validation).to_have_attribute("data-preview-state", "checking")
+    previous_request = validation.get_attribute("data-preview-request")
+    draft_version = validation.get_attribute("data-draft-version")
+    button("Preview").press("Enter")
+    expect(validation).to_have_attribute("data-preview-state", "pending")
+    expect(validation).to_have_attribute("data-draft-version", draft_version or "")
+    assert validation.get_attribute("data-preview-request") != previous_request
+    expect(graph.locator("[data-count]:visible")).to_have_count(0)
+    with page.expect_request("**/api/v1/preview"):
+        held.pop(0).continue_()
+    expect(validation).to_have_attribute("data-preview-state", "checking")
+    expect(graph.locator("[data-count]:visible")).to_have_count(0)
+    hold_texts.clear()
+    held.pop(0).continue_()
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    assert requests[-1] == requests[-2]
+
+    # Move the same bytes from Libraries to Table inputs while a check is in flight.
+    library = open_disclosure(panel, "Libraries").get_by_role(
+        "checkbox", name="library.yaml", exact=True
+    )
+    results = open_disclosure(panel, "Table inputs").get_by_role(
+        "checkbox", name="library.yaml", exact=True
+    )
+    with page.expect_response(
+        lambda response: inspection_reply(response, "preview", text=rerouted)
+    ) as accepted:
+        library.check()
+    assert accepted.value.ok
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    grant = requests[-1]["libraries"]
+    assert len(grant) == 1 and requests[-1]["results"] == []
+    hold_texts.add(rerouted)
+    with page.expect_request("**/api/v1/preview"):
+        button("Preview").press("Enter")
+    library.uncheck()
+    results.check()
+    expect(validation).to_have_attribute("data-preview-state", "pending")
+    expect(graph.locator("[data-count]:visible")).to_have_count(0)
+    hold_texts.clear()
+    held.pop(0).continue_()
+    expect(validation).to_have_attribute("data-preview-state", "refused")
+    assert requests[-1]["libraries"] == [] and requests[-1]["results"] == grant
+
+    # A refused response from the previous source cannot appear in the opened file.
+    trial_text = MODEL.replace("rate: 3", "rate: 7")
+    hold_texts.update((rerouted, trial_text))
+    with page.expect_request("**/api/v1/preview"):
+        button("Preview").press("Enter")
+    old_id = validation.get_attribute("data-source-id")
+    page.once("dialog", lambda dialog: dialog.accept())
+    button("trial.yaml").press("Enter")
+    expect(validation).not_to_have_attribute("data-source-id", old_id or "")
+    with page.expect_request("**/api/v1/preview"):
+        held.pop(0).continue_()
+    expect(panel.get_by_role("alert").filter(has_text="Preview failed")).to_have_count(
+        0
+    )
+    expect(validation).to_have_attribute("data-preview-state", "checking")
+    hold_texts.clear()
+    held.pop(0).continue_()
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    expect(panel.get_by_role("alert").filter(has_text="Preview failed")).to_have_count(
+        0
+    )
+    assert requests[-1]["text"] == trial_text
+    assert duct.read_text(encoding="utf-8") == original
+
+    revised = MODEL.replace("rate: 3", "rate: 5")
+    editor.fill(revised)
+    with page.expect_response(
+        lambda response: inspection_reply(response, "save", text=revised)
+    ) as save:
+        button("Save").press("Enter")
+    assert save.value.ok
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    files.get_by_role("checkbox", name="Run trial.yaml", exact=True).check()
+
+    def refuse_run(route: Route) -> None:
+        route.fulfill(
+            status=409,
+            json={
+                "error": {
+                    "code": "conflict",
+                    "message": "The selected source changed.",
+                    "issues": [],
+                }
+            },
+        )
+
+    page.route("**/api/v1/jobs", refuse_run)
+    button("Run batch").press("Enter")
+    expect(
+        panel.get_by_role("alert").filter(has_text="The selected source changed.")
+    ).to_be_visible()
+    assert list(duct.parent.glob("*/*.run.json")) == [publication]
+    button(publication.parent.name).press("Enter")
+    button(publication.name).press("Enter")
+    checked = panel.locator(".project-inspection")
+    button_in_record = checked.get_by_role("button", name="Open case", exact=True)
+    button_in_record.press("Enter")
+    run = page.get_by_role("status", name="Run provenance", exact=True)
+    expect(run).to_have_attribute("data-relationship", "different")
+    expect(run).to_have_attribute(
+        "data-content-sha256", read_run(publication).content_sha256
+    )
+    demand_detail(page, "trial", 7, 7)
+
+    view(page, "Project")
+    button("Parent folder").press("Enter")
+    button("trial.yaml").press("Enter")
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
+    hold_texts.add(revised)
+    with page.expect_request("**/api/v1/preview"):
+        button("Preview").press("Enter")
+    abandoned = revised + "# Pending workbench preview\n"
+    page.clock.install()
+    editor.fill(abandoned)
+    expect(validation).to_have_attribute("data-preview-state", "pending")
+    page.clock.fast_forward(500)
+    page.once("dialog", lambda dialog: dialog.accept())
+    view(page, "Case explorer")
+    hold_texts.clear()
+    held.pop(0).continue_()
+    demand_detail(page, "trial", 7, 7)
+    assert all(request["text"] != abandoned for request in requests)
+
+
+def workbench_record_transitions(page: Page, model: Path, publication: Path) -> None:
+    panel = view(page, "Project")
+    files = panel.get_by_role("complementary", name="Files", exact=True)
+    source = panel.get_by_role("region", name="Source workbench", exact=True)
+    editor = source.get_by_role("textbox", name="Source text", exact=True)
+    validation = source.get_by_role("status", name="Source validation", exact=True)
+    provenance = panel.locator(".project-inspection").get_by_role(
+        "status", name="Run provenance", exact=True
+    )
+    digest = read_run(publication).content_sha256
+    original = model.read_text(encoding="utf-8")
+
+    def button(scope: Locator, name: str) -> Locator:
+        return scope.get_by_role("button", name=name, exact=True)
+
+    def library(scope: Locator) -> Locator:
+        return open_disclosure(scope, "Libraries").get_by_role(
+            "checkbox", name="library.yaml", exact=True
+        )
+
+    def artifact() -> Locator:
+        menu = page.get_by_role("banner").locator(".project-menu")
+        if menu.get_attribute("open") is None:
+            menu.locator(":scope > summary").press("Enter")
+        return button(menu, publication.name)
+
+    def check_preview() -> None:
+        expect(validation).to_have_attribute("data-preview-state", "accepted")
+
+    button(files, publication.name).press("Enter")
+    expect(provenance).to_have_attribute("data-content-sha256", digest)
+    button(files, model.name).press("Enter")
+    check_preview()
+    files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
+    files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
+    local = library(source)
+    batch = library(panel.get_by_role("group", name=model.name, exact=True))
+    sibling = library(panel.get_by_role("group", name="shared.yaml", exact=True))
+    sibling.check()
+    expect(local).to_be_enabled()
+    expect(sibling).to_be_checked()
+    for changed, other, selected in (
+        (local, batch, True),
+        (batch, local, False),
+        (batch, local, True),
+        (local, batch, False),
+    ):
+        with page.expect_response("**/api/v1/preview") as preview:
+            changed.press("Space")
+        assert preview.value.ok
+        assert bool(preview.value.request.post_data_json["libraries"]) is selected
+        expect(changed).to_be_checked(checked=selected)
+        expect(other).to_be_checked(checked=selected)
+        expect(changed).to_be_focused()
+        expect(sibling).to_be_checked()
+
+    commented = original + "# Same model document\n"
+    editor.fill(commented)
+    check_preview()
+    with page.expect_response(
+        lambda response: inspection_reply(response, "save", text=commented)
+    ) as saved:
+        button(panel, "Save").press("Enter")
+    assert saved.value.ok and saved.value.request.post_data_json["libraries"] == []
+    check_preview()
+    expect(provenance).to_have_attribute("data-document", "match")
+    expect(provenance).to_have_attribute("data-inputs", "different")
+    expect(provenance).to_contain_text("Different source or inputs")
+
+    def refuse_job(route: Route) -> None:
+        route.fulfill(
+            status=409,
+            json={
+                "error": {"code": "conflict", "message": "Run refused for this source."}
+            },
+        )
+
+    page.route("**/api/v1/jobs", refuse_job)
+    with page.expect_response("**/api/v1/jobs") as refused:
+        button(panel, "Run batch").press("Enter")
+    sent = {
+        row["name"]: row["libraries"]
+        for row in refused.value.request.post_data_json["rows"]
+    }
+    assert (
+        refused.value.status == 409
+        and sent[model.name] == []
+        and len(sent["shared.yaml"]) == 1
+    )
+    expect(
+        panel.get_by_role("alert").filter(has_text="Run refused for this source.")
+    ).to_be_visible()
+    expect(provenance).to_have_attribute("data-content-sha256", digest)
+    expect(provenance).to_have_attribute("data-document", "match")
+
+    dirty = commented.replace("rate: 7", "rate: 6")
+    editor.fill(dirty)
+    check_preview()
+    expect(provenance).to_have_attribute("data-document", "different")
+    version = validation.get_attribute("data-draft-version") or ""
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    artifact().press("Enter")
+    expect(editor).to_be_editable()
+    expect(validation).to_have_attribute("data-draft-version", version)
+
+    held: list[Route] = []
+
+    def hold_open(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/open", hold_open)
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_request("**/api/v1/open"):
+        artifact().press("Enter")
+    expect(editor).not_to_be_editable()
+    held.pop().fulfill(
+        status=409,
+        json={"error": {"code": "conflict", "message": "The artifact could not open."}},
+    )
+    expect(
+        page.get_by_role("banner").get_by_text(
+            "The artifact could not open.", exact=True
+        )
+    ).to_be_visible()
+    expect(editor).to_be_editable()
+    expect(validation).to_have_attribute("data-draft-version", version)
+    expect(editor).to_contain_text("rate: 6")
+    page.unroute("**/api/v1/open", hold_open)
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    button(files, publication.name).press("Enter")
+    expect(editor).to_have_count(0)
+    expect(provenance).to_have_attribute("data-document", "unknown")
+    expect(provenance).to_have_attribute("data-content-sha256", digest)
+
+    button(files, model.name).press("Enter")
+    check_preview()
+    editor.fill(dirty)
+    check_preview()
+    page.once("dialog", lambda dialog: dialog.accept())
+    artifact().press("Enter")
+    record = page.get_by_role("status", name="Run provenance", exact=True)
+    expect(record).to_have_attribute("data-document", "unknown")
+    expect(record).to_have_attribute("data-content-sha256", digest)
+    demand_detail(page, "trial", 7, 7)
+    assert model.read_text(encoding="utf-8") == commented
+
+
+def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
+    project = root / "keyboard-lines"
+    project.mkdir()
+    model = "network: {nodes: {A: {}}}"
+    cases = (
+        (
+            "mixed.yaml",
+            f"# top\r# mid\n{model}\n",
+            "Enter",
+            (f"# top\r\r# mid\n{model}\n", f"# top\r\r\n# mid\n{model}\n"),
+        ),
+        (
+            "crlf.yaml",
+            f"# one\r\n# two\r\n# three\r\n{model}\r\n",
+            "Alt+ArrowUp",
+            (f"# two\r\n# one\r\n# three\r\n{model}\r\n",),
+        ),
+    )
+    for name, original, _, _ in cases:
+        (project / name).write_bytes(original.encode())
+    block = project / "block.yaml"
+    original_block = f"vars:\n  note: |\n    header\r    prior\n\n    tail\n{model}"
+    block.write_bytes(original_block.encode())
+
+    with workspace(browser, entrypoint, root / "keyboard-lines-ui", project) as page:
+        panel = view(page, "Project")
+        status = panel.get_by_role("status", name="Source validation", exact=True)
+        editor = panel.get_by_role("textbox", name="Source text", exact=True)
+
+        def preview_after(control: Locator, key: str) -> str:
+            with page.expect_response(
+                lambda response: inspection_reply(response, "preview")
+            ) as preview:
+                control.press(key)
+            assert preview.value.ok
+            expect(status).to_have_attribute("data-preview-state", "accepted")
+            return preview.value.request.post_data_json["text"]
+
+        def caret_position() -> list[int] | None:
+            return editor.evaluate("""host => {
+                const selection = host.ownerDocument.getSelection();
+                const {anchorNode, anchorOffset} = selection;
+                if (!selection.isCollapsed || !host.contains(anchorNode)) return null;
+                const line = (anchorNode.nodeType === Node.TEXT_NODE
+                    ? anchorNode.parentElement : anchorNode).closest(".cm-line");
+                if (!line) return null;
+                const range = host.ownerDocument.createRange();
+                range.setStart(line, 0);
+                range.setEnd(anchorNode, anchorOffset);
+                return [1 + [...host.querySelectorAll(".cm-line")].indexOf(line), range.toString().length];
+            }""")
+
+        mismatches = []
+        for name, original, key, expected in cases:
+            source = panel.get_by_role("button", name=name, exact=True)
+            assert preview_after(source, "Enter") == original
+            editor.press("ControlOrMeta+Home")
+            editor.press("ArrowDown")
+            assert caret_position() == [2, 0]
+            edited = preview_after(editor, key)
+            if edited not in expected:
+                mismatches.append(
+                    f"{key} in {name}: {edited!r}, expected one of {expected!r}"
+                )
+            elif key == "Enter":
+                assert caret_position() == [3, 0]
+            assert preview_after(editor, "ControlOrMeta+z") == original
+            assert (project / name).read_bytes() == original.encode()
+        assert not mismatches, "\n".join(mismatches)
+
+        assert (
+            preview_after(
+                panel.get_by_role("button", name=block.name, exact=True), "Enter"
+            )
+            == original_block
+        )
+        editor.press("ControlOrMeta+Home")
+        for _ in range(4):
+            editor.press("ArrowDown")
+        assert caret_position() == [5, 0]
+        editor.press("Shift+ArrowDown")
+        editor.press("Shift+End")
+        assert (
+            editor.evaluate("host => host.ownerDocument.getSelection().toString()")
+            == "\n    tail"
+        )
+        moved = preview_after(editor, "Alt+ArrowUp")
+        assert preview_after(editor, "ControlOrMeta+z") == original_block
+        assert block.read_bytes() == original_block.encode()
+        logical = re.sub(r"\r\n?", "\n", moved)
+        assert (
+            logical == f"vars:\n  note: |\n    header\n\n    tail\n    prior\n{model}"
+        ), repr(moved)
+        print("PASS keyboard line commands and Undo preserve line endings", flush=True)
 
 
 def publish_dense_fabric(project: Path) -> Path:
@@ -861,10 +1441,56 @@ def main() -> None:
         fresh = root / "fresh-project"
         fresh.mkdir()
         with workspace(
-            browser, entrypoint, root / "editor", fresh, refusals=("/api/v1/preview",)
+            browser,
+            entrypoint,
+            root / "editor",
+            fresh,
+            refusals=("/api/v1/save", "/api/v1/save", "/api/v1/preview"),
         ) as page:
             replacement = edit_run_reopen(page, fresh)
         print("PASS source edit, publication and reopening", flush=True)
+        duct = fresh / "shared.yaml"
+        duct.write_bytes(
+            package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
+        )
+        (fresh / "library.yaml").write_text(
+            "blueprints: {duct-wire: {capacity: 90, metric: 2}}\n", encoding="utf-8"
+        )
+        with workspace(
+            browser,
+            entrypoint,
+            root / "workbench",
+            fresh,
+            refusals=(
+                "/api/v1/preview",
+                "/api/v1/preview",
+                "/api/v1/preview",
+                "/api/v1/jobs",
+            ),
+        ) as page:
+            workbench_boundaries(page, duct, replacement)
+        print(
+            "PASS workbench modes, exact selection, late replies, input roles and refused run",
+            flush=True,
+        )
+        earlier = fresh / "earlier.run.json"
+        shutil.copyfile(replacement, earlier)
+        trial = fresh / "trial.yaml"
+        trial.write_text(MODEL.replace("rate: 3", "rate: 7"), encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / "transitions",
+            fresh,
+            refusals=("/api/v1/jobs", "/api/v1/open"),
+        ) as page:
+            workbench_record_transitions(page, trial, earlier)
+        print(
+            "PASS both record entry points, synchronized inputs and comment-only provenance",
+            flush=True,
+        )
+
+        keyboard_line_edits(browser, entrypoint, root)
 
         publication = publish_dense_fabric(root / "dense-project")
         with workspace(

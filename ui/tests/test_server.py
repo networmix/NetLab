@@ -3,6 +3,7 @@
 import importlib
 import io
 import json
+import re
 import runpy
 import sys
 import threading
@@ -166,6 +167,42 @@ def test_asset_headers_and_fixed_paths(service):
     ):
         assert request(service, "GET", path)[0] in (400, 404)
     assert service.workspace.calls == []
+
+
+def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service):
+    service.assets = server.load_assets()
+    nonces = []
+    for _ in range(2):
+        status, headers, body = request(service, "GET", "/")
+        assert status == 200
+        assert headers["Content-Length"] == str(len(body))
+        assert b'href="/static/editor.css"' in body
+        script = re.search(rb'<script id="netlab-entry" nonce="([\w-]{32})"', body)
+        assert script
+        nonce = script[1].decode("ascii")
+        directives = headers["Content-Security-Policy"].split("; ")
+        assert f"style-src 'self' 'nonce-{nonce}'" in directives
+        assert "script-src 'self'" in directives
+        assert "default-src 'none'" in directives
+        assert not any(
+            "unsafe-inline" in part or "unsafe-eval" in part for part in directives
+        )
+        assert nonce != TOKEN
+        nonces.append(nonce)
+    assert nonces[0] != nonces[1]
+
+    for name, mime in (
+        ("model-editor.js", "text/javascript; charset=utf-8"),
+        ("editor-line-endings.js", "text/javascript; charset=utf-8"),
+        ("editor-syntax.js", "text/javascript; charset=utf-8"),
+        ("editor-deps.js", "text/javascript; charset=utf-8"),
+        ("editor.css", "text/css; charset=utf-8"),
+    ):
+        status, headers, body = request(service, "GET", f"/static/{name}")
+        assert status == 200
+        assert headers["Content-Type"] == mime
+        assert "'nonce-" not in headers["Content-Security-Policy"]
+        assert body
 
 
 def test_packaged_favicon_is_served_as_svg(service, monkeypatch, tmp_path):
@@ -500,7 +537,12 @@ def _mock_sdk(monkeypatch):
         JobEvent=JobEvent,
     )
     views = ModuleType("netlab.views")
-    views.__dict__.update(RunExplorer=Mock(), run_view=Mock(), plan_view=Mock())
+    views.__dict__.update(
+        RunExplorer=Mock(),
+        run_view=Mock(),
+        plan_view=Mock(),
+        preview_topology_view=Mock(),
+    )
     monkeypatch.setitem(sys.modules, "netlab", sdk)
     monkeypatch.setitem(sys.modules, "netlab.views", views)
 
@@ -539,7 +581,14 @@ def _assert_sdk_error(capsys, missing):
 
 @pytest.mark.parametrize(
     "missing",
-    ["read_plan", "netlab.views", "plan_view", "RunExplorer", "input_max_bytes"],
+    [
+        "read_plan",
+        "netlab.views",
+        "plan_view",
+        "preview_topology_view",
+        "RunExplorer",
+        "input_max_bytes",
+    ],
 )
 def test_launch_refuses_older_core_before_accessing_the_project(
     monkeypatch, capsys, missing
@@ -549,7 +598,7 @@ def test_launch_refuses_older_core_before_accessing_the_project(
         monkeypatch.delattr(sys.modules["netlab"], "read_plan")
     elif missing == "netlab.views":
         monkeypatch.setitem(sys.modules, "netlab.views", None)
-    elif missing in {"plan_view", "RunExplorer"}:
+    elif missing in {"plan_view", "preview_topology_view", "RunExplorer"}:
         monkeypatch.delattr(sys.modules["netlab.views"], missing)
     else:
 

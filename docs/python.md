@@ -226,6 +226,41 @@ uses the draft under that source's name and relative path base. The
 original and its dependencies still need grants, and any pinned revision
 of the original must match.
 
+### Inspect a prepared topology
+
+Use `netlab.views.preview_topology_view(model)` with the model returned by
+`preview`. This example previews two isolated nodes.
+
+```python
+from pathlib import Path
+from netlab import ModelJob, preview
+from netlab.views import preview_topology_view
+
+job = ModelJob("draft", {"network": {"nodes": {"A": {}, "B": {}}}}, Path("draft.run.json"))
+view = preview_topology_view(preview(job))
+print(view["navigation"]["counts"])
+# {'physical': 0, 'nodes': 2, 'wires': 0, 'demands': 0}
+```
+
+`navigation.mode` is `full` or `neighborhood`. In either mode, `counts`
+describes the entire topology and `omitted` counts the objects outside the
+returned view, with keys `physical`, `nodes`, `wires` and `demands`.
+The full form returns the same topology as `topology_view(topology(model))`.
+A neighborhood has at most 18 physical objects, 18 nodes, 24 wires and
+8 demands. `navigation.focus` gives the reference at its center when one
+is available. A neighborhood can omit parts of carrier and segment lists
+and marks wire delays as `deferred`. Compare full counts and complete
+values from the same exact object references. Node IDs are addresses.
+Wire IDs include the link name and both endpoints in topology order.
+
+`locations` gives a `ref`, `declaration` and `fields` for each visible node
+and wire. Only wires have field entries, for `via`, `metric` and `capacity`.
+Each entry has a `status` and a list of SDK `places`. An `exact` place belongs
+to the object's own declaration or field. A `shared` place can affect other
+objects. `unknown` indicates that the view lacks a usable place. A place gives
+`source`, `line`, `column` and a typed `key_path`. Bind the model's source
+name to a checked file and revision before offering navigation or editing.
+
 ## Follow and cancel a batch
 
 `on_event` receives immutable `JobEvent` values serially on the caller's

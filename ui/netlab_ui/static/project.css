@@ -1,10 +1,11 @@
 .project-view {
   display: grid;
-  grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
+  grid-template-columns: minmax(188px, 210px) minmax(0, 1fr);
   min-height: calc(100dvh - 54px);
   align-items: start;
 }
 
+.project-view:has(> .project-files-disclosure:not([open])) { grid-template-columns: auto minmax(0, 1fr); }
 .project-view h2, .project-view h3, .project-view h4 { margin: 0 0 8px; line-height: 1.25; }
 .project-view h2 { font-size: 16px; }
 .project-view h3 { font-size: 15px; }
@@ -20,6 +21,16 @@
   background: var(--surface);
   border-inline-end: 1px solid var(--line);
 }
+
+.project-files-disclosure { min-width: 0; align-self: stretch; background: var(--surface); }
+.project-files-disclosure > summary {
+  padding: 6px 12px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 640;
+  border-block-end: 1px solid var(--line);
+}
+.project-files-disclosure .project-sidebar { min-height: 100%; }
 
 .project-view .project-location-details { margin: 0 0 10px; font-size: 12px; }
 .project-view .project-location-details > summary { color: var(--muted); }
@@ -37,7 +48,7 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-  padding: clamp(12px, 2vw, 24px);
+  padding: clamp(10px, 1.4vw, 20px);
 }
 
 .project-view .project-panel {
@@ -67,7 +78,7 @@
 .project-view .project-files-heading:not([hidden]) + .project-file-list { margin-top: 0; }
 .project-view .project-file {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content 34px;
+  grid-template-columns: minmax(0, 1fr) max-content 30px;
   align-items: center;
   gap: 5px;
   min-height: 35px;
@@ -85,9 +96,8 @@
 .project-view .project-file input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
 .project-view .project-file-name {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .project-view .project-file > .project-file-name { padding-inline: 6px; }
 .project-view .project-file .action, .project-view td .action, .project-view th .action {
@@ -202,40 +212,134 @@
 .project-view .project-job-details > summary { color: var(--accent); font-size: 12px; font-weight: 620; }
 .project-view .project-job-details[open] > summary { margin-block-end: 5px; }
 .project-view .project-job-rows { margin-block-start: 6px; max-height: 200px; overflow: auto; }
-.project-view .project-inspection, .project-view .project-question, .project-view .project-preview {
+.project-view .project-inspection, .project-view .project-question {
   margin-top: 12px;
   padding-top: 10px;
   border-block-start: 1px solid var(--line);
 }
 
-.project-view .project-editor textarea {
-  display: block;
-  width: 100%;
-  padding: 9px 10px;
-  resize: vertical;
-  font: 13px/1.6 var(--mono);
-  tab-size: 4;
+.project-view .project-editor {
+  padding: clamp(8px, 1vw, 14px);
+  border-color: transparent;
 }
-
-.project-view .project-editor .project-actions { margin-top: 8px; }
-.project-view .project-preview-tools {
+.project-editor-heading, .project-source-label, .project-view-controls, .project-source-actions,
+.project-source-actions > div, .project-object-heading, .project-field-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  margin: 8px 0;
 }
-.project-view .project-preview-tools .project-field { max-width: min(100%, 22rem); margin: 0; }
-.project-view .project-preview-diagrams {
+.project-editor-heading { justify-content: space-between; }
+.project-source-label { min-width: 0; gap: 4px 8px; }
+.project-source-label > h2 { margin: 0; overflow-wrap: anywhere; }
+.project-file-state { font-size: 12px; color: var(--muted); }
+.project-file-state[data-unsaved="true"] { color: #744b15; }
+.project-source-actions > div { gap: 5px; }
+.project-source-actions > div + button { margin-inline-start: 4px; }
+.project-editor-heading .action, .project-layer-buttons .action { min-height: 30px; }
+.project-mode-buttons, .project-layer-buttons {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 6px;
+  background: var(--paper);
+}
+.project-mode-buttons .action, .project-layer-buttons .action { border-color: transparent; background: transparent; padding-inline: 8px; }
+.project-mode-buttons [aria-pressed="true"], .project-layer-buttons [aria-pressed="true"] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--accent);
+}
+.project-toolbar-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-block: 4px; }
+.project-view .project-validation {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.project-view .project-validation[data-preview-state="accepted"] {
+  color: var(--accent);
+  font-weight: 640;
+}
+.project-view .project-validation[data-preview-state="refused"],
+.project-view .project-validation[data-preview-state="conflict"] {
+  color: var(--danger);
+}
+.project-source-details { font-size: 12px; color: var(--muted); }
+.project-source-details[open] { flex-basis: 100%; }
+.project-source-identity { overflow-wrap: anywhere; }
+.project-toolbar-status > span { font-size: 12px; }
+.project-toolbar-status > span:empty { display: none; }
+.project-source-panes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: var(--space-2);
+  margin-block-start: 8px;
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
 }
+.project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.project-source-panel, .project-source-host, .project-preview { min-width: 0; }
+.project-source-inputs { display: flex; flex-wrap: wrap; column-gap: var(--space-3); margin-block-start: 5px; }
+.project-source-inputs details[open] { flex-basis: 100%; }
+.project-source-panes[data-mode="split"] .project-preview { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; }
+.project-preview-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px 10px;
+  margin: 6px 0 0;
+}
+.project-preview-counts dt { font-size: 12px; color: var(--muted); }
+.project-preview-counts dd { margin: 0; font-size: 18px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.project-count-change { margin-inline-start: 4px; font-size: 12px; color: var(--accent); }
+.project-coverage, .project-comparison, .project-object-details { font-size: 12px; }
+.project-delta { margin-block: 6px; }
+.project-comparison details ul { max-height: 9rem; overflow: auto; }
+.project-view .project-delta li { display: block; overflow-wrap: anywhere; }
+.project-leading-change, .project-delta > .project-comparison > ul { font-size: 13px; font-weight: 615; }
+.project-layer-buttons { margin-block: 6px; }
+.project-view .project-preview-diagrams {
+  min-width: 0;
+}
+.project-preview-diagrams[data-layer="logical"] [data-layer="physical"],
+.project-preview-diagrams[data-layer="physical"] [data-layer="logical"] { display: none; }
 .project-view .project-preview-diagrams .topology { min-width: 0; }
 .project-view .project-preview-diagrams .topology[data-layer] .topology-canvas {
-  height: clamp(165px, 32vw, 215px);
+  height: clamp(165px, 31vh, 290px);
 }
+.project-unplaced { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 6px; }
+.project-object-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3px 6px;
+  margin-block: 0 6px;
+}
+.project-object-search small { grid-column: 1 / -1; }
+.project-object { padding-block-start: 3px; }
+.project-object-heading { gap: 4px; }
+.project-object-heading > h4 { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
+.project-route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  width: 100%;
+  padding: 3px 7px;
+  border-inline-start: 2px solid var(--line);
+  background: var(--paper);
+}
+.project-route[data-route-change] { border-color: var(--accent); background: var(--accent-light); }
+.project-view .project-route p { margin: 0; }
+.project-route p span { display: block; font-size: 12px; color: var(--muted); }
+.project-route strong { font-size: 15px; }
+.project-route .action, .project-field-actions .action { min-height: 27px; padding: 2px 6px; font-size: 12px; }
+.project-object-details { margin-block-start: 4px; }
+.project-preview-questions, .project-preview-questions ul { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.project-preview-questions { margin-block-start: 6px; font-size: 12px; }
+.project-preview-questions li { gap: 3px !important; }
+.project-empty-topology { padding: 6px; background: var(--paper); }
+.project-view .project-place-status:empty, .project-view .project-editor p[role="status"]:empty { display: none; }
+.project-place-status span { display: block; overflow-wrap: anywhere; }
 .project-view .project-error { overflow-wrap: anywhere; }
 .project-view .project-error .issue-list { margin-top: 6px; }
 .project-view .project-batch-row {
@@ -253,10 +357,22 @@
 .project-view #project-plan-heading + p { overflow-wrap: anywhere; }
 .project-view .project-panel > .project-field { max-width: 68ch; }
 
-@media (max-width: 740px) {
-  .project-view { display: block; }
+@media (max-width: 1150px) {
+  .project-view, .project-view:has(> .project-files-disclosure:not([open])) { display: block; }
   .project-view .project-sidebar { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .project-files-disclosure > summary { padding: 6px 12px; }
   .project-view .project-file-list { max-height: 25dvh; }
   .project-view .project-work { padding: 10px; }
+  .project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); }
+}
+
+@media (max-width: 760px) {
   .project-view .project-job-actions { margin-inline-start: 0; }
+  .project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 1fr); }
+  .project-source-panes[data-mode="split"] .project-preview { border-inline-start: 0; padding-inline-start: 0; }
+  .project-source-label { flex-basis: 100%; }
+  .project-editor-heading, .project-view-controls { gap: 4px 6px; }
+  .project-editor-heading .action { font-size: 13px; padding-inline: 7px; }
+  .project-preview-counts { grid-template-columns: 1fr 1fr; }
+  .project-view .project-preview-diagrams .topology[data-layer] .topology-canvas { height: clamp(140px, 46vw, 212px); }
 }

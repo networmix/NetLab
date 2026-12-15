@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
+from json import dumps
+from os import sep
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from subprocess import PIPE, Popen, TimeoutExpired
@@ -9,6 +11,7 @@ from sys import executable, platform
 from unittest.mock import Mock
 
 import pytest
+from netlab_model import build_model, read_document, view_digest
 from netlab_ui import _job_runner as controller
 from netlab_ui import workspace as service
 from netlab_ui._worker_limits import check_worker
@@ -60,7 +63,13 @@ def test_single_file_does_not_authorize_siblings(tmp_path):
         assert entry["name"] == "a.yaml"
         assert workspace.source({"id": entry["id"]})["name"] == "a.yaml"
         with pytest.raises(WorkspaceError):
-            workspace.save({"name": "new.yaml", "text": "network: {}\n"})
+            workspace.save(
+                {
+                    "name": "new.yaml",
+                    "text": "network: {}\n",
+                    "new_model_prefix": str(tmp_path) + sep,
+                }
+            )
         assert not (tmp_path / "new.yaml").exists()
     finally:
         workspace.close()
@@ -227,12 +236,171 @@ def test_saves_valid_model_and_locates_refused_draft(tmp_path):
 def test_new_source_never_replaces_an_existing_file(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
-        first = workspace.save({"name": "new.yaml", "text": "network: {}\n"})
+        request = {
+            "name": "new.yaml",
+            "text": "network: {}\n",
+            "new_model_prefix": workspace.project_view()["new_model_prefix"],
+        }
+        first = workspace.save(request)
         with pytest.raises(WorkspaceError) as error:
-            workspace.save({"name": "new.yaml", "text": "network: {}\n# second\n"})
-        assert error.value.status == 409
+            workspace.save({**request, "text": "network: {}\n# second\n"})
+        assert (error.value.code, error.value.status) == ("conflict", 409)
+        assert str(error.value) == "A file with this name already exists."
         assert workspace.source({"id": first["id"]}) == first
         assert sorted(path.name for path in tmp_path.iterdir()) == ["new.yaml"]
+    finally:
+        workspace.close()
+
+
+def test_new_model_prefix_identifies_the_actual_creation_directory(tmp_path):
+    source = tmp_path / "existing.yaml"
+    source.write_text("network: {}\n", encoding="utf-8")
+    nested = tmp_path / "inner"
+    nested.mkdir()
+    workspace = open_workspace(tmp_path)
+    try:
+        project = workspace.project_view()
+        assert (
+            project["can_create_model"]
+            and project["new_model_prefix"] == str(tmp_path) + sep
+        )
+        folder = next(file for file in project["files"] if file["name"] == nested.name)
+        project = workspace.open_file({"id": folder["id"]})
+        assert (
+            project["can_create_model"]
+            and project["new_model_prefix"] == str(nested) + sep
+        )
+        with pytest.raises(WorkspaceError) as error:
+            workspace.save(
+                {
+                    "name": "new.yaml",
+                    "text": "invalid: [}\n",
+                    "new_model_prefix": project["new_model_prefix"],
+                }
+            )
+        (issue,) = error.value.issues
+        (place,) = issue["places"]
+        assert place["source"] == project["new_model_prefix"] + "new.yaml"
+        assert not (nested / "new.yaml").exists()
+    finally:
+        workspace.close()
+
+    workspace = open_workspace(source)
+    try:
+        project = workspace.project_view()
+        assert not project["can_create_model"]
+        assert project["new_model_prefix"] is None
+    finally:
+        workspace.close()
+
+
+def test_new_source_rejects_stale_or_unavailable_destination(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    nested = root / "drafts"
+    nested.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    workspace = open_workspace(root)
+    try:
+        project = workspace.project_view()
+        draft = {"name": "new.yaml", "text": "network: {nodes: {V: {}}}\n"}
+        folder = next(file for file in project["files"] if file["name"] == nested.name)
+        current = workspace.open_file({"id": folder["id"]})["new_model_prefix"]
+        with monkeypatch.context() as guard:
+            inspect = Mock(
+                side_effect=AssertionError("Save must refuse before validation")
+            )
+            guard.setattr(service, "inspect", inspect)
+            for prefix in (
+                project["new_model_prefix"],
+                str(outside) + sep,
+                str(nested / ".." / nested.name) + sep,
+            ):
+                with pytest.raises(WorkspaceError) as error:
+                    workspace.save({**draft, "new_model_prefix": prefix})
+                assert (error.value.code, error.value.status) == ("conflict", 409)
+            with pytest.raises(WorkspaceError) as error:
+                workspace.save(draft)
+            assert (error.value.code, error.value.status) == ("invalid", 400)
+            with pytest.raises(WorkspaceError) as error:
+                workspace.save(
+                    {**draft, "name": "../new.yaml", "new_model_prefix": current}
+                )
+            assert (error.value.code, error.value.status) == ("invalid", 400)
+            guard.setattr(service.ProjectFiles, "writable", lambda self, path: False)
+            assert workspace.project_view()["new_model_prefix"] is None
+            with pytest.raises(WorkspaceError) as error:
+                workspace.save({**draft, "new_model_prefix": current})
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+            inspect.assert_not_called()
+        assert not list(tmp_path.rglob("new.yaml"))
+
+        saved = workspace.save({**draft, "new_model_prefix": current})
+        target = nested / "new.yaml"
+        assert list(tmp_path.rglob("new.yaml")) == [target]
+        assert saved["source"] == str(target) and saved["name"] == target.name
+        assert workspace.source({"id": saved["id"]}) == saved
+        assert target.read_bytes() == draft["text"].encode("utf-8")
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize(
+    "change", ["browse", "replace-parent", "replace-project-root", "switch-project"]
+)
+def test_new_source_holds_captured_destination_through_validation(
+    tmp_path, monkeypatch, change
+):
+    root = tmp_path / "project"
+    nested = root / "drafts"
+    nested.mkdir(parents=True)
+    other = tmp_path / "different-project"
+    other.mkdir()
+    workspace = open_workspace(root)
+    try:
+        project = workspace.project_view()
+        folder = next(file for file in project["files"] if file["name"] == nested.name)
+        if change == "replace-parent":
+            project = workspace.open_file({"id": folder["id"]})
+        draft = {
+            "name": "new.yaml",
+            "text": "network: {}\n",
+            "new_model_prefix": project["new_model_prefix"],
+        }
+        inspect = service.inspect
+
+        def change_during_validation(operation, data, source, **options):
+            assert operation == "validate_new"
+            assert source == draft["new_model_prefix"] + draft["name"]
+            result = inspect(operation, data, source, **options)
+            if change == "browse":
+                workspace.open_file({"id": folder["id"]})
+            elif change == "replace-parent":
+                nested.rename(root / "former-parent")
+                nested.mkdir()
+            elif change == "replace-project-root":
+                root.rename(tmp_path / "former-project")
+                root.mkdir()
+            else:
+                with workspace._changed:
+                    workspace._activate(other)
+            return result
+
+        monkeypatch.setattr(service, "inspect", change_during_validation)
+        if change == "browse":
+            saved = workspace.save(draft)
+            assert saved["source"] == str(root / "new.yaml")
+            assert workspace.project_view()["new_model_prefix"] == str(nested) + sep
+            assert list(tmp_path.rglob("new.yaml")) == [root / "new.yaml"]
+            assert (root / "new.yaml").read_bytes() == draft["text"].encode("utf-8")
+        else:
+            with pytest.raises(WorkspaceError) as error:
+                workspace.save(draft)
+            expected = (
+                ("not_found", 404) if change == "switch-project" else ("conflict", 409)
+            )
+            assert (error.value.code, error.value.status) == expected
+            assert not list(tmp_path.rglob("new.yaml"))
     finally:
         workspace.close()
 
@@ -243,6 +411,492 @@ def _finished(workspace, job):
             return job
         job = workspace.job_snapshot(job["id"], after=job["revision"], timeout=1) or job
     pytest.fail("The example did not reach a terminal state.")
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "thread-failed",
+        "worker-failed",
+        "cancelled",
+        "published-then-failed",
+        "completed",
+    ],
+)
+def test_previous_single_file_run_remains_available_until_replaced(
+    tmp_path, monkeypatch, outcome
+):
+    make_example("shared", tmp_path)
+    workspace = open_workspace(tmp_path / "shared.yaml")
+    try:
+        (entry,) = workspace.project_view()["files"]
+        source = workspace.source({"id": entry["id"]})
+        row = {key: source[key] for key in ("id", "revision")}
+        row["questions"] = ["duct-cut"]
+        first = _finished(
+            workspace, workspace.start({"rows": [{**row, "name": "earlier"}]})
+        )
+        assert first["status"] == "completed", first
+        (old,) = workspace.project_view()["rows"]
+        artifact = Path(first["location"]) / "1.run.json"
+        original = artifact.read_bytes()
+        saved = workspace.save(
+            {
+                "id": row["id"],
+                "revision": row["revision"],
+                "text": source["text"].replace(
+                    "south-via: south-route", "south-via: bypass"
+                ),
+            }
+        )
+        selection = {"question": "duct-cut", "case_index": 1}
+        prior_case = workspace.case_view({"row_id": old["id"], **selection})
+        assert prior_case["demands"]["value"][0]["delivered"]["exact"] == "0/1"
+
+        run_batch = service.run_batch
+
+        @contextmanager
+        def stop_before_publication(*args, **kwargs):
+            if outcome == "worker-failed":
+                artifact.write_bytes(original + b"\n")
+                yield iter([("failed", "test: worker stopped")])
+            else:
+                yield iter([("cancelled", None)])
+
+        @contextmanager
+        def fail_after_publication(*args, **kwargs):
+            with run_batch(*args, **kwargs) as updates:
+                yield (
+                    ("failed", "test: worker stopped after publication")
+                    if kind == "completed"
+                    else (kind, data)
+                    for kind, data in updates
+                )
+
+        with monkeypatch.context() as fault:
+            if outcome == "thread-failed":
+                thread = Mock()
+                thread.start.side_effect = RuntimeError("test: thread could not start")
+                fault.setattr(service, "Thread", Mock(return_value=thread))
+            elif outcome in ("worker-failed", "cancelled"):
+                fault.setattr(service, "run_batch", stop_before_publication)
+            elif outcome == "published-then-failed":
+                fault.setattr(service, "run_batch", fail_after_publication)
+            finished = _finished(
+                workspace,
+                workspace.start(
+                    {
+                        "rows": [
+                            {
+                                **row,
+                                "revision": saved["revision"],
+                                "name": "new attempt",
+                            }
+                        ]
+                    }
+                ),
+            )
+        expected_status = outcome if outcome in ("completed", "cancelled") else "failed"
+        assert finished["status"] == expected_status
+        (attempt,) = finished["rows"]
+        assert attempt["name"] == "new attempt"
+        with pytest.raises(WorkspaceError) as error:
+            workspace.row_view(old["id"])
+        assert error.value.code == "not_found"
+
+        project = workspace.project_view()
+        assert project["plan"] is None
+        assert project["selection"] is None
+        (visible,) = project["rows"]
+        assert visible["id"] != old["id"]
+        restored = outcome in ("thread-failed", "worker-failed", "cancelled")
+        if restored:
+            assert visible["id"] != attempt["id"]
+            assert visible["name"] == "earlier"
+            assert visible["content_sha256"] == old["content_sha256"]
+            assert visible["record_revision"] == old["record_revision"]
+            if outcome == "worker-failed":
+                with pytest.raises(
+                    WorkspaceError, match="The run record changed"
+                ) as error:
+                    workspace.case_view({"row_id": visible["id"], **selection})
+                assert (error.value.code, error.value.status) == ("conflict", 409)
+                artifact.write_bytes(original)
+        else:
+            assert visible["id"] == attempt["id"]
+            assert visible["content_sha256"] != old["content_sha256"]
+        available = workspace.case_view({"row_id": visible["id"], **selection})
+        assert available["demands"]["value"][0]["delivered"]["exact"] == (
+            "0/1" if restored else "80/1"
+        )
+        if outcome == "worker-failed":
+            artifact.parent.rename(tmp_path / "moved-record")
+            artifact.parent.mkdir()
+            artifact.write_bytes(original)
+            with pytest.raises(
+                WorkspaceError, match="The publication folder changed"
+            ) as error:
+                workspace.case_view({"row_id": visible["id"], **selection})
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+    finally:
+        workspace.close()
+
+
+def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
+    make_example("shared", tmp_path)
+    path = tmp_path / "shared.yaml"
+    original_bytes = path.read_bytes()
+    workspace = open_workspace(tmp_path)
+    try:
+        entry = next(
+            f for f in workspace.project_view()["files"] if f["name"] == path.name
+        )
+        source = workspace.source({"id": entry["id"]})
+        draft = {key: source[key] for key in ("id", "revision", "text")}
+        reference = {"kind": "wire", "id": ["b", "DC1", "PoP2"]}
+
+        base = workspace.preview(draft)
+        counts = {"physical": 10, "nodes": 4, "wires": 4, "demands": 1}
+        assert base["navigation"] == {
+            "mode": "full",
+            "focus": None,
+            "counts": counts,
+            "omitted": dict.fromkeys(counts, 0),
+        }
+        assert base["questions"] == [
+            {"name": "duct-cut", "type": "placement"},
+            {"name": "single-link", "type": "placement"},
+        ]
+        location = next(loc for loc in base["locations"] if loc["ref"] == reference)
+        assert location["fields"]["via"] == {
+            "status": "exact",
+            "places": [
+                {
+                    "source": str(path),
+                    "line": 22,
+                    "column": 70,
+                    "key_path": ["network", "links", "b", "via"],
+                }
+            ],
+        }
+        assert location["declaration"]["status"] == "exact"
+        assert location["declaration"]["places"][0]["key_path"] == [
+            "network",
+            "links",
+            "b",
+        ]
+        wire = next(
+            w for w in base["topology"]["wires"] if w["identity"] == reference["id"]
+        )
+        assert wire["carriers"] == [{"address": "south-route", "circuits": None}]
+        assert [d["capacity"]["exact"] for d in wire["directions"]] == [
+            "100/1",
+            "100/1",
+        ]
+
+        edited = draft["text"].replace("south-via: south-route", "south-via: bypass")
+        rerouted = workspace.preview({**draft, "text": edited})
+        assert rerouted["navigation"] == base["navigation"]
+        wire = next(
+            w for w in rerouted["topology"]["wires"] if w["identity"] == reference["id"]
+        )
+        assert wire["carriers"] == [{"address": "bypass", "circuits": None}]
+        assert [d["capacity"]["exact"] for d in wire["directions"]] == [
+            "100/1",
+            "100/1",
+        ]
+
+        invalid = {**draft, "text": edited + "invalid: [}\n"}
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview(invalid)
+        assert (error.value.code, error.value.status) == ("invalid", 400)
+        assert any(
+            place["source"] == str(path)
+            and (place["line"], place["column"]) == (35, 11)
+            for issue in error.value.issues
+            for place in issue["places"]
+        )
+        assert path.read_bytes() == original_bytes
+        assert workspace.project_view()["job"] is None
+
+        edited = edited.replace("link-capacity: 100", "link-capacity: 90")
+        request = {**draft, "text": edited}
+        accepted = workspace.preview(request)
+        wire = next(
+            w for w in accepted["topology"]["wires"] if w["identity"] == reference["id"]
+        )
+        assert wire["carriers"] == [{"address": "bypass", "circuits": None}]
+        assert [d["capacity"]["exact"] for d in wire["directions"]] == ["90/1", "90/1"]
+        provenance = accepted["provenance"]
+        draft_sha256 = f"sha256:{sha256(edited.encode('utf-8')).hexdigest()}"
+        assert provenance["source"] == {
+            "id": source["id"],
+            "kind": "model",
+            "source": str(path),
+            "revision": source["revision"],
+            "sha256": draft_sha256,
+        }
+        assert all(
+            provenance[group] == [] for group in ("inputs", "libraries", "results")
+        )
+        assert provenance["document_sha256"] != base["provenance"]["document_sha256"]
+
+        saved = workspace.save(request)
+        assert saved["sha256"] == draft_sha256
+        assert saved["revision"] != source["revision"]
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview(request)
+        assert (error.value.code, error.value.status) == ("conflict", 409)
+
+        row = {key: saved[key] for key in ("id", "revision")}
+        job = workspace.start(
+            {"rows": [{**row, "name": "edited", "questions": ["duct-cut"]}]}
+        )
+        finished = _finished(workspace, job)
+        assert finished["status"] == "completed", finished["reason"]
+        (summary,) = workspace.project_view()["rows"]
+        record = workspace.row_view(summary["id"])
+        artifact = Path(finished["location"]) / "1.run.json"
+        actual = netlab.read_run(artifact)
+        assert record["record_revision"] == summary["record_revision"]
+        assert record["record_revision"] != sha256(artifact.read_bytes()).hexdigest()
+        assert record["content_sha256"] == actual.content_sha256
+        assert record["provenance"]["input_files"] == [
+            {"kind": "model", "path": str(path), "sha256": draft_sha256}
+        ]
+        assert record["provenance"]["model"]["sha256"] == provenance["document_sha256"]
+        assert (
+            record["provenance"]["model"]["view_digest"]
+            != provenance["document_sha256"]
+        )
+
+        lower_offer = edited.replace("rate: 80", "rate: 70")
+        newer = workspace.preview({**row, "text": lower_offer})
+        assert newer["topology"] == accepted["topology"]
+        assert newer["navigation"] == accepted["navigation"]
+        assert newer["provenance"]["source"]["sha256"] != draft_sha256
+        prepared = build_model(read_document(lower_offer, name=str(path)))
+        assert view_digest(prepared) == record["provenance"]["model"]["view_digest"]
+        assert (
+            newer["provenance"]["document_sha256"]
+            != record["provenance"]["model"]["sha256"]
+        )
+        reopened = workspace.row_view(summary["id"])
+        assert reopened["content_sha256"] == record["content_sha256"]
+        assert reopened["record_revision"] == record["record_revision"]
+        assert (
+            reopened["provenance"]["input_files"] == record["provenance"]["input_files"]
+        )
+        cut = workspace.case_view(
+            {"row_id": summary["id"], "question": "duct-cut", "case_index": 1}
+        )
+        (demand,) = cut["demands"]["value"]
+        assert demand["offered"]["exact"] == demand["delivered"]["exact"] == "80/1"
+    finally:
+        workspace.close()
+
+
+def test_preview_binds_library_places_to_checked_source(tmp_path):
+    make_example("shared", tmp_path)
+    path = tmp_path / "shared.yaml"
+    library = tmp_path / "library.yaml"
+    library.write_text(
+        "blueprints: {duct-wire: {capacity: 90, metric: 2}}\n", encoding="utf-8"
+    )
+    variables = tmp_path / "common" / library.name
+    variables.parent.mkdir()
+    variables.write_text("vars: {extra-capacity: 80}\n", encoding="utf-8")
+    tables = [tmp_path / f"tables-{i}.yaml" for i in (0, 1)]
+    for index, table in enumerate(tables):
+        table.write_text(f"# Input {index}\nresults: {{}}\n", encoding="utf-8")
+    text = path.read_text().replace(
+        "capacity: $link-capacity, metric: 1, via: $south-via",
+        "blueprint: duct-wire, via: $south-via",
+    )
+    path.write_text(text, encoding="utf-8")
+    workspace = open_workspace(tmp_path)
+    try:
+        ids = {file["name"]: file["id"] for file in workspace.project_view()["files"]}
+        source = workspace.source({"id": ids[path.name]})
+        project = workspace.open_file({"id": ids["common"]})
+        ids = {file["name"]: file["id"] for file in project["inventory"]}
+        order = {"libraries": [variables, library], "results": tables[::-1]}
+        grants = {
+            role: [
+                workspace.input_revision(
+                    {"id": ids[file.relative_to(tmp_path).as_posix()]}
+                )
+                for file in files
+            ]
+            for role, files in order.items()
+        }
+        source_key = {key: source[key] for key in ("id", "revision")}
+        draft = {**source_key, "text": text}
+        result = workspace.preview({**draft, **grants})
+        location = next(
+            loc
+            for loc in result["locations"]
+            if loc["ref"]["id"] == ["b", "DC1", "PoP2"]
+        )
+        assert location["fields"]["via"]["places"][0]["source"] == str(path)
+        assert location["fields"]["capacity"] == {
+            "status": "shared",
+            "places": [
+                {
+                    "source": str(library),
+                    "line": 1,
+                    "column": 36,
+                    "key_path": ["blueprints", "duct-wire", "capacity"],
+                }
+            ],
+        }
+        reversed_grants = {role: selection[::-1] for role, selection in grants.items()}
+        reversed_result = workspace.preview({**draft, **reversed_grants})
+        assert result["topology"] == reversed_result["topology"]
+        assert result["locations"] == reversed_result["locations"]
+        for role, files in order.items():
+            expected = [
+                {
+                    **grant,
+                    "source": str(file),
+                    "sha256": f"sha256:{sha256(file.read_bytes()).hexdigest()}",
+                }
+                for grant, file in zip(grants[role], files, strict=True)
+            ]
+            assert result["provenance"][role] == expected
+            assert reversed_result["provenance"][role] == expected[::-1]
+        assert "netlab-input-" not in dumps(result)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview({**draft, **grants, "results": [grants["libraries"][1]]})
+        assert error.value.code == "invalid"
+
+        finished = _finished(
+            workspace,
+            workspace.start(
+                {
+                    "rows": [
+                        {
+                            **source_key,
+                            **grants,
+                            "name": "checked",
+                            "questions": ["duct-cut"],
+                        }
+                    ]
+                }
+            ),
+        )
+        assert finished["status"] == "completed"
+        (summary,) = workspace.project_view()["rows"]
+        recorded = workspace.row_view(summary["id"])["provenance"]
+        assert recorded["model"]["sha256"] == result["provenance"]["document_sha256"]
+        assert [
+            (fact["kind"], fact["path"], fact.get("input"))
+            for fact in recorded["input_files"]
+        ] == [
+            ("model", str(path), None),
+            ("library", str(variables), None),
+            ("library", str(library), None),
+            ("results", str(tables[1]), 0),
+            ("results", str(tables[0]), 1),
+        ]
+        assert all(
+            fact["sha256"]
+            == f"sha256:{sha256(Path(fact['path']).read_bytes()).hexdigest()}"
+            for fact in recorded["input_files"]
+        )
+    finally:
+        workspace.close()
+
+
+def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypatch):
+    recipe, geography = make_example("recipe", tmp_path).inputs
+    spare = tmp_path / "unused.csv"
+    spare.write_text("key,value\nspare,1\n", encoding="utf-8")
+    original = geography.read_bytes()
+    workspace = open_workspace(tmp_path)
+    try:
+        ids = {file["name"]: file["id"] for file in workspace.project_view()["files"]}
+        source = workspace.source({"id": ids[recipe.name]})
+        files = [spare, geography]
+        selected = [workspace.input_revision({"id": ids[file.name]}) for file in files]
+        source_key = {key: source[key] for key in ("id", "revision")}
+        request = {**source_key, "text": source["text"], "inputs": selected}
+
+        inspect = service.inspect
+
+        def substitute_after_grant(*args, **kwargs):
+            geography.write_bytes(original.replace(b"length: 100", b"length: 120"))
+            return inspect(*args, **kwargs)
+
+        with monkeypatch.context() as change:
+            change.setattr(service, "inspect", substitute_after_grant)
+            with pytest.raises(WorkspaceError) as error:
+                workspace.preview(request)
+        assert (error.value.code, error.value.status) == ("invalid", 400)
+        assert any(issue["rule"] == "input-changed" for issue in error.value.issues)
+        geography.write_bytes(original)
+
+        accepted = workspace.preview(request)
+        evidence = accepted["provenance"]
+        assert evidence["source"]["kind"] == "recipe"
+        assert (
+            evidence["source"]["sha256"]
+            == f"sha256:{sha256(recipe.read_bytes()).hexdigest()}"
+        )
+        assert evidence["libraries"] == evidence["results"] == []
+        assert evidence["inputs"] == [
+            {
+                **grant,
+                "source": str(file),
+                "sha256": f"sha256:{sha256(file.read_bytes()).hexdigest()}",
+            }
+            for grant, file in zip(selected, files, strict=True)
+        ]
+        assert accepted["navigation"]["counts"] == {
+            "physical": 3,
+            "nodes": 2,
+            "wires": 1,
+            "demands": 1,
+        }
+        for location in accepted["locations"]:
+            for reading in (location["declaration"], *location["fields"].values()):
+                assert reading == {"status": "unknown", "places": []}
+
+        finished = _finished(
+            workspace,
+            workspace.start(
+                {
+                    "rows": [
+                        {
+                            **source_key,
+                            "inputs": selected,
+                            "name": "metro",
+                            "questions": ["latency"],
+                        }
+                    ]
+                }
+            ),
+        )
+        assert finished["status"] == "completed"
+        (summary,) = workspace.project_view()["rows"]
+        recorded = workspace.row_view(summary["id"])["provenance"]
+        assert recorded["model"]["sha256"] == evidence["document_sha256"]
+        assert recorded["build"]["input_files"] == [
+            {
+                "kind": "recipe",
+                "path": str(recipe),
+                "sha256": evidence["source"]["sha256"],
+            },
+            {
+                "kind": "step",
+                "path": str(geography),
+                "sha256": evidence["inputs"][1]["sha256"],
+                "step": 0,
+                "parameter": "file",
+            },
+        ]
+    finally:
+        workspace.close()
 
 
 def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypatch):
@@ -747,7 +1401,16 @@ def test_auxiliary_revision_requires_explicit_selection_and_current_bytes(tmp_pa
         for action in (workspace.preview, workspace.save):
             with pytest.raises(WorkspaceError) as error:
                 action({**body, "inputs": [selected]})
-            assert error.value.code == "conflict"
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+            assert error.value.issues == [
+                {
+                    "rule": "input-changed",
+                    "message": (
+                        "The file 'step.csv' changed in the inputs selection. "
+                        "Clear its checkbox and select it again."
+                    ),
+                }
+            ]
         with pytest.raises(WorkspaceError) as error:
             workspace.start(
                 {
@@ -762,8 +1425,102 @@ def test_auxiliary_revision_requires_explicit_selection_and_current_bytes(tmp_pa
                 }
             )
         assert error.value.code == "conflict"
+        assert error.value.issues == []
         assert workspace.source({"id": model["id"]}) == source
         assert workspace.project_view()["job"] is None
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("roles", "selection_message"),
+    [
+        (
+            "libraries",
+            "the libraries selection. Clear its checkbox and select it again.",
+        ),
+        ("results", "the results selection. Clear its checkbox and select it again."),
+        (
+            "libraries results",
+            "the libraries and results selections. "
+            "Clear its checkbox and select it again in each of these groups.",
+        ),
+        (
+            "inputs libraries results",
+            "the inputs, libraries and results selections. "
+            "Clear its checkbox and select it again in each of these groups.",
+        ),
+    ],
+)
+def test_editor_conflict_names_all_selected_dependency_roles(
+    tmp_path, roles, selection_message
+):
+    model = tmp_path / "model.yaml"
+    model.write_text("network: {}\n", encoding="utf-8")
+    folder = tmp_path / "parts"
+    folder.mkdir()
+    dependency = folder / "dependency.yaml"
+    dependency.write_text("{}\n", encoding="utf-8")
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        source = workspace.source({"id": files[model.name]})
+        opened = workspace.open_file({"id": files[folder.name]})
+        (file,) = [item for item in opened["files"] if item["name"] == dependency.name]
+        selected = workspace.input_revision({"id": file["id"]})
+        draft = {
+            "id": source["id"],
+            "revision": source["revision"],
+            "text": "network: {nodes: {draft: {}}}\n",
+        }
+        groups = roles.split()
+        request = {**draft, **dict.fromkeys(groups, [selected])}
+        assert [
+            node["address"] for node in workspace.preview(request)["topology"]["nodes"]
+        ] == ["draft"]
+        dependency.write_text("# Changed\n{}\n", encoding="utf-8")
+        expected = [
+            {
+                "rule": "input-changed",
+                "message": f"The file 'parts/dependency.yaml' changed in {selection_message}",
+            }
+        ]
+        for operation in (workspace.preview, workspace.save):
+            with pytest.raises(WorkspaceError) as error:
+                operation(request)
+            conflict = error.value
+            assert (conflict.code, conflict.status) == ("conflict", 409)
+            assert str(conflict) == "The source changed. Reopen it before continuing."
+            assert conflict.issues == expected
+
+        updated = workspace.input_revision({"id": file["id"]})
+        if len(groups) > 1:
+            conflicting = {
+                **expected[0],
+                "message": expected[0]["message"].replace(
+                    "changed in the", "has different selected revisions in the", 1
+                ),
+            }
+            for operation in (workspace.preview, workspace.save):
+                with pytest.raises(WorkspaceError) as error:
+                    operation({**request, groups[0]: [updated]})
+                assert (error.value.code, error.value.status) == ("conflict", 409)
+                assert (
+                    str(error.value)
+                    == "Choose one version of the source for this operation."
+                )
+                assert error.value.issues == [conflicting]
+        fresh = {**draft, **dict.fromkeys(groups, [updated])}
+        assert [
+            node["address"] for node in workspace.preview(fresh)["topology"]["nodes"]
+        ] == ["draft"]
+        assert model.read_text() == source["text"]
+        model.write_text("# Changed\nnetwork: {}\n", encoding="utf-8")
+        for operation in (workspace.preview, workspace.save):
+            with pytest.raises(WorkspaceError) as error:
+                operation(fresh)
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+            assert error.value.issues == []
     finally:
         workspace.close()
 

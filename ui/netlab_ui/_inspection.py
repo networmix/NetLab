@@ -15,7 +15,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
-from ._project_files import MAX_SOURCE
+from ._project_files import MAX_SOURCE, digest
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
@@ -32,6 +32,56 @@ def _encode(value: Any) -> bytes:
     return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
+def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
+    if provenance["source"]["kind"] != "model":
+        return {}
+    checked = [provenance["source"], *provenance["libraries"]]
+    sources = model.sources
+    if len(sources) != len(checked):
+        return {}
+    names = {}
+    for index, (source, grant) in enumerate(zip(sources, checked, strict=True)):
+        if (
+            source.library != (index > 0)
+            or source.part
+            or source.data is None
+            or source.name in names
+            or f"sha256:{digest(source.data)}" != grant["sha256"]
+        ):
+            return {}
+        names[source.name] = grant["source"]
+    return names
+
+
+def _preview_view(model: Any, provenance: dict) -> dict:
+    from netlab_model import Refused, question_order, write_model
+
+    views = import_module("netlab.views")
+    reply = views.preview_topology_view(model)
+    names = _preview_source_names(model, provenance)
+    for location in reply["locations"]:
+        for reading in (location["declaration"], *location["fields"].values()):
+            if any(place["source"] not in names for place in reading["places"]):
+                reading.update(status="unknown", places=[])
+            else:
+                for place in reading["places"]:
+                    place["source"] = names[place["source"]]
+    try:
+        document_sha256 = f"sha256:{digest(write_model(model).encode('utf-8'))}"
+    except Refused:
+        document_sha256 = None
+    types = model.questions.column("type")
+    reply["questions"] = [
+        {
+            "name": name,
+            "type": types.value_at(int(model.questions.rows((name,))[0])),
+        }
+        for name in question_order(model)
+    ]
+    reply["provenance"] = {**provenance, "document_sha256": document_sha256}
+    return reply
+
+
 def _render(operation: str, values: tuple) -> dict:
     if operation == "validate_new":
         from netlab_model import build_model, read_document
@@ -40,9 +90,7 @@ def _render(operation: str, values: tuple) -> dict:
         build_model(read_document(text, name=source))
         return {}
     if operation in ("validate", "preview"):
-        from netlab_model import question_order
-
-        text, job, inputs = values
+        text, job, inputs, *extra = values
         netlab = import_module("netlab")
         model = netlab.preview(
             job,
@@ -54,19 +102,8 @@ def _render(operation: str, values: tuple) -> dict:
         )
         if operation == "validate":
             return {}
-        views = import_module("netlab.views")
-        types = model.questions.column("type")
-        questions = [
-            {
-                "name": name,
-                "type": types.value_at(int(model.questions.rows((name,))[0])),
-            }
-            for name in question_order(model)
-        ]
-        return {
-            "topology": views.topology_view(netlab.topology(model)),
-            "questions": questions,
-        }
+        (provenance,) = extra
+        return _preview_view(model, provenance)
 
     views = import_module("netlab.views")
     if operation == "plan":

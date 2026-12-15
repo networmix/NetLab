@@ -45,7 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Require the SDK used by the workspace before opening a project.
         from netlab import JobEvent, preview, read_plan, run_jobs, write_plan
-        from netlab.views import RunExplorer, plan_view, run_view  # noqa: F401
+        from netlab.views import (  # noqa: F401
+            RunExplorer,
+            plan_view,
+            preview_topology_view,
+            run_view,
+        )
 
         for operation, required in (
             (preview, {"input_max_bytes"}),

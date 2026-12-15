@@ -5,8 +5,9 @@ from fractions import Fraction
 from pathlib import Path
 
 import pytest
+from netlab_model import build_model, read_document
 
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, preview, read_run, run_jobs, topology, views
 from netlab.results import Quantity
 from netlab.views import (
     case_view,
@@ -16,6 +17,7 @@ from netlab.views import (
     decode_settings,
     json_value,
     plan_view,
+    preview_topology_view,
     run_view,
     timeline_view,
     topology_view,
@@ -26,6 +28,169 @@ MODELS = Path(__file__).parent / "data/models"
 
 def exact(text, approx, unit=None):
     return {"exact": text, "approx": approx, "unit": unit}
+
+
+def test_preview_topology_view_of_a_prepared_model(tmp_path):
+    job = ModelJob(
+        "draft",
+        {"network": {"nodes": {"A": {}, "B": {}}}},
+        tmp_path / "draft.run.json",
+    )
+    model = preview(job)
+    view = preview_topology_view(model)
+    counts = {"physical": 0, "nodes": 2, "wires": 0, "demands": 0}
+    assert view["navigation"] == {
+        "mode": "full",
+        "focus": None,
+        "counts": counts,
+        "omitted": {"physical": 0, "nodes": 0, "wires": 0, "demands": 0},
+    }
+    assert [node["address"] for node in view["topology"]["nodes"]] == ["A", "B"]
+    assert view["topology"] == topology_view(topology(model))
+    assert view["locations"] == [
+        {
+            "ref": {"kind": "node", "id": name},
+            "declaration": {"status": "unknown", "places": []},
+            "fields": {},
+        }
+        for name in ("A", "B")
+    ]
+    assert not job.output.exists()
+
+
+def test_preview_topology_view_distinguishes_direct_and_shared_declarations():
+    name = "nested.yaml"
+    model = build_model(
+        read_document(
+            """\
+network:
+  nodes:
+    outer: {nodes: {inner: {}}}
+    peer: {count: 2}
+  links:
+    group: {ends: [outer/inner, peer], capacity: 10}
+rules:
+  - links: '**'
+    set: {metric: 2}
+""",
+            name=name,
+        )
+    )
+    view = preview_topology_view(model)
+    places = {
+        tuple(loc["ref"]["id"])
+        if loc["ref"]["kind"] == "wire"
+        else loc["ref"]["id"]: loc
+        for loc in view["locations"]
+    }
+    assert places["outer/inner"]["declaration"] == {
+        "status": "exact",
+        "places": [
+            {
+                "source": name,
+                "line": 3,
+                "column": 28,
+                "key_path": ["network", "nodes", "outer", "nodes", "inner"],
+            }
+        ],
+    }
+    assert places["peer[1]"]["declaration"]["status"] == "shared"
+    for peer in ("peer[1]", "peer[2]"):
+        wire = places["group", "outer/inner", peer]
+        assert wire["declaration"]["status"] == "shared"
+        assert wire["fields"]["capacity"]["status"] == "shared"
+        assert wire["fields"]["metric"] == {
+            "status": "shared",
+            "places": [
+                {
+                    "source": name,
+                    "line": 9,
+                    "column": 19,
+                    "key_path": ["rules", {"position": 0}, "set", "metric"],
+                }
+            ],
+        }
+        assert wire["fields"]["via"] == {"status": "unknown", "places": []}
+
+
+def test_preview_topology_view_keeps_hidden_route_tails_out_of_the_slice(monkeypatch):
+    prefix = [f"s{i}" for i in range(33)]
+    physical = {f"P{i}": {} for i in range(35)}
+    physical.update({f"s{i}": {"ends": [f"P{i}", f"P{i + 1}"]} for i in range(34)})
+    physical["spare"] = {"ends": ["P33", "P34"]}
+    nodes = {"a": {"location": "P0"}, "b": {"location": "P34"}}
+    links = {
+        "ab": {
+            "ends": ["a", "b"],
+            "capacity": 100,
+            "metric": 1,
+            "delay": 0.25,
+            "via": "A-route",
+        }
+    }
+    fields = views._fields
+    wire_view = views._wire_view
+
+    def projected(source, *names):
+        address = getattr(source, "address", "")
+        assert not address.startswith("stack[") and address not in {"s33", "spare"}
+        return fields(source, *names)
+
+    def projected_wire(wire, delays, focused_carrier):
+        assert wire.identity == ("ab", "a", "b") and delays is False
+        return wire_view(wire, delays, focused_carrier)
+
+    fragments = []
+    for tail in ("s33", "spare"):
+        physical["A-route"] = {"ends": ["P0", "P34"], "segments": [*prefix, tail]}
+        model = build_model(
+            {"physical": physical, "network": {"nodes": nodes, "links": links}}
+        )
+        full = preview_topology_view(model)
+        route = next(
+            p for p in full["topology"]["physical"] if p["address"] == "A-route"
+        )
+        assert full["navigation"]["mode"] == "full"
+        assert route["segments"] == [*prefix, tail]
+        assert [
+            d["delay"]["exact"] for d in full["topology"]["wires"][0]["directions"]
+        ] == ["1/4", "1/4"]
+
+        model = build_model(
+            {
+                "physical": physical,
+                "network": {
+                    "nodes": {**nodes, "stack": {"count": 1024}},
+                    "links": {
+                        **links,
+                        "fiber": {"ends": ["a", "stack"], "capacity": 100},
+                    },
+                },
+            }
+        )
+        with monkeypatch.context() as guard:
+            guard.setattr(views, "_fields", projected)
+            guard.setattr(views, "_wire_view", projected_wire)
+            fragment = preview_topology_view(model)
+        assert fragment["navigation"]["counts"] == {
+            "physical": 71,
+            "nodes": 1026,
+            "wires": 1025,
+            "demands": 0,
+        }
+        assert fragment["navigation"]["omitted"] == {
+            "physical": 54,
+            "nodes": 1024,
+            "wires": 1024,
+            "demands": 0,
+        }
+        assert fragment["navigation"]["mode"] == "neighborhood"
+        route = next(
+            p for p in fragment["topology"]["physical"] if p["address"] == "A-route"
+        )
+        assert route["segments"] == prefix[:7]
+        fragments.append(fragment)
+    assert fragments[0] == fragments[1]
 
 
 @pytest.fixture(scope="module")

@@ -9,7 +9,7 @@ from hmac import digest as keyed_digest
 from importlib import import_module
 from math import isfinite
 from os import fsencode
-from os.path import normpath
+from os.path import join, normpath
 from pathlib import Path
 from re import fullmatch
 from secrets import token_bytes, token_urlsafe
@@ -41,7 +41,8 @@ MAX_RECORD_SET = 128 * 1024 * 1024
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
-_AUXILIARY = frozenset({"inputs", "libraries", "results"})
+_AUXILIARY_ROLES = ("inputs", "libraries", "results")
+_AUXILIARY = frozenset(_AUXILIARY_ROLES)
 _OBJECT_KINDS = frozenset({"physical", "node", "wire", "demand"})
 _PAGE_FIELDS = frozenset({"offset", "limit"})
 _FACT_SECTIONS = frozenset(
@@ -80,6 +81,31 @@ def _busy() -> WorkspaceError:
     return WorkspaceError(
         "A workspace operation is in progress.", code="busy", status=409
     )
+
+
+def _input_change_issues(
+    path: Relative, roles: set[str], *, conflicting_revisions: bool = False
+) -> list[dict]:
+    if not roles:
+        return []
+    filename = "/".join(path)
+    if len(roles) == 1:
+        (role,) = roles
+        message = (
+            f"The file {filename!r} changed in the {role} selection. "
+            "Clear its checkbox and select it again."
+        )
+    else:
+        ordered = [role for role in _AUXILIARY_ROLES if role in roles]
+        groups = ", ".join(ordered[:-1]) + f" and {ordered[-1]}"
+        reason = (
+            "has different selected revisions" if conflicting_revisions else "changed"
+        )
+        message = (
+            f"The file {filename!r} {reason} in the {groups} selections. "
+            "Clear its checkbox and select it again in each of these groups."
+        )
+    return [{"rule": "input-changed", "message": message}]
 
 
 def _body(
@@ -278,6 +304,7 @@ class _Job:
     status: str = "running"
     reason: str | None = None
     stop: Event = field(default_factory=Event)
+    previous_rows: tuple[_Row, ...] = ()
 
     def snapshot(self) -> dict:
         return {
@@ -407,6 +434,11 @@ class Workspace:
         self._folder = folder
         self._visible = entries
 
+    def _new_model_prefix(self) -> str | None:
+        if self._single is None and self._project.writable(self._folder):
+            return join(self._project.path.joinpath(*self._folder), "")
+        return None
+
     def project_view(self) -> dict:
         with self._changed:
             with self._progress:
@@ -415,17 +447,23 @@ class Workspace:
             rows = [
                 {
                     "id": key,
-                    "name": self._rows[key].name,
-                    **deepcopy(self._rows[key].summary),
+                    "name": row.name,
+                    **deepcopy(row.summary),
+                    "record_revision": (
+                        None
+                        if row.revision is None
+                        else self._revision(row.path, row.revision)
+                    ),
                 }
                 for key in dict.fromkeys([*ordered, *self._rows])
-                if key in self._rows
+                if (row := self._rows.get(key)) is not None
             ]
             files = [
                 (key, entry)
                 for key, entry in self._entries.items()
                 if entry.kind != "folder"
             ]
+            new_model_prefix = self._new_model_prefix()
             return {
                 "name": self._name,
                 "location": str(
@@ -433,8 +471,8 @@ class Workspace:
                     if self._single is None
                     else self._project.path.joinpath(*self._single.relative)
                 ),
-                "can_create_model": self._single is None
-                and self._project.writable(self._folder),
+                "can_create_model": new_model_prefix is not None,
+                "new_model_prefix": new_model_prefix,
                 "limits": {
                     "solve_seconds": SOLVE_SECONDS,
                     "build_seconds": BUILD_SECONDS,
@@ -577,6 +615,8 @@ class Workspace:
                     self._check_run_grant(project, row_id, row, job)
                     if operation == "summary":
                         self._remember_opened_run(row.path, parent, result, current)
+                    elif operation == "row":
+                        result["record_revision"] = self._revision(row.path, current)
                 return result
             finally:
                 files.close()
@@ -810,6 +850,7 @@ class Workspace:
             "kind": entry.kind,
             "text": text,
             "revision": self._revision(entry.relative, sha256),
+            "sha256": f"sha256:{sha256}",
         }
 
     def source(self, body: object) -> dict:
@@ -860,13 +901,24 @@ class Workspace:
     def _input_paths(
         self,
         selections: list[tuple[_Entry, str | None]],
+        *,
+        roles: dict[Relative, set[str]] | None = None,
     ) -> dict[Path, str]:
+        roles = {} if roles is None else roles
         paths: dict[Relative, str | None] = {}
         for entry, version in selections:
             if paths.setdefault(entry.relative, version) != version:
+                selected_roles = roles.get(entry.relative, set())
                 raise WorkspaceError(
                     "Choose one version of the source for this operation.",
                     code="conflict",
+                    issues=(
+                        _input_change_issues(
+                            entry.relative, selected_roles, conflicting_revisions=True
+                        )
+                        if len(selected_roles) > 1
+                        else []
+                    ),
                     status=409,
                 )
         if len(paths) > MAX_INPUTS:
@@ -879,6 +931,7 @@ class Workspace:
                 raise WorkspaceError(
                     "The source changed. Reopen it before continuing.",
                     code="conflict",
+                    issues=_input_change_issues(path, roles.get(path, set())),
                     status=409,
                 )
             remaining -= len(data)
@@ -888,7 +941,8 @@ class Workspace:
     def _editor_job(self, request: dict, entry: _Entry):
         from netlab import ModelJob
 
-        steps, libraries, results = self._auxiliary(request)
+        auxiliary = self._auxiliary(request)
+        steps, libraries, results = auxiliary
         primary = self._project.path.joinpath(*entry.relative)
         recipe = entry.kind == "recipe"
         job = ModelJob(
@@ -903,24 +957,59 @@ class Workspace:
                 self._project.path.joinpath(*item.relative) for item, _ in results
             ),
         )
+        roles: dict[Relative, set[str]] = {}
+        for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
+            for dependency, _ in selection:
+                if dependency.relative != entry.relative:
+                    roles.setdefault(dependency.relative, set()).add(role)
         inputs = self._input_paths(
-            [(entry, _text(request["revision"])), *steps, *libraries, *results]
+            [(entry, _text(request["revision"])), *steps, *libraries, *results],
+            roles=roles,
         )
-        return job, inputs
+        return job, inputs, auxiliary
 
     def preview(self, body: object) -> dict:
         request = _body(body, {"id", "text", "revision"}, _AUXILIARY)
         data = _source_bytes(request["text"])
         with self._changed:
+            project = self._project
             entry = self._entry(request["id"], "model", "recipe")
-            job, inputs = self._editor_job(request, entry)
+            job, inputs, auxiliary = self._editor_job(request, entry)
+            provenance: dict = {
+                "source": {
+                    "id": request["id"],
+                    "kind": entry.kind,
+                    "source": str(project.path.joinpath(*entry.relative)),
+                    "revision": request["revision"],
+                    "sha256": f"sha256:{digest(data)}",
+                }
+            }
+            for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
+                bindings = []
+                for dependency, revision in selection:
+                    path = project.path.joinpath(*dependency.relative)
+                    bindings.append(
+                        {
+                            "id": self._entry_ids[dependency],
+                            "source": str(path),
+                            "revision": revision,
+                            "sha256": f"sha256:{inputs[path]}",
+                        }
+                    )
+                provenance[role] = bindings
         if not self._reader.acquire(blocking=False):
             raise _busy()
         try:
             self._close_run_reader()
-            result = inspect("preview", data, job, inputs, closing=self._closing)
+            result = inspect(
+                "preview", data, job, inputs, provenance, closing=self._closing
+            )
             with self._changed:
-                if self._closing.is_set() or self._entries.get(request["id"]) != entry:
+                if (
+                    self._closing.is_set()
+                    or self._project is not project
+                    or self._entries.get(request["id"]) != entry
+                ):
                     raise _unknown("file")
             return result
         finally:
@@ -930,7 +1019,9 @@ class Workspace:
         creating = isinstance(body, dict) and "name" in body
         request = _body(
             body,
-            {"name", "text"} if creating else {"id", "text", "revision"},
+            {"name", "text", "new_model_prefix"}
+            if creating
+            else {"id", "text", "revision"},
             _AUXILIARY if not creating else frozenset(),
         )
         data = _source_bytes(request["text"])
@@ -947,6 +1038,15 @@ class Workspace:
                     raise WorkspaceError(
                         "Choose a new model name in an open project folder."
                     )
+                expected_prefix = request["new_model_prefix"]
+                if not isinstance(expected_prefix, str):
+                    raise WorkspaceError("Expected a new model destination prefix.")
+                if expected_prefix != self._new_model_prefix():
+                    raise WorkspaceError(
+                        "The destination folder changed. Return to the intended folder and try again.",
+                        code="conflict",
+                        status=409,
+                    )
                 entry = _Entry((*self._folder, name), "model")
                 job = None
                 inputs = {}
@@ -957,7 +1057,7 @@ class Workspace:
                     self._unverify_plan(
                         "An original input is being edited. Verify the plan again."
                     )
-                job, inputs = self._editor_job(request, entry)
+                job, inputs, _ = self._editor_job(request, entry)
                 revision = inputs[project.path.joinpath(*entry.relative)]
             name = str(project.path.joinpath(*entry.relative))
             parent = project.parent_identity(entry.relative)
@@ -977,6 +1077,17 @@ class Workspace:
                     raise WorkspaceError(
                         "Too many files have been opened in this workspace."
                     )
+                if creating:
+                    current_project = ProjectFiles(project.path)
+                    try:
+                        if current_project.identity != project.identity:
+                            raise WorkspaceError(
+                                "The project folder changed.",
+                                code="conflict",
+                                status=409,
+                            )
+                    finally:
+                        current_project.close()
                 project.save(entry.relative, data, revision, parent=parent)
                 if entry.relative in self._verified_files:
                     self._unverify_plan(
@@ -1162,6 +1273,11 @@ class Workspace:
                 for j in jobs
             },
             str(folder.path),
+            previous_rows=tuple(
+                row
+                for row in self._rows.values()
+                if row.parent is not None and row.revision is not None
+            ),
         )
         self._rows.clear()
         self._selection = self._plan = None
@@ -1188,6 +1304,7 @@ class Workspace:
         except RuntimeError as error:
             folder.close()
             with self._progress:
+                self._restore_previous_rows(view)
                 view.status = "failed"
                 view.reason = f"The local batch could not start: {error}"
                 view.revision += 1
@@ -1197,6 +1314,17 @@ class Workspace:
             self._thread = thread
         with self._progress:
             return view.snapshot()
+
+    def _restore_previous_rows(self, job: _Job) -> None:
+        # A fresh grant still checks the saved parent and file revision on read.
+        paths = {row.path for row in self._rows.values()}
+        for row in job.previous_rows:
+            if len(self._rows) >= MAX_ROWS:
+                break
+            if row.path not in paths:
+                self._rows[token_urlsafe()] = row
+                paths.add(row.path)
+        job.previous_rows = ()
 
     def _run(
         self,
@@ -1249,6 +1377,7 @@ class Workspace:
         finally:
             folder.close()
             with self._changed, self._progress:
+                self._restore_previous_rows(job)
                 if initial_selection is not None:
                     self._selection = initial_selection
                 if plan is not None:
@@ -1283,6 +1412,7 @@ class Workspace:
             row = job.rows[name]
             row.update(stage=stage, state=state, status=status)
             if published is not None:
+                job.previous_rows = ()
                 self._rows[row["id"]] = published
             job.revision += 1
             self._progress.notify_all()

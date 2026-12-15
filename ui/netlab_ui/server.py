@@ -30,6 +30,7 @@ _CSP = (
     "img-src 'self'; connect-src 'self'; base-uri 'none'; "
     "frame-ancestors 'none'; form-action 'none'"
 )
+_STYLE_NONCE = b"__NETLAB_STYLE_NONCE__"
 _ASSET_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -181,7 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             self.request_version = "HTTP/1.0"
         self._error(code, "invalid_http", HTTPStatus(code).phrase)
 
-    def _headers(self, status: int, mime: str, length: int | None) -> None:
+    def _headers(
+        self, status: int, mime: str, length: int | None, *, style_nonce: str = ""
+    ) -> None:
         self.connection.settimeout(_TIMEOUT)
         self._started = True
         self.send_response(status)
@@ -190,7 +193,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", _CSP)
+        policy = _CSP
+        if style_nonce:
+            policy = policy.replace(
+                "style-src 'self';", f"style-src 'self' 'nonce-{style_nonce}';"
+            )
+        self.send_header("Content-Security-Policy", policy)
         if length is not None:
             self.send_header("Content-Length", str(length))
 
@@ -201,8 +209,9 @@ class Handler(BaseHTTPRequestHandler):
         body: bytes,
         *,
         allow: str | None = None,
+        style_nonce: str = "",
     ) -> None:
-        self._headers(status, mime, len(body))
+        self._headers(status, mime, len(body), style_nonce=style_nonce)
         if allow is not None:
             self.send_header("Allow", allow)
         self.end_headers()
@@ -271,7 +280,17 @@ class Handler(BaseHTTPRequestHandler):
             asset = self._service.assets.get(self.path)
             if asset is not None:
                 if self.command == "GET":
-                    self._send(200, *asset)
+                    if self.path == "/":
+                        mime, body = asset
+                        nonce = secrets.token_urlsafe(24)
+                        self._send(
+                            200,
+                            mime,
+                            body.replace(_STYLE_NONCE, nonce.encode("ascii")),
+                            style_nonce=nonce,
+                        )
+                    else:
+                        self._send(200, *asset)
                 else:
                     self._method("GET")
             elif api:

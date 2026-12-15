@@ -325,6 +325,7 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
   let placementAspect;
   let dense;
   let focused = false;
+  let focusWireLabels = false;
   let screenLabels = false;
   let plotWidth;
   let plotHeight;
@@ -374,7 +375,8 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
       }
     }
     const priority = ({ id, node }) => id === selected ? 0 : endpoints.has(id) ? 1 : node ? 2 : 3;
-    const sorted = [...labels].sort((a, b) => priority(a) - priority(b));
+    const sorted = labels.filter(label => !focusWireLabels || label.node || label.id === selected)
+      .sort((a, b) => priority(a) - priority(b));
     for (const label of labels) label.element.toggleAttribute("data-label-hidden", true);
     for (const { label, x, y } of visibleLabels(sorted, camera, plotWidth, plotHeight)) {
       label.element.setAttribute("transform",
@@ -403,7 +405,8 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
       mark(id, glyph);
       glyphs.append(glyph);
     }
-    const captions = wireCaptions(graph.edges);
+    const captions = focusWireLabels
+      ? graph.edges.map(edge => shortLabel(edge.address ?? edge.label, 22)) : wireCaptions(graph.edges);
     graph.edges.forEach((edge, index) =>
       store(edge.id, drawWire(edge, placement.curves.get(edge.id), focused, captions[index])));
     for (const node of graph.nodes) store(node.id, drawNode(node, placement.positions.get(node.id), focused));
@@ -509,9 +512,10 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
   signal.addEventListener("abort", () => resize.disconnect(), { once: true });
 
   return {
-    render(next, origin = null, { reset = true, focused: neighborhood = false } = {}) {
+    render(next, origin = null, { reset = true, focused: neighborhood = false, focusWireLabels: focusOnly = false } = {}) {
       const place = reset || focused !== neighborhood || !sameLayout(graph, next);
       focused = neighborhood;
+      focusWireLabels = focusOnly;
       graph = next;
       figure.toggleAttribute("data-focused", focused);
       dense = graph.nodes.length > 32 || graph.edges.length > 80;
@@ -527,6 +531,7 @@ export function mountTopology(root, { layer, title, signal, onSelect }) {
       else placeLabels();
     },
     highlight(current, neighbours = new Set(), demandEnds = new Set()) {
+      if (focusWireLabels && current !== selected) labels = [];
       selected = current;
       related = neighbours;
       endpoints = demandEnds;
@@ -587,6 +592,7 @@ export function projectDrawing(view, causes = [], start = null, loads = null,
     if (loaded && !full && wire.carriers.length === 1) loadedCarriers.add(wire.carriers[0].address);
     logical.edges.push({
       id,
+      address,
       from: objectKey("node", from),
       to: objectKey("node", to),
       label: wireLabels.get(id) ?? address,

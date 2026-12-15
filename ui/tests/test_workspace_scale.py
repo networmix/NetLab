@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from json import dumps, loads
 from threading import Event
 from unittest.mock import Mock
 
@@ -10,6 +12,103 @@ from netlab_ui.examples import make_example
 
 from netlab import read_run, run_jobs, write_plan
 from netlab.views import case_view, run_view
+
+
+def test_preview_neighborhood_keeps_full_fabric_counts(tmp_path):
+    source = tmp_path / "fabric.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    leaf: {count: 1024}
+    spine: {count: 32}
+  links:
+    fabric: {ends: [leaf, spine], capacity: 100, metric: 1}
+domains:
+  fabric: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  replication: {source: 'leaf[1]', destination: 'leaf[1024]', rate: 80}
+failures:
+  spine-cut: {nodes: 'spine[1]'}
+questions:
+  replication: {type: placement, demands: replication, failures: spine-cut, max_loss: 0}
+""",
+        encoding="utf-8",
+    )
+    workspace = service.open_workspace(source)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        reply = workspace.preview(
+            {key: draft[key] for key in ("id", "revision", "text")}
+        )
+        assert reply["navigation"]["mode"] == "neighborhood"
+        assert reply["navigation"]["focus"] == {"kind": "node", "id": "leaf[1]"}
+        counts = {"physical": 0, "nodes": 1056, "wires": 32768, "demands": 1}
+        assert reply["navigation"]["counts"] == counts
+        view = reply["topology"]
+        assert reply["navigation"]["omitted"] == {
+            kind: total - len(view[kind]) for kind, total in counts.items()
+        }
+        assert len(view["physical"]) == 0
+        assert 0 < len(view["nodes"]) <= 18
+        assert 0 < len(view["wires"]) <= 24
+        assert len(view["demands"]) == 1
+        assert view["effects"] is None
+        assert all(
+            direction["delay_status"] == "deferred"
+            for wire in view["wires"]
+            for direction in wire["directions"]
+        )
+        wire = next(
+            location
+            for location in reply["locations"]
+            if location["ref"]["kind"] == "wire"
+        )
+        assert wire["declaration"]["status"] == "shared"
+        assert wire["fields"]["via"] == {"status": "unknown", "places": []}
+        assert (
+            len(
+                dumps({"value": reply}, separators=(",", ":"), allow_nan=False).encode()
+            )
+            <= _inspection.MAX_VIEW_BYTES
+        )
+        assert workspace.project_view()["job"] is None
+    finally:
+        workspace.close()
+
+
+def test_preview_reply_limit_includes_locations_and_provenance(tmp_path, monkeypatch):
+    source = tmp_path / "model.yaml"
+    source.write_text("network: {nodes: {A: {}}}\n", encoding="utf-8")
+    workspace = service.open_workspace(source)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        request = {key: draft[key] for key in ("id", "revision", "text")}
+        expected = workspace.preview(request)
+        size = len(dumps({"value": expected}, separators=(",", ":")).encode())
+        limit = size - 1
+        assert len(dumps(expected["topology"]).encode()) < limit
+
+        def inspect(operation, *values, closing):
+            send = Mock()
+            _inspection._send_result(
+                send, lambda: _inspection._render(operation, values), limit
+            )
+            frame = send.send_bytes.call_args.args[0]
+            assert len(frame) <= limit
+            return _inspection._result(loads(frame), None)
+
+        monkeypatch.setattr(service, "inspect", inspect)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview(request)
+        assert (error.value.code, error.value.status) == ("too_large", 413)
+        limit = size
+        assert workspace.preview(request) == expected
+    finally:
+        workspace.close()
 
 
 @pytest.fixture
@@ -52,7 +151,8 @@ def readers(monkeypatch):
 def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
     workspace = service.open_workspace(saved_run)
     try:
-        row_id = workspace.project_view()["selection"]["row_id"]
+        (before,) = workspace.project_view()["rows"]
+        row_id = before["id"]
         selector = {"row_id": row_id, "question": "duct-cut", "case_index": 1}
         cut = workspace.case_view(selector)
         assert cut["ref"]["offset"] == 1
@@ -73,6 +173,9 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
         (entry,) = workspace.project_view()["files"]
         reopened = workspace.open_file({"id": entry["id"]})
         assert reopened["selection"]["row_id"] != row_id
+        (after,) = reopened["rows"]
+        assert after["record_revision"] != before["record_revision"]
+        assert after["content_sha256"] == before["content_sha256"]
         assert len(readers) == 2
         saved_run.unlink()
         with pytest.raises(WorkspaceError) as error:
@@ -375,6 +478,52 @@ def test_start_retires_reader_of_revoked_rows(saved_run, readers):
                 or job
             )
         assert job["status"] == "completed", job
+    finally:
+        workspace.close()
+
+
+def test_failed_start_respects_the_row_limit_after_an_explicit_open(
+    saved_run, monkeypatch
+):
+    other = saved_run.with_name("another.run.json")
+    other.write_bytes(saved_run.read_bytes())
+    begun, release = Event(), Event()
+
+    @contextmanager
+    def failed(*args, **kwargs):
+        begun.set()
+        assert release.wait(5)
+        yield iter([("failed", "test: no publication")])
+
+    monkeypatch.setattr(service, "MAX_ROWS", 1)
+    monkeypatch.setattr(service, "run_batch", failed)
+    workspace = service.open_workspace(saved_run.parent)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        prior = workspace.open_file({"id": files[saved_run.name]})
+        old_row = prior["selection"]["row_id"]
+        source = workspace.source({"id": files["shared.yaml"]})
+        job = workspace.start(
+            {
+                "rows": [
+                    {"id": source["id"], "revision": source["revision"], "name": "new"}
+                ]
+            }
+        )
+        try:
+            assert begun.wait(5)
+            assert workspace.project_view()["rows"] == []
+            with pytest.raises(WorkspaceError, match="Unknown row"):
+                workspace.row_view(old_row)
+            manually_opened = workspace.open_file({"id": files[other.name]})
+            selected = manually_opened["selection"]["row_id"]
+        finally:
+            release.set()
+        finished = workspace.job_snapshot(job["id"], after=job["revision"], timeout=5)
+        assert finished and finished["status"] == "failed"
+        project = workspace.project_view()
+        assert [row["id"] for row in project["rows"]] == [selected]
+        assert project["selection"]["row_id"] == selected
     finally:
         workspace.close()
 

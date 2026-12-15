@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict
 from decimal import Decimal
 from fractions import Fraction
 from heapq import nlargest
@@ -16,6 +17,8 @@ from ._view_graph import Graph, Ref, WireKey, ref_json
 from .results import Quantity
 
 if TYPE_CHECKING:
+    from netlab_model import Model, Place, Table
+
     from .metrics.model import StaticStudy
     from .plan import StudyPlan
     from .results import Case, Outcome, Run, TimeRun
@@ -205,6 +208,16 @@ def _items(source: Mapping, *names: str) -> dict:
     return {name: json_value(source[name]) for name in names if name in source}
 
 
+def _place_view(place: Mapping) -> dict:
+    return {
+        **_items(place, "source", "line", "column"),
+        "key_path": [
+            _coordinate(key) if type(key) in (int, float) else json_value(key)
+            for key in place["key_path"]
+        ],
+    }
+
+
 def issues_view(issues: Iterable[Mapping]) -> list[dict]:
     """Serialize detached, located public diagnostics."""
     result = []
@@ -222,18 +235,7 @@ def issues_view(issues: Iterable[Mapping]) -> list[dict]:
             "question",
         )
         if "places" in issue:
-            view["places"] = [
-                {
-                    **_items(place, "source", "line", "column"),
-                    "key_path": [
-                        _coordinate(key)
-                        if type(key) in (int, float)
-                        else json_value(key)
-                        for key in place["key_path"]
-                    ],
-                }
-                for place in issue["places"]
-            ]
+            view["places"] = [_place_view(place) for place in issue["places"]]
         result.append(view)
     return result
 
@@ -986,6 +988,114 @@ def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
 def topology_view(topology: Topology) -> dict:
     """Serialize an ordered public topology with resolved wire and direction IDs."""
     return _topology_view(topology)
+
+
+def preview_topology_view(model: Model) -> dict:
+    """Project a prepared model, with full counts and written places for visible objects.
+
+    A neighborhood shows a bounded selection. Its relations can be incomplete
+    and its wire delays are deferred. Places describe authored declarations in
+    the model's sources. A shared place can affect multiple objects.
+    """
+    from .topology import topology
+
+    base = topology(model)
+    graph = Graph(base)
+    focus = None if graph.small else _initial_focus(graph, set(), ())
+    visible = None if graph.small else graph.neighborhood(focus)
+    view = _topology_view(base, graph=graph, visible=visible)
+    return {
+        "topology": view,
+        "navigation": {
+            "mode": "full" if graph.small else "neighborhood",
+            "focus": None if focus is None else ref_json(focus),
+            "counts": graph.counts,
+            "omitted": {
+                kind: count - len(view[kind]) for kind, count in graph.counts.items()
+            },
+        },
+        "locations": _preview_locations(model, view),
+    }
+
+
+def _preview_locations(model: Model, view: dict) -> list[dict]:
+    def authored(table: Table, row: int, field: str) -> list[Place]:
+        reading = table.effective_at(field, row)
+        return [] if reading is None else [model.place(mark) for mark in reading[1]]
+
+    def located(place: Place) -> bool:
+        return place.line > 0 and place.column > 0 and bool(place.key_path)
+
+    def location(places: list[Place], exact: bool) -> dict:
+        written = [_place_view(asdict(place)) for place in places if located(place)]
+        return {
+            "status": ("exact" if exact else "shared") if written else "unknown",
+            "places": written,
+        }
+
+    def declaration(
+        table: Table, row: int, section: str, name: str
+    ) -> tuple[list[Place], bool]:
+        places = authored(table, row, "address")
+        if len(places) != 1 or not located(places[0]):
+            return places, False
+        path = places[0].key_path
+        sections = path[1::2]
+        members = path[2::2]
+        # A generated member can point to its family's declaration.
+        direct = (
+            path[0] == "network"
+            and len(sections) == len(members) > 0
+            and sections[-1] == section
+            and all(part in ("nodes", "links") for part in sections)
+            and members == tuple(name.split("/"))
+        )
+        return places, direct
+
+    locations = []
+    nodes = model.nodes
+    for node in view["nodes"]:
+        name = node["address"]
+        (row,) = nodes.rows((name,))
+        places, direct = declaration(nodes, int(row), "nodes", name)
+        locations.append(
+            {
+                "ref": ref_json(("node", name)),
+                "declaration": location(places, direct),
+                "fields": {},
+            }
+        )
+
+    links = model.links
+    addresses = links.addresses
+    identities = [cast(WireKey, tuple(wire["identity"])) for wire in view["wires"]]
+    for identity, position in zip(identities, links.link_rows(identities), strict=True):
+        row = int(position)
+        name = identity[0]
+        places, direct = declaration(links, row, "links", name)
+        # The model's link rows are ordered by member and then by endpoints.
+        shared = (row > 0 and addresses[row - 1] == name) or (
+            row + 1 < len(links) and addresses[row + 1] == name
+        )
+        direct = direct and not shared
+        fields = {}
+        for field in ("via", "metric", "capacity"):
+            candidates = authored(links, row, field)
+            exact = (
+                direct
+                and len(candidates) == 1
+                and candidates[0].source == places[0].source
+                and candidates[0].key_path == (*places[0].key_path, field)
+            )
+            fields[field] = location(candidates, exact)
+        locations.append(
+            {
+                "ref": ref_json(("wire", identity)),
+                "declaration": location(places, direct),
+                "fields": fields,
+            }
+        )
+    return locations
 
 
 def _wire_view(

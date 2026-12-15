@@ -1,5 +1,6 @@
 import { element, issueDetails } from "./dom.js";
 import { auxiliaryPayload, createEditor } from "./project-editor.js";
+import { recordKey, recordNotice, sameInputs, showRecordNotice } from "./project-evidence.js";
 
 const active = job => job?.status === "running" || job?.status === "cancelling";
 const readable = value => String(value ?? "Unavailable").replaceAll("_", " ");
@@ -184,6 +185,8 @@ function provenanceDetails(row) {
     element("dl", { class: "project-facts" },
       element("dt", {}, "Record digest"),
       element("dd", { class: "value" }, row.content_sha256 ?? "Unavailable"),
+      element("dt", {}, "Record revision"),
+      element("dd", { class: "value" }, row.record_revision ?? "Unavailable"),
       element("dt", {}, "Reuse"),
       element("dd", { class: "value" }, row.reuse_key ?? row.reuse_refusal ?? "Unavailable")),
     provenanceInputs("Solve inputs", evidence?.input_files ?? []),
@@ -211,7 +214,8 @@ export function mount(root, context) {
   const files = element("div", { class: "project-file-list" });
   const location = pathControl("Project path", context);
   const locationDetails = details("Project location", location.node,
-    element("p", { class: "project-muted" }, "Use this path with netlab-ui to reopen the project."));
+    element("p", { class: "project-muted" }, "To open your own project, run ",
+      element("code", {}, "netlab-ui PROJECT"), ". Pass a directory to edit models and select inputs within it, or a single file to open just that file."));
   locationDetails.className = "project-location-details";
   const batchColumn = element("div", { class: "project-files-heading" },
     element("span", {}, "Name"), element("span", {}, "Batch"));
@@ -224,15 +228,21 @@ export function mount(root, context) {
   const newModel = button("New model", () => {
     if (!editor.busy && editor.leave()) {
       followDemo = false;
+      if (narrow.matches) fileDisclosure.open = false;
       editor.open({ kind: "model", text: "" });
     }
   });
   const newModelHint = element("p", { class: "project-muted", hidden: true },
     "Launch NetLab with a writable project folder to create a model.");
   const problem = element("div", { class: "project-error", role: "alert", hidden: true });
-  const sidebar = element("aside", { class: "project-sidebar", "aria-labelledby": "project-files-heading" },
-    heading("Files", "project-files-heading"), locationDetails, newModel, newModelHint, batchColumn, files,
+  const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
+    locationDetails, newModel, newModelHint, batchColumn, files,
     field("Examples", examples), openExample, problem);
+  const narrow = window.matchMedia("(max-width: 1150px)");
+  const fileDisclosure = details("Project files", sidebar);
+  fileDisclosure.className = "project-files-disclosure";
+  fileDisclosure.open = true;
+  const fileSummary = fileDisclosure.querySelector("summary");
 
   const stateFilter = element("select", {});
   const coordinateFilter = element("select", {});
@@ -242,6 +252,7 @@ export function mount(root, context) {
   coordinateFilter.addEventListener("change", renderRows);
   const rowsArea = element("div", {});
   const inspected = element("section", { class: "project-inspection", hidden: true });
+  const relationship = recordNotice();
   const planArea = element("section", { class: "project-panel", hidden: true });
   const jobArea = element("section", { class: "project-panel project-job-panel",
     "aria-labelledby": "project-progress-heading", hidden: true });
@@ -268,13 +279,14 @@ export function mount(root, context) {
   const batchError = element("div", { class: "project-error", role: "alert", hidden: true });
   const batch = element("section", { class: "project-panel", hidden: true },
     heading("Batch settings", "project-batch-heading"), batchRows,
-    element("div", { class: "project-actions" }, buildField, run, batchNotice),
-    batchError);
+    element("div", { class: "project-actions" }, buildField));
 
   let project = context.project;
+  let projectEpoch = context.projectEpoch;
   let job = project?.job;
   let selectionRead;
   let inspectedId;
+  let inspectedRecord;
   let followDemo = false;
   let changingProject = false;
   let starting = false;
@@ -294,34 +306,57 @@ export function mount(root, context) {
   let retryTimer;
   const knownFiles = new Map();
   const batchSources = new Map();
+  const batchQuestionDraws = new Map();
   const previews = new Map();
   const auxiliarySelections = new Map();
 
   const editor = createEditor(context, {
-    button, inputChoices, onState: updateRun, auxiliariesFor,
+    button, inputChoices, onState: updateRun, auxiliariesFor, run, batchNotice, batchError,
     onSaved(source) {
       const row = batchSources.get(source.id);
       if (row) row.revision = source.revision;
+      for (const [id, groups] of auxiliarySelections) {
+        if (Object.values(groups).some(group => group.has(source.id) && group.get(source.id).revision !== source.revision)) {
+          previews.delete(id);
+        }
+      }
       renderBatch();
     },
     onSaveFinished: refreshAfterSave,
-    onPreview(source, questions) {
-      if (questions) previews.set(source.id, { revision: source.revision, names: new Set(questions.map(question => question.name)) });
+    onPreview(source, questions, groups) {
+      if (questions) previews.set(source.id, { revision: source.revision, groups, names: new Set(questions.map(question => question.name)) });
       else previews.delete(source.id);
-      renderBatch();
+      batchQuestionDraws.get(source.id)?.();
+      updateRun();
     },
   });
 
-  root.replaceChildren(sidebar, element("div", { class: "project-work" },
-    jobArea,
+  narrow.addEventListener("change", () => {
+    if (narrow.matches && editor.source) {
+      const focusedFile = sidebar.contains(document.activeElement);
+      fileDisclosure.open = false;
+      if (focusedFile) fileSummary.focus({ preventScroll: true });
+    } else if (!narrow.matches) {
+      fileDisclosure.open = true;
+    }
+  }, { signal: context.signal });
+
+  root.replaceChildren(fileDisclosure, element("div", { class: "project-work" },
+    editor.root, jobArea,
     element("section", { class: "project-panel", "aria-labelledby": "project-results-heading" },
       heading("Results", "project-results-heading"), filters, rowsArea, inspected),
-    planArea, editor.root, batch));
+    planArea, batch));
 
   context.beforeLeave(({ reason }) => {
     if (selectionNotice() || starting || editor.saving) return false;
-    return reason === "unload" ? !editor.dirty() : editor.leave();
+    if (changingProject) return false;
+    if (reason === "unload") return !editor.dirty();
+    if (!editor.leave()) return false;
+    if (reason === "view-change") editor.discardDraftEvidence();
+    return true;
   });
+  context.onDraftEvidence(evidence => showRecordNotice(relationship, inspectedRecord, evidence));
+  context.handleProjectOpen(openEntry);
   context.onSelectionChange(() => {
     if (context.project !== project) {
       ++refreshRevision;
@@ -334,9 +369,12 @@ export function mount(root, context) {
 
   function report(error) {
     if (context.signal.aborted) return;
-    problem.replaceChildren(...errorMessage(error));
-    problem.hidden = false;
-    context.status(error.message, { error: true });
+    if (fileDisclosure.open) {
+      problem.replaceChildren(...errorMessage(error));
+      problem.hidden = false;
+    } else {
+      context.status(error.message, { error: true });
+    }
   }
 
   function auxiliariesFor(id) {
@@ -380,9 +418,25 @@ export function mount(root, context) {
     editor.setInputPending(selectionNotice());
   }
 
-  function inputChoices(label, selected, change, kinds = ["model"], primaryId = null) {
+  function inputChoices(label, selected, kinds, primaryId) {
     const candidates = Array.from(knownFiles.values()).filter(file => file.id !== primaryId && kinds.includes(file.kind));
     const notice = element("div", { class: "project-error", role: "alert", hidden: true });
+
+    function syncChoices() {
+      for (const control of root.querySelectorAll("input[data-auxiliary]")) {
+        if (control.dataset.owner === primaryId && control.dataset.group === label) {
+          control.checked = selected.has(control.dataset.auxiliary);
+        }
+      }
+    }
+
+    function changed() {
+      syncChoices();
+      if (previews.delete(primaryId)) batchQuestionDraws.get(primaryId)?.();
+      if (editor.source?.id === primaryId) editor.inputsChanged();
+      else updateRun();
+    }
+
     const options = candidates.map(file => {
       const awaiting = checkingInput?.file.id === file.id && checkingInput.selected === selected;
       const option = checked(file.name, selected.has(file.id) || awaiting, async value => {
@@ -393,25 +447,26 @@ export function mount(root, context) {
         notice.hidden = true;
         if (!value) {
           selected.delete(file.id);
-          change();
+          changed();
           return;
         }
-        const origin = project.location;
+        const origin = context.projectEpoch;
         const restoreFocus = document.activeElement === input;
         checkingInput = { file, selected };
         context.status("");
         syncSelection();
+        if (editor.source?.id === primaryId) editor.checkInput();
         try {
           const revision = await context.request("/input", { id: file.id });
-          if (context.signal.aborted || project.location !== origin) return;
+          if (context.signal.aborted || context.projectEpoch !== origin) return;
           selected.set(file.id, revision);
-          change();
+          changed();
         } catch (error) {
-          if (context.signal.aborted || project.location !== origin) return;
+          if (context.signal.aborted || context.projectEpoch !== origin) return;
+          if (editor.source?.id === primaryId) editor.refuseInput();
           if (notice.isConnected) {
             notice.replaceChildren(...errorMessage(error));
             notice.hidden = false;
-            context.status(error.message, { error: true });
           } else {
             report(error);
           }
@@ -419,18 +474,17 @@ export function mount(root, context) {
           checkingInput = undefined;
           if (!context.signal.aborted) {
             syncSelection();
-            input.checked = selected.has(file.id);
-            if (project.location === origin && !input.isConnected) {
-              editor.filesChanged();
-              renderBatch();
-            } else if (restoreFocus && document.activeElement === document.body) {
-              input.focus();
+            if (context.projectEpoch === origin) {
+              syncChoices();
+              if (restoreFocus && document.activeElement === document.body && input.isConnected) input.focus({ preventScroll: true });
             }
           }
         }
       });
       const input = option.firstElementChild;
-      input.dataset.auxiliary = "";
+      input.dataset.auxiliary = file.id;
+      input.dataset.owner = primaryId;
+      input.dataset.group = label;
       input.disabled = inputsLocked();
       return option;
     });
@@ -453,6 +507,7 @@ export function mount(root, context) {
     refreshOptions(examples, "Choose an example",
       new Map((project?.examples ?? []).map(example => [example.id, example.name])));
     openExample.disabled = !examples.value;
+    const focus = files.contains(document.activeElement) ? document.activeElement : null;
     files.replaceChildren(...listed.map(file => {
       const source = file.kind === "model" || file.kind === "recipe";
       const label = file.name === ".." ? "Parent folder" : file.name;
@@ -463,7 +518,7 @@ export function mount(root, context) {
           else openEntry({ id: file.id }, file, event.currentTarget);
         });
       if (file.kind !== "input") {
-        open.dataset.fileOpen = "";
+        open.dataset.fileOpen = file.id;
         open.disabled = inputsLocked();
       }
       const choice = source ? checked(`Run ${file.name}`, batchSources.has(file.id), selected =>
@@ -476,10 +531,15 @@ export function mount(root, context) {
         choice.title = `Include ${file.name} in the batch`;
       }
       return element("div", { class: "project-file" }, open,
-        element("small", { class: "project-muted" }, file.kind), choice);
+        element("small", { class: "project-muted" },
+          file.kind === "model" || file.kind === "folder" ? "" : file.kind), choice);
     }));
     if (!listed.length) files.append(element("p", { class: "project-muted" }, "No files in this folder."));
-    editor.filesChanged();
+    if (focus) {
+      const key = focus.dataset.batchSource ? "batchSource" : "fileOpen";
+      const replacement = [...files.querySelectorAll("button, input")].find(item => item.dataset[key] === focus.dataset[key]);
+      (replacement && !replacement.disabled ? replacement : fileSummary).focus({ preventScroll: true });
+    }
   }
 
   async function selectBatchSource(file, selected, input) {
@@ -527,7 +587,8 @@ export function mount(root, context) {
 
   function previewNames(row) {
     const preview = previews.get(row.id);
-    return preview && preview.revision === row.revision ? preview.names : null;
+    return preview && preview.revision === row.revision && sameInputs(preview.groups, auxiliaryPayload(row))
+      ? preview.names : null;
   }
 
   function questionNotice(row) {
@@ -543,6 +604,7 @@ export function mount(root, context) {
 
   function renderBatch() {
     batch.hidden = batchSources.size === 0;
+    batchQuestionDraws.clear();
     const ready = Array.from(batchSources.values()).filter(row => !pendingSource(row));
     batchRows.replaceChildren(...ready.map(row => {
       const name = element("input", { type: "text" });
@@ -555,6 +617,9 @@ export function mount(root, context) {
       showDeadlineLimit(solveHint, project?.limits?.solve_seconds);
       const questionChoices = element("div", {});
       function drawQuestions() {
+        const focus = questionChoices.contains(document.activeElement) ? document.activeElement : null;
+        const label = focus?.closest("label")?.textContent;
+        const expanded = questionChoices.querySelector("details")?.open;
         const names = previewNames(row);
         const options = new Set([...(names ?? []), ...row.questions]);
         const choices = options.size ? details("Questions",
@@ -567,21 +632,21 @@ export function mount(root, context) {
               }),
               names && !names.has(name) ? element("small", { class: "project-muted" }, "No longer available") : ""))))
           : element("p", { class: "project-muted" }, "All questions. Preview the saved source to choose questions.");
-        if (names && Array.from(row.questions).some(name => !names.has(name))) choices.open = true;
+        if (expanded || names && Array.from(row.questions).some(name => !names.has(name))) choices.open = true;
         questionChoices.replaceChildren(choices);
+        if (focus) {
+          const matching = [...choices.querySelectorAll("label")].find(item => item.textContent === label);
+          (matching?.querySelector("input") ?? choices.querySelector("summary"))?.focus({ preventScroll: true });
+        }
       }
+      batchQuestionDraws.set(row.id, drawQuestions);
       drawQuestions();
-      function auxiliaryChanged() {
-        if (editor.source?.id === row.id) editor.inputsChanged();
-        previews.delete(row.id);
-        drawQuestions();
-      }
       return element("fieldset", { class: "project-batch-row" },
         element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
         element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
-        questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, auxiliaryChanged, ["model", "input"], row.id) : "",
-        inputChoices("Libraries", row.libraries, auxiliaryChanged, ["model"], row.id),
-        inputChoices("Table inputs", row.results, auxiliaryChanged, ["model"], row.id),
+        questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
+        inputChoices("Libraries", row.libraries, ["model"], row.id),
+        inputChoices("Table inputs", row.results, ["model"], row.id),
         details("Recorded readings",
           checked("Link loads", row.loads, value => { row.loads = value; }),
           checked("Timeline delivery", row.delivery, value => { row.delivery = value; })),
@@ -615,14 +680,16 @@ export function mount(root, context) {
     ].filter(Boolean).join(" ");
     const duplicate = selected.some(row =>
       new Set(row.coordinates.map(({ name }) => name)).size !== row.coordinates.length);
-    run.disabled = locked || active(job) || !!dirtyBatchSource || !!differentRevision
+    run.disabled = !selected.length || locked || active(job) || !!dirtyBatchSource || !!differentRevision
       || duplicate || !!deadlineNotice || !!selectionIssue;
     batchNotice.textContent = selectionNotice() || deadlineNotice || selectionIssue || (duplicate ? "Use each coordinate name once per row."
       : dirtyBatchSource ? "Save changes to the selected source before running."
-      : differentRevision ? "Reselect the open source to use its displayed revision." : "");
+      : differentRevision ? "Reselect the open source to use its displayed revision."
+      : shown?.id && !selected.length ? "Select a file for the batch in Project files." : "");
     run.textContent = selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
     newModel.disabled = locked || active(job);
     openExample.disabled = !examples.value || locked || active(job);
+    editor.setBatchVisible(selected.length > 0);
   }
 
   function markSelectedRun() {
@@ -699,11 +766,12 @@ export function mount(root, context) {
   }
 
   function inspectRow(row, selectedQuestion) {
-    const previousEvidence = inspectedId === row.id ? inspected.querySelector("details") : null;
+    const previousEvidence = inspectedId === row.id ? inspected.querySelector(":scope > details") : null;
     selectionRead?.abort();
     const operation = new AbortController();
     selectionRead = operation;
     inspectedId = row.id;
+    inspectedRecord = undefined;
     markSelectedRun();
     followDemo = false;
     inspected.hidden = false;
@@ -716,9 +784,14 @@ export function mount(root, context) {
       try {
         const detail = await context.request(`/rows/${encodeURIComponent(row.id)}`, undefined, { signal: operation.signal });
         if (operation.signal.aborted || context.signal.aborted) return;
+        if (recordKey(row) && recordKey(row) !== recordKey(detail)) {
+          throw Object.assign(new Error("The checked record changed. Reopen it from Files."), { code: "conflict" });
+        }
         const evidence = provenanceDetails(detail);
         evidence.open = previousEvidence?.open ?? false;
-        inspected.replaceChildren(title, evidence);
+        inspectedRecord = detail;
+        showRecordNotice(relationship, detail, context.draftEvidence);
+        inspected.replaceChildren(title, relationship, evidence);
         if (!detail.questions.length) {
           inspected.append(element("p", { class: "project-muted" }, detail.reason ?? "No questions to open."));
           return;
@@ -741,7 +814,7 @@ export function mount(root, context) {
         if (operation.signal.aborted || context.signal.aborted) return;
         const stale = error.code === "conflict" || error.code === "not_found";
         inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
-          stale ? button("Go to Files", () => root.querySelector("#project-files-heading").focus())
+          stale ? button("Go to Files", () => { fileDisclosure.open = true; fileSummary.focus(); })
             : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "");
       }
     }
@@ -810,12 +883,13 @@ export function mount(root, context) {
       context.hasView("compare") ? button("Compare study", () => context.navigate("compare")) : "");
   }
 
-  function updateProject(data, { publish = true, preserveSelection = true } = {}) {
-    const changed = project?.location !== data.location;
+  function updateProject(data, { publish = true, preserveSelection = true, activation = false, followExample = false, opened = false } = {}) {
+    const changed = activation || projectEpoch !== context.projectEpoch || project?.location !== data.location;
+    projectEpoch = context.projectEpoch;
     const limitsChanged = project?.limits?.solve_seconds !== data.limits?.solve_seconds
       || project?.limits?.build_seconds !== data.limits?.build_seconds;
     if (changed) {
-      editor.open(null);
+      editor.resetProject();
       knownFiles.clear();
       batchSources.clear();
       previews.clear();
@@ -824,13 +898,20 @@ export function mount(root, context) {
       stateFilter.value = coordinateFilter.value = "";
       syncSelection();
     }
-    if (inspectedId && (changed || !data.rows.some(row => row.id === inspectedId))) {
+    const announced = data.rows.find(row => row.id === inspectedId);
+    if (inspectedId && (changed || !announced || inspectedRecord && recordKey(inspectedRecord) !== recordKey(announced))) {
       selectionRead?.abort();
       inspected.hidden = true;
       inspectedId = undefined;
+      inspectedRecord = undefined;
     }
+    const destinationChanged = project?.new_model_prefix !== data.new_model_prefix;
     project = data;
-    if (publish) context.setProject(data, { preserveSelection: !changed && preserveSelection });
+    if (publish) {
+      context.setProject(data, { preserveSelection: !changed && preserveSelection, activation, followExample }, opened);
+      projectEpoch = context.projectEpoch;
+    }
+    if (destinationChanged) editor.destinationChanged();
     if (data.job && (!job || data.job.id !== job.id || data.job.revision > job.revision)) {
       if (data.job.id !== job?.id || !active(data.job)) stopWatching();
       job = data.job;
@@ -843,6 +924,7 @@ export function mount(root, context) {
     if (filesChanged) {
       fileStamp = nextFiles;
       renderFiles();
+      editor.filesChanged([...knownFiles.values()].map(file => file.name));
     }
     if (filesChanged || limitsChanged) renderBatch();
     const nextRows = JSON.stringify([data.rows, data.job?.status]);
@@ -900,39 +982,55 @@ export function mount(root, context) {
   async function openSource(file, control) {
     if (inputsLocked() || !editor.leave()) return;
     changingProject = true;
-    editor.setMoving(true);
+    editor.setMoving(true, true);
     followDemo = false;
     problem.hidden = true;
+    const epoch = context.projectEpoch;
+    let opened = false;
     try {
       const source = await context.request("/source", { id: file.id });
-      if (context.signal.aborted) return;
-      editor.open(source);
+      if (context.signal.aborted || epoch !== context.projectEpoch) return;
+      const opening = editor.open(source);
+      if (narrow.matches) fileDisclosure.open = false;
+      await opening;
+      opened = true;
     } catch (error) {
       report(error);
       control?.focus();
     } finally {
       finishChange();
+      if (opened && !context.signal.aborted) editor.focus();
     }
   }
 
-  async function openEntry(body, file, control) {
+  async function openEntry(body, file, control, menu) {
     const example = Object.hasOwn(body, "example");
     const record = file?.kind === "run";
     const switchesSelection = example || record;
-    if (changingProject || starting || selectionNotice()
-      || (switchesSelection && (inputsLocked() || !editor.leave()))) return;
+    if (inputsLocked() || switchesSelection && !editor.leave()) return;
     changingProject = true;
-    editor.setMoving(true);
+    editor.setMoving(true, switchesSelection);
     if (!example) followDemo = false;
     ++refreshRevision;
+    const epoch = context.projectEpoch;
     updateRun();
     problem.hidden = true;
+    if (menu) context.status("Opening…");
     try {
       const data = await context.request("/open", body);
-      if (context.signal.aborted) return;
-      if (example) followDemo = true;
-      if (record && editor.dirty()) editor.open(null);
-      updateProject(data, { preserveSelection: !record });
+      if (context.signal.aborted || epoch !== context.projectEpoch) return;
+      if (example) followDemo = !menu;
+      if (record) {
+        editor.discardDraftEvidence();
+        editor.open(null, { keepEvidence: true });
+      }
+      updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
+      if (menu && switchesSelection) {
+        context.status("");
+        context.openSelectedView(true);
+        menu.focusMenu();
+        return;
+      }
       if (active(job)) connect();
       if (example) {
         if (!active(job)) maybeOpenDemo();
@@ -940,15 +1038,22 @@ export function mount(root, context) {
       } else if (file.kind === "plan") {
         root.querySelector("#project-plan-heading")?.focus();
       } else if (file.kind === "folder") {
-        root.querySelector("#project-files-heading").focus();
+        fileSummary.focus({ preventScroll: true });
       } else {
         const row = data.rows.find(item => item.id === data.selection?.row_id);
         if (row) inspectRow(row, data.selection.question);
         else root.querySelector("#project-results-heading").focus();
       }
+      if (menu) {
+        context.status("");
+        menu.focusMenu();
+      }
     } catch (error) {
-      report(error);
-      control?.focus();
+      if (!context.signal.aborted && epoch === context.projectEpoch) {
+        if (menu) menu.showOpenFailure(error);
+        else report(error);
+        control?.focus();
+      }
     } finally {
       finishChange();
     }
@@ -992,7 +1097,6 @@ export function mount(root, context) {
               ? " To accept a changed auxiliary file, clear its checkbox and select it again." : ""));
         }
         batchError.hidden = false;
-        context.status(error.message, { error: true });
       }
     } finally {
       starting = false;

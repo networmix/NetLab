@@ -1,6 +1,7 @@
 import { element, issueDetails } from "./dom.js";
 import { mount as mountCases } from "./cases.js";
 import { mount as mountCompare } from "./compare.js";
+import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
 import { mount as mountProject } from "./project.js";
 import { mount as mountTimeline } from "./timeline.js";
 
@@ -34,12 +35,17 @@ export function createWorkspace(root, views, transport) {
   const statusLine = root.querySelector("#workspace-status");
   const exampleStatus = root.querySelector("#workspace-example");
   const change = new EventTarget();
+  const caseProvenance = recordNotice();
   let selection = emptySelection;
   let active;
   let lifetime;
   let cleanup;
   let draftGuard;
+  let projectOpen;
   let project;
+  let projectEpoch = 0;
+  let draftEvidence;
+  let checkedRecord;
   let projectLifetime = new AbortController();
   let exampleLifetime;
   let exampleJob;
@@ -104,6 +110,7 @@ export function createWorkspace(root, views, transport) {
     const next = Object.freeze({ ...selection, ...patch });
     if (Object.keys(next).every(key => Object.is(next[key], selection[key]))) return false;
     selection = next;
+    renderCaseProvenance();
     change.dispatchEvent(new Event("selection"));
     return true;
   }
@@ -128,7 +135,8 @@ export function createWorkspace(root, views, transport) {
   function switchView(id, patch, approved = false) {
     const entry = entries.get(id);
     if (!entry) throw new RangeError(`Unknown workspace view: ${id}`);
-    if (!approved && (active !== id || changesProjectOrRow(patch)) && !canLeave()) return;
+    if (!approved && (active !== id || changesProjectOrRow(patch)) &&
+      !canLeave(active === id ? "navigation" : "view-change")) return;
     if (active === id) {
       applySelection(patch);
       return;
@@ -141,15 +149,18 @@ export function createWorkspace(root, views, transport) {
     cleanup?.();
     cleanup = undefined;
     draftGuard = undefined;
+    projectOpen = undefined;
     applySelection(patch);
     active = id;
+    checkedRecord = undefined;
+    renderCaseProvenance();
     for (const [name, item] of entries) {
       if (name === id) item.button.setAttribute("aria-current", "page");
       else item.button.removeAttribute("aria-current");
     }
 
     const outlet = element("section", { class: "view", "aria-label": entry.label });
-    main.replaceChildren(outlet);
+    main.replaceChildren(...(id === "cases" ? [caseProvenance, outlet] : [outlet]));
     status("");
     lifetime = new AbortController();
     const { signal } = lifetime;
@@ -162,10 +173,22 @@ export function createWorkspace(root, views, transport) {
     cleanup = entry.mount(outlet, {
       get selection() { return selection; },
       get project() { return project; },
-      setProject(data, options) {
+      get projectEpoch() { return projectEpoch; },
+      get draftEvidence() { return draftEvidence; },
+      setDraftEvidence(evidence) {
+        if (signal.aborted) return;
+        draftEvidence = evidence;
+        change.dispatchEvent(new Event("draft-evidence"));
+        renderCaseProvenance();
+      },
+      onDraftEvidence(listener) {
+        change.addEventListener("draft-evidence", () => listener(draftEvidence), { signal });
+      },
+      handleProjectOpen(handler) { projectOpen = handler; },
+      setProject(data, options, approved = false) {
         const sameProject = data.location === project?.location;
         const target = data.selection?.row_id ?? data.rows[0]?.id ?? null;
-        if (sameProject && (options?.preserveSelection || target === selection.row) || canLeave()) {
+        if (approved || sameProject && (options?.preserveSelection || target === selection.row) || canLeave()) {
           replaceProject(data, options);
         }
       },
@@ -178,10 +201,34 @@ export function createWorkspace(root, views, transport) {
       },
       beforeLeave(callback) { draftGuard = callback; },
       navigate,
+      openSelectedView,
       hasView: name => entries.has(name),
       status,
-      request(path, body, options = {}) {
-        return requestWithPlanSync(path, body, { signal: lifetimeSignal(options.signal) });
+      async request(path, body, options = {}) {
+        const requestSignal = lifetimeSignal(options.signal);
+        const epoch = projectEpoch;
+        try {
+          const response = await requestWithPlanSync(path, body, { signal: requestSignal, onDispatch: options.onDispatch });
+          if (id === "cases" && rowPath.test(path) && !requestSignal.aborted && epoch === projectEpoch) {
+            const rowId = path.slice("/rows/".length);
+            const announced = project.rows.find(row => row.id === rowId);
+            if (response.id !== rowId || recordKey(announced) !== recordKey(response)) {
+              throw Object.assign(new Error("The checked record changed. Reopen it from Project."), { code: "conflict" });
+            }
+            if (selection.row === rowId) {
+              checkedRecord = response;
+              renderCaseProvenance();
+            }
+          }
+          return response;
+        } catch (error) {
+          if (id === "cases" && !requestSignal.aborted && epoch === projectEpoch &&
+            ["conflict", "not_found"].includes(error.code)) {
+            checkedRecord = undefined;
+            renderCaseProvenance();
+          }
+          throw error;
+        }
       },
       stream(path, options = {}) {
         return transport.stream(path, { signal: lifetimeSignal(options.signal) });
@@ -194,8 +241,22 @@ export function createWorkspace(root, views, transport) {
     if (id === "cases" && exampleJob) watchExample();
   }
 
-  function replaceProject(data, { preserveSelection = false, followExample = false } = {}) {
-    const sameProject = data.location === project?.location;
+  function renderCaseProvenance() {
+    if (active !== "cases") return;
+    const announced = project?.rows.find(row => row.id === selection.row);
+    const record = recordKey(announced) === recordKey(checkedRecord) ? checkedRecord : undefined;
+    const fileName = project?.location.endsWith(".run.json") ? project.location.split("/").at(-1) : undefined;
+    showRecordNotice(caseProvenance, record, draftEvidence, fileName);
+  }
+
+  function replaceProject(data, { preserveSelection = false, followExample = false, activation = false } = {}) {
+    const sameProject = !activation && data.location === project?.location;
+    const previousRecord = project?.rows.find(row => row.id === selection.row);
+    if (!sameProject) {
+      ++projectEpoch;
+      draftEvidence = undefined;
+      checkedRecord = undefined;
+    }
     project = data;
     projectLifetime.abort();
     projectLifetime = new AbortController();
@@ -215,9 +276,15 @@ export function createWorkspace(root, views, transport) {
         },
         object: null,
       });
-    } else if (selection.row != null && !data.rows.some(row => row.id === selection.row)) {
-      changed = applySelection({ row: null, question: null, case: null, time: null, object: null });
+    } else if (selection.row != null) {
+      const announced = data.rows.find(row => row.id === selection.row);
+      if (!announced || recordKey(previousRecord) && recordKey(previousRecord) !== recordKey(announced)) {
+        checkedRecord = undefined;
+        changed = applySelection({ row: announced?.id ?? null, question: null, case: null, time: null, object: null });
+        status("The record changed. Its previous selection was cleared.");
+      }
     }
+    renderCaseProvenance();
     if (!changed) change.dispatchEvent(new Event("selection"));
     renderProject(data);
     const replacedJob = exampleJob && exampleJob.id !== data.job?.id;
@@ -297,19 +364,21 @@ export function createWorkspace(root, views, transport) {
   }
 
   function renderProject(data) {
+    const records = data.rows.filter(recordKey);
     const variants = element("select", { "aria-label": "Run variant", class: "project-selector" },
-      ...data.rows.map(row => element("option", { value: row.id }, row.name)));
+      element("option", { value: "", disabled: "" }, "Choose a run"),
+      ...records.map(row => element("option", { value: row.id }, row.name)));
     const activeVariant = element("p", { class: "project-location value" });
     function showVariant() {
-      variants.value = selection.row ?? "";
+      variants.value = records.some(row => row.id === selection.row) ? selection.row : "";
       const option = variants.selectedOptions[0];
-      activeVariant.hidden = !option;
-      activeVariant.textContent = option ? `Run variant · ${option.textContent}` : "";
+      activeVariant.hidden = !option?.value;
+      activeVariant.textContent = option?.value ? `Run variant · ${option.textContent}` : "";
     }
     showVariant();
     variants.addEventListener("change", () => {
-      navigate("cases", { row: variants.value, time: null });
-      variants.value = selection.row ?? "";
+      if (variants.value) navigate("cases", { row: variants.value, time: null });
+      showVariant();
     });
     const menu = element("details", { class: "project-menu" },
       element("summary", {}, element("strong", { class: "project-name" }, data.name)));
@@ -318,8 +387,18 @@ export function createWorkspace(root, views, transport) {
     menu.append(files);
     const alert = element("div", { role: "alert", class: "workspace-open-error" });
 
-    async function open(body, button, preserveSelection) {
-      if (!canLeave()) return;
+    function showOpenFailure(error) {
+      alert.replaceChildren(element("p", {}, error.message), issueDetails(error.issues));
+      status("Open failed", { error: true });
+    }
+
+    async function open(body, file, button) {
+      if (projectOpen) {
+        return projectOpen(body, file, button, { showOpenFailure, focusMenu: () => toolbar.querySelector("summary").focus() });
+      }
+      if (!canLeave("open")) return;
+      const activation = Object.hasOwn(body, "example");
+      const preserveSelection = !activation && file.kind !== "run";
       for (const control of files.querySelectorAll("button")) control.disabled = true;
       alert.replaceChildren();
       status("Opening…");
@@ -327,29 +406,31 @@ export function createWorkspace(root, views, transport) {
       try {
         const updated = await requestWithPlanSync("/open", body, { signal });
         if (signal.aborted) return;
-        replaceProject(updated, { preserveSelection, followExample: Object.hasOwn(body, "example") });
+        replaceProject(updated, { preserveSelection, followExample: activation, activation });
         if (!preserveSelection) openSelectedView(true);
         status("");
         toolbar.querySelector("summary").focus();
       } catch (error) {
         if (signal.aborted) return;
-        alert.append(element("p", {}, error.message), issueDetails(error.issues));
-        status("Open failed", { error: true });
+        showOpenFailure(error);
         for (const control of files.querySelectorAll("button")) control.disabled = false;
         button.focus();
       }
     }
 
-    function openButton(label, body, preserveSelection = false) {
+    function openButton(label, body, file) {
       const button = element("button", { class: "action", type: "button" }, label);
-      button.addEventListener("click", () => open(body, button, preserveSelection));
+      button.addEventListener("click", () => {
+        alert.replaceChildren();
+        open(body, file, button);
+      });
       return button;
     }
 
-    const records = data.files.filter(file => ["folder", "run", "plan"].includes(file.kind));
-    if (records.length) {
+    const artifacts = data.files.filter(file => ["folder", "run", "plan"].includes(file.kind));
+    if (artifacts.length) {
       files.append(element("h2", {}, "Artifacts"),
-        ...records.map(file => openButton(file.name, { id: file.id }, file.kind !== "run")));
+        ...artifacts.map(file => openButton(file.name, { id: file.id }, file)));
     }
     if (data.examples.length) {
       files.append(element("h2", {}, "Examples"),
@@ -368,7 +449,7 @@ export function createWorkspace(root, views, transport) {
     }
     files.append(alert);
     toolbar.replaceChildren(menu);
-    if (data.rows.length > 1 || selection.row == null && data.rows.length) toolbar.append(variants);
+    if (records.length > 1 || records.length === 1 && !variants.value) toolbar.append(variants);
     change.addEventListener("selection", showVariant, { signal: projectLifetime.signal });
   }
 
@@ -427,6 +508,7 @@ export function createTransport(token) {
       try {
         // The workspace can still hold its reader slot after a client disconnects.
         // Let the dispatched request finish even if its view has moved on.
+        operation.onDispatch?.();
         operation.resolve(await requestNow(operation.path, operation.payload));
       } catch (error) {
         operation.reject(error);
@@ -437,14 +519,15 @@ export function createTransport(token) {
     readerSlotBusy = false;
   }
 
-  async function request(path, body, { signal } = {}) {
+  async function request(path, body, { signal, onDispatch } = {}) {
     signal?.throwIfAborted();
     const payload = JSON.stringify(body);
     if (!readerSlotPaths.has(path) && !rowPath.test(path)) {
+      onDispatch?.();
       return requestNow(path, payload, signal);
     }
     return new Promise((resolve, reject) => {
-      const operation = { path, payload, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) };
+      const operation = { path, payload, onDispatch, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) };
       function abort() {
         const index = pendingOperations.indexOf(operation);
         if (index !== -1) pendingOperations.splice(index, 1);

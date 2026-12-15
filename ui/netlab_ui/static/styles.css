@@ -91,6 +91,28 @@ a { color: var(--accent); }
 .workspace-main { min-width: 0; }
 .workspace-main:focus-visible { outline-offset: -3px; }
 .view { min-width: 0; }
+.record-relationship {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 5px 9px;
+  border-inline-start: 2px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.record-relationship > p { margin: 0; }
+.record-relationship > details { max-width: 100%; }
+.record-relationship > details[open] { flex-basis: 100%; }
+.record-relationship summary { cursor: pointer; }
+.record-relationship:has(> [data-relationship="different"]) {
+  border-color: var(--danger);
+}
+.record-relationship > [data-relationship="different"] { color: var(--danger); font-weight: 640; }
+.workspace-main > .record-relationship { margin: 6px clamp(12px, 2vw, 24px) 0; }
 
 .action {
   display: inline-flex;
@@ -259,6 +281,16 @@ a { color: var(--accent); }
 .topology-object[data-selected] .topology-node,
 .topology-object[data-related] .topology-node { stroke: var(--accent); stroke-width: 3; }
 .topology-object[data-selected] .topology-label { fill: var(--accent); font-weight: 650; }
+.project-preview-diagrams .topology-object[data-selected] .topology-wire {
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+.project-preview-diagrams .topology-object[data-selected] .topology-arrow { fill: var(--accent); }
+.project-preview-diagrams .topology-object[data-selected] .topology-wire-label {
+  font-size: 13px;
+  font-weight: 750;
+  stroke-width: 3px;
+}
 
 .topology-label {
   font: 550 10px system-ui, sans-serif;
