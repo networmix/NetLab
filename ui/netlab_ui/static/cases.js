@@ -1,36 +1,22 @@
 import { caseFacts } from "./case-facts.js";
 import { element, exactText, issueDetails } from "./dom.js";
-import { mountTopology, objectKey, physicalDrawingFocus, projectDrawing, shortLabel, wireDisplayLabels } from "./topology.js";
+import { missingSimulation, mountFocus } from "./focus.js";
+import { recordKey } from "./project-evidence.js";
+import {
+  keyRef, mountTopology, objectIndex, objectKey, physicalDrawingFocus, projectDrawing, refKey, shortLabel,
+} from "./topology.js";
 
-export function createCaseLayout(root, { signal }) {
+export function createCaseLayout(root) {
   root.classList.add("case-view");
   const rail = element("aside", { class: "case-rail", "aria-label": "Questions and cases" });
   const result = element("header", { class: "case-result" });
-  const diagrams = element("div", { class: "case-diagrams", "data-mode": "logical" });
+  const diagrams = element("div", { class: "case-diagrams" });
   const inspector = element("aside", { class: "case-inspector", "aria-label": "Case details" });
-  const mode = element("div", { class: "case-mode", role: "group", "aria-label": "Topology layer" });
-  const modeButtons = new Map();
-  for (const [id, label] of [["logical", "Logical"], ["physical", "Physical"]]) {
-    const button = element("button", { class: "action", type: "button" }, label);
-    button.addEventListener("click", () => diagramMode(id), { signal });
-    modeButtons.set(id, button);
-    mode.append(button);
-  }
-
-  function diagramMode(id) {
-    diagrams.dataset.mode = id;
-    for (const [layer, button] of modeButtons) {
-      button.setAttribute("aria-pressed", String(layer === id));
-    }
-  }
-
-  diagramMode("logical");
-  diagrams.append(mode);
   const content = element("div", { class: "case-content" }, result,
     element("div", { class: "case-workbench" }, diagrams, inspector),
   );
   root.append(rail, content);
-  return { rail, result, diagrams, inspector, diagramMode };
+  return { rail, content, result, diagrams, inspector };
 }
 
 
@@ -115,19 +101,6 @@ function captions(labels, limit) {
   });
 }
 
-function refKey(ref) {
-  return ref.kind === "wire" ? objectKey(ref.kind, ...ref.id) : objectKey(ref.kind, ref.id);
-}
-
-function keyRef(key) {
-  const [kind, ...id] = JSON.parse(key);
-  return { kind, id: kind === "wire" ? id : id[0] };
-}
-
-function staleEvidence(error) {
-  return error.code === "conflict" || error.code === "not_found";
-}
-
 export function matchingCauseWires(wires, target) {
   const directed = target.from != null || target.to != null;
   return wires.filter(({ identity, directions }) => identity[0] === target.address
@@ -143,50 +116,6 @@ function causeDirectionLabel({ address, from, to }) {
 }
 
 
-export function objectIndex(topology, bounded = false) {
-  const objects = new Map();
-  const physicalByWire = new Map();
-  const wireLabels = wireDisplayLabels(topology.wires, bounded);
-  function add(kind, id, label, value, related) {
-    objects.set(id, { id, kind, label, value, related: related.filter(Boolean) });
-  }
-  const physical = address => address == null ? null : objectKey("physical", address);
-  const wire = identity => objectKey("wire", ...identity);
-  const node = address => objectKey("node", address);
-  const demand = address => objectKey("demand", address);
-  for (const item of topology.physical) {
-    const id = physical(item.address);
-    const incident = item.wires.map(wire);
-    for (const link of incident) {
-      if (!physicalByWire.has(link)) physicalByWire.set(link, []);
-      physicalByWire.get(link).push(id);
-    }
-    add("Physical", id, item.address, item, [
-      ...(item.ends ?? []).map(physical), ...item.nodes.map(node),
-      ...item.segments.map(physical), ...item.segment_of.map(physical),
-      ...item.children.map(physical), physical(item.holder), ...incident,
-    ]);
-  }
-  for (const item of topology.nodes) {
-    add("Node", node(item.address), item.address, item, [
-      physical(item.site), ...item.wires.map(wire), ...item.demands.map(demand),
-    ]);
-  }
-  for (const item of topology.wires) {
-    const [address, a, b] = item.identity;
-    const id = wire(item.identity);
-    add("Link", id, wireLabels.get(id) ?? address, item, [
-      node(a), node(b), ...(physicalByWire.get(id) ?? []),
-    ]);
-  }
-  for (const item of topology.demands) {
-    add("Demand", demand(item.address), item.address, item, [
-      ...item.sources.map(node), ...item.destinations.map(node),
-    ]);
-  }
-  return { objects, wireLabels };
-}
-
 function facts(entries) {
   return element("dl", { class: "case-facts" }, ...entries.flatMap(([label, amount]) =>
     [element("dt", {}, label), element("dd", { class: "value" }, amount)]));
@@ -198,7 +127,7 @@ function section(title, content) {
 
 function caseError(heading, detail, issues) {
   return element("section", { class: "case-diagnostic" },
-    element("h1", {}, heading), element("p", {}, detail), issueDetails(issues));
+    element("h1", { tabindex: "-1" }, heading), element("p", {}, detail), issueDetails(issues));
 }
 
 function demandFacts(row) {
@@ -290,21 +219,59 @@ function directionalEvidence(detail, wire) {
   }));
 }
 
+function demandEndpoints(demand) {
+  return demand ? [...demand.sources, ...demand.destinations] : [];
+}
+
+function caseSceneFrame(payload, index, demandName) {
+  const { topology, navigation } = payload;
+  const demand = index.objects.get(objectKey("demand", demandName))?.value;
+  const graph = projectDrawing(topology, payload.causes, demand?.sources[0], payload.loads, index.wireLabels);
+  const physical = navigation ? physicalDrawingFocus(graph.physical, index, navigation.focus) : graph.physical;
+  const omitted = navigation?.omitted;
+  const graphOmitted = ["nodes", "wires", "physical", "demands"].some(key => omitted?.[key] > 0);
+  const outsideDrawing = graph.physical.nodes.length + graph.physical.edges.length -
+    physical.nodes.length - physical.edges.length;
+  return { graph: { ...graph, physical }, index, mode: graphOmitted || navigation?.delay_deferred ? "neighborhood" : "full",
+    demandEnds: demandEndpoints(demand),
+    physicalCount: navigation?.counts.physical ?? topology.physical.length, outsideDrawing };
+}
+
+function objectCaption(item, counts) {
+  if (!item) return { full: "Selected object · None" };
+  const { kind, label, value } = item;
+  if (kind !== "Link") {
+    const type = kind === "Demand" ? "Demand object" : kind;
+    const segments = kind === "Physical" ? counts?.segments ?? value.segments.length : 0;
+    const suffix = segments ? ` · ${segments} ${segments === 1 ? "segment" : "segments"}` : "";
+    return { full: `${type} ${label}${suffix}`, short: `${type} ${shortLabel(label, 36)}${suffix}` };
+  }
+  const [name, from, to] = value.identity;
+  const count = counts?.carriers ?? value.carriers.length;
+  const carrier = count === 1 ? value.carriers[0]?.address : undefined;
+  const route = count ? ` · ${count} ${count === 1 ? "carrier" : "carriers"}` : "";
+  return {
+    full: `Link ${name} · ${from} ↔ ${to}${carrier ? ` · carrier ${carrier}` : route}`,
+    short: `Link ${shortLabel(name, 19)} · ${shortLabel(from, 16)} ↔ ${shortLabel(to, 16)}${carrier
+      ? ` · carrier ${shortLabel(carrier, 18)}` : route}`,
+  };
+}
+
 export function mount(root, context) {
-  const layout = createCaseLayout(root, context);
-  const { rail, result, diagrams, inspector } = layout;
-  const logical = mountTopology(diagrams, {
-    layer: "logical", title: "Logical topology", signal: context.signal, onSelect: selectObject,
+  const { rail, content, result, diagrams, inspector } = createCaseLayout(root);
+  const focusPanel = element("section", { class: "case-focus", "aria-label": "Case focus", hidden: "" });
+  result.after(focusPanel);
+  const scene = mountTopology(diagrams, {
+    signal: context.signal, planLayers: "responsive",
+    onSelect: (ref, trigger) => {
+      cancelCasePage();
+      selectObject(refKey(ref), trigger);
+    },
+    onView: sceneIntent,
+    onCameraIntent: sceneIntent,
   });
-  const physical = mountTopology(diagrams, {
-    layer: "physical", title: "Physical topology", signal: context.signal,
-    onSelect: selectObject,
-  });
-  const controls = diagrams.querySelector(".case-mode");
-  const noPhysical = element("p", { class: "topology-empty case-muted", "data-layer": "physical" },
-    "This model has no physical topology.");
   const legend = element("p", { class: "topology-legend case-muted" });
-  diagrams.append(noPhysical, legend);
+  diagrams.append(legend);
   let project;
   let rowId;
   let row;
@@ -320,16 +287,102 @@ export function mount(root, context) {
   let detail;
   let factsDetail;
   let factsPane;
+  let factsLifetime;
   let objects;
   let chosenDemand;
+  let chosenExpansion;
+  let verifiedFlow;
   let currentOffset;
   let drawingReady = false;
+  let sceneFrame;
   let focusOrigin;
   let objectPicker;
   let objectDetails;
   let notice;
+  let loadingCase;
+  let publishing;
+  let projectEpoch;
+  let timeInfo;
+  let revoked = false;
+
+  const flowControls = element("div", { class: "focus-actions" });
+  const focusController = mountFocus(focusPanel, context, {
+    flowControls,
+    current: focusState,
+    beforeApply: cancelCasePage,
+    compare(reply) {
+      setFlow(reply.selection.flow, reply.flow_reading);
+      sceneFrame = caseSceneFrame(detail, sceneFrame.index, chosenDemand);
+      useFlowEndpoints(sceneFrame, verifiedFlow);
+      scene.render(sceneFrame);
+      drawCase();
+    },
+    restore: restoreFocus,
+    timeline(confirmed, instantText) {
+      const { selection } = confirmed ?? {};
+      const caseLink = {
+        record: row, confirmed, time: selection?.time, instantText,
+        selection: context.selection.case, object: context.selection.object,
+        flow: selectedFlow(), reading: verifiedFlow, page: casePage,
+        view: scene.getView(), camera: scene.getCamera(),
+        ...(objectBrowser ? { search: { scope: objectScope, query: objectBrowser.search.value,
+          kind: objectBrowser.kind.value, global: objectBrowser.global } } : {}),
+      };
+      context.navigate("timeline", {
+        caseLink, question: selection?.time_question ?? timeInfo.timelineQuestion,
+        time: selection?.time ?? null, case: null, object: null,
+      });
+    },
+  });
+
+  function selectedFlow() {
+    return chosenDemand == null ? undefined : { demand: chosenDemand,
+      ...(chosenExpansion == null ? {} : { expansion: chosenExpansion }) };
+  }
+
+  function setFlow(flow, reading) {
+    chosenDemand = flow?.demand ?? null;
+    chosenExpansion = flow?.expansion;
+    verifiedFlow = reading && { demand: reading.demand, offered: reading.offered,
+      delivered: reading.delivered, excused: reading.excused, leaf: reading.leaf };
+  }
+
+  function focusState() {
+    if (loadingCase || !row?.record_revision || !context.isCaseOpening(row)) return null;
+    if (!detail) {
+      return row.questions.some(item => item.cases.length || item.case_count > 0) ? { record: row } : null;
+    }
+    const key = context.selection.object;
+    const object = key ? keyRef(key) : null;
+    const { question, ...coordinates } = detail.ref;
+    return { record: row, base: { row: row.row, content_sha256: row.content_sha256,
+      case_question: question, case: coordinates }, flow: selectedFlow(), object, view: scene.getView(),
+      objectCaption: objectCaption(objects.get(key), detail.navigation?.focus_details), ...timeInfo };
+  }
+
+  function timeContext() {
+    const timeQuestions = row.questions.filter(item => item.type === "loss_over_time");
+    const available = timeQuestions.find(item => item.time_studies.some(study => study.runs.length));
+    const run = available?.time_studies.find(study => study.runs.length)?.runs[0];
+    const refused = timeQuestions.find(item => item.status === "refused");
+    const issue = missingSimulation({ questions: timeQuestions });
+    const reason = issue ?? (refused
+      ? `${refused.name} was refused${refused.reason ? ` · ${refused.reason}` : "."}`
+      : "No time run was recorded.");
+    const unavailable = !timeQuestions.length ? { code: "no_time", reason: "This record has no time question." }
+      : !run ? { code: issue ? "missing-sim" : refused ? "refused" : "no_observation", reason } : null;
+    return { unit: run?.horizon.unit, hasTime: timeQuestions.length > 0,
+      timelineQuestion: available?.name ?? timeQuestions[0]?.name, unavailable };
+  }
+
+  function useFlowEndpoints(frame, reading) {
+    if (reading?.leaf) {
+      frame.demandEnds = reading.leaf.sources ? [...reading.leaf.sources, ...reading.leaf.destinations] : [];
+    }
+  }
 
   function selectObject(id, trigger = document.activeElement) {
+    focusController.intent();
     const fromDetails = objectDetails?.contains(trigger);
     if (!fromDetails) focusOrigin = trigger;
     if (detail?.navigation) {
@@ -337,6 +390,7 @@ export function mount(root, context) {
       return;
     }
     context.select({ object: id });
+    scene.select(id ? keyRef(id) : null, { reveal: true });
     if (fromDetails) objectDetails.querySelector("h3")?.focus({ preventScroll: true });
   }
 
@@ -391,6 +445,7 @@ export function mount(root, context) {
   }
 
   function enterObjectScope(scope) {
+    focusController.intent();
     if (scope !== objectScope) {
       if (objectScope === "all") {
         objectBrowser.global = { query: objectBrowser.query, kind: objectBrowser.kindValue };
@@ -410,8 +465,9 @@ export function mount(root, context) {
       element("label", { class: "field-label", for: "object-query" }, "Find topology objects"), search,
       element("label", { class: "field-label", for: "object-kind" }, "Object type"), kind,
       element("button", { class: "action", type: "submit" }, "Find"));
-    form.addEventListener("submit", event => { event.preventDefault(); loadObjects(); });
-    kind.addEventListener("change", () => loadObjects());
+    search.addEventListener("input", () => focusController.intent());
+    form.addEventListener("submit", event => { event.preventDefault(); focusController.intent(); loadObjects(0, false, true); });
+    kind.addEventListener("change", () => { focusController.intent(); loadObjects(); });
     const scopes = new Map([
       ["all", "All objects"], ["related", "Related objects"], ["affected", "Affected links"],
     ].map(([scope, name]) => {
@@ -425,7 +481,7 @@ export function mount(root, context) {
     return { root, search, kind, scopes, response, global: { query: "", kind: "all" } };
   }
 
-  async function loadObjects(offset = 0, restoreFocus = false) {
+  async function loadObjects(offset = 0, restoreFocus = false, focusResults = false) {
     if (!detail?.navigation || !objectBrowser) return;
     objectRequest?.abort();
     objectRequest = new AbortController();
@@ -435,7 +491,8 @@ export function mount(root, context) {
       objectBrowser.query = search.value;
       objectBrowser.kindValue = kind.value;
     }
-    const { actionId } = document.activeElement?.dataset ?? {};
+    const trigger = document.activeElement;
+    const { actionId } = trigger?.dataset ?? {};
     const focus = detail.navigation.focus;
     const related = objectScope === "related" && focus;
     scopes.get("related").disabled = !focus;
@@ -448,7 +505,7 @@ export function mount(root, context) {
         kind: objectBrowser.kindValue, query: objectBrowser.query, offset, limit: 32,
         ...(related ? { focus } : {}),
         ...(objectScope === "affected" ? { affected: true } : {}),
-      }, { signal });
+      }, { signal, opening: row });
       if (signal.aborted) return;
       const previous = element("button", {
         class: "action", type: "button", "data-action-id": "previous",
@@ -458,13 +515,13 @@ export function mount(root, context) {
       }, "Next objects");
       previous.disabled = page.offset === 0;
       next.disabled = page.offset + page.items.length >= page.total;
-      previous.addEventListener("click", () => loadObjects(Math.max(0, page.offset - 32), true));
-      next.addEventListener("click", () => loadObjects(page.offset + page.items.length, true));
+      previous.addEventListener("click", () => { focusController.intent(); loadObjects(Math.max(0, page.offset - 32), true); });
+      next.addEventListener("click", () => { focusController.intent(); loadObjects(page.offset + page.items.length, true); });
       const subject = related ? "Related objects" : objectScope === "affected" ? "Affected objects" : "Objects";
       const names = captions(page.items.map(({ label }) => label), 52);
       response.replaceChildren(element("p", { role: "status", class: "case-muted" }, `${subject} ${pageRange(page)}`),
         element("div", { class: "case-page-actions" }, previous, next),
-        element("ul", { class: "object-results-list" }, ...page.items.map(({ ref, label }, index) => {
+        element("ul", { class: "object-results-list", tabindex: "-1", "aria-label": "Topology search results" }, ...page.items.map(({ ref, label }, index) => {
           const id = refKey(ref);
           const button = element("button", {
             class: "object-link", type: "button", title: label, "aria-label": label,
@@ -472,15 +529,16 @@ export function mount(root, context) {
           button.addEventListener("click", () => selectObject(id, button));
           return element("li", {}, button);
         })));
-      if (restoreFocus) (actionId === "previous" && !previous.disabled ? previous
-        : actionId === "next" && !next.disabled ? next : search).focus();
+      if (focusResults && page.items.length && document.activeElement === trigger) {
+        response.querySelector("ul").focus();
+      }
+      if (restoreFocus && (document.activeElement === trigger || !trigger?.isConnected && document.activeElement === document.body)) {
+        (actionId === "previous" && !previous.disabled ? previous
+          : actionId === "next" && !next.disabled ? next : search).focus();
+      }
     } catch (error) {
       if (signal.aborted) return;
-      if (staleEvidence(error)) {
-        invalidateEvidence("Unable to find objects", error);
-      } else {
-        response.replaceChildren(caseError("Unable to find objects", error.message, error.issues));
-      }
+      response.replaceChildren(caseError("Unable to find objects", error.message, error.issues));
     } finally {
       if (!signal.aborted) response.removeAttribute("aria-busy");
     }
@@ -488,32 +546,19 @@ export function mount(root, context) {
 
   function drawInspector() {
     const selected = objects.get(context.selection.object);
-    const highlighted = new Set(selected?.related ?? []);
-    const seen = new Set();
-    function routeParts(address) {
-      if (seen.has(address)) return;
-      seen.add(address);
-      const key = objectKey("physical", address);
-      highlighted.add(key);
-      const route = objects.get(key);
-      for (const segment of route?.value.segments ?? []) routeParts(segment);
-    }
-    if (selected?.kind === "Physical") routeParts(selected.value.address);
-    const demand = objects.get(objectKey("demand", chosenDemand))?.value;
-    const demandEnds = demand ? [...demand.sources, ...demand.destinations] : [];
-    logical.highlight(selected?.id, highlighted, new Set(demandEnds.map(address => objectKey("node", address))));
-    physical.highlight(selected?.id, highlighted);
+    scene.select(selected ? keyRef(selected.id) : null);
     if (objectPicker) objectPicker.value = selected?.id ?? "";
     objectDetails.replaceChildren();
     if (!selected) return;
 
     const { kind, label, value, related } = selected;
+    const name = kind === "Link" ? `${value.identity[0]} · ${value.identity[1]} ↔ ${value.identity[2]}` : label;
     const close = detail.navigation
       ? element("button", { class: "action return-to-case", type: "button" }, "Return to case")
       : element("button", { class: "action detail-close", type: "button", "aria-label": "Clear object selection" }, "×");
     close.addEventListener("click", clearObject);
     objectDetails.append(element("div", { class: "object-heading" },
-      element("div", {}, element("span", { class: "case-muted" }, kind), element("h3", { tabindex: "-1" }, label)),
+      element("div", {}, element("span", { class: "case-muted" }, kind), element("h3", { tabindex: "-1" }, name)),
       close));
     const focusDetails = detail.navigation?.focus_details;
     if (kind === "Physical") {
@@ -569,6 +614,7 @@ export function mount(root, context) {
   }
 
   function clearObject() {
+    focusController.intent();
     if (detail?.navigation) {
       objectRequest?.abort();
       if (objectScope !== "all") {
@@ -585,7 +631,9 @@ export function mount(root, context) {
   }
 
   function drawCase() {
-    const selected = detail.demands.value?.find(demand => demand.demand === chosenDemand);
+    const readings = detail.demands.value ?? [];
+    const local = readings.find(demand => demand.demand === chosenDemand);
+    const selected = verifiedFlow ?? local;
     const demand = objects.get(objectKey("demand", chosenDemand))?.value;
     const endpoint = demand ? `${demand.sources.join(", ")} → ${demand.destinations.join(", ")}` : outcome.name;
     const heading = detail.navigation && selected ? `Demand ${selected.demand}` : endpoint;
@@ -594,7 +642,12 @@ export function mount(root, context) {
       exactText(selected.delivered, false), element("span", {}, ` of ${exactText(selected.offered)} delivered`)) : "";
     const verdict = outcome.verdict ? element("span", { class: `case-verdict${outcome.verdict === "violated" ? " case-tone-danger" : ""}` },
       `Question ${outcome.verdict}`) : "";
-    result.replaceChildren(element("div", { class: "case-context" }, outcome.name, verdict),
+    const { study, index, state, offset } = detail.ref;
+    const identity = `${row.row} · ${outcome.name} · Case ${index}${offset !== index ? ` · Offset ${offset}` : ""}`;
+    const conditions = [study, state.length ? stateName(state) : null].filter(Boolean).join(" · ");
+    result.replaceChildren(element("div", { class: "case-context" },
+      element("span", { class: "focus-case-label", title: identity }, identity),
+      conditions ? element("span", { class: "focus-case-label", title: conditions }, conditions) : "", verdict),
       element("div", { class: "case-hero-line" },
         element("h1", { title: headingText === heading ? null : heading }, headingText), measure),
     );
@@ -654,26 +707,63 @@ export function mount(root, context) {
     }
 
     inspector.replaceChildren(element("h2", {}, "Case details"));
-    if (selected) {
-      if (detail.demands.value.length > 1) {
-        const picker = element("select", { class: "case-picker", "aria-label": "Demand" },
-          ...detail.demands.value.map(row => element("option", { value: row.demand }, row.demand)));
-        picker.value = selected.demand;
-        picker.addEventListener("change", () => {
-          chosenDemand = picker.value;
-          drawCase();
-          inspector.querySelector("select[aria-label='Demand']").focus();
-        });
-        inspector.append(picker);
+    flowControls.replaceChildren();
+    if (readings.length || selected) {
+      const names = new Set(readings.map(item => item.demand));
+      if (selected) names.add(selected.demand);
+      const choices = [...names];
+      const picker = element("select", { id: "focus-demand", class: "case-picker" },
+        element("option", { value: "" }, "No demand"),
+        ...choices.map(name => element("option", { value: name, title: name }, shortLabel(name, 44))));
+      picker.value = selected?.demand ?? "";
+      const leaves = new Map((local?.leaves ?? []).map(leaf => [leaf.expansion, leaf]));
+      if (verifiedFlow?.leaf) leaves.set(verifiedFlow.leaf.expansion, verifiedFlow.leaf);
+      function choose(flow, control) {
+        const leaf = leaves.get(flow?.expansion);
+        const reading = flow && (readings.find(item => item.demand === flow.demand) ??
+          (flow.demand === chosenDemand ? verifiedFlow : undefined));
+        setFlow(flow, reading ? { ...reading, leaf } : undefined);
+        const frame = caseSceneFrame(detail, sceneFrame.index, chosenDemand);
+        useFlowEndpoints(frame, { leaf });
+        sceneFrame = frame;
+        scene.render(frame);
+        focusController.intent({ clearTime: true });
+        drawCase();
+        document.getElementById(control)?.focus({ preventScroll: true });
       }
+      picker.addEventListener("change", () => choose(
+        picker.value === "" ? undefined : { demand: picker.value }, picker.id));
+      flowControls.append(element("div", { class: "focus-picker-field" },
+        element("label", { for: picker.id }, "Demand"), picker));
+      if (leaves.size) {
+        const expansion = element("select", { id: "focus-expansion", class: "case-picker" },
+          element("option", { value: "" }, "All expansions"),
+          ...Array.from(leaves.keys(), index => element("option", { value: index }, String(index))));
+        expansion.value = chosenExpansion ?? "";
+        expansion.addEventListener("change", () => {
+          const index = expansion.value === "" ? undefined : Number(expansion.value);
+          choose({ demand: chosenDemand, expansion: index }, expansion.id);
+        });
+        flowControls.append(element("label", {}, "Expansion", expansion));
+      }
+    }
+    if (selected) {
       inspector.append(section(selected.demand, demandFacts(selected)));
+      const leaf = verifiedFlow?.leaf ?? local?.leaves.find(item => item.expansion === chosenExpansion);
+      if (leaf) inspector.append(section(`Expansion ${leaf.expansion}`, facts([
+        ["Endpoints", leaf.endpoints_omitted ? `${leaf.source_count} sources · ${leaf.destination_count} destinations`
+          : `${leaf.sources.join(", ")} → ${leaf.destinations.join(", ")}`],
+        ["Delivered", exactText(leaf.delivered)],
+      ])));
     } else if (detail.kind === "max_flow") {
       inspector.append(section("Maximum flow", presentReading(detail.pairs, pairs => pairs.length
         ? facts(pairs.map(pair => [`${pair.sources.join(", ")} → ${pair.destinations.join(", ")}`, exactText(pair.flow)])) : null)));
     } else if (detail.kind === "max_scale") {
       inspector.append(section("Scale", presentReading(detail.scale, scale => facts(scaleFacts(scale)))));
     } else {
-      inspector.append(section("Delivery", presentReading(detail.demands, () => null, "No demand readings.")));
+      const empty = readings.length || detail.navigation?.omitted.demand_readings
+        ? "No demand selected." : "No demand readings.";
+      inspector.append(section("Delivery", presentReading(detail.demands, () => null, empty)));
     }
     if (detail.targets) {
       const targets = targetFacts(detail.targets);
@@ -702,17 +792,15 @@ export function mount(root, context) {
         objectPicker, objectDetails);
     }
     if (factsDetail !== detail) {
+      factsLifetime?.abort();
+      factsLifetime = new AbortController();
       factsDetail = detail;
-      const rendered = detail;
       const evidence = hiddenCauses ? {
         ...detail, navigation: {
           ...detail.navigation, omitted: { ...detail.navigation.omitted, causes: causesOmitted },
         },
       } : detail;
-      factsPane = caseFacts(context, rowId, evidence, error => {
-        if (detail !== rendered) return;
-        invalidateEvidence("Unable to read case evidence", error);
-      });
+      factsPane = caseFacts(context, row, evidence, factsLifetime.signal);
     }
     inspector.append(factsPane);
     const metadata = [[detail.weight_kind === "occurrences" ? "Occurrences" : "Chance", exactText(detail.weight)]];
@@ -732,16 +820,21 @@ export function mount(root, context) {
       ));
     }
     drawInspector();
+    focusController.render();
   }
 
   function clearCase() {
     objectRequest?.abort();
+    factsLifetime?.abort();
     objectBrowser = null;
     objectScope = "all";
     diagrams.hidden = true;
     inspector.hidden = true;
     inspector.replaceChildren();
     detail = null;
+    loadingCase = false;
+    focusController.intent({ reset: true });
+    sceneFrame = null;
     factsDetail = null;
     factsPane = null;
     objectPicker = null;
@@ -749,9 +842,10 @@ export function mount(root, context) {
   }
 
   function invalidateEvidence(heading, error) {
+    const moveFocus = root.contains(document.activeElement);
+    revoked = true;
     pending?.abort();
-    casePageRequest?.abort();
-    casePageRequest = null;
+    cancelCasePage();
     clearCase();
     row = null;
     outcome = null;
@@ -759,48 +853,95 @@ export function mount(root, context) {
     selectedCase = null;
     currentOffset = null;
     drawingReady = false;
-    chosenDemand = null;
+    setFlow();
     objects = null;
     focusOrigin = null;
     notice = null;
     rail.replaceChildren();
     context.select({ case: null, time: null, object: null });
-    result.replaceChildren(caseError(heading, error.message, error.issues));
+    const diagnostic = caseError(heading, error.message, error.issues);
+    result.replaceChildren(diagnostic);
+    if (moveFocus) diagnostic.querySelector("h1").focus();
     context.status("Run open failed", { error: true });
   }
 
+  function cancelCasePage() {
+    const operation = casePageRequest;
+    finishCasePage(operation);
+    operation?.abort();
+  }
+
+  function finishCasePage(operation) {
+    if (!operation || operation !== casePageRequest) return;
+    casePageRequest = null;
+    rail.removeAttribute("aria-busy");
+  }
+
+  function sceneIntent() {
+    cancelCasePage();
+    focusController.intent();
+  }
+
+  function onContentAction(event) {
+    const target = event.target;
+    if (!casePageRequest || !(target instanceof Element) || diagrams.contains(target) ||
+        target.closest("[hidden], [data-focus-draft]")) return;
+
+    const editing = event.type === "input" && target.matches("input, textarea") && !target.readOnly;
+    const choosing = event.type === "change" && target.matches("select, input[type=radio], input[type=checkbox]");
+    if (event.type === "submit" || (editing || choosing) && !target.matches(":disabled")) {
+      cancelCasePage();
+      return;
+    }
+    if (event.type !== "click") return;
+    const control = target.closest("button, summary, a, label, input, select, textarea");
+    if (control?.tagName === "BUTTON" && control.type !== "submit" && !control.matches(":disabled")) {
+      cancelCasePage();
+    } else if (control?.tagName === "SUMMARY") {
+      const owner = control.parentElement;
+      if (owner?.tagName === "DETAILS" && !owner.open && owner.querySelector(":scope > summary") === control) {
+        cancelCasePage();
+      }
+    }
+  }
+
+  for (const event of ["click", "input", "change", "submit"]) {
+    content.addEventListener(event, onContentAction, { capture: true, signal: context.signal });
+  }
+
   function chooseCase(item) {
-    casePageRequest?.abort();
+    focusController.intent({ reset: true });
+    cancelCasePage();
     context.select({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
   }
 
   async function loadCasePage(offset, jump = false) {
+    focusController.cancel();
     const question = outcome;
-    casePageRequest?.abort();
+    const opening = row;
+    cancelCasePage();
     const operation = new AbortController();
     casePageRequest = operation;
+    rail.setAttribute("aria-busy", "true");
     casePageError = null;
     const { signal } = operation;
     try {
       const page = await context.request("/cases", {
         row_id: rowId, question: question.name, offset,
-      }, { signal });
-      if (signal.aborted) return;
+      }, { signal, opening });
+      if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
       const chosen = jump ? page.items.find(item => item.ref.offset === offset) : page.items[0];
       if (!chosen) throw new Error("The requested case was not returned.");
       casePage = page;
-      casePageRequest = null;
+      finishCasePage(operation);
       if (chosen.ref.offset === currentOffset) drawRail(question, chosen);
       chooseCase(chosen);
     } catch (error) {
-      if (signal.aborted) return;
-      casePageRequest = null;
+      if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
       casePageError = error;
-      if (staleEvidence(error)) {
-        invalidateEvidence("Unable to open cases", error);
-        return;
-      }
       drawRail(question, selectedCase);
+    } finally {
+      finishCasePage(operation);
     }
   }
 
@@ -939,107 +1080,195 @@ export function mount(root, context) {
     return pending.signal;
   }
 
+  function drawLegend(payload) {
+    const { graph, outsideDrawing } = sceneFrame;
+    legend.replaceChildren(
+      ...(payload.topology.effects === null ? [element("span", { class: "legend-unavailable" }, "Case effects unavailable")] : []),
+      ...(graph.scope ? [element("span", { class: "legend-load" }, `Observed load · ${graph.scope.kind} / ${graph.scope.address}`)] : []),
+      ...([...graph.logical.edges, ...graph.physical.edges].some(edge => edge.cuts.length) ||
+          [...graph.logical.nodes, ...graph.physical.nodes].some(node => node.tone === "failed")
+        ? [element("span", { class: "legend-cut" }, "Down")] : []),
+    );
+    if (payload.navigation) {
+      const labels = { nodes: "nodes", wires: "wires", physical: "physical objects", demands: "demands" };
+      const counts = Object.entries(payload.navigation.omitted).filter(([name, count]) => Object.hasOwn(labels, name) && count > 0)
+        .map(([name, count]) => `${count} ${labels[name]} omitted`);
+      const factsOmitted = Object.entries(payload.navigation.omitted).some(([name, count]) =>
+        !Object.hasOwn(labels, name) && count > 0);
+      legend.append(element("span", { class: "topology-coverage" },
+        ["Focused topology", ...counts, ...(factsOmitted ? ["More case evidence available"] : []),
+          ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])].join(" · ")));
+    }
+    legend.hidden = !legend.childElementCount;
+  }
+
   async function loadCase(selection, selected, options = {}, keepBrowser = false) {
+    const initialActive = document.activeElement;
+    focusController.intent({ reset: !keepBrowser });
     const signal = stopRequest();
     const oldFocus = detail?.navigation?.focus;
     if (!keepBrowser) clearCase();
     else if (objectScope === "related" && canonical(options.focus) !== canonical(oldFocus)) objectRequest?.abort();
     result.replaceChildren(element("h1", {}, outcome.name),
       element("p", { class: "case-muted", role: "status" }, "Opening case…"));
+    loadingCase = true;
+    focusController.render();
+    const opening = row;
     try {
       const payload = await context.request("/case", {
         row_id: rowId, question: outcome.name, case_index: selected.ref.offset, ...options,
-      }, { signal });
+      }, { signal, opening });
       if (signal.aborted) return;
       if (canonical(payload.ref) !== canonical(selected.ref)) {
         throw new Error("The returned case has a different identity.");
       }
-      if (options.focus && canonical(options.focus) !== canonical(payload.navigation?.focus)) {
+      if (options.focus && payload.navigation && canonical(options.focus) !== canonical(payload.navigation.focus)) {
         throw new Error("The returned object has a different identity.");
       }
+      const activeBeforeDraw = document.activeElement;
+      const moveFocus = keepBrowser && (activeBeforeDraw === initialActive ||
+        !initialActive?.isConnected && activeBeforeDraw === document.body);
       detail = payload;
       const index = objectIndex(payload.topology, Boolean(payload.navigation));
       objects = index.objects;
       const focus = payload.navigation?.focus;
-      if (focus?.kind === "demand" && detail.demands.value?.some(demand => demand.demand === focus.id)) {
-        chosenDemand = focus.id;
+      if (!keepBrowser) {
+        const demand = detail.demands.value?.find(item => item.demand === chosenDemand) ?? detail.demands.value?.[0];
+        setFlow(demand ? { demand: demand.demand } : undefined, demand);
       }
-      if (!detail.demands.value?.some(demand => demand.demand === chosenDemand)) {
-        chosenDemand = detail.demands.value?.[0]?.demand ?? null;
+      const nextFrame = caseSceneFrame(payload, index, chosenDemand);
+      useFlowEndpoints(nextFrame, verifiedFlow);
+      if (keepBrowser && sceneFrame && !verifiedFlow?.leaf && !objects.has(objectKey("demand", chosenDemand))) {
+        nextFrame.demandEnds = sceneFrame.demandEnds;
       }
-      const start = objects.get(objectKey("demand", chosenDemand))?.value.sources[0];
-      const graph = projectDrawing(detail.topology, detail.causes, start, detail.loads, index.wireLabels);
-      const focusId = focus ? refKey(focus) : null;
-      const anchors = focusId ? [focusId, ...(objects.get(focusId)?.related ?? [])] : [];
-      const physicalGraph = payload.navigation ? physicalDrawingFocus(graph.physical, anchors) : graph.physical;
-      const outsideDrawing = graph.physical.nodes.length + graph.physical.edges.length -
-        physicalGraph.nodes.length - physicalGraph.edges.length;
-      legend.replaceChildren(
-        ...(payload.topology.effects === null ? [element("span", { class: "legend-unavailable" }, "Case effects unavailable")] : []),
-        ...(graph.scope ? [element("span", { class: "legend-load" }, `Observed load · ${graph.scope.kind} / ${graph.scope.address}`)] : []),
-        ...([...graph.logical.edges, ...graph.physical.edges].some(edge => edge.cuts.length)
-          ? [element("span", { class: "legend-cut" }, "Down")] : []),
-      );
-      if (payload.navigation) {
-        const labels = { nodes: "nodes", wires: "wires", physical: "physical objects", demands: "demands" };
-        const counts = Object.entries(payload.navigation.omitted).filter(([, omitted]) => omitted > 0)
-          .map(([name, omitted]) => `${omitted} ${labels[name] ?? name.replaceAll("_", " ")} omitted`);
-        legend.append(element("span", { class: "topology-coverage" },
-          ["Focused topology", ...counts,
-            ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])].join(" · ")));
-      }
-      legend.hidden = !legend.childElementCount;
+      sceneFrame = nextFrame;
+      drawLegend(payload);
       const focusChanged = canonical(oldFocus) !== canonical(focus);
       const reset = !drawingReady || Boolean(payload.navigation && focusChanged);
       diagrams.hidden = false;
       inspector.hidden = false;
-      const hasPhysical = physicalGraph.nodes.length > 0;
-      const physicalElsewhere = !hasPhysical && Boolean(payload.navigation?.counts.physical || payload.navigation?.omitted.physical);
-      noPhysical.textContent = physicalElsewhere ? "No physical objects in this neighborhood."
-        : "This model has no physical topology.";
-      const hasLogical = graph.logical.nodes.length > 0;
-      diagrams.querySelector(".topology[data-layer='physical']").hidden = !hasPhysical;
-      diagrams.querySelector(".topology[data-layer='logical']").hidden = !hasLogical;
-      controls.hidden = !hasLogical;
-      noPhysical.hidden = hasPhysical;
-      if (!hasLogical || focusChanged && focus?.kind === "physical" && hasPhysical) {
-        layout.diagramMode("physical");
-      } else if (focusChanged && focus) {
-        layout.diagramMode("logical");
-      }
-      const focused = Boolean(payload.navigation);
-      logical.render(graph.logical, graph.logicalStart, { reset, focused });
-      physical.render(physicalGraph, graph.physicalStart, { reset, focused });
+      scene.render(sceneFrame, { reset });
       drawingReady = true;
       const initializeObjects = Boolean(payload.navigation && !objectBrowser);
       if (initializeObjects) objectBrowser = buildObjectBrowser();
-      drawCase();
       const resolved = Object.freeze({ row: rowId, ...selected });
       const initialPhysical = payload.causes.find(cause => cause.element.kind === "physical")?.element.address;
       const initialObject = initialPhysical == null ? null : objectKey("physical", initialPhysical);
       const object = payload.navigation ? focus ? refKey(focus) : null
-        : objects.has(selection.object) ? selection.object : initialObject;
-      context.select({ question: outcome.name, case: resolved, time: null, object });
+        : options.focus ? refKey(options.focus) : objects.has(selection.object) ? selection.object : initialObject;
+      if (options.focus && object) scene.select(keyRef(object), { reveal: true });
+      loadingCase = false;
+      publishCase({ question: outcome.name, case: resolved, time: null, object });
+      drawCase();
       const changedRelated = objectScope === "related" && focusChanged;
       if (changedRelated) collectionDefaults("related");
       if (initializeObjects || keepBrowser && !options.focus || changedRelated) loadObjects();
-      if (keepBrowser) {
+      if (moveFocus) {
         const target = options.focus ? objectDetails.querySelector("h3") : objectBrowser?.search;
         target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "nearest" });
+      } else if (keepBrowser && activeBeforeDraw !== document.body && activeBeforeDraw?.isConnected &&
+          document.activeElement === document.body) {
+        activeBeforeDraw.focus({ preventScroll: true });
       }
       context.status("");
     } catch (error) {
       if (signal.aborted) return;
-      if (staleEvidence(error)) {
-        invalidateEvidence("Unable to open case", error);
-        return;
-      }
-      clearCase();
-      result.replaceChildren(caseError("Unable to open case", error.message, error.issues));
+      loadingCase = false;
+      if (keepBrowser && detail) drawCase();
+      else { clearCase(); result.replaceChildren(element("h1", {}, "Unable to open case")); }
+      result.append(element("div", { class: "case-diagnostic", role: "alert" },
+        element("p", {}, error.message), issueDetails(error.issues)));
       const retry = element("button", { class: "action", type: "button" }, "Try again");
       retry.addEventListener("click", () => loadCase(context.selection, selected, options, keepBrowser), { once: true });
       result.append(retry);
       context.status("Case open failed", { error: true });
+    }
+  }
+
+  function publishCase(patch) {
+    publishing = true;
+    context.select(patch);
+    publishing = false;
+  }
+
+  async function restoreFocus(reply, gate, link) {
+    const { opening, signal, isCurrent } = gate;
+    const { case_question: question, case: coordinates, object, view, flow } = reply.selection;
+    const nextOutcome = opening.questions.find(item => item.name === question);
+    if (!nextOutcome) throw new Error("case_question · The checked question is unavailable.");
+    const matches = item => canonical(item.ref) === canonical({ question, ...coordinates });
+    let page = nextOutcome.cases_paged ? link?.page ?? (nextOutcome === outcome ? casePage : null)
+      ?? { offset: 0, total: nextOutcome.case_count, items: nextOutcome.cases } : null;
+    let item = (page?.items ?? nextOutcome.cases).find(matches);
+    if (!item && page) {
+      page = await context.request("/cases", {
+        row_id: opening.id, question, offset: coordinates.offset,
+      }, { signal, opening });
+      if (!isCurrent()) return false;
+      item = page.items.find(matches);
+    }
+    if (!item) throw new Error("case · The requested case was not returned.");
+    const payload = await context.request("/case", {
+      row_id: opening.id, question, case_index: coordinates.offset, ...(object ? { focus: object } : {}),
+    }, { signal, opening });
+    if (!isCurrent()) return false;
+    if (!matches(payload)) throw new Error("case · The returned case has a different identity.");
+    if (object && payload.navigation && canonical(payload.navigation.focus) !== canonical(object)) {
+      throw new Error("object · The returned topology has a different focus.");
+    }
+    const index = objectIndex(payload.topology, Boolean(payload.navigation));
+    const frame = caseSceneFrame(payload, index, flow?.demand);
+    const reading = reply.flow_reading;
+    useFlowEndpoints(frame, reading);
+    const sceneResult = scene.restore({ frame, view, ref: object, camera: link?.camera });
+    if (!["clear", "drawable", "details-only"].includes(sceneResult.status)) {
+      const field = sceneResult.status === "invalid-view" ? "view" : "object";
+      throw new Error(`${field} · The current scene cannot show this selection (${sceneResult.status}).`);
+    }
+    if (!link) pending?.abort();
+    cancelCasePage();
+    objectRequest?.abort();
+    casePageError = null;
+    outcome = nextOutcome;
+    selectedCase = item;
+    currentOffset = coordinates.offset;
+    casePage = page;
+    detail = payload;
+    objects = index.objects;
+    sceneFrame = frame;
+    notice = null;
+    drawingReady = true;
+    loadingCase = false;
+    setFlow(flow, reading);
+    const initializeObjects = payload.navigation && !objectBrowser;
+    if (initializeObjects) objectBrowser = buildObjectBrowser();
+    if (link?.search && objectBrowser) {
+      objectScope = link.search.scope;
+      objectBrowser.search.value = link.search.query;
+      objectBrowser.kind.value = link.search.kind;
+      objectBrowser.global = link.search.global;
+    }
+    diagrams.hidden = inspector.hidden = false;
+    publishCase({ question, case: { row: opening.id, ...item }, time: null,
+      object: object ? refKey(object) : null, caseLink: null });
+    drawLegend(payload);
+    drawRail(outcome, item);
+    drawCase();
+    if (objectBrowser && payload.navigation) loadObjects();
+    return true;
+  }
+
+  async function returnFromTime(link, signal) {
+    const opening = link.record;
+    if (row !== opening) throw new Error("The run changed. Reopen it from Project.");
+    const { question, ...coordinates } = link.selection.ref;
+    const reply = { selection: { case_question: question, case: coordinates, view: link.view,
+      object: link.object ? keyRef(link.object) : null, flow: link.flow }, flow_reading: link.reading };
+    const isCurrent = () => !signal.aborted && row === opening && context.isCaseOpening(opening);
+    if (await restoreFocus(reply, { opening, signal, isCurrent }, link) && isCurrent()) {
+      focusController.showTime(link.confirmed, link.instantText);
+      if (document.activeElement === root.parentElement) focusController.focusTimeline();
     }
   }
 
@@ -1050,12 +1279,13 @@ export function mount(root, context) {
       stopRequest();
       clearCase();
       rail.replaceChildren();
-      result.replaceChildren(caseError(row.row ?? "No questions", row.reason ?? "No questions were recorded.", row.issues));
+      const missing = missingSimulation(row);
+      result.replaceChildren(caseError(row.row ?? "No questions", missing ?? row.reason ?? "No questions were recorded.",
+        missing ? row.issues.filter(issue => issue.rule !== "missing-sim") : row.issues));
       return;
     }
     if (priorOutcome !== outcome) {
-      casePageRequest?.abort();
-      casePageRequest = null;
+      cancelCasePage();
       casePageError = null;
       casePage = outcome.cases_paged
         ? { offset: 0, total: outcome.case_count, items: outcome.cases } : null;
@@ -1083,7 +1313,7 @@ export function mount(root, context) {
     if (selected) {
       notice = null;
       if (priorOutcome === outcome && currentOffset === selected.ref.offset) {
-        if (detail) drawInspector();
+        if (detail) { drawInspector(); focusController.render(); }
         return;
       }
       currentOffset = selected.ref.offset;
@@ -1093,9 +1323,11 @@ export function mount(root, context) {
     currentOffset = null;
     stopRequest();
     clearCase();
-    const text = outcome.reason ?? notice ?? (outcome.time_studies.length
+    const missing = missingSimulation({ questions: [outcome] });
+    const text = missing ?? outcome.reason ?? notice ?? (outcome.time_studies.length
       ? "This question records a time study." : "Choose a case to open its evidence.");
-    result.replaceChildren(caseError(outcome.name, text, outcome.issues));
+    result.replaceChildren(caseError(outcome.name, text,
+      missing ? outcome.issues.filter(issue => issue.rule !== "missing-sim") : outcome.issues));
     const firstTimeRun = outcome.time_studies.find(study => study.runs.length)?.runs[0];
     if (firstTimeRun && context.hasView("timeline")) {
       const { study_index, run_index } = firstTimeRun.ref;
@@ -1108,21 +1340,27 @@ export function mount(root, context) {
   }
 
   async function update(selection) {
-    if (context.project === project && selection.row === rowId) {
+    if (publishing) return;
+    if (revoked && rowId === selection.row && context.projectEpoch === projectEpoch) return;
+    const announced = context.project?.rows.find(item => item.id === selection.row);
+    if ((context.project === project || row && recordKey(announced) === recordKey(row)) &&
+        context.projectEpoch === projectEpoch && selection.row === rowId) {
+      project = context.project;
       if (row) showQuestion(selection);
       return;
     }
     project = context.project;
+    revoked = false;
+    projectEpoch = context.projectEpoch;
     rowId = selection.row;
     row = null;
     outcome = null;
-    casePageRequest?.abort();
-    casePageRequest = null;
+    cancelCasePage();
     selectedCase = null;
     casePage = null;
     currentOffset = null;
     drawingReady = false;
-    chosenDemand = null;
+    setFlow();
     notice = null;
     const signal = stopRequest();
     clearCase();
@@ -1140,18 +1378,24 @@ export function mount(root, context) {
       return;
     }
     result.replaceChildren(element("p", { class: "case-muted", role: "status" }, "Opening run…"));
+    const link = selection.caseLink;
     try {
-      const payload = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined, { signal });
+      const payload = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined,
+        { signal, opening: link?.record });
       if (signal.aborted) return;
-      const announced = context.project.rows.find(item => item.id === rowId);
       if (payload.id !== rowId || announced?.content_sha256 && announced.content_sha256 !== payload.content_sha256) {
         throw new Error("The returned run is a different checked publication. Reopen the run.");
       }
       row = payload;
+      timeInfo = timeContext();
+      if (link) {
+        await returnFromTime(link, signal);
+        return;
+      }
       showQuestion(context.selection);
     } catch (error) {
       if (signal.aborted) return;
-      if (staleEvidence(error)) {
+      if (error.openingLost) {
         invalidateEvidence("Unable to open run", error);
         return;
       }
@@ -1165,15 +1409,17 @@ export function mount(root, context) {
 
   root.addEventListener("keydown", event => {
     if (event.key === "Escape" && context.selection.object) {
+      cancelCasePage();
       clearObject();
       event.preventDefault();
     }
   }, { signal: context.signal });
   context.onSelectionChange(update);
+  context.onRecordLost(error => invalidateEvidence("Run no longer available", error));
   update(context.selection);
   return () => {
     pending?.abort();
-    casePageRequest?.abort();
+    cancelCasePage();
     objectRequest?.abort();
   };
 }

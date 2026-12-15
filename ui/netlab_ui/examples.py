@@ -13,6 +13,7 @@ from netlab import ModelJob, StaticSelection, StudyReport, TimeSelection, readin
 
 EXAMPLES = {
     "shared": "Shared duct",
+    "static-timed-cut": "Static and timed cut",
     "timed": "Timed outage",
     "maintenance": "Maintenance gate",
     "backbone": "Two-plane backbone",
@@ -133,6 +134,26 @@ def _shared(directory: Path) -> Example:
     )
 
 
+def _static_timed_cut(directory: Path) -> Example:
+    inputs = _write_inputs(
+        directory,
+        _variants("static-timed-cut.yaml", {"rerouted.yaml": {"south-via": "bypass"}}),
+    )
+    jobs = tuple(
+        ModelJob(
+            row,
+            path,
+            directory / f"{row}.run.json",
+            workers=1,
+            time_outputs=TimeSelection(delivery=True),
+        )
+        for row, path in zip(("shared", "rerouted"), inputs, strict=True)
+    )
+    return Example(
+        jobs, None, {"row": "shared", "question": "duct-cut", "case_index": 1}, inputs
+    )
+
+
 def _backbone(directory: Path) -> Example:
     report: StudyReport = {
         "metrics": ["alpha_star"],
@@ -184,6 +205,8 @@ def make_example(name: str, directory: Path) -> Example:
 
     if name == "shared":
         return _shared(directory)
+    if name == "static-timed-cut":
+        return _static_timed_cut(directory)
     if name == "backbone":
         return _backbone(directory)
     if name in ("timed", "maintenance"):

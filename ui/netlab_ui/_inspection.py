@@ -28,8 +28,10 @@ _MAX_COMMAND_BYTES = 64 * 1024
 _EXPLORER_OPERATIONS = {"case", "cases", "facts", "objects", "row"}
 
 
-def _encode(value: Any) -> bytes:
-    return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("utf-8")
+def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=ascii_only, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8", "backslashreplace")
 
 
 def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
@@ -190,6 +192,11 @@ def _inspect(send: Connection, operation: str, values: tuple, memory: int) -> No
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
     if operation == "row":
         return explorer.row()
+    if operation == "focus":
+        mode, value = selection
+        if mode not in ("restore", "find_time"):
+            raise WorkspaceError("Unknown focus operation.")
+        return explorer.focus_context(value, find_time=mode == "find_time")
     question, *args = selection
     if question not in tuple(run):
         raise WorkspaceError("Unknown question.", code="not_found", status=404)
@@ -341,9 +348,9 @@ class RunReader:
                 raise
 
     def view(self, operation: str, *selection: Any) -> dict:
-        if operation not in _EXPLORER_OPERATIONS and operation != "time":
+        if operation not in _EXPLORER_OPERATIONS and operation not in ("time", "focus"):
             raise WorkspaceError("Unknown run view.")
-        payload = _encode([operation, selection])
+        payload = _encode([operation, selection], ascii_only=operation != "focus")
         if len(payload) > _MAX_COMMAND_BYTES:
             raise WorkspaceError(
                 "The view request is too large.", code="too_large", status=413

@@ -194,6 +194,11 @@ read the named outcome and its cases. The public Run also gives provenance,
 input files, build facts, content digest and reuse eligibility. See
 [run records](../dev/ARCHITECTURE.md#run-records) for the checked fields.
 
+Publishing and reading both check each time run's horizon, quiet time
+and precision against the effective model for its question. A valid
+partial time run remains readable over its recorded coverage and has
+no reuse key.
+
 ## Choose how to publish
 
 `run_jobs` and `write_plan` take a keyword-only boolean `overwrite`.
@@ -334,6 +339,43 @@ For a wire, use `section="carriers", focus=wire` to read its ordered
 carriers and their configured circuit counts. Both sections start at
 ordinal zero. Segment pages preserve repeated segments. The other
 evidence sections use the case alone.
+
+Use `explorer.focus_context(selection)` to check a portable selection against
+the open publication. Supply its `row`, `content_sha256`, exact
+`case_question`, `case` with `study`, `state`, `index` and `offset`,
+and an `object` reference. Supply a `view` with `layer` (`logical` or
+`physical`) and `projection` (`plan` or `isometric`). An optional `flow`
+names a `demand` and may include its zero-based `expansion`. Include both
+`time_question` and `time` to restore a recorded observation. This requires
+an exact expansion, zero-based `study_index` and `run_index` in `time`,
+and an `instant` such as `"11/10 s"` in the recorded time unit.
+
+Use `focus_context(selection, find_time=True)` with the four publication and
+case fields to look for an observation. Add `flow` or an `instant` to narrow
+the search. The search instant also accepts decimal text such as `"1.1 s"`.
+The input and its reduced fractional form must each fit within 128
+characters, including the space and time unit. Search returns the reduced
+fraction for reuse. When a recorded candidate's default instant exceeds
+this limit, search reports `unavailable` with code `instant_budget`.
+To verify a specific choice, supply its `time_question`, its two indices
+under `time_run`, and the selected instant and flow.
+
+An `accepted` response includes the confirmed `selection` and, for a
+selected demand, its `flow_reading`. A confirmed observation also includes
+`comparison` with the exact sample, matching regime, delivery rates, and
+loss with explicit interval bounds. Loss units are the recorded rate unit
+multiplied by the recorded time unit. A `candidates` response contains the
+complete bounded list of choices. A `rejected` response identifies a field
+and gives a reason. An `unavailable` search gives a reason when the evidence
+or the search budget does not permit a comparison. Comparison requires
+complete delivery evidence and matching conditions from a deterministic
+down outage, with one recorded expansion per demand. The `regime` marks
+the interval of matching conditions. The `sample` retains the recorded
+observation's bounds. `loss.after` reports loss only for an immediately
+adjacent interval without active causes or failed elements. Without such
+an interval, its value is `null`. `recovery` reports the measured return to
+full delivery at the same offer and excused rate within the matching regime
+or that adjacent interval. The record's Timeline remains available independently.
 
 When working with typed topology directly, keep `base = topology(model)`
 and use `base.with_case(case)` for cases from the same model instance.

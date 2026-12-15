@@ -24,6 +24,7 @@ from ._project_files import (
     MAX_SOURCE,
     ProjectFiles,
     Relative,
+    SnapshotWriteError,
     digest,
     file_kind,
     simple_name,
@@ -65,15 +66,27 @@ _FACT_SECTIONS = frozenset(
 _FACT_FOCUS = {"segments": "physical", "carriers": "wire"}
 
 
-def _unknown(what: str) -> WorkspaceError:
-    return WorkspaceError(f"Unknown {what}.", code="not_found", status=404)
+def _unknown(what: str, *, opening_lost: bool = False) -> WorkspaceError:
+    return WorkspaceError(
+        f"Unknown {what}.", code="not_found", status=404, opening_lost=opening_lost
+    )
 
 
-def _changed_run() -> WorkspaceError:
+def _changed_run(*, opening_lost: bool = False) -> WorkspaceError:
     return WorkspaceError(
         "The run record changed. Reopen it before inspecting it.",
         code="conflict",
         status=409,
+        opening_lost=opening_lost,
+    )
+
+
+def _invalid_run(*, opening_lost: bool = False) -> WorkspaceError:
+    return WorkspaceError(
+        "The open run is no longer valid. Reopen it before inspecting it.",
+        code="invalid_run",
+        status=409,
+        opening_lost=opening_lost,
     )
 
 
@@ -534,7 +547,7 @@ class Workspace:
             or job is not self._job
             or (row_id is not None and row is not self._rows.get(row_id))
         ):
-            raise _unknown("row")
+            raise _unknown("row", opening_lost=row_id is not None)
 
     def _read_run_artifact(
         self,
@@ -551,7 +564,7 @@ class Workspace:
         try:
             parent = row.parent
             if parent is None:
-                raise _unknown("row")
+                raise _unknown("row", opening_lost=row_id is not None)
             with self._changed:
                 job = self._job
                 self._check_run_grant(project, row_id, row, job)
@@ -579,6 +592,7 @@ class Workspace:
                             parent,
                             file,
                             expected=row.revision,
+                            opened=row_id is not None,
                         )
                     try:
                         with self._changed:
@@ -609,7 +623,12 @@ class Workspace:
                         with self._changed:
                             self._check_run_grant(project, row_id, row, job)
                         self._run_revision(
-                            project, files, row.path, parent, expected=current
+                            project,
+                            files,
+                            row.path,
+                            parent,
+                            expected=current,
+                            opened=row_id is not None,
                         )
                 with self._changed:
                     self._check_run_grant(project, row_id, row, job)
@@ -639,17 +658,22 @@ class Workspace:
         snapshot: BinaryIO | None = None,
         *,
         expected: str | None = None,
+        opened: bool = False,
     ) -> str:
         current = None
         try:
             try:
                 current = files.run_revision(path, parent=parent, snapshot=snapshot)
+            except SnapshotWriteError:
+                raise
             except WorkspaceError as error:
                 if expected is not None and error.status == 413:
-                    raise _changed_run() from error
+                    raise _changed_run(opening_lost=opened) from error
+                if opened and error.code in ("conflict", "not_found"):
+                    error.opening_lost = True
                 raise
             if expected is not None and current != expected:
-                raise _changed_run()
+                raise _changed_run(opening_lost=opened)
             return current
         finally:
             with self._changed:
@@ -729,7 +753,7 @@ class Workspace:
         key = _text(row_id)
         with self._changed:
             if key not in self._rows:
-                raise _unknown("row")
+                raise _unknown("row", opening_lost=True)
             return self._project, self._rows[key]
 
     def row_view(self, row_id: str) -> dict:
@@ -835,6 +859,32 @@ class Workspace:
             _index(request["study_index"]),
             _index(request["run_index"]),
         )
+
+    def focus_view(self, body: object) -> dict:
+        request = _body(body, {"row_id", "record_revision", "operation", "selection"})
+        row_id = _text(request["row_id"])
+        revision = _text(request["record_revision"])
+        operation = request["operation"]
+        if operation not in ("find_time", "restore"):
+            raise WorkspaceError("Unknown focus operation.")
+        try:
+            project, row = self._row(row_id)
+            if row.revision is None or revision != self._revision(
+                row.path, row.revision
+            ):
+                raise _invalid_run()
+            result = self._read_run_artifact(
+                project, row, "focus", operation, request["selection"], row_id=row_id
+            )
+        except WorkspaceError as error:
+            if error.opening_lost or isinstance(error, SnapshotWriteError):
+                raise _invalid_run(opening_lost=error.opening_lost) from None
+            raise
+        if result["content_sha256"] != row.summary.get("content_sha256"):
+            raise WorkspaceError(
+                "The checked view has a different identity.", code="failed", status=500
+            )
+        return {**result, "row_id": row_id, "record_revision": revision}
 
     def _source_view(
         self, key: str, entry: _Entry, content: bytes, sha256: str

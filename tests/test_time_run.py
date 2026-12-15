@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -17,6 +17,7 @@ import yaml
 
 import netlab
 from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
+from netlab.artifacts import fingerprint
 from netlab.cli import _show_jobs
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity, _read_time_settings, _time_settings
@@ -661,6 +662,114 @@ def test_a_reuse_key_needs_the_time_metrics_version_as_text(mixed):
         with pytest.raises(ValueError, match=r"provenance.time_metrics_version"):
             _publish(mixed, changed)
         assert mixed.output.read_bytes() == prior, version
+
+
+def test_time_metadata_is_bound_to_each_run_of_the_exact_question(
+    two_nodes, sim, tmp_path
+):
+    from netlab.metrics.time import time_metrics
+    from netlab.run_record import _content_digest
+    from netlab.views import RunExplorer
+
+    two_nodes["units"]["precision"] = 0.03
+    questions = two_nodes["questions"]
+    questions["static"]["failures"] = "cut"
+    questions["clock"] = {**questions["timed"], "quiet_time": 0.3}
+    two_nodes["failures"]["sampled"] = {"links": "wire", "probability": 0.25}
+    questions["timed"] = {
+        "type": "loss_over_time",
+        "demands": "gold",
+        "horizon": 5.5,
+        "failures": "sampled",
+    }
+    job = ModelJob(
+        "checked",
+        two_nodes,
+        tmp_path / "correct.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True),
+    )
+    run_jobs((job,))
+    correct = _publish(job, with_wheel_identities(json.loads(job.output.read_bytes())))
+    prior = job.output.read_bytes()
+    assert correct.reuse_key and reusable(job.output, correct.reuse_key)
+    restored = read_run(job.output)
+    query = {
+        "row": restored.row,
+        "content_sha256": restored.content_sha256,
+        "case_question": "static",
+        "case": {"study": "cut", "state": [], "index": 1, "offset": 1},
+        "time_question": "clock",
+        "flow": {"demand": "gold", "expansion": 0},
+    }
+    explorer = RunExplorer(restored)
+    coordinates = {"study_index": 0, "run_index": 0}
+    found = explorer.focus_context(
+        {**query, "time_run": coordinates, "instant": "3/2 s"}, find_time=True
+    )
+    copied = explorer.focus_context(
+        {
+            **query,
+            "time": {**coordinates, "instant": "3/2 s"},
+            "object": {"kind": "wire", "id": ["wire", "A", "B"]},
+            "view": {"layer": "logical", "projection": "plan"},
+        }
+    )
+    assert found["status"] == copied["status"] == "accepted"
+    assert found["comparison"] == copied["comparison"]
+
+    for field, replacement in (
+        ("horizon", 6),
+        ("quiet_time", 1),
+        ("precision", "1/100"),
+    ):
+        for all_runs in (False, True):
+            record = json.loads(prior)
+            question = record["questions"][-1]
+            assert question["name"] == "timed"
+            document = question["observation"]["document"]
+            (answer,) = document["answers"]
+            runs = [
+                row for study in answer["result"]["studies"] for row in study["runs"]
+            ]
+            assert len(runs) > 1
+            for row in runs if all_runs else runs[-1:]:
+                row["run"][field] = replacement
+                if field == "horizon":
+                    row["run"]["status"] = "budget_exceeded"
+            question["expected"]["answer_sha256"] = fingerprint(document)
+            if all_runs:
+                # The answer schema permits a consistent substitution across all runs.
+                observation = question["observation"]
+                observation["time_metrics"] = [
+                    {
+                        name: str(value) if isinstance(value, Fraction) else value
+                        for name, value in asdict(metric).items()
+                    }
+                    for metric in time_metrics(document)["timed"]
+                ]
+                question["expected"]["metrics_sha256"] = fingerprint(
+                    observation["time_metrics"]
+                )
+                message = rf"Question 'timed': observation\.document run\.{field}"
+            else:
+                # Model's answers schema diagnoses inconsistent runs before the binding.
+                message = rf"Question 'timed': .*run/{field}.*share their metadata"
+            with pytest.raises(PublicationError, match=message):
+                _publish(job, deepcopy(record))
+            assert job.output.read_bytes() == prior
+
+            changed = tmp_path / f"{field}-{all_runs}.run.json"
+            # A matching seal, even without a reuse key, cannot establish provenance.
+            if not all_runs:
+                record["reuse_key"] = None
+            record["content_sha256"] = _content_digest(record)
+            raw = json.dumps(record).encode()
+            changed.write_bytes(raw)
+            with pytest.raises(ValueError, match=message):
+                read_run(changed)
+            assert reusable(changed, correct.reuse_key) is None
+            assert changed.read_bytes() == raw
 
 
 def test_time_metrics_check_the_answers_document_first(sim):

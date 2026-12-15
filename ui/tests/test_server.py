@@ -739,3 +739,80 @@ def test_cold_record_check_reports_progress_without_the_path(
     monkeypatch.setattr(__main__, "load_assets", lambda: service.assets)
     assert __main__.main(["--no-browser", str(record)]) == 1
     assert capsys.readouterr() == ("", "netlab-ui: The record could not be opened.\n")
+
+
+def test_focus_route_keeps_strict_nested_selection_and_actual_body_limit(service):
+    view = Mock(return_value={"status": "accepted"})
+    service.workspace.focus_view = view
+    envelope = {"row_id": "open", "record_revision": "revision", "operation": "restore"}
+    path = "/api/v1/focus"
+
+    def send(selection):
+        body = json.dumps(
+            {**envelope, "selection": selection}, ensure_ascii=False
+        ).encode()
+        status, _, reply = post(service, path, body)
+        return status, json.loads(reply)
+
+    status, reply = send(
+        '{"case":{"offset":9007199254740993},"time":{"instant":"11/10 s"}}'
+    )
+    assert (status, reply) == (200, {"status": "accepted"})
+    view.assert_called_once_with(
+        {
+            **envelope,
+            "selection": {
+                "case": {"offset": 9007199254740993},
+                "time": {"instant": "11/10 s"},
+            },
+        }
+    )
+    view.reset_mock()
+    empty = json.dumps({**envelope, "selection": "{}"}, ensure_ascii=False).encode()
+    padding = " " * (32 * 1024 - len(empty))
+    assert send("{}" + padding) == (200, {"status": "accepted"})
+    assert send("{}" + padding + " ")[0] == 413
+    view.assert_called_once_with({**envelope, "selection": {}})
+    view.reset_mock()
+    for malformed in (
+        '{"case":{"offset":1,"offset":2}}',
+        '{"index":1e9999}',
+        '{"index":NaN}',
+        "{",
+        {},
+    ):
+        status, reply = send(malformed)
+        assert (status, reply["error"]["code"]) == (400, "invalid_focus")
+    status, reply = send("界" * 12_000)
+    assert (status, reply["error"]["code"]) == (413, "too_large")
+    view.assert_not_called()
+
+    envelope["operation"] = "find_time"
+    assert send({"instant": "11/10 s"}) == (200, {"status": "accepted"})
+    view.assert_called_once_with({**envelope, "selection": {"instant": "11/10 s"}})
+
+    view.side_effect = WorkspaceError("Read timed out.", code="timeout", status=503)
+    status, reply = send({})
+    assert (status, reply["error"]["code"]) == (503, "timeout")
+
+
+def test_opening_loss_is_optional_and_preserves_the_error_envelope(service):
+    view = Mock()
+    service.workspace.case_view = view
+    expected = {
+        "code": "not_found",
+        "message": "The selected file or folder is unavailable.",
+        "issues": [],
+    }
+    for lost in (False, True):
+        view.side_effect = WorkspaceError(
+            expected["message"],
+            code="not_found",
+            status=404,
+            opening_lost=lost,
+        )
+        status, _, reply = post(service, "/api/v1/case")
+        assert status == 404
+        assert json.loads(reply) == {
+            "error": {**expected, **({"opening_lost": True} if lost else {})}
+        }

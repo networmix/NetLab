@@ -5,14 +5,16 @@ from fractions import Fraction
 from pathlib import Path
 
 import pytest
-from netlab_model import read_model
+from netlab_model import read_model, write_model
 from netlab_ui.examples import EXAMPLES, make_example
 
 from netlab import (
+    Quantity,
     StaticSelection,
     TimeSelection,
     check_row,
     compare,
+    preview,
     read_run,
     run,
     run_jobs,
@@ -85,6 +87,7 @@ def test_shared_duct_is_a_fresh_editable_study(tmp_path):
 def test_catalog_and_fresh_directories(tmp_path):
     assert EXAMPLES == {
         "shared": "Shared duct",
+        "static-timed-cut": "Static and timed cut",
         "timed": "Timed outage",
         "maintenance": "Maintenance gate",
         "backbone": "Two-plane backbone",
@@ -126,7 +129,13 @@ def test_failed_copy_removes_only_its_created_inputs(tmp_path, monkeypatch):
     assert len(make_example("shared", tmp_path).jobs) == 3
 
 
-def test_time_example_can_be_prepared_without_sim(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("name", "captures"),
+    [("timed", (Fraction(1, 2), 3)), ("static-timed-cut", ())],
+)
+def test_time_example_can_be_prepared_without_sim(
+    tmp_path, monkeypatch, name, captures
+):
     original_import = builtins.__import__
     attempts = []
 
@@ -137,23 +146,147 @@ def test_time_example_can_be_prepared_without_sim(tmp_path, monkeypatch):
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", without_sim)
-    example = make_example("timed", tmp_path)
-    (job,) = example.jobs
+    example = make_example(name, tmp_path)
+    models = [
+        preview(job, source=path.read_bytes())
+        for job, path in zip(example.jobs, example.inputs, strict=True)
+    ]
     assert attempts == []
-    assert isinstance(job.time_outputs, TimeSelection)
-    assert job.time_outputs.delivery
-    assert job.time_outputs.tables_at == (Fraction(1, 2), 3)
-    outcome = run(
-        read_model(example.inputs[0]),
-        names=job.names,
-        workers=1,
-        time_outputs=job.time_outputs,
+    for job, model in zip(example.jobs, models, strict=True):
+        assert isinstance(job.time_outputs, TimeSelection)
+        assert job.time_outputs.delivery
+        assert job.time_outputs.tables_at == captures
+        outcome = run(model, names=job.names, workers=1, time_outputs=job.time_outputs)
+        assert outcome.status == "refused"
+        (issue,) = outcome.issues
+        assert issue["rule"] == "missing-sim"
+        assert "message" in issue
+        assert "install" in issue["message"]
+
+
+def test_static_timed_cut_sources_can_be_edited_and_reopened(tmp_path):
+    example = make_example("static-timed-cut", tmp_path)
+    assert example.report is None
+    assert example.selection == {
+        "row": "shared",
+        "question": "duct-cut",
+        "case_index": 1,
+    }
+    assert example.inputs == (
+        tmp_path / "static-timed-cut.yaml",
+        tmp_path / "rerouted.yaml",
     )
-    assert outcome.status == "refused"
-    (issue,) = outcome.issues
-    assert issue["rule"] == "missing-sim"
-    assert "message" in issue
-    assert "install" in issue["message"]
+    assert tuple(job.model for job in example.jobs) == example.inputs
+    assert tuple(job.row for job in example.jobs) == ("shared", "rerouted")
+    shared, rerouted = (
+        preview(job, source=path.read_bytes())
+        for job, path in zip(example.jobs, example.inputs, strict=True)
+    )
+    assert shared.vars["south-via"] == "south-route"
+    assert rerouted.vars["south-via"] == "bypass"
+    assert write_model(rerouted.with_vars({"south-via": "south-route"})) == write_model(
+        shared
+    )
+
+    original = example.inputs[0].read_bytes()
+    edited = original.replace(b"south-via: south-route", b"south-via: bypass")
+    assert write_model(preview(example.jobs[0], source=edited)) == write_model(rerouted)
+    example.inputs[0].write_bytes(edited)
+    fresh_dir = tmp_path / "fresh"
+    fresh_dir.mkdir()
+    fresh = make_example("static-timed-cut", fresh_dir)
+    assert fresh.inputs[0].read_bytes() == original
+    assert example.inputs[0].read_bytes() == edited
+    assert fresh.inputs[1].read_bytes() == example.inputs[1].read_bytes()
+
+
+def test_static_timed_cut_records_static_and_timed_delivery(tmp_path):
+    example = make_example("static-timed-cut", tmp_path)
+    run_jobs(example.jobs, processes=1)
+    edges = (0, 1, Fraction(11, 10), Fraction(5, 4), 3, Fraction(63, 20), 4)
+    intervals = tuple(zip(edges[:-1], edges[1:], strict=True))
+    cause = {"failure": "duct-down", "effect": "down", "element": {"physical": "duct"}}
+    for job, links, static, rates, losses in zip(
+        example.jobs,
+        (({"link": "a"}, {"link": "b"}), ({"link": "a"},)),
+        (0, 80),
+        ((80, 0, 0, 0, 0, 80), (80, 40, 40, 80, 80, 80)),
+        ((172, 160), (10, 10)),
+        strict=True,
+    ):
+        record = read_run(job.output)
+        check_row(job, record)
+        assert record.status == "completed"
+        assert record.time_outputs == TimeSelection(delivery=True, tables_at=())
+        assert tuple(record) == ("duct-cut", "duct-timeline")
+        placement, timeline = record["duct-cut"], record["duct-timeline"]
+        assert placement.status == timeline.status == "answered"
+        assert placement.verdict == ("violated" if static == 0 else "held")
+        healthy, cut = placement.cases
+        assert healthy.delivered == {"sync": Quantity(Fraction(80), "Gb/s")}
+        assert (cut.study, cut.state, cut.index) == ("duct-down", (), 1)
+        assert cut.offered == {"sync": Quantity(Fraction(80), "Gb/s")}
+        assert cut.excused == {"sync": Quantity(Fraction(0), "Gb/s")}
+        assert cut.delivered == {"sync": Quantity(Fraction(static), "Gb/s")}
+        assert cut.causes == (cause,)
+        assert cut.down["links"] == links
+        (leaf,) = cut.leaves
+        assert (leaf.demand, leaf.expansion, leaf.sources, leaf.destinations) == (
+            "sync",
+            0,
+            ("DC1",),
+            ("DC2",),
+        )
+
+        (study,) = timeline.time_studies
+        (realization,) = study.runs
+        assert (
+            realization.complete and realization.causes == () and realization.index == 0
+        )
+        assert realization.tables_at is None
+        assert realization.covered == (
+            Quantity(Fraction(0), "s"),
+            Quantity(Fraction(4), "s"),
+        )
+        start, end = realization.events
+        outage = (Quantity(Fraction(1), "s"), Quantity(Fraction(3), "s"))
+        for event, kind, instant, down in (
+            (start, "outage_start", outage[0], links),
+            (end, "outage_end", outage[1], ()),
+        ):
+            assert (event["kind"], event["instant"]) == (kind, instant)
+            assert event["cause"]["cause"] == cause
+            assert event["cause"]["interval"] == outage
+            assert event["change"]["down"] == {"nodes": (), "links": down, "edges": ()}
+
+        delivery = realization.delivery
+        assert delivery is not None
+        for sample, (lo, hi), rate in zip(delivery, intervals, rates, strict=True):
+            assert sample.interval == (
+                Quantity(Fraction(lo), "s"),
+                Quantity(Fraction(hi), "s"),
+            )
+            assert (sample.demand, sample.expansion) == ("sync", 0)
+            assert sample.offered == Quantity(Fraction(80), "Gb/s")
+            assert sample.excused == Quantity(Fraction(0), "Gb/s")
+            assert sample.delivered == Quantity(Fraction(rate), "Gb/s")
+        assert (
+            realization.lost
+            == study.worst_loss
+            == Quantity(Fraction(losses[0]), ("Gb/s", "s"))
+        )
+        assert (
+            sum(
+                max(
+                    0,
+                    min(sample.interval[1].amount, 3)
+                    - max(sample.interval[0].amount, 1),
+                )
+                * sum(q.amount for q in sample.loss.values())
+                for sample in delivery
+            )
+            == losses[1]
+        )
 
 
 @pytest.mark.parametrize(

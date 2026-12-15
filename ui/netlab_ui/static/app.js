@@ -13,14 +13,14 @@ const views = [
 ];
 
 const emptySelection = Object.freeze({
-  project: null, row: null, question: null, case: null, time: null, object: null,
+  project: null, row: null, question: null, case: null, time: null, object: null, caseLink: null,
 });
 const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
   ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/facts", true],
-  ["/objects", true], ["/time", true], ["/preview", true],
+  ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
   ["/open", false], ["/save", false], ["/jobs", false],
 ]);
 
@@ -107,6 +107,10 @@ export function createWorkspace(root, views, transport) {
   }
 
   function applySelection(patch) {
+    if (changesProjectOrRow(patch)) {
+      checkedRecord = undefined;
+      patch = { ...patch, caseLink: null };
+    }
     const next = Object.freeze({ ...selection, ...patch });
     if (Object.keys(next).every(key => Object.is(next[key], selection[key]))) return false;
     selection = next;
@@ -150,9 +154,9 @@ export function createWorkspace(root, views, transport) {
     cleanup = undefined;
     draftGuard = undefined;
     projectOpen = undefined;
-    applySelection(patch);
+    applySelection({ caseLink: null, ...patch });
     active = id;
-    checkedRecord = undefined;
+    if (!selection.caseLink) checkedRecord = undefined;
     renderCaseProvenance();
     for (const [name, item] of entries) {
       if (name === id) item.button.setAttribute("aria-current", "page");
@@ -199,6 +203,10 @@ export function createWorkspace(root, views, transport) {
       onPlanChange(listener) {
         change.addEventListener("plan", () => listener(project.plan), { signal });
       },
+      onRecordLost(listener) {
+        change.addEventListener("record-lost", event => listener(event.detail), { signal });
+      },
+      isCaseOpening(record) { return checkedRecord === record; },
       beforeLeave(callback) { draftGuard = callback; },
       navigate,
       openSelectedView,
@@ -208,24 +216,32 @@ export function createWorkspace(root, views, transport) {
         const requestSignal = lifetimeSignal(options.signal);
         const epoch = projectEpoch;
         try {
-          const response = await requestWithPlanSync(path, body, { signal: requestSignal, onDispatch: options.onDispatch });
-          if (id === "cases" && rowPath.test(path) && !requestSignal.aborted && epoch === projectEpoch) {
+          const response = await requestWithPlanSync(path, body, {
+            signal: requestSignal, onDispatch: options.onDispatch, finishDispatched: Boolean(options.opening),
+          });
+          if ((id === "cases" || id === "timeline") && rowPath.test(path) &&
+              !requestSignal.aborted && epoch === projectEpoch) {
             const rowId = path.slice("/rows/".length);
             const announced = project.rows.find(row => row.id === rowId);
-            if (response.id !== rowId || recordKey(announced) !== recordKey(response)) {
+            const key = recordKey(response);
+            const opening = options.opening;
+            if (response.id !== rowId || recordKey(announced) !== key ||
+                opening && (checkedRecord !== opening || recordKey(opening) !== key)) {
               throw Object.assign(new Error("The checked record changed. Reopen it from Project."), { code: "conflict" });
             }
             if (selection.row === rowId) {
-              checkedRecord = response;
+              checkedRecord = opening ?? response;
               renderCaseProvenance();
+              return checkedRecord;
             }
           }
           return response;
         } catch (error) {
-          if (id === "cases" && !requestSignal.aborted && epoch === projectEpoch &&
-            ["conflict", "not_found"].includes(error.code)) {
+          if (error.openingLost && options.opening && checkedRecord === options.opening && epoch === projectEpoch) {
             checkedRecord = undefined;
             renderCaseProvenance();
+            change.dispatchEvent(new CustomEvent("record-lost", { detail: error }));
+            if (selection.caseLink) applySelection({ caseLink: null, time: null });
           }
           throw error;
         }
@@ -275,12 +291,13 @@ export function createWorkspace(root, views, transport) {
           study_index: initial.study_index, run_index: initial.run_index,
         },
         object: null,
+        caseLink: null,
       });
     } else if (selection.row != null) {
       const announced = data.rows.find(row => row.id === selection.row);
       if (!announced || recordKey(previousRecord) && recordKey(previousRecord) !== recordKey(announced)) {
         checkedRecord = undefined;
-        changed = applySelection({ row: announced?.id ?? null, question: null, case: null, time: null, object: null });
+        changed = applySelection({ row: announced?.id ?? null, question: null, case: null, time: null, object: null, caseLink: null });
         status("The record changed. Its previous selection was cleared.");
       }
     }
@@ -406,7 +423,7 @@ export function createWorkspace(root, views, transport) {
       try {
         const updated = await requestWithPlanSync("/open", body, { signal });
         if (signal.aborted) return;
-        replaceProject(updated, { preserveSelection, followExample: activation, activation });
+        replaceProject(updated, { preserveSelection, followExample: activation, activation: !preserveSelection });
         if (!preserveSelection) openSelectedView(true);
         status("");
         toolbar.querySelector("summary").focus();
@@ -462,7 +479,7 @@ export function createWorkspace(root, views, transport) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/case", "/cases", "/objects", "/facts", "/time", "/preview", "/open", "/compare", "/save"]);
+  const readerSlotPaths = new Set(["/case", "/cases", "/objects", "/facts", "/time", "/focus", "/preview", "/open", "/compare", "/save"]);
   const pendingOperations = [];
   let readerSlotBusy = false;
 
@@ -490,7 +507,8 @@ export function createTransport(token) {
     const payload = await response.json().catch(() => null);
     return Object.assign(
       new Error(payload?.error?.message ?? `Request failed (${response.status}).`),
-      { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status },
+      { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status,
+        openingLost: payload?.error?.opening_lost === true },
     );
   }
 
@@ -519,7 +537,7 @@ export function createTransport(token) {
     readerSlotBusy = false;
   }
 
-  async function request(path, body, { signal, onDispatch } = {}) {
+  async function request(path, body, { signal, onDispatch, finishDispatched = false } = {}) {
     signal?.throwIfAborted();
     const payload = JSON.stringify(body);
     if (!readerSlotPaths.has(path) && !rowPath.test(path)) {
@@ -531,6 +549,7 @@ export function createTransport(token) {
       function abort() {
         const index = pendingOperations.indexOf(operation);
         if (index !== -1) pendingOperations.splice(index, 1);
+        else if (finishDispatched) return;
         reject(signal.reason);
       }
       signal?.addEventListener("abort", abort, { once: true });
