@@ -1,9 +1,10 @@
-"""Second-round witnesses for model-job boundaries and publication."""
+"""Model job inputs, deadlines and publication."""
 
 from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -15,9 +16,8 @@ from netlab_model import build_model, model_document
 from netlab_topogen import Step
 
 import netlab.jobs as jobs
-from netlab.jobs import ModelJob, _run_job, run_jobs
-from netlab.pipeline import run_pipeline
-from tests.test_jobs import DIAMOND, _deliveries, _read
+from netlab import ModelJob, read_run, run_jobs
+from tests.test_jobs import DIAMOND, _amounts
 
 
 def _job(root, name, **settings):
@@ -46,43 +46,41 @@ def test_file_and_required_output_directory_conflict_before_either_publication(
                 assert parent.output.read_bytes() == b"prior contents"
     # With non-overlapping destinations the live diamond still fits 10.
     ready = _job(tmp_path, "ready", names="healthy")
-    assert _deliveries(run_jobs((ready,))[ready.row], "healthy") == [10]
+    assert _amounts(run_jobs((ready,))[ready.row], "healthy") == [10]
 
 
-def _delayed_solve(job):
-    time.sleep(0.7)
-    return _run_job(job)
-
-
-def _timeout_build(model, *, started):
-    Path(started).write_text(str(time.perf_counter()))
-    time.sleep(3)
+def _identity(model):
     return model
 
 
 def test_killed_build_duration_excludes_time_waiting_for_a_slot(tmp_path, monkeypatch):
-    monkeypatch.setattr(jobs, "_run_job", _delayed_solve)
-    ready = _job(tmp_path, "ready", names="healthy")
+    # The queue accepts the build at 10, dispatches it at 17 and reports a
+    # timeout at 20. Run the real worker entry point so it writes its start
+    # time, but deliver only the timeout, as for a killed worker.
+    now = 10.0
+
+    def submit(self, worker, *args, timeout):
+        nonlocal now
+        assert timeout == 2
+        now = 17.0
+        worker(*args)
+        now = 20.0
+        future = Future()
+        future.set_exception(TimeoutError())
+        return future
+
+    monkeypatch.setattr(jobs, "perf_counter", lambda: now)
+    monkeypatch.setattr(jobs.TaskQueue, "submit", submit)
     slow = _job(tmp_path, "slow", names="healthy")
-    marker = tmp_path / "build-started"
-    start = time.perf_counter()
-    records = run_pipeline(
-        ((ready, ()), (slow, ({"sleep": {"started": str(marker)}},))),
-        steps={"sleep": Step(_timeout_build)},
-        processes=1,
-        build_timeout=0.55,
+    records = run_jobs(
+        (replace(slow, recipe=({"identity": {}},)),),
+        steps={"identity": Step(_identity)},
+        build_timeout=2,
     )
-    end = time.perf_counter()
-    assert _deliveries(records["ready"], "healthy") == [10]
     record = records["slow"]
-    assert record["status"] == "timeout" and not record["questions"]
-    # The sole slot waits behind a 0.7 s task. The measured build interval
-    # starts only once the builder enters, and ends before run_pipeline returns.
-    assert float(marker.read_text()) - start >= 0.7
-    duration = record["build"]["duration"]
-    assert record["build"]["timeout"] == 0.55
-    assert duration is not None
-    assert 0.5 <= duration <= end - float(marker.read_text()) + 0.1
+    assert record.status == "timeout" and not tuple(record)
+    assert record.build["timeout"] == 2
+    assert record.build["duration"] == 3
 
 
 def test_invalid_model_and_unconvertible_inputs_refuse_only_their_rows(tmp_path):
@@ -95,7 +93,7 @@ def test_invalid_model_and_unconvertible_inputs_refuse_only_their_rows(tmp_path)
     bad_results = replace(_job(tmp_path, "bad-results"), results=(object(),))
     good = replace(_job(tmp_path, "good", names="healthy"), row=LocalName.GOOD)
     records = run_jobs((bad_model, bad_libraries, bad_results, good), processes=2)
-    assert _deliveries(records["good"], "healthy") == [10]
+    assert _amounts(records["good"], "healthy") == [10]
     assert all(type(name) is str for name in records)
     for job, rule, place in (
         (bad_model, "invalid-name", [True]),
@@ -103,11 +101,11 @@ def test_invalid_model_and_unconvertible_inputs_refuse_only_their_rows(tmp_path)
         (bad_results, "process-input", ["results", "0"]),
     ):
         result = records[job.row]
-        assert result["status"] == "refused" and result["questions"] == []
-        (issue,) = result["issues"]
+        assert result.status == "refused" and not tuple(result)
+        (issue,) = result.issues
         assert issue["rule"] == rule
         assert issue["places"][0]["key_path"] == place
-        assert _read(job.output) == result
+        assert read_run(job.output).issues == result.issues
 
 
 def _add_bad_sibling(model):
@@ -154,13 +152,13 @@ def test_build_refusals_use_unchanged_fields_from_the_version_actually_read(tmp_
             "wait": Step(_wait_for_edit),
             "append": Step(_add_bad_sibling, writes=("questions",)),
         }
-        record = run_pipeline(((job, recipe),), steps=steps)[job.row]
+        record = run_jobs((replace(job, recipe=recipe),), steps=steps)[job.row]
     finally:
         edit.join(9)
     assert edited.exists()
-    authored, generated, _ = record["questions"]
-    assert authored["status"] == generated["status"] == "refused"
-    assert authored["issues"][0]["places"] == [
+    authored, generated = record["bad"], record["generated"]
+    assert authored.status == generated.status == "refused"
+    assert authored.issues[0]["places"] == [
         {
             "source": str(source),
             "line": 21,
@@ -168,7 +166,7 @@ def test_build_refusals_use_unchanged_fields_from_the_version_actually_read(tmp_
             "key_path": ["questions", "bad"],
         }
     ]
-    assert generated["issues"][0]["places"] == [
+    assert generated.issues[0]["places"] == [
         {
             "source": "<records#1>",
             "line": 0,
@@ -176,16 +174,16 @@ def test_build_refusals_use_unchanged_fields_from_the_version_actually_read(tmp_
             "key_path": ["questions", "generated"],
         }
     ]
-    assert _deliveries(record, "healthy") == [10]
+    assert _amounts(record, "healthy") == [10]
 
     # A later build using the new revision maps the same refusal to its new line.
     second = replace(job, row="validate", output=tmp_path / "validation")
-    rec = run_pipeline(
-        ((second, ({"append": {}},)),),
+    rec = run_jobs(
+        (replace(second, recipe=({"append": {}},)),),
         steps=steps,
     )[second.row]
-    assert rec["status"] == "completed" and rec["questions"][0]["status"] == "refused"
-    assert rec["questions"][0]["issues"][0]["places"] == [
+    assert rec.status == "completed" and rec["bad"].status == "refused"
+    assert rec["bad"].issues[0]["places"] == [
         {
             "source": str(source),
             "line": 26,
@@ -201,6 +199,6 @@ def test_atomic_publication_accepts_a_long_final_name(tmp_path):
     job = replace(_job(tmp_path, "long-name", names="stale"), output=tmp_path / name)
     job.output.write_bytes(b"previous contents")
     result = run_jobs((job,))[job.row]
-    assert _deliveries(result, "stale") == [10, 5]
-    assert _read(job.output) == result
+    assert _amounts(result, "stale") == [10, 5]
+    assert _amounts(read_run(job.output), "stale") == [10, 5]
     assert list(tmp_path.iterdir()) == [job.output]

@@ -9,9 +9,12 @@ from math import isclose, sqrt
 from pathlib import Path
 from random import Random
 from statistics import mean, median, stdev
+from typing import TYPE_CHECKING
 
+from ngraph import Outputs
+
+from netlab import ModelJob, check_row, read_run, run_jobs
 from netlab.artifacts import write_json_atomic
-from netlab.jobs import ModelJob, run_jobs
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 from netlab.metrics.cost_rates import (
     COST_POWER_RATES_VERSION,
@@ -20,11 +23,13 @@ from netlab.metrics.cost_rates import (
 )
 from netlab.metrics.model import (
     BANDWIDTH_AVAILABILITY_VERSION,
+    equipment_totals,
     max_scale_factor,
     placement_bandwidth,
 )
-from netlab.metrics.paired import PAIRED_COMPARISON_VERSION, paired_comparison
-from netlab.run_record import check_observations
+
+if TYPE_CHECKING:
+    from netlab.results import Case, Run
 
 LINKS = ("ab", "bd", "ac", "cd")
 PROBABILITIES = tuple(Fraction(value) for value in (".9", ".95", ".99", ".999"))
@@ -101,7 +106,7 @@ def _job(
         workers=1,
         timeout=10,
         coordinates=coordinates,
-        outputs={"cost_distribution": True},
+        outputs=Outputs(cost_distribution=True),
         metrics={"bandwidth_availability": BANDWIDTH_AVAILABILITY_VERSION}
         if metrics is None
         else metrics,
@@ -109,46 +114,52 @@ def _job(
     )
 
 
-def _read(job: ModelJob, completed: dict) -> dict:
-    record = json.loads(job.output.read_text(encoding="utf-8"))
-    assert record == completed and record["status"] == "completed", (
+def _read(job: ModelJob, completed: Run) -> Run:
+    record = read_run(job.output)
+    check_row(job, record)
+    assert record.status == completed.status == "completed", (
         f"{job.row} did not publish a completed answer"
     )
-    check_observations(record)
+    assert record.duration == completed.duration and tuple(record) == tuple(completed)
+    assert record.duration is not None
+    for name in record:
+        outcome = record[name]
+        original = completed[name]
+        assert outcome.status == "answered", (job.row, name, outcome.reason)
+        assert (
+            outcome.status == original.status and outcome.duration == original.duration
+        )
+        assert outcome.evidence == original.evidence
+        assert outcome.duration is not None and 0 <= outcome.duration <= record.duration
     return record
 
 
-def _observation(record: dict, question: str) -> tuple[dict, list[dict]]:
-    (outcome,) = [item for item in record["questions"] if item["name"] == question]
-    assert (
-        outcome["status"] == "answered"
-        and 0 <= outcome["duration"] <= record["duration"]
-    )
-    # The answer as NetLab-Model published it.
-    (answer,) = outcome["observation"]["document"]["answers"]
-    (study,) = answer["result"]["studies"]
-    return answer, study["cases"]
+def _down(case: Case) -> frozenset[str]:
+    return frozenset(target["link"] for target in case.down.get("links", ()))
 
 
-def _down(case: dict) -> frozenset[str]:
-    return frozenset(target["link"] for target in case["down"]["links"])
+def _rate(case: Case, *, capacity: bool) -> Fraction:
+    if capacity:
+        (pair,) = case.pairs
+        assert pair.flow.unit == "Gb/s"
+        return pair.flow.amount
+    amounts = case.delivered.values()
+    assert all(value.unit == "Gb/s" for value in amounts)
+    return sum((value.amount for value in amounts), Fraction())
 
 
-def _units(case: dict) -> list[int]:
-    """Delivered whole units: per pair of a capacity case, per demand of a placement."""
-    if "pairs" in case:
-        return [pair["result"]["delivered_units"] for pair in case["pairs"]]
-    return [demand["delivered_units"] for demand in case["demands"]]
+def _volumes(record: Run, question: str) -> dict[frozenset[str], Fraction]:
+    outcome = record[question]
+    assert outcome.rate_unit == "Gb/s"
+    return {
+        _down(case): _rate(case, capacity=outcome.type == "max_flow")
+        for case in outcome.cases
+    }
 
 
-def _volumes(record: dict, question: str) -> dict[frozenset[str], Fraction]:
-    answer, cases = _observation(record, question)
-    return {_down(case): Fraction(answer["q"]) * sum(_units(case)) for case in cases}
-
-
-def _cost(record: dict):
-    totals = record["provenance"]["equipment_totals"]
-    capex, power = Fraction(totals["capex"]), Fraction(totals["power"])
+def _cost(record: Run) -> tuple[float, float]:
+    totals = equipment_totals(record)
+    capex, power = totals.capex, totals.power
     # Four routers and two optics per wire, including installed hardware on a cut wire.
     assert capex == 4 * 100 + 8 * 2 and power == 4 * 10 + 8
     return float(capex), float(power)
@@ -173,8 +184,7 @@ def verify_subsets(output: Path) -> dict:
     assert _volumes(record, "placement") == expected
     assert _volumes(record, "capacity") == expected
     for question in ("placement", "capacity"):
-        _, cases = _observation(record, question)
-        assert {_down(case): Fraction(case["chance"]) for case in cases} == {
+        assert {_down(case): case.weight for case in record[question].cases} == {
             frozenset(cut): Fraction(mask + 1, 136) for mask, cut in enumerate(cuts)
         }
     area = placement_bandwidth(record, "placement", probabilities=PROBABILITIES)
@@ -212,14 +222,19 @@ def verify_scale(output: Path) -> dict:
     }
     job = ModelJob("scale", doc, output / "scale.run.json", workers=1)
     record = _read(job, run_jobs((job,))[job.row])
-    answer, cases = _observation(record, "bound")
+    outcome = record["bound"]
+    # Check the emitted search history separately from the public scale reading.
+    wire = json.loads(job.output.read_text(encoding="utf-8"))
+    (question,) = wire["questions"]
+    (answer,) = question["observation"]["document"]["answers"]
+    (study,) = answer["result"]["studies"]
     # An 8-unit offer fits both paths at scale 1, but only 3 units survive
     # a cut to the 5-unit route. Both limits lie on the grid of 1/8.
-    for case in cases:
+    for case, evidence in zip(outcome.cases, study["cases"], strict=True):
         capacity = {frozenset(): 8, frozenset({"bd"}): 3}[_down(case)]
-        probe = case["history"][case["best_probe"]]
-        assert Fraction(case["scale"]) == Fraction(capacity, 8)
-        assert case["stop_reason"] == "resolution"
+        probe = evidence["history"][evidence["best_probe"]]
+        assert case.scale == Fraction(capacity, 8)
+        assert case.stop_reason == "resolution"
         assert probe["outcome"] == "feasible"
         assert Fraction(answer["q"]) * probe["totals"]["delivered_units"] == capacity
     result = max_scale_factor(record, "bound")
@@ -257,20 +272,23 @@ def verify_variants(output: Path) -> dict:
     ]
     returned = run_jobs(jobs, processes=2)
     records = {job.row: _read(job, returned[job.row]) for job in jobs}
-    _, cases = _observation(records["priorities"], "placement")
     # After cutting the short path, the first demand fills the three-unit path.
-    assert _units(cases[1]) == [3, 0]
-    _, cases = _observation(records["pairwise"], "placement")
+    case = records["priorities"]["placement"].cases[1]
+    assert {key: value.amount for key, value in case.delivered.items()} == {
+        "first": 3,
+        "last": 0,
+    }
+    (case,) = records["pairwise"]["placement"].cases
     # One total of 8 is split evenly. B and C can deliver 4 and 3, not 8 each.
-    assert [demand["offered_units"] for demand in cases[0]["demands"]] == [8]
-    assert sorted(row["result"]["delivered_units"] for row in cases[0]["rows"]) == [
-        3,
-        4,
-    ]
+    assert case.offered["d"].amount == 8
+    assert {leaf.sources: leaf.delivered.amount for leaf in case.leaves} == {
+        ("B",): 4,
+        ("C",): 3,
+    }
     assert _volumes(records["combine"], "placement")[frozenset({"ab"})] == 3
     assert _volumes(records["bidirectional"], "placement")[frozenset({"ab"})] == 6
-    _, cases = _observation(records["baseline-only"], "placement")
-    assert len(cases) == 1 and _units(cases[0]) == [8]
+    (case,) = records["baseline-only"]["placement"].cases
+    assert case.delivered["d"].amount == 8
     assert (
         placement_bandwidth(records["baseline-only"], "placement", probabilities=())
         is None
@@ -282,6 +300,8 @@ def verify_variants(output: Path) -> dict:
 
 
 def verify_seeds(output: Path) -> dict:
+    from netlab.metrics.paired import PAIRED_COMPARISON_VERSION, paired_comparison
+
     metrics = {
         "bandwidth_availability": BANDWIDTH_AVAILABILITY_VERSION,
         "cost_power_rates": COST_POWER_RATES_VERSION,
@@ -326,20 +346,21 @@ def verify_seeds(output: Path) -> dict:
     expected_areas: dict[str, dict[int, Fraction]] = {}
     for job in jobs:
         record = _read(job, completed[job.row])
-        design, seed = record["coordinates"]["design"], record["coordinates"]["seed"]
+        design, seed = record.coordinates["design"], record.coordinates["seed"]
+        assert isinstance(design, str) and type(seed) is int
         healthy, samples, counts = expected[design, seed]
         long = healthy - 5
         expected_weights = {
             frozenset({link}): n for link, n in zip(LINKS, counts, strict=True) if n
         }
         for question in ("placement", "capacity"):
-            answer, cases = _observation(record, question)
+            outcome = record[question]
             remaining = {**expected_weights, frozenset(): 0}
-            for case in cases:
+            for case in outcome.cases:
                 cut = _down(case)
-                assert cut in remaining and case["occurrences"] == remaining.pop(cut)
+                assert cut in remaining and case.weight == remaining.pop(cut)
                 want = healthy if not cut else long if cut & {"ab", "bd"} else 5
-                actual = Fraction(answer["q"]) * sum(_units(case))
+                actual = _rate(case, capacity=outcome.type == "max_flow")
                 assert actual == want, (
                     f"{job.row} {question} cut {sorted(cut)}: expected {want}, got {actual}"
                 )

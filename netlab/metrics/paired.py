@@ -7,7 +7,9 @@ import numbers
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, TypeGuard, TypeVar
+from fractions import Fraction
+from statistics import median
+from typing import Any, Literal, SupportsFloat, TypeGuard, TypeVar
 
 import numpy as np
 from scipy import stats
@@ -15,7 +17,7 @@ from scipy import stats
 K = TypeVar("K", bound=Hashable)
 Normalization = Literal["ratio", "log_ratio", "difference"]
 ZERO_SPREAD_RTOL = 1e-9
-PAIRED_COMPARISON_VERSION = "2"
+PAIRED_COMPARISON_VERSION = "3"
 
 
 @dataclass(frozen=True)
@@ -26,10 +28,10 @@ class Unavailable:
 
 
 # A seed's value: a number, a reading without a value, or no reading (None).
-SeedValue = float | Unavailable | None
+SeedValue = float | Fraction | Unavailable | None
 
 
-def _real(value: object) -> TypeGuard[numbers.Real]:
+def _real(value: object) -> TypeGuard[float | Fraction]:
     """A real number: Python's, or a NumPy integer or float.
 
     A boolean is not one, nor is a NumPy duration or date: ``timedelta64``
@@ -40,21 +42,36 @@ def _real(value: object) -> TypeGuard[numbers.Real]:
     return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
+def _validate_alpha(alpha: float) -> None:
+    if not _real(alpha) or not 0 < alpha < 1:
+        raise ValueError("alpha must be between zero and one")
+
+
+def _rational_operand(value: float | Fraction) -> Fraction | None:
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, numbers.Integral):
+        return Fraction(int(value))
+    return None
+
+
 def _student(
-    values: np.ndarray,
+    values: np.ndarray | None,
     center: float,
     alpha: float,
     margin: float | None,
     *,
     log_ratio: bool = False,
     input_magnitude: float = 0.0,
+    exact_effects: Sequence[Fraction] | None = None,
 ) -> dict[str, Any]:
     """One paired Student test, optionally with two one-sided margin tests."""
-    if not 0 < alpha < 1:
-        raise ValueError("alpha must be between zero and one")
-    if margin is not None and (not math.isfinite(margin) or margin <= 0):
+    _validate_alpha(alpha)
+    if margin is not None and (not _real(margin) or not 0 < margin < math.inf):
         raise ValueError("equivalence margin must be positive and finite")
-    n = len(values)
+    operands = exact_effects if exact_effects is not None else values
+    assert operands is not None
+    n = len(operands)
     assumptions = "paired log-ratios" if log_ratio else "paired differences"
     result: dict[str, Any] = dict(
         n=n,
@@ -68,53 +85,160 @@ def _student(
         equivalence_t=None,
         assumption=f"Paired Student inference at n={n} assumes normality of {assumptions}.",
     )
-    if not n or not np.isfinite(values).all() or (log_ratio and np.any(values <= 0)):
-        return result
-
-    # Scale the operands and the reported values together before applying the
-    # tolerance. Ratios have their own dimensionless scale.
-    value_magnitude = float(np.max(np.abs(values)))
-    operand_magnitude = input_magnitude or value_magnitude
-    magnitude = max(value_magnitude, operand_magnitude)
-    relative = values / magnitude if magnitude else values
-    reference = float(relative.mean())
-    limit = ZERO_SPREAD_RTOL * max(
-        abs(reference), operand_magnitude / magnitude if magnitude else 0.0
-    )
-    spread_is_zero = bool(np.all(np.abs(relative - reference) <= limit))
-
-    differences = np.log(values) if log_ratio else values - center
-    scale = float(np.max(np.abs(differences)))
-    scaled = differences / scale if scale else differences
-    mean_scaled = float(scaled.mean())
-    result["mean_diff"] = mean_scaled * scale
-    if n < 2:
-        return result
-    if spread_is_zero:
-        result["status"] = "zero spread"
-        return result
+    exact_mean: Fraction | None = None
+    scale: float | Fraction
+    if exact_effects and not log_ratio:
+        exact_mean = sum(exact_effects, Fraction(0)) / n
+        centered_mean = exact_mean - int(center)
+        deviations = [effect - exact_mean for effect in exact_effects]
+        scale = max(map(abs, deviations))
+        result["exact_estimate"] = exact_mean
+        _report_number(result, "estimate", exact_mean)
+        _report_number(result, "median", median(exact_effects))
+        _report_number(result, "mean_diff", centered_mean)
+        if n < 2:
+            return result
+        if not scale:
+            result["status"] = "zero spread"
+            return result
+        # Center and rescale before binary conversion. Distinct effects can
+        # share a displayed value, including at the scale of their mean.
+        scaled = np.asarray([float(deviation / scale) for deviation in deviations])
+        mean_scaled = _float_effect(centered_mean / scale)
+        if mean_scaled is None:
+            result["reason"] = (
+                "The exact mean relative to its spread is outside the floating-point range"
+            )
+            return result
+    else:
+        assert values is not None
+        if (
+            not n
+            or not np.isfinite(values).all()
+            or (log_ratio and np.any(values <= 0))
+        ):
+            return result
+        if exact_effects and log_ratio:
+            logs = []
+            for effect, value in zip(exact_effects, values, strict=True):
+                if Fraction(1, 2) <= effect <= 2:
+                    centered = _float_effect(effect - 1)
+                    if centered is None:
+                        result["reason"] = (
+                            "An exact log-ratio is outside the floating-point range"
+                        )
+                        return result
+                    logs.append(math.log1p(centered))
+                else:
+                    logs.append(math.log(value))
+            distinct = len(set(exact_effects))
+            mean = math.fsum(logs) / n
+            result["mean_diff"] = mean
+            if n < 2:
+                return result
+            if distinct == 1:
+                result["status"] = "zero spread"
+                return result
+            if len(set(logs)) < distinct:
+                result["reason"] = "Distinct exact ratios round to the same logarithm"
+                return result
+            deviations = np.asarray(logs) - logs[0]
+            scale = float(np.max(np.abs(deviations)))
+            scaled = deviations / scale
+            mean_scaled = mean / scale
+        else:
+            differences = np.log(values) if log_ratio else values - center
+            scale = float(np.max(np.abs(differences)))
+            scaled = differences / scale if scale else differences
+            mean_scaled = float(scaled.mean())
+            if log_ratio:
+                result["mean_diff"] = mean_scaled * scale
+            else:
+                _report_number(
+                    result, "mean_diff", mean_scaled * scale, nonzero=mean_scaled != 0
+                )
+            if n < 2:
+                return result
+            # Keep the relative tolerance for observations supplied as floats.
+            value_magnitude = float(np.max(np.abs(values)))
+            operand_magnitude = input_magnitude or value_magnitude
+            magnitude = max(value_magnitude, operand_magnitude)
+            relative = values / magnitude if magnitude else values
+            reference = float(relative.mean())
+            limit = ZERO_SPREAD_RTOL * max(
+                abs(reference), operand_magnitude / magnitude if magnitude else 0.0
+            )
+            if np.all(np.abs(relative - reference) <= limit):
+                result["status"] = "zero spread"
+                return result
 
     se_scaled = float(scaled.std(ddof=1)) / math.sqrt(n)
     t = mean_scaled / se_scaled
-    half_width = float(stats.t.ppf(1 - alpha / 2, df=n - 1)) * se_scaled
+    if isinstance(scale, Fraction) and not math.isfinite(t):
+        result["reason"] = (
+            "The exact paired test statistic is outside the floating-point range"
+        )
+        return result
+    half_width = float(stats.t.isf(alpha / 2, df=n - 1)) * se_scaled
+    _report_number(result, "t_stat", t)
     result.update(
-        t_stat=t,
         p=float(2 * stats.t.sf(abs(t), df=n - 1)),
-        ci_low=(mean_scaled - half_width) * scale,
-        ci_high=(mean_scaled + half_width) * scale,
         status="tested",
     )
+    if isinstance(scale, Fraction):
+        assert exact_mean is not None
+        width = scale * Fraction(half_width) if math.isfinite(half_width) else None
+        _report_number(result, "ci_low", None if width is None else exact_mean - width)
+        _report_number(result, "ci_high", None if width is None else exact_mean + width)
+    else:
+        lower_limit, upper_limit = mean_scaled - half_width, mean_scaled + half_width
+        _report_number(
+            result,
+            "ci_low",
+            lower_limit * scale,
+            nonzero=not log_ratio and lower_limit != 0,
+        )
+        _report_number(
+            result,
+            "ci_high",
+            upper_limit * scale,
+            nonzero=not log_ratio and upper_limit != 0,
+        )
     if margin is not None:
-        lower, upper = -margin, margin
-        if log_ratio:
-            upper = math.log1p(margin)
-            lower = -upper
-        elif center == 1:
-            lower = -margin / (1 + margin)
-        t_low = (mean_scaled - lower / scale) / se_scaled
-        t_high = (upper / scale - mean_scaled) / se_scaled
-        result["equivalence_t"] = min(t_low, t_high)
-        result["equivalence_p"] = float(stats.t.sf(result["equivalence_t"], df=n - 1))
+        if isinstance(scale, Fraction):
+            assert exact_mean is not None
+            centered_mean = exact_mean - int(center)
+            exact_margin = _rational_operand(margin)
+            if exact_margin is None:
+                exact_margin = Fraction(float(margin))
+            low = -exact_margin / (1 + exact_margin) if center == 1 else -exact_margin
+            below = _float_effect((centered_mean - low) / scale)
+            above = _float_effect((exact_margin - centered_mean) / scale)
+            if below is None or above is None:
+                result.update(
+                    status="not established",
+                    reason="An equivalence test operand is outside the floating-point range",
+                )
+                return result
+        else:
+            lower, upper = -margin, margin
+            if log_ratio:
+                upper = math.log1p(margin)
+                lower = -upper
+            elif center == 1:
+                lower = -margin / (1 + margin)
+            below = mean_scaled - lower / scale
+            above = upper / scale - mean_scaled
+        t_low, t_high = below / se_scaled, above / se_scaled
+        if isinstance(scale, Fraction) and not all(map(math.isfinite, (t_low, t_high))):
+            result.update(
+                status="not established",
+                reason="An equivalence test statistic is outside the floating-point range",
+            )
+            return result
+        equivalence_t = min(t_low, t_high)
+        _report_number(result, "equivalence_t", equivalence_t)
+        result["equivalence_p"] = float(stats.t.sf(equivalence_t, df=n - 1))
     return result
 
 
@@ -123,7 +247,7 @@ def holm_adjust(p_values: Sequence[tuple[K, float | None]]) -> dict[K, float | N
     if len({key for key, _ in p_values}) != len(p_values):
         raise ValueError("Holm test identifiers must be unique")
     valid = [(key, p) for key, p in p_values if p is not None]
-    if any(not 0 <= p <= 1 for _, p in valid):
+    if any(not _real(p) or not 0 <= p <= 1 for _, p in valid):
         raise ValueError("p-values must be between zero and one")
     result: dict[K, float | None] = dict.fromkeys(key for key, _ in p_values)
     previous = 0.0
@@ -136,25 +260,80 @@ def holm_adjust(p_values: Sequence[tuple[K, float | None]]) -> dict[K, float | N
 def normalize_pair(
     design: SeedValue, baseline: SeedValue, normalization: Normalization
 ) -> float | None:
+    return _float_effect(_normalized_effect(design, baseline, normalization))
+
+
+def _normalized_effect(
+    design: SeedValue, baseline: SeedValue, normalization: Normalization
+) -> float | Fraction | None:
     if normalization not in ("ratio", "log_ratio", "difference"):
         raise ValueError(f"Unknown paired normalization: {normalization}")
     if not _real(design) or not _real(baseline):
         return None
-    design, baseline = float(design), float(baseline)
-    if not math.isfinite(design) or not math.isfinite(baseline):
-        return None
-    if normalization == "log_ratio":
-        result = design / baseline if design > 0 and baseline > 0 else None
-        return (
-            result
-            if result is not None and math.isfinite(result) and result > 0
-            else None
-        )
-    if normalization == "ratio":
-        result = design / baseline if baseline else None
+    a: float | Fraction
+    b: float | Fraction
+    rational_design = _rational_operand(design)
+    rational_baseline = _rational_operand(baseline)
+    if rational_design is not None and rational_baseline is not None:
+        a, b = rational_design, rational_baseline
     else:
-        result = design - baseline
-    return result if result is not None and math.isfinite(result) else None
+        try:
+            a, b = float(design), float(baseline)
+        except OverflowError:
+            return None
+        if not math.isfinite(a) or not math.isfinite(b):
+            return None
+    if normalization == "log_ratio":
+        if a <= 0 or b <= 0:
+            return None
+        ratio = a / b
+        return ratio if ratio > 0 else None
+    elif normalization == "ratio":
+        if not b:
+            return None
+        return a / b
+    return a - b
+
+
+def _finite_float(effect: SupportsFloat | None) -> float | None:
+    if effect is None:
+        return None
+    try:
+        value = float(effect)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _float_effect(effect: SupportsFloat | None) -> float | None:
+    value = _finite_float(effect)
+    return None if value == 0 and effect != 0 else value
+
+
+def _report_number(
+    result: dict[str, Any],
+    field: str,
+    value: SupportsFloat | None,
+    *,
+    nonzero: bool = False,
+) -> None:
+    """Record an attempted statistic without representing range loss as a number."""
+    display = _float_effect(value)
+    if display is None or (display == 0 and nonzero):
+        label = {
+            "estimate": "point estimate",
+            "median": "median",
+            "mean_diff": "mean difference",
+            "ci_low": "lower confidence limit",
+            "ci_high": "upper confidence limit",
+            "t_stat": "paired test statistic",
+            "equivalence_t": "equivalence test statistic",
+        }[field]
+        reason = f"The {label} is outside the floating-point range"
+        prior = result.get("reason")
+        result["reason"] = f"{prior}. {reason}" if prior else reason
+        display = None
+    result[field] = display
 
 
 def paired_normalized(
@@ -166,6 +345,32 @@ def paired_normalized(
     input_magnitude: float = 0.0,
 ) -> dict[str, Any]:
     """Test normalized seeds and report the effect and interval in report units."""
+    if (
+        not isinstance(values, np.ndarray)
+        or values.ndim != 1
+        or values.dtype.kind not in "iuf"
+    ):
+        raise ValueError(
+            "normalized values must be a one-dimensional array of real numbers"
+        )
+    exact_effects = (
+        [Fraction(int(value)) for value in values]
+        if values.dtype.kind in "iu"
+        else None
+    )
+    return _paired_result(
+        values, normalization, alpha, margin, input_magnitude, exact_effects
+    )
+
+
+def _paired_result(
+    values: np.ndarray | None,
+    normalization: Normalization,
+    alpha: float,
+    margin: float | None,
+    input_magnitude: float,
+    exact_effects: Sequence[Fraction] | None,
+) -> dict[str, Any]:
     if normalization not in ("ratio", "log_ratio", "difference"):
         raise ValueError(f"Unknown paired normalization: {normalization}")
     center = 1.0 if normalization == "ratio" else 0.0
@@ -177,33 +382,43 @@ def paired_normalized(
         margin,
         log_ratio=log_ratio,
         input_magnitude=input_magnitude,
+        exact_effects=exact_effects,
     )
+    if "exact_estimate" in result:
+        return result
+    assert values is not None
 
-    def report_units(effect: float | None) -> float | None:
+    for field, effect in (
+        ("estimate", result["mean_diff"]),
+        ("ci_low", result["ci_low"]),
+        ("ci_high", result["ci_high"]),
+    ):
         if effect is None:
-            return None
-        return float(np.exp(effect)) if log_ratio else effect + center
-
-    result["estimate"] = report_units(result["mean_diff"])
-    result["ci_low"] = report_units(result["ci_low"])
-    result["ci_high"] = report_units(result["ci_high"])
-    result["median"] = (
-        float(np.median(values)) if result["estimate"] is not None else None
-    )
+            result[field] = None
+            continue
+        try:
+            display = math.exp(effect) if log_ratio else effect + center
+        except OverflowError:
+            display = None
+        _report_number(result, field, display, nonzero=log_ratio)
+    result["median"] = None
+    if result["estimate"] is not None:
+        upper = len(values) // 2
+        lower = (len(values) - 1) // 2
+        middle = np.partition(values, (lower, upper))
+        midpoint = (Fraction(float(middle[lower])) + Fraction(float(middle[upper]))) / 2
+        _report_number(result, "median", midpoint)
     if log_ratio:
         result.pop("mean_diff")
     return result
 
 
 def paired_input_magnitude(design: SeedValue, baseline: SeedValue) -> float:
-    return max(
-        (
-            abs(float(value))
-            for value in (design, baseline)
-            if _real(value) and math.isfinite(value)
-        ),
-        default=0.0,
-    )
+    magnitude = 0.0
+    for value in (design, baseline):
+        if _real(value) and (approximation := _float_effect(value)) is not None:
+            magnitude = max(magnitude, abs(approximation))
+    return magnitude
 
 
 def missing_seed_labels(
@@ -247,16 +462,18 @@ def unusable_seed_value(
     ):
         if isinstance(value, Unavailable):
             reasons.append(f"{label} has no value ({value.reason})")
-        elif value is None or math.isnan(value):
+        elif value is None or (
+            not isinstance(value, numbers.Rational) and math.isnan(value)
+        ):
             reasons.append(f"{label} has no reading")
-        elif not math.isfinite(value):
+        elif not isinstance(value, numbers.Rational) and not math.isfinite(value):
             reasons.append(f"{label} has a non-finite value")
         elif normalization == "log_ratio" and value <= 0:
             reasons.append(f"{label} has a nonpositive value")
         elif reference and normalization == "ratio" and value == 0:
             reasons.append(f"{label} has a zero denominator")
     if not reasons:
-        reasons.append("normalized value is not finite")
+        reasons.append("normalized effect is outside the floating-point range")
     return f"seed {seed}: " + ", ".join(reasons)
 
 
@@ -270,9 +487,14 @@ def paired_comparison(
     design_name: str | None = None,
     baseline_name: str | None = None,
 ) -> dict[str, Any]:
-    """An incomplete planned set of seed pairs cannot establish a claim."""
-    values = []
-    reasons = []
+    """Test a complete set of planned pairs.
+
+    Integer and rational pairs are normalized exactly before the effects are
+    converted for Student inference. Floating observations retain relative
+    spread tolerance. A known exact estimate survives a limit on floating
+    display or inference.
+    """
+    effects = {}
     magnitude = 0.0
     for seed in dict.fromkeys((*design, *baseline)):
         a, b = design.get(seed), baseline.get(seed)
@@ -286,27 +508,34 @@ def paired_comparison(
                 and not _real(side)
             ):
                 raise ValueError(f"seed {seed}: {label} value {side!r} is not a number")
-        value = normalize_pair(a, b, normalization)
-        values.append(value)
-        if seed in design and seed in baseline and value is None:
-            reasons.append(
-                unusable_seed_value(
-                    seed,
-                    a,
-                    b,
-                    normalization,
-                    design_label=design_name or "design",
-                    baseline_label=baseline_name or "baseline",
-                )
-            )
-        if normalization == "difference":
+        effects[seed] = _normalized_effect(a, b, normalization)
+        if normalization == "difference" and not (
+            isinstance(a, numbers.Rational) and isinstance(b, numbers.Rational)
+        ):
             magnitude = max(magnitude, paired_input_magnitude(a, b))
-    result = paired_normalized(
-        np.asarray(values, dtype=float),
-        normalization,
-        alpha=alpha,
-        margin=margin,
-        input_magnitude=magnitude,
+    exact = [effect for effect in effects.values() if isinstance(effect, Fraction)]
+    exact_effects = exact if exact and len(exact) == len(effects) else None
+    reasons = []
+    values = None
+    if exact_effects is None or normalization == "log_ratio":
+        display = []
+        for seed, effect in effects.items():
+            value = _float_effect(effect)
+            display.append(value)
+            if seed in design and seed in baseline and value is None:
+                reasons.append(
+                    unusable_seed_value(
+                        seed,
+                        design[seed],
+                        baseline[seed],
+                        normalization,
+                        design_label=design_name or "design",
+                        baseline_label=baseline_name or "baseline",
+                    )
+                )
+        values = np.asarray(display, dtype=float)
+    result = _paired_result(
+        values, normalization, alpha, margin, magnitude, exact_effects
     )
     result["missing_seeds"] = missing_seed_labels(
         tuple(baseline.keys() - design.keys()),
@@ -315,6 +544,25 @@ def paired_comparison(
         baseline_name=baseline_name,
     )
     result["unusable_seeds"] = "; ".join(reasons)
+    if result["status"] != "tested":
+        unavailable = list(
+            filter(None, (result["missing_seeds"], result["unusable_seeds"]))
+        )
+        explanations = [result["reason"]] if "reason" in result else []
+        explanations.extend(unavailable)
+        if result["status"] == "zero spread":
+            explanations.append(
+                "The matched pairs have no spread to estimate sampling variation"
+            )
+        elif result["n"] == 1 and not unavailable:
+            explanations.append(
+                "Only one matched pair is available to estimate sampling variation"
+            )
+        if not explanations:
+            explanations.append(
+                "No matched pairs are available to estimate sampling variation"
+            )
+        result["reason"] = "; ".join(explanations)
     return result
 
 
@@ -339,8 +587,7 @@ def compare_claims(
 
     ``alpha`` is the significance level of every test; each result records it.
     """
-    if not 0 < alpha < 1:
-        raise ValueError("alpha must be between zero and one")
+    _validate_alpha(alpha)
     groups: dict[str, list[str]] = defaultdict(list)
     if family == "per_metric":
         for name, claim in claims.items():

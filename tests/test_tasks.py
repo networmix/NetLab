@@ -39,3 +39,29 @@ def test_crashed_worker_is_replaced():
         with pytest.raises(ProcessExpired):
             crashed.result()
         assert queue.submit(pow, 2, 5, timeout=3).result() == 32
+
+
+def test_interrupted_normal_join_stops_and_rejoins(monkeypatch):
+    steps = []
+    error = KeyboardInterrupt()
+
+    class Pool:
+        def __init__(self, **options):
+            pass
+
+        def close(self):
+            steps.append("close")
+
+        def stop(self):
+            steps.append("stop")
+
+        def join(self):
+            steps.append("join")
+            if steps == ["close", "join"]:
+                raise error
+
+    monkeypatch.setattr("pebble.ProcessPool", Pool)
+    with pytest.raises(KeyboardInterrupt) as caught, TaskQueue():
+        pass
+    assert caught.value is error
+    assert steps == ["close", "join", "stop", "join"]

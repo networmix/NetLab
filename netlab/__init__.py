@@ -1,9 +1,42 @@
-"""NetLab: in-process model runs and metrics on run records."""
+"""Solve models, read named outcomes and compare planned designs."""
 
 from importlib.metadata import PackageNotFoundError, version
 
 from .artifacts import _capture_installation
-from .study import check_row, compare, measure, readings
+from .jobs import JobEvent, ModelJob, run_jobs
+from .metrics.model import StaticStudy
+from .pipeline import InputError, builtin_steps, preview
+from .plan import StudyPlan, read_plan, write_plan
+from .results import (
+    Batch,
+    Case,
+    Delay,
+    Issue,
+    Leaf,
+    Outcome,
+    Pair,
+    Place,
+    Quantity,
+    Run,
+    StaticSelection,
+    TableCapture,
+    TimeDelivery,
+    TimeRun,
+    TimeSelection,
+    TimeStudy,
+)
+from .run_record import PublicationError, read_run
+from .simulation import run
+from .study import (
+    StudyClaim,
+    StudyReadings,
+    StudyReport,
+    check_row,
+    compare,
+    measure,
+    readings,
+)
+from .topology import Topology, topology
 
 _IMPORTED_RECORDS = _capture_installation()
 
@@ -12,4 +45,44 @@ try:
 except PackageNotFoundError:
     __version__ = "0.0.0.dev"  # Package metadata is unavailable before installation.
 
-__all__ = ["__version__", "check_row", "compare", "measure", "readings"]
+__all__ = [
+    "Batch",
+    "Case",
+    "Delay",
+    "InputError",
+    "Issue",
+    "JobEvent",
+    "Leaf",
+    "ModelJob",
+    "Outcome",
+    "Pair",
+    "Place",
+    "PublicationError",
+    "Quantity",
+    "Run",
+    "StaticSelection",
+    "StaticStudy",
+    "StudyClaim",
+    "StudyPlan",
+    "StudyReadings",
+    "StudyReport",
+    "TableCapture",
+    "TimeDelivery",
+    "TimeRun",
+    "TimeSelection",
+    "TimeStudy",
+    "Topology",
+    "__version__",
+    "builtin_steps",
+    "check_row",
+    "compare",
+    "measure",
+    "preview",
+    "read_plan",
+    "read_run",
+    "readings",
+    "run",
+    "run_jobs",
+    "topology",
+    "write_plan",
+]

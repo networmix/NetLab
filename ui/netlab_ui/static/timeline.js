@@ -1,0 +1,582 @@
+import { element, exactText, issueDetails, svgElement } from "./dom.js";
+import { timeRange, timeText } from "./focus.js";
+import { recordKey } from "./project-evidence.js";
+
+const eventNames = {
+  outage_start: "Outage starts",
+  outage_end: "Outage ends",
+  task_start: "Maintenance starts",
+  task_wait: "Maintenance waits",
+  task_end: "Maintenance ends",
+};
+
+const words = value => String(value).replaceAll("_", " ");
+const instantRange = ([from, to]) => `[${exactText(from, false)}, ${exactText(to, false)}) ${to.unit}`;
+
+function evidenceText(value) {
+  if (value == null) return "Unavailable";
+  if (typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return value.map(evidenceText).join(" · ") || "None";
+  if (typeof value.exact === "string") return exactText(value);
+  if (Object.hasOwn(value, "type") && Object.hasOwn(value, "value")) return evidenceText(value.value);
+  return Object.entries(value).map(([field, item]) => `${words(field)} ${evidenceText(item)}`).join(" · ");
+}
+
+function taskText(task) {
+  if (!Array.isArray(task) || task.length !== 3) return evidenceText(task);
+  const [maintenance, kind, target] = task;
+  const name = { nodes: "node", links: "link", edges: "direction" }[kind] ?? kind;
+  return `${maintenance} · ${name} ${evidenceText(target)}`;
+}
+
+const evidenceFacts = value => Object.entries(value).map(([field, item]) => [words(field), evidenceText(item)]);
+
+function facts(entries) {
+  return element("dl", { class: "timeline-facts" }, ...entries.map(([term, value]) =>
+    element("div", {}, element("dt", {}, term), element("dd", { class: "value" }, value))));
+}
+
+function table(title, headings, rows) {
+  const header = element("tr", {}, ...headings.map(heading => element("th", { scope: "col" }, heading)));
+  return element("div", { class: "scroll-x", tabindex: "0", role: "region", "aria-label": title },
+    element("table", { class: "data-table" },
+      element("thead", {}, header),
+      element("tbody", {}, ...rows.map(([first, ...rest]) => element("tr", {},
+        element("th", { scope: "row", class: "value" }, first),
+        ...rest.map(value => element("td", { class: "value" }, value)))))));
+}
+
+function readingMessage(reading, empty) {
+  if (reading.status === "observed") return empty;
+  return [words(reading.status), reading.reason == null ? "" : evidenceText(reading.reason)]
+    .filter(Boolean).join(" · ");
+}
+
+function reasonDetails(reason) {
+  if (typeof reason !== "object") return element("p", {}, evidenceText(reason));
+  if (reason.kind !== "gate") {
+    const { message, ...context } = reason;
+    return element("div", {}, message ? element("p", {}, message) : "", facts(evidenceFacts(context)));
+  }
+  const checks = reason.checks.map(({ question, message, violations, ...context }) => element("li", {},
+    element("strong", {}, question),
+    message ? element("p", {}, message) : "",
+    Object.keys(context).length ? facts(evidenceFacts(context)) : "",
+    violations?.length ? element("ul", { class: "timeline-witnesses", role: "list", "aria-label": "Gate violations" },
+      ...violations.map(({ case: index, study, bound, value, limit, state, ...witness }) =>
+        element("li", {},
+          element("p", { class: "timeline-witness-title" },
+            [study, index == null ? null : `Case ${index}`].filter(Boolean).join(" · ")),
+          facts([["Bound", words(bound)], ["Observed", exactText(value)], ["Limit", exactText(limit)],
+            ...evidenceFacts(witness)]),
+          state != null ? element("p", { class: "timeline-witness-state" },
+            "Maintenance state ", state.length ? state.map(taskText).join(", ") : "None") : ""))) : ""));
+  return element("div", {}, element("h3", {}, "Maintenance gate"),
+    element("ul", { class: "timeline-gate-checks" }, ...checks));
+}
+
+function affectedElements(group) {
+  if (group == null || typeof group !== "object") return evidenceText(group);
+  const present = Object.entries(group).flatMap(([kind, members]) => {
+    if (!Array.isArray(members)) return [`${words(kind)} ${evidenceText(members)}`];
+    const name = { nodes: "node", links: "link", edges: "direction" }[kind] ?? kind;
+    return members.map(member => typeof member === "string" ? `${name} ${member}` : evidenceText(member));
+  });
+  return present.join(", ") || "No elements listed";
+}
+
+function eventDetails(event) {
+  const entries = [];
+  if (event.position != null) entries.push(["Position", String(event.position)]);
+  if (event.element != null) {
+    const task = event.element.task;
+    entries.push(task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
+  }
+  if (event.cause && typeof event.cause === "object" && !Array.isArray(event.cause)) {
+    const { cause, interval, ...context } = event.cause;
+    if (cause && typeof cause === "object" && !Array.isArray(cause)) entries.push(...evidenceFacts(cause));
+    else if (cause != null) entries.push(["Cause", evidenceText(cause)]);
+    if (interval != null) entries.push(["Outage interval", instantRange(interval)]);
+    entries.push(...evidenceFacts(context));
+  } else if (event.cause != null) {
+    entries.push(["Cause", evidenceText(event.cause)]);
+  }
+  for (const [effect, group] of Object.entries(event.change ?? {})) {
+    if (effect === "drained" && group && typeof group === "object") {
+      for (const [mode, members] of Object.entries(group)) entries.push([`${words(mode)} drain`, affectedElements(members)]);
+    } else {
+      entries.push([words(effect), affectedElements(group)]);
+    }
+  }
+  return [
+    element("p", { class: "timeline-event-title" }, `${eventNames[event.kind] ?? words(event.kind)} · ${exactText(event.instant)}`),
+    entries.length ? facts(entries) : "",
+    event.reason == null ? "" : reasonDetails(event.reason),
+  ];
+}
+
+const top = 26;
+const bottom = 148;
+
+function timelinePlot(view, intervals, marks, compact, observation) {
+  const width = compact ? 320 : 760;
+  const left = 60;
+  const right = width - 20;
+  const [start, end] = view.covered;
+  const horizon = view.horizon.approx;
+  if (!Number.isFinite(horizon) || horizon <= 0 ||
+      !Number.isFinite(start.approx) || !Number.isFinite(end.approx)) {
+    return element("p", { class: "timeline-plot-note" },
+      "This time window cannot be plotted at display precision. Exact evidence is in the tables.");
+  }
+  const x = instant => Number.isFinite(instant?.approx) && instant.approx >= 0 && instant.approx <= horizon
+    ? left + (instant.approx / horizon) * (right - left) : null;
+  const coverStart = x(start);
+  const coverEnd = x(end);
+  if (coverStart === null || coverEnd === null) {
+    return element("p", { class: "timeline-plot-note" }, "Coverage coordinates are unavailable for the plot.");
+  }
+  const plot = svgElement("svg", {
+    viewBox: `0 0 ${width} 224`, "aria-hidden": "true", class: "timeline-plot",
+  });
+  const line = (kind, x1, y1, x2, y2) => svgElement("line", { class: kind, x1, x2, y1, y2 });
+  const rect = (kind, from, to) => svgElement("rect", {
+    class: kind, x: from, y: top, width: to - from, height: bottom - top,
+  });
+  const text = (value, x, y, anchor = "start") =>
+    svgElement("text", { x, y, "text-anchor": anchor }, value);
+  plot.append(rect("timeline-uncovered", left, coverStart), rect("timeline-uncovered", coverEnd, right));
+  const lossBoundaries = new Map();
+  for (const { interval: [from, to], loss } of intervals) {
+    const a = x(from);
+    const b = x(to);
+    if (loss.length && a !== null && b !== null && b > a) {
+      plot.append(rect("timeline-loss", a, b));
+      lossBoundaries.set(from.exact, { instant: from, position: a });
+      lossBoundaries.set(to.exact, { instant: to, position: b });
+    }
+  }
+  if (observation) {
+    const [from, to] = observation.sample.map(x);
+    if (from !== null && to !== null && to > from) plot.append(rect("focus-time-interval", from, to));
+  }
+
+  let max = 0;
+  let maxRate;
+  let unplottable = false;
+  for (const { interval: [from, to], offered, delivered } of intervals) {
+    if (x(from) === null || x(to) === null || (x(from) === x(to) && from.exact !== to.exact)) unplottable = true;
+    for (const rate of [offered, delivered]) {
+      if (!Number.isFinite(rate.approx)) unplottable = true;
+      if (Number.isFinite(rate.approx) && rate.approx > max) {
+        max = rate.approx;
+        maxRate = rate;
+      }
+    }
+  }
+  plot.append(line("timeline-grid", left, bottom, right, bottom),
+    line("timeline-grid", left, top, left, bottom),
+    line("timeline-boundary", coverStart, top, coverStart, bottom),
+    line("timeline-boundary", coverEnd, top, coverEnd, bottom));
+  const topLabel = maxRate ? exactText(maxRate, false) : "";
+  if (maxRate) plot.append(line("timeline-grid", left, top, right, top));
+  if (topLabel && topLabel.length <= 8) plot.append(text(topLabel, left - 8, top + 5, "end"));
+  if (intervals.length) {
+    plot.append(text("0", left - 8, bottom + 3, "end"),
+      text(intervals[0].offered.unit, left - 8, 15, "end"));
+  }
+  for (const field of ["delivered", "offered"]) {
+    let path = "";
+    let previousEnd = null;
+    for (const { interval: [from, to], [field]: rate } of intervals) {
+      const a = x(from);
+      const b = x(to);
+      if (a === null || b === null || b <= a || !Number.isFinite(rate.approx)) {
+        previousEnd = null;
+        continue;
+      }
+      const y = bottom - (rate.approx / (max || 1)) * (bottom - top);
+      const start = previousEnd === from.exact ? `V ${y}` : `M ${a} ${y}`;
+      path += `${start} H ${b} `;
+      previousEnd = to.exact;
+    }
+    if (path) plot.append(svgElement("path", { class: `timeline-${field}`, d: path }));
+  }
+  const stable = x(view.convergence);
+  if (stable !== null) plot.append(line("timeline-stable", stable, top, stable, bottom));
+  if (observation) {
+    const at = x(observation.instant);
+    if (at !== null) plot.append(line("focus-time-marker", at, top, at, bottom));
+  }
+  const originLabel = `0 ${view.horizon.unit}`;
+  const horizonLabel = exactText(view.horizon);
+  plot.append(text(originLabel, left, 170), text(horizonLabel, right, 170, "end"));
+  let nextLabel = left + originLabel.length * 8 + 6;
+  const finalLabelStart = right - horizonLabel.length * 8 - 6;
+  for (const { instant, position } of [...lossBoundaries.values()].sort((a, b) => a.position - b.position)) {
+    if (position === left || position === right) continue;
+    const value = exactText(instant);
+    const tick = line("timeline-loss-boundary", position, bottom, position, bottom + 6);
+    tick.append(svgElement("title", {}, value));
+    plot.append(tick);
+    // Reserve room for exact endpoint labels. The ticks and interval table still show close boundaries.
+    const halfWidth = value.length * 4;
+    if (position - halfWidth < nextLabel || position + halfWidth > finalLabelStart) continue;
+    const label = text(value, position, 170, "middle");
+    label.setAttribute("class", "timeline-loss-label");
+    plot.append(label);
+    nextLabel = position + halfWidth + 6;
+  }
+  plot.append(line("timeline-grid", left, 189, right, 189), line("timeline-grid", left, 211, right, 211),
+    text("Events", left - 8, 193, "end"), text("Captures", left - 8, 215, "end"));
+  for (const { instant, kind, index, name } of marks) {
+    const at = x(instant);
+    if (at === null) continue;
+    const mark = kind === "event"
+      ? svgElement("circle", { cx: at, cy: 189, r: 5 })
+      : svgElement("rect", { x: at - 5, y: 206, width: 10, height: 10 });
+    mark.setAttribute("class", `timeline-mark timeline-mark--${kind}`);
+    mark.setAttribute("data-mark", index);
+    mark.append(svgElement("title", {}, `${name} · ${exactText(instant)}`));
+    plot.append(mark);
+  }
+  return element("div", {},
+    element("div", { class: "scroll-x", tabindex: "0", role: "region", "aria-label": "Time plot" }, plot),
+    topLabel.length > 8 ? element("p", { class: "timeline-plot-note" }, `Top of rate axis ${exactText(maxRate)}`) : "",
+    unplottable ? element("p", { class: "timeline-plot-note" },
+      "Some intervals cannot be drawn at display precision. Their exact values are in the table.") : "");
+}
+
+function intervalTable(intervals, reading, sample) {
+  if (!intervals.length) return element("p", {}, readingMessage(reading, "No delivery intervals were recorded."));
+  return table("Delivery intervals", ["Interval", "Offered", "Delivered", "Excused", "Loss"],
+    intervals.map(({ interval, offered, delivered, excused, loss }) => [
+      interval === sample ? `${instantRange(interval)} · selected observation` : instantRange(interval),
+      exactText(offered), exactText(delivered), exactText(excused),
+      loss.length ? element("ul", { class: "timeline-loss-list" }, ...loss.map(({ reason, amount }) =>
+        element("li", {}, `${words(reason)} · ${exactText(amount)}`))) : "None",
+    ]));
+}
+
+function timelineView(view, study, signal, confirmed) {
+  const ref = view.ref;
+  const overview = [
+    ["Status", words(view.status)], ["Covered", instantRange(view.covered)],
+    ["Horizon", exactText(view.horizon)], ["Covered loss", exactText(view.lost)],
+    ["Certified stable from", exactText(view.convergence)],
+    [words(view.weight_kind), exactText(view.weight)],
+  ];
+  if (view.complete === false) overview.push(["Coverage", "Partial window"]);
+  if (ref.control) overview.push(["Realization", "Control"]);
+  if (ref.occurrence != null) overview.push(["Occurrence", String(ref.occurrence)]);
+  if (view.seed != null) overview.push(["Seed", view.seed]);
+  if (ref.task != null) overview.push(["Task", taskText(ref.task)]);
+  if (view.causes.length) overview.push(["Initial causes", evidenceText(view.causes)]);
+
+  const events = view.events.map(event => {
+    const kind = eventNames[event.kind] ?? words(event.kind);
+    const task = event.element?.task;
+    return { ...event, type: "event", name: task == null ? kind : `${kind} · ${taskText(task)}` };
+  });
+  const captures = (view.tables_at.value ?? []).map(capture => ({
+    ...capture, type: "capture", name: capture.table ?? words(capture.status),
+  }));
+  const marks = [...events, ...captures];
+  const plot = element("div", { class: "timeline-chart" });
+  const intervals = element("div");
+  const evidence = element("div", { class: "timeline-event-detail", "aria-live": "polite" });
+  const compact = window.matchMedia("(max-width: 540px)");
+  const buttons = [];
+  let activeMark = null;
+
+  function activate(index) {
+    if (activeMark !== null) {
+      buttons[activeMark].setAttribute("aria-pressed", "false");
+      plot.querySelector(`[data-mark="${activeMark}"]`)?.classList.remove("is-selected");
+    }
+    activeMark = index;
+    buttons[index].setAttribute("aria-pressed", "true");
+    plot.querySelector(`[data-mark="${index}"]`)?.classList.add("is-selected");
+    const mark = marks[index];
+    if (mark.type === "event") {
+      evidence.replaceChildren(...eventDetails(mark));
+    } else {
+      evidence.replaceChildren(element("p", { class: "timeline-event-title" },
+        `Forwarding capture · ${exactText(mark.instant)}`),
+      facts([["Status", words(mark.status)], ["Table", mark.table ?? "Unavailable"]]),
+      mark.reason == null ? "" : reasonDetails(mark.reason));
+    }
+  }
+  const markRows = marks.map(({ instant, name, type, status }, index) => {
+    const button = element("button", {
+      type: "button", class: "action", "aria-pressed": "false", "data-evidence": index,
+    }, name, element("span", { class: "visually-hidden" }, ` at ${exactText(instant)}`));
+    buttons.push(button);
+    return type === "capture" ? [exactText(instant), button, words(status)] : [exactText(instant), button];
+  });
+  const eventList = element("div", { class: "timeline-events" },
+    element("h2", {}, "Events and captures"), evidence,
+    events.length ? table("Events", ["Time", "Event"], markRows.slice(0, events.length))
+      : element("p", {}, "No events were recorded."),
+    element("h3", {}, "Forwarding captures"),
+    captures.length ? table("Forwarding captures", ["Time", "Capture", "Status"], markRows.slice(events.length))
+      : element("p", {}, readingMessage(view.tables_at, "No captures were recorded.")));
+  eventList.addEventListener("click", event => {
+    const button = event.target.closest("[data-evidence]");
+    if (button) activate(Number(button.dataset.evidence));
+  }, { signal });
+  plot.addEventListener("click", event => {
+    const mark = event.target.closest("[data-mark]");
+    if (mark) activate(Number(mark.dataset.mark));
+  }, { signal });
+
+  const byLeaf = new Map();
+  for (const row of view.delivery.value ?? []) {
+    const key = JSON.stringify([row.demand, row.expansion]);
+    if (!byLeaf.has(key)) byLeaf.set(key, []);
+    byLeaf.get(key).push(row);
+  }
+  const leaf = element("select");
+  for (const [key, [{ demand, expansion }]] of byLeaf) {
+    leaf.append(element("option", { value: key }, `${demand} · expansion ${expansion}`));
+  }
+  const observation = element("p", { class: "focus-timeline-reading" });
+  let marker;
+  if (confirmed) {
+    const { selection, comparison } = confirmed;
+    const key = JSON.stringify([selection.flow.demand, selection.flow.expansion]);
+    const sample = byLeaf.get(key)?.find(row => row.interval.every((value, index) =>
+      value.exact === comparison.sample[index].exact && value.unit === comparison.sample[index].unit));
+    if (sample) {
+      leaf.value = key;
+      const [exact, unit] = selection.time.instant.split(" ");
+      const [n, d] = exact.split("/");
+      marker = { key, sample: sample.interval, instant: { exact, unit, approx: Number(n) / Number(d) } };
+    } else {
+      observation.textContent = "The confirmed observation is absent from the returned delivery intervals.";
+    }
+  }
+  function showLeaf() {
+    const rows = byLeaf.get(leaf.value) ?? [];
+    const visible = marker?.key === leaf.value ? marker : undefined;
+    if (marker) observation.textContent = visible
+      ? `Selected instant ${timeText(marker.instant)} ${marker.instant.unit} · Recorded interval ${timeRange(marker.sample)}`
+      : "";
+    plot.replaceChildren(timelinePlot(view, rows, marks.map(({ name, instant, type }, index) =>
+      ({ name, instant, kind: type, index })), compact.matches, visible));
+    intervals.replaceChildren(element("h3", {}, "Delivery intervals"), intervalTable(rows, view.delivery, visible?.sample));
+    if (activeMark !== null) plot.querySelector(`[data-mark="${activeMark}"]`)?.classList.add("is-selected");
+  }
+  leaf.addEventListener("change", showLeaf, { signal });
+  compact.addEventListener("change", showLeaf, { signal });
+  showLeaf();
+  if (marks.length && !confirmed) activate(0);
+
+  const summary = element("div", { class: "timeline-study" },
+    element("h3", {}, "Study summary"),
+    facts([["Worst loss", exactText(study.worst_loss)], ["Weighted loss", exactText(study.weighted_loss)],
+      ["Largest stable start", exactText(study.largest_convergence)]]));
+  const chart = element("section", { class: "timeline-graph" },
+    element("h2", {}, "Delivery over time"),
+    byLeaf.size ? element("label", { class: "field-label" }, "Demand expansion", leaf) : "",
+    element("ul", { class: "timeline-key", "aria-label": "Plot legend" },
+      ...[["offered", "Offered"], ["delivered", "Delivered"], ["loss", "Recorded loss"],
+        ["uncovered", "Uncovered"], ["stable", "Certified stable start"]].map(([key, name]) =>
+        element("li", {}, element("span", { class: `timeline-key--${key}`, "aria-hidden": "true" }), name))),
+    plot, intervals);
+  return element("div", {},
+    observation, facts(overview), view.reason == null ? "" : reasonDetails(view.reason),
+    element("div", { class: "timeline-workbench" }, chart, eventList), summary);
+}
+
+function choices(select, entries, value, placeholder) {
+  const options = entries.map(([key, name]) => element("option", { value: key }, name));
+  if (value == null) options.unshift(element("option", { value: "", disabled: "" }, placeholder));
+  select.replaceChildren(...options);
+  select.value = value ?? "";
+  select.disabled = !entries.length;
+}
+
+export function mount(root, context) {
+  const { signal } = context;
+  root.classList.add("timeline-view");
+  const row = element("select");
+  const question = element("select");
+  const study = element("select");
+  const run = element("select");
+  const back = element("button", { class: "action", type: "button", hidden: "" }, "Back to case");
+  back.addEventListener("click", () => {
+    const caseLink = context.selection.caseLink;
+    if (caseLink && context.isCaseOpening(caseLink.record)) context.navigate("cases", {
+      caseLink, time: null, case: caseLink.selection, question: caseLink.selection.ref.question,
+      object: caseLink.object,
+    });
+  }, { signal });
+  const result = element("div", { class: "timeline-result", tabindex: "-1" });
+  root.replaceChildren(element("h1", {}, "Timeline"), back,
+    element("div", { class: "timeline-selectors" },
+      element("label", { class: "field-label" }, "Run record", row),
+      element("label", { class: "field-label" }, "Question", question),
+      element("label", { class: "field-label" }, "Study", study),
+      element("label", { class: "field-label" }, "Time run", run)), result);
+
+  let project;
+  let projectEpoch;
+  let rowId = null;
+  let revoked = false;
+  let detail;
+  let rowRequest;
+  let timeRequest;
+  let activeTime;
+
+  function clearTime() {
+    timeRequest?.abort();
+    activeTime = null;
+  }
+
+  function message(text, issues) {
+    result.replaceChildren(element("p", {}, text), issueDetails(issues));
+  }
+
+  function requestFailure(error, retry) {
+    const button = error.openingLost ? "" : element("button", { class: "action", type: "button" }, "Try again");
+    if (button) button.addEventListener("click", () => { result.focus(); retry(); }, { once: true, signal });
+    result.replaceChildren(element("div", { role: "alert" }, element("p", {}, error.message),
+      issueDetails(error.issues)), button);
+    context.status("Timeline unavailable", { error: true });
+  }
+
+  async function showTime(selection) {
+    const link = selection.caseLink;
+    const questions = detail?.questions.filter(item => item.type === "loss_over_time") ?? [];
+    const outcome = questions.find(item => item.name === selection.question)
+      ?? (!selection.time ? questions[0] : null);
+    const studies = outcome?.time_studies.filter(item => item.runs.length) ?? [];
+    const selectedStudy = selection.time
+      ? studies.find(item => item.study_index === selection.time.study_index)
+      : studies[0];
+    const runs = selectedStudy?.runs ?? [];
+    const selectedRun = selection.time
+      ? runs.find(item => item.ref.run_index === selection.time.run_index) : runs[0];
+    choices(question, questions.map(item => [item.name, item.name]), outcome?.name, "Choose a time question");
+    choices(study, studies.map(item => [item.study_index,
+      [`Study ${item.study_index + 1}`, item.name].filter(Boolean).join(" · ")]),
+    selectedStudy?.study_index, "Choose a study");
+    choices(run, runs.map(({ ref }) => [ref.run_index,
+      [`Run ${ref.run_index + 1}`, `case ${ref.index}`, ref.control ? "control" : null,
+        ref.occurrence == null ? null : `occurrence ${ref.occurrence}`].filter(Boolean).join(" · ")]),
+    selectedRun?.ref.run_index, "Choose a time run");
+    if (!selectedRun) {
+      clearTime();
+      context.status("");
+      message(outcome?.reason ?? detail?.reason ?? (selection.time ? "The selected time run is unavailable."
+        : "No time run was recorded for this selection."), outcome?.issues ?? detail?.issues);
+      return;
+    }
+    const { study_index, run_index } = selectedRun.ref;
+    const key = JSON.stringify([outcome.name, study_index, run_index]);
+    if (activeTime === key) return;
+    clearTime();
+    activeTime = key;
+    const current = new AbortController();
+    timeRequest = current;
+    context.status("Opening time run…");
+    message("Opening time run…");
+    try {
+      const view = await context.request("/time", {
+        row_id: rowId, question: outcome.name, study_index, run_index,
+      }, { signal: current.signal, opening: detail });
+      if (signal.aborted || current.signal.aborted) return;
+      if (view.ref.question !== outcome.name || view.ref.study_index !== study_index || view.ref.run_index !== run_index) {
+        throw new Error("The returned time run has a different identity.");
+      }
+      result.replaceChildren(timelineView(view, selectedStudy, current.signal,
+        selection.time && selection.time === link?.time ? link.confirmed : undefined));
+      context.status("");
+    } catch (error) {
+      if (signal.aborted || current.signal.aborted) return;
+      requestFailure(error, () => { clearTime(); showTime(context.selection); });
+    }
+  }
+
+  async function update(selection, retry = false) {
+    back.hidden = !selection.caseLink;
+    const next = context.project;
+    const rows = next?.rows ?? [];
+    const selected = rows.find(item => item.id === selection.row);
+    choices(row, rows.map(item => [item.id, item.name]), selected?.id, "Choose a run record");
+    const sameOpening = projectEpoch === context.projectEpoch && rowId === selected?.id;
+    if (revoked && sameOpening) return;
+    if (!retry && sameOpening && (project === next || detail && recordKey(detail) === recordKey(selected))) {
+      project = next;
+      if (detail) showTime(selection);
+      return;
+    }
+    project = next;
+    projectEpoch = context.projectEpoch;
+    rowId = selected?.id;
+    revoked = false;
+    rowRequest?.abort();
+    clearTime();
+    detail = null;
+    for (const field of [question, study, run]) choices(field, [], null, "Unavailable");
+    if (!selected) {
+      message(rows.length ? "Choose a checked run record to see its time evidence." : "No checked run records are open.");
+      context.status("");
+      return;
+    }
+    const current = new AbortController();
+    rowRequest = current;
+    message("Opening run record…");
+    context.status("Opening run record…");
+    try {
+      const link = selection.caseLink;
+      const opened = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined,
+        { signal: current.signal, opening: link?.record });
+      if (signal.aborted || current.signal.aborted) return;
+      if (link && recordKey(opened) !== recordKey(link.record)) throw new Error("The run changed. Reopen it from Project.");
+      detail = opened;
+      showTime(context.selection);
+    } catch (error) {
+      if (signal.aborted || current.signal.aborted) return;
+      revoked = Boolean(error.openingLost);
+      requestFailure(error, () => update(context.selection, true));
+    }
+  }
+
+  row.addEventListener("change", () => context.select({
+    row: row.value, question: null, case: null, time: null, object: null,
+  }), { signal });
+  question.addEventListener("change", () => context.select({
+    question: question.value, case: null, time: null, object: null,
+  }), { signal });
+  study.addEventListener("change", () => {
+    const outcome = detail.questions.find(item => item.name === question.value);
+    const selected = outcome.time_studies.find(item => String(item.study_index) === study.value);
+    const first = selected.runs[0].ref;
+    context.select({ question: question.value, case: null, object: null, time: {
+      study_index: selected.study_index, run_index: first.run_index,
+    } });
+  }, { signal });
+  run.addEventListener("change", () => context.select({
+    question: question.value, case: null, object: null, time: {
+      study_index: Number(study.value), run_index: Number(run.value),
+    },
+  }), { signal });
+  context.onSelectionChange(update);
+  context.onRecordLost(error => {
+    const active = document.activeElement;
+    const moveFocus = [back, question, study, run].includes(active) || result.contains(active);
+    revoked = true;
+    rowRequest?.abort();
+    clearTime();
+    detail = null;
+    back.hidden = true;
+    for (const field of [question, study, run]) choices(field, [], null, "Unavailable");
+    message(error.message, error.issues);
+    if (moveFocus) result.focus();
+    context.status("Run no longer available", { error: true });
+  });
+  update(context.selection);
+  return () => { rowRequest?.abort(); clearTime(); };
+}

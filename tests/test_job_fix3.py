@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 from netlab_topogen import Step
 
-from netlab.jobs import ModelJob, run_jobs
-from netlab.pipeline import _unchanged, run_pipeline
-from tests.test_jobs import DIAMOND, _deliveries, _read
+from netlab import ModelJob, read_run, run_jobs
+from netlab.pipeline import _unchanged
+from tests.test_jobs import DIAMOND, _amounts
 
 
 def _job(root, name, **options):
@@ -50,7 +50,7 @@ def test_invalid_output_paths_are_refused_before_any_row_publishes(tmp_path):
             assert not good.output.exists()
             assert prior.read_bytes() == b"old"
             assert link.is_symlink() and leaf.is_symlink()
-    assert _deliveries(run_jobs((good,))["good"], "healthy") == [10]
+    assert _amounts(run_jobs((good,))["good"], "healthy") == [10]
 
 
 def test_output_can_use_a_parent_directory_symlink(tmp_path):
@@ -61,8 +61,8 @@ def test_output_can_use_a_parent_directory_symlink(tmp_path):
     row = _job(link, "variant.json", names="healthy")
 
     record = run_jobs([row])[row.row]
-    assert _deliveries(record, "healthy") == [10]
-    assert _read(actual / row.output.name) == record
+    assert _amounts(record, "healthy") == [10]
+    assert _amounts(read_run(actual / row.output.name), "healthy") == [10]
     assert link.is_symlink()
 
 
@@ -91,7 +91,7 @@ def test_parent_directory_symlink_does_not_hide_output_alias(tmp_path, existing)
             assert not output.exists()
 
 
-def test_parent_directory_symlink_does_not_hide_input_alias(tmp_path):
+def test_parent_directory_symlink_and_hard_link_do_not_hide_input_alias(tmp_path):
     actual = tmp_path / "stored"
     actual.mkdir()
     link = tmp_path / "rows"
@@ -107,6 +107,11 @@ def test_parent_directory_symlink_does_not_hide_input_alias(tmp_path):
         run_jobs([row])
     assert str(row.output) in str(caught.value) and str(source) in str(caught.value)
     assert source.read_bytes() == original
+    hard_link = tmp_path / "model-copy.yaml"
+    hard_link.hardlink_to(source)
+    with pytest.raises(ValueError, match="Output overlaps an input or another output"):
+        run_jobs([replace(row, output=hard_link)])
+    assert hard_link.samefile(source) and hard_link.read_bytes() == original
 
 
 def _read_parameter(model, *, data):
@@ -134,17 +139,17 @@ def test_unreadable_input_and_unrenderable_value_refuse_only_their_rows(tmp_path
         records = run_jobs((denied, good), processes=2)
         recipe_job = _job(tmp_path, "denied-recipe")
         recipe = ({"read": {"data": str(denied.model)}},)
-        build = run_pipeline(
-            ((recipe_job, recipe), (good, ())),
+        build = run_jobs(
+            (replace(recipe_job, recipe=recipe), good),
             steps={"read": Step(_read_parameter, files=("data",))},
             processes=2,
         )
     finally:
         restricted.chmod(0o700)
-    assert _deliveries(records[good.row], "healthy") == [10]
+    assert _amounts(records[good.row], "healthy") == [10]
     refusal = records[denied.row]
-    assert refusal["status"] == "refused" and refusal["questions"] == []
-    (issue,) = refusal["issues"]
+    assert refusal.status == "refused" and not tuple(refusal)
+    (issue,) = refusal.issues
     assert issue["rule"] == "read-error"
     assert issue["places"] == [
         {
@@ -154,17 +159,14 @@ def test_unreadable_input_and_unrenderable_value_refuse_only_their_rows(tmp_path
             "key_path": [],
         }
     ]
-    assert _read(denied.output) == refusal
-    assert _deliveries(build[good.row], "healthy") == [10]
-    assert _read(good.output) == build[good.row]
+    assert read_run(denied.output).issues == refusal.issues
+    assert _amounts(build[good.row], "healthy") == [10]
+    assert _amounts(read_run(good.output), "healthy") == [10]
     refused_build = build[recipe_job.row]
-    assert (
-        refused_build["status"] == "refused"
-        and refused_build["build"]["step"] == "read"
-    )
-    assert refused_build["issues"][0]["rule"] == "read-error"
-    assert refused_build["issues"][0]["places"] == issue["places"]
-    assert _read(recipe_job.output) == refused_build
+    assert refused_build.status == "refused" and refused_build.build["step"] == "read"
+    assert refused_build.issues[0]["rule"] == "read-error"
+    assert refused_build.issues[0]["places"] == issue["places"]
+    assert read_run(recipe_job.output).issues == refused_build.issues
 
     bad = replace(
         _job(tmp_path, "bad-value"),
@@ -172,14 +174,14 @@ def test_unreadable_input_and_unrenderable_value_refuse_only_their_rows(tmp_path
     )
     good = _job(tmp_path, "good-value-neighbor", names="healthy")
     records = run_jobs((bad, good))
-    assert _deliveries(records[good.row], "healthy") == [10]
+    assert _amounts(records[good.row], "healthy") == [10]
     refusal = records[bad.row]
-    assert refusal["status"] == "refused" and refusal["questions"] == []
-    (issue,) = refusal["issues"]
+    assert refusal.status == "refused" and not tuple(refusal)
+    (issue,) = refusal.issues
     assert issue["rule"] == "process-input"
     assert issue["places"][0]["key_path"] == ["model", "demands", "nan"]
-    assert _read(bad.output) == refusal
-    assert _read(good.output) == records[good.row]
+    assert read_run(bad.output).issues == refusal.issues
+    assert _amounts(read_run(good.output), "healthy") == [10]
 
 
 def _copy_and_validate(model):
@@ -207,8 +209,11 @@ def test_a_step_refusing_its_own_copy_does_not_blame_the_source_value(tmp_path):
     good = replace(
         _job(tmp_path, "unchanged", names=("bad", "healthy")), model=original
     )
-    records = run_pipeline(
-        ((bad, ({"validate": {}},)), (good, ({"append": {}},))),
+    records = run_jobs(
+        (
+            replace(bad, recipe=({"validate": {}},)),
+            replace(good, recipe=({"append": {}},)),
+        ),
         steps={
             "validate": Step(_copy_and_validate, writes=("network.links",)),
             "append": Step(_add_sibling, writes=("questions",)),
@@ -216,8 +221,8 @@ def test_a_step_refusing_its_own_copy_does_not_blame_the_source_value(tmp_path):
         processes=2,
     )
     refusal = records[bad.row]
-    assert refusal["status"] == "refused" and refusal["build"]["step"] == "validate"
-    (issue,) = refusal["issues"]
+    assert refusal.status == "refused" and refusal.build["step"] == "validate"
+    (issue,) = refusal.issues
     # The refusal concerns the generated -1. The source at this path was 11.
     assert issue["rule"] == "range"
     assert issue["places"] == [
@@ -229,8 +234,8 @@ def test_a_step_refusing_its_own_copy_does_not_blame_the_source_value(tmp_path):
         }
     ]
     untouched = records[good.row]
-    assert _deliveries(untouched, "healthy") == [10]
-    assert untouched["questions"][0]["issues"][0]["places"] == [
+    assert _amounts(untouched, "healthy") == [10]
+    assert untouched["bad"].issues[0]["places"] == [
         {
             "source": str(original),
             "line": 21,
@@ -249,9 +254,9 @@ def test_restoring_a_question_does_not_restore_its_authored_place(tmp_path):
         {"edit": {"kind": "placement"}},
     )
     steps = {"edit": Step(_edit_question_type, writes=("questions",))}
-    record = run_pipeline(((job, recipe),), steps=steps)[job.row]
-    assert _deliveries(record, "healthy") == [10]
-    assert record["questions"][0]["issues"][0]["places"] == [
+    record = run_jobs((replace(job, recipe=recipe),), steps=steps)[job.row]
+    assert _amounts(record, "healthy") == [10]
+    assert record["bad"].issues[0]["places"] == [
         {
             "source": "<records#1>",
             "line": 0,

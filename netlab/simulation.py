@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from time import perf_counter
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, cast
 
-from .run_record import QuestionRecord, RunRecord
+from .results import (
+    Outcome,
+    Run,
+    StaticSelection,
+    TimeSelection,
+    _issue,
+    _normalize_static_outputs,
+    _normalize_time_outputs,
+    _search_facts,
+)
 
 if TYPE_CHECKING:
     from netlab_model import (
@@ -63,25 +72,24 @@ def _make_gate(
     return gate
 
 
-def run_model(
+def run(
     model: Model,
     *,
-    names: Iterable[str] = (),
+    names: str | Iterable[str] = (),
     results: Results | Sequence[Results] | None = None,
     workers: int | None = None,
-    outputs: Outputs | None = None,
-    time_outputs: TimeOutputs | None = None,
-) -> RunRecord:
-    """Answer selected model questions in-process without publishing artifacts.
+    outputs: Outputs | StaticSelection | None = None,
+    time_outputs: TimeOutputs | TimeSelection | None = None,
+) -> Run:
+    """Answer selected model questions in-process and index them by address.
 
     Each question is asked as its model states it: a drawn study draws with
     the seed the model writes, and a scale search keeps to the question's
     ``resolution`` and ``up_to``. For another draw, ask a model made with
     ``model.with_seed(question, seed)``. ``outputs`` apply to every static
     question, except ``reference_cost``, which only a computed placement keeps.
-    NetGraph answers in its ordinary mode: each answer keeps the readings
-    asked, engine diagnostics such as ``forwarding`` included, and nothing
-    else.
+    Use ``outputs`` for NetGraph diagnostics such as ``forwarding`` and
+    ``time_outputs`` for NetLab-Sim delivery intervals and table captures.
     """
     return _run_questions(
         model,
@@ -97,13 +105,13 @@ def run_model(
 def _run_questions(
     model: Model,
     *,
-    names: Iterable[str],
+    names: str | Iterable[str],
     results: Results | Sequence[Results] | None,
     workers: int | None,
-    outputs: Outputs | None,
-    time_outputs: TimeOutputs | None,
+    outputs: Outputs | StaticSelection | None,
+    time_outputs: TimeOutputs | TimeSelection | None,
     publish: bool,
-) -> RunRecord:
+) -> Run:
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
 
     A published job needs the evidence NetLab-Model projects its answers
@@ -114,6 +122,7 @@ def _run_questions(
     """
     from netlab_model import (
         MissingInput,
+        Model,
         Place,
         Refusal,
         Refused,
@@ -122,30 +131,67 @@ def _run_questions(
         attach,
         question_order,
     )
-    from ngraph import InputError, Outputs
-    from ngraph.frontend import run as run_static
 
     start = perf_counter()
-    selected = (names,) if isinstance(names, str) else tuple(names)
-    recorded = (
-        results if results is None or isinstance(results, Results) else tuple(results)
-    )
-    readings = Outputs() if outputs is None else outputs
+    if not isinstance(model, Model):
+        raise ValueError(
+            f"model: expected a NetLab-Model Model, got {type(model).__name__}"
+        )
+    if workers is not None and (type(workers) is not int or workers < 1):
+        raise ValueError(
+            f"workers: expected a positive integer or None, got {workers!r}"
+        )
+    if isinstance(names, str):
+        selected = (names,)
+    elif isinstance(names, (Mapping, Set, bytes, bytearray)):
+        raise ValueError("names: expected a selector or ordered iterable of selectors")
+    else:
+        try:
+            selected = tuple(names)
+        except TypeError as error:
+            raise ValueError(
+                "names: expected a selector or ordered iterable of selectors"
+            ) from error
+    for index, name in enumerate(selected):
+        if not isinstance(name, str):
+            raise ValueError(f"names[{index}]: expected a text selector")
+    if results is None or isinstance(results, Results):
+        recorded = results
+    else:
+        if not isinstance(results, Sequence) or isinstance(
+            results, (str, bytes, bytearray)
+        ):
+            raise ValueError("results: expected Results or a sequence of Results")
+        recorded = tuple(results)
+        for index, item in enumerate(recorded):
+            if not isinstance(item, Results):
+                raise ValueError(f"results[{index}]: expected NetLab-Model Results")
+    flags = _normalize_static_outputs(outputs)
+    time_selection = _normalize_time_outputs(time_outputs)
     answers: dict[str, Answer[Study | TimeStudy]] = {}
-    questions: list[QuestionRecord] = []
+    outcomes: dict[str, Outcome] = {}
     run_time = None
+    time_readings: TimeOutputs | None = None
     try:
         ordered = question_order(model, selected)
         kinds = model.questions.column("type")
-        selected_types = tuple(
-            (int(row), kinds.value_at(int(row)))
-            for row in model.questions.rows(ordered)
+        selected_types = (
+            tuple(
+                (int(row), kinds.value_at(int(row)))
+                for row in model.questions.rows(ordered)
+            )
+            if ordered
+            else ()
         )
+        question_types = {
+            model.questions.addresses[row]: kind for row, kind in selected_types
+        }
         first_time = next(
             (row for row, kind in selected_types if kind == "loss_over_time"), None
         )
         if first_time is not None:
             try:
+                from netlab_sim.frontend import Outputs as SimOutputs
                 from netlab_sim.frontend import run as run_time
             except ModuleNotFoundError as error:
                 if error.name != "netlab_sim":
@@ -161,7 +207,11 @@ def _run_questions(
                         ),
                     )
                 ) from error
-        elif time_outputs is not None:
+            if time_selection is not None:
+                time_readings = SimOutputs(
+                    delivery=time_selection.delivery, tables_at=time_selection.tables_at
+                )
+        elif time_selection is not None:
             raise Refused(
                 (
                     Refusal(
@@ -171,17 +221,21 @@ def _run_questions(
                 )
             )
     except Refused as exc:
-        return RunRecord(
+        return Run(
             model,
             selected,
-            recorded,
             workers,
-            readings,
-            (),
+            "refused",
             perf_counter() - start,
-            exc.refusals,
-            time_outputs=time_outputs,
+            results=recorded,
+            _issues=tuple(map(_issue, exc.refusals)),
+            _outputs=flags,
+            _time_outputs=time_selection,
         )
+    from ngraph import InputError, Outputs
+    from ngraph.frontend import run as run_static
+
+    readings = Outputs(**flags)
     gate = (
         None
         if run_time is None
@@ -193,14 +247,14 @@ def _run_questions(
         failure_seeds: tuple[int | None, ...] = ()
         refusals: tuple[Refusal, ...] = ()
         missing_inputs: tuple[str, ...] = ()
-        status: Literal["answered", "refused", "not_answered"]
+        search = ()
         try:
             request = ask(model, name, answers=answers, results=recorded)
             failure_seeds = tuple(study.seed for study in request.studies)
             if request.solver == "netlab-sim":
                 assert run_time is not None
                 try:
-                    timed = run_time(request, outputs=time_outputs, gate=gate)
+                    timed = run_time(request, outputs=time_readings, gate=gate)
                 except (Refused, MissingInput):
                     raise
                 except ValueError as error:
@@ -210,11 +264,11 @@ def _run_questions(
                 answer = attach(model, request, timed)
             else:
                 # The least healthy path cost belongs to a computed placement.
-                kept = (
-                    readings
-                    if request.type == "placement" and not request.replays
-                    else replace(readings, reference_cost=False)
-                )
+                kept = readings
+                if readings.reference_cost and (
+                    request.type != "placement" or request.replays
+                ):
+                    kept = replace(readings, reference_cost=False)
                 try:
                     # The evidence lets NetLab-Model project the answer for publication.
                     static = (
@@ -239,6 +293,8 @@ def _run_questions(
                             ),
                         )
                     ) from error
+                if request.type == "max_scale":
+                    search = _search_facts(static.studies)
                 answer = attach(model, request, static)
         except Refused as exc:
             status, refusals = "refused", exc.refusals
@@ -247,25 +303,26 @@ def _run_questions(
         else:
             status = "answered"
             answers[name] = answer
-        questions.append(
-            QuestionRecord(
-                name,
-                status,
-                perf_counter() - question_start,
-                answer=answer,
-                refusals=refusals,
-                missing_inputs=missing_inputs,
-                failure_seeds=failure_seeds,
-            )
+        outcomes[name] = Outcome(
+            name,
+            cast(str, question_types[name]),
+            status,
+            perf_counter() - question_start,
+            answer=answer,
+            missing_inputs=missing_inputs,
+            failure_seeds=failure_seeds,
+            _issues=tuple(map(_issue, refusals)),
+            _search=search,
+            _has_loads="loads" in flags,
         )
-    return RunRecord(
+    return Run(
         model,
         selected,
-        recorded,
         workers,
-        readings,
-        tuple(questions),
+        "completed",
         perf_counter() - start,
-        requested_questions=ordered,
-        time_outputs=time_outputs,
+        results=recorded,
+        _outcomes=outcomes,
+        _outputs=flags,
+        _time_outputs=time_selection,
     )

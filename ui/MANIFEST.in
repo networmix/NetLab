@@ -1,0 +1,5 @@
+include editor/README.md
+include editor/build.mjs
+include editor/deps.js
+include editor/package.json
+include editor/package-lock.json

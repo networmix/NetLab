@@ -5,9 +5,9 @@ import pytest
 from netlab_model import build_model, read_document
 from netlab_topogen import Step, run
 
+from netlab import ModelJob, run_jobs
 from netlab.failure_law import Rate, build_failure_policies
-from netlab.jobs import ModelJob
-from netlab.pipeline import _build_document, _model_questions
+from netlab.pipeline import _build_document
 
 COLLISION = b"""\
 physical:
@@ -108,13 +108,22 @@ def test_unwritable_recipe_result_is_refused_when_the_step_builds_it(tmp_path, w
     assert returned == []
 
 
-def test_question_probe_refuses_an_unwritable_start_with_an_empty_recipe(tmp_path):
-    file = tmp_path / "collision.yml"
-    file.write_bytes(COLLISION.replace(b"      r[1]: {segments: [/h/s]}\n", b""))
-    assert _model_questions(file, (), {}) == {}
+def test_model_job_refuses_conflicting_physical_declarations(tmp_path):
+    valid_file = tmp_path / "valid.yml"
+    invalid_file = tmp_path / "collision.yml"
+    valid_file.write_bytes(COLLISION.replace(b"      r[1]: {segments: [/h/s]}\n", b""))
+    invalid_file.write_bytes(COLLISION)
+    valid = ModelJob("valid", valid_file, tmp_path / "valid.run.json")
+    invalid = ModelJob("invalid", invalid_file, tmp_path / "invalid.run.json")
 
-    file.write_bytes(COLLISION)
-    with pytest.raises(ValueError) as caught:
-        _model_questions(file, (), {})
-    assert f"{file}:9:25" in str(caught.value)
-    assert f"{file}:10:24" in str(caught.value)
+    batch = run_jobs([valid, invalid])
+
+    assert batch["valid"].status == "completed"
+    assert list(batch["valid"]) == []
+    refused = batch["invalid"]
+    assert refused.status == "refused"
+    assert [
+        (place["source"], place["line"], place["column"])
+        for issue in refused.issues
+        for place in issue["places"]
+    ] == [(str(invalid_file), 9, 25), (str(invalid_file), 10, 24)]

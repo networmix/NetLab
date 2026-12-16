@@ -1,8 +1,10 @@
 # Check metric calculations
 
-The live verifier builds model jobs, reopens their published records and
-compares placement, capacity, availability and paired readings with
-independent calculations. The metric unit tests also use plain observations.
+The live verifier builds model jobs and opens their records with
+`read_run`. It compares named placement, capacity, availability and
+paired readings with independent calculations. Wire checks compare
+emitted counts and proof fields separately from the public quantities.
+The metric unit tests also use plain observations.
 
 From the repository root in the project's development environment:
 
@@ -12,8 +14,9 @@ venv/bin/python -m pytest tests/test_run_model.py tests/test_model_metric_verifi
 venv/bin/python -m dev.verify_metrics --output build/live-metrics
 ```
 
-Run `make check-ci` for formatting, lint, types and the full suite. The model
-tests require NetGraph's NetLab-Model front end.
+Run `make check-ci` for formatting, lint, types and the full suite. Use
+the [development environment](../docs/development.md) with `.[dev,sim]`.
+The shared sizing test needs TopoGen's geography extra, included in `dev`.
 
 ## What to check
 
@@ -34,8 +37,14 @@ tests require NetGraph's NetLab-Model front end.
 - Check cost and power against delivered bandwidth, not the declared offer.
   Missing latency readings must stay absent. Marginal cost bins do not
   establish delivered-path latency.
-- Check paired comparisons with matched seeds. The tests include constant
-  differences and tools to expose unmatched or unavailable readings.
+- Check paired comparisons with matched seeds, exact small effects and
+  opposing effects whose mean is lost if each effect is rounded first.
+  The study checks also distinguish single-row time measurements from
+  paired claims with incompatible horizons.
+- Use the independently saved plan for restart controls. Verify the same
+  claim after reopening, then change only the report or an original input,
+  or omit a planned refusal. Use standalone inspection to confirm the
+  separate run remains readable. See the [study plan guide](../docs/study_plan.md).
 
 The [fixture inventory](../tests/data/README.md) documents the model inputs.
 The [metric reference](../metrics.md) describes the readings and denominators.

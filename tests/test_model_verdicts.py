@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
@@ -11,9 +12,9 @@ import netlab_model as nm
 import pytest
 import yaml
 
+from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.cli import _answer_line, _show_jobs, _study_label, main
-from netlab.jobs import ModelJob, run_jobs
 from netlab.metrics import model
 from netlab.metrics.model import (
     WorstCase,
@@ -21,8 +22,7 @@ from netlab.metrics.model import (
     placement_bandwidth,
     scale_worst_case,
 )
-from netlab.run_record import check_observations
-from tests.record_samples import answer_of, cases_of
+from tests.record_samples import answer_of
 
 MODELS = Path(__file__).parent / "data/models"
 FAILOVER = MODELS / "failover.yaml"
@@ -30,17 +30,23 @@ BACKUP = MODELS / "backup_path.yaml"
 DIAMOND = MODELS / "placement_diamond.yaml"
 
 
-def _completed(records: dict) -> dict:
+def _completed(records):
     for record in records.values():
-        assert record["status"] == "completed", record["issues"]
+        assert record.status == "completed", record.issues
     return records
 
 
 @pytest.fixture(scope="module")
-def failover(tmp_path_factory):
+def failover_file(tmp_path_factory):
     out = tmp_path_factory.mktemp("failover")
     job = ModelJob("failover", FAILOVER, out / "failover.json", workers=1)
-    return _completed(run_jobs([job]))["failover"]
+    _completed(run_jobs([job]))
+    return job.output
+
+
+@pytest.fixture(scope="module")
+def failover(failover_file):
+    return read_run(failover_file)
 
 
 @pytest.fixture(scope="module")
@@ -123,18 +129,12 @@ def diamonds(tmp_path_factory):
     return _completed(run_jobs(jobs))
 
 
-def _line(record: dict, question: str) -> str | None:
-    (outcome,) = [q for q in record["questions"] if q["name"] == question]
-    return _answer_line(record, outcome)
-
-
-def test_the_readme_shows_the_lines_the_cli_prints(backup):
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-    (line,) = [text for text in readme.splitlines() if text.startswith("two_sets: ")]
-    assert line == f"two_sets: {_line(backup, 'two_sets')}"
+def test_cli_guide_shows_the_multi_study_scale_line(backup):
+    guide = (Path(__file__).resolve().parents[1] / "docs/cli.md").read_text()
+    (line,) = [text for text in guide.splitlines() if text.startswith("two_sets: ")]
+    assert line == f"two_sets: {_answer_line(backup, 'two_sets')}"
     # A question where every multiple fits is refused; it prints no line.
-    assert _line(backup, "margin_zero") is None
-    assert "`no traffic`" not in readme
+    assert _answer_line(backup, "margin_zero") is None
 
 
 # Selecting a study and a question
@@ -191,36 +191,6 @@ def test_a_placement_reading_reads_the_named_study_in_any_order(tmp_path, order)
         placement_bandwidth(record, "placed", study="drawn", probabilities=())
 
 
-@pytest.mark.parametrize("order", [("cut", "partial"), ("partial", "cut")])
-def test_an_objective_reads_the_study_it_names_and_locates_an_unnamed_one(
-    tmp_path, order
-):
-    from netlab.autoresearch.objective import ObjectiveFunction
-
-    record = _two_studies(tmp_path, order)
-    path = tmp_path / "objective.yml"
-
-    def objective(metric: str) -> ObjectiveFunction:
-        path.write_text(
-            f"direction: maximize\nprimary_metric: area\nmetrics:\n  area: {metric}\n",
-            encoding="utf-8",
-        )
-        return ObjectiveFunction(path)
-
-    named = "{reading: bandwidth_area, question: placed, study: partial}"
-    assert objective(named).evaluate(record).primary_value == Fraction(3, 4)
-    # Without a name the objective scores no study: not the first one written.
-    unnamed = objective("{reading: bandwidth_area, question: placed}")
-    with pytest.raises(
-        ValueError,
-        match=rf"Metric 'area': .*name the one to read \({path}:4:9\)",
-    ):
-        unnamed.evaluate(record)
-    absent = objective("{reading: bandwidth_area, question: placed, study: drawn}")
-    with pytest.raises(ValueError, match=rf"has no study 'drawn' \({path}:4:60\)"):
-        absent.evaluate(record)
-
-
 def test_a_study_name_in_several_maintenance_states_selects_none(diamonds):
     # "kept" runs bd-down once with B drained and once with C drained.
     record = diamonds["states"]
@@ -230,20 +200,24 @@ def test_a_study_name_in_several_maintenance_states_selects_none(diamonds):
         placement_bandwidth(record, "kept", study="bd-down", probabilities=())
 
 
-def test_readings_refuse_another_schema_and_a_question_the_record_lacks(failover):
-    other = {**failover, "schema": "netlab-run/0"}
+def test_readings_refuse_raw_input_and_a_question_the_record_lacks(
+    tmp_path, failover_file
+):
+    other = json.loads(failover_file.read_text())
     for read in (
         lambda record: placement_bandwidth(record, "exact_links", probabilities=()),
         lambda record: scale_worst_case(record, "margin_m3"),
         lambda record: max_scale_factor(record, "margin_m3"),
     ):
-        with pytest.raises(ValueError, match="is not a netlab-run/2 record"):
+        with pytest.raises(ValueError, match="requires a published Run"):
             read(other)
-    # A misspelled name is not a question without an answer.
-    with pytest.raises(ValueError, match="The record has no question 'drwan'"):
-        placement_bandwidth(failover, "drwan", probabilities=())
-    with pytest.raises(ValueError, match="The record has no question 'drwan'"):
-        scale_worst_case(failover, "drwan")
+    job = ModelJob("selected", FAILOVER, tmp_path / "selected.json", names="margin_m3")
+    selected = run_jobs([job])[job.row]
+    with pytest.raises(ValueError, match="The record has no question 'under_cut'"):
+        placement_bandwidth(selected, "under_cut", probabilities=())
+    with pytest.raises(ValueError, match="'drwan' names no record"):
+        scale_worst_case(selected, "drwan")
+    assert max_scale_factor(selected, "margin_m3") == Fraction(11, 10)
 
 
 # Worst case and maximum scale
@@ -259,10 +233,11 @@ def test_worst_case_is_the_least_scale_of_the_diamond(diamonds):
         1,
         [{"failure": "cut-bd", "effect": "down", "element": {"link": "bd"}}],
         Fraction(11, 10),
+        "resolution",
     )
     assert max_scale_factor(diamonds["margin"], "margin") == Fraction(11, 10)
-    healthy = cases_of(diamonds["margin"], "margin")[0]
-    assert Fraction(healthy["scale"]) == Fraction(11, 5)
+    healthy = diamonds["margin"]["margin"].cases[0]
+    assert healthy.scale == Fraction(11, 5)
 
 
 def test_a_failed_source_is_excused_in_the_margin(failover):
@@ -270,12 +245,11 @@ def test_a_failed_source_is_excused_in_the_margin(failover):
     # carries up to 66/60 and M2 up to 33/30: a physical limit of 11/10, a
     # multiple of 1/100. The healthy case reads 11/10 too, and the first case
     # wins the tie.
-    assert [case["scale"] for case in cases_of(failover, "margin_m3")] == [
-        "11/10",
-        "11/10",
-    ]
+    assert [case.scale for case in failover["margin_m3"].cases] == [
+        Fraction(11, 10)
+    ] * 2
     assert scale_worst_case(failover, "margin_m3") == WorstCase(
-        "m3", [], 0, [], Fraction(11, 10)
+        "m3", [], 0, [], Fraction(11, 10), "resolution"
     )
     assert max_scale_factor(failover, "margin_m3") == Fraction(11, 10)
 
@@ -314,21 +288,23 @@ def test_each_study_has_its_least_scale(backup):
         1,
         Fraction(28, 25),
     )
-    minima = model._scale_minima(backup, "two_sets")
-    assert minima is not None
-    (first, least), (second, other) = minima.studies
-    assert (first["name"], least) == ("mb-down", worst)
-    assert other is not None and second["name"] == other.study == "mc-down"
-    assert (other.case, other.scale) == (0, Fraction(5, 4))
+    studies = backup["two_sets"].static_studies
+    first, second = studies
+    least, other = first.worst_scale_case, second.worst_scale_case
+    assert first.name == "mb-down" and least is not None
+    assert (least.index, least.scale) == (1, Fraction(28, 25))
+    assert other is not None and second.name == other.study == "mc-down"
+    assert (other.index, other.scale) == (0, Fraction(5, 4))
+    assert model.worst_scale_case(studies) is least
 
 
 def test_a_question_where_every_scale_fits_is_refused(failover, backup):
     # A zero-rate demand fits every multiple in every case; with no up_to the
     # grid has no largest one, and NetLab-Model refuses the question at itself.
     for record in (failover, backup):
-        (outcome,) = [q for q in record["questions"] if q["name"] == "margin_zero"]
-        assert outcome["status"] == "refused"
-        (issue,) = outcome["issues"]
+        outcome = record["margin_zero"]
+        assert outcome.status == "refused"
+        (issue,) = outcome.issues
         assert (issue["rule"], issue["message"]) == (
             "invalid-question",
             "question 'margin_zero': every multiple of resolution fits in each "
@@ -341,12 +317,15 @@ def test_a_question_where_every_scale_fits_is_refused(failover, backup):
         assert max_scale_factor(record, "margin_zero") is None
 
 
-def test_worst_case_refuses_another_question_type(failover):
+def test_worst_case_refuses_another_question_type(tmp_path, failover):
     with pytest.raises(ValueError, match="is not a max_scale question"):
         scale_worst_case(failover, "under_cut")
-    with pytest.raises(ValueError, match="has no question 'absent'"):
+    with pytest.raises(ValueError, match="'absent' names no record"):
         scale_worst_case(failover, "absent")
-    assert scale_worst_case({**failover, "status": "refused"}, "margin_m3") is None
+    job = ModelJob("refused", FAILOVER, tmp_path / "refused.json", names="absent")
+    refused = run_jobs([job])[job.row]
+    assert refused.status == "refused"
+    assert scale_worst_case(refused, "margin_m3") is None
 
 
 def _damaged(record: dict, question: str, change, *, reseal: bool) -> dict:
@@ -360,19 +339,7 @@ def _damaged(record: dict, question: str, change, *, reseal: bool) -> dict:
     return damaged
 
 
-@pytest.mark.parametrize(
-    ("question", "reading"),
-    [
-        (
-            "under_cut",
-            lambda record, name: placement_bandwidth(
-                record, name, study="cut", probabilities=()
-            ),
-        ),
-        ("margin_two", scale_worst_case),
-        ("flow_cut", lambda record, _: model._checked(record)),
-    ],
-)
+@pytest.mark.parametrize("question", ["under_cut", "margin_two", "flow_cut"])
 @pytest.mark.parametrize(
     "damage",
     [
@@ -382,21 +349,27 @@ def _damaged(record: dict, question: str, change, *, reseal: bool) -> dict:
     ],
     ids=["absent", "case", "empty"],
 )
-def test_readings_refuse_a_record_whose_answer_was_changed(
-    failover, question, reading, damage
+def test_open_refuses_a_record_whose_other_answer_was_changed(
+    tmp_path, failover_file, question, damage
 ):
     # Unsealed, NetLab-Model refuses the document or the request digest no
     # longer matches it; resealed, the change leaves a document NetLab-Model
     # refuses.
-    unsealed = _damaged(failover, question, damage, reseal=False)
-    with pytest.raises(ValueError, match=f"Question '{question}': "):
-        reading(unsealed, question)
-    resealed = _damaged(failover, question, damage, reseal=True)
-    with pytest.raises(ValueError, match=f"Question '{question}': answers "):
-        reading(resealed, question)
+    assert read_run(failover_file)["healthy"].status == "answered"
+    original = json.loads(failover_file.read_text())
+    path = tmp_path / "damaged.json"
+    for reseal in (False, True):
+        path.write_text(json.dumps(_damaged(original, question, damage, reseal=reseal)))
+        with pytest.raises(ValueError, match=f"Question '{question}': answers "):
+            read_run(path)["healthy"]
 
 
-def test_the_record_binds_each_answer_to_its_question_view_and_versions(failover):
+def test_the_record_binds_each_answer_to_its_question_view_and_versions(
+    tmp_path, failover_file
+):
+    failover = json.loads(failover_file.read_text())
+    assert read_run(failover_file)["margin_m3"].status == "answered"
+
     def bind(change):
         damaged = deepcopy(failover)
         (outcome,) = [q for q in damaged["questions"] if q["name"] == "margin_m3"]
@@ -421,36 +394,38 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(failover
         (lambda doc, _: doc["answers"].append(deepcopy(doc["answers"][0])), "answers "),
         (
             lambda doc, outcome: outcome["observation"].update(kind="placement"),
-            "expected.kind does not match the observation",
+            "observation.kind expected model question type",
         ),
         (lambda doc, _: doc["answers"].__setitem__(0, deepcopy(other)), one),
     ):
-        with pytest.raises(ValueError, match=f"^Question 'margin_m3': {message}"):
-            check_observations(bind(change), complete=False)
+        path = tmp_path / "damaged.json"
+        path.write_text(json.dumps(bind(change)))
+        with pytest.raises(ValueError, match=f"Question 'margin_m3': {message}"):
+            read_run(path)
 
 
 # Lines on netlab run and netlab build
 
 
 def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
-    assert _line(diamonds["margin"], "margin") == (
+    assert _answer_line(diamonds["margin"], "margin") == (
         "scale 11/10 (worst: case 1, link bd down)"
     )
     # Each failure set and maintenance state gets its least scale.
-    assert _line(backup, "two_sets") == (
+    assert _answer_line(backup, "two_sets") == (
         "scale 28/25 (worst: case 1 under mb-down, link mb down); "
         "scale 28/25 under mb-down; scale 5/4 under mc-down"
     )
-    assert _line(failover, "margin_two") == (
+    assert _answer_line(failover, "margin_two") == (
         "no scale fits (worst: case 1 under cut, link m2 down); "
         "no scale fits under cut; no scale fits under one-link"
     )
-    assert _line(diamonds["states"], "kept") == (
+    assert _answer_line(diamonds["states"], "kept") == (
         "violated in 2 of 2 cases under bd-down during upgrade of B; "
         "violated in 1 of 2 cases under bd-down during upgrade of C"
     )
-    assert _line(failover, "flow_cut") is None
-    assert _line(failover, "healthy") is None
+    assert _answer_line(failover, "flow_cut") is None
+    assert _answer_line(failover, "healthy") is None
     # A list of maintenance records also asks with none of them done.
     assert _study_label(None, []) == " with no maintenance"
 
@@ -480,16 +455,18 @@ def test_a_line_checks_the_answer_once(tmp_path):
         },
     }
     job = ModelJob("many", document, tmp_path / "many.json", workers=1)
-    record = _completed(run_jobs([job]))["many"]
+    batch = _completed(run_jobs([job]))
     # Count NetLab-Model's check of the answers document.
     visits = Mock(wraps=nm.build_answers)
     with patch.object(nm, "build_answers", visits):
-        line = _line(record, "many")
+        record = read_run(job.output)
+        line = _answer_line(record, "many")
         assert visits.call_count == 1
-        # The command checks the row once and prints its line from that check.
+        # Displaying the published run and reading it again from memory reuse its check.
         visits.reset_mock()
-        _show_jobs([job], {"many": record}, identify_rows=False)
-        assert visits.call_count == 1
+        _show_jobs([job], batch, identify_rows=False)
+        assert max_scale_factor(record, "many") is None
+        assert visits.call_count == 0
     assert line.split("; ") == [
         "no scale fits (worst: case 1 under loss-00, link ab down)",
         *(f"no scale fits under {name}" for name in names),
@@ -499,15 +476,17 @@ def test_a_line_checks_the_answer_once(tmp_path):
 def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
     # The verdict follows the module's violating cases. The healthy reference
     # is judged even when no draw lands on it.
-    assert _line(failover, "reference_lost") == (
+    assert _answer_line(failover, "reference_lost") == (
         "violated in the healthy reference (all 4 draws held)"
     )
-    assert _line(failover, "no_draws_lost") == (
+    assert _answer_line(failover, "no_draws_lost") == (
         "violated in the healthy reference (0 draws)"
     )
-    assert _line(failover, "no_draws") == "held in the healthy reference (0 draws)"
-    assert _line(failover, "drawn") == "held in 4 of 4 draws"
-    assert _line(failover, "sampled_links") == "violated in 11 of 16 draws"
+    assert (
+        _answer_line(failover, "no_draws") == "held in the healthy reference (0 draws)"
+    )
+    assert _answer_line(failover, "drawn") == "held in 4 of 4 draws"
+    assert _answer_line(failover, "sampled_links") == "violated in 11 of 16 draws"
 
 
 def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):

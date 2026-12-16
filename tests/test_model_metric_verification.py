@@ -5,16 +5,23 @@ import os
 import re
 import subprocess
 import sys
-from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
+import yaml
 
 from dev import verify_metrics
 from dev.verify_metrics import diamond, verify_seeds, verify_subsets, verify_variants
-from netlab.jobs import ModelJob, run_jobs
-from netlab.metrics.model import PlacementBandwidth, placement_bandwidth
+from netlab import ModelJob, read_run, run_jobs
+from netlab.artifacts import fingerprint
+from netlab.metrics.model import (
+    EquipmentTotals,
+    PlacementBandwidth,
+    equipment_totals,
+    placement_bandwidth,
+)
+from netlab.results import Quantity
 from tests.record_samples import answer_of
 
 
@@ -36,6 +43,9 @@ def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
         Path(sys.executable).parent.parent, target_is_directory=True
     )
     (tmp_path / "dev").symlink_to(root / "dev", target_is_directory=True)
+    # Keep the documented subprocess independent of pre-existing bytecode.
+    pycache = tmp_path / "empty-cache"
+    pycache.mkdir()
     result = subprocess.run(
         ["bash", "-eu"],
         cwd=tmp_path,
@@ -43,13 +53,36 @@ def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
         capture_output=True,
         text=True,
         timeout=20,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        env={
+            **os.environ,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPYCACHEPREFIX": str(pycache),
+        },
     )
     assert result.returncode == 0, result.stderr
-    report = json.loads((tmp_path / "build/live-metrics/verification.json").read_text())
+    assert not any(pycache.iterdir())
+    output = tmp_path / "build/live-metrics"
+    report = json.loads((output / "verification.json").read_text())
     assert report["subsets"] == {"cuts": 16, "weight": 136, "area": 5 / 32}
     assert report["scale"] == {"scale": "3/8"}
     assert report["seeds"]["paired"]["n"] == 5
+    rows = {
+        "weighted-cuts",
+        "scale",
+        "priorities",
+        "pairwise",
+        "combine",
+        "bidirectional",
+        "baseline-only",
+        "disconnected",
+    } | {
+        f"{design}-{seed}"
+        for design in ("baseline", "upgraded", "lean")
+        for seed in range(101, 106)
+    }
+    assert {path.name for path in output.glob("*.run.json")} == {
+        f"{row}.run.json" for row in rows
+    }
 
 
 def test_verifier_exercises_the_discriminating_model_variants(tmp_path):
@@ -70,6 +103,44 @@ def test_verifier_reports_five_matched_seeds(tmp_path):
     result = verify_seeds(tmp_path)
     assert result["seeds"] == result["paired"]["n"] == 5
     assert result["designs"] == ["baseline", "upgraded", "lean"]
+
+
+def test_reopened_capture_and_equipment_pricing_hold_together(tmp_path):
+    sim = pytest.importorskip("netlab_sim.frontend")
+    model = Path(__file__).parent / "data/models/timed_outage.yaml"
+    document = yaml.safe_load(model.read_text(encoding="utf-8"))
+    document["components"] = {
+        "chassis": {"capex": 3, "power": 1.25, "power_max": 1.25},
+        "optic": {"capex": 2.5, "power": 0.75, "power_max": 0.75},
+    }
+    for node in document["network"]["nodes"].values():
+        node["hardware"] = {"component": "chassis"}
+    document["network"]["links"]["wire"]["hardware"] = {"component": "optic"}
+    job = ModelJob(
+        "captures",
+        document,
+        tmp_path / "captures.run.json",
+        workers=1,
+        price_equipment=True,
+        time_outputs=sim.Outputs(tables_at=(Fraction(1, 2), 3)),
+    )
+    run_jobs([job])
+    result = read_run(job.output)
+    assert equipment_totals(result) == EquipmentTotals(Fraction(11), Fraction(4))
+    (study,) = result["timed"].time_studies
+    (observed,) = study.runs
+    assert observed.lost == Quantity(Fraction(4), ("Gb/s", "s"))
+    assert observed.convergence == Quantity(Fraction(3), "s")
+    captures = observed.tables_at
+    assert captures is not None
+    assert [(entry.instant, entry.status) for entry in captures] == [
+        (Quantity(Fraction(1, 2), "s"), "recorded"),
+        (Quantity(Fraction(3), "s"), "recorded"),
+    ]
+    wire = json.loads(job.output.read_text(encoding="utf-8"))
+    assert [entry.table for entry in captures] == [
+        entry["name"] for entry in wire["provenance"]["time_captures"]
+    ]
 
 
 def test_verification_does_not_replace_a_report_after_a_failed_check(
@@ -110,7 +181,8 @@ def test_fresh_results_preserve_exact_units_and_reference_accounting(tmp_path):
     job = ModelJob(
         "units", doc, tmp_path / "units.json", names=("placement",), workers=1
     )
-    record = run_jobs([job])[job.row]
+    result = run_jobs([job])[job.row]
+    record = json.loads(job.output.read_text(encoding="utf-8"))
     answer = answer_of(record, "placement")
     assert answer["q"] == "1/256" and answer["rate_unit"] == "Gb/s"
     (study,) = answer["result"]["studies"]
@@ -140,7 +212,7 @@ def test_fresh_results_preserve_exact_units_and_reference_accounting(tmp_path):
     # Only the actual 1/4 chance of the healthy case contributes to the area.
     p = (Fraction(1, 4), Fraction(1, 2))
     assert placement_bandwidth(
-        record, "placement", probabilities=p
+        read_run(job.output), "placement", probabilities=p
     ) == PlacementBandwidth(
         Fraction(600),
         "Gb/s",
@@ -148,23 +220,33 @@ def test_fresh_results_preserve_exact_units_and_reference_accounting(tmp_path):
         {p[0]: 1.0, p[1]: 0.0},
         None,
     )
-    incomplete = deepcopy(record)
-    incomplete_answer = answer_of(incomplete, "placement")
-    incomplete_answer["result"]["studies"][0]["cases"][1].pop("demands")
+    outcome = result["placement"]
+    assert [case.delivered["d"].amount for case in outcome.cases] == [600, 0, 0]
+    answer["result"]["studies"][0]["cases"][1].pop("demands")
+    (question,) = record["questions"]
+    question["expected"]["answer_sha256"] = fingerprint(
+        question["observation"]["document"]
+    )
+    record.pop("content_sha256")
+    record["content_sha256"] = fingerprint(record)
+    job.output.write_text(json.dumps(record), encoding="utf-8")
     # A case without its readings fails NetLab-Model's check of the document.
     with pytest.raises(
         ValueError,
-        match="^Question 'placement': answers /answers/0/result/studies/0/cases/1",
+        match="Question 'placement': answers /answers/0/result/studies/0/cases/1",
     ):
-        placement_bandwidth(incomplete, "placement", probabilities=())
+        read_run(job.output)
 
 
 @pytest.mark.parametrize(
     "levels", ["0.9", [True], [0], [1.5], [float("nan")], [None], 0.9]
 )
-def test_placement_bandwidth_takes_stated_levels_in_the_unit_interval(levels):
-    # Checked before the record is read: no level is assumed or skipped.
+def test_placement_bandwidth_takes_stated_levels_in_the_unit_interval(tmp_path, levels):
+    source = Path(__file__).parent / "data/models/placement_diamond.yaml"
+    job = ModelJob("levels", source, tmp_path / "levels.json", names="cut", workers=1)
+    result = run_jobs([job])[job.row]
+    assert placement_bandwidth(result, "cut", probabilities=(1,)) is not None
     with pytest.raises(ValueError, match=r"levels in \(0, 1\]"):
-        placement_bandwidth({}, "q", probabilities=levels)
+        placement_bandwidth(result, "cut", probabilities=levels)
     with pytest.raises(TypeError, match="probabilities"):
-        placement_bandwidth({}, "q")  # pyright: ignore[reportCallIssue]
+        placement_bandwidth(result, "cut")  # pyright: ignore[reportCallIssue]

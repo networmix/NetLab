@@ -3,39 +3,106 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import sys
-from fractions import Fraction
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from .log_config import configure_from_env, set_global_log_level
 
 if TYPE_CHECKING:
-    from .jobs import JobRecord, ModelJob
-    from .metrics.model import Checked, DelayCase, WorstCase
+    from .jobs import JobEvent, ModelJob
+    from .metrics.model import StaticStudy
+    from .results import Case, Delay, Issue, Run
 
-_DEADLINE = (
-    "The timeout applies to TopoGen recipe execution and to the model job. "
-    "The project's Python generator runs before these stages."
-)
 _RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
 
 
-def _issue_text(issue: dict) -> str:
-    message = issue.get("message", issue["rule"])
-    places = [
-        f"{place['source']}:{place['line']}:{place['column']}"
-        if place["line"]
-        else place["source"]
-        for place in issue.get("places", ())
-    ]
-    return f"{message} ({', '.join(places)})" if places else message
+class _Usage(Exception):
+    def __init__(self, parser: _Parser, message: str) -> None:
+        super().__init__(message)
+        self.parser = parser
 
 
-def _element_text(element: dict) -> str:
-    """A recorded element, such as ``link bd`` or ``link fan between B and C``."""
+class _Help(Exception):
+    def __init__(self, parser: _Parser) -> None:
+        self.parser = parser
+
+
+class _Parser(argparse.ArgumentParser):
+    command: str | None = None
+
+    def error(self, message: str) -> NoReturn:
+        raise _Usage(self, message)
+
+    def print_help(self, file: Any = None) -> NoReturn:
+        raise _Help(self)
+
+
+@dataclass(frozen=True)
+class _Diagnostic:
+    issue: Issue
+    job: ModelJob | None = None
+    question: str | None = None
+    source: Path | None = None
+    window: dict[str, Any] | None = None
+
+    def text(self, *, identify_rows: bool = False) -> str:
+        places = [
+            f"{place['source']}:{place['line']}:{place['column']}"
+            if place["line"]
+            else place["source"]
+            for place in self.issue.get("places", ())
+        ]
+        if (
+            not places
+            and self.source is not None
+            and (self.job is None or self.job.time_seed is not None)
+        ):
+            places.append(str(self.source))
+        prefix = ""
+        if self.job is not None and (identify_rows or self.job.time_seed is not None):
+            prefix = f"{self.job.row}: "
+        if self.question is not None:
+            prefix += f"{self.question}: "
+        message = self.issue.get("message") or self.issue["rule"]
+        location = f" ({', '.join(places)})" if places else ""
+        return f"{prefix}{message}{location}"
+
+    def view(self) -> dict:
+        from .views import issues_view
+
+        (result,) = issues_view((self.issue,))
+        if self.job is not None:
+            result["row"] = self.job.row
+            if self.job.time_seed is not None:
+                result["seed"] = str(self.job.time_seed)
+        if self.question is not None:
+            result["question"] = self.question
+        if self.source is not None:
+            result["source"] = str(self.source)
+        if self.window is not None:
+            result["window"] = self.window
+        return result
+
+
+@dataclass
+class _Reply:
+    code: int = 0
+    data: dict | None = None
+    issues: list[_Diagnostic] = field(default_factory=list)
+
+
+def _problem(code: int, rule: str, message: str, *, data: dict | None = None) -> _Reply:
+    return _Reply(code, data, [_Diagnostic({"rule": rule, "message": message})])
+
+
+def _element_text(element: Mapping[str, Any]) -> str:
+    """Format a public element such as a link and its endpoints."""
     (kind, name), *details = element.items()
     text = f"{kind} {name}"
     for key, value in details:
@@ -47,30 +114,24 @@ def _element_text(element: dict) -> str:
     return text
 
 
-def _study_label(name: str | None, state: list) -> str:
-    """The failure set and maintenance state that tell a question's studies apart."""
+def _study_label(
+    name: str | None, state: Sequence[tuple[str, str, str | Mapping[str, Any]]]
+) -> str:
     tasks = ", ".join(
         f"{task} of " + (target if isinstance(target, str) else _element_text(target))
         for task, _, target in state
     )
     label = (f" under {name}" if name else "") + (f" during {tasks}" if tasks else "")
-    # A question without failures may also ask in the state with no maintenance.
     return label or " with no maintenance"
 
 
-def _verdict_text(answer: dict, study: dict, judged: list[dict]) -> str:
-    """A study's verdict from its violating cases, with its cases or draws."""
-    broken = {
-        row["case"]
-        for row in answer.get("violations", ())
-        if (row["study"], row["state"]) == (study["name"], study["state"])
-    }
+def _placement_text(study: StaticStudy) -> str:
+    judged, broken = study.judged_cases, study.violated_cases
     verdict = "violated" if broken else "held"
-    if study["kind"] == "drawn":
-        draws = sum(case["occurrences"] for case in judged)
-        lost = sum(case["occurrences"] for case in judged if case["index"] in broken)
-        if judged[0]["index"] in broken or not draws:
-            # The healthy reference is judged even when no draw lands on it.
+    if study.iterations is not None:
+        draws = study.iterations
+        lost = sum(case.weight for case in broken)
+        if (broken and broken[0].index == 0) or not draws:
             if not draws:
                 count = "0 draws"
             elif lost:
@@ -81,102 +142,81 @@ def _verdict_text(answer: dict, study: dict, judged: list[dict]) -> str:
         return f"{verdict} in {lost if broken else draws} of {draws} draws"
     if len(judged) == 1:
         return verdict
-    lost = sum(case["index"] in broken for case in judged)
-    return f"{verdict} in {lost if broken else len(judged)} of {len(judged)} cases"
+    count = len(broken) if broken else len(judged)
+    return f"{verdict} in {count} of {len(judged)} cases"
 
 
-def _scale_text(worst: WorstCase | None) -> str:
+def _scale_text(worst: Case | None) -> str:
     if worst is None:
         return "every multiple fits"
-    return "no scale fits" if worst.scale is None else f"scale {worst.scale}"
+    scale, stop = worst.scale, worst.stop_reason
+    if stop in ("up_to", "offer_range"):
+        text = "no scale fits" if scale is None else f"scale at least {scale}"
+        return f"{text} ({stop})"
+    return "no scale fits" if scale is None else f"scale {scale}"
 
 
-def _causes_text(causes: list[dict]) -> str:
+def _causes_text(case: Case) -> str:
     return (
         ", ".join(
-            f"{_element_text(cause['element'])} {cause['effect']}" for cause in causes
+            f"{_element_text(cause['element'])} {cause['effect']}"
+            for cause in case.causes
         )
         or "no failure"
     )
 
 
-def _delay_text(worst: DelayCase | None, answer: dict) -> str:
-    """The case and group with the least share within the delay bound, in rate units."""
-    if worst is None:
-        return ""
-    q, rate, time = (
-        Fraction(answer["q"]),
-        answer["rate_unit"],
-        answer["result"]["time_unit"],
-    )
-    group = "" if worst.key is None else f" for {worst.key}"
+def _delay_text(case: Case, delay: Delay) -> str:
+    assert delay.within is not None and delay.offered is not None
+    group = "" if delay.key is None else f" for {delay.key}"
     return (
-        f" (worst: case {worst.case}, {_causes_text(worst.causes)}; "
-        f"{worst.within * q} of {worst.offered * q} {rate}{group} "
-        f"within {worst.limit} {time})"
+        f" (worst: case {case.index}, {_causes_text(case)}; "
+        f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
+        f"within {delay.limit.amount} {delay.limit.unit})"
     )
 
 
-def _answer_line(
-    record: dict, outcome: dict, checked: Checked | None = None
-) -> str | None:
-    """A placement verdict or a max_scale answer in one line; ``None`` for others.
+def _answer_line(result: Run, name: str) -> str | None:
+    """Render a checked placement verdict or scale in one line."""
+    from .metrics.model import worst_scale_case
 
-    The record is checked first, unless ``checked`` holds the result of that
-    check; the line then reads each study's validated cases once.
-    """
-    from .metrics.model import (
-        _answered,
-        _checked,
-        _delay_cases,
-        _judged,
-        _least,
-        _scale_minima,
-    )
-
-    if checked is None:
-        checked = _checked(record)
-    if checked is None or outcome["status"] != "answered":
+    outcome = result.get(name)
+    if outcome is None or outcome.status != "answered":
         return None
-    name, kind = outcome["name"], outcome["observation"]["kind"]
-    if kind == "placement":
-        answered = _answered(record, name, "placement", checked)
-        assert answered is not None
-        answer = answered.answer
-        # A bounded placement keeps its verdict; one without bounds has none.
-        if "verdict" not in answer:
-            return None
-        several = len(answered.studies) > 1
-        delays = "delay_bounds" in answer["result"]
+    if outcome.type == "placement" and outcome.verdict is not None:
+        studies = outcome.static_studies
         texts = []
-        for index, study in enumerate(answered.studies):
-            judged = _judged(study)
-            text = _verdict_text(answer, study, judged)
-            if delays and len(judged) > 1:
-                worst = _least(_delay_cases(answered, index))
-                text += _delay_text(worst, answer)
+        for study in studies:
+            text = _placement_text(study)
+            if (
+                len(study.judged_cases) > 1
+                and study.worst_delay_case is not None
+                and study.worst_delay is not None
+            ):
+                text += _delay_text(study.worst_delay_case, study.worst_delay)
             texts.append(
-                text + (_study_label(study["name"], study["state"]) if several else "")
+                text
+                + (_study_label(study.name, study.state) if len(studies) > 1 else "")
             )
         return "; ".join(texts)
-    if kind != "max_scale":
+    if outcome.type != "max_scale":
         return None
-    minima = _scale_minima(record, name, checked)
-    if minima is None:
-        return None
-    worst = minima.worst
+    studies = outcome.static_studies
+    worst = worst_scale_case(studies)
     text = _scale_text(worst)
-    several = len(minima.studies) > 1
-    if minima.judged > 1:
-        where = f"case {worst.case}" + (
-            _study_label(worst.study, worst.state) if several else ""
-        )
-        text += f" (worst: {where}, {_causes_text(worst.causes)})"
+    several = len(studies) > 1
+    if worst is not None and (
+        several or any(len(study.judged_cases) > 1 for study in studies)
+    ):
+        where = f"case {worst.index}"
+        if several:
+            where += _study_label(worst.study, worst.state)
+        text += f" (worst: {where}, {_causes_text(worst)})"
     if several:
-        # The least scale of each failure set and maintenance state.
         text += "".join(
-            f"; {_scale_text(least)}" + _study_label(study["name"], study["state"])
-            for study, least in minima.studies
+            f"; {_scale_text(study.worst_scale_case)}"
+            + _study_label(study.name, study.state)
+            for study in studies
         )
     return text
 
@@ -204,303 +244,435 @@ def _model_inputs(source: Path, *, build: bool, directory: bool) -> list[Path]:
     return paths
 
 
-def _seeded_models(
-    path: Path, names: tuple[str, ...], seeds: list[int]
-) -> dict[int, dict]:
-    """One effective model document per seed, each drawn time question reseeded.
+def _source(job: ModelJob) -> Path | None:
+    path = job.recipe if isinstance(job.recipe, Path) else job.model
+    return path if isinstance(path, Path) else None
 
-    The selected drawn time questions (all questions when none is selected)
-    draw with the seed; every other question, and a gate a plan asks, keeps
-    the seed its model writes.
-    """
-    from netlab_model import State, model_document, read_model
 
-    model = read_model(path)
-    selected = set(names) or set(model.questions.addresses)
-    kinds = model.questions.column("type")
-    iterations = model.questions.get_column("iterations")
-    drawn = [
-        name
-        for row, name in enumerate(model.questions.addresses)
-        if name in selected
-        and kinds.value_at(row) == "loss_over_time"
-        and iterations is not None
-        and iterations.state[row] == State.STATED
-    ]
-    if not drawn:
-        raise ValueError("--seeds requires a selected drawn time question")
-    documents = {}
-    for seed in seeds:
-        seeded = model
-        for name in drawn:
-            seeded = seeded.with_seed(name, seed)
-        documents[seed] = model_document(seeded)
-    return documents
+def _row_diagnostics(
+    job: ModelJob, result: Run, *, include_windows: bool = False
+) -> Iterator[_Diagnostic]:
+    source = _source(job)
+    for issue in result.issues:
+        yield _Diagnostic(issue, job, source=source)
+    for name in result:
+        outcome = result[name]
+        if outcome.status != "answered":
+            issues = outcome.issues or (
+                {
+                    "rule": "missing_input",
+                    "message": f"missing answers: {', '.join(outcome.missing_inputs)}",
+                    "names": list(outcome.missing_inputs),
+                },
+            )
+            for issue in issues:
+                yield _Diagnostic(issue, job, name, source)
+        elif outcome.type == "loss_over_time":
+            detail = None
+            for study_index, study in enumerate(outcome.time_studies):
+                for run_index, run in enumerate(study.runs):
+                    if run.complete:
+                        continue
+                    window = None
+                    if include_windows:
+                        from .views import json_value, outcome_view
+
+                        if detail is None:
+                            detail = outcome_view(outcome, detail=True)["time_studies"]
+                        header = detail[study_index]
+                        window = {
+                            **header["runs"][run_index],
+                            "seed": header["seed"],
+                            "lost": json_value(run.lost),
+                        }
+                    yield _Diagnostic(
+                        {"rule": "incomplete-window", "message": run.status},
+                        job,
+                        name,
+                        source,
+                        window,
+                    )
 
 
 def _show_jobs(
-    jobs: list[ModelJob], records: dict[str, JobRecord], *, identify_rows: bool
+    jobs: Sequence[ModelJob], batch: Mapping[str, Run], *, identify_rows: bool
 ) -> None:
-    from .metrics.model import _checked
-    from .run_record import _complete_time_window, _time_runs
-
     unsuccessful = False
     for job in jobs:
-        record = records[job.row]
-        prefix = f"{job.row}: " if identify_rows else ""
-        # Each completed record is checked once, before any of its lines.
-        try:
-            checked, failure = _checked(record), None
-        except ValueError as error:
-            checked, failure = None, error
+        result = batch[job.row]
         print(job.output)
-        unsuccessful |= record["status"] != "completed"
-        for issue in record["issues"]:
-            print(f"{prefix}{_issue_text(issue)}", file=sys.stderr)
-        if failure is not None:
+        unsuccessful |= result.status != "completed"
+        for diagnostic in _row_diagnostics(job, result):
+            print(diagnostic.text(identify_rows=identify_rows), file=sys.stderr)
             unsuccessful = True
-            print(f"{prefix}{failure}", file=sys.stderr)
-            continue
-        for question in record["questions"]:
-            name, status = question["name"], question["status"]
-            if status != "answered":
-                unsuccessful = True
-                details = [_issue_text(issue) for issue in question["issues"]]
-                message = ", ".join(details or question["missing_inputs"]) or status
-                print(f"{prefix}{name}: {message}", file=sys.stderr)
-            elif (answer := question["observation"])["kind"] == "loss_over_time":
-                for _, row in _time_runs(answer):
-                    if not _complete_time_window(row):
-                        unsuccessful = True
-                        print(
-                            f"{prefix}{name}: {row['run']['status']}", file=sys.stderr
-                        )
-            elif checked is not None:
-                try:
-                    line = _answer_line(record, question, checked)
-                except ValueError as error:
-                    unsuccessful = True
-                    print(f"{prefix}{name}: {error}", file=sys.stderr)
-                    continue
-                if line:
-                    print(f"{prefix}{name}: {line}")
+        prefix = f"{job.row}: " if identify_rows or job.time_seed is not None else ""
+        for name in result:
+            if line := _answer_line(result, name):
+                outcome = result[name]
+                if job.time_seed is not None and outcome.failure_seeds:
+                    seeds = ", ".join(
+                        str(seed) if seed is not None else "exact"
+                        for seed in outcome.failure_seeds
+                    )
+                    line += f" [draw seeds: {seeds}]"
+                print(f"{prefix}{name}: {line}")
     if unsuccessful:
         raise SystemExit(1)
 
 
-def _cmd_model(args: argparse.Namespace) -> None:
+def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
     from .jobs import ModelJob, run_jobs
+    from .pipeline import InputError, preview
+    from .run_record import PublicationError
 
-    parser: argparse.ArgumentParser = args.parser
-    source: Path = args.source
     build = args.command == "build"
-    seeds = getattr(args, "seeds", ())
-    names = tuple(getattr(args, "questions", ()))
-    deadline: float | None = args.deadline
-    if args.jobs < 1:
-        parser.error("--jobs requires a positive integer")
-    if deadline is not None and (not math.isfinite(deadline) or deadline <= 0):
-        parser.error("--deadline requires a finite positive number")
-
-    try:
-        directory = source.is_dir()
-        if directory and seeds:
-            parser.error("--seeds requires a single model file, not a directory")
-        if any(seed < 0 for seed in seeds) or len(set(seeds)) != len(seeds):
-            parser.error("--seeds requires distinct non-negative integers")
-        paths = _model_inputs(source, build=build, directory=directory)
-        jobs = []
-        for path in paths:
-            stem = path.stem.removesuffix(".recipe") if build else path.stem
-            if seeds:
-                for seed, document in _seeded_models(path, names, seeds).items():
-                    row = f"{stem}__seed{seed}"
-                    jobs.append(
-                        ModelJob(
-                            row=row,
-                            model=document,
-                            output=args.output_dir / f"{row}.run.json",
-                            names=names,
-                            timeout=deadline,
-                            coordinates={"seed": seed},
-                        )
-                    )
-                continue
+    source: Path = args.source
+    seeds: tuple[int, ...] = tuple(args.seeds) if not build else ()
+    directory = source.is_dir()
+    if directory and seeds:
+        args.parser.error("--seeds requires a single model file, not a directory")
+    if any(seed < 0 for seed in seeds) or len(set(seeds)) != len(seeds):
+        args.parser.error("--seeds requires distinct non-negative integers")
+    paths = _model_inputs(source, build=build, directory=directory)
+    jobs = []
+    for path in paths:
+        stem = path.stem.removesuffix(".recipe") if build else path.stem
+        for seed in seeds or (None,):
+            row = stem if seed is None else f"{stem}__seed{seed}"
             jobs.append(
                 ModelJob(
-                    row=stem,
+                    row=row,
                     model={} if build else path,
-                    output=args.output_dir / f"{stem}.run.json",
-                    names=names,
-                    timeout=deadline,
+                    output=args.output_dir / f"{row}.run.json",
+                    names=() if build else tuple(args.questions),
+                    timeout=args.deadline,
+                    recipe=path if build else (),
+                    coordinates={} if seed is None else {"seed": seed},
+                    time_seed=seed,
                 )
             )
-        if build:
-            from .pipeline import _public_steps, run_pipeline
-
-            records = run_pipeline(
-                zip(jobs, paths, strict=True),
-                steps=_public_steps(),
-                processes=args.jobs,
-                build_timeout=deadline,
+    if seeds:
+        try:
+            preview(jobs[0])
+        except InputError as error:
+            return _Reply(
+                2,
+                issues=[
+                    _Diagnostic(
+                        {
+                            **issue,
+                            "message": "--seeds requires a selected drawn time question",
+                        }
+                        if issue["rule"] == "time-seed"
+                        else issue,
+                        jobs[0],
+                        source=source,
+                    )
+                    for issue in error.issues
+                ],
             )
-        else:
-            records = run_jobs(jobs, processes=args.jobs)
-        _show_jobs(jobs, records, identify_rows=directory or build)
+
+    published: dict[str, str | None] = {}
+
+    def on_event(event: JobEvent) -> None:
+        if event.kind == "published":
+            published[event.row] = event.status
+
+    def committed() -> dict:
+        return {
+            "rows": [
+                {
+                    "row": job.row,
+                    "status": published[job.row],
+                    "output": str(job.output),
+                }
+                for job in jobs
+                if job.row in published
+            ]
+        }
+
+    try:
+        batch = run_jobs(
+            jobs,
+            processes=args.jobs,
+            build_timeout=args.deadline if build else None,
+            inputs=(*paths, *args.input) if build and args.input else None,
+            on_event=on_event if machine else None,
+        )
     except KeyboardInterrupt:
-        print("Interrupted", file=sys.stderr)
-        raise SystemExit(130) from None
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
+        return _problem(
+            130, "interrupted", "Interrupted", data=committed() if machine else None
+        )
+    except (OSError, PublicationError) as error:
+        return _problem(
+            1, "publication", str(error), data=committed() if published else None
+        )
+
+    if not machine:
+        _show_jobs(jobs, batch, identify_rows=directory or build or bool(seeds))
+        return _Reply()
+
+    from .views import run_view
+
+    issues = [
+        issue
+        for job in jobs
+        for issue in _row_diagnostics(job, batch[job.row], include_windows=True)
+    ]
+    failed = bool(issues) or any(row.status != "completed" for row in batch.values())
+    return _Reply(
+        int(failed),
+        {
+            "rows": [
+                {**run_view(batch[job.row]), "output": str(job.output)} for job in jobs
+            ]
+        },
+        issues,
+    )
 
 
-def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="netlab", description="NetLab CLI")
-    ap.add_argument(
+def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
+    from netlab_model import question_order
+
+    from .jobs import ModelJob
+    from .pipeline import InputError, preview
+    from .topology import topology
+    from .views import topology_view
+
+    source: Path = args.source
+    job = ModelJob(
+        row=source.stem,
+        model={} if args.recipe else source,
+        output=Path(),
+        recipe=source if args.recipe else (),
+        timeout=args.deadline,
+    )
+    try:
+        model = preview(job, build_timeout=args.deadline, inputs=(source, *args.input))
+    except InputError as error:
+        code = 1 if any(issue["rule"] == "timeout" for issue in error.issues) else 2
+        return _Reply(
+            code, issues=[_Diagnostic(issue, source=source) for issue in error.issues]
+        )
+    except RuntimeError as error:
+        return _problem(1, "execution", str(error))
+    table = model.questions
+    indices = {name: index for index, name in enumerate(table.addresses)}
+    questions = [
+        {"name": name, "type": table.column("type").value_at(indices[name])}
+        for name in question_order(model)
+    ]
+    if not machine:
+        print(f"Checked {source}")
+        for question in questions:
+            print(f"{question['name']}: {question['type']}")
+        return _Reply()
+    return _Reply(
+        data={"questions": questions, "topology": topology_view(topology(model))}
+    )
+
+
+def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from .run_record import read_run
+    from .views import case_view, outcome_view, run_view, timeline_view
+
+    if args.question is None and (args.case is not None or args.timeline is not None):
+        args.parser.error("--case and --timeline require --question")
+    run = read_run(args.source)
+    if args.question is None:
+        return _Reply(data=run_view(run, detail=True))
+    try:
+        outcome = run[args.question]
+    except KeyError:
+        raise ValueError(
+            f"{args.source}: no recorded question {args.question!r}"
+        ) from None
+    data = {
+        "row": run.row,
+        "content_sha256": run.content_sha256,
+        "question": outcome_view(
+            outcome, detail=args.case is None and args.timeline is None
+        ),
+    }
+    if args.case is not None:
+        data["case"] = case_view(outcome, args.case, include_topology=True)
+    if args.timeline is not None:
+        data["timeline"] = timeline_view(outcome, *args.timeline)
+    return _Reply(data=data)
+
+
+def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from .plan import read_plan
+    from .run_record import read_run
+    from .study import compare
+    from .views import comparison_view
+
+    plan = read_plan(
+        args.plan, inputs=tuple(args.input), expected_sha256=args.plan_sha256
+    )
+    runs = {}
+    for path in args.runs:
+        run = read_run(path)
+        if run.row is None:
+            raise ValueError(f"{path}: the Run has no row name")
+        if run.row in runs:
+            raise ValueError(f"{path}: duplicate row name: {run.row!r}")
+        runs[run.row] = run
+    return _Reply(data=comparison_view(compare(plan, runs), plan=plan))
+
+
+def _parser() -> _Parser:
+    parser = _Parser(prog="netlab", description="NetLab CLI", allow_abbrev=False)
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
         help="Enable debug logging (overrides NETLAB_LOG_LEVEL)",
     )
-    sub = ap.add_subparsers(dest="command", required=True)
-
-    ap_run = sub.add_parser("run", help="Run questions from authored model documents")
-    ap_build = sub.add_parser(
-        "build", help="Build and answer models from TopoGen recipes"
+    parser.add_argument(
+        "--json", action="store_true", help="Write one JSON response to stdout"
     )
-    for parser, source in ((ap_run, "MODEL_OR_DIR"), (ap_build, "RECIPE_OR_DIR")):
-        parser.add_argument("source", type=Path, metavar=source)
-        parser.add_argument("--output-dir", type=Path, required=True)
-        parser.add_argument(
-            "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
-        )
-        parser.add_argument(
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def command(
+        name: str,
+        handler: Callable[[argparse.Namespace, bool], _Reply],
+        help_text: str,
+    ) -> _Parser:
+        child = cast(_Parser, sub.add_parser(name, help=help_text, allow_abbrev=False))
+        child.command = name
+        child.set_defaults(func=handler, parser=child)
+        return child
+
+    def deadline(child: _Parser) -> None:
+        child.add_argument(
             "--deadline",
             type=float,
             metavar="SECONDS",
-            help="Time limit for each worker task, including each build and answer stage",
+            help="Time limit for each build or answer stage",
         )
-        parser.set_defaults(func=_cmd_model, parser=parser)
-    ap_run.add_argument("--question", action="append", default=[], dest="questions")
-    ap_run.add_argument(
+
+    def inputs(child: _Parser) -> None:
+        child.add_argument(
+            "--input",
+            type=Path,
+            action="append",
+            default=[],
+            metavar="PATH",
+            help="Permit reading this input path (repeat for each dependency)",
+        )
+
+    run = command("run", _cmd_model, "Run questions from authored model documents")
+    build = command("build", _cmd_model, "Build and answer models from TopoGen recipes")
+    for child, source in ((run, "MODEL_OR_DIR"), (build, "RECIPE_OR_DIR")):
+        child.add_argument("source", type=Path, metavar=source)
+        child.add_argument("--output-dir", type=Path, required=True)
+        child.add_argument(
+            "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
+        )
+        deadline(child)
+    run.add_argument("--question", action="append", default=[], dest="questions")
+    run.add_argument(
         "--seeds",
         type=int,
         nargs="+",
         default=(),
         metavar="SEED",
-        help="Run one row per seed of a single model file, its drawn time questions "
-        "reseeded in the row's model",
+        help="Run one row per seed, reseeding selected drawn time questions",
+    )
+    inputs(build)
+
+    check = command("check", _cmd_check, "Validate a model or recipe without solving")
+    check.add_argument("source", type=Path, metavar="FILE")
+    check.add_argument("--recipe", action="store_true")
+    deadline(check)
+    inputs(check)
+
+    inspect = command("inspect", _cmd_inspect, "Open a checked run record")
+    inspect.add_argument("source", type=Path, metavar="RUN")
+    inspect.add_argument("--question", metavar="SELECTOR")
+    selection = inspect.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--case", type=int, metavar="OFFSET", help="Select a static case by position"
+    )
+    selection.add_argument(
+        "--timeline",
+        type=int,
+        nargs=2,
+        metavar=("STUDY_INDEX", "RUN_INDEX"),
+        help="Select a time run by study and run positions",
     )
 
-    ap_auto = sub.add_parser(
-        "autoresearch",
-        help="Search model variants",
-        description=(
-            "Propose, run and score model variants or sweep template parameters."
-        ),
+    comparison = command(
+        "compare", _cmd_compare, "Compare runs against an independently pinned plan"
     )
-    auto_sub = ap_auto.add_subparsers(dest="auto_command", required=True)
-    from .autoresearch.backend import SUPPORTED_BACKENDS
-    from .autoresearch.cli import autoresearch_init, autoresearch_run
+    comparison.add_argument("plan", type=Path, metavar="PLAN")
+    comparison.add_argument("runs", type=Path, nargs="+", metavar="RUN")
+    comparison.add_argument("--plan-sha256", required=True, metavar="HEX")
+    inputs(comparison)
+    return parser
 
-    ap_auto_init = auto_sub.add_parser(
-        "init", help="Create a project whose parameters are a model's vars"
-    )
-    ap_auto_init.add_argument("base_model", type=Path, help="Model file to vary")
-    ap_auto_init.add_argument(
-        "--output", type=Path, required=True, help="New project directory"
-    )
-    ap_auto_init.add_argument(
-        "--question",
-        default=None,
-        help="max_scale question to maximize when the model has several",
-    )
-    ap_auto_init.set_defaults(func=autoresearch_init)
 
-    ap_auto_run = auto_sub.add_parser(
-        "run", help="Propose, run and score candidates; resumes from the log"
-    )
-    ap_auto_run.add_argument("project_dir", type=Path, help="Project directory")
-    ap_auto_run.add_argument(
-        "--backend",
-        default="mock",
-        choices=SUPPORTED_BACKENDS,
-        help="Proposal backend (default: the offline seeded mock)",
-    )
-    ap_auto_run.add_argument("--model", default=None, help="Backend model name")
-    ap_auto_run.add_argument(
-        "--openai-base-url", default=None, help="Base URL of the OpenAI-compatible API"
-    )
-    ap_auto_run.add_argument(
-        "--backend-bin", default=None, help="Executable of a CLI-backed backend"
-    )
-    ap_auto_run.add_argument("--max-experiments", type=int, default=50)
-    ap_auto_run.add_argument(
-        "--timeout",
-        type=float,
-        default=600,
-        help=f"Limit in seconds for each candidate. {_DEADLINE}",
-    )
-    ap_auto_run.add_argument(
-        "--workers", type=int, default=None, help="NetGraph threads per candidate"
-    )
-    ap_auto_run.set_defaults(func=autoresearch_run)
-
-    def _sweep_parser(name: str, help_text: str) -> argparse.ArgumentParser:
-        parser = auto_sub.add_parser(name, help=help_text)
-        parser.add_argument("project_dir", type=Path, help="Project directory")
-        parser.add_argument(
-            "--output", type=Path, required=True, help="Sweep directory (resumable)"
-        )
-        parser.add_argument(
-            "--timeout",
-            type=float,
-            default=None,
-            help=f"Limit in seconds for each point. {_DEADLINE}",
-        )
-        parser.add_argument(
-            "--processes", type=int, default=1, help="Points run at once"
-        )
-        parser.add_argument(
-            "--workers", type=int, default=None, help="NetGraph threads per point"
-        )
-        return parser
-
-    ap_auto_sweep = _sweep_parser(
-        "sweep", "Run each value of one parameter, the others at default"
-    )
-    ap_auto_sweep.add_argument("--param", required=True, help="Parameter to vary")
-
-    def _cmd_autoresearch_sweep(args: argparse.Namespace) -> None:
-        from netlab.autoresearch.cli import autoresearch_sweep
-
-        autoresearch_sweep(args, [args.param])
-
-    ap_auto_sweep.set_defaults(func=_cmd_autoresearch_sweep)
-
-    ap_auto_cross = _sweep_parser(
-        "cross-sweep", "Run every pair of values of two parameters"
-    )
-    ap_auto_cross.add_argument(
-        "--params", nargs=2, required=True, metavar="NAME", help="Two parameters"
-    )
-
-    def _cmd_autoresearch_cross_sweep(args: argparse.Namespace) -> None:
-        from netlab.autoresearch.cli import autoresearch_sweep
-
-        autoresearch_sweep(args, list(args.params))
-
-    ap_auto_cross.set_defaults(func=_cmd_autoresearch_cross_sweep)
-
-    args = ap.parse_args(argv)
+def main(argv: list[str] | None = None) -> None:
+    parser = _parser()
+    options = list(sys.argv[1:] if argv is None else argv)
+    end = options.index("--") if "--" in options else len(options)
+    machine = "--json" in options[:end]
+    arguments = [option for option in options[:end] if option != "--json"]
+    arguments.extend(options[end:])
+    command = None
     try:
-        if args.verbose:
-            set_global_log_level(logging.DEBUG)
-        else:
-            configure_from_env()
-    except ValueError as error:
-        ap.error(str(error))
-    args.func(args)
+        args, unknown = parser.parse_known_args(arguments)
+        command = args.command
+        if unknown:
+            args.parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+        if getattr(args, "jobs", 1) < 1:
+            args.parser.error("--jobs requires a positive integer")
+        deadline = getattr(args, "deadline", None)
+        if deadline is not None and (not math.isfinite(deadline) or deadline <= 0):
+            args.parser.error("--deadline requires a finite positive number")
+        try:
+            if args.verbose:
+                set_global_log_level(logging.DEBUG)
+            else:
+                configure_from_env()
+        except ValueError as error:
+            parser.error(str(error))
+        reply = args.func(args, machine)
+    except _Help as help_request:
+        command = help_request.parser.command
+        help_text = help_request.parser.format_help()
+        if not machine:
+            print(help_text, end="")
+            return
+        reply = _Reply(data={"help": help_text})
+    except _Usage as error:
+        command = error.parser.command or command
+        if not machine:
+            error.parser.print_usage(sys.stderr)
+            print(f"{error.parser.prog}: error: {error}", file=sys.stderr)
+            raise SystemExit(2) from None
+        reply = _problem(2, "usage", str(error))
+    except (OSError, ValueError) as error:
+        reply = _problem(2, "validation", str(error))
+    except KeyboardInterrupt:
+        reply = _problem(130, "interrupted", "Interrupted")
+
+    for diagnostic in reply.issues:
+        print(diagnostic.text(identify_rows=machine), file=sys.stderr)
+    if machine:
+        envelope = {
+            "schema": "netlab-cli/1",
+            "command": command,
+            "ok": reply.code == 0,
+            "data": reply.data,
+            "issues": [diagnostic.view() for diagnostic in reply.issues],
+        }
+        print(json.dumps(envelope, allow_nan=False))
+    elif reply.data is not None:
+        print(json.dumps(reply.data, ensure_ascii=False, allow_nan=False, indent=2))
+    if reply.code:
+        raise SystemExit(reply.code)
 
 
 if __name__ == "__main__":

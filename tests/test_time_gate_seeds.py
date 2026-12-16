@@ -1,22 +1,28 @@
 """Maintenance decisions and reproducible draw seeds through the real engines."""
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from copy import deepcopy
+from dataclasses import replace
+from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
 
 import netlab_model as nm
 import pytest
 import yaml
+from ngraph import Outputs
 
-from netlab.cli import _seeded_models
-from netlab.jobs import ModelJob, run_jobs
-from netlab.run_record import check_observations, run_key
-from netlab.simulation import run_model
+import netlab
+from netlab import ModelJob, read_run, run_jobs
+from netlab.artifacts import fingerprint
+from netlab.jobs import _publish
+from netlab.pipeline import preview
 from tests.record_samples import with_wheel_identities
 
 pytest.importorskip("netlab_sim")
@@ -31,9 +37,14 @@ def documented_time_run(tmp_path):
     root = Path(__file__).resolve().parents[1]
     text = (root / "docs/time_runs.md").read_text()
     shutil.copytree(MODELS, tmp_path / "tests/data/models")
+    # The console script and pytest must import the same NetLab producer.
+    python_path = str(Path(netlab.__file__).resolve().parents[1])
+    if inherited_path := os.environ.get("PYTHONPATH"):
+        python_path += os.pathsep + inherited_path
     env = {
         **os.environ,
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": python_path,
     }
 
     def run(example):
@@ -70,11 +81,35 @@ def test_documented_outage(tmp_path, documented_time_run):
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "netlab.cli",
+            "inspect",
+            str(out / "timed_outage.run.json"),
+            "--question",
+            "/timed",
+            "--timeline",
+            "0",
+            "0",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    timeline = json.loads(result.stdout)["data"]["timeline"]
+    assert timeline["complete"] is True
+    assert timeline["lost"] == {"exact": "4/1", "approx": 4, "unit": ["Gb/s", "s"]}
+    assert timeline["convergence"]["exact"] == "3/1"
 
 
 def _time_study(model, **kwargs):
-    (question,) = run_model(model, names="timed", workers=1, **kwargs).questions
-    assert question.status == "answered", question.refusals
+    question = netlab.run(model, names="timed", workers=1, **kwargs)["timed"]
+    assert question.status == "answered", question.issues
     (study,) = question.answer.studies
     return study
 
@@ -100,7 +135,7 @@ def _cli(source, out, *options):
             "run",
             str(source),
             "--question",
-            "timed",
+            "/timed",
             "--output-dir",
             str(out),
             *options,
@@ -195,8 +230,9 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     job = ModelJob(
         "refused", source, tmp_path / "refused.run.json", names="timed", workers=1
     )
-    record = run_jobs((job,))[job.row]
-    assert json.loads(job.output.read_text()) == record
+    result = run_jobs((job,))[job.row]
+    record = json.loads(job.output.read_text())
+    assert read_run(job.output)["timed"].evidence == result["timed"].evidence
     (question,) = record["questions"]
     (answer,) = question["observation"]["document"]["answers"]
     (study,) = answer["result"]["studies"]
@@ -205,10 +241,21 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert saved["run"]["reason"]["checks"] == [
         {**reason, "places": [list(path) for path in reason["places"]]}
     ]
-    assert run_key(with_wheel_identities(record)) is None
+    assert _publish(job, with_wheel_identities(record)).reuse_key is None
     result = _cli(source, tmp_path / "cli")
     assert result.returncode == 1, result.stderr
     assert "timed: gate_refused" in result.stderr.splitlines()
+    result = _cli(source, tmp_path / "cli", "--json")
+    assert result.returncode == 1, result.stderr
+    response = json.loads(result.stdout)
+    assert response["ok"] is False
+    (issue,) = response["issues"]
+    assert (issue["rule"], issue["question"]) == ("incomplete-window", "timed")
+    assert [instant["exact"] for instant in issue["window"]["covered"]] == [
+        "0/1",
+        "10/1",
+    ]
+    assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
 def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
@@ -219,7 +266,8 @@ def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
     job = ModelJob(
         "gated_upgrade", UPGRADE, tmp_path / "direct.json", names="timed", workers=1
     )
-    python = run_jobs((job,))[job.row]
+    run_jobs((job,))
+    python = json.loads(job.output.read_text())
     assert cli["questions"][0]["observation"] == python["questions"][0]["observation"]
     (answer,) = cli["questions"][0]["observation"]["document"]["answers"]
     (run,) = answer["result"]["studies"][0]["runs"]
@@ -237,13 +285,16 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     jobs = [
         ModelJob(
             f"drawn_time__seed{seed}",
-            document,
+            source,
             tmp_path / f"python{seed}.json",
+            names="/timed",
             coordinates={"seed": seed},
+            time_seed=seed,
         )
-        for seed, document in _seeded_models(source, (), [3, 4]).items()
+        for seed in (3, 4)
     ]
-    python = run_jobs(jobs)
+    run_jobs(jobs)
+    python = {job.row: json.loads(job.output.read_text()) for job in jobs}
     observations = []
     for _ in range(2):
         command = example(2)
@@ -269,7 +320,12 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
             assert (
                 yaml.safe_load(model["document"])["questions"]["timed"]["seed"] == seed
             )
-            check_observations(record)
+            opened = read_run(out / f"{job.row}.run.json")
+            assert opened["/timed"].failure_seeds == (seed,)
+            (input_file,) = opened.input_files
+            assert input_file["path"] == "tests/data/models/drawn_time.yaml"
+            source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            assert input_file["sha256"] == f"sha256:{source_sha256}"
             (question,) = record["questions"]
             assert question["failure_seeds"] == [seed]
             answer = question["observation"]
@@ -286,15 +342,36 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
             assert answer["time_metrics"] == [
                 {"worst_loss": 8, "weighted_loss": str(mean), "largest_convergence": 0}
             ]
-            eligible = with_wheel_identities(record)
-            key = run_key(eligible)
+            proof = replace(job, output=tmp_path / f"installed-{seed}.json")
+            key = _publish(proof, with_wheel_identities(record)).reuse_key
             assert key
-            assert key == run_key(with_wheel_identities(python[job.row]))
+            assert (
+                key == _publish(proof, with_wheel_identities(python[job.row])).reuse_key
+            )
             keys.add(key)
             observed.append(answer)
         assert len(keys) == 2
         observations.append(observed)
     assert observations[0] == observations[1]
+
+    # Changing both recorded seed copies still disagrees with the effective model.
+    changed = deepcopy(records[0])
+    (outcome,) = changed["questions"]
+    observation = outcome["observation"]
+    document = observation["document"]
+    (study,) = document["answers"][0]["result"]["studies"]
+    study["seed"] = 4
+    outcome["failure_seeds"] = outcome["expected"]["failure_seeds"] = [4]
+    outcome["expected"]["answer_sha256"] = fingerprint(document)
+    del changed["content_sha256"]
+    changed["content_sha256"] = fingerprint(changed)
+    tampered = tmp_path / "wrong-seed.json"
+    tampered.write_text(json.dumps(changed))
+    with pytest.raises(
+        ValueError,
+        match="Question 'timed': .*study.seed does not match the effective model",
+    ):
+        read_run(tampered)
 
     # The recorded document alone repeats the row: no setting carries the seed.
     recorded = records[0]
@@ -307,11 +384,14 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         tmp_path / "replay.json",
         names=tuple(settings["names"]),
         workers=settings["workers"],
-        outputs=settings["outputs"],
+        outputs=Outputs(**settings["outputs"]),
         timeout=settings["timeout"],
     )
-    repeated = run_jobs([replay])[replay.row]
-    check_observations(repeated)
+    result = run_jobs([replay])[replay.row]
+    repeated = json.loads(replay.output.read_text())
+    assert (
+        result["timed"].failure_seeds == read_run(replay.output)["timed"].failure_seeds
+    )
     assert [q["observation"] for q in repeated["questions"]] == [
         q["observation"] for q in recorded["questions"]
     ]
@@ -322,7 +402,7 @@ def test_a_seeded_model_draws_only_its_drawn_time_questions_anew(tmp_path):
 
     def counts(record):
         # Each answer belongs to the model the record asked, seeded or not.
-        (question,) = record.questions
+        question = record["timed"]
         (answer,) = nm.project_answers(
             record.model,
             (question.answer,),
@@ -331,10 +411,10 @@ def test_a_seeded_model_draws_only_its_drawn_time_questions_anew(tmp_path):
         (study,) = answer["result"]["studies"]
         return [r["case"]["count"] for r in study["runs"]]
 
-    assert counts(run_model(model, workers=1)) == [0, 3, 1]
-    assert counts(run_model(model.with_seed("timed", 0), workers=1)) == [0, 2, 2]
-    record = run_model(model.with_seed("timed", 3), workers=1)
-    (question,) = record.questions
+    assert counts(netlab.run(model, workers=1)) == [0, 3, 1]
+    assert counts(netlab.run(model.with_seed("timed", 0), workers=1)) == [0, 2, 2]
+    record = netlab.run(model.with_seed("timed", 3), workers=1)
+    question = record["timed"]
     assert question.failure_seeds == (3,)
     assert counts(record) == [0, 4]
     doc = yaml.safe_load(DRAWN.read_text())
@@ -350,10 +430,108 @@ def test_a_seeded_model_draws_only_its_drawn_time_questions_anew(tmp_path):
     )
     path = tmp_path / "mixed.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    (seeded,) = _seeded_models(path, (), [3]).values()
-    mixed = run_model(nm.build_model(seeded), workers=1)
-    assert [(q.name, q.status, q.failure_seeds) for q in mixed.questions] == [
+    seeded = preview(ModelJob("mixed", path, tmp_path / "unused.json", time_seed=3))
+    mixed = netlab.run(seeded, workers=1)
+    assert [
+        (name, mixed[name].status, mixed[name].failure_seeds) for name in mixed
+    ] == [
         ("exact", "answered", (None,)),
         ("static", "answered", (9,)),
         ("timed", "answered", (3,)),
     ]
+
+
+@pytest.mark.parametrize("seeds", [(3,), (3, 4)])
+def test_seeded_question_errors_keep_original_places_and_row_context(tmp_path, seeds):
+    authored = yaml.safe_load(DRAWN.read_text())
+    authored["questions"]["bad"] = {"type": "placement"}
+    source = tmp_path / "mixed.yaml"
+    source.write_text(yaml.safe_dump(authored), encoding="utf-8")
+    out = tmp_path / "out"
+    args = [
+        sys.executable,
+        "-B",
+        "-m",
+        "netlab.cli",
+        "run",
+        str(source),
+        "--seeds",
+        *map(str, seeds),
+        "--output-dir",
+        str(out),
+        "--json",
+    ]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1, result.stderr
+    response = json.loads(result.stdout)
+    assert response["ok"] is False
+    assert len(response["issues"]) == len(response["data"]["rows"]) == len(seeds)
+    for seed, issue, row in zip(
+        seeds, response["issues"], response["data"]["rows"], strict=True
+    ):
+        name = f"mixed__seed{seed}"
+        assert row["row"] == issue["row"] == name
+        assert issue["seed"] == str(seed)
+        assert (issue["question"], issue["places"][0]["source"]) == (
+            "bad",
+            str(source),
+        )
+        assert issue["places"][0]["line"] > 0
+        assert f"{name}: bad:" in result.stderr
+        timed = next(q for q in row["questions"] if q["name"] == "timed")
+        assert timed["failure_seeds"] == [str(seed)]
+
+
+@pytest.mark.parametrize("offset", [0.1, Fraction(1, 10)])
+def test_run_record_checks_capture_offsets_and_metrics_independently(
+    tmp_path, monkeypatch, offset
+):
+    from netlab_sim.frontend import Outputs as TimeOutputs
+
+    from netlab.metrics import time
+
+    source = MODELS / "timed_outage.yaml"
+    job = ModelJob(
+        "offset",
+        source,
+        tmp_path / "offset.json",
+        workers=1,
+        names="/timed",
+        time_outputs=TimeOutputs(delivery=True, tables_at=(offset,)),
+    )
+    result = run_jobs([job])[job.row]
+    reopened = read_run(job.output)
+
+    def already_checked(_):
+        pytest.fail("reading published metrics repeated the time reduction")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "_study_metrics", already_checked)
+        for checked in (result, reopened):
+            (study,) = checked["timed"].time_studies
+            (instant,) = study.runs[0].tables_at
+            assert instant.instant.amount == Fraction(offset)
+            assert checked.time_outputs["tables_at"] == (Fraction(offset),)
+            assert (
+                study.worst_loss.amount == 4 and study.largest_convergence.amount == 3
+            )
+
+    valid = json.loads(job.output.read_text())
+    wrong_offset = deepcopy(valid)
+    wrong_offset["settings"]["time_outputs"]["tables_at"][0] = (
+        "1/10" if type(offset) is float else 0.1
+    )
+    wrong_metric = deepcopy(valid)
+    (outcome,) = wrong_metric["questions"]
+    metrics = outcome["observation"]["time_metrics"]
+    metrics[0]["worst_loss"] = 5
+    outcome["expected"]["metrics_sha256"] = fingerprint(metrics)
+    for record, problem in (
+        (wrong_offset, "tables_at does not match settings.time_outputs"),
+        (wrong_metric, "observation.time_metrics does not match the answer"),
+    ):
+        del record["content_sha256"]
+        record["content_sha256"] = fingerprint(record)
+        job.output.write_text(json.dumps(record))
+        with pytest.raises(ValueError, match=problem):
+            read_run(job.output)

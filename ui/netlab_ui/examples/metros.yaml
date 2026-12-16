@@ -1,0 +1,4 @@
+physical:
+  A: {attrs.kind: metro}
+  B: {attrs.kind: metro}
+  span: {ends: [A, B], length: 100, attrs.kind: segment}

@@ -17,28 +17,28 @@ import netlab_model as nm
 import numpy as np
 import pytest
 import yaml
+from ngraph import Outputs
 
 import netlab.jobs as jobs
 from dev.regenerate_fixtures import regenerate_fixtures
-from experiments.two_site.study import run_experiment
+from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.jobs import ModelJob, _publish, _run_job, run_jobs
+from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
-from netlab.pipeline import model_questions, run_pipeline
-from netlab.run_record import check_observations, run_key
+from netlab.results import Quantity
 from tests.record_samples import answer_of, units, with_wheel_identities
 
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 
 
-def test_readme_model_python_examples(tmp_path):
+def test_model_python_guide_examples(tmp_path):
     root = DIAMOND.parents[3]
-    readme = (root / "README.md").read_text()
+    guide = (root / "docs/python.md").read_text()
     copied = tmp_path / "tests/data/models/placement_diamond.yaml"
     copied.parent.mkdir(parents=True)
     shutil.copyfile(DIAMOND, copied)
     sections = [
-        readme.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+        guide.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
         for heading in (
             "Run a NetLab-Model model in Python",
             "Run model jobs in Python",
@@ -62,7 +62,7 @@ def test_readme_model_python_examples(tmp_path):
             timeout=15,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "[5]\n"
+        assert result.stdout == "5 Gb/s\n"
     original = tmp_path / "build/kept.run.json"
     first = _read(original)
     second = _read(tmp_path / "build/kept.repeated.run.json")
@@ -77,10 +77,7 @@ def test_readme_model_python_examples(tmp_path):
         timeout=15,
     )
     assert result.returncode != 0
-    assert (
-        "ValueError: The effective model digest does not match the record"
-        in result.stderr
-    )
+    assert "does not match provenance.model.sha256" in result.stderr
 
 
 def _job(root, row, name="healthy", **settings):
@@ -101,6 +98,10 @@ def _cases(record, name):
 
 def _deliveries(record, name):
     return [units(case)[0] for case in _cases(record, name)]
+
+
+def _amounts(run, question, demand="d"):
+    return [case.delivered[demand].amount for case in run[question].cases]
 
 
 def _slow_worker(job):
@@ -132,9 +133,14 @@ def _blocked_worker(job):
 def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "_run_job", _blocked_worker)
     late = _four_jobs(tmp_path)[0]
-    record = run_jobs((late,))[late.row]
+    result = run_jobs((late,))[late.row]
+    assert result.status == "timeout" and not tuple(result)
+    assert result.reason == "Row exceeded its 1 s limit"
+    record = _read(late.output)
+    seal = record.pop("content_sha256")
+    assert seal == fingerprint(record)
     assert record == {
-        "schema": "netlab-run/2",
+        "schema": "netlab-run/3",
         "reuse_key": None,
         "row": "late",
         "coordinates": {},
@@ -144,7 +150,7 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
         "questions": [],
         "issues": [{"rule": "timeout", "message": "Row exceeded its 1 s limit"}],
     }
-    assert _read(late.output) == record
+    assert read_run(late.output).reason == result.reason
     # run_jobs returns once its workers have ended: the row started and was
     # stopped, not left to finish.
     assert late.output.with_suffix(".started").exists()
@@ -210,25 +216,30 @@ def test_rows_publish_while_another_row_is_still_running(
         ("cut", "cut", [10, 10]),
         ("stale", "stale", [10, 5]),
     ):
-        assert _deliveries(records[row], name) == expected
+        assert _amounts(records[row], name) == expected
     for job in rows:
-        assert _read(job.output) == records[job.row]
+        reopened = read_run(job.output)
+        assert tuple(reopened) == tuple(records[job.row])
+        assert _amounts(reopened, job.names[0]) == _amounts(
+            records[job.row], job.names[0]
+        )
+    assert [job.row for job in records.plan] == [job.row for job in rows]
 
 
 def test_retry_replaces_only_the_late_row(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "_run_job", _slow_worker)
     late, *good = _four_jobs(tmp_path)
     records = run_jobs((late, *good), processes=4)
-    assert records["late"]["status"] == "timeout"
+    assert records["late"].status == "timeout"
     before = [(job.output.read_bytes(), job.output.stat().st_ino) for job in good]
 
     retried = run_jobs((replace(late, timeout=5),))
     assert tuple(retried) == ("late",)
-    assert retried["late"]["settings"]["timeout"] == 5
+    assert retried["late"].timeout == 5
     # Both before and after the cut, the surviving path can carry the full 10.
-    assert _deliveries(retried["late"], "cut") == [10, 10]
+    assert _amounts(retried["late"], "cut") == [10, 10]
     assert late.output.with_suffix(".finished").exists()
-    assert _read(late.output) == retried["late"]
+    assert _amounts(read_run(late.output), "cut") == [10, 10]
     assert before == [
         (job.output.read_bytes(), job.output.stat().st_ino) for job in good
     ]
@@ -243,12 +254,12 @@ def test_repeated_failure_mask_does_not_hold_other_rows(tmp_path, monkeypatch):
     # Healthy was published and read while late, the row whose draws repeat
     # one mask, still held its worker.
     assert (tmp_path / "late.saw-others").exists()
-    assert _deliveries(records["healthy"], "healthy") == [10]
+    assert _amounts(records["healthy"], "healthy") == [10]
     for job in rows:
-        assert _read(job.output) == records[job.row]
+        assert read_run(job.output).status == records[job.row].status
     # B–D is the only drawable mask. Both draws must hit it, with none
     # assigned to the healthy reference. Recomputed delivery still fits 10.
-    cases = _cases(records["late"], "cut")
+    cases = _cases(_read(rows[0].output), "cut")
     assert [case["occurrences"] for case in cases] == [0, 2]
     assert cases[1]["causes"] == [
         {"failure": "cut-bd", "effect": "down", "element": {"link": "bd"}}
@@ -264,8 +275,8 @@ def test_located_model_refusal_crosses_process_boundary(tmp_path):
     records = run_jobs((invalid, healthy), processes=2)
     rejected = records["invalid"]
     # A negative capacity is refused at the value of the first link, line 5.
-    assert rejected["status"] == "refused" and rejected["questions"] == []
-    assert rejected["issues"] == [
+    assert rejected.status == "refused" and not tuple(rejected)
+    assert list(rejected.issues) == [
         {
             "rule": "range",
             "message": "link 'ab' capacity must be a nonnegative number",
@@ -281,20 +292,20 @@ def test_located_model_refusal_crosses_process_boundary(tmp_path):
             ],
         }
     ]
-    assert _read(invalid.output) == rejected
-    assert _deliveries(records["valid"], "healthy") == [10]
+    assert read_run(invalid.output).issues == rejected.issues
+    assert _amounts(records["valid"], "healthy") == [10]
 
 
 def test_located_question_refusal_keeps_independent_answer(tmp_path):
     source = tmp_path / "questions.yaml"
     source.write_text(DIAMOND.read_text() + "  bad: {type: placement}\n")
     job = replace(_job(tmp_path, "questions"), model=source, names=("bad", "healthy"))
-    (record,) = run_jobs((job,)).values()
-    bad, healthy = record["questions"]
+    result = run_jobs((job,))[job.row]
+    bad = result["bad"]
     # A placement with no demands is refused at the question. The distinct
     # healthy placement still sends all 10 units down the equal branches.
-    assert bad["status"] == "refused" and bad["observation"] is None
-    assert bad["issues"] == [
+    assert bad.status == "refused" and bad.evidence is None
+    assert list(bad.issues) == [
         {
             "rule": "presence",
             "message": "question 'bad' must state demands. Write demands: '**' to select every demand",
@@ -310,10 +321,10 @@ def test_located_question_refusal_keeps_independent_answer(tmp_path):
             ],
         }
     ]
-    assert healthy["name"] == "healthy"
-    assert _deliveries(record, "healthy") == [10]
-    assert 0 <= bad["duration"] <= record["duration"]
-    assert math.isfinite(record["duration"])
+    assert tuple(result) == ("bad", "healthy")
+    assert _amounts(result, "healthy") == [10]
+    assert 0 <= bad.duration <= result.duration
+    assert math.isfinite(result.duration)
 
 
 def test_rule_refusal_points_at_the_equipment_reference(tmp_path):
@@ -332,8 +343,8 @@ def test_rule_refusal_points_at_the_equipment_reference(tmp_path):
     valid = replace(_job(tmp_path, "one_component", "healthy"), model=control)
     records = run_jobs((refused, valid))
     record = records[refused.row]
-    assert record["status"] == "refused" and record["questions"] == []
-    (issue,) = record["issues"]
+    assert record.status == "refused" and not tuple(record)
+    (issue,) = record.issues
     assert issue["rule"] == "names-two"
     assert issue["message"] == (
         "hardware.component names more than one component. "
@@ -342,10 +353,12 @@ def test_rule_refusal_points_at_the_equipment_reference(tmp_path):
     (place,) = issue["places"]
     assert place["source"] == str(source) and place["line"] == 4
     assert place["key_path"] == ["network", "nodes", "A", "hardware", "component"]
-    assert _deliveries(records[valid.row], "healthy") == [10]
+    assert _amounts(records[valid.row], "healthy") == [10]
 
 
 def test_two_site_variants_from_sources_to_publications(tmp_path):
+    from experiments.two_site.study import run_experiment
+
     records = run_experiment(tmp_path)
     assert set(records) == {"wan-10", "wan-20"}
     # A WAN cut leaves exactly c of cut capacity and a route attaining it.
@@ -354,19 +367,20 @@ def test_two_site_variants_from_sources_to_publications(tmp_path):
     for capacity, share in ((10, Fraction(1, 3)), (20, Fraction(2, 3))):
         row = f"wan-{capacity}"
         record = records[row]
-        fit = _cases(record, "fit")
-        cap = _cases(record, "cap")
-        assert [units(x, "offered") for x in fit] == [[30]] * 3
-        assert _deliveries(record, "fit") == [capacity] * 3
-        assert min(Fraction(units(x)[0], units(x, "offered")[0]) for x in fit) == share
-        assert [
-            [pair["result"]["delivered_units"] for pair in x["pairs"]] for x in cap
-        ] == [
+        fit = record["fit"].cases
+        cap = record["cap"].cases
+        assert [case.offered["d"].amount for case in fit] == [30] * 3
+        assert _amounts(record, "fit") == [capacity] * 3
+        assert (
+            min(case.delivered["d"].amount / case.offered["d"].amount for case in fit)
+            == share
+        )
+        assert [[pair.flow.amount for pair in case.pairs] for case in cap] == [
             [2 * capacity],
             [capacity],
             [capacity],
         ]
-        assert _read(tmp_path / f"{row}.run.json") == record
+        assert _amounts(read_run(tmp_path / f"{row}.run.json"), "fit") == [capacity] * 3
 
 
 def _interrupt_driver(root):
@@ -441,20 +455,27 @@ def test_atomic_replace_preserves_previous_row_on_writer_failure(tmp_path, monke
     assert job.output.read_bytes() == before
     assert list(tmp_path.iterdir()) == [job.output]
     new = run_jobs((replacement,))["fit"]
-    assert _deliveries(new, "stale") == [10, 5]
-    assert _read(job.output) == new
+    assert _amounts(new, "stale") == [10, 5]
+    assert _amounts(read_run(job.output), "stale") == [10, 5]
 
 
 def test_compact_writer_rejects_nonfinite_values_without_replacing(tmp_path):
     job = _job(tmp_path, "fit")
-    record = run_jobs((job,))[job.row]
+    assert _amounts(run_jobs((job,))[job.row], "healthy") == [10]
     before = job.output.read_bytes()
     assert before.endswith(b"\n") and before.count(b"\n") == 1
-    assert json.loads(before) == record
-    with pytest.raises(ValueError, match="Out of range float"):
+    assert _amounts(read_run(job.output), "healthy") == [10]
+    record = json.loads(before)
+    with pytest.raises(ValueError, match="duration"):
         _publish(job, {**record, "duration": math.inf})
     assert job.output.read_bytes() == before
     assert list(tmp_path.iterdir()) == [job.output]
+    # A legitimate refusal still replaces a completed row.
+    refusal = run_jobs([replace(job, workers=0)])[job.row]
+    assert refusal.status == "refused" and not tuple(refusal)
+    assert refusal.reuse_key is None
+    assert read_run(job.output).issues == refusal.issues
+    assert job.output.read_bytes() != before
 
 
 def test_plain_keeps_exact_values_and_supported_containers():
@@ -476,10 +497,13 @@ def test_pricing_reports_exact_installed_totals_and_identity(tmp_path):
     job = ModelJob(
         "priced", source, tmp_path / "priced.json", names=("placement",), workers=1
     )
-    plain = run_jobs([job])[job.row]
-    priced = run_jobs([replace(job, price_equipment=True)])[job.row]
+    assert run_jobs([job])[job.row].status == "completed"
+    plain = _read(job.output)
+    priced_job = replace(job, price_equipment=True)
+    assert run_jobs([priced_job])[job.row].status == "completed"
+    priced = _read(job.output)
     source.unlink()
-    assert _read(job.output) == priced
+    assert read_run(job.output).status == "completed"
     assert "equipment_totals" not in plain["provenance"]
     assert "price_equipment" not in plain["settings"]
     assert priced["settings"]["price_equipment"] is True
@@ -488,12 +512,14 @@ def test_pricing_reports_exact_installed_totals_and_identity(tmp_path):
         "capex": "833/2",
         "power": "97/2",
     }
-    plain_key = run_key(with_wheel_identities(plain))
+    plain_key = _publish(job, with_wheel_identities(plain)).reuse_key
     reusable = with_wheel_identities(priced)
-    priced_key = run_key(reusable)
+    priced_key = _publish(priced_job, reusable).reuse_key
     assert plain_key and priced_key and plain_key != priced_key
-    del reusable["provenance"]["equipment_totals"]
-    assert run_key(reusable) is None
+    invalid = _read(job.output)
+    del invalid["provenance"]["equipment_totals"]
+    assert _publish(priced_job, invalid).reuse_key is None
+    assert read_run(job.output).reuse_key is None
 
 
 def test_provider_accepted_price_gets_complete_seal(tmp_path):
@@ -508,13 +534,16 @@ def test_provider_accepted_price_gets_complete_seal(tmp_path):
         workers=1,
         price_equipment=True,
     )
-    record = run_jobs([job])[job.row]
-    assert record["status"] == "completed"
+    assert run_jobs([job])[job.row].status == "completed"
+    record = _read(job.output)
     # Four routers at 100 and eight optics at 2.
     assert record["provenance"]["equipment_totals"] == {"capex": "416", "power": "48"}
     sealed = _publish(job, with_wheel_identities(record))
-    assert sealed["reuse_key"] and sealed["content_sha256"]
-    assert json.loads(job.output.read_text(encoding="utf-8")) == sealed
+    key = sealed.reuse_key
+    assert key and read_run(job.output).reuse_key == key
+    published = _read(job.output)
+    seal = published.pop("content_sha256")
+    assert seal == fingerprint(published)
     observation = CostPowerObservation(416, 48, 8, 1)
     assert cost_power_rates([observation]).cost_per_healthy_delivery == 52.0
 
@@ -532,11 +561,11 @@ def test_negative_price_is_the_model_refusal(tmp_path):
         workers=1,
         price_equipment=True,
     )
-    record = run_jobs([job])[job.row]
+    result = run_jobs([job])[job.row]
     # The model is refused when read, before any provenance is recorded.
-    assert record["status"] == "refused" and record["provenance"] == {}
-    assert record["reuse_key"] is None and record["questions"] == []
-    (issue,) = record["issues"]
+    assert result.status == "refused" and _read(job.output)["provenance"] == {}
+    assert result.reuse_key is None and not tuple(result)
+    (issue,) = result.issues
     assert issue["rule"] == "range"
     assert issue["message"] == "components 'router' capex must be a nonnegative number"
     assert [place["key_path"] for place in issue["places"]] == [
@@ -563,13 +592,13 @@ def test_pricing_missing_price_refuses_only_opt_in_and_empty_inventory_prices_at
     empty = _job(tmp_path, "empty", price_equipment=True)
     invalid = _job(tmp_path, "invalid", price_equipment=1)
     records = run_jobs([base, priced, empty, invalid])
-    assert records["plain"]["status"] == "completed"
+    assert records["plain"].status == "completed"
     refusal = records["priced"]
     assert (
-        refusal["status"] == "refused"
-        and "equipment_totals" not in refusal["provenance"]
+        refusal.status == "refused"
+        and "equipment_totals" not in _read(priced.output)["provenance"]
     )
-    (issue,) = refusal["issues"]
+    (issue,) = refusal.issues
     assert issue["rule"] == "missing-fact"
     assert issue["message"] == (
         "Cost requires capex or capex_per_length on router. State the missing fact"
@@ -577,13 +606,13 @@ def test_pricing_missing_price_refuses_only_opt_in_and_empty_inventory_prices_at
     assert [place["key_path"] for place in issue["places"]] == [
         ["components", "router"]
     ]
-    assert records["empty"]["provenance"]["equipment_totals"] == {
+    assert _read(empty.output)["provenance"]["equipment_totals"] == {
         "capex": "0",
         "power": "0",
     }
     bad = records["invalid"]
-    assert bad["status"] == "refused" and "provenance" not in bad
-    (issue,) = bad["issues"]
+    assert bad.status == "refused" and "provenance" not in _read(invalid.output)
+    (issue,) = bad.issues
     assert issue["rule"] == "process-input"
     assert [place["key_path"] for place in issue["places"]] == [["price_equipment"]]
 
@@ -600,15 +629,17 @@ def test_requested_cost_bins_survive_as_plain_values(tmp_path):
         "source_allocation": "optimized",
     }
     a = replace(
-        _job(tmp_path, "with-cost", outputs={"cost_distribution": True}), model=model
+        _job(tmp_path, "with-cost", outputs=Outputs(cost_distribution=True)),
+        model=model,
     )
     b = replace(_job(tmp_path, "without-cost"), model=model)
     records = run_jobs((a, b), processes=2)
     # The 5-unit route has cost 1+1. The 11-unit route has cost 2+2.
     for record in records.values():
-        assert _deliveries(record, "healthy") == [16]
-    (with_cost,) = _cases(records[a.row], "healthy")
-    (without_cost,) = _cases(records[b.row], "healthy")
+        assert _amounts(record, "healthy") == [16]
+    with_readings = _read(a.output)
+    (with_cost,) = _cases(with_readings, "healthy")
+    (without_cost,) = _cases(_read(b.output), "healthy")
     (row,) = with_cost["rows"]
     cost = row["cost_distribution"]
     assert cost["kind"] == "delivered_by_path_cost"
@@ -621,7 +652,7 @@ def test_requested_cost_bins_survive_as_plain_values(tmp_path):
     ]
     (plain,) = without_cost["rows"]
     assert "cost_distribution" not in plain
-    assert "reference_cost" not in records[a.row]["questions"][0]["observation"]
+    assert "reference_cost" not in with_readings["questions"][0]["observation"]
 
 
 def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
@@ -632,14 +663,15 @@ def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
         "demands": "d",
     }
     base = replace(
-        _job(tmp_path, "paths", outputs={"reference_cost": True}),
+        _job(tmp_path, "paths", outputs=Outputs(reference_cost=True)),
         model=document,
         names=("healthy", "cut", "stale", "most"),
     )
     invalid = _job(tmp_path, "invalid", outputs={"reference_cost": 1})
     records = run_jobs([base, invalid])
-    record = records["paths"]
-    assert record["status"] == "completed", record["issues"]
+    result = records["paths"]
+    assert result.status == "completed", result.issues
+    record = _read(base.output)
     assert record["settings"]["outputs"] == {"reference_cost": True}
     observations = {q["name"]: q["observation"] for q in record["questions"]}
     # A to D over A-B-D costs 1+1 on the healthy network, one cost per
@@ -648,8 +680,8 @@ def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
         assert observations[name]["reference_cost"] == [2]
     assert "reference_cost" not in observations["most"]
     bad = records["invalid"]
-    assert bad["status"] == "refused" and "provenance" not in bad
-    (issue,) = bad["issues"]
+    assert bad.status == "refused" and "provenance" not in _read(invalid.output)
+    (issue,) = bad.issues
     assert issue["rule"] == "process-input"
     assert [place["key_path"] for place in issue["places"]] == [["outputs"]]
 
@@ -665,8 +697,9 @@ def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
     ],
 )
 def test_reference_costs_are_one_per_placement_row(tmp_path, change, message):
-    job = _job(tmp_path, "paths", "cut", outputs={"reference_cost": True})
-    record = run_jobs([job])["paths"]
+    job = _job(tmp_path, "paths", "cut", outputs=Outputs(reference_cost=True))
+    assert run_jobs([job])["paths"]["cut"].evidence["reference_cost"] == [2]
+    record = _read(job.output)
     (question,) = record["questions"]
     costs = question["observation"]["reference_cost"]
     assert costs == [2]
@@ -674,18 +707,20 @@ def test_reference_costs_are_one_per_placement_row(tmp_path, change, message):
     # Sealed again, so only the list's own check can refuse it.
     question["expected"]["reference_cost_sha256"] = fingerprint(costs)
     with pytest.raises(
-        ValueError, match=f"^Question 'cut': observation.reference_cost {message}"
+        ValueError, match=f"Question 'cut': observation.reference_cost {message}"
     ):
-        check_observations(record)
+        _publish(job, record)
 
 
 def test_reference_costs_are_kept_only_where_the_row_asks(tmp_path):
-    asked = _job(tmp_path, "asked", "cut", outputs={"reference_cost": True})
+    asked = _job(tmp_path, "asked", "cut", outputs=Outputs(reference_cost=True))
     plain = _job(tmp_path, "plain", "cut")
     records = run_jobs([asked, plain])
-    kept = records["asked"]["questions"][0]
+    assert records["asked"]["cut"].evidence["reference_cost"] == [2]
+    assert "reference_cost" not in records["plain"]["cut"].evidence
+    kept = _read(asked.output)["questions"][0]
     # The plain row's question gains the costs and their digest from the other.
-    added = records["plain"]
+    added = _read(plain.output)
     (question,) = added["questions"]
     assert "reference_cost" not in question["observation"]
     question["observation"]["reference_cost"] = kept["observation"]["reference_cost"]
@@ -695,13 +730,13 @@ def test_reference_costs_are_kept_only_where_the_row_asks(tmp_path):
     message = (
         "Question 'cut': observation.reference_cost does not match the row's outputs"
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        check_observations(added)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _publish(plain, added)
     # The asking row without its costs is refused the same way.
-    dropped = records["asked"]
+    dropped = _read(asked.output)
     del dropped["questions"][0]["observation"]["reference_cost"]
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        check_observations(dropped)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _publish(asked, dropped)
 
 
 def _snap(model):
@@ -760,14 +795,47 @@ def test_recorded_table_documents_are_rebuilt_in_worker(
         replace(_job(tmp_path, row, "replay"), model=model, results=(entry,))
         for row, entry in (("document", table), ("path", source))
     ]
-    for record in run_jobs(rows, processes=2).values():
+    batch = run_jobs(rows, processes=2)
+    for row in rows:
         # All offers use B–D. Before its cut, 2.5/1 capacity quanta give
         # 2 units and 2.25/1 offer quanta ask for 3. After the cut none arrive.
-        assert _deliveries(record, "replay") == [delivered, 0]
+        assert _amounts(batch[row.row], "replay") == [delivered, 0]
+        record = _read(row.output)
         healthy, cut = _cases(record, "replay")
         for case in (healthy, cut):
             assert units(case, "offered") == [offered]
         assert cut["pairs"][0]["dropped_units"] == offered
+
+
+def test_external_source_count_and_file_slots_survive_equal_table_content(tmp_path):
+    model = yaml.safe_load(DIAMOND.read_text())
+    table = _snap(nm.build_model(model))
+    file = tmp_path / "tables.json"
+    file.write_text(json.dumps(table))
+    job = replace(_job(tmp_path, "same"), model=model)
+    keys = []
+    snapshots = []
+    for sources, slot, count in (
+        ((file, table), 0, 2),
+        ((table, file), 1, 2),
+        ((table, file, {}), 1, 3),
+    ):
+        row = replace(job, results=sources)
+        assert _amounts(run_jobs([row])[row.row], "healthy") == [10]
+        raw = _read(row.output)
+        facts = raw["provenance"]
+        assert facts["results_count"] == count
+        assert [table["input"] for table in facts["tables"]] == [0, 1]
+        snapshots.append(facts["tables"])
+        (source,) = facts["input_files"]
+        assert source["kind"] == "results" and source["input"] == slot
+        assert source["path"] == str(file)
+        keys.append(_publish(row, with_wheel_identities(raw)).reuse_key)
+    assert snapshots[0] == snapshots[1] == snapshots[2]
+    first, reordered, extended = keys
+    assert first and reordered and extended
+    assert first != reordered, "moving the file to another slot must change the key"
+    assert reordered != extended, "adding an empty source must change the key"
 
 
 def test_pooled_replay_refusal_keeps_authored_demand_mode_place(tmp_path):
@@ -792,9 +860,9 @@ def test_pooled_replay_refusal_keeps_authored_demand_mode_place(tmp_path):
         results=(_snap(nm.read_model(pairwise)),),
     )
     records = run_jobs((refused, valid), processes=2)
-    (question,) = records["combine"]["questions"]
-    assert question["status"] == "refused" and question["observation"] is None
-    (issue,) = question["issues"]
+    question = records["combine"]["replay"]
+    assert question.status == "refused" and question.evidence is None
+    (issue,) = question.issues
     assert issue["rule"] == "missing-rule" and issue["elements"] == ["d"]
     assert issue["places"] == [
         {
@@ -806,8 +874,8 @@ def test_pooled_replay_refusal_keeps_authored_demand_mode_place(tmp_path):
     ]
     # Pairwise splits 10 evenly across A and B; both paths share B–D's
     # 11-unit capacity, so their two 5-unit leaves fit together.
-    (case,) = _cases(records["pairwise"], "replay")
-    assert [pair["delivered_units"] for pair in case["pairs"]] == [5, 5]
+    (case,) = records["pairwise"]["replay"].cases
+    assert [leaf.delivered.amount for leaf in case.leaves] == [5, 5]
 
 
 @pytest.mark.parametrize(
@@ -833,8 +901,19 @@ def test_quantized_counts_and_loads_keep_their_units(
         "demands": {"d": {"source": "A", "destination": "B", "rate": rate}},
         "questions": {"healthy": {"type": "placement", "demands": "d"}},
     }
-    input_job = replace(_job(tmp_path, "quarter", outputs={"loads": True}), model=model)
-    record = run_jobs((input_job,))["quarter"]
+    input_job = replace(
+        _job(tmp_path, "quarter", outputs=Outputs(loads=True)), model=model
+    )
+    result = run_jobs((input_job,))["quarter"]
+    (reading,) = result["healthy"].cases
+    assert reading.delivered["d"] == Quantity(Fraction(delivered, 4), "Gb/s")
+    assert reading.offered["d"] == Quantity(Fraction(offered, 4), "Gb/s")
+    for run in (result, read_run(input_job.output)):
+        (reading,) = run["healthy"].cases
+        assert reading.loads[("domain", "net")][("ab", "A", None)] == Quantity(
+            Fraction(delivered, 4), "Gb/s"
+        )
+    record = _read(input_job.output)
     (case,) = _cases(record, "healthy")
     # At q=1/4, the second row has 2.5 capacity quanta (round down to 2)
     # and 4.25 offered quanta (round up to 5). The first row is exact.
@@ -879,11 +958,12 @@ def test_placement_job_records_shared_link_grants(tmp_path):
         model,
         tmp_path / "shared.json",
         workers=1,
-        outputs={"loads": True, "drops_by_edge": True},
+        outputs=Outputs(loads=True, drops_by_edge=True),
     )
     records = run_jobs((job,))
     record = _read(job.output)
-    assert record == records[job.row]
+    (reading,) = records[job.row]["healthy"].cases
+    assert reading.delivered == {"a": Quantity(5, "Gb/s"), "b": Quantity(4, "Gb/s")}
     (case,) = _cases(record, "healthy")
     # With default controlled admission, equal asks alternate whole units,
     # with the earlier address winning ties. Four pairs use eight units and
@@ -918,43 +998,39 @@ def test_pipeline_records_a_refused_build_beside_a_valid_row(tmp_path):
 
     bad = _job(tmp_path, "bad")
     good = _job(tmp_path, "good")
-    rows = ((bad, ({"invalid": {}},)), (good, ()))
-    records = run_pipeline(
-        rows, steps={"invalid": Step(_invalid_build, writes=("network.links",))}
+    rows = (replace(bad, recipe=({"invalid": {}},)), good)
+    records = run_jobs(
+        rows,
+        steps={
+            "invalid": Step(_invalid_build, writes=("network.links",)),
+            "unused": Step(lambda model: model),
+        },
     )
-    assert records["bad"]["status"] == "refused"
-    assert records["bad"]["issues"][0]["rule"] == "range"
-    assert records["bad"]["questions"] == []
+    assert records["bad"].status == "refused"
+    assert records["bad"].issues[0]["rule"] == "range"
+    assert not tuple(records["bad"])
+    assert [job.row for job in records.plan] == ["bad", "good"]
     # The valid uncut diamond runs even though the other build refused.
-    assert _deliveries(records["good"], "healthy") == [10]
+    assert _amounts(records["good"], "healthy") == [10]
 
 
-def test_model_questions_lists_and_answers_leaves_not_groups(tmp_path):
+def test_model_job_lists_and_answers_leaves_not_groups(tmp_path):
     model = DIAMOND.with_name("question_group.yaml")
-    assert model_questions(model, (), {}) == {
-        "healthy": "placement",
-        "night/fit": "placement",
-        "night/grow": "max_scale",
-    }
     job = ModelJob("group", model, tmp_path / "group.json", workers=1)
-    record = run_jobs([job])[job.row]
-    healthy, fit, grow = record["questions"]
-    assert [q["name"] for q in (healthy, fit, grow)] == [
+    result = run_jobs([job])[job.row]
+    assert list(result) == [
         "healthy",
         "night/fit",
         "night/grow",
     ]
-    for question in (healthy, fit):
-        assert question["status"] == "answered"
-        quantum = Fraction(answer_of(record, question["name"])["q"])
-        assert [count * quantum for count in _deliveries(record, question["name"])] == [
-            5
-        ]
+    for name in ("healthy", "night/fit"):
+        assert result[name].status == "answered"
+        assert _amounts(result, name, "base") == [5]
     # 10 units on the only link, against an offer of 5.
-    assert answer_of(record, "night/grow")["result"]["scale"] == 2
+    assert result["night/grow"].cases[0].scale == 2
 
 
-def test_fixture_regeneration_uses_model_questions(tmp_path):
+def test_fixture_regeneration_publishes_answered_questions(tmp_path):
     root = DIAMOND.parents[3]
     text = (root / "tests/data/README.md").read_text()
     (block,) = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
@@ -992,15 +1068,12 @@ def test_fixture_regeneration_leaves_the_previous_record_on_refusal(
 ):
     from dev import regenerate_fixtures as fixtures
 
-    def refuse(rows, **kwargs):
-        ((job, _),) = rows
-        job.output.write_text("refused")
-        return {job.row: {"status": "refused", "issues": ["bad input"]}}
-
-    monkeypatch.setattr(fixtures, "run_pipeline", refuse)
+    monkeypatch.setattr(fixtures, "_scale_question", _invalid_build)
     target = tmp_path / "placement_diamond.run.json"
     target.write_text("previous")
-    with pytest.raises(RuntimeError, match="bad input"):
+    with pytest.raises(
+        RuntimeError, match="link 'ab' capacity must be a nonnegative number"
+    ):
         regenerate_fixtures(tmp_path)
     assert target.read_text() == "previous"
     assert list(tmp_path.iterdir()) == [target]
@@ -1014,15 +1087,18 @@ def test_invalid_batch_cannot_overwrite_model_or_another_output(tmp_path):
     for conflict in (competing, replace(competing, output=source)):
         with pytest.raises(ValueError, match="Output overlaps"):
             run_jobs((valid, conflict))
+    with pytest.raises(ValueError, match="steps must map nonempty names"):
+        run_jobs([valid], steps={"bad": object()})
     for timeout in (0, -1, float("inf"), float("nan")):
         rejected = replace(_job(tmp_path, "rejected"), timeout=timeout)
         record = run_jobs((rejected,))["rejected"]
-        assert record["status"] == "refused"
-        assert "finite positive timeout" in record["issues"][0]["message"]
+        assert record.status == "refused"
+        assert "finite positive timeout" in record.issues[0]["message"]
     assert source.read_bytes() == DIAMOND.read_bytes()
-    assert run_jobs(()) == {} and not valid.output.exists()
+    empty = run_jobs(())
+    assert not empty and empty.plan == () and not valid.output.exists()
     # Removing the conflict runs the same source, with uncut delivery of 10.
-    assert _deliveries(run_jobs((valid,))["first"], "healthy") == [10]
+    assert _amounts(run_jobs((valid,))["first"], "healthy") == [10]
 
 
 def test_a_scale_search_publishes_edge_flows_and_refuses_loads(tmp_path):
@@ -1040,30 +1116,58 @@ def test_a_scale_search_publishes_edge_flows_and_refuses_loads(tmp_path):
             flag,
             document,
             tmp_path / f"{flag}.json",
-            names=("healthy", "most"),
+            names=("healthy", "scaled"),
             workers=1,
-            outputs={flag: True},
+            outputs=Outputs(**{flag: True}),
         )
         for flag in ("loads", "edge_flows")
     ]
+    document["questions"]["scaled"] = {
+        "type": "placement",
+        "demands": "d",
+        "scale": "most",
+    }
     records = run_jobs(rows)
     loads, flows = records["loads"], records["edge_flows"]
-    assert loads["status"] == flows["status"] == "completed"
-    _, most = loads["questions"]
-    (case,) = _cases(loads, "healthy")
+    assert loads.status == flows.status == "completed"
+    assert loads["scaled"].status == "not_answered"
+    assert tuple(loads["scaled"].missing_inputs) == ("most",)
+    assert _amounts(loads, "healthy") == [10]
+    (case,) = _cases(_read(rows[0].output), "healthy")
     assert all("loads" in scope for scope in case["scopes"])
-    assert (most["status"], most["expected"], most["observation"]) == (
-        "refused",
-        None,
-        None,
-    )
-    (issue,) = most["issues"]
+    most = loads["most"]
+    assert most.status == "refused" and most.evidence is None
+    (issue,) = most.issues
     assert issue["rule"] == "unpublishable-output"
     assert issue["message"].startswith(
         "Question 'most': outputs.loads: cannot publish for a scale search"
     )
     assert issue["places"][0]["key_path"] == ["outputs", "loads"]
-    assert [q["status"] for q in flows["questions"]] == ["answered", "answered"]
+    assert [flows[name].status for name in flows] == ["answered"] * 3
+    assert flows["most"].cases[0].scale == Fraction(11, 5)
+    assert _amounts(flows, "scaled") == [22]
+    # Both 11-unit paths are saturated at the best scale, with no reverse offer.
+    expected_flows = {
+        "ab": {"A": 11, "B": 0},
+        "ac": {"A": 11, "C": 0},
+        "bd": {"B": 11, "D": 0},
+        "cd": {"C": 11, "D": 0},
+    }
+
+    def edge_flows(answer):
+        (study,) = answer["result"]["studies"]
+        (case,) = study["cases"]
+        (row,) = case["rows"]
+        return row["edge_flows"]["links"]
+
+    assert edge_flows(answer_of(_read(rows[1].output), "most")) == expected_flows
+    for result in (flows, read_run(rows[1].output)):
+        (answer,) = result["most"].evidence["document"]["answers"]
+        witness = edge_flows(answer)
+        assert witness == expected_flows
+        witness["ab"]["A"] = 0
+        (fresh,) = result["most"].evidence["document"]["answers"]
+        assert edge_flows(fresh) == expected_flows
 
 
 def test_the_request_keeps_the_readings_its_row_asked_for(tmp_path):
@@ -1071,30 +1175,50 @@ def test_the_request_keeps_the_readings_its_row_asked_for(tmp_path):
     # document keeps both, and the record check refuses outputs it does not know.
     from copy import deepcopy
 
-    from netlab.run_record import check_observations
-
     job = ModelJob(
         "row",
         DIAMOND,
         tmp_path / "row.json",
         names=("healthy",),
         workers=1,
-        outputs={"residual": True, "loads": True},
+        outputs=Outputs(residual=True, loads=True),
     )
-    record = run_jobs([job])["row"]
-    assert record["status"] == "completed", record["issues"]
+    result = run_jobs([job])["row"]
+    assert result.status == "completed", result.issues
+    record = _read(job.output)
     (case,) = _cases(record, "healthy")
     assert all("residual" in row for row in case["rows"])
     assert all("loads" in scope for scope in case["scopes"])
-    assert run_key(with_wheel_identities(record))
+    assert _publish(job, with_wheel_identities(record)).reuse_key
     for change in (
         lambda r: r["settings"]["outputs"].update(residual="yes"),
         lambda r: r["settings"]["outputs"].update(flows=True),
     ):
         changed = deepcopy(record)
         change(changed)
-        with pytest.raises(
-            ValueError, match="Record settings.outputs is missing or invalid"
-        ):
-            check_observations(changed)
-        assert run_key(with_wheel_identities(changed)) is None
+        with pytest.raises(ValueError, match="settings.outputs"):
+            _publish(job, changed)
+
+
+@pytest.mark.parametrize(
+    ("outputs", "path"),
+    [
+        ({"loads": True}, ["outputs"]),
+        (Outputs(forwarding=True), ["outputs", "forwarding"]),
+    ],
+)
+def test_job_rejects_nonportable_or_untyped_outputs_before_dispatch(
+    tmp_path, outputs, path
+):
+    invalid = _job(tmp_path, "invalid", outputs=outputs)
+    valid = _job(tmp_path, "valid", outputs=Outputs(loads=True, forwarding=False))
+    batch = run_jobs([invalid, valid])
+    assert batch["invalid"].status == "refused" and not tuple(batch["invalid"])
+    (issue,) = batch["invalid"].issues
+    assert issue["rule"] == "process-input"
+    assert issue["places"][0]["key_path"] == path
+    record = _read(invalid.output)
+    assert record["settings"]["outputs"] is None
+    assert record["rejected_settings"]["outputs"]["applied"] is None
+    assert _amounts(batch["valid"], "healthy") == [10]
+    assert _read(valid.output)["settings"]["outputs"] == {"loads": True}

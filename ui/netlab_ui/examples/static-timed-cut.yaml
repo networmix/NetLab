@@ -1,0 +1,41 @@
+units: {rate: Gb/s, length: km, time: s, resolution: 1}
+vars: {link-capacity: 100, south-via: south-route}
+physical:
+  West: {}
+  Junction: {}
+  North: {}
+  South: {}
+  duct: {ends: [West, Junction], length: 3}
+  north-tail: {ends: [Junction, North], length: 17}
+  south-tail: {ends: [Junction, South], length: 22}
+  north-route: {ends: [West, North], segments: [duct, north-tail]}
+  south-route: {ends: [West, South], segments: [duct, south-tail]}
+  bypass: {ends: [West, South], length: 28}
+network:
+  nodes:
+    DC1: {location: West, local_repair: false, detection_time: 0.1, fib_update_time: 0.1}
+    PoP1: {location: North, detection_time: 0.1, fib_update_time: 0.1}
+    PoP2: {location: South, detection_time: 0.1, fib_update_time: 0.1}
+    DC2: {detection_time: 0.1, fib_update_time: 0.1}
+  links:
+    a: {ends: [DC1, PoP1], capacity: $link-capacity, metric: 1, via: north-route}
+    b: {ends: [DC1, PoP2], capacity: $link-capacity, metric: 1, via: $south-via}
+    c: {ends: [PoP1, DC2], capacity: $link-capacity, metric: 1}
+    d: {ends: [PoP2, DC2], capacity: $link-capacity, metric: 1}
+domains:
+  wan:
+    nodes: '**'
+    spf_delay: 0.05
+    forwarding: {routing: shortest_paths, admission: none}
+demands:
+  sync: {source: DC1, destination: DC2, rate: 80}
+failures:
+  duct-down: {physical: duct}
+questions:
+  duct-cut: {type: placement, demands: sync, failures: duct-down, max_loss: 0}
+  duct-timeline:
+    type: loss_over_time
+    demands: sync
+    horizon: 4
+    outages:
+      - {failures: duct-down, start: 1, end: 3}

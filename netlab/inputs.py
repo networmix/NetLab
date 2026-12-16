@@ -1,0 +1,379 @@
+"""Bind operation-local permissions and ordered facts to job source reads."""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+from collections.abc import Collection, Iterable, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from sys import maxsize
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, BinaryIO
+
+from .run_record import _digest
+
+if TYPE_CHECKING:
+    from netlab_model import Model, Refused, Results
+
+_Fact = dict[str, str | int | None]
+_Location = tuple[tuple[int, int], Path, tuple[str, ...]]
+_Grant = Collection[Path] | Mapping[Path, str]
+
+
+class _AccessError(ValueError):
+    def __init__(self, path: Path, reason: str) -> None:
+        self.path = path
+        super().__init__(f"Input {path}: {reason}")
+
+
+def _absolute(base: Path, path: Path) -> Path:
+    return Path(os.path.normpath(base / path))
+
+
+@contextmanager
+def _parent(path: Path):
+    """Walk from the root using directory handles, including for a missing leaf."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    rooted = Path(path.anchor)
+    directory = os.open(rooted, flags)
+    tail = path.parts[1:]
+    try:
+        for index, name in enumerate(tail[:-1]):
+            try:
+                child = os.open(name, flags, dir_fd=directory)
+            except FileNotFoundError:
+                yield directory, rooted, tail[index:]
+                return
+            except NotADirectoryError as error:
+                raise _AccessError(
+                    path, f"{rooted / name} is not a real directory"
+                ) from error
+            os.close(directory)
+            directory = child
+            rooted /= name
+        yield directory, rooted, tail[-1:]
+    finally:
+        os.close(directory)
+
+
+def _located(path: Path, rule: str, message: str) -> Refused:
+    from netlab_model import Place, Refusal, Refused
+
+    return Refused((Refusal(rule, message, (Place(str(path), 1, 1),)),))
+
+
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    base: Path
+    allowed: frozenset[Path] | None
+    max_bytes: int | None = None
+    declared_study: bool = False
+    imported: bool = False
+    _revisions: tuple[tuple[Path, str], ...] = ()
+    _files: tuple[tuple[tuple[str, str | int | None], ...], ...] = ()
+
+    @classmethod
+    def from_paths(
+        cls,
+        paths: _Grant | None,
+        *,
+        base: Path | None = None,
+        max_bytes: int | None = None,
+    ) -> _Inputs:
+        if max_bytes is not None and (
+            type(max_bytes) is not int or not 0 < max_bytes < maxsize
+        ):
+            raise ValueError(
+                "input_max_bytes must be a positive supported byte count or None"
+            )
+        grant_base = Path.cwd()
+        base = grant_base if base is None else base
+        if not base.is_absolute():
+            raise ValueError("Input base must be an absolute path")
+        if paths is None:
+            return cls(base, None, max_bytes=max_bytes)
+        if not isinstance(paths, Collection) or isinstance(paths, (str, bytes)):
+            raise ValueError(
+                "inputs must be a collection of Paths or a Path-to-digest mapping"
+            )
+        if not all(isinstance(path, Path) for path in paths):
+            raise ValueError("inputs must contain only Paths")
+        allowed = frozenset(_absolute(grant_base, path) for path in paths)
+        if not isinstance(paths, Mapping):
+            return cls(base, allowed, max_bytes=max_bytes)
+        revisions = {}
+        for path, digest in paths.items():
+            if (
+                not isinstance(digest, str)
+                or re.fullmatch(r"[a-fA-F0-9]{64}", digest) is None
+            ):
+                raise ValueError(f"Input {path}: expected a SHA-256 hex digest")
+            absolute = _absolute(grant_base, path)
+            pinned = "sha256:" + digest.lower()
+            if revisions.setdefault(absolute, pinned) != pinned:
+                raise ValueError(f"Input {path}: conflicting SHA-256 digests")
+        return cls(
+            base, allowed, max_bytes=max_bytes, _revisions=tuple(revisions.items())
+        )
+
+    def require(self, path: Path) -> Path:
+        if self.allowed is None:
+            return self.base / path
+        absolute = _absolute(self.base, path)
+        if absolute not in self.allowed:
+            raise _AccessError(path, "path is not authorized")
+        return absolute
+
+    @property
+    def files(self) -> tuple[_Fact, ...]:
+        return tuple(dict(record) for record in self._files)
+
+    def with_files(
+        self, facts: Iterable[Mapping[str, str | int | None]], *, authorize: bool = True
+    ) -> _Inputs:
+        files = tuple(tuple(record.items()) for record in facts)
+        if authorize:
+            for record in files:
+                path = dict(record)["path"]
+                assert isinstance(path, str)
+                self.require(Path(path))
+        return replace(self, _files=files)
+
+    def location(self, path: Path) -> _Location:
+        """Report an admitted source identity for output overlap checking."""
+        absolute = self.require(path)
+        if not absolute.name:
+            raise _AccessError(path, "expected a file path")
+        with _parent(absolute) as (directory, anchor, tail):
+            if len(tail) == 1:
+                try:
+                    status = os.stat(tail[0], dir_fd=directory, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    if stat.S_ISLNK(status.st_mode):
+                        raise _AccessError(path, "symbolic links are not allowed")
+                    return (status.st_dev, status.st_ino), absolute, ()
+            status = os.fstat(directory)
+            return (status.st_dev, status.st_ino), anchor, tail
+
+    def read(self, path: Path) -> bytes:
+        absolute = self.require(path)
+        try:
+            if self.allowed is None:
+                with absolute.open("rb") as file:
+                    data = self._read_stream(path, file)
+            else:
+                data = self._read_regular(path, absolute)
+        except OSError as error:
+            detail = error.strerror or str(error)
+            raise _located(
+                path, "read-error", f"cannot read document {path}: {detail}"
+            ) from error
+        return self.check(path, data)
+
+    def check(self, path: Path, data: bytes) -> bytes:
+        """Check the selected revision and every frozen fact against the read bytes."""
+        absolute = self.require(path)
+        expected = [digest for name, digest in self._revisions if name == absolute]
+        for record in self.files:
+            written, digest = record["path"], record["sha256"]
+            assert isinstance(written, str)
+            if isinstance(digest, str) and self.require(Path(written)) == absolute:
+                expected.append(digest)
+        if expected:
+            actual = _digest(data)
+            if any(digest != actual for digest in expected):
+                raise _located(
+                    path, "input-changed", f"Input {path} changed since preparation"
+                )
+        return data
+
+    def overlay(self, path: Path, data: bytes) -> bytes:
+        absolute = self.require(path)
+        self._check_size(path, data)
+        if any(name == absolute for name, _ in self._revisions):
+            self.read(path)
+        return data
+
+    def _check_size(self, path: Path, data: bytes) -> bytes:
+        if self.max_bytes is not None and len(data) > self.max_bytes:
+            raise _located(
+                path, "input-too-large", f"Input {path} exceeds {self.max_bytes} bytes"
+            )
+        return data
+
+    def _read_stream(self, path: Path, file: BinaryIO) -> bytes:
+        if self.max_bytes is None:
+            return file.read()
+        return self._check_size(path, file.read(self.max_bytes + 1))
+
+    def _read_regular(self, path: Path, absolute: Path) -> bytes:
+        if not absolute.name:
+            raise _AccessError(path, "expected a file path")
+        with _parent(absolute) as (directory, _, tail):
+            if len(tail) != 1:
+                raise FileNotFoundError(f"parent directory does not exist: {path}")
+            name = tail[0]
+            before = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                raise _AccessError(path, "expected a regular file without aliases")
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as file:
+                opened = os.fstat(file.fileno())
+                if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+                    raise _AccessError(path, "file identity changed while opening")
+                if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+                    raise _AccessError(path, "expected a regular file without aliases")
+                data = self._read_stream(path, file)
+                after = os.fstat(file.fileno())
+                if (opened.st_mtime_ns, opened.st_ctime_ns, opened.st_size) != (
+                    after.st_mtime_ns,
+                    after.st_ctime_ns,
+                    after.st_size,
+                ):
+                    raise _located(
+                        path, "input-changed", f"Input {path} changed while reading"
+                    )
+                return data
+
+    def verify(self) -> None:
+        checked = set()
+        for record in self.files:
+            written = record["path"]
+            assert isinstance(written, str)
+            path = Path(written)
+            location = self.require(path)
+            pinned = any(name == location for name, _ in self._revisions)
+            if location not in checked and (record["sha256"] is not None or pinned):
+                self.read(path)
+                checked.add(location)
+
+
+@contextmanager
+def _staged(
+    binding: _Inputs | None,
+    paths: Iterable[Path],
+    *,
+    overlay: tuple[Path, bytes] | None = None,
+):
+    """Give path-only readers closed copies of already authorized bytes."""
+    paths = tuple(dict.fromkeys(paths))
+    if binding is None or not paths:
+        yield {}
+        return
+    with TemporaryDirectory(prefix="netlab-input-") as directory:
+        copies = {}
+        for index, path in enumerate(paths):
+            copy = Path(directory) / f"{index}.yaml"
+            data = (
+                binding.overlay(path, overlay[1])
+                if overlay is not None and overlay[0] == path
+                else binding.read(path)
+            )
+            copy.write_bytes(data)
+            copy.chmod(0o400)
+            copies[path] = copy
+        yield copies
+
+
+def _logical_message(message: str, names: Mapping[str, str]) -> str:
+    for source, original in names.items():
+        message = message.replace(source, original)
+    return message
+
+
+def _logical_refusal(error: Refused, names: Mapping[str, str]) -> Refused:
+    from netlab_model import Refused
+
+    return Refused(
+        tuple(
+            replace(
+                issue,
+                message=_logical_message(issue.message, names),
+                places=tuple(
+                    replace(place, source=names.get(place.source, place.source))
+                    for place in issue.places
+                ),
+            )
+            for issue in error.refusals
+        )
+    )
+
+
+def _read_model_files(
+    path: Path,
+    libraries: tuple[Path, ...],
+    binding: _Inputs | None,
+    *,
+    source: bytes | None = None,
+) -> tuple[Model, list[dict]]:
+    from netlab_model import Refused, build_model, read_document, read_model
+
+    if binding is not None and (
+        binding.allowed is not None
+        or binding.max_bytes is not None
+        or source is not None
+    ):
+        if not libraries:
+            data = (
+                binding.read(path) if source is None else binding.overlay(path, source)
+            )
+            model = build_model(read_document(data, name=str(path)))
+        else:
+            overlay = None if source is None else (path, source)
+            with _staged(binding, (path, *libraries), overlay=overlay) as copies:
+                names = {str(copy): str(original) for original, copy in copies.items()}
+                try:
+                    model = read_model(
+                        copies[path], (copies[item] for item in libraries)
+                    )
+                except Refused as error:
+                    raise _logical_refusal(error, names) from None
+    elif binding is not None and binding.base != Path.cwd():
+        model = read_model(binding.require(path), map(binding.require, libraries))
+    else:
+        model = read_model(path, libraries)
+    facts = []
+    for index, (original, parsed) in enumerate(
+        zip((path, *libraries), model.sources, strict=True)
+    ):
+        assert parsed.data is not None
+        if binding is not None and (source is None or index != 0):
+            binding.check(original, parsed.data)
+        facts.append(
+            {
+                "kind": "library" if parsed.library else "model",
+                "path": str(original),
+                "sha256": _digest(parsed.data),
+            }
+        )
+    return model, facts
+
+
+def _read_results_file(
+    path: Path, binding: _Inputs | None
+) -> tuple[Results, list[dict]]:
+    from netlab_model import Refused, read_results
+
+    if binding is not None and (
+        binding.allowed is not None or binding.max_bytes is not None
+    ):
+        with _staged(binding, (path,)) as copies:
+            try:
+                table = read_results(copies[path])
+            except Refused as error:
+                raise _logical_refusal(error, {str(copies[path]): str(path)}) from None
+    elif binding is not None and binding.base != Path.cwd():
+        table = read_results(binding.require(path))
+    else:
+        table = read_results(path)
+    (source,) = table.sources
+    assert source.data is not None
+    if binding is not None:
+        binding.check(path, source.data)
+    facts = [{"kind": "results", "path": str(path), "sha256": _digest(source.data)}]
+    return table, facts

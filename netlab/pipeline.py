@@ -4,37 +4,100 @@ from __future__ import annotations
 
 import pickle
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from .artifacts import run_packages
+from .inputs import (
+    _AccessError,
+    _Fact,
+    _Grant,
+    _Inputs,
+    _located,
+    _logical_message,
+    _logical_refusal,
+    _read_model_files,
+    _staged,
+)
 from .jobs import (
-    JobRecord,
-    ModelInput,
     ModelJob,
     _Build,
     _check_jobs,
     _error,
     _input,
+    _JobRecord,
     _limit,
+    _located_issues,
+    _normalize_job,
     _plain,
+    _prepare_model,
     _read_error,
     _read_input,
     _refuse_input,
     _refuse_path,
-    _run_job,
-    _run_jobs,
+    _source_names,
+    _source_paths,
+    _table_inputs,
 )
-from .run_record import _file_inputs, _same_typed
+from .run_record import _digest, _file_inputs, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
     from netlab_topogen import Step
 
-Recipe = Iterable[Mapping[str, Mapping[str, object]]]
+    from .jobs import _OutputCheck
+    from .results import Issue
+    from .results import Place as IssuePlace
+
 _MISSING = object()
+
+
+class InputError(ValueError):
+    """The preview inputs were refused, with structured source diagnostics."""
+
+    def __init__(self, issues: Iterable[Issue]) -> None:
+        self.issues = tuple(issues)
+        super().__init__(
+            "\n".join(issue.get("message") or issue["rule"] for issue in self.issues)
+        )
+
+
+def _apply_time_seed(
+    model: Model, names: tuple[str, ...], time_seed: int | None
+) -> Model:
+    if time_seed is None:
+        return model
+    from netlab_model import Refusal, Refused, State, question_order
+
+    from .results import _resolve
+
+    selected = (
+        {_resolve(model, name) for name in names}
+        if names
+        else set(question_order(model))
+    )
+    questions = model.questions
+    kinds = questions.column("type")
+    iterations = questions.get_column("iterations")
+    drawn = tuple(
+        name
+        for row, name in enumerate(questions.addresses)
+        if name in selected
+        and kinds.value_at(row) == "loss_over_time"
+        and iterations is not None
+        and iterations.state[row] == State.STATED
+    )
+    if not drawn:
+        raise Refused(
+            (Refusal("time-seed", "Select at least one drawn time question"),)
+        )
+    for name in drawn:
+        model = model.with_seed(name, time_seed)
+    return model
 
 
 def _field(document: object, path: tuple) -> object:
@@ -86,7 +149,7 @@ def _file_place(place: Place, inline_source: str | None) -> Place:
 
 def _place_index(
     places: tuple[Place, ...], inline_source: str | None
-) -> dict[str, dict]:
+) -> dict[str, IssuePlace]:
     # Match the generated model by model-relative path, but publish file paths.
     return {
         repr(_plain(place.key_path)): _plain(_file_place(place, inline_source))
@@ -94,7 +157,9 @@ def _place_index(
     }
 
 
-def _restore_places(issues: list[dict], authored: dict[str, dict]) -> None:
+def _restore_places(
+    issues: Iterable[Issue], authored: Mapping[str, IssuePlace]
+) -> None:
     for issue in issues:
         for place in issue.get("places", ()):
             if (
@@ -102,70 +167,6 @@ def _restore_places(issues: list[dict], authored: dict[str, dict]) -> None:
                 and (match := authored.get(repr(place["key_path"]))) is not None
             ):
                 place.update(match)
-
-
-def model_questions(
-    start: Mapping[str, object] | Path,
-    recipe: Recipe,
-    steps: Mapping[str, Step],
-    *,
-    timeout: float | None = None,
-) -> dict[str, str]:
-    """Build a model as a row does and return each question leaf's type.
-
-    In a worker process and within one build deadline: a model file is read, a
-    recipe runs on the built start with only the steps it uses, and the final
-    model supplies the question types. A build past ``timeout``
-    seconds is stopped and refused.
-    """
-    from .tasks import TaskQueue
-
-    limit = _limit(timeout, "Build timeout")
-    # As a job does: copy the start to a plain document or path for the worker.
-    start = _input(start, "Model", files=True)
-    if not isinstance(start, (Path, dict)):
-        raise ValueError("Model must be a path or a document")
-    entries = tuple(recipe)
-    normalized = _input(entries, "Recipe", files=True)
-    used = _used_steps(entries, steps)
-    with TaskQueue(1) as queue:
-        future = queue.submit(_model_questions, start, normalized, used, timeout=limit)
-        try:
-            return future.result()
-        except TimeoutError:
-            assert limit is not None
-            raise ValueError(f"Build exceeded its {limit:g} s limit") from None
-
-
-def _model_questions(
-    start: Mapping[str, object] | Path, recipe: tuple, steps: Mapping[str, Step]
-) -> dict[str, str]:
-    from netlab_model import build_model, read_model
-    from netlab_topogen import run
-
-    def prepare_start() -> Model:
-        return read_model(start) if isinstance(start, Path) else build_model(start)
-
-    try:
-        if recipe:
-            model, _ = run(recipe, steps=steps, start=prepare_start())
-        else:
-            model = prepare_start()
-    except Exception as error:
-        # The provider's refusal may not cross the process boundary as it is.
-        raise ValueError(str(error)) from None
-    return _question_types(model)
-
-
-def _question_types(model: Model) -> dict[str, str]:
-    table = model.questions
-    groups = table.column("is_group")
-    kinds = table.column("type")
-    return {
-        name: str(kinds.value_at(row))
-        for row, name in enumerate(table.addresses)
-        if not groups.value_at(row)
-    }
 
 
 def _used_steps(recipe: Iterable[object], steps: Mapping[str, Step]) -> dict[str, Step]:
@@ -180,54 +181,62 @@ def _used_steps(recipe: Iterable[object], steps: Mapping[str, Step]) -> dict[str
 
 
 def _recipe_place(
-    document: Document, index: int, step: str | int | float | None
+    document: Document | None, row: str, index: int, step: str | int | float | None
 ) -> Place:
-    from netlab_model import Index
+    from netlab_model import Index, Place
 
-    suffix = () if step is None else (step,)
-    return document.place("recipe", Index(index), *suffix)
+    position = Index(index)
+    key = ("recipe", position) if step is None else ("recipe", position, step)
+    if document is None:
+        return Place(f"<job:{row}>", 0, 0, key)
+    return document.place(*key)
 
 
 def _bad_entry(
-    document: Document, index: int, message: str, step: str | int | float | None = None
+    index: int, step: str | int | float | None, message: str, place: Place
 ) -> Refused:
     from netlab_model import Refusal, Refused
 
     label = f"Recipe entry {index + 1}" + ("" if step is None else f", step {step!r}")
-    return Refused(
-        (
-            Refusal(
-                "invalid-recipe",
-                f"{label}: {message}",
-                (_recipe_place(document, index, step),),
-            ),
-        )
-    )
+    return Refused((Refusal("invalid-recipe", f"{label}: {message}", (place,)),))
 
 
 def _entry_error(
-    document: Document, recipe: Iterable[object], steps: Mapping[str, Step]
+    document: Document | None,
+    row: str,
+    recipe: Iterable[object],
+    steps: Mapping[str, Step],
 ) -> Refused | None:
+    def bad(index: int, message: str, step: str | int | float | None = None) -> Refused:
+        return _bad_entry(
+            index, step, message, _recipe_place(document, row, index, step)
+        )
+
     for index, entry in enumerate(recipe):
         if not isinstance(entry, Mapping):
-            return _bad_entry(document, index, "expected a mapping of one step")
+            return bad(index, "expected a mapping of one step")
         if len(entry) != 1:
             names = ", ".join(map(str, entry)) or "none"
-            return _bad_entry(document, index, f"expected one step, got {names}")
+            return bad(index, f"expected one step, got {names}")
         ((name, parameters),) = entry.items()
         if not isinstance(name, str) or name not in steps:
-            return _bad_entry(document, index, "not a registered step", name)
+            key = name if type(name) in (str, int, float) else None
+            return bad(index, "not a registered step", key)
         if not isinstance(parameters, Mapping):
-            return _bad_entry(document, index, "expected a parameter mapping", name)
+            return bad(index, "expected a parameter mapping", name)
     return None
 
 
 def _build_document(
     job: ModelJob,
-    recipe: Recipe,
+    recipe: Sequence[Mapping[str, Mapping[str, object]]],
     steps: Mapping[str, Step],
     file_inputs: tuple[Path, ...],
     recipe_document: Document | None = None,
+    recipe_file: dict | None = None,
+    *,
+    preview_model: bool = False,
+    source_override: bytes | None = None,
 ):
     from netlab_model import (
         Model,
@@ -235,12 +244,14 @@ def _build_document(
         build_model,
         model_document,
         read_document,
+        view_digest,
+        write_model,
     )
-    from netlab_topogen import run
+    from netlab_topogen import RecipePosition, run
 
     places: tuple[Place, ...] = ()
     previous: Mapping[str, object] | None = None
-    inputs: list[dict] = []
+    inputs = [] if recipe_file is None else [recipe_file]
     timings: list[dict] = []
     # TopoGen calls one step function per entry, in recipe order.
     returned = 0
@@ -263,19 +274,26 @@ def _build_document(
 
         return execute
 
-    packages = run_packages(built=True)
+    packages = None if preview_model else run_packages(built=True)
     start = job.model
+    binding = job._inputs
     inline_source = None
     starting = True
+    start_digest: str | None = None
 
     def prepare_start() -> Model:
-        nonlocal inputs, inline_source, places, previous, starting
+        nonlocal inline_source, places, previous, start_digest, starting
         authored = source = None
         if isinstance(start, Path):
             # One read: the recorded digest, the places and TopoGen's start
             # are the same bytes, even if the file is replaced meanwhile.
             source = str(start)
-            authored = build_model(read_document(_read_input(start), name=source))
+            if source_override is not None:
+                assert binding is not None
+                data = binding.overlay(start, source_override)
+            else:
+                data = _read_input(start) if binding is None else binding.read(start)
+            authored = build_model(read_document(data, name=source))
         elif recipe_document is not None:
             try:
                 inline = recipe_document.part("model")
@@ -288,7 +306,8 @@ def _build_document(
             assert not isinstance(start, Path)  # A path start is read above.
             authored = build_model(start)
         else:
-            inputs = _file_inputs(authored.sources, "model")
+            if source != inline_source:
+                inputs.extend(_file_inputs(authored.sources, "model"))
             places = tuple(
                 place
                 for place in authored.places
@@ -297,14 +316,27 @@ def _build_document(
             if places:
                 previous = model_document(authored)
         starting = False
+        if not preview_model:
+            start_digest = _digest(write_model(authored).encode("utf-8"))
         return authored
+
+    names: dict[str, str] = {}
+
+    def prepare_recipe(staging: ExitStack):
+        copies = staging.enter_context(_staged(binding, file_inputs))
+        names.update((str(copy), str(original)) for original, copy in copies.items())
+        return _stage_recipe(recipe, steps, copies)
 
     try:
         tracked = {
             name: replace(step, function=track(name, step.function))
             for name, step in steps.items()
         }
-        model, build = run(recipe, steps=tracked, start=prepare_start())
+        with ExitStack() as staging:
+            # Pass the start directly so TopoGen can release it after replacement.
+            model, build = run(
+                start=prepare_start(), recipe=prepare_recipe(staging), steps=tracked
+            )
     except Exception as error:
         if starting and inline_source is not None and isinstance(error, Refused):
             error = Refused(
@@ -318,32 +350,64 @@ def _build_document(
                     for issue in error.refusals
                 )
             )
-        position = getattr(error, "recipe_position", None)
+        reported_position = getattr(error, "recipe_position", None)
+        position = (
+            reported_position if isinstance(reported_position, RecipePosition) else None
+        )
         step = None if position is None else position.name
+        if isinstance(error, Refused) and names:
+            error = _logical_refusal(error, names)
+        if isinstance(error, _AccessError):
+            error = _located(error.path, "input-access", str(error))
         if isinstance(error, OSError) and error.filename is not None:
             path = Path(error.filename)
             if path in file_inputs:
                 error = _read_error(path, error)
-        # TopoGen reports invalid parameters and missing prerequisites with
-        # TypeError or ValueError. Do not recast a failed postcondition.
-        if recipe_document is not None and position is not None:
+        if position is not None:
             if isinstance(error, Refused):
-                place = _recipe_place(recipe_document, position.index, step)
-                error = Refused(
-                    tuple(
-                        replace(issue, places=(*issue.places, place))
-                        for issue in error.refusals
+                if recipe_document is not None:
+                    place = _recipe_place(
+                        recipe_document, job.row, position.index, step
                     )
-                )
+                    error = Refused(
+                        tuple(
+                            replace(issue, places=(*issue.places, place))
+                            for issue in error.refusals
+                        )
+                    )
+            # TopoGen uses TypeError or ValueError for invalid step inputs.
             elif returned <= position.index and isinstance(
                 error, (TypeError, ValueError)
             ):
-                error = _bad_entry(recipe_document, position.index, str(error), step)
-        # A failed recipe gives us no document against which to verify a
-        # synthetic place. Keep only the file places the refusal already has.
+                place = _recipe_place(recipe_document, job.row, position.index, step)
+                error = _bad_entry(
+                    position.index, step, _logical_message(str(error), names), place
+                )
+        # The provider's places identify the failed inputs or generated values.
         record = _error(job, error)
+        record["issues"] = _located_issues(record["issues"], names)
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
+    authored_places = _place_index(places, inline_source)
+    if preview_model:
+        return model, None, None, authored_places, {}
+    assert start_digest is not None and packages is not None
+    for index, (entry, trace) in enumerate(zip(recipe, build, strict=True)):
+        parameters = entry[trace["name"]]
+        inputs.extend(
+            {
+                "kind": "step",
+                "step": index,
+                "parameter": parameter,
+                "path": str(parameters[parameter]),
+                "sha256": digest,
+            }
+            for parameter, digest in trace["input_digests"].items()
+        )
+    written = write_model(model)
     evidence = {
+        "start_digest": start_digest,
+        "model_digest": _digest(written.encode("utf-8")),
+        "prepared_model": (written, view_digest(model)),
         "input_files": inputs,
         "packages": packages,
         "steps": [
@@ -355,22 +419,13 @@ def _build_document(
         model_document(model) if previous is None else previous,
         None,
         None,
-        _place_index(places, inline_source),
+        authored_places,
         evidence,
     )
 
 
-def _solve_generated(job: ModelJob, places: dict[str, dict]) -> JobRecord:
-    record = _run_job(job)
-    issues = [
-        *record["issues"],
-        *(issue for item in record["questions"] for issue in item["issues"]),
-    ]
-    _restore_places(issues, places)
-    return record
-
-
-def _public_steps() -> dict[str, Step]:
+def builtin_steps() -> dict[str, Step]:
+    """Return the built-in TopoGen step set, ready for explicit SDK composition."""
     import netlab_topogen
 
     return {
@@ -389,64 +444,205 @@ def _public_steps() -> dict[str, Step]:
     }
 
 
-def _read_recipe(
-    path: Path, start: ModelInput, steps: Mapping[str, Step]
-) -> tuple[ModelInput, Recipe, Document]:
-    from netlab_model import Refusal, Refused, read_document
+def _validate_steps(steps: Mapping[str, Step] | None) -> None:
+    if steps is not None:
+        from netlab_topogen import Step
 
-    document = read_document(_read_input(path), name=str(path))
-    row = document.data()
-    assert isinstance(row, dict)
+        if not isinstance(steps, Mapping) or any(
+            not isinstance(name, str) or not name.strip() or not isinstance(step, Step)
+            for name, step in steps.items()
+        ):
+            raise ValueError("steps must map nonempty names to TopoGen Step values")
 
-    def invalid(message: str, *places: Place) -> Refused:
-        return Refused((Refusal("invalid-recipe", message, places),))
 
-    if unknown := [key for key in row if key not in {"model", "recipe"}]:
-        raise invalid(
-            f"Unknown recipe file keys: {', '.join(map(str, unknown))}",
-            *(document.place(key) for key in unknown),
-        )
-    recipe = row.get("recipe")
-    if not isinstance(recipe, list) or not recipe:
-        place = document.place("recipe") if "recipe" in row else document.place()
-        raise invalid("'recipe' must be a nonempty list of TopoGen steps", place)
-    if "model" in row:
-        value = row["model"]
-        if isinstance(value, str) and value:
-            start = path.parent / value
-        elif isinstance(value, dict):
-            # The worker builds the located inline part of this document.
-            start = {}
-        else:
-            raise invalid(
-                "'model' must be a path or a model document", document.place("model")
-            )
+def _map_recipe_files(recipe, steps, file):
+    """Visit recognized Step.files bindings, even in otherwise invalid entries."""
     entries = []
-    for entry in recipe:
-        if not isinstance(entry, dict):
+    for index, entry in enumerate(recipe):
+        if not isinstance(entry, Mapping):
             entries.append(entry)
             continue
         resolved = {}
         for name, parameters in entry.items():
-            if (
-                isinstance(name, str)
-                and (step := steps.get(name)) is not None
-                and isinstance(parameters, dict)
-            ):
+            step = steps.get(name)
+            if step is not None and isinstance(parameters, Mapping):
                 parameters = {
-                    key: str(path.parent / value)
-                    if key in step.files and isinstance(value, str) and value
+                    key: file(index, key, value)
+                    if key in step.files and isinstance(value, (str, Path))
                     else value
                     for key, value in parameters.items()
                 }
             resolved[name] = parameters
         entries.append(resolved)
-    return start, entries, document
+    return entries
+
+
+def _stage_recipe(recipe, steps, copies):
+    if not copies:
+        return recipe
+    return _map_recipe_files(
+        recipe, steps, lambda index, parameter, path: str(copies[Path(path)])
+    )
+
+
+def _declared_files(job: ModelJob) -> list[_Fact]:
+    facts: list[_Fact] = []
+    if isinstance(job.recipe, Path):
+        facts.append({"kind": "recipe", "path": str(job.recipe)})
+    for path, position in _source_paths(job):
+        field, *indices = position
+        if field == "build_input_files":
+            supplied = job.build_input_files[int(indices[0])]
+            facts.append(
+                {
+                    key: value
+                    for key in ("kind", "path", "step", "parameter", "sha256")
+                    if isinstance(value := supplied.get(key), (int, str))
+                }
+            )
+        else:
+            kind = "library" if field == "libraries" else field
+            fact: _Fact = {"kind": kind, "path": str(path)}
+            if field == "results" and indices:
+                fact["input"] = int(indices[0])
+            facts.append(fact)
+    return facts
+
+
+def _fact_path(fact: Mapping[str, str | int | None]) -> Path:
+    return Path(cast(str, fact["path"]))
+
+
+def _build_request(
+    job: ModelJob,
+    defined: Mapping[str, Step] | None,
+    limit: float | None,
+    binding: _Inputs,
+    facts: list[_Fact],
+    *,
+    source: bytes | None = None,
+) -> tuple[ModelJob, _Build | None]:
+    from netlab_model import Refusal, Refused, read_document
+
+    recipe = job.recipe
+    if not isinstance(recipe, (Path, Sequence)) or isinstance(
+        recipe, (str, bytes, bytearray)
+    ):
+        raise ValueError(
+            f"Row {job.row!r} recipe must be a sequence of steps or a path"
+        )
+    if not isinstance(recipe, Path) and not recipe:
+        return job, None
+    steps = builtin_steps() if defined is None else defined
+    document = None
+    recipe_file: _Fact | None = None
+    recipe_path = None
+    chosen_start = job.model
+    envelope: dict = {}
+    if isinstance(recipe, Path):
+        recipe_path = recipe
+        data = (
+            binding.read(recipe) if source is None else binding.overlay(recipe, source)
+        )
+        recipe_file = {"kind": "recipe", "path": str(recipe), "sha256": _digest(data)}
+        facts[0] = recipe_file
+        document = read_document(data, name=str(recipe))
+        parsed = document.data()
+        assert isinstance(parsed, dict)
+        envelope = parsed
+        recipe = envelope.get("recipe")
+        if "model" in envelope:
+            value = envelope["model"]
+            if isinstance(value, str) and value:
+                chosen_start = recipe_path.parent / value
+                binding.require(chosen_start)
+                if chosen_start != job.model:
+                    facts.append({"kind": "model", "path": str(chosen_start)})
+            elif isinstance(value, Mapping):
+                chosen_start = {}
+
+    def reference(index: int, parameter: str, path: str | Path) -> str:
+        relative = Path(path) if recipe_path is None else recipe_path.parent / path
+        binding.require(relative)
+        source = {
+            "kind": "step",
+            "step": index,
+            "parameter": parameter,
+            "path": str(relative),
+        }
+        references.append(source)
+        facts.append(source)
+        return str(relative)
+
+    references: list[_Fact] = []
+    entries = (
+        _map_recipe_files(recipe, steps, reference)
+        if isinstance(recipe, Sequence) and not isinstance(recipe, (str, bytes))
+        else []
+    )
+    if document is not None:
+
+        def invalid(message: str, *places: Place) -> Refused:
+            return Refused((Refusal("invalid-recipe", message, places),))
+
+        if unknown := [key for key in envelope if key not in {"model", "recipe"}]:
+            raise invalid(
+                f"Unknown recipe file keys: {', '.join(map(str, unknown))}",
+                *(document.place(key) for key in unknown),
+            )
+        if not isinstance(recipe, list) or not recipe:
+            place = (
+                document.place("recipe") if "recipe" in envelope else document.place()
+            )
+            raise invalid("'recipe' must be a nonempty list of TopoGen steps", place)
+        if "model" in envelope:
+            value = envelope["model"]
+            if not (isinstance(value, dict) or isinstance(value, str) and value):
+                raise invalid(
+                    "'model' must be a path or a model document",
+                    document.place("model"),
+                )
+    if error := _entry_error(document, job.row, entries, steps):
+        raise error
+    if job.build_steps or job.build_input_files:
+        raise ValueError(
+            f"Row {job.row!r} cannot combine a recipe with build_steps or build_input_files"
+        )
+    if job.libraries:
+        raise ValueError(
+            f"Row {job.row!r} recipe requires a self-contained starting model"
+        )
+
+    definitions = _used_steps(entries, steps)
+    normalized = tuple(_input(entries, f"Row {job.row!r} recipe", files=True))
+    for name, step in definitions.items():
+        try:
+            pickle.dumps(step)
+        except (AttributeError, pickle.PickleError, TypeError) as error:
+            raise ValueError(
+                f"Recipe step {name!r} must be sendable to a worker"
+            ) from error
+    effective = replace(
+        job,
+        model=chosen_start,
+        recipe=job.recipe if recipe_path is not None else normalized,
+    )
+    return effective, _Build(
+        _build_document,
+        (
+            normalized,
+            definitions,
+            tuple(_fact_path(fact) for fact in references),
+            document,
+            recipe_file,
+        ),
+        limit,
+    )
 
 
 def _unstarted_build(
-    record: JobRecord, job: ModelJob, timeout: float | None, step: str | None = None
-) -> JobRecord:
+    record: _JobRecord, job: ModelJob, timeout: float | None, step: str | None = None
+) -> _JobRecord:
     record["build"] = {
         "status": record["status"],
         "timeout": timeout,
@@ -457,115 +653,237 @@ def _unstarted_build(
     return record
 
 
-def run_pipeline(
-    rows: Iterable[tuple[ModelJob, Recipe | Path]],
-    *,
-    steps: Mapping[str, Step],
-    processes: int = 1,
-    build_timeout: float | None = None,
-) -> dict[str, JobRecord]:
-    """Build nonempty recipes in bounded tasks, submitting ready rows independently.
+def _reject_imported(job: ModelJob) -> None:
+    if job._inputs is not None and job._inputs.imported:
+        raise ValueError(f"Row {job.row!r} belongs to an imported plan")
 
-    A recipe file is a YAML mapping with a nonempty `recipe` list and an
-    optional `model` starting document or path. The default start is the job's
-    model. Paths in the file are relative to its directory.
-    """
+
+def _prepare_jobs(
+    rows: Sequence[ModelJob],
+    steps: Mapping[str, Step] | None,
+    processes: int,
+    limit: float | None,
+    *,
+    inputs: _Grant | None = None,
+    input_max_bytes: int | None = None,
+    output_check: _OutputCheck | None = None,
+) -> tuple[list[ModelJob], dict[str, _Build], dict[str, _JobRecord]]:
+    """Authorize and freeze original sources before dispatch, even for refusals."""
     from netlab_model import Refused
 
-    limit = _limit(build_timeout, "Build timeout")
+    for job in rows:
+        _reject_imported(job)
+    binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
+    inventory = {job.row: _declared_files(job) for job in rows}
+    for facts in inventory.values():
+        for fact in facts:
+            binding.require(_fact_path(fact))
+
     plan = []
-    inputs = []
     builds = {}
-    read_errors: dict[str, Refused] = {}
-    recipe_errors: dict[str, Exception] = {}
-    recipe_files: dict[str, list[tuple[Path, str, str]]] = {}
-    for job, recipe_input in rows:
-        recipe_document = None
-        if isinstance(recipe_input, Path):
-            inputs.append(recipe_input)
-            try:
-                start, recipe_input, recipe_document = _read_recipe(
-                    recipe_input, job.model, steps
-                )
-            except Refused as error:
-                read_errors[job.row] = error
-                plan.append(job)
-                continue
-            job = replace(job, model=start)
-        plan.append(job)
+    errors = {}
+    for job in rows:
         try:
-            recipe = tuple(recipe_input)
-        except TypeError:
-            recipe_errors[job.row] = ValueError(
-                f"Row {job.row!r} recipe must be a sequence of steps"
+            effective, build = _build_request(
+                job, steps, limit, binding, inventory[job.row]
             )
-            continue
-        if not recipe:
-            continue
-        definitions = _used_steps(recipe, steps)
-        file_inputs = []
-        # Include every declared file even when another argument refuses the row.
-        for entry in recipe:
-            if not isinstance(entry, Mapping):
-                continue
-            for name, parameters in entry.items():
-                if (step := steps.get(name)) is None:
-                    continue
-                if isinstance(parameters, Mapping):
-                    for key in step.files:
-                        path = parameters.get(key)
-                        if isinstance(path, (str, Path)):
-                            file_path = Path(path)
-                            file_inputs.append(file_path)
-                            recipe_files.setdefault(job.row, []).append(
-                                (file_path, name, key)
-                            )
-        inputs.extend(file_inputs)
-        if recipe_document is not None:
-            if (error := _entry_error(recipe_document, recipe, steps)) is not None:
-                read_errors[job.row] = error
-                continue
-        try:
-            if job.build_steps:
-                raise ValueError(
-                    f"Row {job.row!r} cannot supply both a recipe and build_steps"
-                )
-            if isinstance(job.libraries, Sequence) and job.libraries:
-                raise ValueError(
-                    f"Row {job.row!r} recipe requires a self-contained starting model"
-                )
-            normalized = _input(recipe, f"Row {job.row!r} recipe", files=True)
-            for name, step in definitions.items():
-                try:
-                    pickle.dumps(step)
-                except (AttributeError, pickle.PickleError, TypeError) as error:
-                    raise ValueError(
-                        f"Recipe step {name!r} must be sendable to a worker"
-                    ) from error
+        except _AccessError:
+            raise
         except ValueError as error:
-            recipe_errors[job.row] = error
+            errors[job.row] = error
+            plan.append(job)
         else:
-            builds[job.row] = _Build(
-                _build_document,
-                (normalized, definitions, tuple(file_inputs), recipe_document),
-                limit,
-                _solve_generated,
+            plan.append(effective)
+            if build is not None:
+                builds[job.row] = build
+
+    covered = {path for job in plan for path, _ in _source_paths(job)}
+    originals = dict.fromkeys(
+        _fact_path(fact) for facts in inventory.values() for fact in facts
+    )
+    ready, refused, input_errors = _check_jobs(
+        plan,
+        processes,
+        extra_inputs=(path for path in originals if path not in covered),
+        locate_source=binding.location if binding.allowed is not None else None,
+        output_check=output_check,
+    )
+    for index, job in enumerate(ready):
+        facts = []
+        digests = {}
+        error = errors.get(job.row)
+        error_step = None
+        build = builds.get(job.row)
+        for declared in inventory[job.row]:
+            path = _fact_path(declared)
+            kind = declared.get("kind")
+            step = None
+            if build is not None and kind == "step":
+                (step,) = build.arguments[0][cast(int, declared["step"])]
+            failure = input_errors.get(path)
+            if failure is not None:
+                if job.row not in refused and error is None:
+                    field = cast(str, kind or "build_input_files")
+                    record = _refuse_path(job, path, (field,), failure)
+                    if job.recipe:
+                        record = _unstarted_build(record, job, limit, step)
+                    refused[job.row] = record
+                facts.append({**declared, "sha256": None})
+                continue
+            try:
+                digest = digests.get(path)
+                if digest is None:
+                    if kind == "recipe" and "sha256" in declared:
+                        digest = declared["sha256"]
+                    elif path != job.recipe or error is None:
+                        digest = _digest(binding.read(path))
+                    if digest is not None:
+                        digests[path] = digest
+                if digest is not None and declared.get("sha256", digest) != digest:
+                    raise _located(
+                        path, "input-changed", f"Input {path} changed since preparation"
+                    )
+            except Refused as failure:
+                if error is None:
+                    error = failure
+                    error_step = step
+                digest = None
+            facts.append({**declared, "sha256": digest})
+        ready[index] = replace(job, _inputs=binding.with_files(facts))
+        if job.row not in refused and error is not None:
+            if isinstance(error, Refused):
+                record = _error(job, error)
+                if job.recipe:
+                    record = _unstarted_build(record, job, limit, error_step)
+            else:
+                record = _refuse_input(job, "recipe", error)
+            refused[job.row] = record
+    return ready, builds, refused
+
+
+def _preview_job(
+    job: ModelJob,
+    build: _Build | None,
+    source: bytes | None,
+    archive: Path | None = None,
+):
+    from netlab_model import Model, Refused, question_order, save_model
+
+    places = {}
+    names: dict[str, str] = {}
+    try:
+        if build is not None:
+            model, failed, _, places, _ = _build_document(
+                job, *build.arguments, preview_model=True, source_override=source
             )
-    ready, refused, input_errors = _check_jobs(plan, processes, extra_inputs=inputs)
-    for job in ready:
-        if job.row in refused:
-            continue
-        if (failure := read_errors.get(job.row)) is not None:
-            refused[job.row] = _unstarted_build(_error(job, failure), job, limit)
-            continue
-        if (error := recipe_errors.get(job.row)) is not None:
-            refused[job.row] = _refuse_input(job, "recipe", error)
-            continue
-        for path, step_name, parameter in recipe_files.get(job.row, ()):
-            if path in input_errors:
-                record = _refuse_path(
-                    job, path, ("recipe", step_name, parameter), input_errors[path]
+            if failed is not None:
+                return None, failed
+            assert isinstance(model, Model)
+        elif source is not None:
+            assert isinstance(job.model, Path)
+            model, files = _read_model_files(
+                job.model,
+                cast(tuple[Path, ...], job.libraries),
+                job._inputs,
+                source=source,
+            )
+            names = _source_names(model.sources, files)
+            model = _apply_time_seed(
+                model, cast(tuple[str, ...], job.names), job.time_seed
+            )
+        else:
+            model, _, files = _prepare_model(job)
+            names = _source_names(model.sources, files)
+        _table_inputs(model, job.results, job._inputs)
+        question_order(model, job.names)
+        if archive is not None:
+            save_model(model, archive)
+            return None, None
+    except _AccessError as error:
+        return None, _error(job, _located(error.path, "input-access", str(error)))
+    except Refused as error:
+        record = _error(job, error)
+        record["issues"] = _located_issues(record["issues"], names)
+        _restore_places(record["issues"], places)
+        return None, record
+    return model, None
+
+
+def preview(
+    job: ModelJob,
+    *,
+    steps: Mapping[str, Step] | None = None,
+    build_timeout: float | None = None,
+    inputs: _Grant | None = None,
+    input_max_bytes: int | None = None,
+    source: bytes | None = None,
+) -> Model:
+    """Check one job and return its effective model without solving or publishing.
+
+    An editor override supplies bytes under the named recipe or model path.
+    That path and every dependency still require permission when inputs are given.
+    If set, input_max_bytes limits each dependency and the editor text.
+    """
+    from netlab_model import Refused, load_model
+
+    from .results import _issue
+
+    if not isinstance(job, ModelJob):
+        raise ValueError("preview requires a ModelJob")
+    _reject_imported(job)
+    _validate_steps(steps)
+    limit = _limit(build_timeout, "Build timeout")
+    binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
+    recipe_overlay = isinstance(job.recipe, Path)
+    if source is not None and (
+        type(source) is not bytes or not (recipe_overlay or isinstance(job.model, Path))
+    ):
+        raise ValueError("source requires bytes and a named model or recipe path")
+
+    facts = _declared_files(job)
+    try:
+        for fact in facts:
+            binding.require(_fact_path(fact))
+        prepared, build = _build_request(
+            job, steps, limit, binding, facts, source=source if recipe_overlay else None
+        )
+    except _AccessError as error:
+        refusal = _located(error.path, "input-access", str(error))
+        raise InputError(map(_issue, refusal.refusals)) from None
+    except Refused as error:
+        raise InputError(map(_issue, error.refusals)) from None
+    except ValueError as error:
+        raise InputError(({"rule": "process-input", "message": str(error)},)) from error
+
+    prepared, failed = _normalize_job(prepared, default_workers=1)
+    if failed is not None:
+        raise InputError(failed["issues"])
+    prepared = replace(prepared, _inputs=binding)
+    model_overlay = None if recipe_overlay else source
+    if limit is None:
+        model, failed = _preview_job(prepared, build, model_overlay)
+    else:
+        from .tasks import TaskQueue
+
+        with TemporaryDirectory(prefix="netlab-preview-") as directory:
+            archive = Path(directory) / "prepared.model"
+            with TaskQueue(1) as queue:
+                future = queue.submit(
+                    _preview_job, prepared, build, model_overlay, archive, timeout=limit
                 )
-                refused[job.row] = _unstarted_build(record, job, limit, step_name)
-                break
-    return _run_jobs(ready, processes, builds, refused)
+                try:
+                    model, failed = future.result()
+                except TimeoutError:
+                    issue: Issue = {
+                        "rule": "timeout",
+                        "message": f"Preview exceeded its {limit:g} s limit",
+                    }
+                    raise InputError((issue,)) from None
+            if failed is None:
+                model = load_model(archive)
+    if failed is not None:
+        if failed["status"] == "failed":
+            raise RuntimeError(failed["issues"][0]["message"])
+        raise InputError(failed["issues"])
+    assert model is not None
+    return model

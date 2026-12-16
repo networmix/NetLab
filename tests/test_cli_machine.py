@@ -1,0 +1,264 @@
+"""The CLI envelope and checked observations available to machine clients."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from netlab import ModelJob, readings, run_jobs
+from netlab.cli import main
+from netlab.pipeline import InputError
+from netlab.plan import write_plan
+
+MODELS = Path(__file__).parent / "data/models"
+DIAMOND = MODELS / "placement_diamond.yaml"
+
+
+def _call(cwd, status, command, *args, env=None):
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "netlab.cli", *map(str, args)],
+        cwd=cwd,
+        capture_output=True,
+        timeout=30,
+        env=env,
+    )
+    assert result.returncode == status, result.stderr.decode()
+    envelope = json.loads(result.stdout.decode("utf-8"))
+    assert set(envelope) == {"schema", "command", "ok", "data", "issues"}
+    assert envelope["schema"] == "netlab-cli/1"
+    assert envelope["command"] == command
+    assert envelope["ok"] is (status == 0)
+    if status:
+        assert result.stderr and b"Traceback" not in result.stderr
+        assert envelope["issues"]
+    return envelope
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    [
+        (None, ("--json",)),
+        (None, ("invented", "--json")),
+        ("run", ("run", "--json")),
+        (
+            "run",
+            ("--json", "run", "model.yaml", "--output-dir", "out", "--jobs", "1.5"),
+        ),
+        (
+            "build",
+            ("build", "a.recipe.yml", "--output-dir", "out", "--seeds", "3", "--json"),
+        ),
+        ("check", ("check", "a.yaml", "--deadline", "nan", "--json")),
+        ("inspect", ("inspect", "a.json", "--case", "1", "--json")),
+        ("compare", ("compare", "plan.json", "run.json", "--json")),
+    ],
+)
+def test_invalid_arguments_still_emit_one_envelope(tmp_path, command, args):
+    answer = _call(tmp_path, 2, command, *args)
+    assert answer["data"] is None
+    assert answer["issues"][0]["rule"] == "usage"
+    assert not list(tmp_path.iterdir())
+
+
+def test_logging_error_and_help_keep_stdout_machine_readable(tmp_path):
+    env = {**os.environ, "NETLAB_LOG_LEVEL": "EROR"}
+    answer = _call(tmp_path, 2, "check", "--json", "check", DIAMOND, env=env)
+    assert "NETLAB_LOG_LEVEL" in answer["issues"][0]["message"]
+    answer = _call(tmp_path, 0, "inspect", "inspect", "--help", "--json")
+    assert "--case" in answer["data"]["help"] and not answer["issues"]
+
+
+@pytest.mark.parametrize("seeds", [(), ("-1",), ("3", "3")])
+def test_invalid_seeds_fail_before_publication(tmp_path, seeds):
+    answer = _call(
+        tmp_path,
+        2,
+        "run",
+        "run",
+        MODELS / "drawn_time.yaml",
+        "--output-dir",
+        "out",
+        "--seeds",
+        *seeds,
+        "--json",
+    )
+    assert answer["data"] is None
+    assert not (tmp_path / "out").exists()
+
+
+def test_preview_timeout_is_an_execution_error(monkeypatch, capsys):
+    import netlab.pipeline as pipeline
+
+    def timeout(*args, **kwargs):
+        raise InputError(
+            ({"rule": "timeout", "message": "Preview exceeded its limit"},)
+        )
+
+    monkeypatch.setattr(pipeline, "preview", timeout)
+    with pytest.raises(SystemExit) as failure:
+        main(["check", str(DIAMOND), "--deadline", "2", "--json"])
+    assert failure.value.code == 1
+    captured = capsys.readouterr()
+    answer = json.loads(captured.out)
+    assert answer["ok"] is False
+    assert answer["issues"][0]["rule"] == "timeout"
+    assert "Preview exceeded its limit" in captured.err
+
+
+def test_preview_build_and_case_inspection_share_checked_values(tmp_path):
+    source = tmp_path / "сеть.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    step = tmp_path / "metro.yaml"
+    step.write_text("physical: {A: {attrs.kind: metro}}\n", encoding="utf-8")
+    recipe = tmp_path / "metro.recipe.yaml"
+    recipe.write_text(
+        "model: сеть.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n",
+        encoding="utf-8",
+    )
+    plain = _call(tmp_path, 0, "check", "check", source, "--json")
+    assert "healthy" in {q["name"] for q in plain["data"]["questions"]}
+    grants = ("--input", source, "--input", step)
+    for permitted, missing in (((), source), (grants[:2], step)):
+        refused = _call(
+            tmp_path, 2, "check", "check", recipe, "--recipe", *permitted, "--json"
+        )
+        assert refused["data"] is None
+        issue = refused["issues"][0]
+        assert issue["rule"] == "input-access"
+        assert issue["places"][0]["source"] == str(missing)
+    checked = _call(
+        tmp_path, 0, "check", "check", recipe, "--recipe", *grants, "--json"
+    )
+    assert "healthy" in {q["name"] for q in checked["data"]["questions"]}
+    nodes = checked["data"]["topology"]["nodes"]
+    assert {node["address"] for node in nodes} >= {"A", "D"}
+    assert sorted(tmp_path.iterdir()) == sorted((source, step, recipe))
+    out = tmp_path / "out"
+    built = _call(
+        tmp_path,
+        0,
+        "build",
+        "--json",
+        "-v",
+        "build",
+        recipe,
+        *grants,
+        "--output-dir",
+        out,
+    )
+    (row,) = built["data"]["rows"]
+    path = out / "metro.run.json"
+    assert (row["row"], row["status"], row["output"]) == (
+        "metro",
+        "completed",
+        str(path),
+    )
+    selected = _call(
+        tmp_path,
+        0,
+        "inspect",
+        "inspect",
+        path,
+        "--question",
+        "/healthy",
+        "--case",
+        0,
+        "--json",
+    )["data"]
+    assert selected["content_sha256"] == row["content_sha256"]
+    (demand,) = selected["case"]["demands"]["value"]
+    assert demand["delivered"] == {"exact": "10/1", "approx": 10, "unit": "Gb/s"}
+
+
+def test_refused_run_and_invalid_artifact_have_different_exit_status(tmp_path):
+    source = tmp_path / "invalid.yaml"
+    source.write_text(DIAMOND.read_text().replace("capacity: 11", "capacity: -1", 1))
+    failed = _call(
+        tmp_path, 1, "run", "run", source, "--output-dir", tmp_path, "--json"
+    )
+    (row,) = failed["data"]["rows"]
+    assert row["status"] == "refused"
+    assert failed["issues"][0]["places"][0]["source"] == str(source)
+    path = tmp_path / "invalid.run.json"
+    opened = _call(tmp_path, 0, "inspect", "inspect", path, "--json")
+    assert opened["data"]["content_sha256"] == row["content_sha256"]
+    assert opened["data"]["status"] == "refused"
+    (tmp_path / "--json").write_bytes(path.read_bytes())
+    literal = subprocess.run(
+        [sys.executable, "-B", "-m", "netlab.cli", "inspect", "--", "--json"],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=15,
+    )
+    assert literal.returncode == 0, literal.stderr
+    assert json.loads(literal.stdout)["status"] == "refused"
+    path.write_text('{"schema":"netlab-run/3"}')
+    assert _call(tmp_path, 2, "inspect", "inspect", path, "--json")["data"] is None
+
+
+def test_compare_uses_independent_pin_and_rejects_duplicate_rows(tmp_path):
+    sources = [tmp_path / f"{row}.yaml" for row in ("baseline", "variant")]
+    template = DIAMOND.read_text()
+    sources[0].write_text(template, encoding="utf-8")
+    sources[1].write_text(template.replace("rate: 10", "rate: 11"), encoding="utf-8")
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "baseline",
+        "claims": {
+            "gain": {
+                "variant": "variant",
+                "metric": "delivered",
+                "normalization": "difference",
+            }
+        },
+        "family": ["gain"],
+        "significance": 0.05,
+    }
+    jobs = [
+        ModelJob(
+            source.stem,
+            source,
+            source.with_suffix(".run.json"),
+            coordinates={"design": source.stem, "replica": 2**53 + 1},
+            **readings(report),
+        )
+        for source in sources
+    ]
+    batch = run_jobs(jobs, report=report)
+    assert batch.study is not None
+    plan = tmp_path / "study.json"
+    digest = write_plan(plan, batch.study)
+    assert digest == hashlib.sha256(plan.read_bytes()).hexdigest()
+    left, right = (job.output for job in jobs)
+    options = (
+        "--json",
+        "--plan-sha256",
+        digest,
+        "--input",
+        sources[0],
+        "--input",
+        sources[1],
+    )
+    checked = _call(tmp_path, 0, "compare", "compare", plan, right, left, *options)
+    rows = checked["data"]["rows"]
+    assert [row["row"] for row in rows] == ["baseline", "variant"]
+    assert checked["data"]["rows"][0]["coordinates"]["replica"] == {
+        "type": "int",
+        "value": "9007199254740993",
+    }
+    claim = checked["data"]["claims"]["gain"]
+    assert (claim["estimate"], claim["p"], claim["p_adj"]) == (1, None, None)
+    duplicate = _call(tmp_path, 2, "compare", "compare", plan, left, left, *options)
+    assert duplicate["data"] is None
+    assert "duplicate row name" in duplicate["issues"][0]["message"]
+    changed = json.loads(plan.read_bytes())
+    changed["report"]["placement"] = "cut"
+    plan.write_text(json.dumps(changed), encoding="utf-8")
+    unpinned = _call(tmp_path, 2, "compare", "compare", plan, left, right, *options)
+    assert unpinned["data"] is None

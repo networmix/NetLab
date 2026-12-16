@@ -1,41 +1,17 @@
-"""Run-record fixtures: installed identities and small answered outcomes."""
+"""Helpers for independent assertions on published run files."""
+
+from __future__ import annotations
 
 import json
 from copy import deepcopy
-from fractions import Fraction
 from hashlib import sha256
-from importlib.metadata import version
-from math import ceil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import netlab_model as nm
-import numpy as np
+from netlab import read_run
 
-from netlab.artifacts import fingerprint
-from netlab.run_record import RUN_SCHEMA, run_key
-
-# The sample answers' model: one demand of rate 4 and a max_scale question on
-# the grid of 1/2 for each name a sample answers.
-SAMPLE_QUESTIONS = ("q", "scale_a", "scale_b", "transit_scale")
-_RESOLUTION = Fraction(1, 2)
-_MODEL = nm.build_model(
-    {
-        "network": {
-            "nodes": {"A": {}, "B": {}},
-            "links": {"ab": {"ends": ["A", "B"], "capacity": 1000}},
-        },
-        "domains": {
-            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
-        },
-        "demands": {"d": {"source": "A", "destination": "B", "rate": 4}},
-        "questions": {
-            name: {"type": "max_scale", "demands": "d", "resolution": 0.5}
-            for name in SAMPLE_QUESTIONS
-        },
-    }
-)
-# The engine versions the sample answers name, as the sample record installs them.
-_ENGINES = {"ngraph": "sample", "netgraph-core": "sample"}
+if TYPE_CHECKING:
+    from netlab.results import Run
 
 
 def answer_of(record: dict, name: str) -> dict:
@@ -56,13 +32,20 @@ def units(case: dict, kind: str = "delivered") -> list[int]:
     return [demand[f"{kind}_units"] for demand in case["demands"]]
 
 
-def reusable(path: Path, key: str | None) -> dict | None:
-    """The record saved at ``path`` when it is intact and its identity is ``key``."""
+def reusable(path: Path, key: str | None) -> Run | None:
+    """The checked run when its seal and reuse identity match the file."""
+    if key is None:
+        return None
+    try:
+        result = read_run(path)
+    except ValueError:
+        return None
     record = json.loads(path.read_text(encoding="utf-8"))
     body = {name: value for name, value in record.items() if name != "content_sha256"}
-    intact = record.get("content_sha256") == fingerprint(body)
-    if key and record.get("reuse_key") == key and intact and run_key(record) == key:
-        return record
+    encoded = json.dumps(body, sort_keys=True, allow_nan=False).encode("utf-8")
+    intact = record.get("content_sha256") == sha256(encoded).hexdigest()
+    if intact and record.get("reuse_key") == result.reuse_key == key:
+        return result
     return None
 
 
@@ -83,162 +66,3 @@ def with_wheel_identities(record):
                     f"test RECORD for {name}".encode()
                 ).hexdigest()
     return record
-
-
-def _totals(asked: int, delivered: int) -> nm.PlacementTotals:
-    return nm.PlacementTotals(
-        asked,
-        delivered,
-        asked - delivered,
-        0,
-        0,
-        asked - delivered,
-        Fraction(delivered, asked) if asked else 1,
-        delivered == asked,
-    )
-
-
-def _scale_document(name: str, scale: Fraction | None) -> dict:
-    """The module's answers document of a healthy case whose largest factor is ``scale``.
-
-    The search proves it: ``scale`` fits and the next multiple of 1/2 does
-    not; with no scale, 1/2 does not fit. The solver's bound is that next
-    multiple.
-    """
-    request = nm.ask(_MODEL, name)
-    if scale is None:
-        probes = (nm.ScaleProbe(0, _RESOLUTION, "infeasible", _totals(2, 1)),)
-        evidence = nm.CaseEvidence(
-            None,
-            None,
-            search=nm.ScaleSearch("resolution", None, probes, bound=_RESOLUTION),
-        )
-    else:
-        units, next_units = ceil(4 * scale), ceil(4 * (scale + _RESOLUTION))
-        probes = (
-            nm.ScaleProbe(0, scale, "feasible", _totals(units, units)),
-            nm.ScaleProbe(
-                1, scale + _RESOLUTION, "infeasible", _totals(next_units, units)
-            ),
-        )
-        row = nm.RowEvidence(
-            nm.RowDelivery(units, None, 0, 0, units, units, 0, 0, "delivered"),
-            reference_request_units=units,
-            reference_shortfall_units=0,
-        )
-        evidence = nm.CaseEvidence(
-            (row,),
-            _totals(units, units),
-            search=nm.ScaleSearch("resolution", 0, probes, bound=scale + _RESOLUTION),
-        )
-    none = np.zeros((1, 1), dtype=np.int64)
-    study = nm.ResultStudy(
-        None,
-        ("ok",),
-        none,
-        none,
-        none,
-        none,
-        none,
-        None,
-        None,
-        (4,),
-        (4,),
-        (0,),
-        (None,),
-        leaves=request.leaves,
-        leaf_amounts={},
-        state=0,
-        evidence=(evidence,),
-        scale=(scale,),
-    )
-    units_report = nm.StaticEvidence(
-        nm.UnitsReport(
-            Fraction(1),
-            "manual",
-            Fraction(1, 1000),
-            True,
-            "declared",
-            None,
-            None,
-            None,
-            None,
-            0,
-            0,
-            (),
-        )
-    )
-    result = nm.Result(request.token, Fraction(1), (study,), evidence=units_report)
-    answer = nm.attach(_MODEL, request, result)
-    return nm.project_answers(_MODEL, [answer], versions=_ENGINES)
-
-
-def max_scale_outcome(
-    name: str, scale: str | None, *, status: str = "answered"
-) -> dict:
-    """A max_scale outcome of one healthy case whose search found ``scale``.
-
-    The outcome passes the record check of a record with ``sample_provenance``.
-    Another ``status`` gives the shape the runner writes for a question it
-    refused or could not answer.
-    """
-    assert name in SAMPLE_QUESTIONS
-    if status != "answered":
-        # The shape the runner writes for a question it refused or could not answer.
-        refusal = {
-            "rule": "engine-refused",
-            "message": f"{name} refused",
-            "elements": [],
-            "places": [],
-            "missing_rule": None,
-        }
-        return {
-            "name": name,
-            "status": status,
-            "duration": None,
-            "issues": [refusal] if status == "refused" else [],
-            "missing_inputs": ["inputs"] if status == "not_answered" else [],
-            "failure_seeds": [],
-            "expected": None,
-            "observation": None,
-        }
-    document = _scale_document(name, None if scale is None else Fraction(scale))
-    return {
-        "name": name,
-        "status": status,
-        "duration": 0.0,
-        "issues": [],
-        "missing_inputs": [],
-        "failure_seeds": [None],
-        "expected": {"kind": "max_scale", "answer_sha256": fingerprint(document)},
-        "observation": {"kind": "max_scale", "document": document},
-    }
-
-
-def sample_provenance() -> dict:
-    """The model view and installed versions the sample answers name."""
-    return {
-        "model": {"view_digest": nm.view_digest(_MODEL)},
-        "packages": {
-            "netlab-model": {"version": version("netlab-model")},
-            **{name: {"version": number} for name, number in _ENGINES.items()},
-        },
-    }
-
-
-def sample_record(questions: list[dict], *, totals: dict | None = None) -> dict:
-    """A completed row of sample outcomes, priced when ``totals`` are given."""
-    return {
-        "schema": RUN_SCHEMA,
-        "row": "r",
-        "status": "completed",
-        "duration": 0.0,
-        "settings": {"timeout": None, "names": [], "outputs": {}},
-        "questions": questions,
-        "requested_questions": [question["name"] for question in questions],
-        "issues": [],
-        "provenance": {
-            **sample_provenance(),
-            **({} if totals is None else {"equipment_totals": totals}),
-        },
-    }

@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from collections.abc import Mapping
-from hashlib import sha256
 from math import hypot
 from typing import Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -69,7 +68,6 @@ class DcBbVisualizer(GraphVisualizer):
                 )
 
         bb_plane_width = max_bb_nodes_per_plane * self.BB_NODE_SPACING + 32
-        self._bb_plane_width = bb_plane_width
 
         num_dc_rows = len(dc_ids)
         num_planes = len(bb_plane_ids)
@@ -235,12 +233,10 @@ class DcBbVisualizer(GraphVisualizer):
     def _get_node_index(self, node: str) -> int:
         """Extract numeric index from node ID."""
         parts = node.split("/")
-        if parts:
-            try:
-                return int(parts[-1])
-            except ValueError:
-                pass
-        return 0
+        try:
+            return int(parts[-1])
+        except ValueError:
+            return 0
 
     def get_groups(self) -> Dict[str, List[str]]:
         """Return DC rows and BB planes as groups for box drawing."""
@@ -296,15 +292,8 @@ class DcBbVisualizer(GraphVisualizer):
         return None
 
 
-def topology(record: dict) -> DcBbVisualizer:
+def topology(model: nm.Model) -> DcBbVisualizer:
     """Project the recorded effective model to physical wires, preserving parallel links."""
-    proof = record["provenance"]["model"]
-    document = proof["document"]
-    if f"sha256:{sha256(document.encode('utf-8')).hexdigest()}" != proof["sha256"]:
-        raise ValueError("The effective model digest does not match the record")
-    model = nm.build_model(nm.read_document(document, name="the recorded model"))
-    if nm.view_digest(model) != proof["view_digest"]:
-        raise ValueError("The effective model view does not match the record")
     graph = nx.MultiGraph()
     nodes = model.nodes
     nodes_attrs = nodes.column("attrs")

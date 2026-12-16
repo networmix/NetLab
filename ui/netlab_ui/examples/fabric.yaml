@@ -1,0 +1,15 @@
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    leaf: {count: 64}
+    spine: {count: 8}
+  links:
+    fabric: {ends: [leaf, spine], capacity: 100, metric: 1}
+domains:
+  fabric: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  replication: {source: 'leaf[1]', destination: 'leaf[64]', rate: 80}
+failures:
+  spine-cut: {nodes: 'spine[1]'}
+questions:
+  replication: {type: placement, demands: replication, failures: spine-cut, max_loss: 0}

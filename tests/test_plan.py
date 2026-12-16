@@ -1,0 +1,777 @@
+"""A study keeps its own inputs and publication receipts across reopening."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import subprocess
+import sys
+from dataclasses import replace
+from enum import Enum
+from fractions import Fraction
+from hashlib import sha256
+from pathlib import Path
+
+import netlab_model as nm
+import pytest
+
+from netlab import (
+    ModelJob,
+    TimeSelection,
+    check_row,
+    compare,
+    preview,
+    read_plan,
+    read_run,
+    readings,
+    run_jobs,
+    write_plan,
+)
+from netlab.failure_law import DesignFailurePolicy
+
+DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
+REPORT = {
+    "metrics": ["delivered"],
+    "placement": "healthy",
+    "axis": "design",
+    "baseline": True,
+    "claims": {
+        "gain": {
+            "variant": 1,
+            "metric": "delivered",
+            "normalization": "difference",
+            "equivalence_margin": 1.5,
+        }
+    },
+    "family": ["gain"],
+    "significance": 0.05,
+}
+
+
+@pytest.fixture
+def study(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("base.yaml").write_bytes(DIAMOND.read_bytes())
+    # The second independently authored row offers 7 instead of 10.
+    Path("repair.yaml").write_bytes(
+        DIAMOND.read_bytes().replace(b"rate: 10", b"rate: 7")
+    )
+    jobs = [
+        ModelJob(
+            name,
+            Path(f"{name}.yaml"),
+            Path(f"{name}.run.json"),
+            workers=1,
+            coordinates={"design": value, "trial": 2**80 + 1},
+            **readings(REPORT),
+        )
+        for name, value in (("base", True), ("repair", 1))
+    ]
+    grants = [tmp_path / job.model for job in jobs]
+    batch = run_jobs(jobs, inputs=grants, report=REPORT)
+    assert batch.study is not None
+    target = tmp_path / "study.json"
+    digest = write_plan(target, batch.study)
+    assert digest == sha256(target.read_bytes()).hexdigest()
+    return target, jobs, grants, batch, digest
+
+
+def test_reopen_in_fresh_process(study, tmp_path):
+    target, jobs, grants, _, digest = study
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "base.yaml").write_text("decoy", encoding="utf-8")
+    script = """
+import sys
+from pathlib import Path
+from netlab import compare, read_plan, read_run
+
+plan = read_plan(sys.argv[1], inputs=tuple(map(Path, sys.argv[3:5])), expected_sha256=sys.argv[2])
+assert tuple(job.row for job in plan.rows) == ("base", "repair")
+assert plan.rows[0].model == Path("base.yaml")
+assert type(plan.rows[0].coordinates["design"]) is bool
+assert type(plan.rows[1].coordinates["design"]) is int
+assert plan.rows[0].coordinates["trial"] == 2**80 + 1
+assert plan.report["claims"]["gain"]["equivalence_margin"] == 1.5
+records = {name: read_run(path) for name, path in zip(("base", "repair"), sys.argv[5:])}
+result = compare(plan, records)
+assert result["pairs"] == (("base", "repair"),)
+assert [result["rows"][name]["delivered"]["value"]["amount"] for name in records] == [10, 7]
+gain = result["claims"]["gain"]
+assert (gain["estimate"], gain["p"], gain["conclusion"]) == (-3, None, "not established")
+assert {"ngraph", "netgraph_core", "netlab_sim", "netlab_topogen"}.isdisjoint(sys.modules)
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            script,
+            str(target),
+            digest,
+            *map(str, grants),
+            *(str(tmp_path / job.output) for job in jobs),
+        ],
+        cwd=outside,
+        timeout=30,
+        check=True,
+    )
+
+
+def test_trusts_the_checked_plan_and_its_detached_views(study):
+    target, _, grants, batch, digest = study
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    report = plan.report
+    report["placement"] = "cut"
+    report["claims"]["gain"]["variant"] = 2
+    coordinates = plan.rows[0].coordinates
+    assert isinstance(coordinates, dict)
+    coordinates["design"] = False
+    receipts = plan.receipts
+    assert isinstance(receipts, dict)
+    receipts["base"] = "0" * 64
+    assert plan.report["placement"] == "healthy"
+    assert plan.report["claims"]["gain"]["variant"] == 1
+    assert plan.rows[0].coordinates["design"] is True
+    assert dict(plan.receipts) == {name: batch[name].content_sha256 for name in batch}
+    with pytest.raises(ValueError):
+        compare(plan, batch, report=report)
+    assert compare(plan, batch)["claims"]["gain"]["estimate"] == -3
+    with pytest.raises(ValueError):
+        compare(plan.rows, batch, report=REPORT)
+
+
+def test_open_plan_must_be_independently_pinned_for_comparison(study):
+    target, _, grants, batch, digest = study
+    opened = read_plan(target, inputs=grants)
+    assert opened.report["placement"] == "healthy"
+    with pytest.raises(ValueError, match="trust|digest"):
+        compare(opened, batch)
+    with pytest.raises(ValueError, match="locally produced"):
+        write_plan(target.with_name("copy.json"), opened)
+
+    # A different valid report can still ask its own question. It no longer
+    # matches the independently retained digest of the study that was written.
+    edited = json.loads(target.read_bytes())
+    edited["report"]["placement"] = "cut"
+    target.write_text(json.dumps(edited), encoding="utf-8")
+    assert read_plan(target, inputs=grants).report["placement"] == "cut"
+    with pytest.raises(ValueError, match="SHA-256"):
+        read_plan(target, inputs=grants, expected_sha256=digest)
+
+
+def test_imported_rows_cannot_start_execution_or_preview(study, tmp_path, monkeypatch):
+    from netlab.inputs import _Inputs
+
+    target, _, grants, batch, digest = study
+    pinned = read_plan(target, inputs=grants, expected_sha256=digest)
+    assert compare(pinned, batch)["claims"]["gain"]["estimate"] == -3
+
+    data = json.loads(target.read_bytes())
+    forbidden = tmp_path / "foreign-output.json"
+    forbidden.write_bytes(b"untouched")
+    data["rows"][0]["job"]["output"] = str(forbidden)
+    target.write_text(json.dumps(data), encoding="utf-8")
+    imported = read_plan(target, inputs=grants)
+    assert imported.rows[0].output == forbidden
+
+    def unexpected_access(*args, **kwargs):
+        pytest.fail("imported rows must refuse before probing any inputs or outputs")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Inputs, "read", unexpected_access)
+        patch.setattr(_Inputs, "location", unexpected_access)
+        patch.setattr(Path, "lstat", unexpected_access)
+        with pytest.raises(ValueError, match="imported|reopened"):
+            run_jobs(imported.rows)
+        with pytest.raises(ValueError, match="imported|reopened"):
+            run_jobs(pinned.rows, inputs=grants)
+        with pytest.raises(ValueError, match="imported|reopened"):
+            preview(imported.rows[0], inputs=grants)
+    assert forbidden.read_bytes() == b"untouched"
+
+
+def test_changed_source_refuses_old_plan_even_with_a_new_run(study):
+    target, jobs, grants, batch, digest = study
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    file = grants[0]
+    raw = file.read_bytes()
+    replacement = file.with_suffix(".copy")
+    replacement.write_bytes(raw)
+    replacement.replace(file)
+    check_row(plan.rows[0], batch["base"])
+
+    file.write_bytes(raw + b"\n# New revision, same network\n")
+    with pytest.raises(ValueError, match="base.yaml"):
+        compare(plan, batch)
+    later = run_jobs([replace(jobs[0], output=Path("later.run.json"))], inputs=grants)
+    assert later["base"]["healthy"].cases[0].delivered["d"].amount == 10
+    with pytest.raises(ValueError, match="base.yaml"):
+        check_row(plan.rows[0], later["base"])
+
+
+def test_refused_row_keeps_frozen_inputs(tmp_path):
+    left = tmp_path / "left.yaml"
+    right = tmp_path / "right.yaml"
+    for path in (left, right):
+        path.write_bytes(DIAMOND.read_bytes())
+    jobs = [
+        ModelJob(
+            row,
+            path,
+            path.with_suffix(".run.json"),
+            coordinates={"design": design},
+            names=names,
+            workers=0 if row == "refused" else 1,
+            **readings(REPORT),
+        )
+        for row, path, design, names in (
+            ("refused", left, True, ("missing-leaf",)),
+            ("good", right, 1, ()),
+        )
+    ]
+    batch = run_jobs(jobs, report=REPORT, inputs=(left, right))
+    assert batch["refused"].status == "refused"
+    assert batch["good"].status == "completed"
+    target = tmp_path / "study.json"
+    digest = write_plan(target, batch.study)
+    plan = read_plan(target, inputs=(left, right), expected_sha256=digest)
+    assert plan.receipts["refused"] == batch["refused"].content_sha256
+    assert plan.rows[0].workers == 0
+    compared = compare(plan, batch)
+    assert compared["pairs"] == (("refused", "good"),)
+    assert compared["claims"]["gain"]["conclusion"] == "not established"
+    left.write_bytes(left.read_bytes() + b"\n# Changed refused-row input\n")
+    with pytest.raises(ValueError, match="left.yaml"):
+        check_row(plan.rows[0], batch["refused"])
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        pytest.param({"outputs": {"loads": 1}}, "outputs", id="outputs"),
+        pytest.param({"model": Path("bad\0model.yaml")}, "path", id="nul_model"),
+        pytest.param({"failure_laws": None}, "failure_laws", id="failure_laws_none"),
+        pytest.param(
+            {"failure_laws": {"broken": None}}, "failure_laws", id="failure_laws_entry"
+        ),
+        pytest.param(
+            {
+                "workers": 0,
+                "failure_laws": {
+                    "broken": DesignFailurePolicy(
+                        {"modes": [{}]}, (None,), Fraction(1), 1, "a" * 64
+                    )
+                },
+            },
+            "failure_laws",
+            id="failure_laws_mode",
+        ),
+    ],
+)
+def test_unencodable_refusal_preserves_published_sibling(study, changes, field):
+    target, jobs, grants, _, _ = study
+    invalid = replace(jobs[0], **changes)
+    permissions = (*grants, invalid.model) if "model" in changes else grants
+    batch = run_jobs([invalid, jobs[1]], report=REPORT, inputs=permissions)
+    assert batch["base"].status == "refused"
+    assert batch["repair"].status == "completed"
+    assert read_run(jobs[1].output)["healthy"].cases[0].delivered["d"].amount == 7
+    assert batch.study is not None
+    assert dict(batch.study.receipts) == {
+        name: batch[name].content_sha256 for name in batch
+    }
+    before = target.read_bytes()
+    with pytest.raises(ValueError, match=rf"unrepresentable.*base.*{field}"):
+        write_plan(target, batch.study)
+    assert target.read_bytes() == before
+    with pytest.raises(ValueError, match=rf"unrepresentable.*base.*{field}"):
+        compare(batch.study, batch)
+
+
+def test_ungranted_unencodable_path_refuses_before_events(study):
+    _, jobs, grants, _, _ = study
+    invalid = replace(jobs[0], model=Path("bad\0model.yaml"))
+    events = []
+    with pytest.raises(ValueError, match="not authorized"):
+        run_jobs(
+            [invalid, jobs[1]], report=REPORT, inputs=grants, on_event=events.append
+        )
+    assert events == []
+
+
+def test_single_enum_question_selector_keeps_its_string_value(study):
+    target, jobs, grants, _, _ = study
+
+    class Question(str, Enum):
+        HEALTHY = "healthy"
+
+    selected = [
+        replace(jobs[0], names=Question.HEALTHY),
+        replace(jobs[1], names=(Question.HEALTHY,)),
+    ]
+    batch = run_jobs(selected, report=REPORT, inputs=grants)
+    digest = write_plan(target, batch.study)
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    assert [row.names for row in plan.rows] == [("healthy",), ("healthy",)]
+    assert all(type(row.names[0]) is str for row in plan.rows)
+    assert compare(plan, batch)["claims"]["gain"]["estimate"] == -3
+
+
+def test_unauthorized_paths_refuse_without_source_access(study, monkeypatch):
+    target, _, grants, _, _ = study
+    opener = Path.open
+
+    def open_only_plan(path, *args, **kwargs):
+        assert path == target
+        return opener(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_only_plan)
+    with pytest.raises(ValueError):
+        read_plan(target, inputs=None)
+    with pytest.raises(ValueError, match="repair.yaml"):
+        read_plan(target, inputs=grants[:1])
+    plan = read_plan(target, inputs=grants)
+    assert len(plan.rows) == 2
+
+
+def test_structure_only_open_does_not_probe_ungranted_sources(study, monkeypatch):
+    from netlab.inputs import _Inputs
+
+    target, _, grants, batch, digest = study
+    opener = Path.open
+
+    def open_only_plan(path, *args, **kwargs):
+        assert path == target
+        return opener(path, *args, **kwargs)
+
+    def unexpected_probe(*args, **kwargs):
+        pytest.fail("the structure-only reader probed an ungranted source")
+
+    monkeypatch.setattr(Path, "open", open_only_plan)
+    monkeypatch.setattr(_Inputs, "location", unexpected_probe)
+    monkeypatch.setattr(_Inputs, "_read_regular", unexpected_probe)
+    plan = read_plan(target)
+    assert plan.report["axis"] == "design"
+    assert plan.report["baseline"] is True
+    assert [row.row for row in plan.rows] == ["base", "repair"]
+    assert plan.receipts["base"] == batch["base"].content_sha256
+    with pytest.raises(ValueError, match="authorized"):
+        check_row(plan.rows[0], batch["base"])
+    with pytest.raises(ValueError, match="trust|digest"):
+        compare(plan, batch)
+    with pytest.raises(ValueError, match="authorized"):
+        read_plan(target, expected_sha256=digest)
+    with pytest.raises(ValueError, match="authorized"):
+        read_plan(target, inputs=grants[:1])
+
+
+def test_plan_input_byte_limit_applies_to_originals_when_checked(study):
+    target, _, grants, batch, digest = study
+    admitted = read_plan(
+        target, inputs=grants, expected_sha256=digest, input_max_bytes=4096
+    )
+    assert compare(admitted, batch)["claims"]["gain"]["estimate"] == -3
+
+    limited = read_plan(
+        target, inputs=grants, expected_sha256=digest, input_max_bytes=1
+    )
+    assert [row.row for row in limited.rows] == ["base", "repair"]
+    with pytest.raises(ValueError, match=r"base.yaml.*exceeds 1 bytes"):
+        compare(limited, batch)
+
+
+def test_plan_output_parent_authority_before_path_checks(study, tmp_path, monkeypatch):
+    from netlab import plan as plan_module
+
+    _, _, _, batch, _ = study
+    parent = tmp_path / "issued"
+    parent.mkdir()
+    target = parent / "study.json"
+    stat = parent.stat()
+    identity = (stat.st_dev, stat.st_ino)
+    digest = write_plan(target, batch.study, output_parent=identity)
+    assert digest == sha256(target.read_bytes()).hexdigest()
+
+    evacuated = parent.with_name("evacuated")
+    parent.rename(evacuated)
+    parent.mkdir()
+
+    def unexpected_overlap_check(*args, **kwargs):
+        pytest.fail("the plan checked output paths before honoring the parent identity")
+
+    monkeypatch.setattr(plan_module, "_check_paths", unexpected_overlap_check)
+    with pytest.raises((ValueError, OSError), match="parent|directory"):
+        write_plan(target, batch.study, output_parent=identity)
+    assert not target.exists()
+    assert sha256((evacuated / target.name).read_bytes()).hexdigest() == digest
+
+
+def test_plan_output_parent_authority_at_commit(study, tmp_path, monkeypatch):
+    from netlab import plan as plan_module
+
+    _, _, _, batch, _ = study
+    parent = tmp_path / "issued"
+    parent.mkdir()
+    target = parent / "study.json"
+    stat = parent.stat()
+    identity = (stat.st_dev, stat.st_ino)
+    digest = write_plan(target, batch.study, output_parent=identity)
+    original_overlap_check = plan_module._check_paths
+    evacuated = parent.with_name("evacuated")
+    checks = 0
+
+    def swap_at_final_overlap_check(*args, **kwargs):
+        nonlocal checks
+        checks += 1
+        result = original_overlap_check(*args, **kwargs)
+        if checks == 2:
+            parent.rename(evacuated)
+            parent.mkdir()
+        return result
+
+    monkeypatch.setattr(plan_module, "_check_paths", swap_at_final_overlap_check)
+    with pytest.raises((ValueError, OSError), match="parent|directory"):
+        write_plan(target, batch.study, output_parent=identity)
+    assert checks == 2
+    assert not target.exists()
+    assert set(evacuated.iterdir()) == {evacuated / target.name}
+    assert sha256((evacuated / target.name).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize(
+    ("key_path", "value"),
+    [
+        (("schema",), "netlab-plan/9"),
+        (("receipts",), {}),
+        (("receipts", "base"), "g" * 64),
+        (("rows", 0, "job", "workers"), True),
+        (("rows", 0, "job", "unknown"), 1),
+        (("report", "claims", "gain", "unknown"), None),
+    ],
+)
+def test_closed_plan_schema(study, key_path, value):
+    target, _, grants, _, _ = study
+    data = json.loads(target.read_bytes())
+    entry = data
+    for part in key_path[:-1]:
+        entry = entry[part]
+    entry[key_path[-1]] = value
+    target.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_plan(target, inputs=grants)
+
+
+def test_strict_json_rejects_duplicate_and_nonfinite(study):
+    target, _, grants, _, _ = study
+    data = target.read_text(encoding="utf-8")
+    for edited in (
+        '{"receipts": {},' + data[1:],
+        data.replace('"significance":0.05', '"significance":1e999'),
+    ):
+        assert edited != data
+        target.write_text(edited, encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_plan(target, inputs=grants)
+
+
+def test_atomic_plan_keeps_previous_bytes_on_replace_error(study, monkeypatch):
+    target, jobs, _, batch, _ = study
+    old = target.read_bytes()
+    before = set(target.parent.iterdir())
+
+    def fail(source, destination, *, src_dir_fd, dst_dir_fd):
+        assert source.startswith(".netlab-")
+        assert destination == target.name
+        assert src_dir_fd == dst_dir_fd
+        raise OSError("replacement failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail)
+        with pytest.raises(OSError, match="replacement failed"):
+            write_plan(target, batch.study)
+    assert target.read_bytes() == old
+    assert set(target.parent.iterdir()) == before
+    for path in (jobs[0].model, jobs[0].output):
+        old = path.read_bytes()
+        with pytest.raises(ValueError, match="overlap"):
+            write_plan(path, batch.study)
+        assert path.read_bytes() == old
+
+
+def test_create_only_plan_leaves_existing_plan_and_runs_untouched(study, tmp_path):
+    target, jobs, _, batch, digest = study
+    run_bytes = {job.output: job.output.read_bytes() for job in jobs}
+    prior = target.read_bytes()
+    with pytest.raises(FileExistsError):
+        write_plan(target, batch.study, overwrite=False)
+    assert target.read_bytes() == prior
+
+    new = tmp_path / "new.json"
+    st = new.parent.stat()
+    parent = (st.st_dev, st.st_ino)
+    assert write_plan(new, batch.study, output_parent=parent, overwrite=False) == digest
+    assert new.read_bytes() == prior
+    assert {output: output.read_bytes() for output in run_bytes} == run_bytes
+
+    new.write_bytes(b"old plan")
+    assert write_plan(new, batch.study, output_parent=parent) == digest
+    assert new.read_bytes() == prior
+
+
+def test_create_only_plan_cannot_replace_a_last_instant_creation(
+    study, tmp_path, monkeypatch
+):
+    _, jobs, _, batch, _ = study
+    target = tmp_path / "collision.json"
+    run_bytes = {job.output: job.output.read_bytes() for job in jobs}
+    before = set(target.parent.iterdir())
+    link = os.link
+
+    def occupied_at_link(src, dst, *, src_dir_fd, dst_dir_fd, follow_symlinks):
+        assert dst == target.name
+        assert src_dir_fd == dst_dir_fd
+        assert follow_symlinks is False
+        with os.fdopen(
+            os.open(
+                dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=dst_dir_fd
+            ),
+            "wb",
+        ) as file:
+            file.write(b"intervening plan")
+        return link(
+            src,
+            dst,
+            src_dir_fd=src_dir_fd,
+            dst_dir_fd=dst_dir_fd,
+            follow_symlinks=False,
+        )
+
+    monkeypatch.setattr(os, "link", occupied_at_link)
+    with pytest.raises(FileExistsError):
+        write_plan(target, batch.study, overwrite=False)
+    assert target.read_bytes() == b"intervening plan"
+    assert set(target.parent.iterdir()) == before | {target}
+    assert {output: output.read_bytes() for output in run_bytes} == run_bytes
+
+
+def test_create_only_plan_fails_closed_when_atomic_install_is_unsupported(
+    study, tmp_path, monkeypatch
+):
+    _, _, _, batch, _ = study
+    target = tmp_path / "unsupported.json"
+    before = set(target.parent.iterdir())
+
+    def unavailable(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "atomic installation unavailable")
+
+    monkeypatch.setattr(os, "link", unavailable)
+    with pytest.raises(OSError, match="(?:atomic installation|supported)"):
+        write_plan(target, batch.study, overwrite=False)
+    assert set(target.parent.iterdir()) == before
+
+
+def test_plan_overwrite_requires_bool_before_output_probes(
+    study, tmp_path, monkeypatch
+):
+    from netlab import plan as plan_module
+
+    _, _, _, batch, _ = study
+
+    def unexpected_probe(*args, **kwargs):
+        pytest.fail("invalid overwrite must refuse before checking the destination")
+
+    monkeypatch.setattr(plan_module, "_check_paths", unexpected_probe)
+    with pytest.raises(ValueError, match="overwrite"):
+        write_plan(tmp_path / "new.json", batch.study, overwrite=1)
+
+
+def test_receipt_rejects_resealed_answer_with_correct_input_membership(tmp_path):
+    doc = nm.model_document(nm.read_model(DIAMOND))
+    doc["questions"]["send"] = {
+        "type": "placement",
+        "demands": "d",
+        "failures": "cut-bd",
+        "forwarding": {"table": "snap"},
+    }
+    report = {**REPORT, "placement": "send"}
+    view = nm.view_digest(nm.build_model(doc))
+    jobs = []
+    for via, design in (("C", True), ("B", 1)):
+        rules = [
+            {
+                "node": node,
+                "domain": "net",
+                "destination": "D",
+                "next_hops": [{"link": (node + hop).lower()}],
+            }
+            for node, hop in (("A", via), (via, "D"))
+        ]
+        rules.append(
+            {"node": "D", "domain": "net", "destination": "D", "action": "receive"}
+        )
+        table = {
+            "results": {
+                "snap": {
+                    "model": {"digest": view, "producer": "hand"},
+                    "forwarding": rules,
+                }
+            }
+        }
+        jobs.append(
+            ModelJob(
+                via,
+                doc,
+                tmp_path / f"{via}.json",
+                coordinates={"design": design},
+                names=("send",),
+                workers=1,
+                results=(table, {}),
+                **readings(report),
+            )
+        )
+    batch = run_jobs(jobs, report=report)
+    target = tmp_path / "study.json"
+    digest = write_plan(target, batch.study)
+    plan = read_plan(target, expected_sha256=digest)
+    assert batch["C"]["send"].cases[1].delivered["d"].amount == 10
+    assert batch["B"]["send"].cases[1].delivered["d"].amount == 0
+    with pytest.raises(ValueError):
+        check_row(replace(plan.rows[0], results=plan.rows[0].results[::-1]), batch["C"])
+
+    data = json.loads(jobs[0].output.read_bytes())
+    data["questions"] = json.loads(jobs[1].output.read_bytes())["questions"]
+    del data["content_sha256"]
+    data["content_sha256"] = sha256(
+        json.dumps(data, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+    exchanged = tmp_path / "exchanged.json"
+    exchanged.write_text(json.dumps(data), encoding="utf-8")
+    run = read_run(exchanged)
+    check_row(plan.rows[0], run)
+    assert run["send"].cases[1].delivered["d"].amount == 0
+    with pytest.raises(ValueError, match="receipt"):
+        compare(plan, {"C": run, "B": batch["B"]})
+
+
+def test_exact_time_selections_round_trip(tmp_path):
+    pytest.importorskip("netlab_sim")
+    model = DIAMOND.with_name("timed_outage.yaml")
+    selection = TimeSelection(
+        delivery=True, tables_at=(0, 0.5, Fraction(1), Fraction(3, 2))
+    )
+    report = {
+        "metrics": ["time_metrics"],
+        "loss_over_time": "timed",
+        "axis": "design",
+        "baseline": "first",
+        "time_outputs": selection,
+    }
+    jobs = [
+        ModelJob(
+            row,
+            model,
+            tmp_path / f"{row}.run.json",
+            coordinates={"design": row},
+            workers=1,
+            **readings(report),
+        )
+        for row in ("first", "second")
+    ]
+    batch = run_jobs(jobs, report=report)
+    path = tmp_path / "study.json"
+    write_plan(path, batch.study)
+    plan = read_plan(path, inputs=(model,))
+    offsets = plan.rows[0].time_outputs["tables_at"]
+    assert tuple(map(type, offsets)) == (int, float, Fraction, Fraction)
+    assert offsets == (0, 0.5, Fraction(1), Fraction(3, 2))
+    assert plan.report["time_outputs"]["tables_at"] == offsets
+
+
+def _offer_from_file(model, *, rate):
+    document = nm.model_document(model)
+    document["demands"]["d"]["rate"] = int(rate)
+    return nm.build_model(document)
+
+
+def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
+    from netlab_topogen import Step
+
+    start = tmp_path / "start.yaml"
+    start.write_bytes(DIAMOND.read_bytes())
+    report = {**REPORT, "shared_through": None}
+    grants = [start]
+    jobs = []
+    for row, design, rate in (("base", True, 10), ("repair", 1, 7)):
+        marker = tmp_path / f"{row}.txt"
+        marker.write_text(str(rate), encoding="utf-8")
+        grants.append(marker)
+        jobs.append(
+            ModelJob(
+                row,
+                start,
+                tmp_path / f"{row}.run.json",
+                coordinates={"design": design},
+                recipe=({"offer": {"rate": marker}},),
+                workers=1,
+                **readings(report),
+            )
+        )
+    batch = run_jobs(
+        jobs,
+        steps={"offer": Step(_offer_from_file, writes=("demands",), files=("rate",))},
+        inputs=grants,
+        report=report,
+    )
+    assert all(run.status == "completed" for run in batch.values())
+    target = tmp_path / "generated.json"
+    digest = write_plan(target, batch.study)
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    assert not plan.rows[0].recipe
+    assert len(plan.rows[0].build_steps) == 1
+    assert compare(plan, batch)["claims"]["gain"]["estimate"] == -3
+    with pytest.raises(ValueError, match="repair.txt"):
+        read_plan(target, inputs=grants[:-1])
+    start.write_bytes(start.read_bytes() + b"\n# Changed start\n")
+    with pytest.raises(ValueError, match="start.yaml"):
+        compare(plan, batch)
+
+
+def test_document_maps_keep_position_and_key_types():
+    from netlab.plan import _read_document, _write_document
+
+    authored = {1: "int", "1": "text", 2.5: [-0.0, None, False]}
+    wire = _write_document(authored)
+    assert wire == {"map": [[1, "int"], ["1", "text"], [2.5, [-0.0, None, False]]]}
+    restored = _read_document(wire)
+    assert list(map(type, restored)) == [int, str, float]
+    assert restored[2.5][0].hex() == "-0x0.0p+0"
+    assert restored[2.5][1] is None
+    assert restored[2.5][2] is False
+    with pytest.raises(ValueError, match="duplicate document key"):
+        _read_document({"map": [[True, 1], [1, 2]]})
+
+
+def test_failure_law_retains_exact_weights_and_rejects_bad_totals():
+    from netlab.failure_law import Rate, build_failure_policies
+    from netlab.plan import _law_record, _read_law
+
+    models = {
+        row: nm.build_model({"network": {"nodes": {"r": {"count": count}}}})
+        for row, count in (("base", 1), ("bigger", 3))
+    }
+    laws = build_failure_policies(
+        models,
+        {"device": {"nodes": "**", "any": 1}},
+        {"device": Rate(Fraction(1, 3), "test")},
+    )
+    wire = _law_record(laws["base"])
+    assert wire["modes"][0]["weight"] == "1/3"
+    assert wire["modes"][1]["weight"] == "2/3"
+    assert wire["common_total"] == "1"
+    assert wire["multiplier"] == 3
+    assert _read_law(wire) == laws["base"]
+    wire["common_total"] = "2"
+    with pytest.raises(ValueError, match="failure law"):
+        _read_law(wire)

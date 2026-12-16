@@ -1,0 +1,305 @@
+# NetLab local workspace
+
+Open the shared-duct example to see why doubling link capacity leaves
+DC2 without its 80 Gb/s after a cut, and how the bypass keeps it connected.
+
+## Install and open
+
+From the root of the matching checkout on macOS or Linux, use Python
+3.11–3.13, Git and a C++20 toolchain for NetGraph-Core. The pinned
+dependencies are for verifying this pre-release source checkout.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -c dev/requirements-ci.txt . ./ui
+netlab-ui
+```
+
+Install NetLab's UI from `./ui` in the matching checkout as shown above.
+For local wheel installs, pass the exact paths to the core and UI wheels
+built from the same revision to `python -m pip install` in one environment.
+If you are verifying pre-release wheels, use the checkout's
+`-c dev/requirements-ci.txt` with that command. For time execution, use
+`'./ui[sim]'` in the source command, or request `[sim]` on the UI wheel.
+Opening saved time evidence works with the base installation.
+
+`netlab-ui` prints a private loopback session URL and opens it in your
+browser. Use `--no-browser` to open the full URL yourself. Ctrl-C in the
+terminal ends the session. Project files stay on your machine.
+
+## Work through a cut
+
+1. With no path on the command line, NetLab starts a fresh editable
+   **Shared duct** example. In **Case explorer**, open `shared`,
+   question `duct-cut`, and the cut case. Select `duct` in **Physical
+   topology** to see links `a` and `b` in **Logical topology**. The cut
+   delivers 0 Gb/s of the 80 Gb/s offer.
+2. Select the corresponding case for `upgraded` and `rerouted`. The upgrade
+   also delivers 0 Gb/s. The rerouted case delivers 80 Gb/s. Read the loss and
+   limit above the diagrams for the violated case. Open **Case details**
+   to see the demand's offered and delivered rates.
+3. In **Project**, open `shared.yaml` in **Project files**. In the **Split**
+   view, find `b` in **Find topology objects** and select
+   **Link b · DC1 ↔ PoP2**. Choose **Go to via** and type `bypass`.
+   The next accepted preview shows the route changing from `south-route`
+   to `bypass` while the model still has four links. Choose **Save**, check
+   **Run shared.yaml** in **Project files**, and choose **Run batch**.
+   Follow **Batch progress** until publication.
+   Open the published run in **Case explorer** to inspect delivery and
+   failure effects. **Cancel batch** stops unfinished work.
+   Published records stay available. Open a refused or incomplete row to
+   read its reason. A violated bound is a completed answer.
+4. Open **Compare** after the example publishes its plan, then select
+   **Compare selected files**. Read the baseline, matched rows and the
+   claim's estimate and conclusion. **Planned pairs** includes pairs with
+   unavailable readings. In this example the bypass claim shows an estimate
+   from one usable pair and remains unestablished. In **Project**, copy
+   **Plan SHA-256** from the **Study plan** panel and keep it separately
+   from the project. Expand **Project location** and copy **Project path**
+   to reopen the same example.
+
+In **Project**, **Examples** also offers **Timed outage** and **Maintenance
+gate**. With Sim installed, open their **Timeline** to inspect delivery,
+coverage, forwarding stability and the gate decisions. **Two-plane
+backbone** shows parallel links and a paired study. Use **Metro fibre
+recipe** to try a recipe with a local input, or **Leaf–spine fabric** to
+explore a larger topology.
+
+## Compare a case with recorded delivery
+
+1. In **Project**, open **Static and timed cut** from **Examples**. After
+   publication, choose the `rerouted` run, question `duct-cut` and **Case 1 ·
+   duct**. Select `b` in **Topology objects** to see **Link b · DC1 ↔ PoP2**
+   and its carrier `bypass`. Choose `sync` under **Demand**. The carrier
+   describes the selected link. The delivery readings belong to the demand.
+2. Enter `1.1` in **Time instant** and choose **Compare with time**. The field
+   shows the record's unit and accepts decimals and fractions. For the
+   bypass, the static case delivers 80 of 80 Gb/s and the recorded delivery
+   is 40 of 80 Gb/s in [1.1, 1.25) s. Loss over the four-second window is
+   10 Gb. Repeat with the `shared` run, where `b` uses `south-route` and both
+   answers deliver 0 of 80 Gb/s. **Comparison details** shows 160 Gb lost
+   under the matching conditions and 12 Gb in the following unaffected
+   period, for 172 Gb over the window.
+3. Use **Open full timeline** to see the selected instant, expansion and
+   interval in the time plot and delivery table. **Back to case** returns to
+   the original choice and camera. **Plan** and **Isometric** use the same
+   topology. **Logical** and **Physical** set the active layer.
+
+Comparison requires a deterministic down outage on a complete static
+placement, matching effective forwarding, causes, offers and excused rates,
+and matching demands with one expansion each and complete recorded delivery. Leave
+**Time instant** empty to browse possible matches. If several observations
+match, choose one in **Recorded observation**. For a large record, narrow
+the search with an instant or demand. If comparison is unavailable or the
+search budget is exceeded, read the reason and use the ordinary
+**Timeline** for independent inspection. The example requires Sim to run.
+Saved records can be opened with the base installation. To publish new
+delivery observations after editing, select **Timeline delivery** when
+running the batch.
+
+### Transfer the exact selection
+
+With an object selected, choose **Copy focus** in **Case explorer**. Wait
+for **Focus text ready to copy**, then copy the selected **Focus text**
+with the system copy command. Share the saved run file and the text.
+In a new session, open the same run file in **Case explorer**, choose
+**Restore focus**, paste the JSON into **Focus text**, then choose
+**Apply focus**. You can apply the text while a time question is selected.
+Wait for **Focus restored** or the reason for refusal.
+The panel reports **Checking focus…** and exposes `aria-busy="true"` while
+the selection is being checked. Escape closes the text form.
+
+A static focus carries the exact case, object, optional demand or expansion,
+and view. Choose **No demand** to transfer an empty flow selection. A focus
+with time also carries the recorded question, study, run and exact instant.
+For automation, read the case and time evidence separately from the same
+publication and verify that both responses have the same `row` and
+`content_sha256` before assembling the block.
+
+```bash
+netlab --json inspect RECORD --question duct-cut --case 1
+netlab --json inspect RECORD --question duct-timeline --timeline 0 0
+```
+
+For static focus, the case command is sufficient. The [checked run explorer
+API](../docs/python.md#explore-a-checked-run) defines the selection fields
+and response statuses.
+
+## Edit and check a model
+
+Open an authorized project folder with `netlab-ui PROJECT`. You can also
+open a single source with `netlab-ui PROJECT/shared.yaml`. Open the folder
+when you need libraries, recipe inputs, or a new model. **Project location**
+shows the path to use when reopening the project.
+
+To create a model, open the intended folder in **Project files**, choose
+**New model**, and enter a file name. Expand **Save location** to check
+the full destination before choosing **Save**. If the folder has changed,
+return to the intended folder in **Project files**, check the location again,
+and retry. The draft stays open.
+
+**Model**, **Split** and **Network** share one draft. **Show network** and
+**Show source** switch the active pane in narrow Split. **Find in text**
+searches the whole draft, including folded text. **Find topology objects**
+searches the accepted view by name or endpoint. The object picker preserves
+the wire name and both endpoints even where the diagram uses shorter labels.
+When the SDK can prove an editable source location, **Go to via** selects the
+value in that draft.
+
+With focus in **Source text**, press **Ctrl+F** (**Command+F** on macOS) to
+open **Find in text**. Use **Enter** and **Shift+Enter** in **Find** for the
+next and previous matches. Search is literal and **Match case** is optional.
+**Ctrl+Z** (**Command+Z** on macOS) undoes an edit or a single **Replace all**.
+Open **Outline** to choose a named section or field and return focus to its
+source location. Use **Tab** to move among editor controls and the network
+picker. A source location action moves focus back into the text.
+
+Press **Ctrl+Space** in the text to request completions. YAML and JSON
+offer a small set of documented field names and known references in context.
+YAML uses indentation for section context, while JSON uses explicit
+structure and inserts quoted names. Suggestions depend on what the current
+text, accepted preview and file inventory can establish. The SDK still
+checks the completed model and its inputs.
+
+The editor reports local syntax while you type. NetLab checks the draft
+automatically after editing or changing inputs and takes the old topology out
+of view while it checks. **Preview** retries the check. Follow any reported SDK
+location to correct the draft. The preview compares an accepted draft with the
+last accepted preview of that file when the selected inputs agree in
+role and order. Counts describe the whole model. In a neighborhood, the
+diagram and comparison cover only the displayed objects and available fields.
+Search also matches the endpoints of physical objects. A neighborhood may
+show only part of a route or demand, as indicated next to its lists.
+
+**Save** validates and writes the draft. **Run batch** runs the selected
+saved revisions with their selected inputs. Set recipe dependencies explicitly.
+The source panel and **Batch settings** show the same selected dependencies
+for a file. If a selected dependency changes on disk, clear its checkbox
+and select it again. If the main source changes, use **Reopen source**.
+You can run all questions from an already saved file without first previewing it.
+
+Open a saved record from **Project files** or from **Artifacts** in the project
+menu. Opening a record asks before discarding an unsaved draft. Canceling or
+failing to open the record leaves that draft available for editing.
+
+**Run provenance** attributes answers to their checked record. Expand
+**Details** to compare input bytes in role and order, input paths and the
+built model document. A comment can change the source bytes and leave the
+built document unchanged. A renamed copy can retain its bytes and change
+its input path. If the record and checked draft cannot establish which
+inputs a recipe used, the comparison reports unknown. A failed launch
+leaves earlier publications available.
+
+For keyboard or browser automation, open **Source text** by its accessible
+name and wait on the named **Source validation** status. Its
+`data-preview-state` reports `pending`, `checking`, `accepted` or the current
+failure state. `data-source-id`, `data-source-revision`, `data-draft-version`
+and `data-preview-request` identify the checked draft. `data-object-ref` on
+**Selected topology object** gives the typed identity of the selection.
+**Run provenance** exposes separate `data-inputs`, `data-paths` and
+`data-document` values for the record comparison.
+Use **Save**, **Run batch** and **Batch progress** as separate actions and
+observations. Use the record digest to verify a reopened publication, for example
+`netlab --json inspect RECORD --question duct-cut --case 1`.
+
+## Inspect a saved run
+
+Open a published record with `netlab-ui records/shared.run.json`, or
+select it in an open project. In **Case explorer**, choose a question
+and a case. Use the linked topology and **Case details** to follow a
+failure to its affected links and demands. For a time question, open
+its **Timeline**.
+
+For a paged question in **Project**, use **Open full case explorer**.
+Enter the zero-based **Case offset** and choose **Go to case** or press
+Enter to select that case and show its page. Offset 0 is the first case,
+and offset 19900 is the last in a question with 19,901 cases. The number
+shown within a failure study can differ from its position in the question.
+**Previous cases** and **Next cases** open the first case on the new
+page. The **Case** picker lists the cases on the visible page.
+When switching runs, select the case yourself if either cause preview
+is incomplete. Automatic matching requires the full causes on both runs.
+
+Large topologies open around a selected object. Use **Find topology
+objects** and **Object type** to search by address or wire endpoint.
+For example, select **Links**, search for `leaf[1]`, and choose **Find**.
+If several results are named `fabric`, choose the entry with both
+`leaf[1]` and the spine you want, such as `spine[2]`. Open it to see its
+directions, capacities and related physical objects.
+Page through **Related objects** at a busy junction
+or use **Affected links** to find links hit by the case. **Return to case**
+restores the initial neighborhood. Counts show the scope of the view,
+including omitted objects. The down-link count describes links or
+directions that are down. **Affected links** can also include links with
+partial circuit loss or other effects. When a wire's delay is deferred,
+use **Resolve delay** to request it. Each direction shows its available
+delay, including a measured zero, or its deferred or unavailable status.
+
+Expand **More case evidence** for omitted case facts or the full route
+details of the selected object. Under **Evidence section**, choose
+**Route segments** for a physical route or **Link carriers** for a link.
+These pages preserve the original order, repeated segments and configured
+circuit counts where available. Use **Previous evidence** and **Next
+evidence** to browse the whole section.
+
+The viewer reuses a checked run within its inspection session and
+verifies the file's exact bytes. If the file changes on disk, even if
+only its JSON formatting changes, the viewer invalidates the selection.
+Reopen the record to view the new revision.
+
+The saved-run viewer admits files up to 64 MiB, with up to 60 seconds
+for initial verification, 15 seconds for ordinary inspection and
+90 seconds when explicitly resolving delay. It inspects one run at a
+time, with a 4 MiB reply ceiling and a 3 GiB worker memory budget.
+Model complexity can reach a limit even for a small file. Project
+sources have a 2 MiB limit. Plans and each run file used in comparison
+have a 32 MiB limit, with a 128 MiB total for the plan and run files in
+a comparison. Build and solve use their own deadlines.
+
+## Open your files and resume a study
+
+Use `netlab-ui PROJECT` with a directory grant or a single file. Open the
+directory when you need dependencies or want to create a model. The
+workspace recognizes these case-sensitive filenames and suffixes.
+
+| File | Name |
+|---|---|
+| Run record | `*.run.json` |
+| Study plan | `plan.json` |
+| Recipe | `*.recipe.yaml` or `*.recipe.yml` |
+| Model source | Other `*.yaml`, `*.yml` and `*.json` files |
+| Auxiliary input | `*.csv` or `*.tsv` |
+
+Use a name such as `row.run.json` for a run record. `row.json` opens as
+a model source. Select the file revisions for preview, save, run and comparison.
+Opening just a plan shows its report and planned rows. Open
+the containing project to select the original files for comparison.
+The workspace creates runs and plans in a fresh output folder inside
+the project and requires each output name to be unused. If the
+filesystem cannot create the output atomically, publication fails.
+The workspace shows a publication error if it cannot verify that a
+new run matches what the job committed.
+
+The workspace bounds input and output sizes, model expansion, worker
+resources and operation time. It runs one batch and admits one costly
+inspection at a time. Solves use one worker with one solver thread.
+The application allows up to 60 seconds per solve and one shared
+deadline of up to 30 seconds per recipe build, applied to each build
+in the batch. The workspace rejects larger deadline settings before
+starting the batch.
+On macOS, memory is sampled across the owned process group, so a short
+spike can fall between samples. Published rows stay available if
+unfinished work is cancelled or exceeds a limit.
+
+To resume a study, launch with the original project directory, navigate
+to the folder containing the plan and records, then open **Compare**.
+In **Comparison setup**, choose the plan, every planned run record, and
+the original source and dependency files, including those for any
+refused row. Paste the SHA-256 you saved separately into
+**Independent plan SHA-256**, then select
+**Compare selected files**. Expand **Comparison setup** again to see or
+edit the selections after a successful comparison. If the digest is
+missing or comparison fails, open a run on its own in **Project**.
+The [study plan guide](../docs/study_plan.md) explains what comparison verifies.

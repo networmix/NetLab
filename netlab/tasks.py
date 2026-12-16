@@ -8,20 +8,20 @@ from concurrent.futures import Future
 from types import TracebackType
 from typing import Any, Callable, TypeVar, cast
 
-from pebble import ProcessPool
-
 R = TypeVar("R")
 
 
 class TaskQueue:
     """Own a bounded process pool; failures propagate through standard futures.
 
-    Use as a context manager. Functions and arguments must be picklable. A timeout
-    starts when the worker starts a task, not while it waits in the queue.
-    On exceptional exit, cancel queued/running work and join all workers.
+    Use as a context manager with picklable functions and arguments. The pool
+    checks timeouts periodically from worker acknowledgement. On exceptional
+    exit it stops queued and running work and joins its workers.
     """
 
     def __init__(self, workers: int = 1) -> None:
+        from pebble import ProcessPool
+
         if type(workers) is not int or workers < 1:
             raise ValueError("workers must be positive")
         self._pool = ProcessPool(
@@ -51,8 +51,19 @@ class TaskQueue:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        if exc_type is None:
+        if exc is not None:
+            self._stop(exc)
+            return
+        try:
             self._pool.close()
-        else:
+            self._pool.join()
+        except BaseException as error:
+            self._stop(error)
+            raise
+
+    def _stop(self, original: BaseException) -> None:
+        try:
             self._pool.stop()
-        self._pool.join()
+            self._pool.join()
+        except BaseException as error:
+            original.add_note(f"Worker pool cleanup failed: {error!r}")

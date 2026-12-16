@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 
 from experiments.dc_bb_interconnect.study import plan, report
+from netlab import read_run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.jobs import run_jobs
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +28,9 @@ def _change(rows, directory, change):
     job = replace(rows[0], output=directory / "changed.run.json")
     record = json.loads(rows[0].output.read_text())
     change(record)
+    if "schema" in record:
+        record.pop("content_sha256")
+        record["content_sha256"] = fingerprint(record)
     job.output.write_text(json.dumps(record))
     return [job, rows[1]]
 
@@ -236,8 +239,8 @@ def _no_scale(record):
 @pytest.mark.parametrize(
     "change,message",
     [
-        (lambda r: r.clear(), "The record is not a netlab-run/2 record"),
-        (lambda r: r.update(status="failed"), "Expected a completed run"),
+        (lambda r: r.clear(), "expected a netlab-run/3 record"),
+        (lambda r: r.update(status="failed"), "issues"),
         (_healthy_cut, "Study 'one-wire' has no healthy reference"),
         (
             lambda r: _cases(r)[0]["causes"].append(
@@ -246,10 +249,10 @@ def _no_scale(record):
             "Question 'placed': ",
         ),
         (lambda r: _cases(r).reverse(), "Question 'placed': "),
-        (_no_scale, "Record 'path-b-50': The record has no question 'scale'"),
+        (_no_scale, "requested_questions and questions must match model order"),
         (
             lambda r: r["requested_questions"].remove("placed"),
-            "Published question list does not match the requested questions",
+            "requested_questions and questions must match model order",
         ),
         (
             lambda r: r["coordinates"].update({"path-b": 100}),
@@ -263,17 +266,36 @@ def _no_scale(record):
         (lambda r: _cases(r)[1].update(chance=0), "Question 'placed': "),
         (
             lambda r: r["provenance"]["model"].update(document="{}"),
-            "Record 'path-b-50' was run on another model than its planned row",
+            "provenance.model",
         ),
         (
             lambda r: r["provenance"]["model"].update(view_digest=""),
-            "observation.document answers another model than the record's",
+            "view_digest",
         ),
     ],
 )
 def test_report_refuses_an_unusable_record(runs, tmp_path, change, message):
+    assert report(runs)[runs[0].row].scale == 3
     with pytest.raises(ValueError, match=message):
         report(_change(runs, tmp_path, change))
+
+
+def test_report_refuses_a_checked_noncompleted_run(runs, tmp_path):
+    row = replace(runs[0], output=tmp_path / "refused.run.json")
+    absent = tmp_path / "absent.yaml"
+    run_jobs([replace(row, model=absent)])
+    result = read_run(row.output)
+    assert result.status == "refused" and str(absent) in result.reason
+    with pytest.raises(ValueError, match="Expected a completed run"):
+        report([row, runs[1]])
+
+
+def test_report_needs_placement_in_addition_to_the_healthy_scale(runs, tmp_path):
+    row = replace(runs[0], names="scale", output=tmp_path / "scale-only.run.json")
+    result = run_jobs([row])[row.row]
+    assert tuple(result) == ("scale",) and result["scale"].cases[0].scale == 3
+    with pytest.raises(ValueError, match="The run has no answer for 'placed'"):
+        report([row, runs[1]])
 
 
 def _under_maintenance(document):
@@ -353,7 +375,7 @@ def test_report_reads_planned_coordinates_as_run_jobs_publishes_them(
     row = replace(
         runs[1], coordinates={"path-b": value}, output=tmp_path / "typed.run.json"
     )
-    assert run_jobs([row])[row.row]["status"] == "completed"
+    assert run_jobs([row])[row.row].status == "completed"
     (published,) = json.loads(row.output.read_text())["coordinates"].values()
     assert type(published) is int and published == 100
     expected = {name: reading.scale for name, reading in report(runs).items()}
@@ -368,7 +390,7 @@ def test_report_refuses_two_published_rows_of_one_name(runs, tmp_path):
         for index, row in enumerate(runs)
     )
     for row in (first, second):
-        assert run_jobs([row])["trial"]["status"] == "completed"
+        assert run_jobs([row])["trial"].status == "completed"
     for rows in ([first, second], [second, first]):
         with pytest.raises(ValueError, match="Empty or duplicate row name: 'trial'"):
             report(rows)

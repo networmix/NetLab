@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import fields
+from fractions import Fraction
 from itertools import product
 
 import pytest
 
-from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
+from netlab.metrics.bandwidth import (
+    DeliveryObservation,
+    _availability,
+    bandwidth_availability,
+)
 from netlab.metrics.cost_rates import (
     CostPowerObservation,
     CostPowerRates,
@@ -70,6 +75,18 @@ def test_exact_tail_rank(n, p, expected):
     )
     assert curve is not None
     assert curve.bw_at(p) == expected
+
+
+def test_exact_rank_survives_two_equal_display_thresholds():
+    n = 2**28
+    low, high = Fraction(n, 2 * n + 1), Fraction(n + 1, 2 * n + 3)
+    curve = _availability([(low, 1), (high, 1)])
+    # One draw at or above the top half includes only the higher share.
+    # Just above half requires both draws and selects the lower share.
+    assert curve._bw_at(Fraction(1, 2)) == high
+    assert curve._bw_at(Fraction(51, 100)) == low
+    assert curve.thresholds == (float(low),)
+    assert curve.event_shares == (1.0,)
 
 
 def test_single_router_reference_is_not_a_draw():

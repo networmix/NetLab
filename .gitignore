@@ -163,11 +163,3 @@ dev/perf_plots/
 # Experiment results (generated outputs, not source configs)
 experiments/*/results/
 experiments/**/results/
-
-# Research project outputs (run records, generated models)
-# Config files (config.yml, objective.yml, etc.) ARE tracked.
-research_projects/*/results/
-research_projects/**/results/
-research_projects/**/phase*/
-research_projects/lm_*/
-research_projects/square_mesh_*/

@@ -1,0 +1,1736 @@
+"""JSON values for inspecting public NetLab results."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict
+from decimal import Decimal
+from fractions import Fraction
+from heapq import nlargest
+from itertools import chain, islice
+from json import JSONEncoder
+from math import inf, isfinite
+from re import fullmatch
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from ._view_graph import Graph, Ref, WireKey, ref_json
+from .results import Quantity
+
+if TYPE_CHECKING:
+    from netlab_model import Model, Place, Table
+
+    from .metrics.model import StaticStudy
+    from .plan import StudyPlan
+    from .results import Case, Outcome, Run, TimeRun
+    from .study import StudyReport
+    from .topology import Topology
+
+_T = TypeVar("_T")
+_FACT_PREVIEW_LIMIT = 96
+
+
+def _integer(value: int | None) -> str | None:
+    return None if value is None else str(Decimal(value))
+
+
+def _rational_text(amount: Fraction) -> str:
+    return f"{_integer(amount.numerator)}/{_integer(amount.denominator)}"
+
+
+def _exact(amount: Fraction, unit: str | tuple[str, str] | None = None) -> dict:
+    try:
+        approx = float(amount)
+    except OverflowError:
+        approx = None
+    if not approx and amount:
+        approx = None
+    return {
+        "exact": _rational_text(amount),
+        "approx": approx,
+        "unit": list(unit) if isinstance(unit, tuple) else unit,
+    }
+
+
+def json_value(value: object) -> Any:
+    """Detach public JSON data and encode exact amounts without losing precision."""
+    if isinstance(value, Quantity):
+        return _exact(value.amount, value.unit)
+    if isinstance(value, Fraction):
+        return _exact(value)
+    if isinstance(value, float):
+        if not isfinite(value):
+            raise ValueError(f"Nonfinite JSON number: {value}")
+        return value
+    if type(value) is int and abs(value) >= 2**53:
+        return _integer(value)
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [json_value(item) for item in value]
+    if isinstance(value, Mapping) and all(isinstance(key, str) for key in value):
+        return {key: json_value(item) for key, item in value.items()}
+    raise ValueError(f"Unsupported JSON view value: {type(value).__name__}")
+
+
+def _coordinate(value: Any) -> dict:
+    if value is not None and type(value) not in (str, bool, int, float):
+        raise ValueError(f"Unsupported coordinate: {type(value).__name__}")
+    return {
+        "type": "null" if value is None else type(value).__name__,
+        "value": _integer(value) if type(value) is int else json_value(value),
+    }
+
+
+def _decimal_integer(value: object) -> int:
+    if not isinstance(value, str) or not fullmatch(r"[+-]?[0-9]+", value):
+        raise ValueError("An integer transport value must be decimal text")
+    return int(Decimal(value))
+
+
+def decode_coordinate(value: object) -> str | bool | int | float | None:
+    """Read a typed coordinate without merging values of different types."""
+    if not isinstance(value, Mapping) or set(value) != {"type", "value"}:
+        raise ValueError("A coordinate needs type and value")
+    tag, item = value["type"], value["value"]
+    if tag == "int":
+        return _decimal_integer(item)
+    if tag == "float" and type(item) in (str, int, float):
+        try:
+            number = float(item)
+        except (OverflowError, ValueError):
+            number = inf
+        if isfinite(number):
+            return number
+        raise ValueError("A floating coordinate must be finite")
+    if (tag == "bool" and type(item) is bool) or (tag == "str" and type(item) is str):
+        return item
+    if tag == "null" and item is None:
+        return None
+    raise ValueError("Coordinate type does not match its value")
+
+
+def decode_coordinates(coordinates: object) -> dict:
+    """Read a named mapping of typed coordinates for a model job."""
+    if not isinstance(coordinates, Mapping) or any(
+        type(key) is not str for key in coordinates
+    ):
+        raise ValueError("Coordinates must be an object with text keys")
+    return {name: decode_coordinate(value) for name, value in coordinates.items()}
+
+
+def _decode_offset(value: object) -> int | float | Fraction:
+    if (
+        isinstance(value, Mapping)
+        and set(value) == {"type", "value"}
+        and value["type"] == "fraction"
+    ):
+        text = value["value"]
+        if not isinstance(text, str) or not fullmatch(r"[+-]?[0-9]+/[0-9]+", text):
+            raise ValueError("A rational instant must be numerator/denominator text")
+        numerator, denominator = map(_decimal_integer, text.split("/"))
+        if not denominator:
+            raise ValueError("A rational instant needs a positive denominator")
+        return Fraction(numerator, denominator)
+    number = decode_coordinate(value)
+    if type(number) is int or type(number) is float:
+        return number
+    raise ValueError("A capture instant needs an int, float or fraction tag")
+
+
+def decode_settings(settings: object) -> dict:
+    """Decode transport options through the public output selection types."""
+    from .results import StaticSelection, TimeSelection
+
+    if settings is None:
+        return {}
+    if not isinstance(settings, Mapping) or settings.keys() - {
+        "outputs",
+        "time_outputs",
+        "time_seed",
+    }:
+        raise ValueError("Settings accept outputs, time_outputs and time_seed")
+    decoded: dict[str, StaticSelection | TimeSelection | int | None] = {}
+    if "outputs" in settings:
+        outputs = settings["outputs"]
+        if outputs is not None and (
+            not isinstance(outputs, Mapping)
+            or any(type(key) is not str for key in outputs)
+        ):
+            raise ValueError("outputs must map text flags to booleans")
+        decoded["outputs"] = None if outputs is None else StaticSelection(**outputs)
+    if "time_outputs" in settings:
+        time = settings["time_outputs"]
+        if time is not None and (
+            not isinstance(time, Mapping)
+            or set(time) != {"delivery", "tables_at"}
+            or not isinstance(time["tables_at"], (list, tuple))
+        ):
+            raise ValueError(
+                "time_outputs needs delivery and an ordered tables_at array"
+            )
+        decoded["time_outputs"] = (
+            None
+            if time is None
+            else TimeSelection(
+                delivery=time["delivery"],
+                tables_at=[_decode_offset(value) for value in time["tables_at"]],
+            )
+        )
+    if "time_seed" in settings:
+        seed = settings["time_seed"]
+        decoded["time_seed"] = None if seed is None else _decimal_integer(seed)
+    return decoded
+
+
+def _settings_view(run: Run) -> dict:
+    time = run.time_outputs
+    return {
+        **_fields(run, "names", "timeout", "workers", "outputs"),
+        "time_outputs": None
+        if time is None
+        else {
+            "delivery": time.delivery,
+            "tables_at": [
+                {"type": "fraction", "value": _rational_text(instant)}
+                if isinstance(instant, Fraction)
+                else _coordinate(instant)
+                for instant in time.tables_at
+            ],
+        },
+    }
+
+
+def _fields(source: object, *names: str) -> dict:
+    return {name: json_value(getattr(source, name)) for name in names}
+
+
+def _items(source: Mapping, *names: str) -> dict:
+    return {name: json_value(source[name]) for name in names if name in source}
+
+
+def _place_view(place: Mapping) -> dict:
+    return {
+        **_items(place, "source", "line", "column"),
+        "key_path": [
+            _coordinate(key) if type(key) in (int, float) else json_value(key)
+            for key in place["key_path"]
+        ],
+    }
+
+
+def issues_view(issues: Iterable[Mapping]) -> list[dict]:
+    """Serialize detached, located public diagnostics."""
+    result = []
+    for issue in issues:
+        view = _items(
+            issue,
+            "rule",
+            "message",
+            "elements",
+            "missing_rule",
+            "names",
+            "requested",
+            "applied",
+            "row",
+            "question",
+        )
+        if "places" in issue:
+            view["places"] = [_place_view(place) for place in issue["places"]]
+        result.append(view)
+    return result
+
+
+def run_view(run: Run, *, detail: bool = False) -> dict:
+    """Read row data and ordered question headers, with optional case navigation."""
+    return _run_view(run, detail=detail)
+
+
+def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
+    source = run.provenance if detail else None
+    provenance: dict = {
+        "input_files": [
+            _items(entry, "kind", "path", "sha256", "input", "step", "parameter")
+            for entry in run.input_files
+        ],
+    }
+    if source is not None:
+        provenance.update(
+            _items(source, "packages", "results_count", "time_metrics_version")
+        )
+        if "model" in source:
+            model = cast(Mapping, source["model"])
+            provenance["model"] = _items(model, "sha256", "view_digest")
+        if "tables" in source:
+            tables = cast(Sequence[Mapping], source["tables"])
+            provenance["tables"] = [
+                _items(
+                    table,
+                    "name",
+                    "input",
+                    "producer",
+                    "view_digest",
+                    "content_sha256",
+                    "case",
+                    "captures",
+                )
+                for table in tables
+            ]
+    build = run.build if detail else None
+    if build is not None:
+        build_view = _items(
+            build,
+            "status",
+            "source",
+            "step",
+            "duration",
+            "timeout",
+            "packages",
+            "input_files",
+            "step_timings",
+        )
+        if "steps" in build:
+            build_view["steps"] = [
+                _items(
+                    step,
+                    "name",
+                    "input_digest",
+                    "output_digest",
+                    "input_digests",
+                    "failure_pools",
+                )
+                for step in build["steps"]
+            ]
+        provenance["build"] = build_view
+    return {
+        **_fields(
+            run,
+            "row",
+            "status",
+            "reason",
+            "duration",
+            "content_sha256",
+            "reuse_key",
+            "reuse_refusal",
+        ),
+        "issues": issues_view(run.issues),
+        "coordinates": {
+            name: _coordinate(value) for name, value in run.coordinates.items()
+        },
+        "settings": _settings_view(run),
+        "provenance": provenance
+        if source is not None or build is not None or provenance["input_files"]
+        else None,
+        "questions": [
+            _outcome_view(run[name], detail=detail, paged=paged) for name in run
+        ],
+    }
+
+
+def _select(items: Sequence[_T], offset: int, label: str) -> _T:
+    if type(offset) is not int or not 0 <= offset < len(items):
+        raise ValueError(
+            f"{label} must be a zero-based offset into {len(items)} entries"
+        )
+    return items[offset]
+
+
+def _element(element: Mapping) -> dict:
+    for kind in ("node", "link", "physical", "domain", "task"):
+        if kind in element:
+            return {
+                "kind": kind,
+                "address": json_value(element[kind]),
+                **_items(element, "ends", "from", "to"),
+            }
+    raise ValueError(f"Unknown element reference: {element!r}")
+
+
+def _causes(causes: Iterable[Mapping]) -> list[dict]:
+    return [
+        {**_items(cause, "failure", "effect"), "element": _element(cause["element"])}
+        for cause in causes
+    ]
+
+
+def _case_ref(case: Case, offset: int) -> dict:
+    return {
+        **_fields(case, "question", "study", "state", "index"),
+        "offset": offset,
+    }
+
+
+def _time_ref(outcome: Outcome, run: TimeRun, study_index: int, run_index: int) -> dict:
+    return {
+        "question": outcome.name,
+        **_fields(run, "study", "task", "index", "control"),
+        "occurrence": _integer(run.occurrence),
+        "study_index": study_index,
+        "run_index": run_index,
+    }
+
+
+def _time_summary(
+    outcome: Outcome, run: TimeRun, study_index: int, run_index: int
+) -> dict:
+    return {
+        "ref": _time_ref(outcome, run, study_index, run_index),
+        **_fields(run, "status", "complete", "covered", "horizon"),
+        "reason": _time_reason(run.reason, run.rate_unit),
+    }
+
+
+def _static_study(
+    study: StaticStudy, positions: Mapping[int, int], unit: str | None
+) -> dict:
+    scale, delay = study.worst_scale_case, study.worst_delay_case
+    result = {
+        **_fields(study, "name", "state"),
+        "seed": _integer(study.seed),
+        "iterations": _integer(study.iterations),
+        "judged_case_count": len(study.judged_cases),
+        "violated_cases": [
+            {
+                "ref": _case_ref(case, positions[id(case)]),
+                "weight": _exact(Fraction(case.weight)),
+                "weight_kind": case.weight_kind,
+            }
+            for case in study.violated_cases
+        ],
+        "violations": [
+            {**_witness(item, unit), **_items(item, "case")}
+            for item in study.violations
+        ],
+        "worst_scale": None,
+        "worst_delay": None,
+    }
+    if scale is not None:
+        result["worst_scale"] = {
+            "ref": _case_ref(scale, positions[id(scale)]),
+            "factor": json_value(scale.scale),
+            **_fields(scale, "bound", "stop_reason"),
+        }
+    if delay is not None and study.worst_delay is not None:
+        result["worst_delay"] = {
+            "ref": _case_ref(delay, positions[id(delay)]),
+            **_fields(
+                study.worst_delay,
+                "key",
+                "limit",
+                "within",
+                "delivered",
+                "offered",
+                "share",
+            ),
+        }
+    return result
+
+
+_CAUSE_PREVIEW_BYTES = 4096
+_PAGE_BYTES = 768 * 1024
+_ENCODER = JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _encoded_size(value: Any, budget: int) -> int | None:
+    size = 0
+    for chunk in _ENCODER.iterencode(value):
+        size += len(chunk)
+        if size > budget:
+            return None
+    return size
+
+
+def _cause_preview(causes: Sequence[Mapping]) -> tuple[list[dict], int]:
+    preview: list[dict] = []
+    budget = _CAUSE_PREVIEW_BYTES - 2
+    for cause in causes[:8]:
+        (item,) = _causes((cause,))
+        size = _encoded_size(item, budget - bool(preview))
+        if size is None:
+            break
+        budget -= size + bool(preview)
+        preview.append(item)
+    return preview, len(causes) - len(preview)
+
+
+def _case_items(
+    cases: Sequence[Case], offset: int, limit: int, *, preview: bool
+) -> list[dict]:
+    result = []
+    budget = _PAGE_BYTES - 2
+    for position, case in enumerate(cases[offset : offset + limit], offset):
+        causes = case.causes
+        items, omitted = _cause_preview(causes) if preview else (_causes(causes), 0)
+        item = {"ref": _case_ref(case, position), "causes": items}
+        if omitted:
+            item["causes_omitted"] = omitted
+        if preview:
+            size = _encoded_size(item, budget - bool(result))
+            if size is None:
+                if result:
+                    break
+                raise ValueError("The case identity exceeds the response size limit")
+            budget -= size + bool(result)
+        result.append(item)
+    return result
+
+
+def outcome_view(outcome: Outcome, *, detail: bool = False) -> dict:
+    """Read one question, optionally with its ordered static and timed selections."""
+    return _outcome_view(outcome, detail=detail)
+
+
+def _outcome_view(outcome: Outcome, *, detail: bool, paged: bool = False) -> dict:
+    header = _fields(outcome, "name", "type", "status", "verdict", "reason", "duration")
+    header["failure_seeds"] = [_integer(seed) for seed in outcome.failure_seeds]
+    time_studies = (
+        outcome.time_studies
+        if outcome.type == "loss_over_time" and outcome.status == "answered"
+        else ()
+    )
+    header["time_complete"] = (
+        all(run.complete for study in time_studies for run in study.runs)
+        if any(study.runs for study in time_studies)
+        else None
+    )
+    if not detail:
+        return header
+    cases = outcome.cases
+    case_items = _case_items(
+        cases, 0, 32 if paged and len(cases) > 64 else len(cases), preview=paged
+    )
+    if paged and len(case_items) < len(cases):
+        header.update(
+            case_count=len(cases), cases_paged=True, static_studies_omitted=True
+        )
+        studies = []
+    else:
+        positions = {id(case): offset for offset, case in enumerate(cases)}
+        studies = [
+            _static_study(study, positions, outcome.rate_unit)
+            for study in outcome.static_studies
+        ]
+    return {
+        **header,
+        "issues": issues_view(outcome.issues),
+        "missing_inputs": list(outcome.missing_inputs),
+        "cases": case_items,
+        "static_studies": studies,
+        "time_studies": [
+            {
+                "study_index": study_index,
+                "seed": _integer(study.seed),
+                "iterations": _integer(study.iterations),
+                **_fields(
+                    study,
+                    "name",
+                    "task",
+                    "worst_loss",
+                    "weighted_loss",
+                    "largest_convergence",
+                ),
+                "runs": [
+                    _time_summary(outcome, run, study_index, run_index)
+                    for run_index, run in enumerate(study.runs)
+                ],
+            }
+            for study_index, study in enumerate(time_studies)
+        ],
+    }
+
+
+def _reading(status: str, value: Any = None, reason: str | None = None) -> dict:
+    result = {"status": status, "value": value}
+    if reason is not None:
+        result["reason"] = reason
+    return result
+
+
+class _CaseWindow:
+    def __init__(
+        self,
+        focus: Ref | None,
+        load_keys: tuple[tuple, ...] | None = None,
+        focus_load_keys: tuple[tuple, ...] = (),
+    ) -> None:
+        self.focus = focus
+        self.load_keys = load_keys
+        self.focus_load_keys = focus_load_keys
+        self.omitted: dict[str, int] = {}
+
+    def note(self, name: str, count: int) -> None:
+        if count:
+            self.omitted[name] = self.omitted.get(name, 0) + count
+
+
+def _take(
+    window: _CaseWindow | None,
+    name: str,
+    items: Iterable[_T],
+    limit: int = _FACT_PREVIEW_LIMIT,
+) -> Iterable[_T]:
+    if window is None:
+        return items
+    iterator = iter(items)
+    visible = list(islice(iterator, limit))
+    window.note(name, sum(1 for _ in iterator))
+    return visible
+
+
+def _effect(elements: Mapping, window: _CaseWindow | None, field: str) -> list[dict]:
+    nodes = ({"kind": "node", "address": address} for address in elements["nodes"])
+    links = (
+        _element(element) for kind in ("links", "edges") for element in elements[kind]
+    )
+    return list(_take(window, field, chain(nodes, links)))
+
+
+def _witness(item: Mapping, rate_unit: str | None) -> dict:
+    bound = item["bound"]
+    units = {"max_loss": rate_unit, "max_utilization": None, "max_delay": None}
+    if bound not in units:
+        raise ValueError(f"Unknown violation bound {bound!r}")
+    if bound == "max_loss" and rate_unit is None:
+        raise ValueError("A loss witness requires its rate unit")
+    return {
+        **_items(item, "bound", "demands"),
+        **({"edge": _element(item["edge"])} if "edge" in item else {}),
+        "value": _exact(Fraction(item["value"]), units[bound]),
+        "limit": _exact(Fraction(item["limit"]), units[bound]),
+    }
+
+
+def case_view(outcome: Outcome, offset: int, *, include_topology: bool = False) -> dict:
+    """Read the selected static case at its zero-based position in the outcome."""
+    case = _select(outcome.cases, offset, "Case offset")
+    view = _case_view(outcome, case, offset, None)
+    if include_topology:
+        from .topology import topology
+
+        view["topology"] = topology_view(topology(case.model, case=case))
+    return view
+
+
+def _case_view(
+    outcome: Outcome,
+    case: Case,
+    offset: int,
+    window: _CaseWindow | None,
+    *,
+    causes: list[dict] | None = None,
+) -> dict:
+    failure = case.failure
+    kind = case.kind
+    ref = _case_ref(case, offset)
+    position = (case.study, case.state, case.index)
+    view = {
+        "ref": ref,
+        "kind": kind,
+        "weight_kind": case.weight_kind,
+        "weight": _exact(Fraction(case.weight)),
+        "failure": None
+        if failure is None
+        else _fields(failure, "kind", "message", "in_source"),
+        "causes": _causes(case.causes) if causes is None else causes,
+        "down": _effect(case.down, window, "down"),
+        "drop": _effect(case.drop, window, "drop"),
+        "drained": {
+            kind: _effect(elements, window, "drained")
+            for kind, elements in case.drained.items()
+        },
+        "circuits": [
+            json_value(item) for item in _take(window, "circuits", case.circuits)
+        ],
+        "violations": [
+            _witness(item, case.rate_unit)
+            for item in _take(
+                window,
+                "violations",
+                (
+                    item
+                    for item in outcome.violations
+                    if (item["study"], item["state"], item["case"]) == position
+                ),
+            )
+        ],
+    }
+    applicable = {
+        "placement": ("demands", "loads", "delay_within"),
+        "replay": ("demands", "delay_within", "table"),
+        "max_flow": ("pairs",),
+        "max_scale": ("scale",),
+    }[kind]
+    if kind in ("placement", "replay"):
+        view["targets"] = _targets(case)
+    view.update(
+        {
+            key: _reading("inapplicable")
+            for key in ("demands", "loads", "delay_within", "table", "pairs", "scale")
+        }
+    )
+    if failure is not None:
+        view.update(
+            {key: _reading("refused", reason=failure.message) for key in applicable}
+        )
+    elif kind in ("placement", "replay"):
+        view.update(_placement(case, window))
+    elif kind == "max_flow":
+        view["pairs"] = _reading(
+            "observed",
+            [_endpoints(pair, "flow") for pair in _take(window, "pairs", case.pairs)],
+        )
+    else:
+        view["scale"] = _reading(
+            "observed",
+            {
+                "factor": json_value(case.scale),
+                **_fields(case, "bound", "stop_reason", "best_probe"),
+            },
+        )
+    return view
+
+
+def _configured_amount(value: object, unit: str | None = None) -> dict:
+    if not isinstance(value, (int, float, Fraction)) or isinstance(value, bool):
+        raise ValueError(f"Expected a numeric question target, got {value!r}")
+    # Model settings interpret a float by its shortest round-tripping decimal.
+    return _exact(Fraction(str(value) if isinstance(value, float) else value), unit)
+
+
+def _limits(value: object, unit: str | None) -> list[dict] | None:
+    if value is None:
+        return None
+    entries = value.items() if isinstance(value, Mapping) else ((None, value),)
+    return [
+        {"demands": selector, "limit": _configured_amount(limit, unit)}
+        for selector, limit in entries
+    ]
+
+
+def _targets(case: Case) -> dict:
+    """Project the effective question's declared placement and replay targets."""
+    questions = case.model.questions
+    (row,) = questions.rows((case.question,))
+
+    def value(field: str) -> object:
+        effective = questions.effective_at(field, int(row))
+        return effective[0] if effective is not None else None
+
+    utilization = value("max_utilization")
+    delay = _limits(value("max_delay"), case.time_unit)
+    percentile = value("delay_percentile") if delay else None
+    return {
+        "max_loss": _limits(value("max_loss"), case.rate_unit),
+        "max_utilization": (
+            _configured_amount(utilization) if utilization is not None else None
+        ),
+        "max_delay": delay,
+        "delay_percentile": (
+            _configured_amount(100 if percentile is None else percentile, "%")
+            if delay
+            else None
+        ),
+    }
+
+
+def _endpoints(item: Any, *names: str) -> dict:
+    return _fields(item, *names, "sources", "destinations")
+
+
+def _case_loads(case: Case, window: _CaseWindow | None) -> list[dict]:
+    result = []
+    loads = case.loads
+    preferred = window.focus_load_keys if window is not None else ()
+    scopes: Iterable = loads.items()
+    if preferred:
+        # A focused wire can have readings in more than 16 scopes. Show the
+        # largest recorded readings first and retain the count of the remainder.
+        ranked = nlargest(
+            16,
+            (
+                (
+                    max(
+                        directions[key].amount for key in preferred if key in directions
+                    ),
+                    -index,
+                    scope,
+                )
+                for index, (scope, directions) in enumerate(loads.items())
+                if any(key in directions for key in preferred)
+            ),
+        )
+        first = {scope for _, _, scope in ranked}
+        scopes = chain(
+            ((scope, loads[scope]) for _, _, scope in ranked),
+            (
+                (scope, directions)
+                for scope, directions in loads.items()
+                if scope not in first
+            ),
+        )
+    for (kind, address), directions in scopes:
+        if window is None:
+            selected = directions.items()
+        else:
+            available = (
+                directions.items()
+                if window.load_keys is None
+                else (
+                    (key, directions[key])
+                    for key in window.load_keys
+                    if key in directions
+                )
+            )
+            selected = list(
+                islice(
+                    chain(
+                        (
+                            (key, directions[key])
+                            for key in preferred
+                            if key in directions
+                        ),
+                        (
+                            (key, amount)
+                            for key, amount in available
+                            if key not in preferred
+                        ),
+                    ),
+                    64,
+                )
+            )
+            if len(result) >= 16 or (window.load_keys is not None and not selected):
+                window.note("load_scopes", 1)
+                window.note("load_directions", len(directions))
+                continue
+            window.note("load_directions", len(directions) - len(selected))
+        result.append(
+            {
+                "scope": {"kind": kind, "address": address},
+                "directions": [
+                    {"load_key": list(key), "amount": json_value(amount)}
+                    for key, amount in selected
+                ],
+            }
+        )
+    return result
+
+
+def _placement(case: Case, window: _CaseWindow | None) -> dict:
+    offered = case.offered
+    order: Iterable[str] = offered
+    if window and window.focus and len(offered) > _FACT_PREVIEW_LIMIT:
+        kind, address = window.focus
+        if kind == "demand" and isinstance(address, str) and address in offered:
+            order = chain((address,), (key for key in offered if key != address))
+    demands = tuple(_take(window, "demand_readings", order))
+    shown = set(demands)
+    leaves: dict[str, list[dict]] = {}
+    for leaf in case.leaves:
+        if window is not None and (
+            leaf.demand not in shown
+            or len(leaves.get(leaf.demand, [])) >= 8
+            or len(leaf.sources) + len(leaf.destinations) > 64
+        ):
+            window.note("leaves", 1)
+            continue
+        leaves.setdefault(leaf.demand, []).append(
+            _endpoints(leaf, "expansion", "delivered")
+        )
+    delivered, excused = case.delivered, case.excused
+    result = {
+        "demands": _reading(
+            "observed",
+            [
+                {
+                    "demand": demand,
+                    "offered": json_value(offered[demand]),
+                    "delivered": json_value(delivered[demand]),
+                    "excused": json_value(excused[demand]),
+                    "leaves": leaves.get(demand, []),
+                }
+                for demand in demands
+            ],
+        )
+    }
+    if case.kind == "replay":
+        table = case.table
+        result["table"] = (
+            _reading("observed", table)
+            if table is not None
+            else _reading("unavailable")
+        )
+    if case.kind == "placement":
+        if case.has_loads:
+            result["loads"] = _reading("observed", _case_loads(case, window))
+        else:
+            result["loads"] = _reading("not_requested")
+    if case.has_delay_reading:
+        result["delay_within"] = _reading(
+            "observed",
+            [
+                _fields(
+                    delay,
+                    "key",
+                    "limit",
+                    "within",
+                    "delivered",
+                    "offered",
+                    "share",
+                    "refusal",
+                )
+                for delay in _take(window, "delay_within", case.delay_within)
+            ],
+        )
+    elif case.has_delay_bounds:
+        result["delay_within"] = _reading(
+            "unavailable",
+            reason="The declared delay bound has no reading for this case",
+        )
+    else:
+        result["delay_within"] = _reading(
+            "inapplicable", reason="No delay bound was declared"
+        )
+    return result
+
+
+def _time_reason(reason: Any, rate_unit: str | None) -> Any:
+    if not isinstance(reason, Mapping) or reason.get("kind") != "gate":
+        return json_value(reason)
+    checks = []
+    for check in reason["checks"]:
+        entry = _items(check, "question", "kind", "message", "places", "cases")
+        if "q" in check:
+            entry["q"] = _exact(Fraction(check["q"]), rate_unit)
+        if "violations" in check:
+            entry["violations"] = [
+                {
+                    **_witness(witness, rate_unit),
+                    **_items(
+                        witness,
+                        "study",
+                        "state",
+                        "case",
+                        "within",
+                        "delivered",
+                        "offered",
+                    ),
+                }
+                for witness in check["violations"]
+            ]
+        checks.append(entry)
+    return {"kind": "gate", "checks": checks}
+
+
+def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
+    """Read a single time run's observed window and recorded evidence."""
+    study = _select(outcome.time_studies, study_index, "Time study index")
+    run = _select(study.runs, run_index, "Time run index")
+    delivery, captures = run.delivery, run.tables_at
+    rate_unit = run.rate_unit
+    return {
+        **_time_summary(outcome, run, study_index, run_index),
+        "seed": _integer(study.seed),
+        "weight": _exact(Fraction(run.weight)),
+        "causes": _causes(run.causes),
+        **_fields(
+            run,
+            "weight_kind",
+            "lost",
+            "convergence",
+        ),
+        "delivery": _reading("not_requested")
+        if delivery is None
+        else _reading(
+            "observed",
+            [
+                {
+                    **_fields(
+                        row,
+                        "demand",
+                        "expansion",
+                        "interval",
+                        "offered",
+                        "delivered",
+                        "excused",
+                    ),
+                    "loss": [
+                        {"reason": reason, "amount": json_value(amount)}
+                        for reason, amount in row.loss.items()
+                    ],
+                }
+                for row in delivery
+            ],
+        ),
+        "tables_at": _reading("not_requested")
+        if captures is None
+        else _reading(
+            "observed",
+            [
+                _fields(capture, "instant", "status", "table", "reason")
+                for capture in captures
+            ],
+        ),
+        "events": [
+            {
+                **_items(
+                    event, "kind", "instant", "position", "element", "cause", "change"
+                ),
+                **(
+                    {"reason": _time_reason(event["reason"], rate_unit)}
+                    if "reason" in event
+                    else {}
+                ),
+            }
+            for event in run.events
+        ],
+    }
+
+
+def topology_view(topology: Topology) -> dict:
+    """Serialize an ordered public topology with resolved wire and direction IDs."""
+    return _topology_view(topology)
+
+
+def preview_topology_view(model: Model) -> dict:
+    """Project a prepared model, with full counts and written places for visible objects.
+
+    A neighborhood shows a bounded selection. Its relations can be incomplete
+    and its wire delays are deferred. Places describe authored declarations in
+    the model's sources. A shared place can affect multiple objects.
+    """
+    from .topology import topology
+
+    base = topology(model)
+    graph = Graph(base)
+    focus = None if graph.small else _initial_focus(graph, set(), ())
+    visible = None if graph.small else graph.neighborhood(focus)
+    view = _topology_view(base, graph=graph, visible=visible)
+    return {
+        "topology": view,
+        "navigation": {
+            "mode": "full" if graph.small else "neighborhood",
+            "focus": None if focus is None else ref_json(focus),
+            "counts": graph.counts,
+            "omitted": {
+                kind: count - len(view[kind]) for kind, count in graph.counts.items()
+            },
+        },
+        "locations": _preview_locations(model, view),
+    }
+
+
+def _preview_locations(model: Model, view: dict) -> list[dict]:
+    def authored(table: Table, row: int, field: str) -> list[Place]:
+        reading = table.effective_at(field, row)
+        return [] if reading is None else [model.place(mark) for mark in reading[1]]
+
+    def located(place: Place) -> bool:
+        return place.line > 0 and place.column > 0 and bool(place.key_path)
+
+    def location(places: list[Place], exact: bool) -> dict:
+        written = [_place_view(asdict(place)) for place in places if located(place)]
+        return {
+            "status": ("exact" if exact else "shared") if written else "unknown",
+            "places": written,
+        }
+
+    def declaration(
+        table: Table, row: int, section: str, name: str
+    ) -> tuple[list[Place], bool]:
+        places = authored(table, row, "address")
+        if len(places) != 1 or not located(places[0]):
+            return places, False
+        path = places[0].key_path
+        sections = path[1::2]
+        members = path[2::2]
+        # A generated member can point to its family's declaration.
+        direct = (
+            path[0] == "network"
+            and len(sections) == len(members) > 0
+            and sections[-1] == section
+            and all(part in ("nodes", "links") for part in sections)
+            and members == tuple(name.split("/"))
+        )
+        return places, direct
+
+    locations = []
+    nodes = model.nodes
+    for node in view["nodes"]:
+        name = node["address"]
+        (row,) = nodes.rows((name,))
+        places, direct = declaration(nodes, int(row), "nodes", name)
+        locations.append(
+            {
+                "ref": ref_json(("node", name)),
+                "declaration": location(places, direct),
+                "fields": {},
+            }
+        )
+
+    links = model.links
+    addresses = links.addresses
+    identities = [cast(WireKey, tuple(wire["identity"])) for wire in view["wires"]]
+    for identity, position in zip(identities, links.link_rows(identities), strict=True):
+        row = int(position)
+        name = identity[0]
+        places, direct = declaration(links, row, "links", name)
+        # The model's link rows are ordered by member and then by endpoints.
+        shared = (row > 0 and addresses[row - 1] == name) or (
+            row + 1 < len(links) and addresses[row + 1] == name
+        )
+        direct = direct and not shared
+        fields = {}
+        for field in ("via", "metric", "capacity"):
+            candidates = authored(links, row, field)
+            exact = (
+                direct
+                and len(candidates) == 1
+                and candidates[0].source == places[0].source
+                and candidates[0].key_path == (*places[0].key_path, field)
+            )
+            fields[field] = location(candidates, exact)
+        locations.append(
+            {
+                "ref": ref_json(("wire", identity)),
+                "declaration": location(places, direct),
+                "fields": fields,
+            }
+        )
+    return locations
+
+
+def _wire_view(
+    wire: Any, delays: bool | None, focused_carrier: str | None = None
+) -> dict:
+    directions = []
+    for direction in wire.directions:
+        item = _fields(direction, "identity", "load_key", "metric", "capacity")
+        delay = None if delays is False else direction.delay
+        item["delay"] = json_value(delay)
+        if delays is not None:
+            item["delay_status"] = (
+                "deferred"
+                if not delays
+                else "unavailable"
+                if delay is None
+                else "observed"
+            )
+        directions.append(item)
+    carriers = wire.carriers
+    if delays is not None:
+        carriers = carriers[:16]
+        if focused_carrier and not any(
+            carrier.address == focused_carrier for carrier in carriers
+        ):
+            selected = next(
+                (
+                    carrier
+                    for carrier in wire.carriers
+                    if carrier.address == focused_carrier
+                ),
+                None,
+            )
+            if selected is not None:
+                carriers = (*carriers[:15], selected)
+    return {
+        "identity": json_value(wire.identity),
+        "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
+        "directions": directions,
+    }
+
+
+def _topology_view(
+    topology: Topology,
+    *,
+    graph: Graph | None = None,
+    visible: Mapping | None = None,
+    resolved: tuple[str, str, str] | None = None,
+    focused_carrier: str | None = None,
+) -> dict:
+    def keys(kind: str, table: Mapping) -> Iterable:
+        return table if visible is None else visible[kind]
+
+    def relation(values: Iterable, kind: str) -> list:
+        return [
+            json_value(value)
+            for value in values
+            if visible is None or value in visible[kind]
+        ]
+
+    physical = []
+    for address in keys("physical", topology.physical):
+        item = topology.physical[address]
+        paths = (
+            graph.wires_over(address)
+            if graph is not None
+            else topology.wires_over(address)
+        )
+        segments = relation(item.segments, "physical")
+        physical.append(
+            {
+                **_fields(item, "address", "ends", "holder", "length"),
+                "children": relation(item.children, "physical"),
+                "segments": segments or list(item.segments[:1]),
+                "segment_of": relation(item.segment_of, "physical"),
+                "nodes": relation(item.nodes, "node"),
+                "wires": relation(paths, "wire"),
+            }
+        )
+    nodes = []
+    for address in keys("node", topology.nodes):
+        node = topology.nodes[address]
+        nodes.append(
+            {
+                **_fields(node, "address", "site", "holder", "is_leaf"),
+                "wires": relation(node.wires, "wire"),
+                "demands": relation(node.demands, "demand"),
+            }
+        )
+    wires = []
+    for key in keys("wire", topology.wires):
+        delays = None if visible is None else key == resolved
+        wire = topology.wire_summary(key) if delays is False else topology.wires[key]
+        wires.append(_wire_view(wire, delays, focused_carrier))
+    demands = []
+    for address in keys("demand", topology.demands):
+        demand = topology.demands[address]
+        demands.append(
+            {
+                **_fields(demand, "address", "holder"),
+                "sources": relation(demand.sources, "node"),
+                "destinations": relation(demand.destinations, "node"),
+            }
+        )
+
+    effects = topology.effects
+    effects_view = None
+    if effects is not None:
+        local_directions = (
+            {
+                tuple(direction["identity"])
+                for wire in wires
+                for direction in wire["directions"]
+            }
+            if visible is not None
+            else None
+        )
+        effects_view = {}
+        for kind in ("down", "drop", "hard_drain", "soft_drain"):
+            target = getattr(effects, kind)
+            effects_view[kind] = {
+                "nodes": relation(target.nodes, "node"),
+                "wires": relation(target.wires, "wire"),
+                "directions": [
+                    list(direction)
+                    for direction in target.directions
+                    if local_directions is None or direction in local_directions
+                ],
+            }
+        effects_view["circuit_losses"] = [
+            _fields(loss, "wire", "carrier", "down")
+            for loss in effects.circuit_losses
+            if visible is None or loss.wire in visible["wire"]
+        ]
+    return {
+        "physical": physical,
+        "nodes": nodes,
+        "wires": wires,
+        "demands": demands,
+        "effects": effects_view,
+    }
+
+
+def _check_page(offset: int, limit: int) -> None:
+    if type(offset) is not int or offset < 0:
+        raise ValueError("A page offset must be a nonnegative integer")
+    if type(limit) is not int or not 1 <= limit <= 64:
+        raise ValueError("A page limit must be an integer from 1 to 64")
+
+
+def _object_name(ref: Ref) -> str:
+    return ref[1] if isinstance(ref[1], str) else ref[1][0]
+
+
+def _object_label(ref: Ref) -> str:
+    kind, address = ref
+    if isinstance(address, str):
+        return f"{kind.title()}: {address}"
+    link, left, right = address
+    return f"{link} ({left} ↔ {right})"
+
+
+def _initial_focus(
+    graph: Graph, down: set[WireKey], causes: Iterable[dict]
+) -> Ref | None:
+    for cause in causes:
+        target = cause["element"]
+        kind, address = target["kind"], target["address"]
+        if kind == "physical" and address in graph.base.physical:
+            return kind, address
+        if kind == "node" and address in graph.base.nodes:
+            return kind, address
+    for wire in graph.base.wires:
+        if wire in down:
+            return "wire", wire
+    for demand in graph.base.demands.values():
+        if demand.sources:
+            return "node", demand.sources[0]
+        if demand.destinations:
+            return "node", demand.destinations[0]
+    return next(graph.refs("all"), None)
+
+
+def _focus_load_keys(graph: Graph, ref: Ref | None) -> tuple[tuple, ...]:
+    if ref is None or ref[0] != "wire":
+        return ()
+    return tuple(
+        direction.load_key
+        for direction in graph.base.wire_summary(cast(WireKey, ref[1])).directions
+    )
+
+
+class RunExplorer:
+    """Bounded navigation of one checked publication and its reusable topology."""
+
+    def __init__(self, run: Run) -> None:
+        from .results import Run
+
+        if not isinstance(run, Run) or run.content_sha256 is None:
+            raise ValueError("RunExplorer requires a checked published Run")
+        self._run = run
+        self._graph: Graph | None = None
+        self._overlay: Topology | None = None
+
+    def _outcome(self, question: str) -> Outcome:
+        if not isinstance(question, str) or question not in tuple(self._run):
+            raise ValueError("Unknown checked question")
+        return self._run[question]
+
+    def _topology(self, case: Case) -> tuple[Graph, Topology]:
+        from .topology import topology
+
+        graph = self._graph
+        if graph is None:
+            graph = self._graph = Graph(topology(case.model))
+        overlay = self._overlay
+        if overlay is None or overlay.case is not case:
+            overlay = self._overlay = graph.base.with_case(case)
+        return graph, overlay
+
+    def row(self) -> dict:
+        """Return row detail with bounded static case previews."""
+        return _run_view(self._run, detail=True, paged=True)
+
+    def focus_context(self, selection: object, *, find_time: bool = False) -> dict:
+        """Check a portable case selection or find a comparable recorded observation."""
+        from ._case_time import focus_context
+
+        return focus_context(self, self._run, selection, find_time=find_time)
+
+    def cases(self, question: str, *, offset: int = 0, limit: int = 32) -> dict:
+        """Return one page in the question's original case order."""
+        _check_page(offset, limit)
+        cases = self._outcome(question).cases
+        _select(cases, offset, "Case offset")
+        return {
+            "offset": offset,
+            "total": len(cases),
+            "items": _case_items(cases, offset, limit, preview=True),
+        }
+
+    def case(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        focus: dict | None = None,
+        resolve_delay: bool = False,
+    ) -> dict:
+        """Return a checked case with an admitted full graph or a local topology."""
+        if type(resolve_delay) is not bool:
+            raise ValueError("resolve_delay must be a boolean")
+        outcome = self._outcome(question)
+        case = _select(outcome.cases, case_index, "Case offset")
+        graph, overlay = self._topology(case)
+        selected = graph.focus(focus)
+        if resolve_delay and (selected is None or selected[0] != "wire"):
+            raise ValueError("Choose a wire to resolve its delay")
+        reported_causes = case.causes
+        causes, omitted_causes = _cause_preview(reported_causes)
+        if _encoded_size(_case_ref(case, case_index), _PAGE_BYTES) is None:
+            raise ValueError("The case identity exceeds the response size limit")
+        if graph.small and not omitted_causes:
+            full_window = _CaseWindow(
+                selected, focus_load_keys=_focus_load_keys(graph, selected)
+            )
+            detail = _case_view(outcome, case, case_index, full_window, causes=causes)
+            if _encoded_size(detail, _PAGE_BYTES) is not None:
+                detail["topology"] = topology_view(overlay)
+                if full_window.omitted:
+                    _, down = graph.affected(overlay)
+                    chosen = selected or _initial_focus(graph, down, causes)
+                    detail["navigation"] = {
+                        "focus": ref_json(chosen) if chosen is not None else None,
+                        "focus_details": graph.focus_details(chosen),
+                        "counts": dict(graph.counts),
+                        "omitted": {
+                            **dict.fromkeys(graph.counts, 0),
+                            **full_window.omitted,
+                        },
+                        "affected_wires": len(down),
+                        "delay_deferred": False,
+                    }
+                return detail
+
+        _, down = graph.affected(overlay)
+        priorities: Iterable[Ref] = ()
+        if selected is None:
+            selected = _initial_focus(graph, down, causes)
+            effects = overlay.effects
+            priorities = chain(
+                (("node", key) for key in effects.down.nodes)
+                if effects is not None
+                else (),
+                (
+                    ("physical", cause["element"]["physical"])
+                    for cause in reported_causes
+                    if cause["effect"] == "down"
+                    and cause["element"].get("physical") in graph.base.physical
+                ),
+                (("wire", key) for key in graph.base.wires if key in down),
+            )
+        visible = graph.neighborhood(selected, priorities)
+        is_wire = selected is not None and selected[0] == "wire"
+        resolved = (
+            cast(tuple[str, str, str], selected[1])
+            if selected and resolve_delay
+            else None
+        )
+        physical_focus = (
+            cast(str, selected[1])
+            if selected is not None and selected[0] == "physical"
+            else None
+        )
+        view = _topology_view(
+            overlay,
+            graph=graph,
+            visible=visible,
+            resolved=resolved,
+            focused_carrier=physical_focus,
+        )
+        if view["effects"] is not None:
+            physical_down = {
+                cause["element"]["physical"]
+                for cause in reported_causes
+                if cause["effect"] == "down" and "physical" in cause["element"]
+            }
+            view["effects"]["physical_down"] = [
+                item["address"]
+                for item in view["physical"]
+                if item["address"] in physical_down
+            ]
+        window = _CaseWindow(
+            selected,
+            tuple(
+                tuple(direction["load_key"])
+                for wire in view["wires"]
+                for direction in wire["directions"]
+            ),
+            focus_load_keys=_focus_load_keys(graph, selected),
+        )
+        window.note("causes", omitted_causes)
+        detail = _case_view(outcome, case, case_index, window, causes=causes)
+        detail["topology"] = view
+        detail["navigation"] = {
+            "focus": ref_json(selected) if selected is not None else None,
+            "focus_details": graph.focus_details(selected),
+            "counts": dict(graph.counts),
+            "omitted": {
+                **{
+                    name: total - len(view[name])
+                    for name, total in graph.counts.items()
+                },
+                **window.omitted,
+            },
+            "affected_wires": len(down),
+            "delay_deferred": is_wire and not resolve_delay,
+        }
+        return detail
+
+    def objects(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        kind: str = "all",
+        query: str = "",
+        focus: dict | None = None,
+        affected: bool = False,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Find checked objects without materializing all search matches."""
+        _check_page(offset, limit)
+        if type(kind) is not str or kind not in (
+            "all",
+            "node",
+            "physical",
+            "wire",
+            "demand",
+        ):
+            raise ValueError("Unknown object kind")
+        if not isinstance(query, str) or len(query) > 1024:
+            raise ValueError("An object query must be text of at most 1024 characters")
+        if type(affected) is not bool:
+            raise ValueError("affected must be a boolean")
+        case = _select(self._outcome(question).cases, case_index, "Case offset")
+        graph, overlay = self._topology(case)
+        origin = graph.focus(focus)
+        impacted = graph.affected(overlay)[0] if affected else None
+
+        def candidates() -> Iterable[Ref]:
+            refs = graph.related(origin) if origin is not None else graph.refs(kind)
+            return (
+                ref
+                for ref in refs
+                if (kind == "all" or ref[0] == kind)
+                and (impacted is None or ref in impacted)
+            )
+
+        term = query.strip().casefold()
+        if term:
+            matches = chain(
+                (ref for ref in candidates() if _object_name(ref).casefold() == term),
+                (
+                    ref
+                    for ref in candidates()
+                    if _object_name(ref).casefold() != term
+                    and (
+                        term in _object_name(ref).casefold()
+                        or any(
+                            term in endpoint.casefold()
+                            for endpoint in graph.endpoints(ref)
+                        )
+                    )
+                ),
+            )
+        else:
+            matches = candidates()
+
+        items = []
+        total, budget = 0, _PAGE_BYTES - 2
+        for ref in matches:
+            if offset <= total and len(items) < limit and budget > 0:
+                item = {"ref": ref_json(ref), "label": _object_label(ref)}
+                size = _encoded_size(item, budget - bool(items))
+                if size is not None:
+                    items.append(item)
+                    budget -= size + bool(len(items) > 1)
+                elif not items:
+                    raise ValueError(
+                        "The object identity exceeds the response size limit"
+                    )
+                else:
+                    budget = 0
+            total += 1
+        if offset > total:
+            raise ValueError("Object offset is beyond the result count")
+        return {"offset": offset, "total": total, "items": items}
+
+    def facts(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        section: str,
+        focus: dict | None = None,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Read a bounded section of original case evidence."""
+        from ._case_facts import _page, fact_page
+
+        outcome = self._outcome(question)
+        if section not in ("segments", "carriers"):
+            if focus is not None:
+                raise ValueError("Only route and carrier pages accept focus")
+            return fact_page(
+                outcome,
+                case_index,
+                section=section,
+                offset=offset,
+                limit=limit,
+            )
+        _check_page(offset, limit)
+        expected = "physical" if section == "segments" else "wire"
+        case = _select(outcome.cases, case_index, "Case offset")
+        graph, _ = self._topology(case)
+        ref = graph.focus(focus)
+        if ref is None or ref[0] != expected:
+            raise ValueError(f"{section} requires a {expected} focus")
+        if section == "segments":
+            return _page(
+                graph.base.physical[cast(str, ref[1])].segments,
+                lambda address: {"address": address},
+                section=section,
+                offset=offset,
+                limit=limit,
+            )
+        return _page(
+            graph.base.wire_summary(cast(WireKey, ref[1])).carriers,
+            lambda carrier: {"address": carrier.address, "circuits": carrier.circuits},
+            section=section,
+            offset=offset,
+            limit=limit,
+        )
+
+
+def _plan_header(report: StudyReport) -> dict:
+    if "axis" not in report or "baseline" not in report:
+        raise ValueError("A study plan view requires an axis and baseline")
+    return {"axis": report["axis"], "baseline": _coordinate(report["baseline"])}
+
+
+def plan_view(plan: StudyPlan) -> dict:
+    """Project the declared structure of a plan using its public properties."""
+    report = plan.report
+    return {
+        **_plan_header(report),
+        "rows": [job.row for job in plan.rows],
+        "metrics": list(report["metrics"]),
+    }
+
+
+def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
+    """Project public comparison results and their independently declared intent."""
+    report = plan.report
+    claims = report.get("claims", {})
+    return {
+        **_plan_header(report),
+        "selectors": _items(
+            report,
+            "placement",
+            "failure_study",
+            "max_scale",
+            "max_scale_study",
+            "loss_over_time",
+            "time_study",
+        ),
+        "rows": [
+            {
+                "row": job.row,
+                "coordinates": {
+                    name: _coordinate(value) for name, value in job.coordinates.items()
+                },
+                "readings": {
+                    metric: _measurement_view(metric, reading)
+                    for metric, reading in result["rows"][job.row].items()
+                },
+            }
+            for job in plan.rows
+        ],
+        "pairs": [
+            {"baseline": base, "variant": variant} for base, variant in result["pairs"]
+        ],
+        "claims": {
+            name: _claim_view(claim, claims[name]["variant"])
+            for name, claim in result["claims"].items()
+        },
+    }
+
+
+def _claim_view(claim: Mapping, variant: Any) -> dict:
+    view = _items(
+        claim,
+        "metric",
+        "normalization",
+        "effect_unit",
+        "equivalence_margin",
+        "status",
+        "conclusion",
+        "reason",
+        "n",
+        "estimate",
+        "median",
+        "mean_diff",
+        "ci_low",
+        "ci_high",
+        "t_stat",
+        "p",
+        "p_adj",
+        "significance",
+        "assumption",
+        "missing_seeds",
+        "unusable_seeds",
+    )
+    if "exact_estimate" in claim:
+        amount = claim["exact_estimate"]
+        view["exact_estimate"] = (
+            _exact(amount, claim.get("effect_unit"))
+            if isinstance(amount, Fraction)
+            else json_value(amount)
+        )
+    view["variant"] = _coordinate(variant)
+    return view
+
+
+def _measurement_view(metric: str, reading: Mapping) -> dict:
+    result = _items(reading, "status", "reason", "reasons")
+    if "value" not in reading:
+        return result
+    value = reading["value"]
+    if metric == "delivered":
+        value = (
+            json_value(value)
+            if isinstance(value, Quantity)
+            else _exact(value["amount"], value["rate_unit"])
+        )
+    elif metric == "cost_power":
+        unbounded = ("cost_per_reliable_delivery", "power_per_reliable_delivery")
+        rates = _items(
+            value,
+            "rate_unit",
+            "reliable_bw_level",
+            "cost_per_healthy_delivery",
+            "power_per_healthy_delivery",
+        )
+        for key in unbounded:
+            amount = value[key]
+            reason = reading.get("reasons", {}).get(key) or reading.get("reason")
+            rates[key] = (
+                _reading("unbounded", reason=reason)
+                if amount == inf and reason
+                else json_value(amount)
+            )
+        value = rates
+    elif metric == "bac":
+        curve = value["curve"]
+        value = {
+            **_items(value, "area", "rate_unit"),
+            "healthy": _exact(value["healthy"], value["rate_unit"]),
+            "curve": {
+                **_fields(curve, "thresholds", "event_shares"),
+                "draw_count": _integer(value["draws"]),
+            },
+            "bandwidth_shares": [
+                {"probability": json_value(level), "share": json_value(share)}
+                for level, share in value["bandwidth_shares"].items()
+            ],
+        }
+    elif metric == "time_metrics":
+        value = _items(value, "worst_loss", "weighted_loss", "largest_convergence")
+    elif metric == "latency_stretch":
+        fields = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")
+        value = _items(
+            value,
+            "reference",
+            *(
+                f"{phase}_{field}"
+                for phase in ("healthy", "failure")
+                for field in fields
+            ),
+        )
+    elif metric == "alpha_star":
+        value = json_value(value)
+    else:
+        raise ValueError(f"Unknown comparison metric {metric!r}")
+    return {**result, "value": value}

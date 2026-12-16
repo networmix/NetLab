@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from copy import deepcopy
+from dataclasses import asdict, replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -15,11 +16,12 @@ import pytest
 import yaml
 
 import netlab
+from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
+from netlab.artifacts import fingerprint
 from netlab.cli import _show_jobs
-from netlab.jobs import ModelJob, _publish, _run_job, run_jobs
-from netlab.run_record import check_observations, run_key
-from netlab.simulation import run_model
-from tests.record_samples import with_wheel_identities
+from netlab.jobs import _publish, _run_job
+from netlab.results import Quantity, _read_time_settings, _time_settings
+from tests.record_samples import reusable, with_wheel_identities
 
 
 @pytest.fixture
@@ -99,17 +101,21 @@ def test_cli_rejects_bad_seeds_with_the_specific_reason(tmp_path):
     assert not out.exists()
 
 
-def test_time_dispatch_uses_real_engines_and_exact_offsets(two_nodes, sim, monkeypatch):
+@pytest.mark.parametrize("time_unit", ["s", "ms"])
+def test_time_dispatch_uses_real_engines_and_exact_offsets(
+    two_nodes, sim, monkeypatch, time_unit
+):
     def forbidden(*args, **kwargs):
         pytest.fail("Model execution attempted an external command")
 
     monkeypatch.setattr(subprocess, "Popen", forbidden)
-    record = run_model(
+    two_nodes["units"].update(rate="Gb/s", time=time_unit)
+    record = run(
         nm.build_model(two_nodes),
         workers=1,
         time_outputs=sim.Outputs(delivery=True, tables_at=(Fraction(1, 2), 3)),
     )
-    static, timed = record.questions
+    static, timed = record["static"], record["timed"]
     assert static.answer.studies[0].leaf_value("delivered", 0) == [2]
     (study,) = timed.answer.studies
     assert (timed.status, timed.failure_seeds) == ("answered", (None,))
@@ -125,6 +131,44 @@ def test_time_dispatch_uses_real_engines_and_exact_offsets(two_nodes, sim, monke
     ]
     assert [entry["instant"] for entry in row.tables_at] == [Fraction(1, 2), 3]
     assert all("table" in entry for entry in row.tables_at)
+    assert timed.cases == static.time_studies == ()
+    (measured,) = timed.time_studies
+    (observed,) = measured.runs
+    assert (observed.status, observed.index, observed.occurrence, observed.control) == (
+        "converged",
+        0,
+        None,
+        False,
+    )
+    assert observed.study is observed.task is observed.reason is None
+    assert (observed.weight_kind, observed.weight) == ("chance", Fraction(1))
+    assert (measured.seed, measured.iterations) == (None, None)
+    assert (
+        measured.worst_loss
+        == measured.weighted_loss
+        == observed.lost
+        == Quantity(Fraction(4), ("Gb/s", time_unit))
+    )
+    assert (
+        measured.largest_convergence
+        == observed.convergence
+        == Quantity(Fraction(3), time_unit)
+    )
+    assert observed.covered == (
+        Quantity(Fraction(0), time_unit),
+        Quantity(Fraction(4), time_unit),
+    )
+    assert observed.horizon == Quantity(Fraction(4), time_unit)
+    assert [entry.instant for entry in observed.tables_at] == [
+        Quantity(Fraction(1, 2), time_unit),
+        Quantity(Fraction(3), time_unit),
+    ]
+    assert all(
+        entry.status == "recorded" and entry.table for entry in observed.tables_at
+    )
+    assert [
+        (entry.demand, entry.expansion, entry.delivered) for entry in observed.delivery
+    ] == [("gold", 0, Quantity(Fraction(amount), "Gb/s")) for amount in (2, 0, 2)]
 
 
 def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
@@ -140,7 +184,7 @@ def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_sim)
     source = Path(__file__).parent / "data/models/timed_outage.yaml"
     model = nm.read_model(source)
-    (static,) = run_model(model, names="static", workers=1).questions
+    static = run(model, names="static", workers=1)["static"]
     assert static.status == "answered"
     assert not attempts
 
@@ -148,21 +192,21 @@ def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
         pytest.fail("Missing-Sim preflight allowed a question to start")
 
     monkeypatch.setattr(nm, "ask", forbidden)
-    record = run_model(model, workers=1)
+    record = run(model, workers=1)
     assert len(attempts) == 1
-    assert not record.questions
-    (issue,) = record.refusals
-    assert (issue.rule, issue.elements) == ("missing-sim", ("timed",))
+    assert record.status == "refused" and not record
+    (issue,) = record.issues
+    assert (issue["rule"], issue["elements"]) == ("missing-sim", ["timed"])
     assert (
-        issue.message
+        issue["message"]
         == "Question 'timed' requires NetLab-Sim. Run `pip install 'netlab[sim]'`"
     )
-    (place,) = issue.places
+    (place,) = issue["places"]
     line = source.read_text().splitlines().index("    type: loss_over_time") + 1
-    assert (place.source, place.line, place.key_path) == (
+    assert (place["source"], place["line"], place["key_path"]) == (
         str(source),
         line,
-        ("questions", "timed", "type"),
+        ["questions", "timed", "type"],
     )
 
 
@@ -172,26 +216,65 @@ def test_refused_time_question_does_not_discard_static_or_time_answers(two_nodes
         "demands": "gold",
         "horizon": 1,
     }
-    refusal, static, timed = run_model(
+    record = run(
         nm.build_model(two_nodes), workers=1, time_outputs=sim.Outputs(tables_at=(2,))
-    ).questions
+    )
+    refusal, static, timed = record["a-short"], record["static"], record["timed"]
     assert refusal.status == "refused"
-    (issue,) = refusal.refusals
-    assert (issue.rule, issue.elements) == ("invalid-time-run", ("a-short",))
+    (issue,) = refusal.issues
+    assert (issue["rule"], issue["elements"]) == ("invalid-time-run", ["a-short"])
     assert (
-        issue.message
+        issue["message"]
         == "outputs.tables_at[0]: expected a distinct offset in [0, horizon)"
     )
     assert static.answer.studies[0].leaf_value("delivered", 0) == [2]
     assert timed.answer.studies[0].value("lost", 0) == 4
 
 
+def test_gate_keeps_task_and_wait_witnesses_on_reopen(sim, tmp_path):
+    source = Path(__file__).parent / "data/models/gated_upgrade.yaml"
+    job = ModelJob("gate", source, tmp_path / "gate.json", names="/timed", workers=1)
+    batch = run_jobs((job,))
+    for result in (
+        run(nm.read_model(source), names="/timed", workers=1),
+        batch["gate"],
+        read_run(job.output),
+    ):
+        assert tuple(result) == ("timed",)
+        outcome = result["timed"]
+        studies = outcome.time_studies
+        assert studies and all(
+            study.worst_loss == Quantity(Fraction(0), ("Gb/s", "s"))
+            for study in studies
+        )
+        starts = set()
+        witnesses = []
+        for study in studies:
+            for observed in study.runs:
+                for event in observed.events:
+                    if event["kind"] == "task_start":
+                        starts.add((event["element"]["task"], event["instant"]))
+                    elif (
+                        event["kind"] == "task_wait"
+                        and event["reason"]["kind"] == "gate"
+                    ):
+                        witnesses.extend(event["reason"]["checks"])
+        assert starts == {
+            (("upgrade", "nodes", name), Quantity(Fraction(start), "s"))
+            for name, start in (("B", 0), ("C", 60), ("E", 120))
+        }
+        assert any(
+            witness["question"] == "operating/one-more" and witness["violations"]
+            for witness in witnesses
+        )
+
+
 def test_time_outputs_are_not_silently_ignored(two_nodes, sim, tmp_path):
-    refusal = run_model(
-        nm.build_model(two_nodes), names="static", time_outputs=sim.Outputs()
-    )
-    assert not refusal.questions
-    assert refusal.refusals[0].rule == "unused-time-outputs"
+    refusal = run(nm.build_model(two_nodes), names="static", time_outputs=sim.Outputs())
+    assert refusal.status == "refused" and not refusal
+    assert refusal.issues[0]["rule"] == "unused-time-outputs"
+    with pytest.raises(ValueError, match=r"time_outputs: expected NetLab-Sim Outputs"):
+        run(nm.build_model(two_nodes), time_outputs={"delivery": True})
     # NetLab-Sim checks its outputs when they are made; NetLab adds no check.
     with pytest.raises(
         ValueError, match="outputs.delivery: expected True or False, got 1"
@@ -201,8 +284,154 @@ def test_time_outputs_are_not_silently_ignored(two_nodes, sim, tmp_path):
         "bad", two_nodes, tmp_path / "bad.json", time_outputs={"delivery": True}
     )
     record = run_jobs((job,))[job.row]
-    assert record["status"] == "refused"
-    assert "time_outputs must be NetLab-Sim Outputs" in record["issues"][0]["message"]
+    assert record.status == "refused"
+    assert record.issues[0]["message"].startswith(
+        "time_outputs: expected NetLab-Sim Outputs or TimeSelection"
+    )
+    assert record.issues[0]["requested"] == {"entries": [["delivery", True]]}
+    assert record.issues[0]["applied"] is None
+    assert read_run(job.output).issues == record.issues
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"delivery": False, "tables_at": []},
+        {"delivery": True, "tables_at": [1]},
+    ],
+)
+def test_static_only_record_cannot_claim_time_outputs(two_nodes, tmp_path, settings):
+    job = ModelJob(
+        "static", two_nodes, tmp_path / "static.json", names=("static",), workers=1
+    )
+    _publish(job, _run_job(job))
+    assert read_run(job.output).time_outputs is None
+
+    requested = TimeSelection(
+        delivery=settings["delivery"], tables_at=settings["tables_at"]
+    )
+    refused = replace(job, output=tmp_path / "refused.json", time_outputs=requested)
+    assert _publish(refused, _run_job(refused)).status == "refused"
+    reopened = read_run(refused.output)
+    assert reopened.time_outputs == requested
+    assert reopened.issues[0]["rule"] == "unused-time-outputs"
+
+    previous = job.output.read_bytes()
+    forged = json.loads(previous)
+    del forged["content_sha256"]
+    forged["reuse_key"] = None
+    forged["settings"]["time_outputs"] = settings
+    forged["content_sha256"] = sha256(
+        json.dumps(forged, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(json.dumps(forged))
+    message = r"settings\.time_outputs requires a selected time question"
+    with pytest.raises(ValueError, match=message):
+        read_run(candidate)
+    with pytest.raises(PublicationError, match=message):
+        _publish(job, forged)
+    assert job.output.read_bytes() == previous
+
+
+@pytest.mark.parametrize(
+    ("choices", "timed_status"),
+    [
+        (None, "answered"),
+        (TimeSelection(), "answered"),
+        (TimeSelection(delivery=True, tables_at=(4,)), "refused"),
+    ],
+)
+def test_completed_record_preserves_selected_time_choices(
+    two_nodes, sim, tmp_path, choices, timed_status
+):
+    job = ModelJob(
+        "mixed", two_nodes, tmp_path / "mixed.json", workers=1, time_outputs=choices
+    )
+    assert _publish(job, _run_job(job)).status == "completed"
+    result = read_run(job.output)
+    assert result.time_outputs == choices
+    assert result["static"].cases[0].delivered["gold"].amount == 2
+    timed = result["timed"]
+    assert timed.status == timed_status
+    if timed_status == "answered":
+        (study,) = timed.time_studies
+        (observed,) = study.runs
+        assert observed.delivery is observed.tables_at is None
+        assert result.provenance["time_captures"] == ()
+    else:
+        assert timed.issues[0]["rule"] == "invalid-time-run"
+        assert timed.time_studies == () and "time_captures" not in result.provenance
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        (0.1, Fraction(3602879701896397, 36028797018963968)),
+        (Fraction(1, 10), Fraction(1, 10)),
+    ],
+)
+def test_capture_settings_keep_the_same_exact_instant(
+    two_nodes, sim, tmp_path, offset, expected
+):
+    options = sim.Outputs(tables_at=(offset,))
+    job = ModelJob(
+        "timed",
+        two_nodes,
+        tmp_path / "timed.json",
+        names="timed",
+        workers=1,
+        time_outputs=options,
+    )
+    model = nm.build_model(two_nodes)
+    batch = run_jobs((job,))
+    reopened = read_run(job.output)
+    for result in (
+        run(model, names="timed", time_outputs=options),
+        batch["timed"],
+        reopened,
+    ):
+        assert result.status == "completed", result.issues
+        assert isinstance(result.time_outputs, TimeSelection)
+        assert result.time_outputs == {"delivery": False, "tables_at": (offset,)}
+        assert type(result.time_outputs["tables_at"][0]) is type(offset)
+        (study,) = result["timed"].time_studies
+        assert result["timed"].time_studies[0] is study
+        assert study.name is study.task is None
+        (observed,) = study.runs
+        assert (observed.rate_unit, observed.time_unit) == ("Gb/s", "s")
+        assert observed.complete
+        (capture,) = observed.tables_at
+        assert capture.instant == Quantity(expected, "s")
+        assert capture.status == "recorded"
+    assert netlab.check_row(batch.plan[0], reopened) is None
+    reused = replace(
+        job, output=tmp_path / "reused.json", time_outputs=reopened.time_outputs
+    )
+    run_jobs((reused,))
+    assert netlab.check_row(batch.plan[0], read_run(reused.output)) is None
+    local = run(model, names="timed", time_outputs=reopened.time_outputs)
+    (observed,) = local["timed"].time_studies[0].runs
+    assert observed.tables_at[0].instant == capture.instant
+
+
+@pytest.mark.parametrize("value", [True, float("inf"), "1/2"])
+def test_time_selection_rejects_non_numeric_or_nonfinite_offsets(value):
+    with pytest.raises(ValueError, match=r"time_outputs.tables_at\[1\]"):
+        TimeSelection(tables_at=(0, value))
+
+
+def test_time_settings_preserve_equal_values_of_three_different_types():
+    selection = TimeSelection(tables_at=(1, 1.0, Fraction(1)))
+    wire = {"delivery": False, "tables_at": [1, 1.0, "1"]}
+    encoded = _time_settings(selection)
+    assert encoded == wire
+    assert [type(value) for value in encoded["tables_at"]] == [int, float, str]
+    decoded = _read_time_settings(wire)
+    assert decoded == selection
+    assert [type(value) for value in decoded.tables_at] == [int, float, Fraction]
+    with pytest.raises(ValueError, match="canonical fraction"):
+        _read_time_settings({"delivery": False, "tables_at": ["1/1"]})
 
 
 def _row(loss, convergence, *, case, coverage=4):
@@ -241,6 +470,46 @@ def test_time_metrics_are_exact_and_use_only_the_population(weights):
     assert _study_metrics({"runs": []}) == TimeMetrics(None, None, None)
 
 
+def test_saved_time_study_reads_checked_metrics_without_reducing(
+    two_nodes, sim, tmp_path, monkeypatch
+):
+    two_nodes["failures"]["cut"]["probability"] = 0.125
+    two_nodes["failures"]["frequent"] = {"links": "wire", "probability": 0.375}
+    timed = two_nodes["questions"]["timed"]
+    del timed["outages"]
+    timed.update(horizon=3, failures=["cut", "frequent"])
+    job = ModelJob(
+        "timed", two_nodes, tmp_path / "timed.json", names="timed", workers=1
+    )
+    local = run(nm.build_model(two_nodes), names="timed", workers=1)["timed"]
+    published = run_jobs((job,))["timed"]["timed"]
+    reopened = read_run(job.output)["timed"]
+
+    # Losing a 2 Gb/s path throughout the 3 s window loses 6 Gb.
+    # The two failure populations have chances 1/8 and 3/8.
+    expected = [("cut", Fraction(3, 4)), ("frequent", Fraction(9, 4))]
+    assert [
+        (study.name, study.weighted_loss.amount) for study in local.time_studies
+    ] == expected
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("reading a checked time study ran the reducer again")
+
+    monkeypatch.setattr("netlab.metrics.time._study_metrics", forbidden)
+    for saved in (published, reopened):
+        for _ in range(2):
+            studies = saved.time_studies
+            assert [
+                (study.name, study.weighted_loss.amount) for study in studies
+            ] == expected
+            for study in studies:
+                assert study.worst_loss == Quantity(Fraction(6), ("Gb/s", "s"))
+                assert study.weighted_loss.unit == ("Gb/s", "s")
+                healthy, cut = study.runs
+                assert healthy.lost.amount == 0
+                assert cut.lost.amount == 6 and cut.covered[-1] == cut.horizon
+
+
 def test_a_record_with_a_static_and_a_timed_answer_reads_through_a_study(
     two_nodes, sim, tmp_path
 ):
@@ -276,18 +545,22 @@ def test_a_record_with_a_static_and_a_timed_answer_reads_through_a_study(
     records = run_jobs(rows)
     for job in rows:
         record = records[job.row]
-        assert [(q["name"], q["status"]) for q in record["questions"]] == [
+        assert [(name, record[name].status) for name in record] == [
             ("static", "answered"),
             ("timed", "answered"),
         ]
-        assert json.loads(job.output.read_text()) == record
+        reopened = read_run(job.output)
+        assert (
+            reopened["static"].cases[0].delivered == record["static"].cases[0].delivered
+        )
         (delivered,) = netlab.measure(record, report=report).values()
         assert delivered["status"] == "established"
         assert delivered["value"]["amount"] == int(job.row)
     result = netlab.compare(rows, records, report=report)
     assert result["pairs"] == (("2", "4"),)
     assert result["claims"]["gain"]["estimate"] == 2
-    for record in records.values():
+    for job in rows:
+        record = json.loads(job.output.read_text())
         # The row's metric versions stay as the report gave them; the time
         # metrics' version is the record's own.
         assert record["provenance"]["metrics"] == settings["metrics"]
@@ -307,17 +580,20 @@ def test_a_requested_time_metrics_version_is_the_implementations(
         metrics={"time_metrics": version},
     )
     record = run_jobs((job,))[job.row]
-    assert json.loads(job.output.read_text()) == record
+    reopened = read_run(job.output)
+    assert (reopened.status, reopened.issues) == (record.status, record.issues)
+    wire = json.loads(job.output.read_text())
     if version == "1":
-        assert record["status"] == "completed", record["issues"]
-        assert record["provenance"]["metrics"] == {"time_metrics": "1"}
-        assert record["provenance"]["time_metrics_version"] == "1"
-        assert run_key(with_wheel_identities(record))
+        assert record.status == "completed", record.issues
+        assert wire["provenance"]["metrics"] == {"time_metrics": "1"}
+        assert wire["provenance"]["time_metrics_version"] == "1"
+        installed = _publish(job, with_wheel_identities(wire))
+        assert installed.reuse_key and reusable(job.output, installed.reuse_key)
         return
     # A version NetLab does not implement is refused before anything runs.
-    assert record["status"] == "refused"
-    assert "provenance" not in record and record["reuse_key"] is None
-    (issue,) = record["issues"]
+    assert record.status == "refused"
+    assert "provenance" not in wire and record.reuse_key is None
+    (issue,) = record.issues
     assert (issue["rule"], issue["message"]) == (
         "process-input",
         "time_metrics version does not match the implementation",
@@ -330,8 +606,9 @@ def mixed(two_nodes, sim, tmp_path):
     """One record with the static and the timed answer of the outage model."""
     job = ModelJob("both", two_nodes, tmp_path / "both.json", workers=1)
     record = run_jobs((job,))[job.row]
-    assert record["status"] == "completed", record["issues"]
-    return record
+    assert record.status == "completed", record.issues
+    assert tuple(read_run(job.output)) == ("static", "timed")
+    return job
 
 
 @pytest.mark.parametrize(
@@ -354,9 +631,7 @@ def mixed(two_nodes, sim, tmp_path):
     ],
 )
 def test_a_missing_record_field_names_its_question_and_path(mixed, question, path):
-    from netlab.metrics.model import placement_bandwidth
-
-    damaged = deepcopy(mixed)
+    damaged = json.loads(mixed.output.read_text())
     (outcome,) = [q for q in damaged["questions"] if q["name"] == question]
     *owners, field = path.split(".")
     owner = outcome
@@ -364,23 +639,137 @@ def test_a_missing_record_field_names_its_question_and_path(mixed, question, pat
         owner = owner[key]
     del owner[field]
     message = f"Question '{question}': {path} is missing or invalid"
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        check_observations(damaged)
-    # A reader refuses the record with the same message.
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        placement_bandwidth(damaged, "static", probabilities=())
-    assert run_key(with_wheel_identities(damaged)) is None
+    prior = mixed.output.read_bytes()
+    with pytest.raises(ValueError, match=f"{re.escape(message)}$"):
+        _publish(mixed, damaged)
+    assert mixed.output.read_bytes() == prior
+    mixed.output.write_text(json.dumps(damaged))
+    with pytest.raises(ValueError, match=f"{re.escape(message)}$"):
+        read_run(mixed.output)
 
 
 def test_a_reuse_key_needs_the_time_metrics_version_as_text(mixed):
-    assert run_key(with_wheel_identities(mixed))
+    wire = json.loads(mixed.output.read_text())
+    valid = _publish(mixed, with_wheel_identities(wire))
+    assert valid.reuse_key and reusable(mixed.output, valid.reuse_key)
+    prior = mixed.output.read_bytes()
     for version in (None, "", True, 1, {"x": 1}, ["1"]):
-        changed = deepcopy(mixed)
+        changed = with_wheel_identities(wire)
         if version is None:
             del changed["provenance"]["time_metrics_version"]
         else:
             changed["provenance"]["time_metrics_version"] = version
-        assert run_key(with_wheel_identities(changed)) is None, version
+        with pytest.raises(ValueError, match=r"provenance.time_metrics_version"):
+            _publish(mixed, changed)
+        assert mixed.output.read_bytes() == prior, version
+
+
+def test_time_metadata_is_bound_to_each_run_of_the_exact_question(
+    two_nodes, sim, tmp_path
+):
+    from netlab.metrics.time import time_metrics
+    from netlab.run_record import _content_digest
+    from netlab.views import RunExplorer
+
+    two_nodes["units"]["precision"] = 0.03
+    questions = two_nodes["questions"]
+    questions["static"]["failures"] = "cut"
+    questions["clock"] = {**questions["timed"], "quiet_time": 0.3}
+    two_nodes["failures"]["sampled"] = {"links": "wire", "probability": 0.25}
+    questions["timed"] = {
+        "type": "loss_over_time",
+        "demands": "gold",
+        "horizon": 5.5,
+        "failures": "sampled",
+    }
+    job = ModelJob(
+        "checked",
+        two_nodes,
+        tmp_path / "correct.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True),
+    )
+    run_jobs((job,))
+    correct = _publish(job, with_wheel_identities(json.loads(job.output.read_bytes())))
+    prior = job.output.read_bytes()
+    assert correct.reuse_key and reusable(job.output, correct.reuse_key)
+    restored = read_run(job.output)
+    query = {
+        "row": restored.row,
+        "content_sha256": restored.content_sha256,
+        "case_question": "static",
+        "case": {"study": "cut", "state": [], "index": 1, "offset": 1},
+        "time_question": "clock",
+        "flow": {"demand": "gold", "expansion": 0},
+    }
+    explorer = RunExplorer(restored)
+    coordinates = {"study_index": 0, "run_index": 0}
+    found = explorer.focus_context(
+        {**query, "time_run": coordinates, "instant": "3/2 s"}, find_time=True
+    )
+    copied = explorer.focus_context(
+        {
+            **query,
+            "time": {**coordinates, "instant": "3/2 s"},
+            "object": {"kind": "wire", "id": ["wire", "A", "B"]},
+            "view": {"layer": "logical", "projection": "plan"},
+        }
+    )
+    assert found["status"] == copied["status"] == "accepted"
+    assert found["comparison"] == copied["comparison"]
+
+    for field, replacement in (
+        ("horizon", 6),
+        ("quiet_time", 1),
+        ("precision", "1/100"),
+    ):
+        for all_runs in (False, True):
+            record = json.loads(prior)
+            question = record["questions"][-1]
+            assert question["name"] == "timed"
+            document = question["observation"]["document"]
+            (answer,) = document["answers"]
+            runs = [
+                row for study in answer["result"]["studies"] for row in study["runs"]
+            ]
+            assert len(runs) > 1
+            for row in runs if all_runs else runs[-1:]:
+                row["run"][field] = replacement
+                if field == "horizon":
+                    row["run"]["status"] = "budget_exceeded"
+            question["expected"]["answer_sha256"] = fingerprint(document)
+            if all_runs:
+                # The answer schema permits a consistent substitution across all runs.
+                observation = question["observation"]
+                observation["time_metrics"] = [
+                    {
+                        name: str(value) if isinstance(value, Fraction) else value
+                        for name, value in asdict(metric).items()
+                    }
+                    for metric in time_metrics(document)["timed"]
+                ]
+                question["expected"]["metrics_sha256"] = fingerprint(
+                    observation["time_metrics"]
+                )
+                message = rf"Question 'timed': observation\.document run\.{field}"
+            else:
+                # Model's answers schema diagnoses inconsistent runs before the binding.
+                message = rf"Question 'timed': .*run/{field}.*share their metadata"
+            with pytest.raises(PublicationError, match=message):
+                _publish(job, deepcopy(record))
+            assert job.output.read_bytes() == prior
+
+            changed = tmp_path / f"{field}-{all_runs}.run.json"
+            # A matching seal, even without a reuse key, cannot establish provenance.
+            if not all_runs:
+                record["reuse_key"] = None
+            record["content_sha256"] = _content_digest(record)
+            raw = json.dumps(record).encode()
+            changed.write_bytes(raw)
+            with pytest.raises(ValueError, match=message):
+                read_run(changed)
+            assert reusable(changed, correct.reuse_key) is None
+            assert changed.read_bytes() == raw
 
 
 def test_time_metrics_check_the_answers_document_first(sim):
@@ -391,8 +780,9 @@ def test_time_metrics_check_the_answers_document_first(sim):
     from netlab.metrics.time import TimeMetrics, time_metrics
 
     model = read_model(Path(__file__).parent / "data/models/timed_outage.yaml")
-    record = run_model(model, names=("timed",), time_outputs=sim.Outputs(delivery=True))
-    (question,) = record.questions
+    question = run(model, names=("timed",), time_outputs=sim.Outputs(delivery=True))[
+        "timed"
+    ]
     document = project_answers(
         model, (question.answer,), versions={"netlab-sim": version("netlab-sim")}
     )
@@ -401,8 +791,8 @@ def test_time_metrics_check_the_answers_document_first(sim):
     # Without its loss evidence the run still has downtime: NetLab-Model
     # refuses the document instead of reading no loss.
     changed = deepcopy(document)
-    for run in changed["answers"][0]["result"]["studies"][0]["runs"]:
-        run["loss"] = []
+    for row in changed["answers"][0]["result"]["studies"][0]["runs"]:
+        row["loss"] = []
     with pytest.raises(
         ValueError, match=r"covered-period loss row .*runs/\[0\]/loss\)"
     ):
@@ -420,10 +810,12 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
         workers=1,
         time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
-    record = run_jobs((job,))[job.row]
-    assert json.loads(job.output.read_text()) == record
-    assert record["status"] == "completed", record["issues"]
-    check_observations(record)
+    result = run_jobs((job,))[job.row]
+    assert result.status == "completed", result.issues
+    reopened = read_run(job.output)
+    assert reopened.time_outputs == {"delivery": True, "tables_at": (3, Fraction(1, 2))}
+    assert reopened["timed"].evidence == result["timed"].evidence
+    record = json.loads(job.output.read_text())
     (timed,) = record["questions"]
     observation = timed["observation"]
     assert observation["kind"] == "loss_over_time"
@@ -472,9 +864,10 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
         ),
     )
     repeated = run_jobs([replay])[replay.row]
-    assert repeated["questions"][0]["observation"] == observation
-    reusable = with_wheel_identities(record)
-    assert run_key(reusable)
+    assert repeated["timed"].evidence == observation
+    installed = _publish(job, with_wheel_identities(record))
+    assert installed.reuse_key and reusable(job.output, installed.reuse_key)
+    previous = job.output.read_bytes()
     for damaged in (
         lambda value: value["settings"]["time_outputs"].update(delivery=False),
         lambda value: value["questions"][0].update(failure_seeds=[4]),
@@ -482,9 +875,11 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
         lambda value: value["provenance"]["time_captures"].pop(),
         lambda value: value["questions"][0]["observation"]["time_metrics"].clear(),
     ):
-        copy = deepcopy(reusable)
-        damaged(copy)
-        assert run_key(copy) is None
+        changed = with_wheel_identities(record)
+        damaged(changed)
+        with pytest.raises(ValueError):
+            _publish(job, changed)
+        assert job.output.read_bytes() == previous
 
 
 def test_published_control_case_contains_only_outages_active_at_zero(sim, tmp_path):
@@ -499,7 +894,7 @@ def test_published_control_case_contains_only_outages_active_at_zero(sim, tmp_pa
     run_jobs((job,))
     record = json.loads(job.output.read_text())
     assert record["status"] == "completed", record["issues"]
-    check_observations(record)
+    reopened = read_run(job.output)
     (timed,) = record["questions"][0]["observation"]["document"]["answers"]
     (study,) = timed["result"]["studies"]
     (control,) = (row for row in study["runs"] if row["context"].get("control"))
@@ -520,6 +915,21 @@ def test_published_control_case_contains_only_outages_active_at_zero(sim, tmp_pa
         ("outage_start", 2, {"cause": later, "interval": [2, 3]}),
         ("outage_end", 3, {"cause": later, "interval": [2, 3]}),
     ]
+    (observed_study,) = reopened["timed"].time_studies
+    observed = next(row for row in observed_study.runs if row.control)
+    assert (
+        observed.index,
+        observed.occurrence,
+        observed.weight_kind,
+        observed.weight,
+    ) == (0, None, "occurrences", 0)
+    assert observed.causes == tuple(control["case"]["causes"])
+    assert [
+        (event["kind"], event["instant"].amount)
+        for event in observed.events
+        if event["kind"] in ("outage_start", "outage_end")
+        and event["cause"]["cause"]["failure"] == "later"
+    ] == [("outage_start", 2), ("outage_end", 3)]
 
 
 def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, capsys):
@@ -533,47 +943,71 @@ def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, ca
         workers=1,
         time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
-    record = run_jobs((job,))[job.row]
-    _show_jobs([job], {job.row: record}, identify_rows=False)
+    batch = run_jobs((job,))
+    _show_jobs([job], batch, identify_rows=False)
     assert capsys.readouterr() == (f"{job.output}\n", "")
+    record = json.loads(job.output.read_text())
     assert record["provenance"]["time_captures"]
     record["provenance"]["time_captures"] = []
-    with pytest.raises(SystemExit):
-        _show_jobs([job], {job.row: record}, identify_rows=False)
-    assert capsys.readouterr() == (
-        f"{job.output}\n",
-        "Time capture provenance does not match observations\n",
-    )
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match=r"provenance.time_captures.*observations"):
+        read_run(job.output)
 
 
+@pytest.mark.parametrize(
+    ("limit", "status", "covered_end", "loss"),
+    [
+        ({"event_budget": 1}, "budget_exceeded", 1, 0),
+        ({"event_budget": 7}, "budget_exceeded", 3, 4),
+        ({"baseline_iterations": 1}, "incomplete_baseline", 0, None),
+    ],
+)
 def test_stopped_time_answer_is_published_but_not_reusable(
-    two_nodes, sim, tmp_path, monkeypatch
+    two_nodes, sim, tmp_path, monkeypatch, limit, status, covered_end, loss
 ):
     real_run = sim.run
 
     def short(request, **kwargs):
-        return real_run(request, event_budget=1, **kwargs)
+        return real_run(request, **limit, **kwargs)
 
     monkeypatch.setattr(sim, "run", short)
-    job = ModelJob("short", two_nodes, tmp_path / "short.json", names=("timed",))
-    record = _publish(job, _run_job(job))
-    assert json.loads(job.output.read_text()) == record
-    assert record["status"] == "completed", record["issues"]
-    (question,) = record["questions"]
+    job = ModelJob(
+        "short",
+        two_nodes,
+        tmp_path / "short.json",
+        names=("static", "timed"),
+        workers=1,
+    )
+    result = _publish(job, _run_job(job))
+    assert result.status == "completed", result.issues
+    reopened = read_run(job.output)
+    record = json.loads(job.output.read_text())
+    _, question = record["questions"]
     observation = question["observation"]
     (answer,) = observation["document"]["answers"]
     (study,) = answer["result"]["studies"]
     (row,) = study["runs"]
-    assert row["run"]["status"] == "budget_exceeded"
-    assert row["run"]["covered"] == [0, 1]
+    assert row["run"]["status"] == status
+    assert row["run"]["covered"] == [0, covered_end]
     assert observation["time_metrics"] == [
         {"worst_loss": None, "weighted_loss": None, "largest_convergence": None}
     ]
-    with pytest.raises(ValueError, match="incomplete time window"):
-        check_observations(record)
-    assert run_key(with_wheel_identities(record)) is None
-    # The readings of the row's other questions still accept it.
-    check_observations(record, complete=False)
+    (reading,) = reopened["timed"].time_studies
+    (short_run,) = reading.runs
+    assert short_run.status == status and not short_run.complete
+    assert short_run.lost == (
+        None
+        if loss is None
+        else Quantity(Fraction(loss), (reopened["timed"].rate_unit, "s"))
+    )
+    assert reopened["static"].cases[0].delivered["gold"].amount == 2
+    assert (
+        reading.worst_loss
+        is reading.weighted_loss
+        is reading.largest_convergence
+        is None
+    )
+    assert _publish(job, with_wheel_identities(record)).reuse_key is None
 
 
 def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
@@ -609,7 +1043,8 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
     assert cli_process.stdout.strip() == str(path)
     cli = json.loads(path.read_text())
     job = ModelJob("one_link", source, tmp_path / "python.json")
-    python = run_jobs((job,))[job.row]
+    run_jobs((job,))
+    python = json.loads(job.output.read_text())
     for record in (cli, python):
         assert record["duration"] >= 0
         for question in record["questions"]:

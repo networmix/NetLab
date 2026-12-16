@@ -1,0 +1,187 @@
+"""Study measurements from live, published and reopened time answers."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+
+import netlab_model as nm
+import pytest
+import yaml
+
+import netlab
+from netlab import ModelJob, read_run, run_jobs
+from netlab.jobs import _publish, _run_job
+from netlab.results import Quantity, TimeSelection
+
+MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
+REPORT = {"metrics": ["time_metrics"], "loss_over_time": "/timed"}
+
+
+def test_time_reading_is_a_compatible_subset_with_exact_capture_instants(tmp_path):
+    pytest.importorskip("netlab_sim.frontend")
+    job = ModelJob(
+        "time",
+        MODEL,
+        tmp_path / "time.json",
+        names=("timed",),
+        workers=1,
+        **netlab.readings(
+            {
+                **REPORT,
+                "time_outputs": TimeSelection(
+                    delivery=True, tables_at=(0, Fraction(1, 2))
+                ),
+            }
+        ),
+    )
+    undeclared = replace(
+        job, row="undeclared", output=tmp_path / "other.json", metrics={}
+    )
+    records = run_jobs([job, undeclared])
+    preview = netlab.run(nm.read_model(MODEL), names=("timed",), workers=1)
+    expected = {
+        "time_metrics": {
+            "status": "established",
+            "value": {
+                "worst_loss": Quantity(Fraction(4), ("Gb/s", "s")),
+                "weighted_loss": Quantity(Fraction(4), ("Gb/s", "s")),
+                "largest_convergence": Quantity(Fraction(3), "s"),
+            },
+        }
+    }
+    assert netlab.measure(preview, report=REPORT) == expected
+    assert netlab.measure(records[job.row], report=REPORT) == expected
+    reopened = read_run(job.output)
+    subset = {**REPORT, "time_outputs": TimeSelection(tables_at=(0.5,))}
+    assert netlab.measure(reopened, report=subset) == expected
+    absent = {**REPORT, "time_outputs": TimeSelection(tables_at=(Fraction(3, 4),))}
+    with pytest.raises(ValueError, match="report's readings"):
+        netlab.measure(reopened, report=absent)
+    with pytest.raises(ValueError, match="run for metrics"):
+        netlab.measure(records[undeclared.row], report=REPORT)
+    netlab.check_row(job, reopened)
+    altered = replace(
+        job, time_outputs=TimeSelection(delivery=True, tables_at=(0, 0.5))
+    )
+    with pytest.raises(ValueError, match="other settings"):
+        netlab.check_row(altered, reopened)
+
+
+def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
+    pytest.importorskip("netlab_sim.frontend")
+    authored = yaml.safe_load(MODEL.read_text())
+    authored["questions"]["timed"]["quiet_time"] = 2
+    preview = netlab.run(nm.build_model(authored), names=("timed",), workers=1)
+    # The outage ends at 3 s. The full window closes at 4 s, just one second
+    # later, so the two-second quiet interval is not certified.
+    reading = netlab.measure(preview, report=REPORT)["time_metrics"]
+    loss = Quantity(Fraction(4), ("Gb/s", "s"))
+    assert reading == {
+        "status": "established",
+        "value": {
+            "worst_loss": loss,
+            "weighted_loss": loss,
+            "largest_convergence": None,
+        },
+        "reasons": {"largest_convergence": "Case 0 has no certified convergence start"},
+    }
+
+
+def test_time_claim_checks_units_horizon_and_incomplete_operands(tmp_path, monkeypatch):
+    sim = pytest.importorskip("netlab_sim.frontend")
+    report = {
+        **REPORT,
+        "axis": "design",
+        "baseline": "base",
+        "claims": {
+            "loss": {
+                "variant": "candidate",
+                "metric": "time_metrics.weighted_loss",
+                "normalization": "difference",
+            },
+        },
+        "family": ["loss"],
+        "significance": 0.05,
+    }
+    original = yaml.safe_load(MODEL.read_text())
+    base = ModelJob(
+        "base",
+        original,
+        tmp_path / "base.json",
+        coordinates={"design": "base"},
+        workers=1,
+        **netlab.readings(report),
+    )
+    candidate = replace(
+        base,
+        row="candidate",
+        output=tmp_path / "candidate.json",
+        coordinates={"design": "candidate"},
+    )
+    variants = []
+    for kind in ("rate", "time", "horizon", "offered"):
+        model = deepcopy(original)
+        if kind == "rate":
+            model["units"]["rate"] = "Mb/s"
+        elif kind == "time":
+            model["units"]["time"] = "ms"
+        elif kind == "horizon":
+            model["questions"]["timed"]["horizon"] = 5
+        else:
+            model["demands"]["gold"]["rate"] = 3
+        variants.append(replace(candidate, model=model))
+
+    saved = _publish(base, _run_job(base))
+    errors = ("rate units", "time units", "horizons", None)
+    for job, error in zip(variants, errors, strict=True):
+        other = _publish(job, _run_job(job))
+        assert other.status == "completed", other.reason
+        records = {"base": saved, "candidate": other}
+        if error is not None:
+            with pytest.raises(ValueError, match=error):
+                netlab.compare([base, job], records, report=report)
+            if error == "horizons":
+                convergence = deepcopy(report)
+                convergence["claims"]["loss"]["metric"] = (
+                    "time_metrics.largest_convergence"
+                )
+                with pytest.raises(ValueError, match="horizons"):
+                    netlab.compare([base, job], records, report=convergence)
+        else:
+            claim = netlab.compare([base, job], records, report=report)["claims"][
+                "loss"
+            ]
+            # The same two-second outage loses 4 and 6 (Gb/s) × s.
+            assert (
+                claim["estimate"],
+                claim["p"],
+                claim["p_adj"],
+                claim["conclusion"],
+            ) == (
+                2,
+                None,
+                None,
+                "not established",
+            )
+            assert claim["effect_unit"] == ("Gb/s", "s")
+            assert "one matched pair" in claim["reason"]
+
+    original_run = sim.run
+
+    def short(request, **options):
+        return original_run(request, event_budget=7, **options)
+
+    monkeypatch.setattr(sim, "run", short)
+    other = _publish(candidate, _run_job(candidate))
+    (study,) = other["timed"].time_studies
+    assert study.runs[0].lost == Quantity(Fraction(4), ("Gb/s", "s"))
+    result = netlab.compare(
+        [base, candidate], {"base": saved, "candidate": other}, report=report
+    )
+    reading = result["rows"]["candidate"]["time_metrics"]
+    assert reading["status"] == "not established" and "window" in reading["reason"]
+    claim = result["claims"]["loss"]
+    assert claim["estimate"] is None and "candidate" in claim["unusable_seeds"]

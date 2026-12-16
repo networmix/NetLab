@@ -14,14 +14,15 @@ from pathlib import Path
 import pytest
 import yaml
 from netlab_model import build_model
+from ngraph import Outputs
 
 import netlab.jobs as jobs
 from dev import verify_metrics
+from netlab import read_run
 from netlab.artifacts import fingerprint
 from netlab.failure_law import build_failure_policies
 from netlab.jobs import ModelJob, run_jobs
 from netlab.metrics.model import placement_bandwidth
-from netlab.run_record import check_observations, run_key
 from tests.record_samples import (
     answer_of,
     cases_of,
@@ -60,7 +61,7 @@ import json
 import sys
 from pathlib import Path
 from netlab.jobs import ModelJob, run_jobs
-from netlab.run_record import run_key
+from netlab import read_run
 
 if __name__ == "__mp_main__":
     marker = Path(__file__).parent / "edited"
@@ -75,7 +76,8 @@ if __name__ == "__mp_main__":
 if __name__ == "__main__":
     def run(label):
         job = ModelJob("same", Path(sys.argv[1]), Path(label + ".json"), names=("stale",), workers=1)
-        return run_jobs([job])[job.row]
+        run_jobs([job])
+        return json.loads(job.output.read_text())
 
     before, after = run("before"), run("after")
     def edited(record):
@@ -85,7 +87,7 @@ if __name__ == "__main__":
     assert not edited(before) and edited(after)
     for record in before, after:
         assert record["reuse_key"] is None and "netlab: editable install" in record["reuse_refusal"], record["reuse_key"]
-    assert run_key(json.loads(Path("before.json").read_text())) is None
+    assert read_run(Path("before.json")).reuse_key is None
 """.lstrip()
     )
     result = subprocess.run(
@@ -99,11 +101,12 @@ if __name__ == "__main__":
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_publication_refuses_a_reuse_key_for_missing_quantum_delivery_or_case(tmp_path):
+def test_publication_preserves_previous_file_if_worker_evidence_is_incomplete(tmp_path):
     job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("cut",), workers=1)
     complete = with_wheel_identities(jobs._run_job(job))
     saved = jobs._publish(job, deepcopy(complete))
-    assert saved["reuse_key"] and reusable(job.output, saved["reuse_key"]) == saved
+    assert saved.reuse_key and reusable(job.output, saved.reuse_key) is not None
+    previous = job.output.read_bytes()
     for missing in ("quantum", "delivery", "case"):
         broken = deepcopy(complete)
         answer = answer_of(broken, "cut")
@@ -115,9 +118,10 @@ def test_publication_refuses_a_reuse_key_for_missing_quantum_delivery_or_case(tm
             del cases[1]["demands"][0]["delivered_units"]
         else:
             cases.pop(1)
-        record = jobs._publish(job, broken)
-        assert record["reuse_key"] is None, missing
-        assert reusable(job.output, saved["reuse_key"]) is None
+        with pytest.raises(ValueError, match="Question 'cut': answers "):
+            jobs._publish(job, broken)
+        assert job.output.read_bytes() == previous
+        assert reusable(job.output, saved.reuse_key) is not None
 
 
 def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tmp_path):
@@ -144,8 +148,8 @@ def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tm
     assert placement_bandwidth(exact, "cut", probabilities=()).area == 1
     # A run that delivers nothing in the cut case reads as zero delivered.
     isolated = records["isolated"]
-    check_observations(isolated)
-    (_, cut) = cases_of(isolated, "cut")
+    assert read_run(isolated_job.output)["cut"].cases[1].delivered["d"].amount == 0
+    (_, cut) = cases_of(json.loads(isolated_job.output.read_text()), "cut")
     (demand,) = cut["demands"]
     assert (
         demand["offered_units"],
@@ -154,19 +158,24 @@ def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tm
     ) == (10, 0, 10)
     assert placement_bandwidth(isolated, "cut", probabilities=()).area == 0
     # A delivery changed or removed after publication is refused, never read.
-    cases = cases_of(exact, "cut")
+    exact_wire = json.loads(exact_job.output.read_text())
+    cases = cases_of(exact_wire, "cut")
     cases[1]["demands"][0]["delivered_units"] = 0
-    with pytest.raises(ValueError, match="^Question 'cut': "):
-        placement_bandwidth(exact, "cut", probabilities=())
+    exact_job.output.write_text(json.dumps(exact_wire))
+    with pytest.raises(ValueError, match="Question 'cut': "):
+        read_run(exact_job.output)
     del cases[1]["demands"][0]["delivered_units"]
-    with pytest.raises(ValueError, match="^Question 'cut': answers .*delivered_units"):
-        placement_bandwidth(exact, "cut", probabilities=())
+    exact_job.output.write_text(json.dumps(exact_wire))
+    with pytest.raises(ValueError, match="Question 'cut': answers .*delivered_units"):
+        read_run(exact_job.output)
     assert placement_bandwidth(drawn, "placement", probabilities=()).draws == 9
-    cases = cases_of(drawn, "placement")
+    drawn_wire = json.loads(drawn_job.output.read_text())
+    cases = cases_of(drawn_wire, "placement")
     assert cases[-1]["occurrences"] > 0
     cases.pop()
-    with pytest.raises(ValueError, match="^Question 'placement': answers "):
-        placement_bandwidth(drawn, "placement", probabilities=())
+    drawn_job.output.write_text(json.dumps(drawn_wire))
+    with pytest.raises(ValueError, match="Question 'placement': answers "):
+        read_run(drawn_job.output)
 
 
 @pytest.fixture(scope="module")
@@ -183,14 +192,15 @@ def seeded(tmp_path_factory):
         ModelJob("drawn", drawn, out / "drawn.json", names=("placement",), workers=1),
         ModelJob("exact", DIAMOND, out / "exact.json", names=("cut",), workers=1),
     ]
-    return run_jobs(rows)
+    run_jobs(rows)
+    return {job.row: job for job in rows}
 
 
 @pytest.mark.parametrize(
     ("row", "question", "change", "problem"),
     [
         ("drawn", "placement", [123], "does not match the answer's study seeds"),
-        ("drawn", "placement", [101.0], "does not match the answer's study seeds"),
+        ("drawn", "placement", [101.0], "is missing or invalid"),
         ("drawn", "placement", [None], "does not match the answer's study seeds"),
         ("drawn", "placement", [101, 101], "does not match the answer's study seeds"),
         ("exact", "cut", [0], "does not match the answer's study seeds"),
@@ -200,26 +210,29 @@ def seeded(tmp_path_factory):
     ],
 )
 def test_a_static_answer_keeps_the_seeds_of_its_studies(
-    seeded, row, question, change, problem
+    tmp_path, seeded, row, question, change, problem
 ):
-    record = seeded[row]
+    job = replace(seeded[row], output=tmp_path / "seeds.json")
+    record = json.loads(seeded[row].output.read_text())
     (outcome,) = record["questions"]
     seeds = [
         study.get("seed") for study in answer_of(record, question)["result"]["studies"]
     ]
     assert outcome["failure_seeds"] == seeds == ([101] if row == "drawn" else [None])
-    assert run_key(with_wheel_identities(record))
+    assert jobs._publish(job, with_wheel_identities(record)).reuse_key
     changed = deepcopy(record)
     if change is None:
         del changed["questions"][0]["failure_seeds"]
     else:
         changed["questions"][0]["failure_seeds"] = change
     message = f"Question '{question}': failure_seeds {problem}"
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        check_observations(changed)
+    previous = job.output.read_bytes()
     with pytest.raises(ValueError, match=re.escape(message)):
-        placement_bandwidth(changed, question, probabilities=())
-    assert run_key(with_wheel_identities(changed)) is None
+        jobs._publish(job, with_wheel_identities(changed))
+    assert job.output.read_bytes() == previous
+    job.output.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match=re.escape(message)):
+        read_run(job.output)
 
 
 def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
@@ -243,7 +256,8 @@ def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
     job = ModelJob(
         "stub", doc, tmp_path / "stub.json", workers=1, failure_laws={"mix": law}
     )
-    record = run_jobs([job])[job.row]
+    run_jobs([job])
+    record = json.loads(job.output.read_text())
     assert record["status"] == "completed", record["issues"]
     first = record["provenance"]["failure_laws"]["mix"]["modes"][0]
     assert first == {"name": "segment", "pool_size": 3, "weight": "40", "take": 1}
@@ -260,31 +274,34 @@ def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
 def test_seed_verifier_rejects_bad_values_for_individual_cuts(
     tmp_path, monkeypatch, plant, diagnostic
 ):
-    read = verify_metrics._read
+    read, rate = verify_metrics._read, verify_metrics._rate
+    row = None
 
-    def corrupt(job, completed):
+    def track(job, completed):
+        nonlocal row
+        row = job.row
         record = read(job, completed)
-        if job.row == "baseline-101":
-            name = "placement" if plant == "swap" else "capacity"
-            cases = cases_of(record, name)
+        if row == "baseline-101" and plant == "swap":
             cuts = {
-                next(iter(verify_metrics._down(case)), None): case for case in cases
+                verify_metrics._down(case): case for case in record["placement"].cases
             }
-            if plant == "swap":
-                left, right = cuts["ab"], cuts["cd"]
-                assert left["occurrences"] == right["occurrences"] == 1
-                assert (units(left), units(right)) == ([3], [5])
-                (
-                    left["demands"][0]["delivered_units"],
-                    right["demands"][0]["delivered_units"],
-                ) = 5, 3
-            else:
-                (pair,) = cuts["ab"]["pairs"]
-                assert pair["result"]["delivered_units"] == 3
-                pair["result"]["delivered_units"] = 103
+            assert cuts[frozenset({"ab"})].weight == cuts[frozenset({"cd"})].weight == 1
+            assert rate(cuts[frozenset({"cd"})], capacity=False) == 5
         return record
 
-    monkeypatch.setattr(verify_metrics, "_read", corrupt)
+    def corrupt(case, *, capacity):
+        value = rate(case, capacity=capacity)
+        if (
+            row == "baseline-101"
+            and verify_metrics._down(case) == {"ab"}
+            and capacity == (plant == "capacity")
+        ):
+            assert value == 3
+            return 103 if capacity else 5
+        return value
+
+    monkeypatch.setattr(verify_metrics, "_read", track)
+    monkeypatch.setattr(verify_metrics, "_rate", corrupt)
     with pytest.raises(AssertionError, match=diagnostic):
         verify_metrics.verify_seeds(tmp_path)
 
@@ -303,12 +320,14 @@ def test_seed_report_binds_every_metric_version_to_rows_and_paired_summary(tmp_p
         record = json.loads(path.read_text())
         assert record["provenance"]["metrics"] == versions
         installed = with_wheel_identities(record)
-        key = run_key(installed)
+        job = ModelJob(record["row"], {}, tmp_path / "installed.json")
+        key = jobs._publish(job, deepcopy(installed)).reuse_key
         assert key
         for name in versions:
             changed = deepcopy(installed)
             changed["provenance"]["metrics"][name] += "-next"
-            assert run_key(changed) and run_key(changed) != key
+            changed_key = jobs._publish(job, changed).reuse_key
+            assert changed_key and changed_key != key
 
 
 def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path):
@@ -319,7 +338,7 @@ def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path
         workers=1,
         timeout=8,
         names=("healthy",),
-        outputs={"loads": True},
+        outputs=Outputs(loads=True),
         coordinates={"site": "west", "generation_seed": 23},
     )
     bad = replace(good, row="bad", output=tmp_path / "bad.json", workers=0)
@@ -329,8 +348,10 @@ def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path
         output=tmp_path / "late.json",
         model={"units": {"resolution": -1}},
     )
-    records = run_jobs([good, bad, late])
-    valid, rejected, model_refusal = (records[name] for name in ("good", "bad", "late"))
+    run_jobs([good, bad, late])
+    valid, rejected, model_refusal = (
+        json.loads(job.output.read_text()) for job in (good, bad, late)
+    )
     assert units(cases_of(valid, "healthy")[0]) == [10]
     assert rejected["status"] == model_refusal["status"] == "refused"
     assert rejected["coordinates"] == model_refusal["coordinates"] == good.coordinates
@@ -399,7 +420,7 @@ def _placed_and_capacity(tmp_path):
         tmp_path / "two.json",
         names=("capacity", "placement"),
         workers=1,
-        outputs={"cost_distribution": True, "edge_flows": True, "reference_cost": True},
+        outputs=Outputs(cost_distribution=True, edge_flows=True, reference_cost=True),
     )
 
 
@@ -424,14 +445,13 @@ def _placement_case(record: dict, index: int) -> dict:
         "bin order",
     ],
 )
-def test_any_change_to_a_published_answer_stops_reuse(tmp_path, damage):
-    # The record seals each answer as NetLab-Model wrote it: a reading removed,
-    # moved or changed after the run, whatever it is, leaves the row without a
-    # reuse key, and the published record it would replace stays unread.
+def test_any_change_to_worker_evidence_preserves_the_published_answer(tmp_path, damage):
+    # Damage to a worker answer leaves the previous, reusable result in place.
     job = _placed_and_capacity(tmp_path)
     complete = with_wheel_identities(jobs._run_job(job))
     good = jobs._publish(job, deepcopy(complete))
-    assert good["reuse_key"] and reusable(job.output, good["reuse_key"]) == good
+    assert good.reuse_key and reusable(job.output, good.reuse_key) is not None
+    previous = job.output.read_bytes()
     damaged = deepcopy(complete)
     healthy, cut = cases_of(damaged, "placement")
     if damage == "question":
@@ -447,6 +467,12 @@ def test_any_change_to_a_published_answer_stops_reuse(tmp_path, damage):
             (4, 3),
         ]
         del row["cost_distribution"]
+        (placement,) = [
+            item for item in damaged["questions"] if item["name"] == "placement"
+        ]
+        placement["expected"]["answer_sha256"] = fingerprint(
+            placement["observation"]["document"]
+        )
     elif damage == "edge flows":
         assert healthy["edge_flows"]["ab"] == {"A": 5, "B": 0}
         healthy["edge_flows"]["ab"]["A"] = 4
@@ -478,27 +504,35 @@ def test_any_change_to_a_published_answer_stops_reuse(tmp_path, damage):
     else:
         # The same two bins in the other order: a different answer document.
         healthy["rows"][0]["cost_distribution"]["bins"].reverse()
-    assert jobs._publish(job, damaged)["reuse_key"] is None, damage
-    assert reusable(job.output, good["reuse_key"]) is None
-    if damage != "question":
-        with pytest.raises(ValueError, match="^Question '(placement|capacity)': "):
-            check_observations(damaged)
+    problem = (
+        "requested_questions"
+        if damage == "question"
+        else "Question '(placement|capacity)': "
+    )
+    if damage == "cost bins":
+        problem = r"\.cost_distribution is required by settings.outputs"
+    with pytest.raises(ValueError, match=problem):
+        jobs._publish(job, damaged)
+    assert job.output.read_bytes() == previous
+    assert reusable(job.output, good.reuse_key) is not None
 
 
 def test_resealed_changes_to_a_case_are_refused_by_the_module(tmp_path):
     job = ModelJob("cut", DIAMOND, tmp_path / "row.json", names="cut", workers=1)
-    record = run_jobs((job,))[job.row]
-    check_observations(record)
+    run_jobs((job,))
+    assert read_run(job.output)["cut"].status == "answered"
+    record = json.loads(job.output.read_text())
     (question,) = record["questions"]
     document = question["observation"]["document"]
     _, cut = cases_of(record, "cut")
     for causes in (None, {}, [{}], [{"failure": 42}], [{"failure": ""}]):
         cut["causes"] = causes
         question["expected"]["answer_sha256"] = fingerprint(document)
+        job.output.write_text(json.dumps(record))
         with pytest.raises(
-            ValueError, match=r"^Question 'cut': answers /answers/0/result/studies/0"
+            ValueError, match=r"Question 'cut': answers /answers/0/result/studies/0"
         ):
-            check_observations(record)
+            read_run(job.output)
 
 
 @pytest.mark.parametrize("effect", ["down", "drop"])
@@ -533,8 +567,8 @@ def test_published_directional_cases_have_distinct_physical_identities(
     assert other["cases"][1][other_effect]["edges"] == [target]
     assert other["cases"][1][effect]["edges"] == []
     assert healthy[effect]["edges"] == []
-    check_observations(record)
-    assert run_key(with_wheel_identities(record))
+    assert read_run(job.output)["placement"].status == "answered"
+    assert jobs._publish(job, with_wheel_identities(record)).reuse_key
 
 
 def test_invalid_coordinates_and_non_string_setting_keys_are_not_lost(tmp_path):
@@ -547,7 +581,8 @@ def test_invalid_coordinates_and_non_string_setting_keys_are_not_lost(tmp_path):
         coordinates={"site": "west", "seed": [23], "rack": {"name": "one"}},
         outputs={1: True, "1": False},
     )
-    record = run_jobs([job])[job.row]
+    result = run_jobs([job])[job.row]
+    record = json.loads(job.output.read_text())
     assert record["status"] == "refused" and record["coordinates"] == {"site": "west"}
     assert record["settings"]["names"] == ["healthy"]
     issues = {
@@ -565,7 +600,7 @@ def test_invalid_coordinates_and_non_string_setting_keys_are_not_lost(tmp_path):
         "requested": {"entries": [[1, True], ["1", False]]},
         "applied": None,
     }
-    assert json.loads(job.output.read_text()) == record
+    assert read_run(job.output).issues == result.issues
 
 
 @pytest.mark.parametrize("damage", ["changed", "unhashed", "unlisted"])
@@ -786,7 +821,7 @@ if __name__ == "__main__":
 
 from netlab import artifacts
 from netlab.jobs import ModelJob, run_jobs
-from netlab.run_record import run_key
+from netlab import read_run
 
 # Isolate the package under replacement. The other ledger entries keep
 # their installed versions, which the answers state, with a stable record.
@@ -812,7 +847,8 @@ if __name__ == "__mp_main__" and MARKER.is_file():
 
 def solve(label):
     job = ModelJob("same", Path(sys.argv[1]), ROOT / f"{label}.json", names=("stale",), workers=1)
-    record = run_jobs([job])[job.row]
+    run_jobs([job])
+    record = json.loads(job.output.read_text())
     question, = [item for item in record["questions"] if item["name"] == "stale"]
     edited = question["observation"].get("edited", False)
     print(label, edited, record["reuse_key"], record.get("reuse_refusal"), flush=True)
@@ -831,9 +867,9 @@ if __name__ == "__main__":
     latest = sha256(RECORD.read_bytes()).hexdigest()
     assert fresh["reuse_key"] and fresh["reuse_key"] != clean["reuse_key"]
     assert fresh["provenance"]["packages"]["netlab"]["record_sha256"] == latest != old_record
-    assert json.loads(new_path.read_text()) == fresh and run_key(fresh) == fresh["reuse_key"]
+    assert json.loads(new_path.read_text()) == fresh and read_run(new_path).reuse_key == fresh["reuse_key"]
     assert loaded["reuse_key"] is None and "installation changed during the run" in loaded["reuse_refusal"]
-    assert run_key(json.loads(old_path.read_text())) != fresh["reuse_key"]
+    assert read_run(old_path).reuse_key is None
 """.lstrip()
     )
     result = subprocess.run(
@@ -876,7 +912,7 @@ def _two_scope_load_job(tmp_path):
         tmp_path / "two.json",
         names=("fit",),
         workers=1,
-        outputs={"loads": True},
+        outputs=Outputs(loads=True),
     )
 
 
@@ -884,7 +920,8 @@ def test_requested_loads_keep_each_forwarding_scope(tmp_path):
     job = _two_scope_load_job(tmp_path)
     raw = with_wheel_identities(jobs._run_job(job))
     full = jobs._publish(job, deepcopy(raw))
-    assert full["reuse_key"] and reusable(job.output, full["reuse_key"]) == full
+    assert full.reuse_key and reusable(job.output, full.reuse_key) is not None
+    previous = job.output.read_bytes()
     (case,) = cases_of(raw, "fit")
     # The left demand uses west, the right uses east; each scope keeps its loads.
     assert [
@@ -895,9 +932,10 @@ def test_requested_loads_keep_each_forwarding_scope(tmp_path):
         ("west", 3, {"ab": {"A": 3, "B": 0}, "cd": {"C": 0, "D": 0}}),
     ]
     case["scopes"].reverse()
-    damaged = jobs._publish(job, raw)
-    assert damaged["reuse_key"] is None
-    assert reusable(job.output, full["reuse_key"]) is None
+    with pytest.raises(ValueError, match="Question 'fit': "):
+        jobs._publish(job, raw)
+    assert job.output.read_bytes() == previous
+    assert reusable(job.output, full.reuse_key) is not None
 
 
 def _sample(tmp_path, monkeypatch, worker_text):
@@ -1093,3 +1131,63 @@ def test_bytecode_is_read_where_the_interpreter_caches_it(
         )
     else:
         assert identity.get("reuse_refusal") is None and identity["record_sha256"]
+
+
+def test_open_requires_strict_json_and_a_seal_even_without_reuse(tmp_path):
+    job = ModelJob(
+        "plain", DIAMOND, tmp_path / "plain.json", names="healthy", workers=1
+    )
+    run_jobs([job])
+    original = json.loads(job.output.read_text())
+    original["reuse_key"] = None
+    del original["content_sha256"]
+    original["content_sha256"] = fingerprint(original)
+    valid = json.dumps(original, separators=(",", ":"))
+    job.output.write_text(valid)
+    assert read_run(job.output)["healthy"].cases[0].delivered["d"].amount == 10
+
+    for source, field in (
+        (valid[:-1], "Expecting"),
+        (
+            valid.replace('"workers":1', '"workers":1,"workers":1', 1),
+            "duplicate JSON key 'workers'",
+        ),
+        (valid.replace('"workers":1', '"workers":NaN', 1), "nonfinite JSON number NaN"),
+        (
+            valid.replace('"workers":1', '"workers":1e309', 1),
+            "nonfinite JSON number 1e309",
+        ),
+    ):
+        job.output.write_text(source)
+        with pytest.raises(ValueError, match=field) as failure:
+            read_run(job.output)
+        assert str(job.output) in str(failure.value)
+
+    del original["content_sha256"]
+    job.output.write_text(json.dumps(original))
+    with pytest.raises(ValueError, match="content_sha256"):
+        read_run(job.output)
+    with pytest.raises(FileNotFoundError):
+        read_run(tmp_path / "absent.json")
+
+
+def test_a_resealed_rate_unit_must_match_the_effective_model(tmp_path):
+    job = ModelJob("unit", DIAMOND, tmp_path / "unit.json", names="healthy", workers=1)
+    result = run_jobs([job])[job.row]
+    assert (
+        result["healthy"].rate_unit
+        == read_run(job.output)["healthy"].rate_unit
+        == "Gb/s"
+    )
+    wire = json.loads(job.output.read_text())
+    (question,) = wire["questions"]
+    document = question["observation"]["document"]
+    document["answers"][0]["rate_unit"] = "Mb/s"
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    del wire["content_sha256"]
+    wire["content_sha256"] = fingerprint(wire)
+    job.output.write_text(json.dumps(wire))
+    with pytest.raises(
+        ValueError, match="Question 'healthy': .*rate_unit must be 'Gb/s'"
+    ):
+        read_run(job.output)

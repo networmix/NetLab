@@ -1,0 +1,71 @@
+.case-focus {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block-end: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.case-focus[hidden], .case-focus [hidden] { display: none; }
+.case-focus h2, .case-focus p { margin: 0; }
+.case-focus h2 { font-size: 15px; }
+.focus-case-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-heading, .focus-selection, .focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+.focus-heading { align-items: center; justify-content: space-between; }
+.focus-heading h2 { flex: 1 1 9rem; }
+.focus-heading .action { flex: none; }
+.focus-caption { min-inline-size: 0; max-inline-size: 100%; }
+.focus-caption summary, .focus-observations li { overflow-wrap: anywhere; }
+.focus-caption p { margin-block-start: 4px; }
+.focus-observations { min-inline-size: 0; }
+.focus-observations select { display: block; inline-size: min(100%, 38rem); margin-block: 4px; }
+.focus-observations ol { max-block-size: 12rem; overflow: auto; margin-block: 4px; }
+.focus-actions > * { min-inline-size: 0; max-inline-size: 100%; }
+.focus-actions label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.focus-picker-field { display: flex; align-items: center; gap: 6px; }
+.focus-actions:empty, .case-focus > div:empty { display: none; }
+.focus-actions select, .case-focus select { min-width: 0; max-width: 100%; }
+#focus-instant { width: 9ch; max-width: 100%; }
+#focus-text {
+  display: block;
+  width: 100%;
+  margin-block: 4px 8px;
+  font: inherit;
+  font-family: var(--mono, monospace);
+  resize: vertical;
+}
+.focus-facts {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 8px 0;
+}
+.focus-facts dd { margin: 0; }
+.focus-delivery { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; }
+.focus-delivery dd { margin: 0; font-size: 1.05rem; font-weight: 600; }
+.focus-status:empty, .focus-timeline-reading:empty { display: none; }
+.focus-status[data-code]:not([data-code=""]) { color: var(--danger); }
+.focus-time-marker { stroke: #7048a5; stroke-width: 2; stroke-dasharray: 4 2; }
+.focus-time-interval { fill: #7048a5; fill-opacity: .17; }
+.case-focus :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.case-view .object-heading h3 { scroll-margin-block: 8px; }
+@media (max-width: 760px) {
+  .case-focus { gap: 6px; padding: 8px 10px; }
+  .focus-actions, .focus-selection { gap: 4px 8px; }
+  .focus-actions .case-picker { min-block-size: 30px; }
+}

@@ -1,0 +1,190 @@
+# Check, run and inspect models from the command line
+
+Run these examples from the NetLab source tree with the [development
+environment](development.md) active. The inputs come from the
+[model fixtures](../tests/data/README.md).
+
+## Check a source before running
+
+Use `netlab check FILE` to validate a model and list its questions. Use
+`netlab --json check FILE` to include the topology.
+Add `--recipe` for a TopoGen recipe. Checking a recipe can run
+its build steps. Checking writes no run record and performs no solve.
+For example, use `netlab check tests/data/models/placement_diamond.yaml`.
+Use `--deadline SECONDS` to bound the recipe build stage.
+
+## Run authored models
+
+`netlab run MODEL_OR_DIR --output-dir OUT` answers questions in an authored
+NetLab-Model file or in a directory of models. A directory contributes its
+immediate `.yaml`, `.yml` and `.json` files, except recipe files and
+`*.run.json` records. Repeat `--question SELECTOR` to select the same
+questions from each model. Each selector must identify one model question,
+such as `/healthy` or `'**/grow'` when there is one matching nested
+question. NetLab runs the selected questions and their prerequisites in
+model order. Omit the selection to run every leaf question. See
+[question selection](python.md#select-questions).
+
+Run a valid model alongside one with a negative link capacity.
+
+```bash
+mkdir -p build/cli/models
+cp tests/data/models/placement_diamond.yaml build/cli/models/good.yaml
+sed 's/ab: {ends: \[A, B\], capacity: 11}/ab: {ends: [A, B], capacity: -1}/' \
+  build/cli/models/good.yaml > build/cli/models/bad.yaml
+netlab run build/cli/models --question /healthy --jobs 2 --output-dir build/cli/records
+```
+
+`good.run.json` records delivery of all 10 Gb/s. `bad.run.json` records a
+refusal at the negative link capacity. The command reports the bad row and
+exits with code 1. Both files are under `build/cli/records`.
+
+## Read verdicts
+
+For each model, the command prints the record path and a line for each
+answered placement question with a bound and each maximum-scale question.
+
+```bash
+netlab run tests/data/models/failover.yaml --question under_cut \
+  --question sampled_links --question margin_m3 --output-dir build/cli/records
+```
+
+```text
+build/cli/records/failover.run.json
+margin_m3: scale 11/10 (worst: case 0, no failure)
+sampled_links: violated in 11 of 16 draws
+under_cut: violated in 1 of 2 cases
+```
+
+A placement line gives NetLab-Model's verdict for each study. It counts
+draws for a drawn study and judged cases for an exact study with more
+than one judged case. The healthy reference of a drawn study is judged
+even when no draw lands on it. When it breaks a bound, or the study has no
+draws, the line reports the healthy verdict and the draw counts separately, as in
+`violated in the healthy reference (all 4 draws held)` or
+`held in the healthy reference (0 draws)`. A question with several studies
+gets one clause for each failure set and maintenance state. A maximum-scale
+line gives the answer and, when more than one case is judged, the case
+with the least scale. A case in which every multiple fits, such as a failure
+that excuses every demand, sets no limit. With several studies it adds the
+least scale of each, or `every multiple fits` for a study with no limited case.
+A search that reaches its `up_to` or offer-range limit with a fit
+prints `scale at least` with its lower bound and stop reason.
+The `two_sets` question of `tests/data/models/backup_path.yaml` prints this line.
+
+```text
+two_sets: scale 28/25 (worst: case 1 under mb-down, link mb down); scale 28/25 under mb-down; scale 5/4 under mc-down
+```
+
+A placement question with `max_delay` extends its verdict line. For a study
+with more than one judged case and positive offered traffic in at least one
+judged delay group, the verdict line names the first case and group with the
+smallest share of offered traffic within its time limit. The `ny-chi-10ms` question of
+`tests/data/models/delay_bound.yaml` prints this line.
+
+```text
+ny-chi-10ms: violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
+```
+
+If every multiple fits in every judged case and the question has no `up_to`,
+the command reports a refusal and exits with code 1. A violated bound is an
+answer and does not change the exit code. See
+[verdicts in a model study](../metrics.md#verdicts-in-a-model-study).
+
+## Build and run generated models
+
+`netlab build RECIPE_OR_DIR --output-dir OUT` generates models with TopoGen
+and answers all their questions. Give it one `NAME.recipe.yaml` or
+`NAME.recipe.yml` file, or a directory containing such files. Recipe files use
+the same YAML reading rules as model files. The file's `recipe` is a nonempty
+list of TopoGen steps. Start from an empty document or set `model` to a
+path or an inline starting document. Paths in the
+recipe, including the starting model and step input files, are relative to
+that recipe file. If a built-in or external step's result is refused, the
+record lists the model places followed by the step's entry in the recipe file.
+
+This recipe starts from the supplied placement model in `tests/data/models`.
+
+```bash
+mkdir -p build/cli/recipes
+cat > build/cli/recipes/metro.yaml <<'YAML'
+physical: {A: {attrs.kind: metro}}
+YAML
+cat > build/cli/recipes/metro.recipe.yaml <<'YAML'
+model: ../../../tests/data/models/placement_diamond.yaml
+recipe:
+  - geography: {file: metro.yaml}
+YAML
+netlab build build/cli/recipes/metro.recipe.yaml --deadline 15 --output-dir build/cli/records
+```
+
+`build/cli/records/metro.run.json` contains the checked effective model and
+the geography step and its input digest. It adds metro A and still delivers
+10 Gb/s for `healthy`. Open the file in Python to read that delivery.
+
+```python
+from pathlib import Path
+
+from netlab import read_run
+
+metro = read_run(Path("build/cli/records/metro.run.json"))
+(healthy,) = metro["healthy"].cases
+delivery = healthy.delivered["d"]
+print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
+```
+
+The available steps are `geography`, `geography_from_census`, `sites`,
+`site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
+For trusted custom Python steps, see [Compose recipe steps](python.md#compose-recipe-steps).
+Reading a saved geography works with the base installation. Add
+`'netlab-topogen[geography]'` to the [checkout install command](../README.md#install)
+for Census generation, gravity traffic or hose traffic.
+
+For `check`, the named source is the primary grant. Repeat
+`--input PATH` for every dependency. Local `build` assumes trusted
+recipes unless you add `--input` to limit their reads. The recipe above
+needs both
+`--input tests/data/models/placement_diamond.yaml` and
+`--input build/cli/recipes/metro.yaml` from the checkout root.
+
+## Inspect and compare saved results
+
+Use `netlab inspect records/shared.run.json` for the
+[shared-duct example](../README.md#run-and-build-models-from-the-command-line).
+Add `--question /duct-cut --case 1` for the cut's delivery and topology.
+For a time question, use `--question /timed --timeline 0 0` to open the
+first time study and run. The indices are zero-based positions in the
+checked collections for the selected question. A case's number inside
+its study can differ from its position in the outcome.
+
+Use [`netlab compare`](study_plan.md#compare-after-restart) with the
+original input grants, every planned record and the independently saved
+`--plan-sha256`. Standalone `inspect` needs just one published run.
+
+## Published records and exit codes
+
+`run` and `build` publish one atomic `NAME.run.json` per row. The name comes
+from the filename without `.recipe.yaml` or `.recipe.yml` for a recipe,
+and without the final extension for a model. `--jobs N` limits concurrent
+tasks (default 1). `--deadline SECONDS` applies separately to the build
+and solve stages. See [job events and limits](python.md#follow-and-cancel-a-batch).
+
+Each row is published when it finishes, including refusals and timeouts.
+A completed row can have both answered and unanswered questions. See
+[time runs](time_runs.md#repeat-a-drawn-time-question-with-several-seeds)
+for running one model with several draw seeds.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success, including an answered bound violation, inspection of a valid refusal, or a valid comparison with an unestablished claim. |
+| 1 | Execution or publication failure, or a run/build with an unsuccessful row, an unanswered question or an incomplete time window. |
+| 2 | Usage, validation or artifact error. Examples include duplicate names, overlapping inputs and outputs, and a mismatched plan digest. |
+| 130 | Interrupted. Committed records stay available, as do previous records for unfinished rows. |
+
+With `--json`, stdout carries one UTF-8 object with `schema: "netlab-cli/1"`,
+`command`, `ok`, `data` and `issues`. Only exit 0 sets `ok` to true.
+A global validation error has null `data`. Diagnostics go to stderr with
+row, seed, question and location where available. On interrupt or
+publication error, run/build report only the row names, statuses and
+paths confirmed published by that invocation. Exact quantities carry
+`exact` as rational text, `approx` as a number or null, and `unit`.

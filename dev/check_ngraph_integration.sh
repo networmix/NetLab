@@ -59,27 +59,13 @@ if [[ "$(uname -s)" == Darwin ]]; then
     export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 fi
 python -m pip install --upgrade pip
-python -m pip install packaging cmake ninja
+python -m pip install cmake ninja
 python -m pip wheel --no-deps --wheel-dir "$run_dir/wheels" \
     --config-settings="build-dir=$run_dir/core-build" "$core_path"
 wheels=("$run_dir"/wheels/netgraph_core-*.whl)
 [[ ${#wheels[@]} -eq 1 && -f "${wheels[0]}" ]] || { echo 'Expected one Core wheel.' >&2; exit 1; }
-# Install third-party dependencies with the selected local project sources.
-python - "$run_dir/requirements.txt" <<'PY'
-import pathlib
-import sys
-import tomllib
-from packaging.requirements import Requirement
-
-project = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']
-requirements = project['dependencies'] + project['optional-dependencies']['dev']
-pathlib.Path(sys.argv[1]).write_text('\n'.join(
-    req for req in requirements if Requirement(req).name not in {'ngraph', 'netlab-topogen'}
-) + '\n')
-PY
-python -m pip install -r "$run_dir/requirements.txt" \
-    -e "$ngraph_path" -e "$topogen_path" "${wheels[0]}"
-python -m pip install --no-deps -e .
+# Resolve the test extras against the selected checkouts and Core wheel.
+python -m pip install -e '.[dev,sim]' -e "$ngraph_path" -e "${topogen_path}[geography]" "${wheels[0]}"
 python -m pip check
 python - "$ngraph_path" "$core_path" "$topogen_path" "${wheels[0]}" <<'PY' | tee "$run_dir/provenance.txt"
 import hashlib

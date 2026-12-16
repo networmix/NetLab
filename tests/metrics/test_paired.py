@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, localcontext
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -12,6 +14,7 @@ from netlab.metrics.paired import (
     compare_claims,
     holm_adjust,
     paired_comparison,
+    paired_normalized,
     unusable_seed_value,
 )
 
@@ -50,6 +53,156 @@ def test_holm_counts_missing_tests():
     assert adjusted["missing"] is None
 
 
+@pytest.mark.parametrize("value", [True, False, np.bool_(True), np.bool_(False)])
+def test_boolean_p_values_and_margins_are_not_numbers(value):
+    assert holm_adjust([("low", 0), ("high", 1)]) == {"low": 0, "high": 1}
+    with pytest.raises(ValueError, match="p-values"):
+        holm_adjust([("claim", value)])
+
+    design, baseline = {1: 2, 2: 4}, {1: 1, 2: 2}
+    options = dict(normalization="difference", alpha=0.05)
+    assert paired_comparison(design, baseline, margin=1, **options)["estimate"] == 1.5
+    with pytest.raises(ValueError, match="equivalence margin"):
+        paired_comparison(design, baseline, margin=value, **options)
+
+
+def test_normalized_values_require_a_real_numeric_dtype():
+    result = paired_normalized(np.array([1, 2]), "difference", alpha=0.05)
+    assert result["estimate"] == 1.5
+    with pytest.raises(ValueError, match="real numbers"):
+        paired_normalized(np.array([True, False]), "difference", alpha=0.05)
+
+
+def test_exact_operands_are_subtracted_before_conversion():
+    base = Fraction(2**53)
+    result = paired_comparison(
+        {1: base + 1, 2: base + 2},
+        {1: base, 2: base},
+        normalization="difference",
+        alpha=0.05,
+    )
+    assert result["estimate"] == 1.5
+    assert result["status"] == "tested" and result["p"] is not None
+    out_of_range = paired_comparison(
+        {1: Fraction(10**400)}, {1: Fraction(1)}, normalization="ratio", alpha=0.05
+    )
+    assert out_of_range["estimate"] is None
+    assert out_of_range["exact_estimate"] == Fraction(10**400)
+    assert "outside the floating-point range" in out_of_range["reason"]
+
+
+@pytest.mark.parametrize("normalization", ["ratio", "log_ratio"])
+def test_exact_ratio_tests_keep_effects_near_one(normalization):
+    base = Fraction(2**60)
+    result = paired_comparison(
+        {1: base + 1, 2: base + 2},
+        {1: base, 2: base},
+        normalization=normalization,
+        alpha=0.05,
+    )
+    assert result["estimate"] == 1.0  # The display rounds the estimated ratio.
+    assert result["status"] == "tested"
+    assert result["t_stat"] == pytest.approx(3.0)
+
+
+def test_distinct_exact_log_ratios_are_tested_without_float_tolerance():
+    one, two = Fraction(200001, 100000), Fraction(200003, 100001)
+    with localcontext() as context:
+        context.prec = 48
+        logs = [
+            (Decimal(x.numerator) / Decimal(x.denominator)).ln() for x in (one, two)
+        ]
+        reciprocal_t = abs(logs[1] - logs[0]) / sum(logs)
+    expected_p = 2 * math.atan(float(reciprocal_t)) / math.pi
+    result = paired_comparison(
+        {1: one, 2: two}, {1: 1, 2: 1}, normalization="log_ratio", alpha=0.05
+    )
+    assert result["status"] == "tested"
+    assert result["p"] == pytest.approx(expected_p, rel=1e-5, abs=0)
+
+
+def test_exact_log_ratio_spread_distinguishes_equality_and_rounding_loss():
+    base = Fraction(2)
+    baseline = {1: 1, 2: 1}
+    equal = paired_comparison(
+        {1: base, 2: base}, baseline, normalization="log_ratio", alpha=0.05
+    )
+    assert equal["status"] == "zero spread" and equal["p"] is None
+    rounded = paired_comparison(
+        {1: base, 2: base + Fraction(1, 2**90)},
+        baseline,
+        normalization="log_ratio",
+        alpha=0.05,
+    )
+    assert rounded["status"] == "not established" and rounded["p"] is None
+    assert rounded["estimate"] == 2 and "same logarithm" in rounded["reason"]
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.001, 0.0009])
+def test_log_ratio_keeps_inference_when_confidence_limits_leave_float_range(alpha):
+    result = paired_comparison(
+        {1: 1, 2: 10}, {1: 1, 2: 1}, normalization="log_ratio", alpha=alpha
+    )
+    expected_high = (1 + 1 / math.tan(math.pi * alpha / 2)) * math.log(10) / 2
+    assert result["estimate"] == pytest.approx(math.sqrt(10))
+    assert result["t_stat"] == pytest.approx(1) and result["p"] == pytest.approx(0.5)
+    assert result["status"] == "tested"
+    if alpha == 0.01:
+        assert math.log(result["ci_high"]) == pytest.approx(expected_high)
+        assert "reason" not in result
+    else:
+        assert (
+            result["ci_high"] is None and "upper confidence limit" in result["reason"]
+        )
+    if alpha == 0.0009:
+        assert result["ci_low"] is None and "lower confidence limit" in result["reason"]
+    else:
+        assert 0 < result["ci_low"] < result["estimate"]
+
+
+@pytest.mark.parametrize("normalization", ["difference", "ratio"])
+@pytest.mark.parametrize("number", [1e308, 10**308], ids=["float", "integer"])
+def test_additive_confidence_limits_outside_float_range_keep_finite_inference(
+    normalization, number
+):
+    zero_or_one = 0 if normalization == "difference" else 1
+    result = paired_comparison(
+        {1: 0, 2: number},
+        {1: zero_or_one, 2: zero_or_one},
+        normalization=normalization,
+        alpha=0.05,
+    )
+    assert result["status"] == "tested"
+    assert result["estimate"] == pytest.approx(5e307)
+    assert result["p"] == pytest.approx(0.5)
+    assert result["ci_low"] is None and result["ci_high"] is None
+    assert "confidence limit" in result["reason"]
+
+
+def test_exact_mean_and_median_keep_a_small_remainder_after_cancellation():
+    remainder = Fraction(1, 2**54)
+    design, baseline = {1: Fraction(2), 2: remainder}, {1: Fraction(1), 2: Fraction(1)}
+    for normalization, center in (("difference", 0), ("ratio", 1)):
+        result = paired_comparison(
+            design, baseline, normalization=normalization, alpha=0.05
+        )
+        expected = center + Fraction(1, 2**55)
+        assert result["exact_estimate"] == expected
+        assert result["estimate"] == result["median"] == float(expected)
+        assert result["mean_diff"] == float(Fraction(1, 2**55))
+        assert result["status"] == "tested" and result["t_stat"] > 0
+
+
+def test_exact_spread_distinguishes_effects_with_equal_display_values():
+    large = Fraction(2**60)
+    result = paired_comparison(
+        {1: large, 2: large + 1}, {1: 0, 2: 0}, normalization="difference", alpha=0.05
+    )
+    assert result["exact_estimate"] == large + Fraction(1, 2)
+    assert result["estimate"] == float(large)
+    assert result["status"] == "tested" and result["t_stat"] > 2**60
+
+
 def test_inference_does_not_change_with_measurement_units():
     a = np.array([1.0, 2.0, 4.0, 8.0])
     b = np.zeros(4)
@@ -65,6 +218,7 @@ def test_fixture_rounded_difference_has_zero_spread():
     result = _difference(a, np.zeros(2))
     assert result["mean_diff"] == pytest.approx(1435.9375)
     assert result["status"] == "zero spread" and result["p"] is None
+    assert "no spread" in result["reason"]
     assert "n=2" in result["assumption"] and "normality" in result["assumption"]
 
 
@@ -115,6 +269,9 @@ def test_caveat_names_every_sample_size(n):
         result["assumption"]
         == f"Paired Student inference at n={n} assumes normality of paired differences."
     )
+    if n == 1:
+        assert result["status"] == "not established" and result["estimate"] == 0
+        assert "one matched pair" in result["reason"]
 
 
 @pytest.mark.parametrize(
@@ -129,6 +286,7 @@ def test_log_ratio_requires_positive_finite_seed_values(design, baseline):
     )
     assert result["n"] == 3 and result["status"] == "not established"
     assert result["estimate"] is None and result["p"] is None
+    assert "seed 3" in result["reason"]
 
 
 def test_rounding_noise_at_zero_uses_the_operand_scale():

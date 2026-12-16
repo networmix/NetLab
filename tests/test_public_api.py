@@ -2,20 +2,16 @@
 
 import ast
 import importlib
+import json
 import logging
 import re
 import sys
-from importlib.metadata import PackageNotFoundError
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-import netlab.autoresearch.cli as research_cli
-from netlab import artifacts, pipeline
-from netlab.artifacts import package_versions
+from netlab import ModelJob, pipeline, read_run, run_jobs
 from netlab.cli import main
-from netlab.jobs import ModelJob, run_jobs
 from netlab.log_config import configure_from_env, set_global_log_level
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 
@@ -36,6 +32,9 @@ DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
         ("netlab.visualize", "layout_grid"),
         ("netlab.visualize", "merge_layouts"),
         ("netlab.run_record", "lookup_run_record"),
+        ("netlab.run_record", "check_observations"),
+        ("netlab.pipeline", "run_pipeline"),
+        ("netlab.simulation", "run_model"),
         ("netlab.metrics.bandwidth", "area_gain_by_mode"),
         ("netlab.metrics.bandwidth", "bandwidth_share"),
         ("netlab.metrics.model", "bound_availability"),
@@ -56,8 +55,8 @@ def test_uncalled_utilities_are_gone(module, name):
 
 
 def test_availability_has_no_time_share_basis():
-    # A boolean total once read as zero and made half the draws a time share
-    # of 1. The curve is a share of events; there is no total to pass.
+    # One of the two draws delivers all 10 units. The event share at
+    # full delivery is 1/2, regardless of how long each outage lasts.
     draws = [DeliveryObservation(0), DeliveryObservation(10)]
     curve = bandwidth_availability(draws, 10)
     assert (curve.event_shares, curve.bw_at(0.5)) == ((1.0, 0.5), 1.0)
@@ -105,96 +104,8 @@ def test_the_environment_log_level_is_refused_by_its_name(
         netlab.setLevel(level)
 
 
-def test_research_commands_reach_their_handlers_directly(monkeypatch, tmp_path):
-    called = []
-
-    def handler(args):
-        called.append(args)
-
-    monkeypatch.setattr(research_cli, "autoresearch_init", handler)
-    main(["autoresearch", "init", str(DIAMOND), "--output", str(tmp_path / "p")])
-    (args,) = called
-    assert args.func is handler
-
-
-class _Installed:
-    """A distribution's metadata with a version and no install source."""
-
-    def __init__(self, version: str) -> None:
-        self.version = version
-
-    def read_text(self, name: str) -> None:
-        return None
-
-
-def _installed(monkeypatch, versions: dict[str, str]) -> None:
-    def distribution(name: str) -> _Installed:
-        if name not in versions:
-            raise PackageNotFoundError(name)
-        return _Installed(versions[name])
-
-    monkeypatch.setattr(artifacts, "distribution", distribution)
-
-
-def test_resume_identities_follow_the_installed_simulator(monkeypatch, tmp_path):
-    from netlab.autoresearch.experiment_log import ExperimentLog
-    from netlab.autoresearch.project import bind_log
-
-    base = {
-        "netlab": "1",
-        "netlab-model": "2",
-        "netlab-topogen": "3",
-        "ngraph": "4",
-        "netgraph-core": "5",
-    }
-    _installed(monkeypatch, base)
-    assert package_versions() == {name: {"version": v} for name, v in base.items()}
-    _installed(monkeypatch, {**base, "netlab-sim": "0.2"})
-    assert package_versions()["netlab-sim"] == {"version": "0.2"}
-    # A research log begun with one Sim continues only with that Sim.
-    log, project = ExperimentLog(tmp_path), SimpleNamespace(inputs={}, config={})
-    bind_log(log, project, {})  # type: ignore[arg-type]
-    bind_log(log, project, {})  # type: ignore[arg-type]
-    for sim, change in (("0.3", "0.2 -> 0.3"), (None, "0.2 -> not installed")):
-        _installed(monkeypatch, base if sim is None else {**base, "netlab-sim": sim})
-        with pytest.raises(ValueError, match=f"netlab-sim {re.escape(change)}"):
-            bind_log(log, project, {})  # type: ignore[arg-type]
-
-
-def test_model_questions_reads_the_start_once_and_uses_the_returned_model(monkeypatch):
-    import netlab_model as nm
-    import netlab_topogen
-
-    read_model = nm.read_model
-    result = nm.build_model({"questions": {"planned": {"type": "placement"}}})
-    opened = []
-
-    def read(path):
-        model = read_model(path)
-        opened.append((path, model))
-        return model
-
-    def unexpected_build(*args, **kwargs):
-        pytest.fail("the question probe rebuilt a validated model")
-
-    def run(recipe, *, steps, start):
-        assert opened and start is opened[0][1]
-        return result, []
-
-    monkeypatch.setattr(nm, "read_model", read)
-    monkeypatch.setattr(nm, "build_model", unexpected_build)
-    monkeypatch.setattr(netlab_topogen, "run", run)
-    assert pipeline._model_questions(DIAMOND, ({"step": {}},), {}) == {
-        "planned": "placement"
-    }
-    assert [path for path, _ in opened] == [DIAMOND]
-
-
 @pytest.mark.parametrize("from_file", [False, True], ids=["mapping", "file"])
-@pytest.mark.parametrize("entry_point", ["build", "questions"])
-def test_recipe_releases_the_start_model_after_replacing_it(
-    tmp_path, from_file, entry_point
-):
+def test_recipe_releases_the_start_model_after_replacing_it(tmp_path, from_file):
     import netlab_model as nm
     from netlab_topogen import Step
 
@@ -225,17 +136,10 @@ def test_recipe_releases_the_start_model_after_replacing_it(
         {"change": {"capacity": 30}},
         {"observe": {}},
     )
-    if entry_point == "questions":
-        assert pipeline._model_questions(start, recipe, steps) == {
-            "healthy": "placement",
-            "cut": "placement",
-            "stale": "placement",
-        }
-    else:
-        job = ModelJob("life", start, tmp_path / "life.json")
-        document, error, *_ = pipeline._build_document(job, recipe, steps, ())
-        assert error is None
-        assert document["network"]["links"]["ab"]["capacity"] == 30
+    job = ModelJob("life", start, tmp_path / "life.json")
+    document, error, *_ = pipeline._build_document(job, recipe, steps, ())
+    assert error is None, error
+    assert document["network"]["links"]["ab"]["capacity"] == 30
     assert counts == [sys.getrefcount(initial[0])]
 
 
@@ -367,8 +271,11 @@ def test_a_record_names_no_unit_in_its_fields(tmp_path):
     job = ModelJob(
         "row", DIAMOND, tmp_path / "row.json", names=("healthy",), workers=1, timeout=60
     )
-    record = run_jobs([job])["row"]
-    assert record["status"] == "completed", record["issues"]
+    returned = run_jobs([job])["row"]
+    checked = read_run(job.output)
+    assert checked.status == returned.status == "completed", checked.issues
+    assert checked["healthy"].cases[0].delivered["d"].amount == 10
+    record = json.loads(job.output.read_text(encoding="utf-8"))
     keys = set()
 
     def walk(value):
