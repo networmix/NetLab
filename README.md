@@ -188,7 +188,7 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [studies]: docs/studies.md
 [metrics]: metrics.md
 [time]: docs/time_runs.md
-[model]: https://github.com/networmix/NetLab-Model/blob/75240f93f4cbabde09188365c22f889ce6fc01ae/README.md
+[model]: https://github.com/networmix/NetLab-Model/blob/7f0e773088b9a1f0423d46ed727a22d37ba76303/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/4b5aa15a926e4031389fc4da2122a710b317e121/README.md
 [topogen]: https://github.com/networmix/NetLab-TopoGen/blob/3412fdb29aa618947af9c39b7529bad4bf3b90e5/README.md
 [sim]: https://github.com/networmix/NetLab-Sim/blob/57bbab118091ff6a5fac7a54786bf82c3d7cc598/README.md
