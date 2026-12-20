@@ -305,6 +305,27 @@
   margin-block: 0 6px;
 }
 .project-object-search small { grid-column: 1 / -1; }
+.project-object-search > .action { grid-column: 1 / -1; justify-self: start; }
+.project-model-objects { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
+.project-view .project-model-objects p { margin: 2px 0; }
+.project-view .project-preview .object-results-list { max-block-size: 14rem; overflow-y: auto; }
+.project-model-objects .object-link { max-inline-size: 100%; text-align: start; }
+.project-object-search > .action, .project-model-objects .action, .project-frame .action, .project-route-pages .action {
+  min-height: 27px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.project-frame { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 12px; }
+.project-view .project-frame p { margin: 0; overflow-wrap: anywhere; }
+.project-route-pages { flex-basis: 100%; min-width: 0; font-size: 12px; }
+.project-view .project-route-pages p { margin: 2px 0; }
+.project-view .project-preview .project-route-page {
+  max-block-size: 14rem;
+  overflow-y: auto;
+  padding-inline-start: 3.2em;
+  list-style: decimal;
+}
+.project-view .project-preview .project-route-page li { display: list-item; overflow-wrap: anywhere; }
 .project-object { padding-block-start: 3px; }
 .project-object-heading { gap: 4px; }
 .project-object-heading > h4 { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; font-size: 15px; }

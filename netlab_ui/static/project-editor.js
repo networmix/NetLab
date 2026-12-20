@@ -356,8 +356,9 @@ export function createEditor(context, {
     preview.describeEmpty("Checking this draft with the SDK…");
     update();
     const { file, text } = operation.snapshot;
+    const body = { id: file.id, revision: file.revision, text, ...operation.groups };
     try {
-      const response = await context.request("/preview", { id: file.id, revision: file.revision, text, ...operation.groups },
+      const response = await context.request("/preview", body,
         { signal: operation.controller.signal, onDispatch: () => { operation.sent = true; } });
       if (!current(operation)) return;
       const { source: verified } = response.provenance;
@@ -368,10 +369,11 @@ export function createEditor(context, {
       }
       const baseline = baselines.get(file.id);
       const difference = previewDelta(baseline, response);
-      preview.render(response, difference);
+      const entry = { snapshot: operation.snapshot, response, body };
+      preview.render(response, difference, readAccepted(entry));
       editor.setSDK({ snapshot: operation.snapshot, references: previewReferences(response) });
       baselines.set(file.id, response);
-      accepted = { snapshot: operation.snapshot, response };
+      accepted = entry;
       phase = "accepted";
       message = "Preview accepted";
       conflict = false;
@@ -389,6 +391,18 @@ export function createEditor(context, {
         dispatch();
       }
     }
+  }
+
+  // Later reads of an accepted preview send its exact checked request: id, revision, text and inputs.
+  // The server rebuilds provenance; a preview frame must name the same provenance as the accepted one.
+  function readAccepted({ body, response }) {
+    return async (path, fields, signal) => {
+      const reply = await context.request(path, { ...body, ...fields }, { signal });
+      if (path === "/preview" && JSON.stringify(reply.provenance) !== JSON.stringify(response.provenance)) {
+        throw new Error("The returned preview identifies different inputs. Retry the preview.");
+      }
+      return reply;
+    };
   }
 
   function refreshInputs() {

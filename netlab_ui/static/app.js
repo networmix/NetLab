@@ -24,6 +24,7 @@ const superseded = () => Object.assign(new Error("A later action replaced this r
 const verificationPaths = new Map([
   ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/facts", true],
   ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
+  ["/preview/objects", true], ["/preview/facts", true],
   ["/open", false], ["/save", false], ["/jobs", false],
 ]);
 
@@ -615,7 +616,10 @@ export function createWorkspace(root, views, transport) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/case", "/cases", "/objects", "/facts", "/time", "/focus", "/preview", "/open", "/compare", "/save"]);
+  const readerSlotPaths = new Set([
+    "/case", "/cases", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
+    "/open", "/compare", "/save",
+  ]);
   const pendingOperations = [];
   let readerSlotBusy = false;
 
