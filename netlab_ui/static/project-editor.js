@@ -43,7 +43,10 @@ export function createEditor(context, {
   const inputs = element("div", { class: "project-source-inputs" });
   const host = element("div", { class: "project-source-host" });
   const sourcePanel = element("div", { class: "project-source-panel" }, nameField, host, inputs);
-  const previewButton = button("Preview", () => schedule({ immediate: true, explicit: true }));
+  const previewButton = button("Preview", () => {
+    context.command();
+    schedule({ immediate: true, explicit: true });
+  });
   const save = button("Save", submitSave);
   const reopen = button("Reopen source", reload);
   reopen.hidden = true;
@@ -149,7 +152,7 @@ export function createEditor(context, {
     previewButton.hidden = !source?.id;
     previewButton.disabled = !loaded || saving || moving || inputPending;
     save.hidden = !editing;
-    save.disabled = !loaded || saving || moving || blocked || inputPending || conflict || (newFile && (!name.value || !prefix));
+    save.disabled = !loaded || saving || moving || blocked || inputPending || conflict || context.foreign || (newFile && (!name.value || !prefix));
     reopen.hidden = !source?.id || !conflict;
     reopen.disabled = saving || moving || inputPending;
     showDiagnostic.hidden = !hasDiagnostics || textVisible();
@@ -257,7 +260,6 @@ export function createEditor(context, {
 
   function capture() {
     return {
-      epoch: context.projectEpoch,
       source,
       snapshot: editor.getSnapshot(),
       groups: source.id ? auxiliaryPayload(auxiliariesFor(source.id)) : emptyInputs(),
@@ -265,7 +267,7 @@ export function createEditor(context, {
   }
 
   function current(operation) {
-    if (context.signal.aborted || !loaded || operation.epoch !== context.projectEpoch || source !== operation.source
+    if (context.signal.aborted || !loaded || source !== operation.source
       || editor.getSnapshot() !== operation.snapshot || (operation.number && requestNumber !== operation.number)) return false;
     if (operation.creation && (name.value !== operation.creation.name ||
       context.project.new_model_prefix !== operation.creation.prefix)) return false;
@@ -353,7 +355,7 @@ export function createEditor(context, {
     try {
       const response = await context.request("/preview", { id: file.id, revision: file.revision, text, ...operation.groups },
         { signal: operation.controller.signal, onDispatch: () => { operation.sent = true; } });
-      if (!current(operation) || operation.controller.signal.aborted) return;
+      if (!current(operation)) return;
       const { source: verified } = response.provenance;
       if (file.id !== verified.id || file.revision !== verified.revision || file.source !== verified.source ||
         operation.source.kind !== verified.kind ||
@@ -372,7 +374,10 @@ export function createEditor(context, {
       if (!dirty()) onPreview(source, response.questions, operation.groups);
       publishEvidence();
     } catch (error) {
-      if (current(operation) && !operation.controller.signal.aborted) showError("Preview", error, operation);
+      if (!current(operation) || operation.controller.signal.aborted) return;
+      // A later command replaced this check; check the same draft again.
+      if (!error.superseded) showError("Preview", error, operation);
+      else if (!pending) pending = { ...operation, ready: true, sent: false };
     } finally {
       if (active === operation) active = undefined;
       if (!context.signal.aborted) {
@@ -448,30 +453,30 @@ export function createEditor(context, {
   }
 
   async function reload() {
-    if (!source?.id || saving || moving || inputPending || !leave()) return;
+    if (!source?.id || saving || moving || inputPending || context.opening || !leave()) return;
     const opened = source;
-    const epoch = context.projectEpoch;
-    setMoving(true, true);
-    try {
-      const next = await context.request("/source", { id: opened.id });
-      if (context.signal.aborted || source !== opened || epoch !== context.projectEpoch) return;
-      onSaved(next);
-      await open(next, { keepMode: true });
-    } catch (error) {
-      if (!context.signal.aborted && source === opened) {
-        phase = "conflict";
-        message = "Could not reopen the source.";
-        errorBox.textContent = error.message;
-        errorBox.hidden = false;
+    await context.open(async () => {
+      setMoving(true, true);
+      try {
+        const next = await context.request("/source", { id: opened.id });
+        if (source !== opened) return;
+        onSaved(next);
+        await open(next, { keepMode: true });
+      } catch (error) {
+        if (!context.signal.aborted && source === opened) {
+          phase = "conflict";
+          message = "Could not reopen the source.";
+          errorBox.textContent = error.message;
+          errorBox.hidden = false;
+        }
       }
-    } finally {
-      setMoving(false);
-      if (source !== opened) focusSource();
-    }
+    });
+    if (source !== opened) focusSource();
   }
 
   async function submitSave() {
     if (save.disabled || !source || !loaded) return;
+    context.command();
     saving = true;
     const operation = capture();
     const { file, text } = operation.snapshot;
@@ -574,6 +579,16 @@ export function createEditor(context, {
       event.preventDefault();
       submitSave();
     }
+  });
+  context.on("opening", () => setMoving(context.opening));
+  // The server's project may differ from the one shown: the last preview no longer stands for it.
+  context.on("stale", () => {
+    if (loaded && source?.id) {
+      clearCheck({ cancelActive: true });
+      phase = "unverified";
+      message = "Choose Preview to check this source.";
+    }
+    update();
   });
   context.signal.addEventListener("abort", () => {
     clearTimeout(timer);

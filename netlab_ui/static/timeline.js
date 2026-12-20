@@ -486,7 +486,6 @@ export function mount(root, context) {
       const view = await context.request("/time", {
         row_id: rowId, question: outcome.name, study_index, run_index,
       }, { signal: current.signal, opening: detail });
-      if (signal.aborted || current.signal.aborted) return;
       if (view.ref.question !== outcome.name || view.ref.study_index !== study_index || view.ref.run_index !== run_index) {
         throw new Error("The returned time run has a different identity.");
       }
@@ -533,7 +532,6 @@ export function mount(root, context) {
       const link = selection.caseLink;
       const opened = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined,
         { signal: current.signal, opening: link?.record });
-      if (signal.aborted || current.signal.aborted) return;
       if (link && recordKey(opened) !== recordKey(link.record)) throw new Error("The run changed. Reopen it from Project.");
       detail = opened;
       showTime(context.selection);
@@ -544,21 +542,21 @@ export function mount(root, context) {
     }
   }
 
-  row.addEventListener("change", () => context.select({
+  row.addEventListener("change", () => context.choose({
     row: row.value, question: null, case: null, time: null, object: null,
   }), { signal });
-  question.addEventListener("change", () => context.select({
+  question.addEventListener("change", () => context.choose({
     question: question.value, case: null, time: null, object: null,
   }), { signal });
   study.addEventListener("change", () => {
     const outcome = detail.questions.find(item => item.name === question.value);
     const selected = outcome.time_studies.find(item => String(item.study_index) === study.value);
     const first = selected.runs[0].ref;
-    context.select({ question: question.value, case: null, object: null, time: {
+    context.choose({ question: question.value, case: null, object: null, time: {
       study_index: selected.study_index, run_index: first.run_index,
     } });
   }, { signal });
-  run.addEventListener("change", () => context.select({
+  run.addEventListener("change", () => context.choose({
     question: question.value, case: null, object: null, time: {
       study_index: Number(study.value), run_index: Number(run.value),
     },

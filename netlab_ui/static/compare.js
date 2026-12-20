@@ -252,7 +252,7 @@ export function mount(root, context) {
   async function refreshVerification(current) {
     const previous = project;
     const updated = await context.request("/project", undefined, { signal: current.signal });
-    if (signal.aborted || current.signal.aborted || project !== previous || updated.location !== previous.location) return;
+    if (project !== previous || updated.location !== previous.location) return;
     // Keep this form and its result while the shell publishes the new project snapshot.
     project = updated;
     context.setProject(updated, { preserveSelection: true });
@@ -344,26 +344,29 @@ export function mount(root, context) {
       return;
     }
     const planName = planSelect.selectedOptions[0].textContent;
+    context.command();
     const current = new AbortController();
     request = current;
     submit.setAttribute("aria-disabled", "true");
     context.status("Checking the study…");
     result.append(element("p", { role: "status" }, "Checking the plan, records and original inputs…"));
+    let failure;
     try {
       const comparison = await context.request("/compare", body, { signal: current.signal });
-      if (signal.aborted || current.signal.aborted) return;
       result.replaceChildren(comparisonView(comparison, planName, body.record_ids.length, body.input_ids.length));
       if (setup.contains(root.ownerDocument.activeElement)) setup.firstElementChild.focus({ preventScroll: true });
       setup.open = false;
       context.status("Comparison ready");
     } catch (error) {
+      failure = error;
       if (signal.aborted || current.signal.aborted) return;
       result.replaceChildren(element("div", { role: "alert" },
         element("h2", {}, "Comparison unavailable"),
         element("p", {}, error.message), issueDetails(error.issues)));
       context.status("Comparison failed", { error: true });
     } finally {
-      if (request === current && !signal.aborted) {
+      // The shell already reads the project after a lost reply.
+      if (request === current && !signal.aborted && !failure?.reread) {
         await refreshVerification(current).catch(error => {
           if (!signal.aborted && !current.signal.aborted) {
             result.append(element("p", { class: "compare-reason", role: "status" },

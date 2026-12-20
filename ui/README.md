@@ -285,6 +285,19 @@ On macOS, memory is sampled across the owned process group, so a short
 spike can fall between samples. Published rows stay available if
 unfinished work is cancelled or exceeds a limit.
 
+The workspace opens one file, record or example at a time. While it
+opens, navigation, **New model** and the other files are unavailable
+and the source is read-only, so the reply cannot replace text typed
+after the request. If a reply from the local server is lost, the
+workspace shows **Connection lost — Refresh** and reads the project
+once. It does not send the request again, because the server may
+already have carried it out, so check the files before you repeat a
+save or a run. The last preview is no longer shown as accepted until
+you run **Preview** again. If the server now has another project open
+and you keep your text, **Save** is unavailable until you choose
+**Refresh**. A refused read, such as a file removed from disk, shows
+its reason with **Refresh**.
+
 To resume a study, launch with the original project directory, navigate
 to the folder containing the plan and records, then open **Compare**.
 In **Comparison setup**, choose the plan, every planned run record, and

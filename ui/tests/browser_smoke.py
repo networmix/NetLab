@@ -1454,6 +1454,173 @@ def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
         print("PASS keyboard line commands and Undo preserve line endings", flush=True)
 
 
+def project_reads(page: Page) -> list[Request]:
+    reads: list[Request] = []
+
+    def seen(request: Request) -> None:
+        if request.method == "GET" and urlsplit(request.url).path == "/api/v1/project":
+            reads.append(request)
+
+    page.on("request", seen)
+    return reads
+
+
+def refused_read(page: Page, reads: list[Request]) -> None:
+    banner = page.locator("body > .workspace-open-error")
+    expect(banner.get_by_role("button", name="Refresh", exact=True)).to_be_visible()
+    expect(page.get_by_text("Connection lost")).to_have_count(0)
+    assert len(reads) == 1
+
+
+def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
+    project = root / "guarded-project"
+    project.mkdir()
+    first, second, library = (
+        project / name for name in ("first.yaml", "second.yaml", "selected.yaml")
+    )
+    first.write_text("network: {}\n", encoding="utf-8")
+    second.write_text("# second\nnetwork: {}\n", encoding="utf-8")
+    library.write_text("{}\n", encoding="utf-8")
+    refusals = ("/api/v1/preview", "/api/v1/source", "/api/v1/input")
+    with workspace(
+        browser, entrypoint, root / "guarded", project, refusals=refusals
+    ) as page:
+        files = project_files(page)
+        panel = page.get_by_role("region", name="Project", exact=True)
+        state = panel.get_by_role("status", name="Source validation", exact=True)
+        body = panel.get_by_role("textbox", name="Source text", exact=True)
+        reads = project_reads(page)
+        files.get_by_role("button", name=first.name, exact=True).click()
+        expect(state).to_have_attribute("data-preview-state", "accepted")
+        draft = body.inner_text()
+        first.write_text("# changed elsewhere\nnetwork: {}\n", encoding="utf-8")
+        with page.expect_response("**/api/v1/preview") as conflict:
+            panel.get_by_role("button", name="Preview", exact=True).click()
+        assert conflict.value.status == 409
+        expect(state).to_have_attribute("data-preview-state", "conflict")
+        held: list[Route] = []
+        page.route("**/api/v1/source", lambda route: held.append(route), times=1)
+        with page.expect_request("**/api/v1/source"):
+            panel.get_by_role("button", name="Reopen source", exact=True).click()
+        navigation = page.get_by_role("navigation", name="Workspace", exact=True)
+        for control in (
+            files.get_by_role("button", name=second.name, exact=True),
+            files.get_by_role("button", name="New model", exact=True),
+            navigation.get_by_role("button", name="Case explorer", exact=True),
+        ):
+            expect(control).to_be_disabled()
+        expect(body).not_to_be_editable()
+        first.unlink()
+        reads.clear()
+        with page.expect_response("**/api/v1/project") as reread:
+            with page.expect_response("**/api/v1/source") as missing:
+                held.pop().continue_()
+        assert missing.value.status == 404
+        expect(
+            panel.get_by_text("Could not reopen the source.", exact=True)
+        ).to_be_visible()
+        names = [file["name"] for file in reread.value.json()["files"]]
+        expect(files.locator(".project-file-name")).to_have_text(names)
+        expect(body).to_be_editable()
+        assert body.inner_text() == draft
+        refused_read(page, reads)
+
+        files.get_by_role("button", name=second.name, exact=True).click()
+        expect(state).to_have_attribute("data-preview-state", "accepted")
+        inputs = panel.locator(".project-source-inputs")
+        pick = open_disclosure(inputs, "Libraries").get_by_role(
+            "checkbox", name=library.name, exact=True
+        )
+        library.unlink()
+        reads.clear()
+        with page.expect_response("**/api/v1/project"):
+            with page.expect_response("**/api/v1/input") as missing:
+                pick.click()
+        assert missing.value.status == 404
+        expect(pick).not_to_be_checked()
+        expect(inputs.get_by_role("alert")).to_have_text(
+            missing.value.json()["error"]["message"]
+        )
+        expect(state).to_have_attribute("data-preview-state", "unverified")
+        refused_read(page, reads)
+    print("PASS one open at a time and refused reads with one project read", flush=True)
+
+    project = root / "lost-project"
+    project.mkdir()
+    shared = project / "shared.yaml"
+    shared.write_bytes(
+        package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
+    )
+    (project / "other.yaml").write_text("network: {}\n", encoding="utf-8")
+    with workspace(browser, entrypoint, root / "lost", project) as page:
+        files = project_files(page)
+        panel = page.get_by_role("region", name="Project", exact=True)
+        state = panel.get_by_role("status", name="Source validation", exact=True)
+        body = panel.get_by_role("textbox", name="Source text", exact=True)
+        counts = panel.get_by_role("region", name="Source preview", exact=True).locator(
+            "[data-count]:visible"
+        )
+        files.get_by_role("button", name=shared.name, exact=True).click()
+        expect(state).to_have_attribute("data-preview-state", "accepted")
+        expect(counts).to_have_count(4)
+        draft = body.inner_text()
+        reads = project_reads(page)
+        sources: list[Request] = []
+        page.on(
+            "request",
+            lambda request: sources.append(request)
+            if urlsplit(request.url).path == "/api/v1/source"
+            else None,
+        )
+        held: list[Route] = []
+        page.route("**/api/v1/project", lambda route: held.append(route), times=1)
+
+        def cut(route: Route) -> None:
+            # The server answers in full; the reply breaks off on its way back.
+            reply = route.fetch()
+            text = reply.text()
+            route.fulfill(response=reply, body=text[: len(text) // 2])
+
+        page.route("**/api/v1/source", cut, times=1)
+        with page.expect_request("**/api/v1/project"):
+            files.get_by_role("checkbox", name="Run other.yaml", exact=True).click()
+        banner = page.locator("body > .workspace-open-error")
+        expect(banner).to_have_text("Connection lost — Refresh")
+        expect(state).to_have_attribute("data-preview-state", "unverified")
+        expect(counts).to_have_count(0)
+        # Another client adds a model meanwhile, so only the new snapshot lists it.
+        added = page.evaluate(
+            """async prefix => (await fetch("/api/v1/save", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${sessionStorage.getItem("netlab-ui-token")}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(
+                { name: "added.yaml", text: "network: {}\\n", new_model_prefix: prefix }),
+            })).status""",
+            os.path.join(str(project.resolve()), ""),
+        )
+        assert added == 200
+        expect(
+            files.get_by_role("button", name="added.yaml", exact=True)
+        ).to_have_count(0)
+        with page.expect_response("**/api/v1/project") as reply:
+            held.pop().continue_()
+        names = [file["name"] for file in reply.value.json()["files"]]
+        assert "added.yaml" in names
+        expect(files.locator(".project-file-name")).to_have_text(names)
+        expect(banner).to_have_text("")
+        expect(
+            files.get_by_role("checkbox", name="Run other.yaml", exact=True)
+        ).not_to_be_checked()
+        assert body.inner_text() == draft
+        assert len(reads) == 1 and len(sources) == 1
+    print(
+        "PASS lost read reply with one project read and no repeated request", flush=True
+    )
+
+
 def publish_dense_fabric(project: Path) -> Path:
     project.mkdir()
     original = package_files("netlab_ui").joinpath("examples", "fabric.yaml")
@@ -1952,6 +2119,7 @@ def main() -> None:
         )
 
         keyboard_line_edits(browser, entrypoint, root)
+        draft_and_recovery(browser, entrypoint, root)
 
         publication = publish_dense_fabric(root / "dense-project")
         with workspace(

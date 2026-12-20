@@ -17,6 +17,9 @@ const emptySelection = Object.freeze({
 });
 const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
+// Reads whose refusal means the shown project may be out of date. Refused commands keep their own diagnostics.
+const reads = /^\/(?:project|source|input|cases?|objects|facts|time|rows\/[\w-]+)$/;
+const superseded = () => Object.assign(new Error("A later action replaced this request."), { superseded: true });
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
   ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/facts", true],
@@ -36,6 +39,8 @@ export function createWorkspace(root, views, transport) {
   const exampleStatus = root.querySelector("#workspace-example");
   const change = new EventTarget();
   const caseProvenance = recordNotice();
+  const banner = element("div", { class: "workspace-open-error", role: "alert" });
+  main.before(banner);
   let selection = emptySelection;
   let active;
   let lifetime;
@@ -43,7 +48,10 @@ export function createWorkspace(root, views, transport) {
   let draftGuard;
   let projectOpen;
   let project;
-  let projectEpoch = 0;
+  // Each accepted command takes the next number; a reply to an older number is not applied.
+  let epoch = 0;
+  let opening = false;
+  let foreign = false;
   let draftEvidence;
   let checkedRecord;
   let projectLifetime = new AbortController();
@@ -61,22 +69,17 @@ export function createWorkspace(root, views, transport) {
     statusLine.classList.toggle("is-error", error);
   }
 
-  async function syncPlanStatus(location, expected) {
+  async function syncPlanStatus(number, location, expected) {
     const snapshot = project;
     const plan = snapshot?.plan;
-    if (expected?.status !== "verified" || plan?.status !== "verified" ||
+    if (number !== epoch || expected?.status !== "verified" || plan?.status !== "verified" ||
         snapshot.location !== location || expected.plan_id !== plan.plan_id ||
         expected.sha256 !== plan.sha256) return;
 
     const { signal } = projectLifetime;
-    let updated;
-    try {
-      updated = await transport.request("/project", undefined, { signal });
-    } catch {
-      // The action's own result or diagnostic still belongs to its view.
-      return;
-    }
-    if (signal.aborted || project !== snapshot || snapshot.plan !== plan || !updated.plan ||
+    // A failed read shows the banner; the action's own result or diagnostic still belongs to its view.
+    const updated = await call("/project").catch(() => undefined);
+    if (!updated || signal.aborted || project !== snapshot || snapshot.plan !== plan || !updated.plan ||
         updated.location !== location || updated.plan.plan_id !== plan.plan_id ||
         updated.plan.sha256 !== plan.sha256) return;
     const { status, reason } = updated.plan;
@@ -88,22 +91,80 @@ export function createWorkspace(root, views, transport) {
     change.dispatchEvent(new Event("plan"));
   }
 
-  async function requestWithPlanSync(path, body, options) {
-    const { location, plan } = project ?? {};
-    const syncOnSuccess = rowPath.test(path) || verificationPaths.get(path) === true;
-    if (plan?.status !== "verified" || (!syncOnSuccess && !verificationPaths.has(path))) {
-      return transport.request(path, body, options);
-    }
+  // An open in progress stays the current command until it settles.
+  function command() {
+    return opening ? epoch : ++epoch;
+  }
 
-    let sync = syncOnSuccess;
+  // Every request takes this path: a reply to an older command is not applied, and a lost reply or a
+  // refused read shows the banner and reads the project once.
+  async function call(path, body, options) {
+    const number = epoch;
+    const { location, plan } = project ?? {};
+    const verifies = rowPath.test(path) || verificationPaths.has(path);
+    let response;
     try {
-      return await transport.request(path, body, options);
+      response = await transport.request(path, body, options);
     } catch (error) {
-      sync = Boolean(error?.status);
+      if (number !== epoch) throw superseded();
+      // No reply arrived: the server may still have carried out the request.
+      const dropped = !error.status && error.name !== "AbortError";
+      if (dropped || error.status < 500 && reads.test(path)) {
+        warn(dropped ? "Connection lost" : error.message);
+        if (dropped) change.dispatchEvent(new Event("stale"));
+        // The shell reads the project once for this failure; a failed read of the project is not repeated.
+        error.reread = path !== "/project";
+        if (error.reread) recover(dropped);
+      } else if (error.status && verifies) await syncPlanStatus(number, location, plan);
       throw error;
-    } finally {
-      if (sync) await syncPlanStatus(location, plan);
     }
+    if (verifies && verificationPaths.get(path) !== false) await syncPlanStatus(number, location, plan);
+    if (number !== epoch) throw superseded();
+    return response;
+  }
+
+  function warn(text) {
+    const refresh = element("button", { class: "action", type: "button" }, "Refresh");
+    refresh.addEventListener("click", () => {
+      command();
+      recover();
+    });
+    banner.replaceChildren(element("p", {}, text, " — ", refresh));
+  }
+
+  // One full read of the project, never a repeated command.
+  async function recover(clear = true) {
+    const data = await call("/project").catch(() => undefined);
+    if (!data) return;
+    if (data.location !== project?.location && !canLeave()) {
+      // The text stays, and nothing is saved into a project this page does not show.
+      foreign = true;
+      warn("Another project is open on the server, so Save is unavailable");
+      change.dispatchEvent(new Event("stale"));
+      return;
+    }
+    replaceProject(data, { preserveSelection: true });
+    if (clear) banner.replaceChildren();
+  }
+
+  async function operation(task) {
+    if (opening) return undefined;
+    command();
+    opening = true;
+    lock(true);
+    try {
+      return await task();
+    } finally {
+      opening = false;
+      lock(false);
+    }
+  }
+
+  function lock(value) {
+    for (const control of [...navigation.children, ...toolbar.querySelectorAll("button, select"), ...banner.querySelectorAll("button")]) {
+      control.disabled = value;
+    }
+    change.dispatchEvent(new Event("opening"));
   }
 
   function applySelection(patch) {
@@ -133,14 +194,15 @@ export function createWorkspace(root, views, transport) {
   }
 
   function navigate(id, patch = {}) {
-    switchView(id, patch);
+    switchView(id, patch, false, true);
   }
 
-  function switchView(id, patch, approved = false) {
+  function switchView(id, patch, approved = false, isCommand = false) {
     const entry = entries.get(id);
     if (!entry) throw new RangeError(`Unknown workspace view: ${id}`);
     if (!approved && (active !== id || changesProjectOrRow(patch)) &&
       !canLeave(active === id ? "navigation" : "view-change")) return;
+    if (isCommand) command();
     if (active === id) {
       applySelection(patch);
       return;
@@ -177,7 +239,10 @@ export function createWorkspace(root, views, transport) {
     cleanup = entry.mount(outlet, {
       get selection() { return selection; },
       get project() { return project; },
-      get projectEpoch() { return projectEpoch; },
+      get opening() { return opening; },
+      get foreign() { return foreign; },
+      command,
+      open: operation,
       get draftEvidence() { return draftEvidence; },
       setDraftEvidence(evidence) {
         if (signal.aborted) return;
@@ -188,6 +253,10 @@ export function createWorkspace(root, views, transport) {
       onDraftEvidence(listener) {
         change.addEventListener("draft-evidence", () => listener(draftEvidence), { signal });
       },
+      // The shell's "opening", "project" and "stale" events.
+      on(event, listener) {
+        change.addEventListener(event, listener, { signal });
+      },
       handleProjectOpen(handler) { projectOpen = handler; },
       setProject(data, options, approved = false) {
         const sameProject = data.location === project?.location;
@@ -197,6 +266,10 @@ export function createWorkspace(root, views, transport) {
         }
       },
       select,
+      choose(patch) {
+        command();
+        select(patch);
+      },
       onSelectionChange(listener) {
         change.addEventListener("selection", () => listener(selection), { signal });
       },
@@ -214,13 +287,13 @@ export function createWorkspace(root, views, transport) {
       status,
       async request(path, body, options = {}) {
         const requestSignal = lifetimeSignal(options.signal);
-        const epoch = projectEpoch;
         try {
-          const response = await requestWithPlanSync(path, body, {
+          const response = await call(path, body, {
             signal: requestSignal, onDispatch: options.onDispatch, finishDispatched: Boolean(options.opening),
           });
-          if ((id === "cases" || id === "timeline") && rowPath.test(path) &&
-              !requestSignal.aborted && epoch === projectEpoch) {
+          // A reply that arrives after its view or operation was cancelled is not delivered.
+          requestSignal.throwIfAborted();
+          if ((id === "cases" || id === "timeline") && rowPath.test(path)) {
             const rowId = path.slice("/rows/".length);
             const announced = project.rows.find(row => row.id === rowId);
             const key = recordKey(response);
@@ -237,7 +310,7 @@ export function createWorkspace(root, views, transport) {
           }
           return response;
         } catch (error) {
-          if (error.openingLost && options.opening && checkedRecord === options.opening && epoch === projectEpoch) {
+          if (error.openingLost && options.opening && checkedRecord === options.opening) {
             checkedRecord = undefined;
             renderCaseProvenance();
             change.dispatchEvent(new CustomEvent("record-lost", { detail: error }));
@@ -268,14 +341,16 @@ export function createWorkspace(root, views, transport) {
   function replaceProject(data, { preserveSelection = false, followExample = false, activation = false } = {}) {
     const sameProject = !activation && data.location === project?.location;
     const previousRecord = project?.rows.find(row => row.id === selection.row);
+    foreign = false;
     if (!sameProject) {
-      ++projectEpoch;
+      banner.replaceChildren();
       draftEvidence = undefined;
       checkedRecord = undefined;
     }
     project = data;
     projectLifetime.abort();
     projectLifetime = new AbortController();
+    if (!sameProject) change.dispatchEvent(new Event("project"));
     let changed = false;
     if (!sameProject || !preserveSelection) {
       const initial = data.selection;
@@ -343,8 +418,9 @@ export function createWorkspace(root, views, transport) {
     }
     cancel.addEventListener("click", async () => {
       cancel.disabled = true;
+      command();
       try {
-        const snapshot = await transport.request(`${path}/cancel`, {}, { signal });
+        const snapshot = await call(`${path}/cancel`, {}, { signal });
         if (!signal.aborted && snapshot.revision >= exampleJob.revision) show(snapshot);
       } catch (problem) {
         failed(problem);
@@ -358,7 +434,7 @@ export function createWorkspace(root, views, transport) {
         if (snapshot.revision < exampleJob.revision) continue;
         show(snapshot);
         if (running.has(snapshot.status)) continue;
-        const updated = await transport.request("/project", undefined, { signal });
+        const updated = await call("/project");
         if (signal.aborted) return;
         exampleJob = null;
         exampleLifetime.abort();
@@ -416,23 +492,24 @@ export function createWorkspace(root, views, transport) {
       if (!canLeave("open")) return;
       const activation = Object.hasOwn(body, "example");
       const preserveSelection = !activation && file.kind !== "run";
-      for (const control of files.querySelectorAll("button")) control.disabled = true;
       alert.replaceChildren();
       status("Opening…");
       const { signal } = projectLifetime;
-      try {
-        const updated = await requestWithPlanSync("/open", body, { signal });
-        if (signal.aborted) return;
-        replaceProject(updated, { preserveSelection, followExample: activation, activation: !preserveSelection });
-        if (!preserveSelection) openSelectedView(true);
-        status("");
-        toolbar.querySelector("summary").focus();
-      } catch (error) {
-        if (signal.aborted) return;
-        showOpenFailure(error);
-        for (const control of files.querySelectorAll("button")) control.disabled = false;
-        button.focus();
-      }
+      const failed = await operation(async () => {
+        try {
+          const updated = await call("/open", body, { signal });
+          if (signal.aborted) return false;
+          replaceProject(updated, { preserveSelection, followExample: activation, activation: !preserveSelection });
+          if (!preserveSelection) openSelectedView(true);
+          status("");
+          toolbar.querySelector("summary").focus();
+          return false;
+        } catch (error) {
+          if (!signal.aborted) showOpenFailure(error);
+          return !signal.aborted;
+        }
+      });
+      if (failed) button.focus();
     }
 
     function openButton(label, body, file) {

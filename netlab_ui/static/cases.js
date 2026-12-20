@@ -301,7 +301,6 @@ export function mount(root, context) {
   let notice;
   let loadingCase;
   let publishing;
-  let projectEpoch;
   let timeInfo;
   let revoked = false;
 
@@ -506,7 +505,6 @@ export function mount(root, context) {
         ...(related ? { focus } : {}),
         ...(objectScope === "affected" ? { affected: true } : {}),
       }, { signal, opening: row });
-      if (signal.aborted) return;
       const previous = element("button", {
         class: "action", type: "button", "data-action-id": "previous",
       }, "Previous objects");
@@ -909,13 +907,14 @@ export function mount(root, context) {
     content.addEventListener(event, onContentAction, { capture: true, signal: context.signal });
   }
 
-  function chooseCase(item) {
+  function chooseCase(item, child = false) {
     focusController.intent({ reset: true });
     cancelCasePage();
-    context.select({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
+    (child ? context.select : context.choose)({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
   }
 
-  async function loadCasePage(offset, jump = false) {
+  async function loadCasePage(offset, jump = false, child = false) {
+    if (!child) context.command();
     focusController.cancel();
     const question = outcome;
     const opening = row;
@@ -935,7 +934,7 @@ export function mount(root, context) {
       casePage = page;
       finishCasePage(operation);
       if (chosen.ref.offset === currentOffset) drawRail(question, chosen);
-      chooseCase(chosen);
+      chooseCase(chosen, true);
     } catch (error) {
       if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
       casePageError = error;
@@ -1004,7 +1003,7 @@ export function mount(root, context) {
     const questions = element("select", { id: "case-question", class: "case-picker" },
       ...row.questions.map(item => element("option", { value: item.name }, item.name)));
     questions.value = question.name;
-    questions.addEventListener("change", () => context.select({ question: questions.value, case: null, time: null, object: null }));
+    questions.addEventListener("change", () => context.choose({ question: questions.value, case: null, time: null, object: null }));
     rail.replaceChildren(element("h2", {}, "Evidence"),
       element("label", { class: "field-label", for: "case-question" }, "Question"),
       questions,
@@ -1118,7 +1117,6 @@ export function mount(root, context) {
       const payload = await context.request("/case", {
         row_id: rowId, question: outcome.name, case_index: selected.ref.offset, ...options,
       }, { signal, opening });
-      if (signal.aborted) return;
       if (canonical(payload.ref) !== canonical(selected.ref)) {
         throw new Error("The returned case has a different identity.");
       }
@@ -1298,7 +1296,7 @@ export function mount(root, context) {
     } else if (requested?.row === rowId && requested.question === outcome.name) {
       selected = (casePage?.items ?? outcome.cases).find(item => item.ref.offset === requested.offset);
       if (!selected && casePage && !casePageRequest && priorOutcome !== outcome) {
-        if (requested.offset >= 0 && requested.offset < casePage.total) loadCasePage(requested.offset, true);
+        if (requested.offset >= 0 && requested.offset < casePage.total) loadCasePage(requested.offset, true, true);
       }
     } else if (requested?.ref) {
       selected = !casePage && correspondingCase(outcome.cases, requested);
@@ -1341,17 +1339,15 @@ export function mount(root, context) {
 
   async function update(selection) {
     if (publishing) return;
-    if (revoked && rowId === selection.row && context.projectEpoch === projectEpoch) return;
+    if (revoked && rowId === selection.row) return;
     const announced = context.project?.rows.find(item => item.id === selection.row);
-    if ((context.project === project || row && recordKey(announced) === recordKey(row)) &&
-        context.projectEpoch === projectEpoch && selection.row === rowId) {
+    if ((context.project === project || row && recordKey(announced) === recordKey(row)) && selection.row === rowId) {
       project = context.project;
       if (row) showQuestion(selection);
       return;
     }
     project = context.project;
     revoked = false;
-    projectEpoch = context.projectEpoch;
     rowId = selection.row;
     row = null;
     outcome = null;
@@ -1382,7 +1378,6 @@ export function mount(root, context) {
     try {
       const payload = await context.request(`/rows/${encodeURIComponent(rowId)}`, undefined,
         { signal, opening: link?.record });
-      if (signal.aborted) return;
       if (payload.id !== rowId || announced?.content_sha256 && announced.content_sha256 !== payload.content_sha256) {
         throw new Error("The returned run is a different checked publication. Reopen the run.");
       }
@@ -1414,6 +1409,8 @@ export function mount(root, context) {
       event.preventDefault();
     }
   }, { signal: context.signal });
+  // A replaced project opens its selection afresh, even when the row id is the same.
+  context.on("project", () => { rowId = undefined; });
   context.onSelectionChange(update);
   context.onRecordLost(error => invalidateEvidence("Run no longer available", error));
   update(context.selection);

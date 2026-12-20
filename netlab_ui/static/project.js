@@ -283,13 +283,11 @@ export function mount(root, context) {
     element("div", { class: "project-actions" }, buildField));
 
   let project = context.project;
-  let projectEpoch = context.projectEpoch;
   let job = project?.job;
   let selectionRead;
   let inspectedId;
   let inspectedRecord;
   let followDemo = false;
-  let changingProject = false;
   let starting = false;
   let checkingInput;
   let inputControlsDisabled;
@@ -297,7 +295,6 @@ export function mount(root, context) {
   let cancelling = false;
   let disconnected = false;
   let streamError = "";
-  let refreshRevision = 0;
   let refreshDeferred = false;
   let refreshing;
   let fileStamp;
@@ -310,6 +307,7 @@ export function mount(root, context) {
   const batchQuestionDraws = new Map();
   const previews = new Map();
   const auxiliarySelections = new Map();
+  const inputRefusals = new Map();
 
   const editor = createEditor(context, {
     button, inputChoices, onState: updateRun, auxiliariesFor, run, batchNotice, batchError,
@@ -350,17 +348,17 @@ export function mount(root, context) {
 
   context.beforeLeave(({ reason }) => {
     if (selectionNotice() || starting || editor.saving) return false;
-    if (changingProject) return false;
+    if (context.opening) return false;
     if (reason === "unload") return !editor.dirty();
     if (!editor.leave()) return false;
     if (reason === "view-change") editor.discardDraftEvidence();
     return true;
   });
   context.onDraftEvidence(evidence => showRecordNotice(relationship, inspectedRecord, evidence));
+  context.on("opening", flushRefresh);
   context.handleProjectOpen(openEntry);
   context.onSelectionChange(() => {
     if (context.project !== project) {
-      ++refreshRevision;
       updateProject(context.project, { publish: false });
       if (active(job)) connect();
     }
@@ -386,7 +384,7 @@ export function mount(root, context) {
   }
 
   function sourceControlsLocked() {
-    return !!checkingInput || editor.busy || starting || changingProject;
+    return !!checkingInput || editor.busy || starting || context.opening;
   }
 
   function pendingSource(row) {
@@ -421,7 +419,9 @@ export function mount(root, context) {
 
   function inputChoices(label, selected, kinds, primaryId) {
     const candidates = Array.from(knownFiles.values()).filter(file => file.id !== primaryId && kinds.includes(file.kind));
-    const notice = element("div", { class: "project-error", role: "alert", hidden: true });
+    const refusal = `${primaryId} ${label}`;
+    const notice = element("div", { class: "project-error", role: "alert", hidden: inputRefusals.has(refusal) ? null : "" },
+      ...(inputRefusals.has(refusal) ? errorMessage(inputRefusals.get(refusal)) : []));
 
     function syncChoices() {
       for (const control of root.querySelectorAll("input[data-auxiliary]")) {
@@ -445,13 +445,14 @@ export function mount(root, context) {
           input.checked = selected.has(file.id);
           return;
         }
+        context.command();
+        inputRefusals.delete(refusal);
         notice.hidden = true;
         if (!value) {
           selected.delete(file.id);
           changed();
           return;
         }
-        const origin = context.projectEpoch;
         const restoreFocus = document.activeElement === input;
         checkingInput = { file, selected };
         context.status("");
@@ -459,12 +460,12 @@ export function mount(root, context) {
         if (editor.source?.id === primaryId) editor.checkInput();
         try {
           const revision = await context.request("/input", { id: file.id });
-          if (context.signal.aborted || context.projectEpoch !== origin) return;
           selected.set(file.id, revision);
           changed();
         } catch (error) {
-          if (context.signal.aborted || context.projectEpoch !== origin) return;
+          if (context.signal.aborted) return;
           if (editor.source?.id === primaryId) editor.refuseInput();
+          inputRefusals.set(refusal, error);
           if (notice.isConnected) {
             notice.replaceChildren(...errorMessage(error));
             notice.hidden = false;
@@ -475,10 +476,8 @@ export function mount(root, context) {
           checkingInput = undefined;
           if (!context.signal.aborted) {
             syncSelection();
-            if (context.projectEpoch === origin) {
-              syncChoices();
-              if (restoreFocus && document.activeElement === document.body && input.isConnected) input.focus({ preventScroll: true });
-            }
+            syncChoices();
+            if (restoreFocus && document.activeElement === document.body && input.isConnected) input.focus({ preventScroll: true });
           }
         }
       });
@@ -563,6 +562,7 @@ export function mount(root, context) {
       return;
     }
     const restoreFocus = document.activeElement === input;
+    context.command();
     syncSelection();
     renderBatch();
     problem.hidden = true;
@@ -768,7 +768,9 @@ export function mount(root, context) {
     context.navigate(type, { ...base, ...target });
   }
 
+  // Viewing a result is a command; inside an open it belongs to the open.
   function inspectRow(row, selectedQuestion) {
+    context.command();
     const previousEvidence = inspectedId === row.id ? inspected.querySelector(":scope > details") : null;
     selectionRead?.abort();
     const operation = new AbortController();
@@ -786,7 +788,6 @@ export function mount(root, context) {
     async function load() {
       try {
         const detail = await context.request(`/rows/${encodeURIComponent(row.id)}`, undefined, { signal: operation.signal });
-        if (operation.signal.aborted || context.signal.aborted) return;
         if (recordKey(row) && recordKey(row) !== recordKey(detail)) {
           throw Object.assign(new Error("The checked record changed. Reopen it from Files."), { code: "conflict" });
         }
@@ -886,34 +887,34 @@ export function mount(root, context) {
       context.hasView("compare") ? button("Compare study", () => context.navigate("compare")) : "");
   }
 
+  context.on("project", () => {
+    editor.resetProject();
+    knownFiles.clear();
+    batchSources.clear();
+    previews.clear();
+    auxiliarySelections.clear();
+    inputRefusals.clear();
+    batchError.hidden = true;
+    stateFilter.value = coordinateFilter.value = "";
+    syncSelection();
+    closeInspection();
+  });
+
+  function closeInspection() {
+    selectionRead?.abort();
+    inspected.hidden = true;
+    inspectedId = undefined;
+    inspectedRecord = undefined;
+  }
+
   function updateProject(data, { publish = true, preserveSelection = true, activation = false, followExample = false, opened = false } = {}) {
-    const changed = activation || projectEpoch !== context.projectEpoch || project?.location !== data.location;
-    projectEpoch = context.projectEpoch;
     const limitsChanged = project?.limits?.solve_seconds !== data.limits?.solve_seconds
       || project?.limits?.build_seconds !== data.limits?.build_seconds;
-    if (changed) {
-      editor.resetProject();
-      knownFiles.clear();
-      batchSources.clear();
-      previews.clear();
-      auxiliarySelections.clear();
-      batchError.hidden = true;
-      stateFilter.value = coordinateFilter.value = "";
-      syncSelection();
-    }
     const announced = data.rows.find(row => row.id === inspectedId);
-    if (inspectedId && (changed || !announced || inspectedRecord && recordKey(inspectedRecord) !== recordKey(announced))) {
-      selectionRead?.abort();
-      inspected.hidden = true;
-      inspectedId = undefined;
-      inspectedRecord = undefined;
-    }
+    if (inspectedId && (!announced || inspectedRecord && recordKey(inspectedRecord) !== recordKey(announced))) closeInspection();
     const destinationChanged = project?.new_model_prefix !== data.new_model_prefix;
     project = data;
-    if (publish) {
-      context.setProject(data, { preserveSelection: !changed && preserveSelection, activation, followExample }, opened);
-      projectEpoch = context.projectEpoch;
-    }
+    if (publish) context.setProject(data, { preserveSelection, activation, followExample }, opened);
     if (destinationChanged) editor.destinationChanged();
     if (data.job && (!job || data.job.id !== job.id || data.job.revision > job.revision)) {
       if (data.job.id !== job?.id || !active(data.job)) stopWatching();
@@ -940,18 +941,18 @@ export function mount(root, context) {
   }
 
   function refreshProject() {
-    if (changingProject || refreshing || starting) {
+    if (context.opening || refreshing || starting) {
       refreshDeferred = true;
       return refreshing;
     }
-    const revision = ++refreshRevision;
     refreshing = context.request("/project").then(data => {
-      if (context.signal.aborted || revision !== refreshRevision) return;
       updateProject(data);
       if (active(job)) connect();
       else maybeOpenDemo();
     }).catch(error => {
-      if (revision === refreshRevision) report(error);
+      // A later command replaced this read; read the project again once it settles.
+      if (error.superseded) refreshDeferred = true;
+      else report(error);
     }).finally(() => {
       refreshing = undefined;
       flushRefresh();
@@ -960,50 +961,35 @@ export function mount(root, context) {
   }
 
   async function refreshAfterSave() {
-    if (refreshing) {
-      ++refreshRevision;
-      await refreshing;
-    }
+    if (refreshing) await refreshing;
     if (!context.signal.aborted) await (refreshing ?? refreshProject());
   }
 
   function flushRefresh() {
-    if (!context.signal.aborted && refreshDeferred && !changingProject && !refreshing && !starting) {
+    if (!context.signal.aborted && refreshDeferred && !context.opening && !refreshing && !starting) {
       refreshDeferred = false;
       refreshProject();
     }
   }
 
-  function finishChange() {
-    changingProject = false;
-    editor.setMoving(false);
-    if (context.signal.aborted) return;
-    updateRun();
-    flushRefresh();
-  }
-
   async function openSource(file, control) {
     if (inputsLocked() || !editor.leave()) return;
-    changingProject = true;
-    editor.setMoving(true, true);
-    followDemo = false;
-    problem.hidden = true;
-    const epoch = context.projectEpoch;
-    let opened = false;
-    try {
-      const source = await context.request("/source", { id: file.id });
-      if (context.signal.aborted || epoch !== context.projectEpoch) return;
-      const opening = editor.open(source);
-      if (narrow.matches) fileDisclosure.open = false;
-      await opening;
-      opened = true;
-    } catch (error) {
-      report(error);
-      control?.focus();
-    } finally {
-      finishChange();
-      if (opened && !context.signal.aborted) editor.focus();
-    }
+    const target = await context.open(async () => {
+      editor.setMoving(true, true);
+      followDemo = false;
+      problem.hidden = true;
+      try {
+        const source = await context.request("/source", { id: file.id });
+        const opening = editor.open(source);
+        if (narrow.matches) fileDisclosure.open = false;
+        await opening;
+        return editor;
+      } catch (error) {
+        report(error);
+        return control;
+      }
+    });
+    if (!context.signal.aborted) target?.focus();
   }
 
   async function openEntry(body, file, control, menu) {
@@ -1011,55 +997,51 @@ export function mount(root, context) {
     const record = file?.kind === "run";
     const switchesSelection = example || record;
     if (inputsLocked() || switchesSelection && !editor.leave()) return;
-    changingProject = true;
-    editor.setMoving(true, switchesSelection);
-    if (!example) followDemo = false;
-    ++refreshRevision;
-    const epoch = context.projectEpoch;
-    updateRun();
-    problem.hidden = true;
     if (menu) context.status("Opening…");
-    try {
-      const data = await context.request("/open", body);
-      if (context.signal.aborted || epoch !== context.projectEpoch) return;
-      if (example) followDemo = !menu;
-      if (record) {
-        editor.discardDraftEvidence();
-        editor.open(null, { keepEvidence: true });
-      }
-      updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
-      if (menu && switchesSelection) {
-        context.status("");
-        context.openSelectedView(true);
-        menu.focusMenu();
-        return;
-      }
-      if (active(job)) connect();
-      if (example) {
-        if (!active(job)) maybeOpenDemo();
-        else root.querySelector("#project-progress-heading").focus();
-      } else if (file.kind === "plan") {
-        root.querySelector("#project-plan-heading")?.focus();
-      } else if (file.kind === "folder") {
-        fileSummary.focus({ preventScroll: true });
-      } else {
-        const row = data.rows.find(item => item.id === data.selection?.row_id);
-        if (row) inspectRow(row, data.selection.question);
-        else root.querySelector("#project-results-heading").focus();
-      }
-      if (menu) {
-        context.status("");
-        menu.focusMenu();
-      }
-    } catch (error) {
-      if (!context.signal.aborted && epoch === context.projectEpoch) {
+    const target = await context.open(async () => {
+      if (switchesSelection) editor.setMoving(true, true);
+      if (!example) followDemo = false;
+      problem.hidden = true;
+      try {
+        const data = await context.request("/open", body);
+        if (example) followDemo = !menu;
+        if (record) {
+          editor.discardDraftEvidence();
+          editor.open(null, { keepEvidence: true });
+        }
+        updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
+        if (menu && switchesSelection) {
+          context.status("");
+          context.openSelectedView(true);
+          menu.focusMenu();
+          return undefined;
+        }
+        if (active(job)) connect();
+        if (example) {
+          if (!active(job)) maybeOpenDemo();
+          else root.querySelector("#project-progress-heading").focus();
+        } else if (file.kind === "plan") {
+          root.querySelector("#project-plan-heading")?.focus();
+        } else if (file.kind === "folder") {
+          fileSummary.focus({ preventScroll: true });
+        } else {
+          const row = data.rows.find(item => item.id === data.selection?.row_id);
+          if (row) inspectRow(row, data.selection.question);
+          else root.querySelector("#project-results-heading").focus();
+        }
+        if (menu) {
+          context.status("");
+          menu.focusMenu();
+        }
+        return undefined;
+      } catch (error) {
+        if (context.signal.aborted) return undefined;
         if (menu) menu.showOpenFailure(error);
         else report(error);
-        control?.focus();
+        return control;
       }
-    } finally {
-      finishChange();
-    }
+    });
+    if (!context.signal.aborted) target?.focus();
   }
 
   async function startJob() {
@@ -1076,14 +1058,13 @@ export function mount(root, context) {
       ...buildTimeout,
     }));
     starting = true;
-    ++refreshRevision;
+    context.command();
     const previous = job;
     followDemo = false;
     batchError.hidden = true;
     updateRun();
     try {
       const started = await context.request("/jobs", { rows });
-      if (context.signal.aborted) return;
       stopWatching();
       job = started;
       renderJob();
@@ -1110,7 +1091,10 @@ export function mount(root, context) {
 
   const cancel = button("Cancel batch", cancelJob);
   const reconnect = button("Reconnect", () => connect());
-  const refresh = button("Refresh results", () => refreshProject());
+  const refresh = button("Refresh results", () => {
+    context.command();
+    refreshProject();
+  });
   progressActions.append(cancel, reconnect, refresh);
 
   function renderJob() {
@@ -1213,11 +1197,12 @@ export function mount(root, context) {
     if (cancelling || job?.status !== "running") return;
     const id = job.id;
     if (document.activeElement === cancel) root.querySelector("#project-progress-heading").focus();
+    context.command();
     cancelling = true;
     renderJob();
     try {
       const snapshot = await context.request(`/jobs/${encodeURIComponent(id)}/cancel`, {});
-      if (!context.signal.aborted) accept(snapshot);
+      accept(snapshot);
     } catch (error) {
       report(error);
     } finally {

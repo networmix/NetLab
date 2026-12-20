@@ -192,6 +192,7 @@ export function mountFocus(root, context, { current, compare, restore, beforeApp
     cancel();
     const state = current();
     if (!state) return;
+    context.command();
     const controller = new AbortController();
     operation = controller;
     const signal = AbortSignal.any([controller.signal, context.signal]);
