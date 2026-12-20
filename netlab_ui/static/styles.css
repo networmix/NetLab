@@ -295,6 +295,7 @@ a { color: var(--accent); }
 .topology-tools .action { min-width: 32px; min-height: 30px; padding: 2px 8px; }
 
 .topology-canvas {
+  --topology-node-base: 6px;
   display: block;
   width: 100%;
   height: 236px;
@@ -311,7 +312,12 @@ a { color: var(--accent); }
 .topology[data-layer="physical"] .topology-canvas { height: 212px; }
 .topology-canvas.is-panning { cursor: grabbing; }
 .topology-canvas:focus-visible { outline-offset: -3px; }
-.topology-node { fill: var(--surface); stroke: #425756; stroke-width: 1.75; }
+.topology-node {
+  r: max(var(--topology-node-base), var(--topology-node-floor));
+  fill: var(--surface);
+  stroke: #425756;
+  stroke-width: 1.75;
+}
 .topology-node-hit { fill: transparent; }
 .topology-wire { fill: none; stroke: #667e7b; stroke-width: 2; }
 .topology-wire, .topology-node, .topology-cut { vector-effect: non-scaling-stroke; }
@@ -334,7 +340,7 @@ a { color: var(--accent); }
 .topology-object[data-selected] .topology-label { fill: var(--accent); font-size: 13px; font-weight: 750; }
 .topology-canvas[data-roomy] .topology-label { font-size: 13px; }
 .topology-canvas[data-roomy] .topology-object[data-selected] .topology-label { font-size: 14px; }
-.topology-canvas[data-roomy] .topology-node { r: 7.5px; }
+.topology-canvas[data-roomy] { --topology-node-base: 7.5px; }
 
 .topology-label {
   font: 550 12px system-ui, sans-serif;
@@ -389,7 +395,7 @@ a { color: var(--accent); }
   .topology .topology-canvas, .topology[data-layer="physical"] .topology-canvas {
     height: clamp(170px, 49vw, 224px);
   }
-  .topology-node { r: 7.5px; }
+  .topology-canvas { --topology-node-base: 7.5px; }
   .topology[data-dense][data-layer] .topology-canvas { height: clamp(270px, 78vw, 340px); }
   .topology[data-layer="isometric"] .topology-canvas { height: 340px; }
   .topology[data-simple] .topology-canvas { height: 260px; }

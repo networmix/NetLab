@@ -366,7 +366,7 @@ function drawNode(node, [x, y], focused) {
   return svgElement("g", { class: "topology-object", "data-tone": node.tone },
     ...(focused ? [svgElement("title", {}, node.label)] : []),
     svgElement("circle", { class: "topology-node-hit", cx: x, cy: y, r: 12 }),
-    svgElement("circle", { class: "topology-node", cx: x, cy: y, r: 6 }),
+    svgElement("circle", { class: "topology-node", cx: x, cy: y }),
     labelAt([x, y], node.label),
   );
 }
@@ -795,6 +795,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const roomy = id === "isometric" && width >= 600;
     canvas.toggleAttribute("data-dense-overview", dense);
     canvas.toggleAttribute("data-roomy", roomy);
+    // A fitted node keeps a 4 px screen radius until it would reach a quarter of the row step.
+    const floor = Math.min(rowGap / 4, 4 / scale);
+    canvas.style.setProperty("--topology-node-floor", `${floor}px`);
     for (const group of groups) group.svg.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${x} ${y + group.offset})`);
 
     connectors.replaceChildren();
@@ -825,7 +828,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       label.toggleAttribute("data-label-hidden", true);
       glyph.leader?.setAttribute("hidden", "");
       const protectedPoints = arrowPoints?.length && (current || !surface.dense) ? [...points, ...arrowPoints] : points;
-      const radius = (node ? 7.5 : 4.6) * scale + 2;
+      const radius = (node ? Math.max(7.5, floor) : 4.6) * scale + 2;
       for (const [px, py] of protectedPoints) {
         const box = labelBox(x + px * scale, y + py * scale + offset, radius, radius);
         if (box.left < width && box.right > 0 && box.top < height && box.bottom > 0) obstacles.push(box);
