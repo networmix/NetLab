@@ -326,7 +326,50 @@ export function wireCaptions(edges, limit = 28, bundles = bundleEdges(edges)) {
   });
 }
 
-function labelAt([x, y], text, isWire = false, display = shortLabel(text, 28)) {
+const separator = /^[/\-_.\s]$/u;
+
+function commonCount(lists) {
+  let count = 0;
+  while (count < lists[0].length && lists.every(list => list[count] === lists[0][count])) count++;
+  return count;
+}
+
+function wordStart(tokens, index) {
+  while (index > 0 && !separator.test(tokens[index - 1])) index--;
+  return index;
+}
+
+// Drops whole words that all long names of one layer share and keeps the first differing word and
+// the last path level; a name whose short form is not unique keeps its full text.
+export function nodeCaptions(names, limit = 28) {
+  const tokens = new Map(names.filter(name => Array.from(name).length > limit)
+    .map(name => [name, name.match(/[/\-_.\s]|[^/\-_.\s]+/gu)]));
+  const lists = [...tokens.values()];
+  if (lists.length < 2) return names.map(name => shortLabel(name, limit));
+  const shortest = Math.min(...lists.map(list => list.length));
+  const differs = commonCount(lists);
+  let head = wordStart(lists[0], Math.min(differs, shortest - 1));
+  if (head && Array.from(lists[0][head]).length < 2) head = wordStart(lists[0], head - 1);
+  let tail = Math.min(commonCount(lists.map(list => list.slice().reverse())), shortest - head - 1);
+  while (tail > 0 && !separator.test(lists[0].at(-tail))) tail--;
+  if (tail && Array.from(lists[0].at(-tail - 1)).length < 2) tail = 0;
+  const shown = names.map(name => {
+    if (!tokens.has(name)) return name;
+    const list = tokens.get(name);
+    let caption = `${head ? "…" : ""}${list.slice(head, list.length - tail).join("")}${tail ? "…" : ""}`;
+    const end = Math.max(head, differs) + 1, last = list.lastIndexOf("/");
+    if (Array.from(caption).length > limit && last >= end) {
+      caption = `${head ? "…" : ""}${list.slice(head, end).join("")}${last > end ? "…" : ""}/${
+        list.slice(last + 1).join("")}`;
+    }
+    return Array.from(caption).length > limit ? shortLabel(name, limit) : caption;
+  });
+  const seen = new Map();
+  for (const caption of shown) seen.set(caption, (seen.get(caption) ?? 0) + 1);
+  return shown.map((caption, index) => seen.get(caption) > 1 ? names[index] : caption);
+}
+
+function labelAt([x, y], text, isWire, display) {
   const label = svgElement("text", {
     x, y,
     class: isWire ? "topology-label topology-wire-label" : "topology-label topology-node-label",
@@ -362,12 +405,12 @@ function drawWire(edge, curve, focused, caption) {
   return { wire, arrowPoints, cutPoints: crosses.map(({ point }) => point) };
 }
 
-function drawNode(node, [x, y], focused) {
+function drawNode(node, [x, y], caption) {
   return svgElement("g", { class: "topology-object", "data-tone": node.tone },
-    ...(focused ? [svgElement("title", {}, node.label)] : []),
+    svgElement("title", {}, node.label),
     svgElement("circle", { class: "topology-node-hit", cx: x, cy: y, r: 12 }),
     svgElement("circle", { class: "topology-node", cx: x, cy: y }),
-    labelAt([x, y], node.label),
+    labelAt([x, y], node.label, false, caption),
   );
 }
 
@@ -837,7 +880,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (!node && !current && !related && !failed && (dense || surface.focused && planLayers === "active")) continue;
       const route = Boolean(bundleCurve && (current || related));
       if (route) glyph.alternates ??= [.38, .62, .28, .72].map(t => splitCurve(bundleCurve, t)[1][0]);
-      const priority = current ? 0 : end ? 1 : route ? 2 : related ? 3 : failed ? 4 : demandEnds.has(id) ? 5 : node ? 6 : 7;
+      const priority = current ? 0 : end ? 1 : route ? 2 : related ? 3 : failed && node ? 4 :
+        demandEnds.has(id) ? 5 : failed ? 6 : node ? 7 : 8;
       const anchorX = Number(label.getAttribute("x")), anchorY = Number(label.getAttribute("y"));
       if (!route && (x + anchorX * scale < 0 || x + anchorX * scale > width ||
           y + anchorY * scale + offset < 0 || y + anchorY * scale + offset > height)) continue;
@@ -924,10 +968,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         add(edge, wire, false, cutPoints, { caption, arrowPoints,
           bundleCurve: bundles.get(wireKey(edge)).length > 1 ? curve : null });
       });
-      for (const node of graph.nodes) {
+      const names = nodeCaptions(graph.nodes.map(node => node.label));
+      graph.nodes.forEach((node, index) => {
         const point = geometry.positions.get(node.id);
-        add(node, drawNode(node, point, surface.focused), true, [point]);
-      }
+        add(node, drawNode(node, point, names[index]), true, [point], { caption: names[index] });
+      });
       surface.groups.push({ id: layer, graph, geometry, svg: group, offset });
     }
     scene.replaceChildren(connectors, ...surface.groups.map(group => group.svg));
