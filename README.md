@@ -42,6 +42,21 @@ NetLab includes the local workspace. Run `netlab ui` to open the duct-cut
 example, or follow the [workspace quickstart](ui/README.md#install-and-open)
 to open your project.
 
+**Known workspace limitations**
+
+- Opening two records at once or choosing **Reopen source** can discard
+  unsaved edits. Save your draft first and let each open finish before
+  starting the next.
+- A file that disappears after verification can still show as `verified`.
+  Confirm that the file is available and repeat the comparison before
+  relying on the result.
+- Runs with the same name can look identical in the workspace. Select the
+  exact record file in **Artifacts** and check its hash in **Details**.
+- Run provenance can incorrectly report a match for a prebuilt model with a
+  build log or a recipe without an explicit `model`. Verify which starting model
+  and inputs the run used independently of the workspace. If you cannot confirm
+  them, treat the run’s provenance as unknown.
+
 If you also use ipSpace's `networklab`, keep it in a separate environment.
 Both packages install a `netlab` command.
 
@@ -186,9 +201,9 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [studies]: docs/studies.md
 [metrics]: metrics.md
 [time]: docs/time_runs.md
-[model]: https://github.com/networmix/NetLab-Model/blob/7f0e773088b9a1f0423d46ed727a22d37ba76303/README.md
-[graph]: https://github.com/networmix/NetGraph/blob/4b5aa15a926e4031389fc4da2122a710b317e121/README.md
-[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/3412fdb29aa618947af9c39b7529bad4bf3b90e5/README.md
+[model]: https://github.com/networmix/NetLab-Model/blob/ea2f8aca347fb8cbfcc40876643ad416b95a21c7/README.md
+[graph]: https://github.com/networmix/NetGraph/blob/56dd15b9fbfd45d0641b94ffda1664e5e05bc2a0/README.md
+[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/9a8ab22cb65b9fdd0f0b29831a9c7dd5bef7b1d3/README.md
 [sim]: https://github.com/networmix/NetLab-Sim/blob/57bbab118091ff6a5fac7a54786bf82c3d7cc598/README.md
 [development]: docs/development.md
 [fixtures]: tests/data/README.md
