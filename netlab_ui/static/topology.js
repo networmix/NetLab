@@ -768,10 +768,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       group.append(button);
     }
     controls.append(group);
+    return group;
   }
 
   viewControls("layer", layerNames, "Topology layer");
-  viewControls("projection", projections, "Topology projection");
+  const projectionControls = viewControls("projection", projections, "Topology projection");
   const reveal = element("button", {
     class: "action topology-reveal", type: "button", "aria-label": "Show selected object",
   }, "Show");
@@ -1077,6 +1078,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
   function display() {
     if (!frame) return;
+    projectionControls.hidden = !frame.physicalCount;
+    if (!frame.physicalCount && view.projection === "isometric") {
+      view = defaultView;
+      message.textContent = "This model has no physical topology. Showing the logical plan.";
+      message.hidden = false;
+    }
     const active = document.activeElement;
     const priorSurface = [...surfaces.values()].find(surface => surface.figure.contains(active));
     const show = view.projection === "isometric" ? ["isometric"] : visibleLayers();
