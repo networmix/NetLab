@@ -80,7 +80,30 @@ function drawingBackbone(edges) {
   return { rankEdges: edges.filter(edge => !bypasses.has(edge.id)), bypasses };
 }
 
+// Without any declared tier, a component whose nodes all have one of these roles, and not all the same one,
+// is drawn in this order.
+const closRoles = ["superspine", "spine", "leaf"];
+
+// Columns from declarations, top first: tiers when every node has one, Clos roles when no node has a tier.
+// Present levels only, so tiers 1 and 3 are adjacent; a column keeps the model order. Otherwise null.
+// Tiers from 2^53 arrive as decimal strings, so levels compare as BigInt.
+function declaredColumns(members) {
+  const roles = new Set(members.map(node => node.role));
+  const level = members.every(node => node.tier != null) ? node => BigInt(node.tier)
+    : roles.size > 1 && members.every(node => node.tier == null && closRoles.includes(node.role))
+      ? node => BigInt(closRoles.indexOf(node.role)) : null;
+  if (!level) return null;
+  const columns = new Map();
+  for (const node of members) {
+    const key = level(node);
+    if (!columns.has(key)) columns.set(key, []);
+    columns.get(key).push(node.id);
+  }
+  return [...columns.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0).map(key => columns.get(key));
+}
+
 export function layoutTopology(nodes, edges, start = null, aspect = 2, focused = false) {
+  const order = new Map(nodes.map((node, index) => [node.id, index]));
   const { rankEdges, bypasses } = drawingBackbone(edges);
   const neighbours = new Map(nodes.map(({ id }) => [id, new Set()]));
   for (const { from, to } of rankEdges) {
@@ -113,13 +136,18 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
         queue.push([next, rank + 1]);
       }
     }
-    const largest = columns.reduce((count, column) => Math.max(count, column.length), 1);
-    // Wide ranks use several strips so fitting a fabric does not shrink every wire to a sliver.
-    const rows = largest <= 12 ? largest
+    const declared = declaredColumns(queue.map(([id]) => id).sort((a, b) => order.get(a) - order.get(b))
+      .map(id => nodes[order.get(id)]));
+    const ranks = declared ?? columns;
+    const largest = ranks.reduce((count, column) => Math.max(count, column.length), 1);
+    // Wide ranks use several strips so fitting a fabric does not shrink every wire to a sliver. A declared rank
+    // of up to 16 stays one column: with the node floor in paint, 16 rows still give 8 px nodes on a 236 px canvas.
+    const rows = declared ? Math.min(largest, 16) : largest <= 12 ? largest
       : Math.max(4, Math.ceil(Math.sqrt(largest * columnGap / (rowGap * aspect))));
-    const straight = largest <= rows && !queue.some(([id]) => bent.has(id));
+    // Declared columns keep the model order, so identical planes and both forms of a model draw alike.
+    const straight = !declared && largest <= rows && !queue.some(([id]) => bent.has(id));
     let left = margin;
-    for (const column of straight ? orderRanks(columns, neighbours) : columns) {
+    for (const column of straight ? orderRanks(columns, neighbours) : ranks) {
       const strips = Math.ceil(column.length / rows);
       const stripRows = Math.ceil(column.length / strips);
       for (let strip = 0; strip < strips; strip++) {
@@ -499,6 +527,8 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
     logical.nodes.push({
       id: objectKey("node", node.address),
       label: node.address,
+      tier: node.tier,
+      role: node.role,
       tone: nodesDown.has(node.address) ? "failed" : null,
     });
   }
@@ -616,7 +646,7 @@ function selectionStatus(frame, ref) {
 
 function layoutKey({ graph, mode }) {
   return JSON.stringify([mode, ...layers.map(layer => [
-    graph[`${layer}Start`], graph[layer].nodes.map(node => node.id),
+    graph[`${layer}Start`], graph[layer].nodes.map(({ id, tier, role }) => [id, tier, role]),
     graph[layer].edges.map(({ id, from, to, segment }) => [id, from, to, Boolean(segment)]),
   ])]);
 }
@@ -845,8 +875,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const roomy = id === "isometric" && width >= 600;
     canvas.toggleAttribute("data-dense-overview", dense);
     canvas.toggleAttribute("data-roomy", roomy);
-    // A fitted node keeps a 4 px screen radius until it would reach a quarter of the row step.
-    const floor = Math.min(rowGap / 4, 4 / scale);
+    // A fitted node keeps a 4 px screen radius until it would reach a third of the row step. Centres are at least a
+    // row step apart in the plan and in its isometric projection, so a third leaves a third of the step free.
+    const floor = Math.min(rowGap / 3, 4 / scale);
     canvas.style.setProperty("--topology-node-floor", `${floor}px`);
     for (const group of groups) group.svg.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${x} ${y + group.offset})`);
 
