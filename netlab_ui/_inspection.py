@@ -26,6 +26,7 @@ _RUN_OPEN_SECONDS = 60
 _RUN_DELAY_SECONDS = 90
 _MAX_COMMAND_BYTES = 64 * 1024
 _EXPLORER_OPERATIONS = {"case", "cases", "facts", "objects", "row"}
+_PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
 
 
 def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
@@ -55,11 +56,11 @@ def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
     return names
 
 
-def _preview_view(model: Any, provenance: dict) -> dict:
-    from netlab_model import Refused, question_order, write_model
+def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
+    from netlab_model import Refused, write_model
 
     views = import_module("netlab.views")
-    reply = views.preview_topology_view(model)
+    reply = views.preview_topology_view(model, **options)
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
@@ -72,14 +73,7 @@ def _preview_view(model: Any, provenance: dict) -> dict:
         document_sha256 = f"sha256:{digest(write_model(model).encode('utf-8'))}"
     except Refused:
         document_sha256 = None
-    types = model.questions.column("type")
-    reply["questions"] = [
-        {
-            "name": name,
-            "type": types.value_at(int(model.questions.rows((name,))[0])),
-        }
-        for name in question_order(model)
-    ]
+    reply["questions"] = views.questions_view(model)
     reply["provenance"] = {**provenance, "document_sha256": document_sha256}
     return reply
 
@@ -91,7 +85,7 @@ def _render(operation: str, values: tuple) -> dict:
         text, source = values
         build_model(read_document(text, name=source))
         return {}
-    if operation in ("validate", "preview"):
+    if operation in ("validate", "preview", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         netlab = import_module("netlab")
         model = netlab.preview(
@@ -104,8 +98,12 @@ def _render(operation: str, values: tuple) -> dict:
         )
         if operation == "validate":
             return {}
-        (provenance,) = extra
-        return _preview_view(model, provenance)
+        if operation == "preview":
+            provenance, options = extra
+            return _preview_view(model, provenance, options)
+        (options,) = extra
+        page = getattr(import_module("netlab.views"), _PREVIEW_PAGES[operation])
+        return page(model, **options)
 
     views = import_module("netlab.views")
     if operation == "plan":

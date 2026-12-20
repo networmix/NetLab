@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -44,26 +45,23 @@ SOLVE_SECONDS = 60
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
 _AUXILIARY_ROLES = ("inputs", "libraries", "results")
 _AUXILIARY = frozenset(_AUXILIARY_ROLES)
-_OBJECT_KINDS = frozenset({"physical", "node", "wire", "demand"})
-_PAGE_FIELDS = frozenset({"offset", "limit"})
-_FACT_SECTIONS = frozenset(
-    {
-        "causes",
-        "down",
-        "drop",
-        "drained",
-        "violations",
-        "circuits",
-        "demand_readings",
-        "leaves",
-        "load_scopes",
-        "load_directions",
-        "delay_within",
-        "pairs",
-    }
-)
-
-_FACT_FOCUS = {"segments": "physical", "carriers": "wire"}
+# Request field names of each view call. NetLab checks the values.
+_DRAFT = frozenset({"id", "text", "revision"})
+_CASE = frozenset({"row_id", "question", "case_index"})
+_PAGE = frozenset({"offset", "limit"})
+_CASE_OPTIONS = frozenset({"focus", "scope", "resolve_delay"})
+_OBJECT_OPTIONS = _PAGE | {
+    "kind",
+    "query",
+    "focus",
+    "ends",
+    "group",
+    "affected",
+    "down",
+    "frame_focus",
+}
+_FACT_OPTIONS = _PAGE | {"focus", "scope"}
+_SECTION = frozenset({"section"})
 
 
 def _unknown(what: str, *, opening_lost: bool = False) -> WorkspaceError:
@@ -122,7 +120,7 @@ def _input_change_issues(
 
 
 def _body(
-    body: object, required: set[str], extra: frozenset[str] = frozenset()
+    body: object, required: AbstractSet[str], extra: AbstractSet[str] = frozenset()
 ) -> dict:
     if not isinstance(body, dict) or not required <= body.keys() <= required | extra:
         raise WorkspaceError("Unexpected or missing request fields.")
@@ -159,36 +157,8 @@ def _index(value: object) -> int:
     return value
 
 
-def _boolean(value: object) -> bool:
-    if type(value) is not bool:
-        raise WorkspaceError("Expected a boolean in the request.")
-    return value
-
-
-def _focus(value: object) -> dict | None:
-    if value is None:
-        return None
-    item = _body(value, {"kind", "id"})
-    kind = _text(item["kind"])
-    if kind not in _OBJECT_KINDS:
-        raise WorkspaceError("Unknown topology object kind.")
-    identity = item["id"]
-    if kind == "wire":
-        parts = _items(identity, 3)
-        if len(parts) != 3:
-            raise WorkspaceError(
-                "A wire ID must contain its address and both endpoints."
-            )
-        return {"kind": kind, "id": [_text(part, limit=32 * 1024) for part in parts]}
-    return {"kind": kind, "id": _text(identity, limit=32 * 1024)}
-
-
-def _page_options(body: dict) -> dict:
-    offset = _index(body.get("offset", 0))
-    limit = _index(body.get("limit", 32))
-    if not 1 <= limit <= 64:
-        raise WorkspaceError("The page limit must be between 1 and 64.")
-    return {"offset": offset, "limit": limit}
+def _options(request: dict, names: frozenset[str]) -> dict:
+    return {name: request[name] for name in names if name in request}
 
 
 def _items(value: object, maximum: int) -> list:
@@ -767,89 +737,39 @@ class Workspace:
         project, row = self._row(key)
         return self._read_run_artifact(project, row, operation, *selection, row_id=key)
 
-    def case_view(self, body: object) -> dict:
-        request = _body(
-            body,
-            {"row_id", "question", "case_index"},
-            frozenset({"focus", "resolve_delay"}),
-        )
+    def _view_case(
+        self,
+        body: object,
+        operation: str,
+        options: frozenset[str],
+        required: frozenset[str] = frozenset(),
+    ) -> dict:
+        request = _body(body, _CASE | required, options)
         return self._view_run(
             request["row_id"],
-            "case",
+            operation,
             _text(request["question"]),
             _index(request["case_index"]),
-            {
-                "focus": _focus(request.get("focus")),
-                "resolve_delay": _boolean(request.get("resolve_delay", False)),
-            },
+            _options(request, required | options),
         )
 
+    def case_view(self, body: object) -> dict:
+        return self._view_case(body, "case", _CASE_OPTIONS)
+
     def cases_view(self, body: object) -> dict:
-        request = _body(body, {"row_id", "question"}, _PAGE_FIELDS)
+        request = _body(body, {"row_id", "question"}, _PAGE)
         return self._view_run(
             request["row_id"],
             "cases",
             _text(request["question"]),
-            _page_options(request),
+            _options(request, _PAGE),
         )
 
     def objects_view(self, body: object) -> dict:
-        request = _body(
-            body,
-            {"row_id", "question", "case_index"},
-            _PAGE_FIELDS | {"kind", "query", "focus", "affected"},
-        )
-        kind = _text(request.get("kind", "all"))
-        if kind != "all" and kind not in _OBJECT_KINDS:
-            raise WorkspaceError("Unknown topology object kind.")
-        query = request.get("query", "")
-        if not isinstance(query, str) or len(query) > 1024:
-            raise WorkspaceError(
-                "Topology query must be text of at most 1024 characters."
-            )
-        return self._view_run(
-            request["row_id"],
-            "objects",
-            _text(request["question"]),
-            _index(request["case_index"]),
-            {
-                **_page_options(request),
-                "kind": kind,
-                "query": query,
-                "focus": _focus(request.get("focus")),
-                "affected": _boolean(request.get("affected", False)),
-            },
-        )
+        return self._view_case(body, "objects", _OBJECT_OPTIONS)
 
     def facts_view(self, body: object) -> dict:
-        request = _body(
-            body,
-            {"row_id", "question", "case_index", "section"},
-            _PAGE_FIELDS | {"focus"},
-        )
-        section = _text(request["section"])
-        if section not in _FACT_SECTIONS and section not in _FACT_FOCUS:
-            raise WorkspaceError("Unknown case evidence section.")
-        options = {"section": section, **_page_options(request)}
-        kind = _FACT_FOCUS.get(section)
-        if kind is not None:
-            focus = _focus(request.get("focus"))
-            if focus is None or focus["kind"] != kind:
-                raise WorkspaceError(
-                    f"Select a {kind} object for this evidence section."
-                )
-            options["focus"] = focus
-        elif "focus" in request:
-            raise WorkspaceError(
-                "A focus is only available for route segments and link carriers."
-            )
-        return self._view_run(
-            request["row_id"],
-            "facts",
-            _text(request["question"]),
-            _index(request["case_index"]),
-            options,
-        )
+        return self._view_case(body, "facts", _FACT_OPTIONS, _SECTION)
 
     def time_view(self, body: object) -> dict:
         request = _body(body, {"row_id", "question", "study_index", "run_index"})
@@ -1019,41 +939,51 @@ class Workspace:
         )
         return job, inputs, auxiliary
 
-    def preview(self, body: object) -> dict:
-        request = _body(body, {"id", "text", "revision"}, _AUXILIARY)
+    def _inspect_draft(
+        self,
+        body: object,
+        operation: str,
+        options: frozenset[str],
+        required: frozenset[str] = frozenset(),
+    ) -> dict:
+        """Read a draft with the same checked bindings for the preview and its pages."""
+        request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
+        values: tuple = (_options(request, required | options),)
         with self._changed:
             project = self._project
             entry = self._entry(request["id"], "model", "recipe")
             job, inputs, auxiliary = self._editor_job(request, entry)
-            provenance: dict = {
-                "source": {
-                    "id": request["id"],
-                    "kind": entry.kind,
-                    "source": str(project.path.joinpath(*entry.relative)),
-                    "revision": request["revision"],
-                    "sha256": f"sha256:{digest(data)}",
+            if operation == "preview":
+                provenance: dict = {
+                    "source": {
+                        "id": request["id"],
+                        "kind": entry.kind,
+                        "source": str(project.path.joinpath(*entry.relative)),
+                        "revision": request["revision"],
+                        "sha256": f"sha256:{digest(data)}",
+                    }
                 }
-            }
-            for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
-                bindings = []
-                for dependency, revision in selection:
-                    path = project.path.joinpath(*dependency.relative)
-                    bindings.append(
-                        {
-                            "id": self._entry_ids[dependency],
-                            "source": str(path),
-                            "revision": revision,
-                            "sha256": f"sha256:{inputs[path]}",
-                        }
-                    )
-                provenance[role] = bindings
+                for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
+                    bindings = []
+                    for dependency, revision in selection:
+                        path = project.path.joinpath(*dependency.relative)
+                        bindings.append(
+                            {
+                                "id": self._entry_ids[dependency],
+                                "source": str(path),
+                                "revision": revision,
+                                "sha256": f"sha256:{inputs[path]}",
+                            }
+                        )
+                    provenance[role] = bindings
+                values = (provenance, *values)
         if not self._reader.acquire(blocking=False):
             raise _busy()
         try:
             self._close_run_reader()
             result = inspect(
-                "preview", data, job, inputs, provenance, closing=self._closing
+                operation, data, job, inputs, *values, closing=self._closing
             )
             with self._changed:
                 if (
@@ -1065,6 +995,15 @@ class Workspace:
             return result
         finally:
             self._reader.release()
+
+    def preview(self, body: object) -> dict:
+        return self._inspect_draft(body, "preview", frozenset({"focus"}))
+
+    def preview_objects(self, body: object) -> dict:
+        return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS)
+
+    def preview_facts(self, body: object) -> dict:
+        return self._inspect_draft(body, "preview_facts", _FACT_OPTIONS, _SECTION)
 
     def save(self, body: object) -> dict:
         creating = isinstance(body, dict) and "name" in body

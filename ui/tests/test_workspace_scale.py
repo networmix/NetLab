@@ -135,7 +135,7 @@ def readers(monkeypatch):
 
         def view(self, operation, question, index, options):
             assert operation == "case"
-            assert options == {"focus": None, "resolve_delay": False}
+            assert options == {}
             result = case_view(self.run[question], index)
             if self.before_reply is not None:
                 self.before_reply()
@@ -222,116 +222,68 @@ def test_larger_byte_limit_applies_only_to_run_viewer(saved_run, readers, monkey
         workspace.close()
 
 
-def test_case_and_object_pages_forward_only_bounded_typed_selectors(
-    tmp_path, monkeypatch
-):
+def test_case_and_object_pages_forward_named_fields_as_sent(tmp_path, monkeypatch):
+    """Condition 17 in part: the route checks names; NetLab checks the values."""
     workspace = service.open_workspace(tmp_path)
     try:
         dispatch = Mock(return_value={"items": []})
         monkeypatch.setattr(workspace, "_view_run", dispatch)
         base = {"row_id": "row", "question": "placed"}
         assert workspace.cases_view({**base, "offset": 19900}) == {"items": []}
-        dispatch.assert_called_once_with(
-            "row", "cases", "placed", {"offset": 19900, "limit": 32}
-        )
+        dispatch.assert_called_once_with("row", "cases", "placed", {"offset": 19900})
 
         focus = {"kind": "wire", "id": ["wan", "a", "b"]}
-        workspace.case_view(
-            {**base, "case_index": 19900, "focus": focus, "resolve_delay": True}
-        )
-        dispatch.assert_called_with(
-            "row",
-            "case",
-            "placed",
-            19900,
-            {"focus": focus, "resolve_delay": True},
-        )
-        workspace.objects_view(
-            {
-                **base,
-                "case_index": 19900,
-                "focus": focus,
-                "affected": True,
-                "query": "wan",
-                "kind": "wire",
-                "offset": 40,
-                "limit": 64,
-            }
-        )
-        dispatch.assert_called_with(
-            "row",
-            "objects",
-            "placed",
-            19900,
-            {
-                "focus": focus,
-                "affected": True,
-                "query": "wan",
-                "kind": "wire",
-                "offset": 40,
-                "limit": 64,
-            },
-        )
-
-        workspace.facts_view(
-            {**base, "case_index": 19900, "section": "leaves", "offset": 32}
-        )
-        dispatch.assert_called_with(
-            "row",
-            "facts",
-            "placed",
-            19900,
-            {"section": "leaves", "offset": 32, "limit": 32},
-        )
-
-        for section, selected in (
-            ("carriers", focus),
-            ("segments", {"kind": "physical", "id": "duct"}),
+        group = {"holder": "pod[1]", "family": None, "site": None}
+        scope = {"kind": "domain", "address": "net"}
+        case = {"focus": focus, "scope": scope, "resolve_delay": True}
+        workspace.case_view({**base, "case_index": 19900, **case})
+        dispatch.assert_called_with("row", "case", "placed", 19900, case)
+        rows = {
+            "kind": "wire",
+            "query": "wan",
+            "focus": focus,
+            "ends": [group, {"kind": "node", "id": "a"}],
+            "group": group,
+            "affected": True,
+            "down": True,
+            "frame_focus": None,
+            "offset": 40,
+            "limit": 64,
+        }
+        workspace.objects_view({**base, "case_index": 19900, **rows})
+        dispatch.assert_called_with("row", "objects", "placed", 19900, rows)
+        for section in (
+            {"section": "load_scopes", "focus": None, "offset": 16},
+            {"section": "load_directions", "scope": scope, "limit": 64},
+            {"section": "carriers", "focus": focus},
         ):
-            workspace.facts_view(
-                {
-                    **base,
-                    "case_index": 19900,
-                    "section": section,
-                    "focus": selected,
-                }
-            )
-            dispatch.assert_called_with(
-                "row",
-                "facts",
-                "placed",
-                19900,
-                {"section": section, "focus": selected, "offset": 0, "limit": 32},
-            )
+            workspace.facts_view({**base, "case_index": 19900, **section})
+            dispatch.assert_called_with("row", "facts", "placed", 19900, section)
+
+        # Values that NetLab refuses still pass the route unchanged.
+        odd = {"kind": "folder", "limit": 65, "affected": 1, "focus": {"id": 1}}
+        workspace.objects_view({**base, "case_index": 19900, **odd})
+        dispatch.assert_called_with("row", "objects", "placed", 19900, odd)
 
         dispatch.reset_mock()
-        for request in ({"offset": True}, {"limit": 65}, {"limit": 0}, {"unknown": 1}):
-            with pytest.raises(WorkspaceError):
-                workspace.cases_view({**base, **request})
-        for request in (
-            {"case_index": False},
-            {"resolve_delay": 1},
-            {"focus": {"kind": "wire", "id": ["wan", "a"]}},
+        draft = {"id": "model", "text": "", "revision": "r"}
+        for route, request in (
+            (workspace.cases_view, {**base, "unknown": 1}),
+            (workspace.cases_view, {**base, "case_index": 0}),
+            (workspace.case_view, {**base, "case_index": False}),
+            (workspace.case_view, {**base, "case_index": 0, "section": "down"}),
+            (workspace.objects_view, {**base, "case_index": 0, "unknown": 1}),
+            (workspace.objects_view, {**base, "case_index": 0, **draft}),
+            (workspace.facts_view, {**base, "case_index": 0}),
+            (workspace.facts_view, {**base, "case_index": 0, "kind": "wire"}),
+            (workspace.preview_objects, {**draft, **base}),
+            (workspace.preview_facts, {**draft, "case_index": 0, "section": "x"}),
+            (workspace.preview_facts, draft),
+            (workspace.preview, {**draft, "scope": scope}),
         ):
-            with pytest.raises(WorkspaceError):
-                workspace.case_view({**base, "case_index": 19900, **request})
-        for request in ({"query": "x" * 1025}, {"affected": 1}, {"kind": "folder"}):
-            with pytest.raises(WorkspaceError):
-                workspace.objects_view({**base, "case_index": 19900, **request})
-        for request in (
-            {"section": "anything"},
-            {"offset": False},
-            {"limit": 65},
-            {"focus": None},
-            {"focus": focus},
-            {"section": "carriers"},
-            {"section": "segments", "focus": focus},
-            {"section": "carriers", "focus": {"kind": "physical", "id": "duct"}},
-        ):
-            with pytest.raises(WorkspaceError):
-                workspace.facts_view(
-                    {**base, "case_index": 19900, "section": "down", **request}
-                )
+            with pytest.raises(WorkspaceError) as error:
+                route(request)
+            assert (error.value.code, error.value.status) == ("invalid", 400)
         dispatch.assert_not_called()
     finally:
         workspace.close()

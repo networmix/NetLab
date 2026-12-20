@@ -1063,6 +1063,18 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     return _bounded({**view, "locations": _preview_locations(model, view["topology"])})
 
 
+def questions_view(model: Model) -> list[dict]:
+    """List a prepared model's questions in run order, each with its type."""
+    from netlab_model import question_order
+
+    table = model.questions
+    types = table.column("type")
+    return [
+        {"name": name, "type": types.value_at(int(table.rows((name,))[0]))}
+        for name in question_order(model)
+    ]
+
+
 def _preview_frame(graph: Graph, focus: Ref | None) -> Frame:
     return graph.frame(focus, full=graph.small, state=None)
 

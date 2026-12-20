@@ -54,11 +54,18 @@ _POST_ROUTES = {
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
+    "/api/v1/preview/objects": "preview_objects",
+    "/api/v1/preview/facts": "preview_facts",
     "/api/v1/save": "save",
     "/api/v1/jobs": "start",
     "/api/v1/compare": "compare",
 }
-_EDITOR_ROUTES = {"/api/v1/preview", "/api/v1/save"}
+_EDITOR_ROUTES = {
+    "/api/v1/preview",
+    "/api/v1/preview/objects",
+    "/api/v1/preview/facts",
+    "/api/v1/save",
+}
 _TERMINAL = {"cancelled", "completed", "failed"}
 
 Assets = dict[str, tuple[str, bytes]]
