@@ -7,7 +7,10 @@ environment](development.md) active. The inputs come from the
 ## Check a source before running
 
 Use `netlab check FILE` to validate a model and list its questions. Use
-`netlab --json check FILE` to include the topology.
+`netlab --json check FILE` to include the topology in the unbounded form
+of Python `topology_view(topology(model))`. Bounded frames, groups and
+attribute fields come from
+[`preview_topology_view`](python.md#inspect-a-prepared-topology).
 Add `--recipe` for a TopoGen recipe. Checking a recipe can run
 its build steps. Checking writes no run record and performs no solve.
 For example, use `netlab check tests/data/models/placement_diamond.yaml`.
@@ -157,9 +160,23 @@ first time study and run. The indices are zero-based positions in the
 checked collections for the selected question. A case's number inside
 its study can differ from its position in the outcome.
 
+With `--case`, the printed `case` holds the readings of Python
+`case_view(outcome, offset)`, without preview limits. Its `topology` is
+the unbounded form with the case effects, without a frame, `navigation`,
+groups or wire states. For those, use the
+[Python views](python.md#explore-a-checked-run). `run` and `build` request
+no directional loads, so a placement case reads `not_requested`. Other
+question kinds read `inapplicable` and a failed case `refused`. `inspect`
+selects no scope, so a record with loads in several scopes lists the
+scopes without rows. `--timeline` prints `timeline_view`, which refuses a run
+whose evidence exceeds one view. See
+[time runs and comparisons](python.md#time-runs-and-comparisons).
+
 Use [`netlab compare`](study_plan.md#compare-after-restart) with the
 original input grants, every planned record and the independently saved
 `--plan-sha256`. Standalone `inspect` needs just one published run.
+With `--json`, `data` is Python `comparison_view`: the rows, each pair's
+readings by metric with `delta` and `usable`, and the claims.
 
 ## Published records and exit codes
 

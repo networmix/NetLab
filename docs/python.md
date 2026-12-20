@@ -247,16 +247,43 @@ print(view["navigation"]["counts"])
 # {'physical': 0, 'nodes': 2, 'wires': 0, 'demands': 0}
 ```
 
+`questions_view(model)` lists the model's questions in run order, each
+as `{name, type}`.
+
+The view is a frame: the whole topology or a bounded neighborhood.
 `navigation.mode` is `full` or `neighborhood`. In either mode, `counts`
 describes the entire topology and `omitted` counts the objects outside the
-returned view, with keys `physical`, `nodes`, `wires` and `demands`.
-The full form returns the same topology as `topology_view(topology(model))`.
-A neighborhood has at most 18 physical objects, 18 nodes, 24 wires and
-8 demands. `navigation.focus` gives the reference at its center when one
-is available. A neighborhood can omit parts of carrier and segment lists
-and marks wire delays as `deferred`. Compare full counts and complete
-values from the same exact object references. Node IDs are addresses.
-Wire IDs include the link name and both endpoints in topology order.
+returned frame, with keys `physical`, `nodes`, `wires` and `demands`.
+The full mode requires at most 1024 objects, at most 8192 links between
+physical objects and the wires over them, and an estimated encoding within
+3 MiB. Per-object limits also apply, such as at most 96 wires and demands
+on a node and 64 carriers on a wire. A neighborhood has at most
+18 physical objects, 18 nodes, 24 wires and 8 demands around
+`navigation.focus`. Pass `focus={"kind": "node", "id": "A"}` to choose
+the center. Without it, a preview centers on the first demand endpoint
+or, without demands, on the first object.
+Node IDs are addresses. Wire IDs include the link name and both endpoints
+in topology order.
+
+In a neighborhood, the lists of a physical object (`children`,
+`segments`, `segment_of`, `nodes`, `wires`), a node's `wires` and
+`demands`, and a demand's endpoints keep only objects in the frame. A
+physical object counts its shortened lists in `omitted`, for example
+`{"segments": 3}`. Other references can name objects outside the frame:
+`site`, `holder` and `ends`, the first segment of a route with no segment
+in the frame, and a wire's carriers, of which it lists at most 16. Wire
+delays are `deferred`. `navigation.focus_details` gives the segment count
+of a focused physical object or the carrier count of a focused wire. Read
+the complete lists with
+`facts(model, section="segments", focus=physical_ref)` or
+`facts(model, section="carriers", focus=wire_ref)`.
+
+A frame adds fields to the topology form. Nodes get `group`, `role`,
+`tier` and `geo_location`. Physical objects get `geo_location`. Wires get
+`state` and `circuit_loss`, and their directions get `effects`. These
+case fields are null in a preview. The response also has `groups` and
+`parallels`. `topology_view(topology(model))` keeps the unbounded form
+without the frame fields. `netlab --json check` prints that form.
 
 #### Role, tier and geographic location
 
@@ -312,8 +339,7 @@ print([item["field"] for item in view["navigation"]["attributes"]["rejected"]])
 # ['attrs.tier', 'attrs.lon']
 ```
 
-The node named `leaf` has the declared role `spine`. The explicit full form
-`topology_view(topology(model))` keeps its fields and has none of these.
+The node named `leaf` has the declared role `spine`.
 
 `locations` gives a `ref`, `declaration` and `fields` for each visible node
 and wire. Only wires have field entries, for `via`, `metric` and `capacity`.
@@ -322,6 +348,32 @@ to the object's own declaration or field. A `shared` place can affect other
 objects. `unknown` indicates that the view lacks a usable place. A place gives
 `source`, `line`, `column` and a typed `key_path`. Bind the model's source
 name to a checked file and revision before offering navigation or editing.
+
+#### Groups and parallel wires
+
+A frame groups leaf nodes by declared families, never by names. A node's
+`group` key is `{holder, family, site}`. If a holder of the node is
+itself a member of a `count` or `expand` family, the nearest such holder
+gives `holder`, for example `plane-a/pod[1]`, and `family` is null.
+Otherwise, a member of a family of two or more nodes gets its holder and
+the family pattern, for example `leaf`. `site` is the node's site in both
+cases, so one family at two sites forms two groups. Other nodes have
+`group: null`.
+
+Each entry in `groups` has the `key`, a `label` (the holder or the family
+pattern) and `members` with the model's `total` and the frame's `shown`.
+`inside` counts the frame's wires between members. `between` counts the
+frame's wires to each other group or ungrouped node. In a case both also
+count `down` and `partial` wires. They describe only wires in the frame.
+
+`parallels` marks ×N. A `logical` entry has two or more model wires
+between one pair of nodes. A `physical` entry has two or more physical
+objects between one pair of places. At least one of them is in the frame,
+and `wires` gives their `total` and `shown` counts. A logical entry sums
+the configured capacity of its shown wires for each sender, and
+`capacity.complete` is false when some of them are outside the frame.
+Physical entries have no state. A group key is not an object. Use it as
+`objects(..., group=key)` or in `ends`, not as a `focus`.
 
 ## Follow and cancel a batch
 
@@ -379,23 +431,40 @@ Case offsets are zero-based in the question's full case list. Use the
 returned object reference for `focus`. A wire reference includes the
 link address and both endpoints.
 
-For large cases, the topology view carries `navigation` with its focus
-and omission counts. If a focused wire's delay is deferred, request
+`case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
+with `navigation`. A case gets the full mode only if its readings without
+load rows also fit in 768 KiB. Without `focus`, a neighborhood centers on
+the first cause that names a node or physical object, or on the first
+wire whose `state` is `down` or `partial`. It takes nodes with the `down`
+effect, physical objects cut by a cause and those wires first. If a
+focused wire's delay is deferred, request
 `case(..., focus=wire, resolve_delay=True)`. An omitted object can be
-found through search or related-object pages. For omitted case evidence,
-use `explorer.facts(question, offset, section="demand_readings")`.
-Choose a case-evidence section, such as `demand_readings` or `violations`,
-from `navigation.omitted`. The response carries `offset`, `total` and
-`items`. Increase the offset by the number of items returned to read
-the next page. Use the case's reading status to distinguish empty,
-unrequested and unavailable observations.
+found through search or related-object pages. The readings list at most
+8 causes within 4096 bytes and 96 rows in each of `down`, `drop`,
+`circuits`, `violations`, `demand_readings`, `delay_within` and `pairs`.
+`drained` keeps 96 for each drain kind. `leaves` keeps 8 for each listed
+demand and drops leaves with more than 64 endpoints. `navigation.omitted`
+counts the rest by section. Read them with
+`explorer.facts(question, offset, section="demand_readings")`.
+The response carries `offset`, `total` and `items`. Increase the offset
+by the number of items returned to read the next page.
+
+Each reading has a `status`. `observed` carries a value, and a measured
+zero is a value. `not_requested` was not requested from the run,
+`unavailable` has no value, `inapplicable` does not apply to the
+question or case, and `refused` marks a failed case. A `reason` explains
+the status when one is known.
 
 For the full ordered route, call `explorer.facts(question, offset,
 section="segments", focus=physical_ref)` with a physical object reference.
 For a wire, use `section="carriers", focus=wire` to read its ordered
 carriers and their configured circuit counts. Both sections start at
-ordinal zero. Segment pages preserve repeated segments. The other
-evidence sections use the case alone.
+ordinal zero. Segment pages preserve repeated segments. Only
+`load_directions` takes a `scope`, and only `load_scopes` takes a `focus`.
+That focus is the argument given to `case()`, `None` included, not
+`navigation.focus`, so the page counts the same frame. The reading's
+`loads.scopes.continuation` and `loads.continuation` already carry these
+arguments and the next offset. The other case sections take neither.
 
 Use `explorer.focus_context(selection)` to check a portable selection against
 the open publication. Supply its `row`, `content_sha256`, exact
@@ -438,6 +507,143 @@ When working with typed topology directly, keep `base = topology(model)`
 and use `base.with_case(case)` for cases from the same model instance.
 `base.wire_summary(wire_id)` provides directional capacities and
 metrics. Read `base.wires[wire_id]` when you also need exact delay.
+
+### Read frames and pages without a publication
+
+The module functions `case_view`, `objects` and `facts` read a live `run`
+outcome and a zero-based case offset. With `include_topology=True`,
+`case_view` returns a frame and takes the `focus`, `scope` and
+`resolve_delay` of `RunExplorer.case`. Without it, the readings have no
+frame and no preview limits, and load rows cover every direction of the
+selected scope. `objects` and `facts` take the keywords of the
+matching methods. `objects(model, ...)` and `facts(model, ...)` read a
+prepared model, without case filters and case sections. Each call
+rebuilds the topology. Keep a `RunExplorer` for repeated reads of a
+published run.
+
+```python
+from netlab_model import build_model
+
+from netlab import StaticSelection, run
+from netlab.views import case_view, facts, objects, preview_topology_view
+
+model = build_model({
+    "units": {"rate": "Gb/s", "resolution": 1},
+    "network": {
+        "nodes": {"leaf": {"count": 100}, "spine": {"count": 2}},
+        "links": {
+            "up": {"ends": ["leaf", "spine"], "capacity": 100},
+            "peer-1": {"ends": ["spine[1]", "spine[2]"], "capacity": 400},
+            "peer-2": {"ends": ["spine[1]", "spine[2]"], "capacity": 400},
+        },
+    },
+    "domains": {"net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}},
+    "demands": {"d": {"source": "leaf[1]", "destination": "leaf[2]", "rate": 30}},
+    "failures": {"cut": {"nodes": "spine[1]"}},
+    "questions": {"probe": {"type": "placement", "demands": "d", "failures": "cut"}},
+})
+navigation = preview_topology_view(model)["navigation"]
+print(navigation["mode"], navigation["omitted"]["nodes"])  # neighborhood 99
+leaf = {"holder": None, "family": "leaf", "site": None}
+print(objects(model, group=leaf)["total"])  # 100
+
+outcome = run(model, outputs=StaticSelection(loads=True))["probe"]
+view = case_view(outcome, 1, include_topology=True)
+print(view["navigation"]["effects"]["down"])
+# {'total': 102, 'shown': 18, 'outside': 84}
+print([(group["label"], group["members"]) for group in view["groups"]])
+# [('spine', {'total': 2, 'shown': 2}), ('leaf', {'total': 100, 'shown': 16})]
+(peers,) = view["parallels"]
+print(peers["ends"], peers["wires"], peers["down"])
+# ['spine[1]', 'spine[2]'] {'total': 2, 'shown': 2} 2
+page = objects(outcome, 1, kind="wire", down=True, offset=101, limit=1)
+(row,) = page["items"]
+print(page["total"], row["label"], row["state"], row["in_frame"])
+# 102 up (leaf[100] ↔ spine[1]) down False
+print(view["navigation"]["omitted"]["down"], facts(outcome, 1, section="down")["total"])
+# 7 103
+
+wire = {"kind": "wire", "id": ["up", "leaf[1]", "spine[2]"]}
+loads = case_view(outcome, 1, include_topology=True, focus=wire)["loads"]
+load = next(item for item in loads["value"] if item["direction"] == wire["id"])
+print(loads["scope"], load["amount"]["exact"], load["utilization"]["value"]["exact"])
+# {'kind': 'domain', 'address': 'net'} 30/1 3/10
+```
+
+Each spine has 100 leaf wires plus two peer wires, more than a full frame
+allows, so both frames are neighborhoods. The leaves form one group of 100
+and the spines one of 2. The peers are ×2. Removing `spine[1]` takes down
+its 102 wires, and 18 of them are in the frame. `objects` pages the whole
+model or case. Its rows give `ref`, `label`, `ends`, the wire `state` in
+a case and `in_frame`. The filters `kind`, `query`, `focus`, `group`,
+`ends`, `affected` and `down` combine, and `focus` keeps the objects
+related to one object. `frame_focus` filters nothing. It names the `focus`
+of the frame that `in_frame` refers to, and `None` is the frame without a
+focus. Reading rows never changes a frame. The case readings list 96 of
+the 103 down elements, the node and its wires. The `down` section pages
+all of them.
+
+A wire's `state` is `down` when both of its directions have the `down`
+effect, `partial` when exactly one has it and `up` otherwise.
+`directions[].effects` lists `down`, `drop`, `hard_drain` and
+`soft_drain`. `circuit_loss` lists `{carrier, circuits}` lost under the
+wire. A wire that loses circuits without a down direction stays `up`.
+`objects(..., affected=True)` finds it and `down=True` does not.
+`navigation.effects` gives `total`, `shown` and `outside` for down and
+partial wires, wires with circuit loss and down nodes. Each wire counts
+once.
+
+Each cause keeps `failure`, `effect` and `element` and adds `ref`. It
+names the node, physical object or wire of the element, or is null, for
+example for a domain. A cut of one direction also gives its `direction`.
+Use `ref` as a focus or as `objects(..., focus=ref)` to list the objects
+related to it.
+
+Only a placement case has loads. Another question kind reads
+`inapplicable` and a failed case `refused`. A placement case reads
+`not_requested` when its run or job did not request
+`StaticSelection(loads=True)` or `edge_flows=True`. A request does not
+make every question publish loads: see the publication flags under
+[Run model jobs in Python](#run-model-jobs-in-python). A load reading
+covers one forwarding scope `{kind, address}`, with kind `domain` or
+`mesh`. A case with one scope selects it. With several and no `scope=`,
+`value` is null and there are no rows, also without a frame. `scopes`
+lists them with the number of nonzero directions in the frame, or in the
+model without one. NetLab never adds scopes together. The rows cover
+the directions of the frame's wires. `direction` is
+`[link, sender, receiver]` and `wire` is its wire ID. `utilization` is the
+`amount` divided by the configured capacity, `basis: "configured"`, also
+after circuit loss. A zero capacity gives `unavailable` with reason
+`zero_capacity`. `coverage` counts the shown, received and missing
+directions. If the rows do not fit, `continuation` names the next page.
+`facts(..., section="load_directions", scope=scope)` pages every direction
+of the model in model order. A load is the total on a direction, not a
+demand's route. Placement demand rows also read `lost_capacity` and
+`lost_path`. For a replay they are `inapplicable`.
+
+A frame response is at most 3 MiB plus 768 KiB, its case readings at most
+768 KiB, an object page at most 768 KiB and an evidence page at most
+4 MiB minus 1024 bytes. A page `limit` is 1 to 64 rows. A page returns
+fewer rows when its bytes run out, and the next offset continues it. A
+frame, its readings or a single row that does not fit raises `ValueError`.
+
+### Time runs and comparisons
+
+`timeline_view(outcome, study_index, run_index)` reads one time run, as
+`netlab --json inspect --timeline` prints it. `covered` bounds the
+observation. `delivery.gaps` lists covered time without a delivery row,
+which is not zero delivery. Only `convergence`, the start of a certified
+stable interval, states stability. A return to full delivery does not
+([time runs](time_runs.md)). A view larger than 3 MiB plus 768 KiB raises
+`ValueError`, and the record keeps all evidence.
+
+`comparison_view(compare(plan, records), plan=plan)` gives what
+`netlab --json compare` prints. For each pair and scalar metric it gives
+both readings, `delta` as variant minus baseline in the metric unit, and
+`usable` with a `reason` code and `message`. Readings in different units
+have no `delta`, with reason `unit_mismatch`. Each claim also gives
+`planned` and `usable` pair counts. A record that does not match the plan
+refuses the whole comparison.
 
 ## Compose recipe steps
 
