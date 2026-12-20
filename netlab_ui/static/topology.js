@@ -4,6 +4,7 @@ const columnGap = 168;
 const stripGap = 108;
 const rowGap = 74;
 const margin = 52;
+const partGap = rowGap + 2 * margin / 3;
 
 function wireKey({ from, to }) {
   return JSON.stringify(from < to ? [from, to] : [to, from]);
@@ -90,7 +91,7 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
   const roots = neighbours.has(start) ? [start, ...neighbours.keys()] : neighbours.keys();
   const positions = new Map();
   const visited = new Set();
-  let top = margin;
+  const parts = [];
   for (const root of roots) {
     if (visited.has(root)) continue;
     const columns = [];
@@ -117,13 +118,57 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
         const members = column.slice(strip * stripRows, (strip + 1) * stripRows);
         const offset = (rows - members.length) * rowGap / 2;
         members.forEach((id, row) =>
-          positions.set(id, [left + strip * stripGap, top + offset + row * rowGap]));
+          positions.set(id, [left + strip * stripGap, margin + offset + row * rowGap]));
       }
       left += columnGap + (strips - 1) * stripGap;
     }
-    top += rows * rowGap + 2 * margin / 3;
+    parts.push(queue.map(([id]) => id));
+  }
+  if (parts.length > 1) {
+    packParts(parts, positions, edgeCurves(edges, positions, bypasses, focused).curves, edges, aspect);
   }
   return { positions, ...edgeCurves(edges, positions, bypasses, focused) };
+}
+
+// Unconnected parts move whole into rows, so a fit is not limited by one tall column.
+function packParts(parts, positions, curves, edges, aspect) {
+  const partOf = new Map(parts.flatMap((ids, index) => ids.map(id => [id, index])));
+  const points = parts.map(ids => ids.map(id => positions.get(id)));
+  for (const { id, from } of edges) points[partOf.get(from)].push(...curves.get(id));
+  const boxes = points.map(bounds);
+  const widths = boxes.map(({ left, right }) => right - left);
+  function arrange(limit) {
+    const slots = [];
+    let x = 0, y = 0, rowHeight = 0, width = 0;
+    boxes.forEach(({ top, bottom }, index) => {
+      if (x > 0 && x + widths[index] > limit + 1e-6) {
+        y += rowHeight + partGap;
+        x = rowHeight = 0;
+      }
+      slots.push([x, y]);
+      width = Math.max(width, x + widths[index]);
+      rowHeight = Math.max(rowHeight, bottom - top);
+      x += widths[index] + partGap;
+    });
+    return { slots, width, height: y + rowHeight };
+  }
+  // The fit of the plan; width plus height bounds the projection, which must not grow past the column.
+  const fit = ({ width, height }) => Math.min(aspect / Math.max(1, width), 1 / Math.max(1, height));
+  const column = arrange(0);
+  const total = widths.reduce((sum, width) => sum + width, (parts.length - 1) * partGap);
+  let best = column;
+  for (let rows = Math.min(parts.length - 1, Math.ceil(2 * Math.sqrt(parts.length))); rows >= 1; rows--) {
+    const next = arrange(total / rows);
+    if (next.width + next.height <= column.width + column.height && fit(next) > fit(best)) best = next;
+  }
+  parts.forEach((ids, index) => {
+    const dx = boxes[0].left + best.slots[index][0] - boxes[index].left;
+    const dy = boxes[0].top + best.slots[index][1] - boxes[index].top;
+    for (const id of ids) {
+      const [x, y] = positions.get(id);
+      positions.set(id, [x + dx, y + dy]);
+    }
+  });
 }
 
 function interpolate(a, b, t) {
