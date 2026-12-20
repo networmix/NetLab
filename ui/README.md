@@ -131,8 +131,18 @@ the full destination before choosing **Save**. If the folder has changed,
 return to the intended folder in **Project files**, check the location again,
 and retry. The draft stays open.
 
-**Model**, **Split** and **Network** share one draft. **Show network** and
-**Show source** switch the active pane in narrow Split. **Find in text**
+An open source stays on the left while you choose the view beside it:
+**Network** shows its preview, **Results** shows batch progress, run results
+and batch settings, and **Case**, **Timeline** and **Compare** show the
+selected run. Changing the view keeps the draft, its selection and its check.
+Drag the separator, or focus it and use the arrow keys, **Home** and **End**,
+to change the width of the source. **Project files** closes when a source
+opens; open it again from its summary and close it with **Escape**.
+
+**Model**, **Split** and **Network** share one draft. **Network** shows its
+preview across the work area in place of the chosen view. In Split up to 768 px
+wide, one side shows at a time: **Show source** and the button named after
+the chosen view, such as **Show case**, switch it. **Find in text**
 searches the whole draft, including folded text. **Find topology objects**
 searches the accepted view by name or endpoint. The object picker preserves
 the wire name and both endpoints even where the diagram uses shorter labels.
@@ -172,8 +182,10 @@ and select it again. If the main source changes, use **Reopen source**.
 You can run all questions from an already saved file without first previewing it.
 
 Open a saved record from **Project files** or from **Artifacts** in the project
-menu. Opening a record asks before discarding an unsaved draft. Canceling or
-failing to open the record leaves that draft available for editing.
+menu. Opening a record or another file asks before discarding an unsaved
+draft; changing the view does not. Canceling or failing to open the record
+leaves that draft available for editing. While a save, an open or a batch
+start is in progress, the view stays until it finishes.
 
 **Run provenance** attributes answers to their checked record. Expand
 **Details** to compare input bytes in role and order, input paths and the

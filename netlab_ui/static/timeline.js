@@ -421,7 +421,6 @@ export function mount(root, context) {
       element("label", { class: "field-label" }, "Time run", run)), result);
 
   let project;
-  let projectEpoch;
   let rowId = null;
   let revoked = false;
   let detail;
@@ -504,7 +503,7 @@ export function mount(root, context) {
     const rows = next?.rows ?? [];
     const selected = rows.find(item => item.id === selection.row);
     choices(row, rows.map(item => [item.id, item.name]), selected?.id, "Choose a run record");
-    const sameOpening = projectEpoch === context.projectEpoch && rowId === selected?.id;
+    const sameOpening = rowId === selected?.id;
     if (revoked && sameOpening) return;
     if (!retry && sameOpening && (project === next || detail && recordKey(detail) === recordKey(selected))) {
       project = next;
@@ -512,7 +511,6 @@ export function mount(root, context) {
       return;
     }
     project = next;
-    projectEpoch = context.projectEpoch;
     rowId = selected?.id;
     revoked = false;
     rowRequest?.abort();
@@ -561,6 +559,8 @@ export function mount(root, context) {
       study_index: Number(study.value), run_index: Number(run.value),
     },
   }), { signal });
+  // A replaced project opens its selection afresh, even when the row id is the same.
+  context.on("project", () => { rowId = null; });
   context.onSelectionChange(update);
   context.onRecordLost(error => {
     const active = document.activeElement;

@@ -1,9 +1,9 @@
 .project-view {
   display: grid;
   grid-template-columns: minmax(188px, 210px) minmax(0, 1fr);
-  min-height: calc(100dvh - 54px);
   align-items: start;
 }
+.workspace-main[data-view="project"] > .project-view { min-height: 100%; }
 
 .project-view:has(> .project-files-disclosure:not([open])) { grid-template-columns: auto minmax(0, 1fr); }
 .project-view h2, .project-view h3, .project-view h4 { margin: 0 0 8px; line-height: 1.25; }
@@ -277,11 +277,9 @@
   align-items: start;
   min-width: 0;
 }
-.project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .project-source-panel, .project-source-host, .project-preview { min-width: 0; }
 .project-source-inputs { display: flex; flex-wrap: wrap; column-gap: var(--space-3); margin-block-start: 5px; }
 .project-source-inputs details[open] { flex-basis: 100%; }
-.project-source-panes[data-mode="split"] .project-preview { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; }
 .project-preview-counts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -355,16 +353,102 @@
   .project-files-disclosure > summary { padding: 6px 12px; }
   .project-view .project-file-list { max-height: 25dvh; }
   .project-view .project-work { padding: 10px; }
-  .project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 768px) {
   .project-view .project-job-actions { margin-inline-start: 0; }
-  .project-source-panes[data-mode="split"] { grid-template-columns: minmax(0, 1fr); }
-  .project-source-panes[data-mode="split"] .project-preview { border-inline-start: 0; padding-inline-start: 0; }
   .project-source-label { flex-basis: 100%; }
   .project-editor-heading, .project-view-controls { gap: 4px 6px; }
   .project-editor-heading .action { font-size: 13px; padding-inline: 7px; }
   .project-preview-counts { grid-template-columns: 1fr 1fr; }
   .project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas { height: clamp(140px, 46vw, 212px); }
+}
+
+.project-results-pane { display: grid; gap: var(--space-3); min-width: 0; }
+.project-no-source { display: none; }
+.project-status-fields { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-block: 4px; }
+.project-status-fields > .model-editor-status { margin: 0; }
+
+/* Without an open source, Project keeps its files and results, and other views take the whole area. */
+[data-project-panel="network"] .project-view:not(:has(.project-source-panes:not([hidden]))) .project-no-source { display: block; }
+.workspace-main:not([data-view="project"]) > .project-view:not(:has(.project-source-panes:not([hidden]))) { display: none; }
+
+/* Network preview and Results are panels of Project; another view replaces both. */
+.workspace-main:not([data-view="project"]) .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
+.workspace-main:not([data-view="project"]) .project-source-panes .project-preview,
+[data-project-panel="network"] .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
+[data-project-panel="results"] .project-source-panes .project-preview { display: none; }
+.workspace-main:has(.project-source-panes[data-mode="model"]) .project-results-pane { display: none; }
+
+@media (max-width: 768px) {
+  .workspace-main:has(.project-source-panes[data-mode="split"][data-compact-panel="source"]) .project-results-pane { display: none; }
+}
+
+/* An open source fills the work area: text on the left, the chosen view on the right. */
+@media (min-width: 769px) {
+  .workspace-main > .project-view:has(.project-source-panes:not([hidden])),
+  .project-work:has(.project-source-panes:not([hidden])),
+  .project-work:has(.project-source-panes:not([hidden])) > .project-editor,
+  .project-source-panes:not([hidden]) { display: contents; }
+  .project-view:has(.project-source-panes:not([hidden])) > .project-files-disclosure {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-start: 8px;
+    z-index: 3;
+    width: min(300px, 80vw);
+    max-height: calc(100% - 12px);
+    overflow: auto;
+    background: transparent;
+  }
+  .project-view:has(.project-source-panes:not([hidden])) > .project-files-disclosure > summary {
+    width: max-content;
+    border: 0;
+    background: var(--surface);
+  }
+  .project-view:has(.project-source-panes:not([hidden])) > .project-files-disclosure[open] .project-sidebar {
+    border: 1px solid var(--line);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  }
+  .project-editor:has(.project-source-panes:not([hidden])) > :is(.project-editor-heading, .project-toolbar-status, .project-notices) {
+    grid-column: 1 / -1;
+    margin-inline: 12px;
+  }
+  .project-editor:has(.project-source-panes:not([hidden])) > .project-editor-heading {
+    padding: 6px 0 6px 118px;
+    border-block-end: 1px solid var(--line);
+  }
+  .project-editor:has(.project-source-panes:not([hidden])) > .project-toolbar-status { margin-block: 2px; }
+  .project-editor:has(.project-source-panes:not([hidden])) > .project-status-fields {
+    position: fixed;
+    inset-block-end: 0;
+    inset-inline-start: 0;
+    z-index: 2;
+    max-width: 52vw;
+    min-height: 28px;
+    margin: 0;
+    padding: 3px 16px;
+    align-items: center;
+  }
+  .project-source-panes:not([hidden]) > *, .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane {
+    grid-row: 4;
+    min-height: 0;
+    margin: 0;
+    padding: 8px 12px;
+    overflow: auto;
+  }
+  .project-source-panes:not([hidden]) > .project-source-panel { grid-column: 1; display: flex; flex-direction: column; }
+  .project-source-panes:not([hidden]) > .project-preview,
+  .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane { grid-column: 3; align-content: start; }
+  .project-source-panes[data-mode="model"] > .project-source-panel,
+  .project-source-panes[data-mode="network"] > .project-preview,
+  .project-work:has(.project-source-panes[data-mode="network"]) > .project-results-pane { grid-column: 1 / -1; }
+  .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane > .project-panel { border: 0; border-radius: 0; padding: 0; }
+  .project-source-panel > .project-source-host, .project-source-host > .model-editor {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .project-source-host .model-editor-input { flex: 1 1 auto; min-height: 0; }
+  .project-source-host .model-editor-input .cm-editor { height: 100%; max-height: none; }
 }

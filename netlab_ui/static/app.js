@@ -7,7 +7,7 @@ import { mount as mountTimeline } from "./timeline.js";
 
 const views = [
   { id: "project", label: "Project", mount: mountProject },
-  { id: "cases", label: "Case explorer", mount: mountCases },
+  { id: "cases", label: "Case explorer", text: "Case", mount: mountCases },
   { id: "timeline", label: "Timeline", mount: mountTimeline },
   { id: "compare", label: "Compare", mount: mountCompare },
 ];
@@ -35,6 +35,7 @@ export function createWorkspace(root, views, transport) {
   const toolbar = root.querySelector("#workspace-project");
   const navigation = root.querySelector("#workspace-nav");
   const main = root.querySelector("#workspace-main");
+  const footer = root.querySelector("#workspace-footer");
   const statusLine = root.querySelector("#workspace-status");
   const exampleStatus = root.querySelector("#workspace-example");
   const change = new EventTarget();
@@ -47,6 +48,7 @@ export function createWorkspace(root, views, transport) {
   let cleanup;
   let draftGuard;
   let projectOpen;
+  let projectRoot;
   let project;
   // Each accepted command takes the next number; a reply to an older number is not applied.
   let epoch = 0;
@@ -60,8 +62,47 @@ export function createWorkspace(root, views, transport) {
 
   const entries = new Map(views.map(view => [
     view.id,
-    { ...view, button: element("button", { class: "workspace-link", type: "button" }, view.label) },
+    { ...view, button: element("button", {
+      class: "workspace-link", type: "button", "aria-label": view.text ? view.label : null,
+    }, view.text ?? view.label) },
   ]));
+  // Network preview and Results choose the right-hand panel of Project.
+  const panels = new Map([["network", "Network preview", "Network"], ["results", "Results", "Results"]].map(
+    ([id, label, text]) => [id, element("button", {
+      class: "workspace-link workspace-panel", type: "button", "aria-label": label === text ? null : label,
+    }, text)]));
+  // The view beside an open source; Project itself stays mounted.
+  const view = element("div", { class: "workspace-view" });
+  const separator = element("div", {
+    class: "workspace-separator", role: "separator", tabindex: "0", "aria-orientation": "vertical",
+    "aria-label": "Resize source and view", "aria-valuemin": "25", "aria-valuemax": "75",
+  });
+
+  function markPanels() {
+    for (const [id, button] of panels) {
+      button.setAttribute("aria-pressed", String(active === "project" && main.dataset.projectPanel === id));
+    }
+  }
+
+  // The visible name of the view beside the source.
+  function shownView() {
+    return active === "project" ? panels.get(main.dataset.projectPanel).textContent : entries.get(active).button.textContent;
+  }
+
+  function showPanel(id, approved = false) {
+    if (!switchView("project", {}, approved, !approved)) return false;
+    main.dataset.projectPanel = id;
+    markPanels();
+    change.dispatchEvent(new Event("view"));
+    return true;
+  }
+
+  // The share of the width taken by the source, in percent.
+  function resize(value) {
+    const share = Math.min(75, Math.max(25, Math.round(value)));
+    separator.setAttribute("aria-valuenow", String(share));
+    main.style.setProperty("--source-share", `${share}%`);
+  }
 
   function status(message, { error = false } = {}) {
     statusLine.textContent = message;
@@ -180,6 +221,7 @@ export function createWorkspace(root, views, transport) {
     return true;
   }
 
+  // "view-change" keeps the open document; other reasons may replace it.
   function canLeave(reason = "navigation") {
     return draftGuard?.({ reason }) !== false;
   }
@@ -189,7 +231,7 @@ export function createWorkspace(root, views, transport) {
   }
 
   function select(patch) {
-    if (changesProjectOrRow(patch) && !canLeave()) return;
+    if (changesProjectOrRow(patch) && !canLeave("view-change")) return;
     applySelection(patch);
   }
 
@@ -200,47 +242,62 @@ export function createWorkspace(root, views, transport) {
   function switchView(id, patch, approved = false, isCommand = false) {
     const entry = entries.get(id);
     if (!entry) throw new RangeError(`Unknown workspace view: ${id}`);
-    if (!approved && (active !== id || changesProjectOrRow(patch)) &&
-      !canLeave(active === id ? "navigation" : "view-change")) return;
+    // The one refusal for a person's choice of view or panel, before its command.
+    if (!approved && !canLeave("view-change")) return false;
     if (isCommand) command();
     if (active === id) {
       applySelection(patch);
-      return;
+      return true;
     }
 
     const restoreFocus = active !== undefined;
     lifetime?.abort();
-    exampleLifetime?.abort();
-    exampleStatus.replaceChildren();
+    lifetime = undefined;
+    exampleStatus.hidden = id !== "cases";
     cleanup?.();
     cleanup = undefined;
-    draftGuard = undefined;
-    projectOpen = undefined;
     applySelection({ caseLink: null, ...patch });
     active = id;
+    main.dataset.view = id;
     if (!selection.caseLink) checkedRecord = undefined;
     renderCaseProvenance();
     for (const [name, item] of entries) {
       if (name === id) item.button.setAttribute("aria-current", "page");
       else item.button.removeAttribute("aria-current");
     }
-
-    const outlet = element("section", { class: "view", "aria-label": entry.label });
-    main.replaceChildren(...(id === "cases" ? [caseProvenance, outlet] : [outlet]));
+    markPanels();
     status("");
-    lifetime = new AbortController();
-    const { signal } = lifetime;
+    if (!projectRoot) {
+      projectRoot = element("section", { class: "view", "aria-label": entries.get("project").label });
+      main.replaceChildren(projectRoot, separator, view);
+      entries.get("project").mount(projectRoot, viewContext("project", new AbortController().signal));
+    }
+
+    let outlet = projectRoot;
+    if (id !== "project") {
+      outlet = element("section", { class: "view", "aria-label": entry.label });
+      view.replaceChildren(...(id === "cases" ? [caseProvenance, outlet] : [outlet]));
+      lifetime = new AbortController();
+      cleanup = entry.mount(outlet, viewContext(id, lifetime.signal));
+    } else {
+      view.replaceChildren();
+    }
+    change.dispatchEvent(new Event("view"));
+    if (restoreFocus && !outlet.contains(root.activeElement)) {
+      main.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function viewContext(id, signal) {
     const lifetimeSignal = current => current ? AbortSignal.any([signal, current]) : signal;
-    window.addEventListener("beforeunload", event => {
-      if (canLeave("unload")) return;
-      event.preventDefault();
-      event.returnValue = true;
-    }, { signal });
-    cleanup = entry.mount(outlet, {
+    return {
       get selection() { return selection; },
       get project() { return project; },
       get opening() { return opening; },
       get foreign() { return foreign; },
+      // The job whose progress the shell already follows.
+      get following() { return exampleJob?.id; },
       command,
       open: operation,
       get draftEvidence() { return draftEvidence; },
@@ -253,11 +310,16 @@ export function createWorkspace(root, views, transport) {
       onDraftEvidence(listener) {
         change.addEventListener("draft-evidence", () => listener(draftEvidence), { signal });
       },
-      // The shell's "opening", "project" and "stale" events.
+      // The shell's "opening", "project", "stale", "view" and "job" events.
       on(event, listener) {
         change.addEventListener(event, listener, { signal });
       },
       handleProjectOpen(handler) { projectOpen = handler; },
+      // The name of the view beside the source, and an event when the person chooses one.
+      get view() { return shownView(); },
+      footer,
+      // Shows a Project panel; an approved step of an open or a start skips the refusal.
+      showPanel,
       setProject(data, options, approved = false) {
         const sameProject = data.location === project?.location;
         const target = data.selection?.row_id ?? data.rows[0]?.id ?? null;
@@ -323,11 +385,7 @@ export function createWorkspace(root, views, transport) {
         return transport.stream(path, { signal: lifetimeSignal(options.signal) });
       },
       signal,
-    });
-    if (restoreFocus && !outlet.contains(root.activeElement)) {
-      main.focus({ preventScroll: true });
-    }
-    if (id === "cases" && exampleJob) watchExample();
+    };
   }
 
   function renderCaseProvenance() {
@@ -383,7 +441,8 @@ export function createWorkspace(root, views, transport) {
     if (followExample || !sameProject || replacedJob) {
       exampleLifetime?.abort();
       exampleJob = followExample && running.has(data.job?.status) ? data.job : null;
-      if (exampleJob && active === "cases") watchExample();
+      if (exampleJob) watchExample();
+      else exampleStatus.replaceChildren();
     }
   }
 
@@ -406,6 +465,7 @@ export function createWorkspace(root, views, transport) {
     exampleStatus.replaceChildren(label, cancel, retry, error);
     function show(snapshot) {
       exampleJob = snapshot;
+      change.dispatchEvent(new CustomEvent("job", { detail: snapshot }));
       const row = snapshot.rows.find(item => item.state === "started");
       label.textContent = row
         ? `${row.name} · ${row.stage ?? row.state}`
@@ -440,7 +500,7 @@ export function createWorkspace(root, views, transport) {
         exampleLifetime.abort();
         exampleStatus.replaceChildren();
         replaceProject(updated);
-        openSelectedView();
+        if (active === "cases") openSelectedView();
         if (snapshot.status !== "completed") {
           status(snapshot.reason ?? `Example ${snapshot.status}`, { error: snapshot.status === "failed" });
         }
@@ -485,38 +545,11 @@ export function createWorkspace(root, views, transport) {
       status("Open failed", { error: true });
     }
 
-    async function open(body, file, button) {
-      if (projectOpen) {
-        return projectOpen(body, file, button, { showOpenFailure, focusMenu: () => toolbar.querySelector("summary").focus() });
-      }
-      if (!canLeave("open")) return;
-      const activation = Object.hasOwn(body, "example");
-      const preserveSelection = !activation && file.kind !== "run";
-      alert.replaceChildren();
-      status("Opening…");
-      const { signal } = projectLifetime;
-      const failed = await operation(async () => {
-        try {
-          const updated = await call("/open", body, { signal });
-          if (signal.aborted) return false;
-          replaceProject(updated, { preserveSelection, followExample: activation, activation: !preserveSelection });
-          if (!preserveSelection) openSelectedView(true);
-          status("");
-          toolbar.querySelector("summary").focus();
-          return false;
-        } catch (error) {
-          if (!signal.aborted) showOpenFailure(error);
-          return !signal.aborted;
-        }
-      });
-      if (failed) button.focus();
-    }
-
     function openButton(label, body, file) {
       const button = element("button", { class: "action", type: "button" }, label);
       button.addEventListener("click", () => {
         alert.replaceChildren();
-        open(body, file, button);
+        projectOpen(body, file, button, { showOpenFailure, focusMenu: () => toolbar.querySelector("summary").focus() });
       });
       return button;
     }
@@ -550,7 +583,33 @@ export function createWorkspace(root, views, transport) {
   for (const [id, entry] of entries) {
     entry.button.addEventListener("click", () => navigate(id));
   }
-  navigation.replaceChildren(...Array.from(entries.values(), entry => entry.button));
+  for (const [id, button] of panels) button.addEventListener("click", () => showPanel(id));
+  const [projectButton, ...viewButtons] = Array.from(entries.values(), entry => entry.button);
+  navigation.replaceChildren(projectButton, panels.get("network"), ...viewButtons, panels.get("results"));
+  main.dataset.projectPanel = "network";
+  resize(43);
+  separator.addEventListener("keydown", event => {
+    const now = Number(separator.getAttribute("aria-valuenow"));
+    const next = { ArrowLeft: now - 2, ArrowRight: now + 2, Home: 25, End: 75 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    resize(next);
+  });
+  separator.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    separator.setPointerCapture(event.pointerId);
+    const move = moved => {
+      const box = main.getBoundingClientRect();
+      resize((moved.clientX - box.left) / box.width * 100);
+    };
+    separator.addEventListener("pointermove", move);
+    separator.addEventListener("lostpointercapture", () => separator.removeEventListener("pointermove", move), { once: true });
+  });
+  window.addEventListener("beforeunload", event => {
+    if (canLeave("unload")) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
 
   return { navigate, status, setProject: replaceProject, openSelectedView };
 }

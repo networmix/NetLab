@@ -229,7 +229,7 @@ export function mount(root, context) {
   const newModel = button("New model", () => {
     if (!editor.busy && editor.leave()) {
       followDemo = false;
-      if (narrow.matches) fileDisclosure.open = false;
+      fileDisclosure.open = false;
       editor.open({ kind: "model", text: "" });
     }
   });
@@ -239,11 +239,16 @@ export function mount(root, context) {
   const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
     locationDetails, newModel, newModelHint, batchColumn, files,
     field("Examples", examples), openExample, problem);
-  const narrow = window.matchMedia("(max-width: 1150px)");
   const fileDisclosure = details("Project files", sidebar);
   fileDisclosure.className = "project-files-disclosure";
   fileDisclosure.open = true;
   const fileSummary = fileDisclosure.querySelector("summary");
+  // Over an open source the list closes with Escape and returns focus to its summary.
+  fileDisclosure.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !fileDisclosure.open || !editor.source) return;
+    fileDisclosure.open = false;
+    fileSummary.focus();
+  });
 
   const stateFilter = element("select", {});
   const coordinateFilter = element("select", {});
@@ -330,32 +335,29 @@ export function mount(root, context) {
     },
   });
 
-  narrow.addEventListener("change", () => {
-    if (narrow.matches && editor.source) {
-      const focusedFile = sidebar.contains(document.activeElement);
-      fileDisclosure.open = false;
-      if (focusedFile) fileSummary.focus({ preventScroll: true });
-    } else if (!narrow.matches) {
-      fileDisclosure.open = true;
-    }
-  }, { signal: context.signal });
+  const noSource = element("p", { class: "project-muted project-no-source" },
+    "Open a model in Project files to preview its network.");
+  // The batch in the status line: its state, and a way to its progress.
+  const jobLink = button("", () => showResults(root.querySelector("#project-progress-heading")), "project-job-link");
+  jobLink.hidden = true;
+  context.footer.prepend(jobLink);
 
   root.replaceChildren(fileDisclosure, element("div", { class: "project-work" },
-    editor.root, jobArea,
-    element("section", { class: "project-panel", "aria-labelledby": "project-results-heading" },
-      heading("Results", "project-results-heading"), filters, rowsArea, inspected),
-    planArea, batch));
+    editor.root, element("div", { class: "project-results-pane" }, noSource, jobArea,
+      element("section", { class: "project-panel", "aria-labelledby": "project-results-heading" },
+        heading("Results", "project-results-heading"), filters, rowsArea, inspected),
+      planArea, batch)));
 
+  // Changing the view keeps the source; work in flight still holds the workspace.
   context.beforeLeave(({ reason }) => {
-    if (selectionNotice() || starting || editor.saving) return false;
-    if (context.opening) return false;
+    if (selectionNotice() || starting || cancelling || editor.saving || context.opening) return false;
+    if (reason === "view-change") return true;
     if (reason === "unload") return !editor.dirty();
-    if (!editor.leave()) return false;
-    if (reason === "view-change") editor.discardDraftEvidence();
-    return true;
+    return editor.leave();
   });
   context.onDraftEvidence(evidence => showRecordNotice(relationship, inspectedRecord, evidence));
   context.on("opening", flushRefresh);
+  context.on("job", event => accept(event.detail));
   context.handleProjectOpen(openEntry);
   context.onSelectionChange(() => {
     if (context.project !== project) {
@@ -365,6 +367,11 @@ export function mount(root, context) {
     markSelectedRun();
   });
   context.onPlanChange(renderPlan);
+
+  // Results opens before its target takes focus.
+  function showResults(target) {
+    if (context.showPanel("results", true)) target?.focus();
+  }
 
   function report(error) {
     if (context.signal.aborted) return;
@@ -782,7 +789,7 @@ export function mount(root, context) {
     inspected.hidden = false;
     const title = element("h3", { tabindex: "-1" }, row.name);
     inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "");
-    title.focus();
+    showResults(title);
     load();
 
     async function load() {
@@ -895,6 +902,7 @@ export function mount(root, context) {
     auxiliarySelections.clear();
     inputRefusals.clear();
     batchError.hidden = true;
+    fileDisclosure.open = true;
     stateFilter.value = coordinateFilter.value = "";
     syncSelection();
     closeInspection();
@@ -981,7 +989,7 @@ export function mount(root, context) {
       try {
         const source = await context.request("/source", { id: file.id });
         const opening = editor.open(source);
-        if (narrow.matches) fileDisclosure.open = false;
+        fileDisclosure.open = false;
         await opening;
         return editor;
       } catch (error) {
@@ -1008,6 +1016,7 @@ export function mount(root, context) {
         if (record) {
           editor.discardDraftEvidence();
           editor.open(null, { keepEvidence: true });
+          fileDisclosure.open = true;
         }
         updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
         if (menu && switchesSelection) {
@@ -1019,15 +1028,15 @@ export function mount(root, context) {
         if (active(job)) connect();
         if (example) {
           if (!active(job)) maybeOpenDemo();
-          else root.querySelector("#project-progress-heading").focus();
+          else showResults(root.querySelector("#project-progress-heading"));
         } else if (file.kind === "plan") {
-          root.querySelector("#project-plan-heading")?.focus();
+          showResults(root.querySelector("#project-plan-heading"));
         } else if (file.kind === "folder") {
           fileSummary.focus({ preventScroll: true });
         } else {
           const row = data.rows.find(item => item.id === data.selection?.row_id);
           if (row) inspectRow(row, data.selection.question);
-          else root.querySelector("#project-results-heading").focus();
+          else showResults(root.querySelector("#project-results-heading"));
         }
         if (menu) {
           context.status("");
@@ -1069,7 +1078,7 @@ export function mount(root, context) {
       job = started;
       renderJob();
       connect();
-      root.querySelector("#project-progress-heading").focus();
+      showResults(root.querySelector("#project-progress-heading"));
       refreshProject();
     } catch (error) {
       job = previous;
@@ -1098,7 +1107,7 @@ export function mount(root, context) {
   progressActions.append(cancel, reconnect, refresh);
 
   function renderJob() {
-    jobArea.hidden = !job;
+    jobArea.hidden = jobLink.hidden = !job;
     editor.setBlocked(active(job) || starting);
     if (!job) return;
     const status = readable(job.status);
@@ -1117,6 +1126,9 @@ export function mount(root, context) {
     ].filter(Boolean).join(" · ");
     if (jobNote.textContent !== note) jobNote.textContent = note;
     jobNote.hidden = !note;
+    const summary = ["Batch", status, count, disconnected ? (streamError || "Progress connection closed") : ""]
+      .filter(Boolean).join(" · ");
+    if (jobLink.textContent !== summary) jobLink.textContent = summary;
     if (jobDetails.open) renderJobDetails();
     cancel.hidden = !active(job);
     cancel.disabled = cancelling || job.status !== "running";
@@ -1160,14 +1172,15 @@ export function mount(root, context) {
     renderJob();
     if (!active(snapshot)) {
       stopWatching();
-      refreshProject();
+      // The shell reads the project when a job it follows ends.
+      if (context.following !== snapshot.id) refreshProject();
     } else if (snapshot.rows.some(row => row.state === "published" && !published.has(row.id))) {
       refreshProject();
     }
   }
 
   async function connect(retry = false) {
-    if (!active(job) || watch) return;
+    if (!active(job) || watch || context.following === job.id) return;
     clearTimeout(retryTimer);
     const operation = new AbortController();
     watch = operation;
@@ -1212,7 +1225,7 @@ export function mount(root, context) {
   }
 
   updateProject(project, { publish: false });
-  if (active(job)) {
+  if (active(job) && context.following !== job.id) {
     connect();
     refreshProject();
   }

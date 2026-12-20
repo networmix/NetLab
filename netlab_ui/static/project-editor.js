@@ -65,14 +65,17 @@ export function createEditor(context, {
   const preview = createPreview({ button, signal: context.signal, reveal });
   const panels = element("div", { class: "project-source-panes" }, sourcePanel, preview.root);
   const heading = element("div", { class: "project-editor-heading" },
-    element("div", { class: "project-source-label" }, title, fileState),
+    element("div", { class: "project-source-label" }, title),
     element("div", { class: "project-view-controls" }, modeGroup, compactToggle),
     element("div", { class: "project-source-actions" },
       element("div", { role: "group", "aria-label": "Source actions" }, previewButton, save), run));
-  const toolbarStatus = element("div", { class: "project-toolbar-status" }, info, sourceDetails, batchNotice);
+  const toolbarStatus = element("div", { class: "project-toolbar-status" }, sourceDetails, batchNotice);
+  // Syntax, model check and draft state, shown in the status line.
+  const statusFields = element("div", { class: "project-status-fields" }, info, fileState);
   const root = element("section", { class: "project-panel project-editor", "aria-label": "Source workbench", hidden: "" },
-    heading, toolbarStatus, reopen, showDiagnostic, placeNotice, errorBox, batchError, panels);
-  const compact = window.matchMedia("(max-width: 760px)");
+    heading, toolbarStatus, element("div", { class: "project-notices" }, reopen, showDiagnostic, placeNotice, errorBox, batchError),
+    statusFields, panels);
+  const compact = window.matchMedia("(max-width: 768px)");
 
   let source;
   let editor;
@@ -132,13 +135,12 @@ export function createEditor(context, {
     const headingText = source?.name || (editing ? "New model" : "Project batch");
     if (title.textContent !== headingText) title.textContent = headingText;
     const unsaved = dirty();
-    fileState.hidden = !editing;
     fileState.dataset.unsaved = String(unsaved);
     const fileLabel = unsaved ? "Unsaved" : source?.id ? "Saved" : "New file";
     if (fileState.textContent !== fileLabel) fileState.textContent = fileLabel;
     modeGroup.hidden = !editing;
     compactToggle.hidden = !editing || mode !== "split" || !compact.matches;
-    compactToggle.textContent = compactPanel === "source" ? "Show network" : "Show source";
+    compactToggle.textContent = compactPanel === "source" ? `Show ${context.view.toLowerCase()}` : "Show source";
     modeGroup.dataset.mode = mode;
     for (const [id, control] of modes) control.setAttribute("aria-pressed", String(mode === id));
     panels.dataset.mode = mode;
@@ -157,7 +159,7 @@ export function createEditor(context, {
     reopen.disabled = saving || moving || inputPending;
     showDiagnostic.hidden = !hasDiagnostics || textVisible();
     const snapshot = loaded ? editor.getSnapshot() : null;
-    info.hidden = sourceDetails.hidden = !editing;
+    statusFields.hidden = sourceDetails.hidden = !editing;
     info.dataset.previewState = phase;
     info.dataset.draftVersion = snapshot?.version ?? "";
     info.dataset.previewRequest = requestNumber || "";
@@ -176,6 +178,8 @@ export function createEditor(context, {
   }
 
   function setMode(next) {
+    // Network shows this draft's preview in place of the view beside the source.
+    if (next === "network" && !context.showPanel("network")) return;
     modeChosen = true;
     if (mode === next) return;
     mode = next;
@@ -431,6 +435,7 @@ export function createEditor(context, {
         const { createModelEditor } = await import("./model-editor.js");
         if (source !== next || context.signal.aborted) return;
         editor = createModelEditor(host, { onChange: () => schedule({ preserveConflict: conflict }) });
+        statusFields.prepend(editor.syntaxStatus);
       }
       editor.setDocument({ file: { id: next.id ?? null, source: next.source ?? null, revision: next.revision ?? null },
         text: next.text, format: formatOf(next.name) });
@@ -581,6 +586,13 @@ export function createEditor(context, {
     }
   });
   context.on("opening", () => setMoving(context.opening));
+  // A chosen view beside the source is shown: Model widens to Split, one narrow panel shows the view.
+  context.on("view", () => {
+    if (mode === "model") mode = "split";
+    compactPanel = "network";
+    flushScheduled();
+    update();
+  });
   // The server's project may differ from the one shown: the last preview no longer stands for it.
   context.on("stale", () => {
     if (loaded && source?.id) {

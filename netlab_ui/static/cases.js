@@ -1266,7 +1266,7 @@ export function mount(root, context) {
     const isCurrent = () => !signal.aborted && row === opening && context.isCaseOpening(opening);
     if (await restoreFocus(reply, { opening, signal, isCurrent }, link) && isCurrent()) {
       focusController.showTime(link.confirmed, link.instantText);
-      if (document.activeElement === root.parentElement) focusController.focusTimeline();
+      if (document.activeElement === root.closest("main")) focusController.focusTimeline();
     }
   }
 

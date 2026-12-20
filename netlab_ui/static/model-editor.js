@@ -650,6 +650,7 @@ export function createModelEditor(parent, { onChange } = {}) {
 
   publish();
   return {
+    syntaxStatus,
     setDocument(document) {
       if (destroyed) return;
       ({ format } = document);

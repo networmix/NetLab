@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
     ConsoleMessage,
+    Dialog,
     Locator,
     Page,
     Request,
@@ -314,8 +315,163 @@ def shared_cases(page: Page) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
 
 
+def source_beside_views(page: Page) -> None:
+    """An unsaved source and its selection stay while the view beside it changes."""
+    navigation = page.get_by_role("navigation", name="Workspace", exact=True)
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    explorer = page.get_by_role("main").get_by_role(
+        "region", name="Case explorer", exact=True
+    )
+    editor = panel.get_by_role("textbox", name="Source text", exact=True)
+    state = panel.get_by_role("status", name="Source validation", exact=True)
+    graph = panel.get_by_role("region", name="Source preview", exact=True)
+    selected = graph.get_by_role("region", name="Selected topology object", exact=True)
+    results = panel.get_by_role("region", name="Run results", exact=True)
+    separator = page.get_by_role("separator", name="Resize source and view", exact=True)
+    wire_b = '{"kind":"wire","id":["b","DC1","PoP2"]}'
+
+    def tab(name: str) -> Locator:
+        return navigation.get_by_role("button", name=name, exact=True)
+
+    def unchanged(version: str, preview: bool = True) -> None:
+        expect(editor).to_be_visible()
+        expect(editor).to_contain_text("# kept across views")
+        expect(state).to_have_attribute("data-draft-version", version)
+        expect(state).to_have_attribute("data-preview-state", "accepted")
+        if preview:
+            expect(selected).to_have_attribute("data-object-ref", wire_b)
+
+    dialogs: list[str] = []
+
+    def refuse_dialog(dialog: Dialog) -> None:
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    page.on("dialog", refuse_dialog)
+    project_files(page).get_by_role("button", name="shared.yaml", exact=True).click()
+    expect(state).to_have_attribute("data-preview-state", "accepted")
+    graph.get_by_role("searchbox", name="Find topology objects", exact=True).fill("b")
+    graph.get_by_role("combobox", name="Topology object", exact=True).select_option(
+        label="Link b · DC1 ↔ PoP2"
+    )
+    expect(selected).to_have_attribute("data-object-ref", wire_b)
+    editor.press("ControlOrMeta+End")
+    with page.expect_response(lambda response: inspection_reply(response, "preview")):
+        page.keyboard.insert_text("# kept across views\n")
+    expect(state).to_have_attribute("data-preview-state", "accepted")
+    expect(panel.locator('[data-unsaved="true"]')).to_have_text("Unsaved")
+    version = state.get_attribute("data-draft-version") or ""
+
+    # Keyboard: from Network preview to Case and back.
+    tab("Network preview").focus()
+    page.keyboard.press("Tab")
+    expect(tab("Case explorer")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(tab("Case explorer")).to_have_attribute("aria-current", "page")
+    expect(explorer.get_by_role("complementary", name="Case details")).to_be_visible()
+    expect(graph).to_be_hidden()
+    unchanged_text = editor.inner_text()
+    expect(state).to_have_attribute("data-draft-version", version)
+    tab("Case explorer").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(tab("Network preview")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(tab("Network preview")).to_have_attribute("aria-pressed", "true")
+    expect(explorer).to_have_count(0)
+    unchanged(version)
+    assert editor.inner_text() == unchanged_text
+
+    tab("Results").click()
+    expect(tab("Results")).to_have_attribute("aria-pressed", "true")
+    expect(results.get_by_role("button", name="shared", exact=True)).to_be_visible()
+    expect(graph).to_be_hidden()
+    unchanged(version, preview=False)
+    # Network mode shows this draft's preview in place of Results, with the same object.
+    panel.get_by_role("button", name="Network", exact=True).press("Enter")
+    expect(tab("Network preview")).to_have_attribute("aria-pressed", "true")
+    expect(tab("Results")).to_have_attribute("aria-pressed", "false")
+    expect(results).to_be_hidden()
+    expect(graph).to_be_visible()
+    expect(editor).to_be_hidden()
+    expect(selected).to_have_attribute("data-object-ref", wire_b)
+    panel.get_by_role("button", name="Split", exact=True).press("Enter")
+    unchanged(version)
+
+    # The separator moves by keyboard and by pointer and keeps its place across views.
+    expect(separator).to_have_attribute("aria-valuenow", "43")
+    separator.focus()
+    page.keyboard.press("ArrowRight")
+    expect(separator).to_have_attribute("aria-valuenow", "45")
+    page.keyboard.press("End")
+    expect(separator).to_have_attribute("aria-valuenow", "75")
+    page.keyboard.press("Home")
+    expect(separator).to_have_attribute("aria-valuenow", "25")
+    area = page.locator("#workspace-main").bounding_box()
+    grip = separator.bounding_box()
+    assert area and grip
+    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(area["x"] + area["width"] * 0.6, grip["y"] + 40, steps=4)
+    page.mouse.up()
+    expect(separator).to_have_attribute("aria-valuenow", "60")
+    text_box = editor.bounding_box()
+    assert (
+        text_box and abs(text_box["x"] + text_box["width"] - area["width"] * 0.6) < 40
+    )
+    tab("Timeline").click()
+    expect(separator).to_have_attribute("aria-valuenow", "60")
+    tab("Network preview").click()
+    unchanged(version)
+
+    # A view beside Model brings back Split.
+    panel.get_by_role("button", name="Model", exact=True).press("Enter")
+    expect(graph).to_be_hidden()
+    tab("Case explorer").click()
+    expect(panel.get_by_role("button", name="Split", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(explorer.get_by_role("complementary", name="Case details")).to_be_visible()
+    # From Case too, Network mode brings this draft's preview.
+    panel.get_by_role("button", name="Network", exact=True).click()
+    expect(explorer).to_have_count(0)
+    expect(graph).to_be_visible()
+    expect(selected).to_have_attribute("data-object-ref", wire_b)
+    panel.get_by_role("button", name="Split", exact=True).click()
+    unchanged(version)
+
+    # Up to 768 px one panel shows at a time; the toggle reaches the other side.
+    page.set_viewport_size({"width": 375, "height": 812})
+    expect(separator).to_be_hidden()
+    tab("Case explorer").click()
+    toggle = panel.get_by_role("button", name="Show source", exact=True)
+    expect(explorer).to_be_visible()
+    expect(editor).to_be_hidden()
+    toggle.press("Enter")
+    expect(editor).to_be_visible()
+    expect(explorer).to_be_hidden()
+    panel.get_by_role("button", name="Show case", exact=True).press("Enter")
+    expect(explorer).to_be_visible()
+    expect(editor).to_be_hidden()
+    page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    tab("Network preview").click()
+    unchanged(version)
+    assert not dialogs, dialogs
+    page.remove_listener("dialog", refuse_dialog)
+    # Undo the edit so the next example opens without a question.
+    editor.press("ControlOrMeta+z")
+    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
+
+
 def project_files(page: Page) -> Locator:
-    return view(page, "Project").get_by_role("complementary", name="Files", exact=True)
+    tab = page.get_by_role("navigation", name="Workspace", exact=True).get_by_role(
+        "button", name="Project", exact=True
+    )
+    if tab.get_attribute("aria-current") != "page":
+        tab.click()
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    disclosure = open_disclosure(panel, "Project files")
+    return disclosure.get_by_role("complementary", name="Files", exact=True)
 
 
 def open_disclosure(scope: Locator, name: str) -> Locator:
@@ -878,10 +1034,13 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
         == [{"name": source.name, "text": MODEL, "new_model_prefix": prefix}] * 2
     )
     save.click()
-    expect(files.get_by_role("button", name=source.name, exact=True)).to_be_visible()
     expect(panel.get_by_role("button", name="Split", exact=True)).to_have_attribute(
         "aria-pressed", "true"
     )
+    files = project_files(page)
+    expect(files.get_by_role("button", name=source.name, exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(files).to_be_hidden()
 
     editor.fill(MODEL + "invalid: [}\n")
     preview.click()
@@ -905,7 +1064,11 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
         save.click()
     assert saved.value.ok, "Updated source could not be saved"
     assert "new_model_prefix" not in saved.value.request.post_data_json
-    files.get_by_role("checkbox", name=f"Run {source.name}", exact=True).check()
+    project_files(page).get_by_role(
+        "checkbox", name=f"Run {source.name}", exact=True
+    ).check()
+    page.keyboard.press("Escape")
+    view(page, "Results")
     panel.get_by_role("textbox", name="Row name", exact=True).fill("trial")
     panel.get_by_role("button", name="Run batch", exact=True).click()
     progress = panel.get_by_role("region", name="Batch progress", exact=True)
@@ -920,9 +1083,19 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     expect(batch.get_by_role("listitem").filter(has_text="trial")).to_contain_text(
         "published"
     )
+    # The status line repeats the batch state and leads back to its progress.
+    footer = page.get_by_role("contentinfo")
+    view(page, "Network preview")
+    expect(progress).to_be_hidden()
+    footer.get_by_role(
+        "button", name="Batch · completed · 1 of 1 published", exact=True
+    ).press("Enter")
+    expect(progress.get_by_role("heading", name="Batch progress")).to_be_focused()
 
     output = directory_input(batch, "Results folder", project)
     (publication,) = output.glob("*.run.json")
+    # The Results tab was a command, so the saved draft is checked again; let it finish.
+    expect(validation).to_have_attribute("data-preview-state", "accepted")
     page.reload(wait_until="domcontentloaded")
     files = project_files(page)
     files.get_by_role("button", name=publication.parent.name, exact=True).click()
@@ -1132,8 +1305,9 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     with page.expect_request("**/api/v1/preview"):
         button("Preview").press("Enter")
     old_id = validation.get_attribute("data-source-id")
+    files = project_files(page)
     page.once("dialog", lambda dialog: dialog.accept())
-    button("trial.yaml").press("Enter")
+    files.get_by_role("button", name="trial.yaml", exact=True).press("Enter")
     expect(validation).not_to_have_attribute("data-source-id", old_id or "")
     with page.expect_request("**/api/v1/preview"):
         held.pop(0).continue_()
@@ -1152,12 +1326,33 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
 
     revised = MODEL.replace("rate: 3", "rate: 5")
     editor.fill(revised)
+    # A view change waits for the save, so its reply cannot be lost.
+    saves: list[Route] = []
+    page.route("**/api/v1/save", lambda route: saves.append(route), times=1)
+    with page.expect_request("**/api/v1/save"):
+        button("Save").press("Enter")
+    navigation = page.get_by_role("navigation", name="Workspace", exact=True)
+    navigation.get_by_role("button", name="Case explorer", exact=True).click()
+    navigation.get_by_role("button", name="Results", exact=True).press("Enter")
+    expect(
+        navigation.get_by_role("button", name="Project", exact=True)
+    ).to_have_attribute("aria-current", "page")
+    expect(
+        navigation.get_by_role("button", name="Network preview", exact=True)
+    ).to_have_attribute("aria-pressed", "true")
+    expect(
+        navigation.get_by_role("button", name="Results", exact=True)
+    ).to_have_attribute("aria-pressed", "false")
     with page.expect_response(
         lambda response: inspection_reply(response, "save", text=revised)
     ) as save:
-        button("Save").press("Enter")
+        saves.pop().continue_()
     assert save.value.ok
+    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
+    expect(panel.get_by_role("alert").filter(has_text="Save failed")).to_have_count(0)
+    assert (duct.parent / "trial.yaml").read_text(encoding="utf-8") == revised
     expect(validation).to_have_attribute("data-preview-state", "accepted")
+    files = project_files(page)
     files.get_by_role("checkbox", name="Run trial.yaml", exact=True).check()
 
     def refuse_run(route: Route) -> None:
@@ -1202,11 +1397,18 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     editor.fill(abandoned)
     expect(validation).to_have_attribute("data-preview-state", "pending")
     page.clock.fast_forward(500)
+    # Changing the view keeps this draft; opening another source replaces it.
+    trial_id = validation.get_attribute("data-source-id") or ""
+    files = project_files(page)
     page.once("dialog", lambda dialog: dialog.accept())
-    view(page, "Case explorer")
+    files.get_by_role("button", name=duct.name, exact=True).press("Enter")
+    expect(validation).not_to_have_attribute("data-source-id", trial_id)
     hold_texts.clear()
     held.pop(0).continue_()
-    demand_detail(page, "trial", 7, 7)
+    page.clock.fast_forward(500)
+    # The duct keeps library.yaml as a table input, so its own check is refused.
+    expect(validation).to_have_attribute("data-preview-state", "refused")
+    assert requests[-1]["text"] == original
     assert all(request["text"] != abandoned for request in requests)
 
 
@@ -1243,8 +1445,11 @@ def workbench_record_transitions(page: Page, model: Path, publication: Path) -> 
     expect(provenance).to_have_attribute("data-content-sha256", digest)
     button(files, model.name).press("Enter")
     check_preview()
+    files = project_files(page)
     files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
     files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
+    page.keyboard.press("Escape")
+    view(page, "Results")
     local = library(source)
     batch = library(panel.get_by_role("group", name=model.name, exact=True))
     sibling = library(panel.get_by_role("group", name="shared.yaml", exact=True))
@@ -1339,6 +1544,7 @@ def workbench_record_transitions(page: Page, model: Path, publication: Path) -> 
     expect(editor).to_contain_text("rate: 6")
     page.unroute("**/api/v1/open", hold_open)
 
+    files = project_files(page)
     page.once("dialog", lambda dialog: dialog.accept())
     button(files, publication.name).press("Enter")
     expect(editor).to_have_count(0)
@@ -1412,7 +1618,7 @@ def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
 
         mismatches = []
         for name, original, key, expected in cases:
-            source = panel.get_by_role("button", name=name, exact=True)
+            source = project_files(page).get_by_role("button", name=name, exact=True)
             assert preview_after(source, "Enter") == original
             editor.press("ControlOrMeta+Home")
             editor.press("ArrowDown")
@@ -1430,7 +1636,8 @@ def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
 
         assert (
             preview_after(
-                panel.get_by_role("button", name=block.name, exact=True), "Enter"
+                project_files(page).get_by_role("button", name=block.name, exact=True),
+                "Enter",
             )
             == original_block
         )
@@ -1502,6 +1709,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
         page.route("**/api/v1/source", lambda route: held.append(route), times=1)
         with page.expect_request("**/api/v1/source"):
             panel.get_by_role("button", name="Reopen source", exact=True).click()
+        files = project_files(page)
         navigation = page.get_by_role("navigation", name="Workspace", exact=True)
         for control in (
             files.get_by_role("button", name=second.name, exact=True),
@@ -1582,6 +1790,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             route.fulfill(response=reply, body=text[: len(text) // 2])
 
         page.route("**/api/v1/source", cut, times=1)
+        files = project_files(page)
         with page.expect_request("**/api/v1/project"):
             files.get_by_role("checkbox", name="Run other.yaml", exact=True).click()
         banner = page.locator("body > .workspace-open-error")
@@ -2036,6 +2245,11 @@ def main() -> None:
             records = sorted(plan.parent.glob("*.run.json"))
             check_shared_records(records_at(records, set(VARIANTS)))
             print("PASS shared duct and keyboard navigation", flush=True)
+            source_beside_views(page)
+            print(
+                "PASS unsaved source and selection kept beside Case, Results and Timeline",
+                flush=True,
+            )
             timed_outage(page, root)
         print("PASS timed outage and checked publications", flush=True)
 
@@ -2094,6 +2308,7 @@ def main() -> None:
                 "/api/v1/preview",
                 "/api/v1/preview",
                 "/api/v1/jobs",
+                "/api/v1/preview",
             ),
         ) as page:
             workbench_boundaries(page, duct, replacement)
