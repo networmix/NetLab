@@ -900,23 +900,40 @@ def compare_reopened(
     expect(fact(result, "Axis")).to_have_text("design")
     expect(fact(result, "Baseline")).to_have_text(re.compile(r"^shared\b"))
     delivery_rate = re.compile(r"(?:^|\s)80 Gb/s(?:\s|$)")
+
+    def metric_row(scope: Locator, name: str) -> Locator:
+        return scope.get_by_role("row").filter(
+            has=page.get_by_role("rowheader", name=name, exact=True)
+        )
+
+    readings = result.get_by_role("region", name="Measurements", exact=True)
+    expect(metric_row(readings, "Healthy delivered").get_by_role("cell")).to_have_text(
+        [delivery_rate] * 3, use_inner_text=True
+    )
+    expect(fact(readings, "Area")).to_have_text(["0", "0", "1"])
     for name, area in (("upgraded", 0), ("rerouted", 1)):
         pair = result.locator("section").filter(
             has=page.get_by_role("heading", name=f"shared → {name}", exact=True)
         )
         expect(pair.get_by_role("heading")).to_be_visible()
-        delivered = pair.get_by_role("row").filter(
-            has=page.get_by_role("rowheader", name="Healthy delivered", exact=True)
+        values = pair.get_by_role("region", name="Paired values", exact=True)
+        expect(
+            metric_row(values, "Healthy delivered").get_by_role("cell")
+        ).to_have_text(
+            [delivery_rate, delivery_rate, "0 Gb/s", "Usable"], use_inner_text=True
         )
-        expect(delivered.get_by_role("cell")).to_have_text(
-            [delivery_rate, delivery_rate], use_inner_text=True
+        expect(
+            metric_row(values, "Bandwidth availability · Area").get_by_role("cell")
+        ).to_have_text(["0", str(area), str(area), "Usable"], use_inner_text=True)
+        expect(fact(pair, "Pair for claim gain")).to_have_text(
+            ["Usable"] if name == "rerouted" else []
         )
-        expect(fact(pair, "Area")).to_have_text(["0", str(area)])
     claim = result.get_by_role("article").filter(
         has=page.get_by_role("heading", name="gain", exact=True)
     )
     expect(claim.get_by_text("not established", exact=True)).to_be_visible()
     expect(fact(claim, "Planned pairs")).to_have_text("1")
+    expect(fact(claim, "Pairs with usable values")).to_have_text("1")
     expect(claim.get_by_text("Usable pairs", exact=True)).to_have_count(0)
 
     open_disclosure(panel, "Comparison setup")

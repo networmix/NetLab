@@ -119,7 +119,7 @@ function eventDetails(event) {
 const top = 26;
 const bottom = 148;
 
-function timelinePlot(view, intervals, marks, compact, observation) {
+function timelinePlot(view, intervals, gaps, marks, compact, observation) {
   const width = compact ? 320 : 760;
   const left = 60;
   const right = width - 20;
@@ -147,6 +147,11 @@ function timelinePlot(view, intervals, marks, compact, observation) {
   const text = (value, x, y, anchor = "start") =>
     svgElement("text", { x, y, "text-anchor": anchor }, value);
   plot.append(rect("timeline-uncovered", left, coverStart), rect("timeline-uncovered", coverEnd, right));
+  for (const { interval: [from, to] } of gaps) {
+    const a = x(from);
+    const b = x(to);
+    if (a !== null && b !== null && b > a) plot.append(rect("timeline-uncovered", a, b));
+  }
   const lossBoundaries = new Map();
   for (const { interval: [from, to], loss } of intervals) {
     const a = x(from);
@@ -248,6 +253,12 @@ function timelinePlot(view, intervals, marks, compact, observation) {
       "Some intervals cannot be drawn at display precision. Their exact values are in the table.") : "");
 }
 
+function gapNote(gaps) {
+  if (!gaps.length) return "";
+  return element("p", { class: "timeline-plot-note" }, "No delivery row was recorded for ",
+    gaps.map(({ interval }) => instantRange(interval)).join(", "), ". This time is not a zero rate.");
+}
+
 function intervalTable(intervals, reading, sample) {
   if (!intervals.length) return element("p", {}, readingMessage(reading, "No delivery intervals were recorded."));
   return table("Delivery intervals", ["Interval", "Offered", "Delivered", "Excused", "Loss"],
@@ -264,7 +275,8 @@ function timelineView(view, study, signal, confirmed) {
   const overview = [
     ["Status", words(view.status)], ["Covered", instantRange(view.covered)],
     ["Horizon", exactText(view.horizon)], ["Covered loss", exactText(view.lost)],
-    ["Certified stable from", instantText(view.convergence)],
+    // Only a certified convergence start states stability; recovered delivery does not.
+    ...(view.convergence == null ? [] : [["Certified stable from", instantText(view.convergence)]]),
     [words(view.weight_kind), exactText(view.weight)],
   ];
   if (view.complete === false) overview.push(["Coverage", "Partial window"]);
@@ -337,8 +349,17 @@ function timelineView(view, study, signal, confirmed) {
     if (!byLeaf.has(key)) byLeaf.set(key, []);
     byLeaf.get(key).push(row);
   }
+  // A registered leaf without any delivery row has a gap over its whole coverage.
+  const gapsByLeaf = new Map();
+  for (const gap of view.delivery.gaps ?? []) {
+    const key = JSON.stringify([gap.demand, gap.expansion]);
+    if (!gapsByLeaf.has(key)) gapsByLeaf.set(key, []);
+    gapsByLeaf.get(key).push(gap);
+    if (!byLeaf.has(key)) byLeaf.set(key, []);
+  }
   const leaf = element("select");
-  for (const [key, [{ demand, expansion }]] of byLeaf) {
+  for (const key of byLeaf.keys()) {
+    const [demand, expansion] = JSON.parse(key);
     leaf.append(element("option", { value: key }, `${demand} · expansion ${expansion}`));
   }
   const observation = element("p", { class: "focus-timeline-reading" });
@@ -363,9 +384,11 @@ function timelineView(view, study, signal, confirmed) {
     if (marker) observation.textContent = visible
       ? `Selected instant ${instantText(marker.instant)} · Recorded interval ${timeRange(marker.sample)}`
       : "";
-    plot.replaceChildren(timelinePlot(view, rows, marks.map(({ name, instant, type }, index) =>
+    const gaps = gapsByLeaf.get(leaf.value) ?? [];
+    plot.replaceChildren(timelinePlot(view, rows, gaps, marks.map(({ name, instant, type }, index) =>
       ({ name, instant, kind: type, index })), compact.matches, visible));
-    intervals.replaceChildren(element("h3", {}, "Delivery intervals"), intervalTable(rows, view.delivery, visible?.sample));
+    intervals.replaceChildren(element("h3", {}, "Delivery intervals"), intervalTable(rows, view.delivery, visible?.sample),
+      gapNote(gaps));
     if (activeMark !== null) plot.querySelector(`[data-mark="${activeMark}"]`)?.classList.add("is-selected");
   }
   leaf.addEventListener("change", showLeaf, { signal });
@@ -376,13 +399,14 @@ function timelineView(view, study, signal, confirmed) {
   const summary = element("div", { class: "timeline-study" },
     element("h3", {}, "Study summary"),
     facts([["Worst loss", exactText(study.worst_loss)], ["Weighted loss", exactText(study.weighted_loss)],
-      ["Largest stable start", instantText(study.largest_convergence)]]));
+      ...(study.largest_convergence == null ? [] : [["Largest stable start", instantText(study.largest_convergence)]])]));
   const chart = element("section", { class: "timeline-graph" },
     element("h2", {}, "Delivery over time"),
     byLeaf.size ? element("label", { class: "field-label" }, "Demand expansion", leaf) : "",
     element("ul", { class: "timeline-key", "aria-label": "Plot legend" },
       ...[["offered", "Offered"], ["delivered", "Delivered"], ["loss", "Recorded loss"],
-        ["uncovered", "Uncovered"], ["stable", "Certified stable start"]].map(([key, name]) =>
+        ["uncovered", "Uncovered or not recorded"],
+        ...(view.convergence == null ? [] : [["stable", "Certified stable start"]])].map(([key, name]) =>
         element("li", {}, element("span", { class: `timeline-key--${key}`, "aria-hidden": "true" }), name))),
     plot, intervals);
   return element("div", {},

@@ -219,19 +219,7 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
         _probability(report["reliable_bw_level"], "reliable_bw_level")
     outputs = _normalize_static_outputs(report.get("outputs"), publish=True)
     time_outputs = _normalize_time_outputs(report.get("time_outputs"))
-    scalars = set(metrics) - {"bac", "cost_power", "latency_stretch", "time_metrics"}
-    if "time_metrics" in metrics:
-        scalars.update(f"time_metrics.{field}" for field in _TIME_FIELDS)
-    if "latency_stretch" in metrics:
-        scalars.update(
-            f"latency_stretch.{phase}_{name}"
-            for phase in ("healthy", "failure")
-            for name in _STRETCH
-        )
-    if "bac" in metrics:
-        scalars.update(f"bac.{name}" for name in ("area", *levels))
-    if "cost_power" in metrics:
-        scalars.update(f"cost_power.{field}" for field in _COST_FIELDS)
+    scalars = _scalar_metrics(metrics, levels)
     claims = report.get("claims", {})
     if not isinstance(claims, Mapping) or not all(map(_name, claims)):
         raise ValueError("claims must map nonempty names to claims")
@@ -286,6 +274,23 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
     if "time_outputs" in report:
         selected["time_outputs"] = time_outputs
     return selected, levels
+
+
+def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str, ...]:
+    """The scalar readings of the selected metrics, in report and field order."""
+    parts = {
+        "time_metrics": _TIME_FIELDS,
+        "latency_stretch": tuple(
+            f"{phase}_{name}" for phase in ("healthy", "failure") for name in _STRETCH
+        ),
+        "bac": ("area", *levels),
+        "cost_power": _COST_FIELDS,
+    }
+    return tuple(
+        f"{metric}.{part}" if metric in parts else metric
+        for metric in metrics
+        for part in parts.get(metric, ("",))
+    )
 
 
 def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
@@ -881,18 +886,21 @@ def measure(record: Run, *, report: StudyReport) -> dict[str, dict[str, Any]]:
 
 
 def _scalar(
-    result: dict, metric: str, levels: dict[str, float], record: Run
+    result: dict,
+    metric: str,
+    levels: dict[str, float],
+    row: str,
+    coordinates: Mapping[str, Coordinate],
 ) -> SeedValue:
-    """A claim's value from one row's readings."""
+    """A scalar reading's value from one row's readings."""
     from .metrics.paired import Unavailable
 
     kind, _, part = metric.partition(".")
     reading = result[kind]
     value = reading.get("value")
+    label = f"row {row!r} {dict(coordinates)!r}"
     if value is None:
-        return Unavailable(
-            f"row {record.row!r} {dict(record.coordinates)!r}: {reading['reason']}"
-        )
+        return Unavailable(f"{label}: {reading['reason']}")
     if kind == "delivered":
         value = value["amount"]
     elif kind == "bac" and part in levels:
@@ -908,15 +916,29 @@ def _scalar(
     try:
         number = None if value is None else float(value)
     except OverflowError:
-        return Unavailable(
-            f"row {record.row!r} {dict(record.coordinates)!r}: value exceeds the display range"
-        )
+        return Unavailable(f"{label}: value exceeds the display range")
     reason = reading.get("reasons", {}).get(part) or reading.get("reason")
     if number is None or not isfinite(number):
-        return Unavailable(
-            f"row {record.row!r} {dict(record.coordinates)!r}: {reason or 'reading has no finite value'}"
-        )
+        return Unavailable(f"{label}: {reason or 'reading has no finite value'}")
     return number
+
+
+def _power_unit(rate: str) -> str:
+    return f"W/({rate})"
+
+
+def _scalar_unit(result: dict, metric: str) -> str | tuple[str, str] | None:
+    """The unit one row states for a scalar reading, or None without a unit."""
+    kind, _, part = metric.partition(".")
+    value = result[kind].get("value")
+    if not isinstance(value, Mapping):
+        return None
+    if kind == "delivered":
+        return value["rate_unit"]
+    if kind == "cost_power" and part.startswith("power_per_"):
+        return _power_unit(value["rate_unit"])
+    component = value.get(part)
+    return component.unit if isinstance(component, Quantity) else None
 
 
 def _check_claim_units(
@@ -970,7 +992,7 @@ def _check_claim_units(
             elif kind == "loss_over_time" and rate is not None and time is not None:
                 unit = (rate, time)
             elif metric.startswith("cost_power.power_per_") and rate is not None:
-                unit = f"W/({rate})"
+                unit = _power_unit(rate)
         units[name] = unit
     return units
 
@@ -1127,7 +1149,10 @@ def compare(
         left_values, right_values = {}, {}
         for before, after in claim_pairs[name]:
             for dest, row in ((left_values, before), (right_values, after)):
-                dest[before] = _scalar(values[row], metric, levels, records[row])
+                record = records[row]
+                dest[before] = _scalar(
+                    values[row], metric, levels, row, record.coordinates
+                )
         claims[name] = PairedClaim(
             metric,
             right_values,

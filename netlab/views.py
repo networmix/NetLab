@@ -28,8 +28,9 @@ if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
     from .metrics.model import StaticStudy
+    from .metrics.paired import Unusable
     from .plan import StudyPlan
-    from .results import Case, Outcome, Run, TimeRun
+    from .results import Case, Outcome, Run, TimeDelivery, TimeRun
     from .study import StudyReport
     from .topology import Topology
 
@@ -945,13 +946,49 @@ def _time_reason(reason: Any, rate_unit: str | None) -> Any:
     return {"kind": "gate", "checks": checks}
 
 
+_TIMELINE_BYTES = 3 * 1024**2 + _PAGE_BYTES
+
+
+def _delivery_gaps(run: TimeRun, rows: Sequence[TimeDelivery]) -> list[dict]:
+    """Covered time without a delivery row, for each leaf the run registers.
+
+    NetLab-Model refuses overlapping rows and rows outside coverage, but not a
+    gap between rows or a leaf without rows, so a gap is reported instead of
+    being drawn as zero.
+    """
+    intervals: dict[tuple[str, int], list[tuple[Quantity, Quantity]]] = {
+        leaf: [] for leaf in run.leaves
+    }
+    for row in rows:
+        intervals[row.demand, row.expansion].append(row.interval)
+    gaps = []
+    start, end = run.covered
+    for (demand, expansion), periods in intervals.items():
+        reached = start
+        for begin, finish in [*sorted(periods, key=lambda p: p[0].amount), (end, end)]:
+            if begin.amount > reached.amount:
+                gaps.append(
+                    {
+                        "demand": demand,
+                        "expansion": expansion,
+                        "interval": json_value((reached, begin)),
+                    }
+                )
+            reached = finish
+    return gaps
+
+
 def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
-    """Read a single time run's observed window and recorded evidence."""
+    """Read a single time run's observed window and recorded evidence.
+
+    Delivery gaps inside coverage are listed under ``delivery.gaps``. Stability
+    is stated only by ``convergence``; recovered delivery is not stability.
+    """
     study = _select(outcome.time_studies, study_index, "Time study index")
     run = _select(study.runs, run_index, "Time run index")
     delivery, captures = run.delivery, run.tables_at
     rate_unit = run.rate_unit
-    return {
+    view = {
         **_time_summary(outcome, run, study_index, run_index),
         "seed": _integer(study.seed),
         "weight": _exact(Fraction(run.weight)),
@@ -964,27 +1001,30 @@ def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
         ),
         "delivery": _reading("not_requested")
         if delivery is None
-        else _reading(
-            "observed",
-            [
-                {
-                    **_fields(
-                        row,
-                        "demand",
-                        "expansion",
-                        "interval",
-                        "offered",
-                        "delivered",
-                        "excused",
-                    ),
-                    "loss": [
-                        {"reason": reason, "amount": json_value(amount)}
-                        for reason, amount in row.loss.items()
-                    ],
-                }
-                for row in delivery
-            ],
-        ),
+        else {
+            **_reading(
+                "observed",
+                [
+                    {
+                        **_fields(
+                            row,
+                            "demand",
+                            "expansion",
+                            "interval",
+                            "offered",
+                            "delivered",
+                            "excused",
+                        ),
+                        "loss": [
+                            {"reason": reason, "amount": json_value(amount)}
+                            for reason, amount in row.loss.items()
+                        ],
+                    }
+                    for row in delivery
+                ],
+            ),
+            "gaps": _delivery_gaps(run, delivery),
+        },
         "tables_at": _reading("not_requested")
         if captures is None
         else _reading(
@@ -1008,6 +1048,13 @@ def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
             for event in run.events
         ],
     }
+    if _encoded_size(view, _TIMELINE_BYTES) is None:
+        raise ValueError(
+            f"Time run {run_index} of study {study_index} in question "
+            f"{outcome.name!r} has more evidence than a time view returns "
+            f"({_TIMELINE_BYTES} encoded bytes); the run record keeps all of it"
+        )
+    return view
 
 
 def topology_view(topology: Topology) -> dict:
@@ -1645,9 +1692,68 @@ def plan_view(plan: StudyPlan) -> dict:
 
 
 def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
-    """Project public comparison results and their independently declared intent."""
+    """Project public comparison results and their independently declared intent.
+
+    Each pair lists every scalar reading of the report: both rows' values in
+    their own units, the raw difference when the units agree, and whether each
+    claim on the pair has an effect under its normalization.
+    """
+    from .metrics.paired import paired_effect
+    from .study import (
+        _comparison_grid,
+        _scalar,
+        _scalar_metrics,
+        _scalar_unit,
+        _validate,
+    )
+
     report = plan.report
     claims = report.get("claims", {})
+    *_, claim_pairs = _comparison_grid(plan.rows, report)
+    levels = _validate(report)[1]
+    scalars = _scalar_metrics(report["metrics"], levels)
+    readings = result["rows"]
+    values = {
+        job.row: {
+            metric: (
+                _scalar(readings[job.row], metric, levels, job.row, job.coordinates),
+                _scalar_unit(readings[job.row], metric),
+            )
+            for metric in scalars
+        }
+        for job in plan.rows
+    }
+    usable = dict.fromkeys(claims, 0)
+    pairs = []
+    for base, variant in result["pairs"]:
+        pair_claims = {}
+        for name in claims:
+            if (base, variant) not in claim_pairs[name]:
+                continue
+            metric = claims[name]["metric"]
+            _, reasons = paired_effect(
+                values[variant][metric][0],
+                values[base][metric][0],
+                claims[name]["normalization"],
+                design_label=variant,
+                baseline_label=base,
+            )
+            pair_claims[name] = _usability(reasons)
+            usable[name] += not reasons
+        pairs.append(
+            {
+                "baseline": base,
+                "variant": variant,
+                "metrics": {
+                    metric: _paired_metric(
+                        (base, *values[base][metric]),
+                        (variant, *values[variant][metric]),
+                    )
+                    for metric in scalars
+                },
+                "claims": pair_claims,
+            }
+        )
     return {
         **_plan_header(report),
         "selectors": _items(
@@ -1667,18 +1773,78 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
                 },
                 "readings": {
                     metric: _measurement_view(metric, reading)
-                    for metric, reading in result["rows"][job.row].items()
+                    for metric, reading in readings[job.row].items()
                 },
             }
             for job in plan.rows
         ],
-        "pairs": [
-            {"baseline": base, "variant": variant} for base, variant in result["pairs"]
-        ],
+        "pairs": pairs,
         "claims": {
-            name: _claim_view(claim, claims[name]["variant"])
+            name: {
+                **_claim_view(claim, claims[name]["variant"]),
+                "planned": len(claim_pairs[name]),
+                "usable": usable[name],
+            }
             for name, claim in result["claims"].items()
         },
+    }
+
+
+_Unit = str | tuple[str, str] | None
+
+
+def _paired_metric(
+    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
+) -> dict:
+    """Two rows' values of one scalar and their difference in one unit."""
+    from .metrics.paired import paired_effect
+
+    (base, before, base_unit), (name, after, unit) = baseline, variant
+    delta = None
+    if None not in (base_unit, unit) and base_unit != unit:
+        usability = {
+            "usable": False,
+            "reason": "unit_mismatch",
+            "message": f"{base} states {_unit_text(base_unit)} and {name} "
+            f"states {_unit_text(unit)}; values in different units are not "
+            "subtracted",
+        }
+    else:
+        delta, reasons = paired_effect(
+            after, before, "difference", design_label=name, baseline_label=base
+        )
+        usability = _usability(reasons)
+    return {
+        "baseline": _paired_value(before, base_unit),
+        "variant": _paired_value(after, unit),
+        "delta": None if delta is None else _paired_amount(delta, unit or base_unit),
+        **usability,
+    }
+
+
+def _unit_text(unit: _Unit) -> str:
+    return " × ".join(unit) if isinstance(unit, tuple) else str(unit)
+
+
+def _paired_amount(amount: Fraction | float, unit: _Unit) -> dict:
+    if isinstance(amount, Fraction):
+        return _exact(amount, unit)
+    return {"approx": amount, "unit": list(unit) if isinstance(unit, tuple) else unit}
+
+
+def _paired_value(value: Any, unit: _Unit) -> dict:
+    from .metrics.paired import Unavailable
+
+    if isinstance(value, Unavailable):
+        return _reading("unavailable", reason=value.reason)
+    return _reading("observed", _paired_amount(value, unit))
+
+
+def _usability(reasons: Sequence[Unusable]) -> dict:
+    return {
+        "usable": not reasons,
+        "reason": reasons[0].kind if reasons else None,
+        "message": ", ".join(reason.message for reason in reasons) or None,
     }
 
 

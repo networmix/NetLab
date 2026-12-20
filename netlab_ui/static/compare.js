@@ -10,7 +10,9 @@ const labels = {
   time_metrics: "Time measurements",
   cost_power: "Equipment cost and power",
   latency_stretch: "Latency stretch",
-  n: "Planned pairs",
+  planned: "Planned pairs",
+  usable: "Pairs with usable values",
+  n: "n",
   missing_seeds: "Missing pairs",
   unusable_seeds: "Unusable pairs",
   ci_low: "Interval lower bound (approx.)",
@@ -38,6 +40,9 @@ function valueNode(value) {
   if (value == null) return "Unavailable";
   if (typeof value !== "object") return String(value);
   if (typeof value.exact === "string") return exactText(value);
+  if (typeof value.approx === "number" && Object.hasOwn(value, "unit")) {
+    return [value.approx, Array.isArray(value.unit) ? value.unit.join(" × ") : value.unit].filter(part => part != null).join(" ");
+  }
   if (Array.isArray(value)) {
     if (!value.length) return "None recorded";
     return element("ul", { class: "compare-values" },
@@ -94,6 +99,39 @@ function readingNode(reading, metric) {
       ([message, components]) => [[...components].join(", "), message]))) : "");
 }
 
+function metricLabel(metric) {
+  const dot = metric.indexOf(".");
+  return dot < 0 ? label(metric) : `${label(metric.slice(0, dot))} · ${label(metric.slice(dot + 1))}`;
+}
+
+function pairValue({ status, value, reason }) {
+  if (status === "observed") return valueNode(value);
+  return element("div", {}, element("span", { class: "compare-reading-status" }, label(status)),
+    reason ? element("p", { class: "compare-reason" }, reason) : "");
+}
+
+function usability({ usable, reason, message }) {
+  if (usable) return "Usable";
+  return element("div", {}, `Not usable · ${label(reason)}`, element("p", { class: "compare-reason" }, message));
+}
+
+function pairValues(pair) {
+  const metrics = Object.entries(pair.metrics);
+  const heading = name => element("th", { scope: "col" }, name);
+  const table = element("table", { class: "data-table" },
+    element("thead", {}, element("tr", {}, heading("Metric"), heading(pair.baseline), heading(pair.variant),
+      heading("Variant − baseline"), heading("Difference usable"))),
+    element("tbody", {}, ...metrics.map(([metric, entry]) => element("tr", {},
+      element("th", { scope: "row" }, metricLabel(metric)),
+      element("td", { class: "value" }, pairValue(entry.baseline)),
+      element("td", { class: "value" }, pairValue(entry.variant)),
+      element("td", { class: "value" }, entry.delta == null ? "Unavailable" : valueNode(entry.delta)),
+      element("td", {}, usability(entry))))));
+  return element("div", {},
+    element("div", { class: "scroll-x", tabindex: "0", role: "region", "aria-label": "Paired values" }, table),
+    definitionList(Object.entries(pair.claims).map(([name, claim]) => [`Pair for claim ${name}`, usability(claim)])));
+}
+
 function readingTable(rows, claimMetrics) {
   const metrics = [...new Set(rows.flatMap(row => Object.keys(row.readings)))];
   if (!metrics.length) return element("p", {}, "No measurements were returned.");
@@ -123,8 +161,8 @@ function claimSection(name, claim) {
     }
     return valueNode(value);
   }
-  const headline = ["metric", "n", claim.exact_estimate == null ? "estimate" : "exact_estimate"];
-  const fields = ["variant", "normalization", "equivalence_margin", "estimate", "median",
+  const headline = ["metric", "planned", "usable", claim.exact_estimate == null ? "estimate" : "exact_estimate"];
+  const fields = ["variant", "normalization", "n", "equivalence_margin", "estimate", "median",
     "ci_low", "ci_high", "p", "p_adj", "significance"];
   const displayed = new Set([status, conclusion, reason]);
   function diagnostic(field) {
@@ -151,21 +189,10 @@ function claimSection(name, claim) {
 }
 
 function comparisonView(result, planName, recordCount, inputCount) {
-  const rows = new Map(result.rows.map(row => [row.row, row]));
   const claims = Object.entries(result.claims);
   const claimMetrics = new Set(claims.map(([, claim]) => claim.metric.split(".", 1)[0]));
-  const paired = new Set();
-  const pairs = result.pairs.map(({ baseline, variant }) => {
-    paired.add(baseline);
-    paired.add(variant);
-    const before = rows.get(baseline);
-    const after = rows.get(variant);
-    return element("section", { class: "compare-pair" },
-      element("h3", {}, `${baseline} → ${variant}`),
-      before && after ? readingTable([before, after], claimMetrics) : element("p", {}, "A paired row is unavailable."));
-  });
-  const unpaired = result.rows.filter(row => !paired.has(row.row)).map(row =>
-    element("section", { class: "compare-pair" }, element("h3", {}, row.row), readingTable([row], claimMetrics)));
+  const pairs = result.pairs.map(pair => element("section", { class: "compare-pair" },
+    element("h3", {}, `${pair.baseline} → ${pair.variant}`), pairValues(pair)));
   const files = `${recordCount} run record${recordCount === 1 ? "" : "s"} · ${inputCount} original input${inputCount === 1 ? "" : "s"}`;
   return element("div", {},
     element("header", { class: "compare-result-header" },
@@ -178,8 +205,9 @@ function comparisonView(result, planName, recordCount, inputCount) {
         claims.length ? "" : element("p", {}, "The plan declares no claims."),
         ...claims.map(([name, claim]) => claimSection(name, claim))),
       element("div", { class: "compare-measurements" }, element("h2", {}, "Paired measurements"),
-        pairs.length ? "" : element("p", {}, "No pairs were returned."),
-        element("div", { class: "compare-pairs" }, ...pairs, ...unpaired))));
+        element("div", { class: "compare-pairs" }, ...pairs),
+        element("section", { class: "compare-pair" }, element("h2", {}, "Row readings"),
+          readingTable(result.rows, claimMetrics)))));
 }
 
 function planStructure(plan) {

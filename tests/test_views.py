@@ -575,7 +575,9 @@ def test_comparison_view_of_an_independently_reopened_plan(tmp_path):
     view = comparison_view(checked, plan=plan)
     assert view["axis"] == "offer"
     assert view["baseline"] == {"type": "int", "value": "10"}
-    assert view["pairs"] == [{"baseline": "offer10", "variant": "offer15"}]
+    assert [(pair["baseline"], pair["variant"]) for pair in view["pairs"]] == [
+        ("offer10", "offer15")
+    ]
     assert [row["readings"]["delivered"]["value"] for row in view["rows"]] == [
         exact("10/1", 10.0, "Gb/s"),
         exact("15/1", 15.0, "Gb/s"),

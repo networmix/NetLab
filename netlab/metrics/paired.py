@@ -445,6 +445,58 @@ def missing_seed_labels(
     return "; ".join(parts)
 
 
+@dataclass(frozen=True)
+class Unusable:
+    """Why one pair has no normalized effect."""
+
+    kind: Literal[
+        "unavailable",
+        "missing",
+        "non_finite",
+        "nonpositive",
+        "zero_denominator",
+        "out_of_range",
+    ]
+    message: str
+
+
+def _unusable(
+    design: SeedValue,
+    baseline: SeedValue,
+    normalization: Normalization,
+    design_label: str,
+    baseline_label: str,
+) -> tuple[Unusable, ...]:
+    reasons = []
+    for value, label, reference in (
+        (design, design_label, False),
+        (baseline, baseline_label, True),
+    ):
+        if isinstance(value, Unavailable):
+            reasons.append(
+                Unusable("unavailable", f"{label} has no value ({value.reason})")
+            )
+        elif value is None or (
+            not isinstance(value, numbers.Rational) and math.isnan(value)
+        ):
+            reasons.append(Unusable("missing", f"{label} has no reading"))
+        elif not isinstance(value, numbers.Rational) and not math.isfinite(value):
+            reasons.append(Unusable("non_finite", f"{label} has a non-finite value"))
+        elif normalization == "log_ratio" and value <= 0:
+            reasons.append(Unusable("nonpositive", f"{label} has a nonpositive value"))
+        elif reference and normalization == "ratio" and value == 0:
+            reasons.append(
+                Unusable("zero_denominator", f"{label} has a zero denominator")
+            )
+    if not reasons:
+        reasons.append(
+            Unusable(
+                "out_of_range", "normalized effect is outside the floating-point range"
+            )
+        )
+    return tuple(reasons)
+
+
 def unusable_seed_value(
     seed: Hashable,
     design: SeedValue,
@@ -455,26 +507,29 @@ def unusable_seed_value(
     baseline_label: str = "baseline",
 ) -> str:
     """Explain a paired metric that cannot be computed on a known seed."""
-    reasons = []
-    for value, label, reference in (
-        (design, design_label, False),
-        (baseline, baseline_label, True),
-    ):
-        if isinstance(value, Unavailable):
-            reasons.append(f"{label} has no value ({value.reason})")
-        elif value is None or (
-            not isinstance(value, numbers.Rational) and math.isnan(value)
-        ):
-            reasons.append(f"{label} has no reading")
-        elif not isinstance(value, numbers.Rational) and not math.isfinite(value):
-            reasons.append(f"{label} has a non-finite value")
-        elif normalization == "log_ratio" and value <= 0:
-            reasons.append(f"{label} has a nonpositive value")
-        elif reference and normalization == "ratio" and value == 0:
-            reasons.append(f"{label} has a zero denominator")
-    if not reasons:
-        reasons.append("normalized effect is outside the floating-point range")
-    return f"seed {seed}: " + ", ".join(reasons)
+    reasons = _unusable(design, baseline, normalization, design_label, baseline_label)
+    return f"seed {seed}: " + ", ".join(reason.message for reason in reasons)
+
+
+def paired_effect(
+    design: SeedValue,
+    baseline: SeedValue,
+    normalization: Normalization,
+    *,
+    design_label: str = "design",
+    baseline_label: str = "baseline",
+) -> tuple[float | Fraction | None, tuple[Unusable, ...]]:
+    """One pair's normalized effect, exact for rational values, or why it has none.
+
+    A rational effect stays usable even beyond the floating-point range. A
+    claim that cannot keep its effects exact states that limit in its reason.
+    """
+    effect = _normalized_effect(design, baseline, normalization)
+    if isinstance(effect, Fraction) or _float_effect(effect) is not None:
+        return effect, ()
+    return None, _unusable(
+        design, baseline, normalization, design_label, baseline_label
+    )
 
 
 def paired_comparison(

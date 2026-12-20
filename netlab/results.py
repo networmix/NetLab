@@ -953,6 +953,19 @@ class TimeRun:
         )
 
     @property
+    def leaves(self) -> tuple[tuple[str, int], ...]:
+        """Each demand expansion the run's loss rows register, in record order.
+
+        NetLab-Model registers every leaf with delivery rows here as well.
+        """
+        return tuple(
+            dict.fromkeys(
+                (row["leaf"]["demand"], row["leaf"]["expansion"])
+                for row in self._row["loss"]
+            )
+        )
+
+    @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:
         rows = self._row.get("delivery")
         if rows is None:
