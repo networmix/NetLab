@@ -102,7 +102,8 @@ function declaredColumns(members) {
   return [...columns.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0).map(key => columns.get(key));
 }
 
-export function layoutTopology(nodes, edges, start = null, aspect = 2, focused = false) {
+// strip is the step between the strips of one declared tier.
+export function layoutTopology(nodes, edges, start = null, aspect = 2, focused = false, strip = stripGap) {
   const order = new Map(nodes.map((node, index) => [node.id, index]));
   const { rankEdges, bypasses } = drawingBackbone(edges);
   const neighbours = new Map(nodes.map(({ id }) => [id, new Set()]));
@@ -146,17 +147,18 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
       : Math.max(4, Math.ceil(Math.sqrt(largest * columnGap / (rowGap * aspect))));
     // Declared columns keep the model order, so identical planes and both forms of a model draw alike.
     const straight = !declared && largest <= rows && !queue.some(([id]) => bent.has(id));
+    const step = declared ? strip : stripGap;
     let left = margin;
     for (const column of straight ? orderRanks(columns, neighbours) : ranks) {
       const strips = Math.ceil(column.length / rows);
       const stripRows = Math.ceil(column.length / strips);
-      for (let strip = 0; strip < strips; strip++) {
-        const members = column.slice(strip * stripRows, (strip + 1) * stripRows);
+      for (let index = 0; index < strips; index++) {
+        const members = column.slice(index * stripRows, (index + 1) * stripRows);
         const offset = (rows - members.length) * rowGap / 2;
         members.forEach((id, row) =>
-          positions.set(id, [left + strip * stripGap, margin + offset + row * rowGap]));
+          positions.set(id, [left + index * step, margin + offset + row * rowGap]));
       }
-      left += columnGap + (strips - 1) * stripGap;
+      left += columnGap + (strips - 1) * step;
     }
     parts.push(queue.map(([id]) => id));
   }
@@ -716,12 +718,46 @@ function lineCrosses(line, box) {
   return overlaps(box, line) && line.points.some((point, i) => i && segmentCrosses(line.points[i - 1], point, box));
 }
 
+// A label box keeps 3 px around its text and 2 px inside the canvas; a side label box starts 13 px from the centre.
+const labelPad = 3, sideGap = 13, canvasInset = 2;
+// A fitted node keeps a 4 px screen radius until it would reach a third of the row step. Centres are at least a
+// row step apart in the plan and in its isometric projection, so a third leaves a third of the step free.
+const nodeRadius = 4;
+const nodeFloor = scale => Math.min(rowGap / 3, nodeRadius / scale);
+const obstacleRadius = (node, floor, scale) => (node ? Math.max(7.5, floor) : 4.6) * scale + 2;
+const nodeLabelShift = (scale, halfHeight) => Math.max(19, 7.5 * scale + halfHeight + 3);
+
+// The nodes of the rightmost plan column and the closest step between them; null for a single node.
+function outerColumn(points) {
+  const right = Math.max(...points.map(([x]) => x));
+  const members = points.flatMap(([x], index) => x === right ? [index] : []);
+  const ys = members.map(index => points[index][1]).sort((a, b) => a - b);
+  return members.length > 1 ? { x: right, members, step: Math.min(...ys.slice(1).map((y, i) => y - ys[i])) } : null;
+}
+
+// Fit centres the box. On a plan, the nodes of the rightmost column can be stacked too close for a label above or
+// below them; then their widest label keeps room beside the column. The drawing first moves into the free margin
+// and shrinks only as far as that room needs, not below the scale that keeps the node floor.
+function fitCamera(box, padding, width, height, side = null) {
+  let scale = Math.min(1.85, Math.max(1, width - padding) / Math.max(1, box.right - box.left),
+    Math.max(1, height - padding - box.extra) / Math.max(1, box.bottom - box.top));
+  let x = (box.left + box.right) / 2;
+  // A label above or below a node reaches 9 px past its centre line; it must clear the next node of the column.
+  if (side && side.step * scale < nodeLabelShift(scale, 9) + 9 + obstacleRadius(true, nodeFloor(scale), scale)) {
+    const room = side.text + 2 * labelPad + sideGap + canvasInset;
+    const floorScale = nodeRadius / (rowGap / 3);
+    scale = Math.min(scale, Math.max(floorScale, (width - padding / 2 - room) / Math.max(1, side.x - box.left)));
+    x = Math.min(Math.max(x, side.x + (room - width / 2) / scale), box.left + (width - padding) / (2 * scale));
+  }
+  return { scale, center: [x, (box.top + box.bottom) / 2 + box.offset / scale] };
+}
+
 function spots(label, camera, width, height) {
   const { x, y, width: textWidth, node, offset = 0, halfHeight = 9, alternates = [] } = label;
-  const half = textWidth / 2 + 3;
-  const shift = node ? Math.max(19, 7.5 * camera.scale + halfHeight + 3)
+  const half = textWidth / 2 + labelPad;
+  const shift = node ? nodeLabelShift(camera.scale, halfHeight)
     : -Math.max(14, 4.6 * camera.scale + halfHeight + 3);
-  const side = half + 13;
+  const side = half + sideGap;
   const result = [];
   for (const [anchorX, anchorY] of [[x, y], ...alternates]) {
     const screenX = anchorX * camera.scale + camera.x;
@@ -733,7 +769,8 @@ function spots(label, camera, width, height) {
       [side / 2, shift], [-side / 2, shift], [side / 2, -shift], [-side / 2, -shift]];
     for (const [dx, dy] of positions) {
       const box = labelBox(screenX + dx, screenY + dy, half, halfHeight);
-      if (box.left < 2 || box.right > width - 2 || box.top < 2 || box.bottom > height - 2) continue;
+      if (box.left < canvasInset || box.right > width - canvasInset || box.top < canvasInset ||
+          box.bottom > height - canvasInset) continue;
       result.push({ box, label, center: [screenX, screenY], x: anchorX + dx / camera.scale,
         y: anchorY + dy / camera.scale, anchorX, anchorY });
     }
@@ -790,6 +827,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   let selected = null;
   let placements = {};
   let aspects = {};
+  // A plan whose outer labels would shrink its fit draws the strips of a declared tier at half the tier step.
+  let compact = {};
   let cameras = {};
   let demandEnds = new Set();
   const surfaces = new Map();
@@ -851,6 +890,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return { ...box, extra: last - first, offset: (first + last) / 2 };
   }
 
+  const padding = surface => surface.id !== "isometric" && surface.focused ? 48 : 36;
+
   function paint(surface) {
     const { canvas, groups, connectors, glyphs, id } = surface;
     const { width, height } = canvas.getBoundingClientRect();
@@ -860,13 +901,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         (camera.width !== width || camera.height !== height || camera.target !== camera.lastTarget))) {
       const box = boxFor(surface, camera?.target) ?? boxFor(surface);
       if (!box) return;
-      const padding = id === "isometric" ? 36 : surface.focused ? 48 : 36;
-      const scale = Math.min(1.85, Math.max(1, width - padding) / Math.max(1, box.right - box.left),
-        Math.max(1, height - padding - box.extra) / Math.max(1, box.bottom - box.top));
+      const { scale, center } = fitCamera(box, padding(surface), width, height, camera?.target ? null : surface.side);
       camera = { ...camera, intent: camera?.intent ?? "fit", width, height, scale,
-        minimumScale: Math.min(.06, scale),
-        center: [(box.left + box.right) / 2, (box.top + box.bottom) / 2 + box.offset / scale],
-        lastTarget: camera?.target };
+        minimumScale: Math.min(.06, scale), center, lastTarget: camera?.target };
       cameras[id] = camera;
     }
     const { scale, center } = camera;
@@ -875,9 +912,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const roomy = id === "isometric" && width >= 600;
     canvas.toggleAttribute("data-dense-overview", dense);
     canvas.toggleAttribute("data-roomy", roomy);
-    // A fitted node keeps a 4 px screen radius until it would reach a third of the row step. Centres are at least a
-    // row step apart in the plan and in its isometric projection, so a third leaves a third of the step free.
-    const floor = Math.min(rowGap / 3, 4 / scale);
+    const floor = nodeFloor(scale);
     canvas.style.setProperty("--topology-node-floor", `${floor}px`);
     for (const group of groups) group.svg.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${x} ${y + group.offset})`);
 
@@ -911,7 +946,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       label.toggleAttribute("data-label-hidden", true);
       glyph.leader?.setAttribute("hidden", "");
       const protectedPoints = arrowPoints?.length && (current || !surface.dense) ? [...points, ...arrowPoints] : points;
-      const radius = (node ? Math.max(7.5, floor) : 4.6) * scale + 2;
+      const radius = obstacleRadius(node, floor, scale);
       for (const [px, py] of protectedPoints) {
         const box = labelBox(x + px * scale, y + py * scale + offset, radius, radius);
         if (box.left < width && box.right > 0 && box.top < height && box.bottom > 0) obstacles.push(box);
@@ -984,9 +1019,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     }
     const stacked = id === "isometric" && planes.logical && planes.physical;
     for (const layer of shown) {
-      const geometry = id === "isometric" ? planes[layer] : placements[layer];
-      if (!geometry?.positions.size) continue;
       const graph = frame.graph[layer];
+      const geometry = id === "isometric" ? planes[layer] : compact[layer] ? layoutTopology(graph.nodes, graph.edges,
+        frame.graph[`${layer}Start`], aspects[layer], surface.focused, columnGap / 2) : placements[layer];
+      if (!geometry?.positions.size) continue;
       const offset = stacked && layer === "physical" ? planeGap : 0;
       const group = svgElement("g", { "data-plane": layer });
       if (id === "isometric") {
@@ -1018,6 +1054,18 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       surface.groups.push({ id: layer, graph, geometry, svg: group, offset });
     }
     scene.replaceChildren(connectors, ...surface.groups.map(group => group.svg));
+    const nodes = surface.glyphs.filter(glyph => glyph.node);
+    const column = id === "isometric" ? null : outerColumn(nodes.map(glyph => glyph.points[0]));
+    surface.side = column && { ...column,
+      text: Math.max(...column.members.map(index => nodes[index].label.getComputedTextLength())) };
+    if (id !== "isometric" && compact[id] === undefined) {
+      const fit = side => fitCamera(boxFor(surface), padding(surface), width, height, side).scale;
+      compact[id] = Boolean(surface.side) && fit(surface.side) < fit(null);
+      if (compact[id]) {
+        clearSurface(surface);
+        return draw(surface);
+      }
+    }
     if (id === "isometric" && surface.initialCamera && !cameras[id]) {
       const { layer, camera } = surface.initialCamera;
       const plane = planes[layer];
@@ -1231,6 +1279,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     if (reset || key !== nextKey) {
       placements = {};
       aspects = { ...saved?.aspects };
+      compact = { ...saved?.compact };
       planes = null;
       cameras = { ...saved?.cameras };
     }
@@ -1286,7 +1335,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     getCamera() {
       if (!frame) return null;
       const handle = {};
-      snapshotStore.set(handle, { key, aspects: { ...aspects }, cameras: { ...cameras } });
+      snapshotStore.set(handle, { key, aspects: { ...aspects }, compact: { ...compact }, cameras: { ...cameras } });
       return handle;
     },
     restore({ frame: next = frame, view: nextView, ref, camera }) {
