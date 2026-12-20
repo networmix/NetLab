@@ -13,6 +13,7 @@ from math import inf, isfinite
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
     CaseState,
@@ -1110,6 +1111,7 @@ def _frame_view(
             name: total - len(view[name]) for name, total in graph.counts.items()
         },
         "effects": None if state is None else state.counts(frame),
+        "attributes": graph.attributes.coverage(),
         "delay_deferred": frame.visible is not None
         and focus is not None
         and focus[0] == "wire"
@@ -1281,6 +1283,9 @@ def _topology_view(
     def keys(kind: str, table: Mapping) -> Iterable:
         return table if visible is None else visible[kind]
 
+    # Only a frame carries the attribute convention.
+    attributes = None if frame is None else cast(Graph, graph).attributes
+
     def relation(values: Iterable, kind: str) -> list:
         return [
             json_value(value)
@@ -1308,8 +1313,8 @@ def _topology_view(
             **_fields(item, "address", "ends", "holder", "length"),
             **{name: shown for name, (_, shown) in lists.items()},
         }
-        if frame is not None:
-            entry["geo_location"] = None
+        if attributes is not None:
+            entry["geo_location"] = geo_location(attributes.places, address)
             omitted = {
                 name: len(values) - len(shown)
                 for name, (values, shown) in lists.items()
@@ -1326,8 +1331,12 @@ def _topology_view(
             "wires": relation(node.wires, "wire"),
             "demands": relation(node.demands, "demand"),
         }
-        if frame is not None:
-            entry.update(role=None, tier=None)
+        if attributes is not None:
+            entry.update(
+                role=attributes.role.get(address),
+                tier=json_value(attributes.tier.get(address)),
+                geo_location=geo_location(attributes.nodes, address),
+            )
         nodes.append(entry)
     wires = []
     for key in keys("wire", topology.wires):

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import chain
 from json.encoder import encode_basestring_ascii
 from typing import TYPE_CHECKING, cast
+
+from ._view_attributes import Attributes
 
 if TYPE_CHECKING:
     from .results import Case
@@ -150,6 +153,11 @@ class Graph:
         self._related: tuple[Ref, ...] = ()
         self._state: tuple[Topology, CaseState] | None = None
 
+    @cached_property
+    def attributes(self) -> Attributes:
+        """Read the attribute convention of the whole model once."""
+        return Attributes(self.base)
+
     def _small(self) -> bool:
         if sum(self.counts.values()) > 1024:
             return False
@@ -225,21 +233,42 @@ class Graph:
                 for carrier in wire.carriers
             )
         size += sum(identities[key] for wires in self._over.values() for key in wires)
+        attributes = self.attributes
+
+        def location(found: tuple | None) -> int:
+            # Two numbers of at most 24 characters, their names and the source.
+            return 0 if found is None else 96 + strings((found[2],))
+
         for node in self.base.nodes.values():
+            tier = attributes.tier.get(node.address)
             # The node can be listed in each of the four effect kinds.
-            size += 288 + strings(
-                chain((node.address,) * 5, (node.site, node.holder), node.demands)
+            size += (
+                288
+                + len(str(tier))
+                + 2
+                + location(attributes.nodes.get(node.address))
+                + strings(
+                    chain(
+                        (node.address,) * 5,
+                        (node.site, node.holder, attributes.role.get(node.address)),
+                        node.demands,
+                    )
+                )
             )
         for item in self.base.physical.values():
             # The address can repeat as a cut physical object.
-            size += 416 + strings(
-                chain(
-                    (item.address, item.address, item.holder),
-                    item.ends or (),
-                    item.children,
-                    item.segments,
-                    item.segment_of,
-                    item.nodes,
+            size += (
+                416
+                + location(attributes.places[item.address])
+                + strings(
+                    chain(
+                        (item.address, item.address, item.holder),
+                        item.ends or (),
+                        item.children,
+                        item.segments,
+                        item.segment_of,
+                        item.nodes,
+                    )
                 )
             )
         for demand in self.base.demands.values():

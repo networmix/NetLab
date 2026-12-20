@@ -46,13 +46,22 @@ def test_preview_topology_view_of_a_prepared_model(tmp_path):
         "counts": counts,
         "omitted": {"physical": 0, "nodes": 0, "wires": 0, "demands": 0},
         "effects": None,
+        "attributes": {
+            "role": {"available": 0, "total": 2},
+            "tier": {"available": 0, "total": 2},
+            "geo_location": {"available": 0, "total": 0},
+            "rejected": [],
+        },
         "delay_deferred": False,
     }
     assert [node["address"] for node in view["topology"]["nodes"]] == ["A", "B"]
     full = topology_view(topology(model))
     assert view["topology"] == {
         **full,
-        "nodes": [{**node, "role": None, "tier": None} for node in full["nodes"]],
+        "nodes": [
+            {**node, "role": None, "tier": None, "geo_location": None}
+            for node in full["nodes"]
+        ],
     }
     assert view["locations"] == [
         {

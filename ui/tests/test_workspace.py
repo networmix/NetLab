@@ -679,6 +679,12 @@ def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
             "counts": counts,
             "omitted": dict.fromkeys(counts, 0),
             "effects": None,
+            "attributes": {
+                "role": {"available": 0, "total": 4},
+                "tier": {"available": 0, "total": 4},
+                "geo_location": {"available": 0, "total": 10},
+                "rejected": [],
+            },
             "delay_deferred": False,
         }
         assert base["questions"] == [

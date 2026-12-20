@@ -175,7 +175,7 @@ def test_trunk_cut_frame_is_full_and_shared_by_live_and_published_cases(tmp_path
         assert all("load_key" in direction for direction in wire["directions"])
     assert reopened["topology"]["effects"]["physical_down"] == ["trunk"]
     for node in reopened["topology"]["nodes"]:
-        assert (node["role"], node["tier"]) == (None, None)
+        assert (node["role"], node["tier"], node["geo_location"]) == (None, None, None)
     for item in reopened["topology"]["physical"]:
         assert item["geo_location"] is None and "omitted" not in item
     _check_counts(reopened)

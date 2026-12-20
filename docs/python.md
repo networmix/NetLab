@@ -258,6 +258,63 @@ and marks wire delays as `deferred`. Compare full counts and complete
 values from the same exact object references. Node IDs are addresses.
 Wire IDs include the link name and both endpoints in topology order.
 
+#### Role, tier and geographic location
+
+NetLab reads three conventions from model `attrs`. They do not change any
+answer. The model language and NetLab-Model treat them as ordinary attributes.
+
+| Key | Where | Accepted value | View field |
+|---|---|---|---|
+| `attrs.role` | Node | Any string, passed as written. NetLab does not interpret it. | `role` |
+| `attrs.tier` | Node | An integer of at least 1. Tier 1 is the top. | `tier` |
+| `attrs.lat`, `attrs.lon` | Node or physical object | Both numbers, WGS 84 decimal degrees, latitude from −90 to 90 and longitude from −180 to 180 inclusive | `geo_location` |
+
+Booleans are not numbers here. Text such as `core` or `"1"`, fractions and zero
+do not set a tier. A missing or refused value gives `null`. A tier is never
+inferred from names, demands or roles.
+
+`geo_location` is `{latitude, longitude, inherited_from}` or `null`. An object's
+own pair gives `inherited_from: null`. Without both keys, a node starts at its
+`site` and a physical object at its `holder`. The search continues up the
+holders to the nearest place that declares coordinates. `inherited_from` is the
+address of that place, even when it is outside the view. A single key, a
+non-numeric value or an out-of-range value refuses the declaration. Its object
+and the objects that would inherit from it get `null`, not an ancestor's pair.
+
+`navigation.attributes` counts the whole model in both modes. `role` and `tier`
+count nodes. `geo_location` counts physical objects with an own or inherited
+pair. Each count has `available` and `total`. `rejected` lists each refused
+declaration once at its source, with `ref`, `field` and `reason`. An absent
+optional key is not a refusal.
+
+```python
+from netlab_model import build_model
+from netlab.views import preview_topology_view
+
+model = build_model({
+    "physical": {
+        "denver": {"attrs": {"lat": 39.74, "lon": -104.99},
+                   "physical": {"pop": {"physical": {"hall": {}}}}},
+        "boise": {"attrs": {"lat": 43.6}},
+    },
+    "network": {"nodes": {
+        "leaf": {"location": "denver/pop/hall", "attrs": {"role": "spine", "tier": 1}},
+        "edge": {"attrs": {"role": "edge", "tier": "core"}},
+    }},
+})
+view = preview_topology_view(model)
+leaf = view["topology"]["nodes"][1]
+print(leaf["role"], leaf["tier"], leaf["geo_location"])
+# spine 1 {'latitude': 39.74, 'longitude': -104.99, 'inherited_from': 'denver'}
+print(view["navigation"]["attributes"]["tier"])
+# {'available': 1, 'total': 2}
+print([item["field"] for item in view["navigation"]["attributes"]["rejected"]])
+# ['attrs.tier', 'attrs.lon']
+```
+
+The node named `leaf` has the declared role `spine`. The explicit full form
+`topology_view(topology(model))` keeps its fields and has none of these.
+
 `locations` gives a `ref`, `declaration` and `fields` for each visible node
 and wire. Only wires have field entries, for `via`, `metric` and `capacity`.
 Each entry has a `status` and a list of SDK `places`. An `exact` place belongs
