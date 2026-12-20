@@ -86,10 +86,12 @@ jobs:
       - name: Lint and type-check both packages, test NetLab
         run: make check-ci
       - name: Test installed NetLab UI
+        timeout-minutes: 15
         run: |
           cd "$RUNNER_TEMP"
-          "$GITHUB_WORKSPACE/venv/bin/python" -I -m pytest --import-mode=importlib \
-            -c "$GITHUB_WORKSPACE/pyproject.toml" -o addopts= -o timeout=0 \
+          "$GITHUB_WORKSPACE/venv/bin/python" -I -u -m pytest --import-mode=importlib \
+            -c "$GITHUB_WORKSPACE/pyproject.toml" -o addopts= -v \
+            -o timeout=120 -o timeout_method=thread \
             "$GITHUB_WORKSPACE/ui/tests"
       - name: Smoke-test installed NetLab UI with Chromium
         if: matrix.python-version == '3.12'

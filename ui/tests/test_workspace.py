@@ -3,11 +3,14 @@ from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps
-from os import sep
+from multiprocessing import get_context
+from os import kill, sep
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
+from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
+from threading import Event
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -16,6 +19,7 @@ from netlab_model import build_model, read_document, view_digest
 import netlab
 from netlab_ui import _job_runner as controller
 from netlab_ui import workspace as service
+from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui._worker_limits import check_worker
 from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -460,6 +464,68 @@ def test_batch_deadline_preserves_published_rows(tmp_path, monkeypatch):
         assert result["status"] == "completed"
     finally:
         workspace.close()
+
+
+class _RecordedSpawn:
+    """Keep the controller process that run_batch starts."""
+
+    def __init__(self):
+        self._context = get_context("spawn")
+        self.process = None
+
+    def __getattr__(self, name):
+        return getattr(self._context, name)
+
+    def Process(self, **kwargs):
+        self.process = self._context.Process(**kwargs)
+        return self.process
+
+
+@pytest.mark.parametrize("moment", ["starting", "stopped", "exited", "exiting"])
+def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
+    tmp_path, monkeypatch, moment
+):
+    example = make_example("fabric", tmp_path)
+    inputs = {path: digest(path.read_bytes()) for path in example.inputs}
+    folder = ProjectFiles(tmp_path)
+    try:
+        parent = folder.identity
+    finally:
+        folder.close()
+    spawn = _RecordedSpawn()
+    monkeypatch.setattr(controller, "get_context", lambda start: spawn)
+    cancel = Event()
+    with controller.run_batch(
+        example.jobs,
+        inputs,
+        None,
+        30,
+        tmp_path / "plan.json",
+        parent,
+        None,
+        dict(example.selection),
+        cancel,
+    ) as updates:
+        process = spawn.process
+        if moment == "stopped":
+            assert next(updates)[0] == "event"
+            kill(process.pid, SIGSTOP)
+        elif moment in ("exited", "exiting"):
+            # The controller waited for a stop while its batch ran, then exited.
+            process.join(60)
+            assert process.exitcode == 0
+        if moment == "exiting":
+            # The cleanup sampled the controller just before it exited.
+            alive = iter([True])
+            process.is_alive = lambda: next(alive, False)
+        else:
+            cancel.set()
+        outcome = list(updates)
+        if moment == "starting":
+            process.join(60)
+            assert process.exitcode == 0
+    expected = "completed" if moment in ("exited", "exiting") else "cancelled"
+    assert outcome[-1] == (expected, None)
 
 
 @pytest.mark.parametrize(
@@ -1737,7 +1803,9 @@ def test_substituted_same_row_is_a_visible_publication_failure(tmp_path, monkeyp
         messages = []
         pipe = Mock()
         pipe.send.side_effect = messages.append
-        controller._execute(pipe, cancel, *args, **kwargs)
+        stop = Mock()
+        stop.poll.side_effect = lambda timeout=0.0: cancel.wait(timeout)
+        controller._execute(pipe, stop, *args, **kwargs)
         yield iter(messages)
 
     monkeypatch.setattr(netlab, "run_jobs", replace_before_display)

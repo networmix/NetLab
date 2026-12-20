@@ -25,7 +25,7 @@ MAX_BATCH_SECONDS = 180
 
 def _execute(
     send: Connection,
-    stop: Any,
+    stop: Connection,
     jobs: tuple,
     inputs: dict[Path, str],
     report: dict | None,
@@ -43,10 +43,11 @@ def _execute(
         cancel = Event()
 
         def relay() -> None:
-            stop.wait()
+            # The parent stops the batch by closing its end of the pipe.
+            stop.poll(None)
             cancel.set()
 
-        if stop.is_set():
+        if stop.poll():
             cancel.set()
         Thread(target=relay, daemon=True).start()
 
@@ -173,12 +174,14 @@ def run_batch(
 ) -> Iterator[Iterator[tuple[str, Any]]]:
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
-    stop = context.Event()
+    # Closing a pipe never waits for the child. Setting a multiprocessing.Event
+    # waits for each waiter to wake, forever if the child exited or froze.
+    stopped, stop = context.Pipe(duplex=False)
     process = context.Process(
         target=_execute,
         args=(
             send,
-            stop,
+            stopped,
             jobs,
             inputs,
             report,
@@ -199,8 +202,8 @@ def run_batch(
             except WorkspaceError:
                 stop_worker(process)
                 raise
-            if cancel.is_set() and not stop.is_set():
-                stop.set()
+            if cancel.is_set() and not stop.closed:
+                stop.close()
                 until = min(until, monotonic() + 3)
             if receive.poll(0.1):
                 try:
@@ -219,15 +222,16 @@ def run_batch(
                 "The local batch exceeded its deadline.", code="timeout", status=503
             )
 
-    with receive, send:
+    with receive, send, stopped, stop:
         process.start()
         send.close()
+        stopped.close()
         try:
             yield updates()
         finally:
             process.join(0.2)
             if process.is_alive():
-                stop.set()
+                stop.close()
                 process.join(2)
             stop_worker(process)
             process.close()
