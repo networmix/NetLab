@@ -707,34 +707,85 @@ function labelBox(x, y, half, height) {
   return { left: x - half, right: x + half, top: y - height, bottom: y + height };
 }
 
-export function visibleLabels(labels, camera, width, height, obstacles = []) {
+// A screen polyline with its bounds; id is the wire it draws, null for a connector.
+function polyline(id, points) {
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  return { id, points, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
+
+function segmentCrosses([ax, ay], [bx, by], box) {
+  let low = 0, high = 1;
+  for (const [start, delta, min, max] of [[ax, bx - ax, box.left, box.right], [ay, by - ay, box.top, box.bottom]]) {
+    if (!delta) {
+      if (start <= min || start >= max) return false;
+      continue;
+    }
+    const u = (min - start) / delta, v = (max - start) / delta;
+    low = Math.max(low, Math.min(u, v));
+    high = Math.min(high, Math.max(u, v));
+  }
+  return low < high;
+}
+
+function lineCrosses(line, box) {
+  return overlaps(box, line) && line.points.some((point, i) => i && segmentCrosses(line.points[i - 1], point, box));
+}
+
+function spots(label, camera, width, height) {
+  const { x, y, width: textWidth, node, offset = 0, halfHeight = 9, alternates = [] } = label;
+  const half = textWidth / 2 + 3;
+  const shift = node ? Math.max(19, 7.5 * camera.scale + halfHeight + 3)
+    : -Math.max(14, 4.6 * camera.scale + halfHeight + 3);
+  const side = half + 13;
+  const result = [];
+  for (const [anchorX, anchorY] of [[x, y], ...alternates]) {
+    const screenX = anchorX * camera.scale + camera.x;
+    const screenY = anchorY * camera.scale + camera.y + offset;
+    if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) continue;
+    const inset = half + 3;
+    const inward = node ? Math.max(inset, Math.min(screenX, width - inset)) - screenX : 0;
+    const positions = [[inward, shift], [inward, -shift], [side, 0], [-side, 0],
+      [side / 2, shift], [-side / 2, shift], [side / 2, -shift], [-side / 2, -shift]];
+    for (const [dx, dy] of positions) {
+      const box = labelBox(screenX + dx, screenY + dy, half, halfHeight);
+      if (box.left < 2 || box.right > width - 2 || box.top < 2 || box.bottom > height - 2) continue;
+      result.push({ box, label, center: [screenX, screenY], x: anchorX + dx / camera.scale,
+        y: anchorY + dy / camera.scale, anchorX, anchorY });
+    }
+  }
+  return result;
+}
+
+function boxDistance([x, y], box) {
+  return Math.hypot(Math.max(0, box.left - x, x - box.right), Math.max(0, box.top - y, y - box.bottom));
+}
+
+// Labels keep their usual places; a label crossed by another line then moves to its first free clean place.
+// A node label moves only where its own centre stays nearer than any other node centre, despite the box margin.
+export function visibleLabels(labels, camera, width, height, obstacles = [], lines = []) {
   const placed = obstacles.slice();
   const visible = [];
   for (const label of labels) {
-    const { x, y, width: textWidth, node, offset = 0, halfHeight = 9, alternates = [] } = label;
-    const half = textWidth / 2 + 3;
-    const shift = node ? Math.max(19, 7.5 * camera.scale + halfHeight + 3)
-      : -Math.max(14, 4.6 * camera.scale + halfHeight + 3);
-    const side = half + 13;
-    anchors: for (const [anchorX, anchorY] of [[x, y], ...alternates]) {
-      const screenX = anchorX * camera.scale + camera.x;
-      const screenY = anchorY * camera.scale + camera.y + offset;
-      if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) continue;
-      const inset = half + 3;
-      const inward = node ? Math.max(inset, Math.min(screenX, width - inset)) - screenX : 0;
-      const positions = [[inward, shift], [inward, -shift], [side, 0], [-side, 0],
-        [side / 2, shift], [-side / 2, shift], [side / 2, -shift], [-side / 2, -shift]];
-      for (const [dx, dy] of positions) {
-        const box = labelBox(screenX + dx, screenY + dy, half, halfHeight);
-        if (box.left < 2 || box.right > width - 2 || box.top < 2 || box.bottom > height - 2 ||
-            placed.some(other => overlaps(box, other))) continue;
-        placed.push(box);
-        visible.push({ label, x: anchorX + dx / camera.scale, y: anchorY + dy / camera.scale, anchorX, anchorY });
-        break anchors;
-      }
-    }
+    const spot = spots(label, camera, width, height).find(({ box }) => !placed.some(other => overlaps(box, other)));
+    if (!spot) continue;
+    placed.push(spot.box);
+    visible.push(spot);
   }
-  return visible;
+  const centers = labels.filter(({ node }) => node).map(label => [label,
+    [label.x * camera.scale + camera.x, label.y * camera.scale + camera.y + (label.offset ?? 0)]]);
+  const crossed = ({ box, label }) => lines.some(line => (label.node || line.id !== label.id) && lineCrosses(line, box));
+  const attached = ({ box, label, center }) => centers.every(([other, point]) => other === label ||
+    boxDistance(center, box) + 4 < boxDistance(point, box));
+  visible.forEach((spot, index) => {
+    if (!crossed(spot)) return;
+    const others = placed.filter(box => box !== spot.box);
+    const better = spots(spot.label, camera, width, height).find(next => !others.some(box => overlaps(next.box, box)) &&
+      !crossed(next) && (!spot.label.node || attached(next)));
+    if (!better) return;
+    placed[placed.indexOf(spot.box)] = better.box;
+    visible[index] = better;
+  });
+  return visible.map(({ box, center, ...shown }) => shown);
 }
 
 export function mountTopology(root, { signal, planLayers, onSelect, onView, onCameraIntent }) {
@@ -845,6 +896,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     for (const group of groups) group.svg.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${x} ${y + group.offset})`);
 
     connectors.replaceChildren();
+    const lines = [];
     let connected = false;
     if (groups.length === 2) {
       const [logical, physical] = groups;
@@ -852,16 +904,17 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         const a = logical.geometry.positions.get(node), b = physical.geometry.positions.get(site);
         if (!a || !b) continue;
         connected = true;
+        const ends = [[x + a[0] * scale, y + a[1] * scale], [x + b[0] * scale, y + b[1] * scale + physical.offset]];
+        lines.push(polyline(null, ends));
         connectors.append(svgElement("line", { class: "topology-connector", "data-node": node, "data-site": site,
-          x1: x + a[0] * scale, y1: y + a[1] * scale,
-          x2: x + b[0] * scale, y2: y + b[1] * scale + physical.offset }));
+          x1: ends[0][0], y1: ends[0][1], x2: ends[1][0], y2: ends[1][1] }));
       }
     }
     surface.keyItems.site.hidden = !connected;
     const obstacles = [];
     const labels = [];
     for (const glyph of glyphs) {
-      const { id, node, offset, svg, label, points, arrowPoints, bundleCurve } = glyph;
+      const { id, node, offset, svg, label, points, arrowPoints, bundleCurve, chords } = glyph;
       const current = id === selection.id;
       const end = selection.endpoints.has(id);
       const related = selection.related.has(id);
@@ -877,6 +930,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         const box = labelBox(x + px * scale, y + py * scale + offset, radius, radius);
         if (box.left < width && box.right > 0 && box.top < height && box.bottom > 0) obstacles.push(box);
       }
+      if (chords) lines.push(polyline(id, chords.map(([px, py]) => [x + px * scale, y + py * scale + offset])));
       const failed = svg.getAttribute("data-tone") === "failed";
       if (!node && !current && !related && !failed && (dense || surface.focused && planLayers === "active")) continue;
       const route = Boolean(bundleCurve && (current || related));
@@ -901,12 +955,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         glyph.current = current;
         glyph.roomy = roomy;
       }
-      labels.push({ x: anchorX, y: anchorY, node, offset, width: glyph.textWidth, priority, label,
+      labels.push({ id, x: anchorX, y: anchorY, node, offset, width: glyph.textWidth, priority, label,
         halfHeight: current || roomy ? 10 : 9, alternates: route ? glyph.alternates : undefined, glyph: route ? glyph : null });
     }
     labels.sort((a, b) => a.priority - b.priority);
     for (const { label: item, x: labelX, y: labelY, anchorX, anchorY } of
-        visibleLabels(labels, { x, y, scale }, width, height, obstacles)) {
+        visibleLabels(labels, { x, y, scale }, width, height, obstacles, lines)) {
       if (item.glyph && item.width <= 96 &&
           !item.glyph.points.some(([x, y]) => Math.hypot(anchorX - x, anchorY - y) * scale < 10)) {
         if (!item.glyph.leader) {
@@ -956,17 +1010,18 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       }
       const bundles = bundleEdges(graph.edges);
       const captions = wireCaptions(graph.edges, surface.focused && planLayers === "active" ? 22 : 28, bundles);
-      function add(item, svg, node, points, { caption, arrowPoints, bundleCurve } = {}) {
+      function add(item, svg, node, points, { caption, arrowPoints, bundleCurve, curve } = {}) {
         svg.setAttribute("data-object-id", item.id);
         group.append(svg);
-        surface.glyphs.push({ id: item.id, svg, node, points, offset, bundleCurve, arrowPoints,
+        const chords = curve && Array.from({ length: 13 }, (_, i) => splitCurve(curve, i / 12)[1][0]);
+        surface.glyphs.push({ id: item.id, svg, node, points, offset, bundleCurve, arrowPoints, chords,
           address: item.address, caption, shownCaption: caption, label: svg.querySelector(".topology-label") });
       }
       graph.edges.forEach((edge, index) => {
         const curve = geometry.curves.get(edge.id);
         const caption = captions[index];
         const { wire, arrowPoints, cutPoints } = drawWire(edge, curve, surface.focused, caption);
-        add(edge, wire, false, cutPoints, { caption, arrowPoints,
+        add(edge, wire, false, cutPoints, { caption, arrowPoints, curve,
           bundleCurve: bundles.get(wireKey(edge)).length > 1 ? curve : null });
       });
       const names = nodeCaptions(graph.nodes.map(node => node.label));
