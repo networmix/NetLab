@@ -12,13 +12,13 @@ from unittest.mock import Mock
 
 import pytest
 from netlab_model import build_model, read_document, view_digest
+
+import netlab
 from netlab_ui import _job_runner as controller
 from netlab_ui import workspace as service
 from netlab_ui._worker_limits import check_worker
 from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
-
-import netlab
 
 
 def test_directory_lists_only_supported_regular_entries(tmp_path):

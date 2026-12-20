@@ -38,11 +38,9 @@ python -m pip install --upgrade pip
 python -m pip install -c dev/requirements-ci.txt .
 ```
 
-To start with the duct cut on screen, follow the
-[local workspace quickstart](ui/README.md#install-and-open). Install the UI
-from `./ui` in this checkout or use the local NetLab and NetLab UI wheels
-built from the same commit. The PyPI project named `netlab-ui` is a different
-application.
+NetLab includes the local workspace. Run `netlab ui` to open the duct-cut
+example, or follow the [workspace quickstart](ui/README.md#install-and-open)
+to open your project.
 
 If you also use ipSpace's `networklab`, keep it in a separate environment.
 Both packages install a `netlab` command.

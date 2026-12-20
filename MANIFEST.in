@@ -1,2 +1,8 @@
 prune tests
 prune ui
+include ui/README.md
+include ui/editor/README.md
+include ui/editor/build.mjs
+include ui/editor/deps.js
+include ui/editor/package.json
+include ui/editor/package-lock.json

@@ -4,18 +4,20 @@ import importlib
 import io
 import json
 import re
-import runpy
 import sys
 import threading
 from contextlib import nullcontext
 from importlib.resources import files
+from pathlib import Path
 from socket import socket
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
 import pytest
-from netlab_ui import __main__, server
+
+from netlab.cli import main
+from netlab_ui import _launch, server
 from netlab_ui.errors import WorkspaceError
 
 HOST = "127.0.0.1:23456"
@@ -511,42 +513,6 @@ def test_job_request_preserves_wide_and_tagged_values(service):
     assert type(received["rows"][0]["coordinates"]["flag"]["value"]) is bool
 
 
-def _mock_sdk(monkeypatch):
-    def preview(job, *, input_max_bytes=None):
-        pass
-
-    def run_jobs(jobs, *, input_max_bytes=None, output_parent=None, overwrite=True):
-        pass
-
-    def read_plan(path, *, input_max_bytes=None, expected_sha256=None):
-        pass
-
-    def write_plan(path, plan, *, output_parent=None, overwrite=True):
-        pass
-
-    class JobEvent:
-        content_sha256 = None
-
-    sdk = ModuleType("netlab")
-    sdk.__dict__.update(
-        __version__="0.8.0",
-        preview=preview,
-        run_jobs=run_jobs,
-        read_plan=read_plan,
-        write_plan=write_plan,
-        JobEvent=JobEvent,
-    )
-    views = ModuleType("netlab.views")
-    views.__dict__.update(
-        RunExplorer=Mock(),
-        run_view=Mock(),
-        plan_view=Mock(),
-        preview_topology_view=Mock(),
-    )
-    monkeypatch.setitem(sys.modules, "netlab", sdk)
-    monkeypatch.setitem(sys.modules, "netlab.views", views)
-
-
 def test_import_ui_without_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "netlab", None)
     monkeypatch.setitem(sys.modules, "netlab_ui.workspace", None)
@@ -554,128 +520,27 @@ def test_import_ui_without_sdk(monkeypatch):
     assert importlib.import_module("netlab_ui").__name__ == "netlab_ui"
 
 
-def test_module_help_without_sdk(monkeypatch, capsys):
-    monkeypatch.setitem(sys.modules, "netlab", None)
-    monkeypatch.setitem(sys.modules, "netlab_ui.workspace", None)
-    monkeypatch.delitem(sys.modules, "netlab_ui.__main__", raising=False)
-    monkeypatch.setattr(sys, "argv", ["netlab-ui", "--help"])
-    with pytest.raises(SystemExit) as exit_info:
-        runpy.run_module("netlab_ui", run_name="__main__")
-    assert exit_info.value.code == 0
+def test_ui_help_does_not_load_the_launcher(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "netlab_ui._launch", None)
+    main(["ui", "--help"])
     out, err = capsys.readouterr()
-    assert "--no-browser" in out and err == ""
-
-
-def _assert_sdk_error(capsys, missing):
-    out, err = capsys.readouterr()
-    diagnostic, _, guidance = err.partition("\n")
-    assert out == ""
-    assert diagnostic.startswith("netlab-ui: compatible NetLab SDK required (")
-    assert missing in diagnostic
-    assert guidance == (
-        "Reinstall matching NetLab and NetLab UI artifacts in the same environment.\n"
-        "For the tested verification command, see ui/README.md in the matching "
-        "source checkout.\n"
-    )
+    assert out.startswith("usage: netlab ui ")
+    assert "--no-browser" in out and "project" in out and err == ""
 
 
 @pytest.mark.parametrize(
-    "missing",
+    ("arguments", "project", "no_browser"),
     [
-        "read_plan",
-        "netlab.views",
-        "plan_view",
-        "preview_topology_view",
-        "RunExplorer",
-        "input_max_bytes",
+        ([], None, False),
+        (["--no-browser", "selected.yaml"], "selected.yaml", True),
+        (["project", "--no-browser"], "project", True),
     ],
 )
-def test_launch_refuses_older_core_before_accessing_the_project(
-    monkeypatch, capsys, missing
-):
-    _mock_sdk(monkeypatch)
-    if missing == "read_plan":
-        monkeypatch.delattr(sys.modules["netlab"], "read_plan")
-    elif missing == "netlab.views":
-        monkeypatch.setitem(sys.modules, "netlab.views", None)
-    elif missing in {"plan_view", "preview_topology_view", "RunExplorer"}:
-        monkeypatch.delattr(sys.modules["netlab.views"], missing)
-    else:
-
-        def read_plan(path, *, expected_sha256=None):
-            pass
-
-        monkeypatch.setattr(sys.modules["netlab"], "read_plan", read_plan)
-
-    def unexpected_workspace(path):
-        pytest.fail("The project was opened before checking the SDK")
-
-    monkeypatch.setitem(
-        sys.modules,
-        "netlab_ui.workspace",
-        SimpleNamespace(open_workspace=unexpected_workspace),
-    )
-    monkeypatch.setattr(__main__, "load_assets", dict)
-    assert __main__.main(["--no-browser", "selected.yaml"]) == 1
-    _assert_sdk_error(capsys, missing)
-
-
-@pytest.mark.parametrize(
-    ("component", "missing"),
-    [
-        ("run_jobs", "overwrite"),
-        ("write_plan", "overwrite"),
-        ("JobEvent", "content_sha256"),
-    ],
-)
-def test_launch_requires_safe_publication_support(
-    monkeypatch, capsys, component, missing
-):
-    _mock_sdk(monkeypatch)
-    sdk = sys.modules["netlab"]
-
-    def old_writer(*args, input_max_bytes=None, output_parent=None):
-        pass
-
-    if component == "JobEvent":
-        monkeypatch.delattr(sdk.JobEvent, missing)
-    else:
-        monkeypatch.setattr(sdk, component, old_writer)
-
-    def unexpected_workspace(path):
-        pytest.fail("The project was opened before checking publication support")
-
-    monkeypatch.setitem(
-        sys.modules,
-        "netlab_ui.workspace",
-        SimpleNamespace(open_workspace=unexpected_workspace),
-    )
-    monkeypatch.setattr(__main__, "load_assets", dict)
-    assert __main__.main(["--no-browser", "selected.yaml"]) == 1
-    _assert_sdk_error(capsys, f"lacks {missing}")
-
-
-def test_launch_does_not_relabel_other_sdk_initialization_errors(monkeypatch, capsys):
-    _mock_sdk(monkeypatch)
-    sdk = sys.modules["netlab"]
-
-    def broken_export(name):
-        if name == "read_plan":
-            raise ValueError("Invalid SDK configuration")
-        raise AttributeError(name)
-
-    monkeypatch.delattr(sdk, "read_plan")
-    monkeypatch.setattr(sdk, "__getattr__", broken_export, raising=False)
-    with pytest.raises(ValueError, match="Invalid SDK configuration"):
-        __main__.main(["--no-browser", "selected.yaml"])
-    assert capsys.readouterr() == ("", "")
-
-
-def test_launch_uses_selected_path_without_opening_a_browser(
-    service, monkeypatch, capsys
+def test_launch_uses_selected_path_and_browser_option(
+    service, monkeypatch, capsys, arguments, project, no_browser
 ):
     opened = []
-    _mock_sdk(monkeypatch)
+    browser_urls = []
 
     def open_workspace(path):
         opened.append(path)
@@ -689,21 +554,20 @@ def test_launch_uses_selected_path_without_opening_a_browser(
         "netlab_ui.workspace",
         SimpleNamespace(open_workspace=open_workspace),
     )
-    monkeypatch.setattr(__main__, "load_assets", lambda: service.assets)
-    monkeypatch.setattr(__main__, "LocalServer", lambda *args: nullcontext(fake))
+    monkeypatch.setattr(_launch, "load_assets", lambda: service.assets)
+    monkeypatch.setattr(_launch, "LocalServer", lambda *args: nullcontext(fake))
 
-    def unexpected_opener(url):
-        pytest.fail("The browser opener ran with --no-browser")
+    monkeypatch.setattr(_launch, "_open_browser", browser_urls.append)
 
-    monkeypatch.setattr(__main__, "_open_browser", unexpected_opener)
-    assert __main__.main(["--no-browser", "selected.yaml"]) == 0
-    assert [str(item) for item in opened] == ["selected.yaml", "serve"]
-    assert capsys.readouterr().out == f"{ORIGIN}/#{TOKEN}\n"
+    main(["ui", *arguments])
+
+    url = f"{ORIGIN}/#{TOKEN}"
+    assert opened == [Path(project) if project is not None else None, "serve"]
+    assert browser_urls == ([] if no_browser else [url])
+    assert capsys.readouterr().out == f"{url}\n"
 
 
 def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys):
-    _mock_sdk(monkeypatch)
-
     def open_workspace(path):
         raise WorkspaceError("Project cannot be opened")
 
@@ -712,23 +576,24 @@ def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys)
         "netlab_ui.workspace",
         SimpleNamespace(open_workspace=open_workspace),
     )
-    monkeypatch.setattr(__main__, "load_assets", lambda: service.assets)
-    assert __main__.main(["--no-browser", "missing.yaml"]) == 1
+    monkeypatch.setattr(_launch, "load_assets", lambda: service.assets)
+    with pytest.raises(SystemExit) as failure:
+        main(["ui", "--no-browser", "missing.yaml"])
+    assert failure.value.code == 1
     out, err = capsys.readouterr()
     assert out == ""
-    assert err == "netlab-ui: Project cannot be opened\n"
+    assert err == "netlab ui: Project cannot be opened\n"
 
 
 def test_cold_record_check_reports_progress_without_the_path(
     service, monkeypatch, capsys, tmp_path
 ):
-    _mock_sdk(monkeypatch)
     record = tmp_path / "private.run.json"
     record.touch()
 
     def open_workspace(path):
         assert path == record
-        assert capsys.readouterr() == ("", "netlab-ui: Checking the run record…\n")
+        assert capsys.readouterr() == ("", "netlab ui: Checking the run record…\n")
         raise WorkspaceError("The record could not be opened.")
 
     monkeypatch.setitem(
@@ -736,9 +601,11 @@ def test_cold_record_check_reports_progress_without_the_path(
         "netlab_ui.workspace",
         SimpleNamespace(open_workspace=open_workspace),
     )
-    monkeypatch.setattr(__main__, "load_assets", lambda: service.assets)
-    assert __main__.main(["--no-browser", str(record)]) == 1
-    assert capsys.readouterr() == ("", "netlab-ui: The record could not be opened.\n")
+    monkeypatch.setattr(_launch, "load_assets", lambda: service.assets)
+    with pytest.raises(SystemExit) as failure:
+        main(["ui", "--no-browser", str(record)])
+    assert failure.value.code == 1
+    assert capsys.readouterr() == ("", "netlab ui: The record could not be opened.\n")
 
 
 def test_focus_route_keeps_strict_nested_selection_and_actual_body_limit(service):

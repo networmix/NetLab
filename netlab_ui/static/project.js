@@ -216,7 +216,7 @@ export function mount(root, context) {
   const location = pathControl("Project path", context);
   const locationDetails = details("Project location", location.node,
     element("p", { class: "project-muted" }, "To open your own project, run ",
-      element("code", {}, "netlab-ui PROJECT"), ". Pass a directory to edit models and select inputs within it, or a single file to open just that file."));
+      element("code", {}, "netlab ui PROJECT"), ". Pass a directory to edit models and select inputs within it, or a single file to open just that file."));
   locationDetails.className = "project-location-details";
   const batchColumn = element("div", { class: "project-files-heading" },
     element("span", {}, "Name"), element("span", {}, "Batch"));

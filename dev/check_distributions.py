@@ -1,4 +1,4 @@
-"""Check the built NetLab distributions from an isolated wheel installation."""
+"""Check the NetLab archives and isolated wheel installation."""
 
 import argparse
 import ast
@@ -9,8 +9,9 @@ import sys
 import sysconfig
 from collections.abc import Iterator
 from importlib import import_module
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from importlib.util import find_spec
+from inspect import Parameter, signature
 from pathlib import Path
 from tarfile import open as open_tar
 from tempfile import TemporaryDirectory
@@ -18,7 +19,7 @@ from zipfile import ZipFile
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 MODELS = CHECKOUT / "tests/data/models"
-UI_PACKAGE = Path("ui/netlab_ui")
+LICENSES = ("LICENSE", "ui/editor/licenses/THIRD-PARTY.txt")
 
 
 def package_inventory(directory: Path) -> set[str]:
@@ -37,62 +38,102 @@ def package_inventory(directory: Path) -> set[str]:
     return inventory
 
 
-def check_archives(dist: Path) -> None:
-    packages = (
-        (Path("netlab"), "cli.py", {"ui", "netlab_ui"}),
-        (UI_PACKAGE, "__main__.py", {"netlab"}),
-    )
-    for directory, entrypoint, foreign in packages:
-        package = directory.name
-        expected = package_inventory(CHECKOUT / directory)
-        required = {"__init__.py", entrypoint}
-        assert required <= expected, (directory, sorted(required - expected))
-        if directory == UI_PACKAGE:
-            for group in ("static/", "examples/"):
-                assert any(name.startswith(group) for name in expected), (
-                    f"No package files in {directory}/{group}"
+def check_archives(wheel: Path, sdist: Path) -> None:
+    with ZipFile(wheel) as binary, open_tar(sdist) as source:
+        wheel_members = {
+            entry.filename for entry in binary.infolist() if not entry.is_dir()
+        }
+        source_members = {
+            entry.name.partition("/")[2]: entry for entry in source if entry.isfile()
+        }
+        assert not any(name.startswith("ui/") for name in wheel_members)
+        assert not any(
+            name.startswith(("tests/", "ui/tests/")) for name in source_members
+        )
+        assert "ui/pyproject.toml" not in source_members
+
+        for package, launcher in (("netlab", "cli.py"), ("netlab_ui", "_launch.py")):
+            expected = package_inventory(CHECKOUT / package)
+            required = {"__init__.py", launcher}
+            assert required <= expected, (package, sorted(required - expected))
+            if package == "netlab_ui":
+                for group in ("static/", "examples/"):
+                    assert any(name.startswith(group) for name in expected), (
+                        f"No package files in {package}/{group}"
+                    )
+            prefix = package + "/"
+            for path, members in ((wheel, wheel_members), (sdist, source_members)):
+                actual = {
+                    name.removeprefix(prefix)
+                    for name in members
+                    if name.startswith(prefix)
+                }
+                assert actual == expected, (
+                    f"{path}: missing {sorted(expected - actual)}, "
+                    f"unexpected {sorted(actual - expected)}"
                 )
 
-        (wheel,) = dist.glob(f"{package}-*.whl")
-        (sdist,) = dist.glob(f"{package}-*.tar.gz")
-        with ZipFile(wheel) as archive:
-            wheel_members = [
-                (entry.filename, entry.is_dir()) for entry in archive.infolist()
-            ]
-        with open_tar(sdist) as archive:
-            source_members = [
-                (entry.name.partition("/")[2], entry.isdir()) for entry in archive
-            ]
+        (metadata,) = (
+            name for name in wheel_members if name.endswith(".dist-info/METADATA")
+        )
+        license_prefix = metadata.removesuffix("METADATA") + "licenses/"
+        assert {
+            name.removeprefix(license_prefix)
+            for name in wheel_members
+            if name.startswith(license_prefix)
+        } == set(LICENSES)
 
-        prefix = package + "/"
-        for path, members in ((wheel, wheel_members), (sdist, source_members)):
-            leaked = sorted(
-                name for name, _ in members if name.split("/", 1)[0] in foreign
-            )
-            assert not leaked, (path, leaked)
-            actual = {
-                name.removeprefix(prefix)
-                for name, is_dir in members
-                if not is_dir and name.startswith(prefix)
-            }
-            assert actual == expected, (
-                f"{path}: missing {sorted(expected - actual)}, "
-                f"unexpected {sorted(actual - expected)}"
-            )
+        for name in wheel_members:
+            if name.startswith(
+                ("netlab_ui/static/", "netlab_ui/examples/", license_prefix)
+            ):
+                relative = name.removeprefix(license_prefix)
+                expected_bytes = (CHECKOUT / relative).read_bytes()
+                assert binary.read(name) == expected_bytes, (wheel, name)
+                file = source.extractfile(source_members[relative])
+                assert file is not None, (sdist, relative)
+                with file:
+                    assert file.read() == expected_bytes, (sdist, relative)
 
 
-def check_installed(name: str, package: str, dist: Path) -> None:
-    (wheel,) = dist.glob(f"{package}-*.whl")
-    installed = distribution(name)
+def check_installed(installed: Distribution, wheel: Path) -> None:
     source = json.loads(installed.read_text("direct_url.json") or "{}")
     assert source.get("url") == wheel.as_uri() and "archive_info" in source, source
-    spec = find_spec(package)
-    assert spec is not None and spec.origin is not None, package
-    origin = Path(spec.origin).resolve()
-    assert origin.is_relative_to(Path(sys.prefix).resolve()), origin
-    installed_init = installed.locate_file(f"{package}/__init__.py")
-    assert isinstance(installed_init, Path), installed_init
-    assert origin == installed_init.resolve(), origin
+    files = {file.as_posix() for file in installed.files or ()}
+    for package in ("netlab", "netlab_ui"):
+        spec = find_spec(package)
+        assert spec is not None and spec.origin is not None, package
+        origin = Path(spec.origin).resolve()
+        assert origin.is_relative_to(Path(sys.prefix).resolve()), origin
+        member = f"{package}/__init__.py"
+        assert member in files, member
+        assert origin == Path(str(installed.locate_file(member))).resolve(), origin
+    scripts = {
+        ep.name: ep.value
+        for ep in installed.entry_points
+        if ep.group == "console_scripts"
+    }
+    assert scripts == {"netlab": "netlab.cli:main"}, scripts
+    try:
+        distribution("netlab-ui")
+    except PackageNotFoundError:
+        pass
+    else:
+        raise AssertionError("Found a separate NetLab UI distribution")
+    assert not list(Path(sysconfig.get_path("scripts")).glob("netlab-ui*"))
+
+
+def check_installed_ui_files(installed: Distribution) -> None:
+    assert set(installed.metadata.get_all("License-File") or ()) == set(LICENSES)
+    files = {file.as_posix(): file for file in installed.files or ()}
+    (metadata,) = (name for name in files if name.endswith(".dist-info/METADATA"))
+    license_prefix = metadata.removesuffix("METADATA") + "licenses/"
+    for name in package_inventory(CHECKOUT / "netlab_ui"):
+        path = Path(str(files[f"netlab_ui/{name}"].locate()))
+        assert path.read_bytes() == (CHECKOUT / "netlab_ui" / name).read_bytes(), path
+    for name in LICENSES:
+        path = Path(str(files[license_prefix + name].locate()))
+        assert path.read_bytes() == (CHECKOUT / name).read_bytes(), path
 
 
 def literal_import(node: ast.AST) -> str | None:
@@ -145,7 +186,7 @@ def module_references(path: Path, *, ui: bool) -> Iterator[tuple[int, str, str |
             yield node.lineno, module, node.attr
 
 
-def check_public_boundary() -> None:
+def check_public_boundary(installed: Distribution) -> None:
     sdk = import_module("netlab")
     model = import_module("netlab_model")
     views = import_module("netlab.views")
@@ -154,29 +195,54 @@ def check_public_boundary() -> None:
         "netlab_model": set(model.__all__),
         "netlab.views": {name for name in vars(views) if not name.startswith("_")},
     }
-    packages = (("netlab", "netlab"), ("netlab-ui", "netlab_ui"))
-    for distribution_name, package in packages:
-        installed = distribution(distribution_name)
-        files = installed.files
-        assert files, f"No installed file inventory for {distribution_name}"
-        for file in files:
-            if file.parts[0] != package or file.suffix != ".py":
-                continue
-            references = module_references(
-                Path(file.locate()), ui=package == "netlab_ui"
-            )
-            for line, module, member in references:
-                root = module.split(".", 1)[0]
-                reference = f"{module}.{member}" if member else module
-                location = f"{file}:{line}: {reference}"
-                if package == "netlab":
-                    assert root != "netlab_ui", location
-                elif module in public:
-                    assert member is None or member in public[module], location
-                elif root in sys.stdlib_module_names:
-                    assert (module, member) != ("sys", "path"), location
-                else:
-                    assert root == "netlab_ui", location
+    files = installed.files
+    assert files, "No installed NetLab file inventory"
+    for file in files:
+        package = file.parts[0]
+        if package not in {"netlab", "netlab_ui"} or file.suffix != ".py":
+            continue
+        for line, module, member in module_references(
+            Path(file.locate()), ui=package == "netlab_ui"
+        ):
+            root = module.split(".", 1)[0]
+            reference = f"{module}.{member}" if member else module
+            location = f"{file}:{line}: {reference}"
+            if package == "netlab":
+                assert root != "netlab_ui" or (file.as_posix(), module, member) == (
+                    "netlab/cli.py",
+                    "netlab_ui._launch",
+                    "launch",
+                ), location
+            elif module in public:
+                assert member is None or member in public[module], location
+            elif root in sys.stdlib_module_names:
+                assert (module, member) != ("sys", "path"), location
+            else:
+                assert root == "netlab_ui", location
+
+
+def check_workspace_sdk() -> None:
+    from netlab import JobEvent, preview, read_plan, run_jobs, write_plan
+    from netlab.views import RunExplorer, plan_view, preview_topology_view, run_view
+
+    assert all(
+        callable(view)
+        for view in (RunExplorer, plan_view, preview_topology_view, run_view)
+    )
+    for operation, required in (
+        (preview, {"input_max_bytes"}),
+        (run_jobs, {"input_max_bytes", "output_parent", "overwrite"}),
+        (read_plan, {"input_max_bytes", "expected_sha256"}),
+        (write_plan, {"output_parent", "overwrite"}),
+    ):
+        accepted = {
+            parameter.name
+            for parameter in signature(operation).parameters.values()
+            if parameter.kind
+            in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+        }
+        assert required <= accepted, (operation.__name__, sorted(required - accepted))
+    assert hasattr(JobEvent, "content_sha256")
 
 
 def command(
@@ -233,29 +299,24 @@ def check_run(work: Path, model: str, question: str, *, missing_sim: bool = Fals
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("core", "ui", "sim"))
+    parser.add_argument("stage", choices=("default", "sim"))
     parser.add_argument("dist", type=Path)
     args = parser.parse_args()
     dist = args.dist.resolve()
+    (wheel,) = dist.glob("*.whl")
+    (sdist,) = dist.glob("*.tar.gz")
+    assert wheel.name.startswith("netlab-") and sdist.name.startswith("netlab-")
 
-    check_installed("netlab", "netlab", dist)
+    installed = distribution("netlab")
+    check_installed(installed, wheel)
     for name in ("networkx", "cairosvg"):
         assert find_spec(name) is None, f"Unexpected rendering dependency: {name}"
-    if args.stage != "sim":
-        assert find_spec("netlab_sim") is None, "Simulator was installed by default"
 
     with TemporaryDirectory() as directory:
         work = Path(directory)
-        if args.stage == "core":
-            check_archives(dist)
-            try:
-                distribution("netlab-ui")
-            except PackageNotFoundError:
-                pass
-            else:
-                raise AssertionError("Core installed the NetLab UI distribution")
-            assert find_spec("netlab_ui") is None, "Core installed the UI package"
-            assert not (Path(sysconfig.get_path("scripts")) / "netlab-ui").exists()
+        if args.stage == "default":
+            assert find_spec("netlab_sim") is None, "Simulator was installed by default"
+            check_archives(wheel, sdist)
             completed = check_run(work, "placement_diamond", "healthy")
             assert completed.status == "completed", completed.issues
             (case,) = completed["healthy"].cases
@@ -264,36 +325,38 @@ def main() -> None:
             refused = check_run(work, "timed_outage", "timed", missing_sim=True)
             assert refused.status == "refused", refused.issues
             assert [issue["rule"] for issue in refused.issues] == ["missing-sim"]
+            check_public_boundary(installed)
+            check_workspace_sdk()
+            check_installed_ui_files(installed)
+            help_text = command("netlab", "ui", "--help", cwd=work).stdout
+            assert "usage: netlab ui" in help_text and "--no-browser" in help_text, (
+                help_text
+            )
+            refused_ui = command(
+                "netlab", "ui", "--no-browser", "missing.yaml", cwd=work, expected=1
+            )
+            assert not refused_ui.stdout and "unavailable" in refused_ui.stderr, (
+                refused_ui
+            )
+            assets = import_module("netlab_ui.server").load_assets()
+            mime, icon = assets["/static/netlab.svg"]
+            assert mime == "image/svg+xml" and icon
         else:
-            check_installed("netlab-ui", "netlab_ui", dist)
-            if args.stage == "ui":
-                check_public_boundary()
-                installed = distribution("netlab-ui")
-                for name in package_inventory(CHECKOUT / UI_PACKAGE):
-                    installed_file = installed.locate_file(f"{UI_PACKAGE.name}/{name}")
-                    assert isinstance(installed_file, Path), name
-                    assert installed_file.is_file(), name
-                help_text = command("netlab-ui", "--help", cwd=work).stdout
-                assert "usage: netlab-ui" in help_text, help_text
-                assets = import_module("netlab_ui.server").load_assets()
-                mime, icon = assets["/static/netlab.svg"]
-                assert mime == "image/svg+xml" and icon
-            else:
-                assert find_spec("netlab_sim") is not None, "UI sim extra omitted Sim"
-                completed = check_run(work, "timed_outage", "timed")
-                assert completed.status == "completed", completed.issues
-                (study,) = completed["timed"].time_studies
-                (timed,) = study.runs
-                assert tuple((t.amount, t.unit) for t in timed.covered) == (
-                    (0, "s"),
-                    (4, "s"),
-                )
-                lost, convergence = timed.lost, timed.convergence
-                assert lost is not None
-                assert (lost.amount, lost.unit) == (4, ("Gb/s", "s")), lost
-                assert convergence is not None
-                assert (convergence.amount, convergence.unit) == (3, "s"), convergence
-    print(f"Verified installed distributions ({args.stage})")
+            assert find_spec("netlab_sim") is not None, "Sim extra omitted Sim"
+            completed = check_run(work, "timed_outage", "timed")
+            assert completed.status == "completed", completed.issues
+            (study,) = completed["timed"].time_studies
+            (timed,) = study.runs
+            assert tuple((t.amount, t.unit) for t in timed.covered) == (
+                (0, "s"),
+                (4, "s"),
+            )
+            lost, convergence = timed.lost, timed.convergence
+            assert lost is not None
+            assert (lost.amount, lost.unit) == (4, ("Gb/s", "s")), lost
+            assert convergence is not None
+            assert (convergence.amount, convergence.unit) == (3, "s"), convergence
+    print(f"Verified installed NetLab distribution ({args.stage})")
 
 
 if __name__ == "__main__":

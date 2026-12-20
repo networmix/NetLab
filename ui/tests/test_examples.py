@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from netlab_model import read_model, write_model
-from netlab_ui.examples import EXAMPLES, make_example
 
 from netlab import (
     Quantity,
@@ -19,6 +18,7 @@ from netlab import (
     run,
     run_jobs,
 )
+from netlab_ui.examples import EXAMPLES, make_example
 
 
 def test_shared_duct_is_a_fresh_editable_study(tmp_path):

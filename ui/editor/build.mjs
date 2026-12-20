@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const editor = dirname(fileURLToPath(import.meta.url));
-const output = resolve(editor, "../netlab_ui/static/editor-deps.js");
+const output = resolve(editor, "../../netlab_ui/static/editor-deps.js");
 const licenses = join(editor, "licenses", "THIRD-PARTY.txt");
 const result = await build({
   absWorkingDir: editor,

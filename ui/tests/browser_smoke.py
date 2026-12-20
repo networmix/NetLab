@@ -1,6 +1,6 @@
 """Smoke-test the installed UI and SDK from outside the checkout.
 
-Run with python -IB after installing both wheels, the UI sim extra,
+Run with python -IB after installing the NetLab wheel with the sim extra,
 Python Playwright, and its Chromium browser.
 """
 
@@ -73,20 +73,22 @@ questions:
 
 def installed_entrypoint() -> Path:
     assert sys.flags.isolated, "Run this script with the selected Python and -I"
-    assert sys.prefix != sys.base_prefix, "Use a virtual environment with both wheels"
+    assert sys.prefix != sys.base_prefix, (
+        "Use a virtual environment with the NetLab wheel"
+    )
     prefix = Path(sys.prefix).resolve()
-    for package, module in (("netlab", "netlab"), ("netlab-ui", "netlab_ui")):
+    dist = metadata.distribution("netlab")
+    assert dist.read_text("WHEEL"), "NetLab has no wheel metadata"
+    for module in ("netlab", "netlab_ui"):
         filename = import_module(module).__file__
         assert filename is not None, f"{module} needs a wheel-installed module file"
         origin = Path(filename).resolve()
-        dist = metadata.distribution(package)
-        assert dist.read_text("WHEEL"), f"{package} has no wheel metadata"
         assert origin.is_relative_to(prefix), f"{module} is outside the venv"
         member = f"{module}/__init__.py"
         installed = Path(str(dist.locate_file(member))).resolve()
         recorded = any(str(file) == member for file in dist.files or ())
         assert recorded and origin == installed, f"{module} did not load from its wheel"
-    return Path(sysconfig.get_path("scripts")) / "netlab-ui"
+    return Path(sysconfig.get_path("scripts")) / "netlab"
 
 
 def launch_url(server: subprocess.Popen[bytes]) -> str:
@@ -131,7 +133,7 @@ def workspace(
         and not key.lower().endswith("_proxy")
     }
     env.update(HOME=str(home), TMPDIR=str(directory))
-    args = [sys.executable, "-IB", str(entrypoint), "--no-browser"]
+    args = [sys.executable, "-IB", str(entrypoint), "ui", "--no-browser"]
     if project is not None:
         args.append(str(project))
     with subprocess.Popen(

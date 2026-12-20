@@ -5,27 +5,18 @@ DC2 without its 80 Gb/s after a cut, and how the bypass keeps it connected.
 
 ## Install and open
 
-From the root of the matching checkout on macOS or Linux, use Python
-3.11–3.13, Git and a C++20 toolchain for NetGraph-Core. The pinned
-dependencies are for verifying this pre-release source checkout.
+Install NetLab on macOS or Linux using the
+[checkout instructions](../README.md#install) or your NetLab wheel. Then run
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -c dev/requirements-ci.txt . ./ui
-netlab-ui
+netlab ui
 ```
 
-Install NetLab's UI from `./ui` in the matching checkout as shown above.
-For local wheel installs, pass the exact paths to the core and UI wheels
-built from the same revision to `python -m pip install` in one environment.
-If you are verifying pre-release wheels, use the checkout's
-`-c dev/requirements-ci.txt` with that command. For time execution, use
-`'./ui[sim]'` in the source command, or request `[sim]` on the UI wheel.
-Opening saved time evidence works with the base installation.
+To run time questions, install `netlab[sim]` or request `[sim]` on the
+checkout or wheel you install. The base installation can open saved time
+evidence.
 
-`netlab-ui` prints a private loopback session URL and opens it in your
+`netlab ui` prints a private loopback session URL and opens it in your
 browser. Use `--no-browser` to open the full URL yourself. Ctrl-C in the
 terminal ends the session. Project files stay on your machine.
 
@@ -129,8 +120,8 @@ and response statuses.
 
 ## Edit and check a model
 
-Open an authorized project folder with `netlab-ui PROJECT`. You can also
-open a single source with `netlab-ui PROJECT/shared.yaml`. Open the folder
+Open an authorized project folder with `netlab ui PROJECT`. You can also
+open a single source with `netlab ui PROJECT/shared.yaml`. Open the folder
 when you need libraries, recipe inputs, or a new model. **Project location**
 shows the path to use when reopening the project.
 
@@ -206,7 +197,7 @@ observations. Use the record digest to verify a reopened publication, for exampl
 
 ## Inspect a saved run
 
-Open a published record with `netlab-ui records/shared.run.json`, or
+Open a published record with `netlab ui records/shared.run.json`, or
 select it in an open project. In **Case explorer**, choose a question
 and a case. Use the linked topology and **Case details** to follow a
 failure to its affected links and demands. For a time question, open
@@ -260,7 +251,7 @@ a comparison. Build and solve use their own deadlines.
 
 ## Open your files and resume a study
 
-Use `netlab-ui PROJECT` with a directory grant or a single file. Open the
+Use `netlab ui PROJECT` with a directory grant or a single file. Open the
 directory when you need dependencies or want to create a model. The
 workspace recognizes these case-sensitive filenames and suffixes.
 

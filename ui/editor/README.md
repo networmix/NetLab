@@ -8,7 +8,7 @@ npm ci --offline --ignore-scripts --no-audit --no-fund
 npm run build
 ```
 
-The build produces `../netlab_ui/static/editor-deps.js` and
+The build produces `../../netlab_ui/static/editor-deps.js` and
 `licenses/THIRD-PARTY.txt`. The latter contains the license for every package
 that contributes code to the module. To verify reproducibility, build in two
 clean copies with the same Node/npm versions and compare both outputs byte for

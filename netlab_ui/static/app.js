@@ -616,7 +616,7 @@ async function openWorkspace(root) {
     return;
   }
   if (!token) {
-    message("Launch NetLab", element("p", {}, "Open the session URL printed by netlab-ui."));
+    message("Launch NetLab", element("p", {}, "Open the session URL printed by netlab ui."));
     return;
   }
   const transport = createTransport(token);

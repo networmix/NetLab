@@ -277,7 +277,7 @@ export function mount(root, context) {
     if (plan?.summary && !records.length && !plan.sha256) {
       controls.replaceChildren(inspection, element("div", { class: "compare-file-access" },
         element("h2", {}, "Open the enclosing project folder"),
-        element("p", {}, "Launch ", element("code", {}, "netlab-ui"),
+        element("p", {}, "Launch ", element("code", {}, "netlab ui"),
           " with the enclosing project folder as its argument to authorize the run records and original inputs. Then choose the files in Compare.")));
       return;
     }

@@ -5,13 +5,13 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
+
+from netlab import read_run, run_jobs, write_plan
+from netlab.views import case_view, run_view
 from netlab_ui import _inspection, _project_files
 from netlab_ui import workspace as service
 from netlab_ui.errors import WorkspaceError
 from netlab_ui.examples import make_example
-
-from netlab import read_run, run_jobs, write_plan
-from netlab.views import case_view, run_view
 
 
 def test_preview_neighborhood_keeps_full_fabric_counts(tmp_path):

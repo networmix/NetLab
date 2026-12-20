@@ -55,6 +55,8 @@ def _call(cwd, status, command, *args, env=None):
         ("check", ("check", "a.yaml", "--deadline", "nan", "--json")),
         ("inspect", ("inspect", "a.json", "--case", "1", "--json")),
         ("compare", ("compare", "plan.json", "run.json", "--json")),
+        ("ui", ("ui", "--no-browser", "selected.yaml", "--json")),
+        ("ui", ("--json", "ui", "--unknown")),
     ],
 )
 def test_invalid_arguments_still_emit_one_envelope(tmp_path, command, args):
@@ -70,6 +72,8 @@ def test_logging_error_and_help_keep_stdout_machine_readable(tmp_path):
     assert "NETLAB_LOG_LEVEL" in answer["issues"][0]["message"]
     answer = _call(tmp_path, 0, "inspect", "inspect", "--help", "--json")
     assert "--case" in answer["data"]["help"] and not answer["issues"]
+    answer = _call(tmp_path, 0, "ui", "--json", "ui", "--help")
+    assert "--no-browser" in answer["data"]["help"] and not answer["issues"]
 
 
 @pytest.mark.parametrize("seeds", [(), ("-1",), ("3", "3")])

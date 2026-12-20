@@ -9,7 +9,7 @@ description = "In-process network model runs and metrics on run records."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "ui/editor/licenses/THIRD-PARTY.txt"]
 requires-python = ">=3.11"
 
 classifiers = [
@@ -78,8 +78,20 @@ exclude_lines = [
     "raise NotImplementedError",
 ]
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
-include = ["netlab", "netlab.*"]
+include = ["netlab", "netlab.*", "netlab_ui"]
+
+[tool.setuptools.package-data]
+netlab_ui = [
+    "static/index.html",
+    "static/*.css",
+    "static/*.js",
+    "static/netlab.svg",
+    "examples/*.yaml",
+]
 
 [project.scripts]
 netlab = "netlab.cli:main"
@@ -94,7 +106,7 @@ ignore = ["E501"]
 fixable = ["ALL"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["netlab"]
+known-first-party = ["netlab", "netlab_ui"]
 
 [tool.ruff.format]
 quote-style = "double"

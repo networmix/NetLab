@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
+
 from netlab_ui import _inspection as inspection
 from netlab_ui import server
 from netlab_ui.errors import WorkspaceError

@@ -521,6 +521,15 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(data=comparison_view(compare(plan, runs), plan=plan))
 
 
+def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
+    if machine:
+        args.parser.error("--json is only supported with --help for this command")
+
+    from netlab_ui._launch import launch
+
+    return _Reply(code=launch(args.project, no_browser=args.no_browser))
+
+
 def _parser() -> _Parser:
     parser = _Parser(prog="netlab", description="NetLab CLI", allow_abbrev=False)
     parser.add_argument(
@@ -610,6 +619,14 @@ def _parser() -> _Parser:
     comparison.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     comparison.add_argument("--plan-sha256", required=True, metavar="HEX")
     inputs(comparison)
+
+    ui = command("ui", _cmd_ui, "Open a local NetLab workspace")
+    ui.add_argument(
+        "project", type=Path, nargs="?", help="Project directory or a single file"
+    )
+    ui.add_argument(
+        "--no-browser", action="store_true", help="Print the URL without opening it"
+    )
     return parser
 
 
