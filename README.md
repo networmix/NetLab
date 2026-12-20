@@ -47,9 +47,6 @@ to open your project.
 - Opening two records at once or choosing **Reopen source** can discard
   unsaved edits. Save your draft first and let each open finish before
   starting the next.
-- A file that disappears after verification can still show as `verified`.
-  Confirm that the file is available and repeat the comparison before
-  relying on the result.
 - Runs with the same name can look identical in the workspace. Select the
   exact record file in **Artifacts** and check its hash in **Details**.
 - Run provenance can incorrectly report a match for a prebuilt model with a

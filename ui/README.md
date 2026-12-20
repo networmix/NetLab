@@ -279,7 +279,8 @@ inspection at a time. Solves use one worker with one solver thread.
 The application allows up to 60 seconds per solve and one shared
 deadline of up to 30 seconds per recipe build, applied to each build
 in the batch. The workspace rejects larger deadline settings before
-starting the batch.
+starting the batch. The entire batch has a 180-second deadline. Rows
+that have yet to publish appear as unfinished if the batch reaches it.
 On macOS, memory is sampled across the owned process group, so a short
 spike can fall between samples. Published rows stay available if
 unfinished work is cancelled or exceeds a limit.

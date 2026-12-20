@@ -8,7 +8,7 @@ from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from netlab_model import build_model, read_document, view_digest
@@ -411,6 +411,55 @@ def _finished(workspace, job):
             return job
         job = workspace.job_snapshot(job["id"], after=job["revision"], timeout=1) or job
     pytest.fail("The example did not reach a terminal state.")
+
+
+def test_batch_deadline_preserves_published_rows(tmp_path, monkeypatch):
+    make_example("shared", tmp_path)
+    summary = {"status": "completed"}
+    events = [
+        ("ready", None, "published", "completed", summary, None, "ab" * 32),
+        ("solving", "solve", "started", None, None, None, None),
+        ("built", "build", "finished", "completed", None, None, None),
+        ("waiting", None, "queued", None, None, None, None),
+    ]
+    context = MagicMock()
+    receive = MagicMock()
+    context.Pipe.return_value = receive, MagicMock()
+    context.Process.return_value.is_alive.return_value = False
+    context.Process.return_value.pid = None
+    receive.poll.return_value = True
+    receive.recv.side_effect = [("event", event) for event in events]
+    monkeypatch.setattr(controller, "get_context", lambda start: context)
+    clock = Mock(side_effect=[0] * (len(events) + 1) + [180])
+    monkeypatch.setattr(controller, "monotonic", clock)
+
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        source = workspace.source({"id": files["shared.yaml"]})
+        names = [event[0] for event in events] + ["pending"]
+        rows = [
+            {"id": source["id"], "name": name, "revision": source["revision"]}
+            for name in names
+        ]
+        finished = _finished(workspace, workspace.start({"rows": rows}))
+        assert finished["status"] == "failed"
+        assert "deadline" in finished["reason"]
+        published, *unfinished = finished["rows"]
+        assert published["stage"] is None
+        assert published["state"] == "published"
+        assert published["status"] == "completed"
+        assert [row["name"] for row in unfinished] == names[1:]
+        for row in unfinished:
+            assert row["stage"] is None
+            assert row["state"] == "unfinished"
+            assert row["status"] == "timeout"
+        (result,) = workspace.project_view()["rows"]
+        assert result["id"] == published["id"]
+        assert result["name"] == "ready"
+        assert result["status"] == "completed"
+    finally:
+        workspace.close()
 
 
 @pytest.mark.parametrize(
@@ -1189,6 +1238,50 @@ def test_reopening_replaced_run_invalidates_verified_plan(tmp_path):
         workspace.close()
 
 
+@pytest.mark.parametrize("filename", ["rerouted.yaml", "plan.json", "3.run.json"])
+@pytest.mark.parametrize("change", ["edit", "remove"])
+def test_project_view_rechecks_verified_files(tmp_path, monkeypatch, filename, change):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    workspace = open_workspace(None)
+    try:
+        finished = _finished(workspace, workspace.project_view()["job"])
+        assert finished["status"] == "completed", finished["reason"]
+        view = workspace.project_view()
+        published = view["plan"]
+        request = {
+            key: published[key] for key in ("plan_id", "record_ids", "input_ids")
+        }
+        workspace.compare(request)
+        verified = workspace.project_view()["plan"]
+        assert (verified["status"], verified["reason"]) == ("verified", None)
+        directory = Path(
+            view["location"] if filename == "rerouted.yaml" else finished["location"]
+        )
+        path = directory / filename
+        original = path.read_bytes()
+        if change == "edit":
+            path.write_bytes(original + b"\n")
+        else:
+            path.unlink()
+
+        stale = workspace.project_view()["plan"]
+        assert stale["status"] == "unverified"
+        reason = stale["reason"]
+        assert filename in reason
+        assert ("changed" if change == "edit" else "could not be read") in reason
+        assert stale["summary"] == verified["summary"]
+        assert stale["sha256"] == published["sha256"]
+        if filename == "plan.json" and change == "edit":
+            with pytest.raises(WorkspaceError, match="SHA-256"):
+                workspace.compare(request)
+        path.write_bytes(original)
+        assert workspace.project_view()["plan"]["status"] == "unverified"
+        workspace.compare(request)
+        assert workspace.project_view()["plan"] == verified
+    finally:
+        workspace.close()
+
+
 def test_reopening_externally_edited_source_invalidates_verified_plan(tmp_path):
     example = make_example("shared", tmp_path)
     batch = netlab.run_jobs(example.jobs, inputs=example.inputs, report=example.report)
@@ -1215,7 +1308,6 @@ def test_reopening_externally_edited_source_invalidates_verified_plan(tmp_path):
         assert "rate: 80" in first["text"]
         updated = first["text"].replace("rate: 80", "rate: 77")
         original.write_text(updated, encoding="utf-8")
-        assert workspace.project_view()["plan"]["status"] == "verified"
         changed = workspace.source(source_id)
         assert changed["text"] == updated and changed["revision"] != first["revision"]
         assert workspace.project_view()["plan"]["status"] == "unverified"
@@ -1225,7 +1317,6 @@ def test_reopening_externally_edited_source_invalidates_verified_plan(tmp_path):
         original.write_text(first["text"], encoding="utf-8")
         workspace.compare(request)
         original.unlink()
-        assert workspace.project_view()["plan"]["status"] == "verified"
         with pytest.raises(WorkspaceError):
             workspace.source(source_id)
         assert workspace.project_view()["plan"]["status"] == "unverified"
@@ -1276,7 +1367,6 @@ def test_reading_changed_recipe_auxiliary_invalidates_verified_plan(tmp_path):
         selected = workspace.input_revision(auxiliary_id)
         assert workspace.project_view()["plan"]["status"] == "verified"
         auxiliary.write_bytes(modified)
-        assert workspace.project_view()["plan"]["status"] == "verified"
         assert (
             workspace.input_revision(auxiliary_id)["revision"] != selected["revision"]
         )
@@ -1287,7 +1377,6 @@ def test_reading_changed_recipe_auxiliary_invalidates_verified_plan(tmp_path):
         source = workspace.source({"id": files[recipe.name]})
         draft = {key: source[key] for key in ("id", "text", "revision")}
         auxiliary.write_bytes(modified)
-        assert workspace.project_view()["plan"]["status"] == "verified"
         with pytest.raises(WorkspaceError, match="The source changed"):
             workspace.preview({**draft, "inputs": [selected]})
         assert workspace.project_view()["plan"]["status"] == "unverified"
@@ -1368,7 +1457,9 @@ def test_timed_report_preserves_fractional_capture_and_delivery(tmp_path):
         record_id = plan["record_ids"][0]
         record = next(item for item in project["inventory"] if item["id"] == record_id)
         (tmp_path / record["name"]).unlink()
-        assert workspace.project_view()["plan"]["status"] == "verified"
+        stale = workspace.project_view()["plan"]
+        assert stale["status"] == "unverified"
+        assert record["name"] in stale["reason"]
         with pytest.raises(WorkspaceError):
             workspace.time_view(
                 {

@@ -454,6 +454,7 @@ class Workspace:
 
     def project_view(self) -> dict:
         with self._changed:
+            self._check_verified_files()
             with self._progress:
                 job = None if self._job is None else self._job.snapshot()
             ordered = [] if job is None else [row["id"] for row in job["rows"]]
@@ -1389,6 +1390,7 @@ class Workspace:
     ) -> None:
         plan = initial_selection = None
         status, reason = "failed", "The local batch stopped before completion."
+        timed_out = False
         try:
             output_parent = folder.identity
             pending = tuple(
@@ -1422,6 +1424,7 @@ class Workspace:
                         status, reason = kind, data
         except (ValueError, OSError) as error:
             status, reason = "failed", str(error)
+            timed_out = isinstance(error, WorkspaceError) and error.code == "timeout"
         except Exception:
             status, reason = "failed", "The local batch could not be completed."
         finally:
@@ -1434,6 +1437,10 @@ class Workspace:
                     self._plan = plan
                     self._plan_revision = plan["sha256"]
                     self._verified_files.clear()
+                if timed_out:
+                    for row in job.rows.values():
+                        if row["state"] not in {"published", "cancelled"}:
+                            row.update(stage=None, state="unfinished", status="timeout")
                 job.status, job.reason = status, reason
                 job.revision += 1
                 self._progress.notify_all()
@@ -1520,6 +1527,18 @@ class Workspace:
             self._unverify_plan(
                 f"Checked file {'/'.join(path)!r} {change}. Verify the plan again."
             )
+
+    def _check_verified_files(self) -> None:
+        for path in tuple(self._verified_files):
+            limit = (
+                MAX_ARTIFACT if file_kind(path[-1]) in {"plan", "run"} else MAX_SOURCE
+            )
+            try:
+                self._read_checked_file(path, limit)
+            except (WorkspaceError, OSError):
+                break
+            if not self._verified_files:
+                break
 
     def _read_checked_file(
         self, path: Relative, limit: int, *, parent: tuple[int, int] | None = None
@@ -1659,10 +1678,14 @@ class Workspace:
                     self._plan.update(
                         summary=result["summary"], status="verified", reason=None
                     )
-                    self._verified_files = {
-                        source.relative_to(project.path).parts: revision
-                        for source, revision in inputs.items()
-                    } | record_revisions
+                    self._verified_files = (
+                        {plan_entry.relative: revision}
+                        | {
+                            source.relative_to(project.path).parts: sha256
+                            for source, sha256 in inputs.items()
+                        }
+                        | record_revisions
+                    )
             return result["comparison"]
         except WorkspaceError as error:
             with self._changed:
