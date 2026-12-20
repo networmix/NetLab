@@ -159,7 +159,7 @@ def test_byte_budget_continues_directions_on_the_evidence_page(tmp_path, monkeyp
     rest = {
         key: value
         for key, value in whole.items()
-        if key not in ("topology", "navigation")
+        if key not in ("topology", "groups", "parallels", "navigation")
     }
     used = views._encoded_size({**rest, "loads": None}, 2**40)
     budget = used + 6000
@@ -174,7 +174,7 @@ def test_byte_budget_continues_directions_on_the_evidence_page(tmp_path, monkeyp
     detail = {
         key: value
         for key, value in frame.items()
-        if key not in ("topology", "navigation")
+        if key not in ("topology", "groups", "parallels", "navigation")
     }
     assert views._encoded_size(detail, budget) is not None
     continuation = loads["continuation"]

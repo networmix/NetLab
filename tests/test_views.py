@@ -59,7 +59,13 @@ def test_preview_topology_view_of_a_prepared_model(tmp_path):
     assert view["topology"] == {
         **full,
         "nodes": [
-            {**node, "role": None, "tier": None, "geo_location": None}
+            {
+                **node,
+                "group": None,
+                "role": None,
+                "tier": None,
+                "geo_location": None,
+            }
             for node in full["nodes"]
         ],
     }

@@ -2130,7 +2130,18 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     assert matching["offset"] == 0 and matching["total"] == 257
     visible_object_page(results, "Objects", matching)
     spine_label = "Node: spine[16]"
-    assert matching["items"][0] == {"ref": spine, "label": spine_label}
+    # Rows report membership in the initial frame, whose focus is the cut spine.
+    framed_nodes = {node["address"] for node in case["topology"]["nodes"]}
+    framed_wires = [wire["identity"] for wire in case["topology"]["wires"]]
+    assert overview["focus"] == {"kind": "node", "id": "spine[1]"}
+    assert "spine[16]" not in framed_nodes
+    assert matching["items"][0] == {
+        "ref": spine,
+        "label": spine_label,
+        "ends": None,
+        "state": None,
+        "in_frame": False,
+    }
     with page.expect_response(
         lambda reply: inspection_reply(reply, "case", focus=spine)
     ):
@@ -2160,13 +2171,24 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     assert second["offset"] == size and second["total"] == 256
     visible_object_page(results, "Related objects", second)
     assert all(item["ref"]["kind"] == "wire" for item in second["items"])
+    # The cut spine[1] leaves every wire of spine[16] up and outside the frame.
+    for item in first["items"] + second["items"]:
+        assert item["ends"] == item["ref"]["id"][1:]
+        assert (item["state"], item["in_frame"]) == ("up", False)
+        assert item["ref"]["id"] not in framed_wires
     wire = second["items"][0]
     link, left, right = wire["ref"]["id"]
     assert link == "fabric"
     assert "spine[16]" in (left, right)
     assert wire["ref"] not in [item["ref"] for item in first["items"]]
     wire_label = f"fabric ({left} ↔ {right})"
-    assert wire["label"] == wire_label
+    assert wire == {
+        "ref": wire["ref"],
+        "label": wire_label,
+        "ends": [left, right],
+        "state": "up",
+        "in_frame": False,
+    }
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")
     heading = details.get_by_role(
         "heading", name=f"fabric · {left} ↔ {right}", exact=True

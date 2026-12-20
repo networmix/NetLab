@@ -10,6 +10,7 @@ from json.encoder import encode_basestring_ascii
 from typing import TYPE_CHECKING, cast
 
 from ._view_attributes import Attributes
+from ._view_groups import Groups
 
 if TYPE_CHECKING:
     from .results import Case
@@ -158,6 +159,11 @@ class Graph:
         """Read the attribute convention of the whole model once."""
         return Attributes(self.base)
 
+    @cached_property
+    def groups(self) -> Groups:
+        """Read the group keys and parallel wires of the whole model once."""
+        return Groups(self.base)
+
     def _small(self) -> bool:
         if sum(self.counts.values()) > 1024:
             return False
@@ -255,6 +261,7 @@ class Graph:
                     )
                 )
             )
+        size += self.groups.estimate(self.base, strings)
         for item in self.base.physical.values():
             # The address can repeat as a cut physical object.
             size += (
@@ -366,6 +373,18 @@ class Graph:
             )
             self._focus = focus
         return self._related
+
+    def in_model_order(self, refs: Iterable[Ref]) -> Iterator[Ref]:
+        """Yield references by table, then in each table's model order."""
+        wanted: dict[str, set[Address]] = {}
+        for kind, address in refs:
+            wanted.setdefault(kind, set()).add(address)
+        for kind, table in self.tables.items():
+            chosen = wanted.get(kind, set())
+            if len(chosen) == 1:
+                yield kind, next(iter(chosen))
+            elif chosen:
+                yield from ((kind, key) for key in table if key in chosen)
 
     def wires_over(self, address: str) -> tuple[WireKey, ...]:
         over = self._over.get(address)

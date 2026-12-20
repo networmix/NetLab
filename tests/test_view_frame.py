@@ -145,7 +145,8 @@ def _check_estimate(view, model):
     """A full frame stays within the estimate that admitted it."""
     graph = views.Graph(topology(model))
     assert graph.small and view["navigation"]["mode"] == "full"
-    size = views._encoded_size(view["topology"], 2**40)
+    drawn = [view["topology"], view["groups"], view["parallels"]]
+    size = views._encoded_size(drawn, 2**40)
     assert size is not None and size <= graph._estimated_encoded_size()
 
 

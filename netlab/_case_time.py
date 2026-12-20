@@ -187,6 +187,13 @@ def _selection(explorer: RunExplorer, run: Run, value: object, find: bool) -> tu
             raise _Rejected("view.layer", "Unknown layer.")
         if view["projection"] not in ("plan", "isometric"):
             raise _Rejected("view.projection", "Unknown projection.")
+        if isinstance(request["object"], dict) and set(request["object"]) == {
+            "holder",
+            "family",
+            "site",
+        }:
+            # A group key filters object rows; it never names an object.
+            raise ValueError("A group key is not an object and cannot be a focus")
         obj = _object(request["object"], "object", "kind id")
         graph, _ = explorer._topology(case)
         try:

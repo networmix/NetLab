@@ -22,11 +22,13 @@ from ._view_graph import (
     WireKey,
     ref_json,
 )
+from ._view_groups import group_json
 from .results import Quantity
 
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
+    from ._view_groups import Groups
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
     from .plan import StudyPlan
@@ -641,9 +643,9 @@ def case_view(
 
     Without topology, the case readings are complete. With topology, the
     answer is the bounded frame that ``RunExplorer.case`` returns: the full
-    topology or a neighborhood of the focus, with navigation and wire states.
-    Loads are read for one forwarding ``scope``, selected without asking
-    when the question has only one.
+    topology or a neighborhood of the focus, with navigation, wire states,
+    groups and parallel wires. Loads are read for one forwarding ``scope``,
+    selected without asking when the question has only one.
     """
     from ._case_facts import load_reading, scope_key
     from .topology import topology
@@ -1047,22 +1049,22 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     """Project a prepared model, with full counts and written places for visible objects.
 
     A neighborhood shows a bounded selection around the focus. Its relations
-    can be incomplete and its wire delays are deferred. Wire states are null
-    because no case applies. Places describe authored declarations in the
-    model's sources. A shared place can affect multiple objects.
+    can be incomplete and its wire delays are deferred. Wire states and the
+    down and partial counts of groups and parallels are null because no case
+    applies. Places describe authored declarations in the model's sources. A
+    shared place can affect multiple objects.
     """
     from .topology import topology
 
     graph = Graph(topology(model))
-    frame = graph.frame(graph.focus(focus), full=graph.small, state=None)
-    view, navigation = _frame_view(graph, graph.base, frame, None)
-    return _bounded(
-        {
-            "topology": view,
-            "navigation": navigation,
-            "locations": _preview_locations(model, view),
-        }
+    view = _frame_view(
+        graph, graph.base, _preview_frame(graph, graph.focus(focus)), None
     )
+    return _bounded({**view, "locations": _preview_locations(model, view["topology"])})
+
+
+def _preview_frame(graph: Graph, focus: Ref | None) -> Frame:
+    return graph.frame(focus, full=graph.small, state=None)
 
 
 def _bounded(response: dict) -> dict:
@@ -1075,12 +1077,13 @@ def _bounded(response: dict) -> dict:
 
 def _frame_view(
     graph: Graph, topology: Topology, frame: Frame, resolved: WireKey | None
-) -> tuple[dict, dict]:
-    """Render a frame's topology and navigation with shown and total counts."""
+) -> dict:
+    """Render a frame's topology, groups, parallels and navigation with counts."""
     state = graph.state(topology)
     view = _topology_view(
         topology, graph=graph, frame=frame, state=state, resolved=resolved
     )
+    groups, parallels = graph.groups.frame(graph.base, frame, state)
     focus = frame.focus
     navigation = {
         "mode": frame.mode,
@@ -1097,7 +1100,12 @@ def _frame_view(
         and focus[0] == "wire"
         and resolved is None,
     }
-    return view, navigation
+    return {
+        "topology": view,
+        "groups": json_value(groups),
+        "parallels": json_value(parallels),
+        "navigation": navigation,
+    }
 
 
 def _preview_locations(model: Model, view: dict) -> list[dict]:
@@ -1263,8 +1271,10 @@ def _topology_view(
     def keys(kind: str, table: Mapping) -> Iterable:
         return table if visible is None else visible[kind]
 
-    # Only a frame carries the attribute convention.
-    attributes = None if frame is None else cast(Graph, graph).attributes
+    # Only a frame carries the attribute convention and group keys.
+    attributes = groups = None
+    if frame is not None:
+        attributes, groups = cast(Graph, graph).attributes, cast(Graph, graph).groups
 
     def relation(values: Iterable, kind: str) -> list:
         return [
@@ -1313,6 +1323,7 @@ def _topology_view(
         }
         if attributes is not None:
             entry.update(
+                group=group_json(cast("Groups", groups).key.get(address)),
                 role=attributes.role.get(address),
                 tier=json_value(attributes.tier.get(address)),
                 geo_location=geo_location(attributes.nodes, address),
@@ -1478,9 +1489,241 @@ def _case_frame(
         outcome, case, offset, graph, overlay, selected, scope
     )
     resolved = cast(WireKey, frame.focus[1]) if resolve_delay and frame.focus else None
-    view, navigation = _frame_view(graph, overlay, frame, resolved)
-    navigation["omitted"].update(window.omitted)
-    return _bounded({**detail, "topology": view, "navigation": navigation})
+    view = _frame_view(graph, overlay, frame, resolved)
+    view["navigation"]["omitted"].update(window.omitted)
+    return _bounded({**detail, **view})
+
+
+def objects(
+    source: Model | Outcome,
+    case_index: int | None = None,
+    *,
+    kind: str = "all",
+    query: str = "",
+    focus: dict | None = None,
+    ends: Sequence | None = None,
+    group: dict | None = None,
+    affected: bool = False,
+    down: bool = False,
+    frame_focus: dict | None = None,
+    offset: int = 0,
+    limit: int = 32,
+) -> dict:
+    """Page checked objects of a prepared model or of one static case.
+
+    ``source`` is a model, with no case index, or an outcome and the
+    zero-based case offset. Filters combine. ``focus`` keeps objects related
+    to one object; ``group`` keeps the model's members of a group key;
+    ``ends`` keeps wires between two ends, each a node or a group key, in
+    either order, or physical objects between two physical places.
+    ``affected`` keeps objects with any case effect and ``down`` wires whose
+    state is down; both need a case. ``query`` matches names and endpoints.
+    Rows keep model order and name the object, its ends, its wire state and
+    whether the frame with ``frame_focus`` shows it. Reading rows never
+    changes a frame.
+    """
+    from netlab_model import Model
+
+    from .results import Outcome
+    from .topology import topology
+
+    options = {
+        "kind": kind,
+        "query": query,
+        "focus": focus,
+        "ends": ends,
+        "group": group,
+        "affected": affected,
+        "down": down,
+        "frame_focus": frame_focus,
+        "offset": offset,
+        "limit": limit,
+    }
+    if isinstance(source, Model):
+        if case_index is not None:
+            raise ValueError("A model has no cases; case_index must be None")
+        graph = Graph(topology(source))
+        return _objects(graph, None, lambda ref: _preview_frame(graph, ref), **options)
+    if not isinstance(source, Outcome):
+        raise TypeError("objects: source must be a netlab_model.Model or an Outcome")
+    # _select refuses a missing or non-integer case index.
+    index = cast(int, case_index)
+    case = _select(source.cases, index, "Case offset")
+    graph = Graph(topology(case.model))
+    return _case_objects(
+        source, case, index, graph, graph.base.with_case(case), **options
+    )
+
+
+def _case_objects(
+    outcome: Outcome,
+    case: Case,
+    case_index: int,
+    graph: Graph,
+    overlay: Topology,
+    /,
+    **options: Any,
+) -> dict:
+    """Page a case's objects against the frame that ``case`` would choose."""
+
+    def frame_of(ref: Ref | None) -> Frame:
+        return _case_choice(outcome, case, case_index, graph, overlay, ref)[0]
+
+    return _objects(graph, graph.state(overlay), frame_of, **options)
+
+
+def _ends(graph: Graph, value: object) -> tuple[str, Callable[[Ref], bool]]:
+    """Match wires between two logical ends or physical objects between places."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError("ends needs two ends")
+    layers, matchers = [], []
+    for end in value:
+        if isinstance(end, Mapping) and set(end) == {"kind", "id"}:
+            kind, address = cast(Ref, graph.focus(end))
+            if kind not in ("node", "physical"):
+                raise ValueError("An end is a node, a physical place or a group key")
+            layers.append(kind)
+            matchers.append(lambda name, address=address: name == address)
+        else:
+            key = graph.groups.parse(end)
+            layers.append("node")
+            matchers.append(
+                lambda name, key=key: graph.groups.key.get(cast(str, name)) == key
+            )
+    if layers[0] != layers[1]:
+        raise ValueError("Both ends are logical, or both are physical places")
+    first, second = matchers
+
+    def between(a: str, b: str) -> bool:
+        return (first(a) and second(b)) or (first(b) and second(a))
+
+    if layers[0] == "node":
+        return "wire", lambda ref: (
+            ref[0] == "wire" and between(*cast(WireKey, ref[1])[1:])
+        )
+
+    def carrier(ref: Ref) -> bool:
+        if ref[0] != "physical":
+            return False
+        pair = graph.base.physical[cast(str, ref[1])].ends
+        return pair is not None and between(*pair)
+
+    return "physical", carrier
+
+
+def _objects(
+    graph: Graph,
+    state: CaseState | None,
+    frame_of: Callable[[Ref | None], Frame],
+    *,
+    kind: str,
+    query: str,
+    focus: object,
+    ends: object,
+    group: object,
+    affected: object,
+    down: object,
+    frame_focus: object,
+    offset: int,
+    limit: int,
+) -> dict:
+    """Find checked objects without materializing all search matches."""
+    _check_page(offset, limit)
+    if type(kind) is not str or kind not in ("all", *graph.tables):
+        raise ValueError("Unknown object kind")
+    if not isinstance(query, str) or len(query) > 1024:
+        raise ValueError("An object query must be text of at most 1024 characters")
+    for name, flag in (("affected", affected), ("down", down)):
+        if type(flag) is not bool:
+            raise ValueError(f"{name} must be a boolean")
+    if state is None and (affected or down):
+        raise ValueError("affected and down need a case")
+    origin = graph.focus(focus)
+    member = None if group is None else graph.groups.parse(group)
+    table, between = (kind, None) if ends is None else _ends(graph, ends)
+    if member is not None:
+        table = "node"
+    # Without a focus, read only the table that the filters allow.
+    table = table if kind == "all" else kind
+    frame = frame_of(graph.focus(frame_focus))
+    impacted = cast(CaseState, state).affected if affected else None
+    term = query.strip().casefold()
+
+    def matches(ref: Ref) -> bool:
+        return (
+            (kind == "all" or ref[0] == kind)
+            and (impacted is None or ref in impacted)
+            and (
+                not down or (ref[0] == "wire" and ref[1] in cast(CaseState, state).down)
+            )
+            and (
+                member is None
+                or (
+                    ref[0] == "node"
+                    and graph.groups.key.get(cast(str, ref[1])) == member
+                )
+            )
+            and (between is None or between(ref))
+            and (
+                not term
+                or term in _object_name(ref).casefold()
+                or any(term in end.casefold() for end in graph.endpoints(ref))
+            )
+        )
+
+    # The whole page fits in _PAGE_BYTES. The total is known only at the end,
+    # so a row that fits only with its actual digits waits until then.
+    room = _PAGE_BYTES - len(
+        _ENCODER.encode({"offset": offset, "total": 0, "items": []})
+    )
+    widest = len(str(sum(graph.counts.values()))) - 1
+    items: list[dict] = []
+    used, total = 0, 0
+    pending: tuple[dict, int | None] | None = None
+    refs = (
+        graph.in_model_order(graph.related(origin))
+        if origin is not None
+        else graph.refs(table)
+    )
+    for ref in filter(matches, refs):
+        if offset <= total and len(items) < limit and pending is None:
+            item = _object_row(graph, state, frame, ref)
+            size = _encoded_size(item, room)
+            need = None if size is None else used + bool(items) + size
+            if need is not None and need + widest <= room:
+                items.append(item)
+                used = need
+            else:
+                pending = item, need
+        total += 1
+    if offset > total:
+        raise ValueError("Object offset is beyond the result count")
+    if pending is not None:
+        item, need = pending
+        if need is not None and need + len(str(total)) - 1 <= room:
+            items.append(item)
+    if offset < total and not items:
+        raise ValueError("The object identity exceeds the response size limit")
+    return {"offset": offset, "total": total, "items": items}
+
+
+def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -> dict:
+    kind, address = ref
+    ends = None
+    if kind == "wire":
+        ends = list(cast(WireKey, address)[1:])
+    elif kind == "physical":
+        pair = graph.base.physical[cast(str, address)].ends
+        ends = None if pair is None else list(pair)
+    return {
+        "ref": ref_json(ref),
+        "label": _object_label(ref),
+        "ends": ends,
+        "state": state.state(cast(WireKey, address))
+        if state is not None and kind == "wire"
+        else None,
+        "in_frame": frame.shows(kind, address),
+    }
 
 
 class RunExplorer:
@@ -1560,78 +1803,35 @@ class RunExplorer:
         kind: str = "all",
         query: str = "",
         focus: dict | None = None,
+        ends: Sequence | None = None,
+        group: dict | None = None,
         affected: bool = False,
+        down: bool = False,
+        frame_focus: dict | None = None,
         offset: int = 0,
         limit: int = 32,
     ) -> dict:
-        """Find checked objects without materializing all search matches."""
-        _check_page(offset, limit)
-        if type(kind) is not str or kind not in (
-            "all",
-            "node",
-            "physical",
-            "wire",
-            "demand",
-        ):
-            raise ValueError("Unknown object kind")
-        if not isinstance(query, str) or len(query) > 1024:
-            raise ValueError("An object query must be text of at most 1024 characters")
-        if type(affected) is not bool:
-            raise ValueError("affected must be a boolean")
-        case = _select(self._outcome(question).cases, case_index, "Case offset")
+        """Page checked objects of a case like ``objects``, reusing this topology."""
+        outcome = self._outcome(question)
+        case = _select(outcome.cases, case_index, "Case offset")
         graph, overlay = self._topology(case)
-        origin = graph.focus(focus)
-        state = graph.state(overlay)
-        impacted = (set() if state is None else state.affected) if affected else None
-
-        def candidates() -> Iterable[Ref]:
-            refs = graph.related(origin) if origin is not None else graph.refs(kind)
-            return (
-                ref
-                for ref in refs
-                if (kind == "all" or ref[0] == kind)
-                and (impacted is None or ref in impacted)
-            )
-
-        term = query.strip().casefold()
-        if term:
-            matches = chain(
-                (ref for ref in candidates() if _object_name(ref).casefold() == term),
-                (
-                    ref
-                    for ref in candidates()
-                    if _object_name(ref).casefold() != term
-                    and (
-                        term in _object_name(ref).casefold()
-                        or any(
-                            term in endpoint.casefold()
-                            for endpoint in graph.endpoints(ref)
-                        )
-                    )
-                ),
-            )
-        else:
-            matches = candidates()
-
-        items = []
-        total, budget = 0, _PAGE_BYTES - 2
-        for ref in matches:
-            if offset <= total and len(items) < limit and budget > 0:
-                item = {"ref": ref_json(ref), "label": _object_label(ref)}
-                size = _encoded_size(item, budget - bool(items))
-                if size is not None:
-                    items.append(item)
-                    budget -= size + bool(len(items) > 1)
-                elif not items:
-                    raise ValueError(
-                        "The object identity exceeds the response size limit"
-                    )
-                else:
-                    budget = 0
-            total += 1
-        if offset > total:
-            raise ValueError("Object offset is beyond the result count")
-        return {"offset": offset, "total": total, "items": items}
+        return _case_objects(
+            outcome,
+            case,
+            case_index,
+            graph,
+            overlay,
+            kind=kind,
+            query=query,
+            focus=focus,
+            ends=ends,
+            group=group,
+            affected=affected,
+            down=down,
+            frame_focus=frame_focus,
+            offset=offset,
+            limit=limit,
+        )
 
     def facts(
         self,
