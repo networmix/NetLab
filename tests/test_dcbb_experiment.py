@@ -9,9 +9,11 @@ from fractions import Fraction
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import networkx as nx
 import numpy as np
 import pytest
 
+from experiments.dc_bb_interconnect.drawing import DcBbVisualizer
 from experiments.dc_bb_interconnect.study import plan, report
 from netlab import read_run, run_jobs
 from netlab.artifacts import fingerprint
@@ -147,8 +149,104 @@ def test_two_designs_use_their_healthy_scale_and_draw_the_recorded_model(
             for edge in edges
         }
         assert len(points) == 8
+        assert {
+            edge.findtext("s:title", namespaces=ns)
+            for edge in edges
+            if "stroke-dasharray" in edge.attrib
+        } == {"wan-b1", "wan-b2"}
+        labels = {text.text for text in svg.findall(".//s:text", ns)}
+        assert labels == {
+            "DC–BB interconnect",
+            "Healthy topology",
+            "Site A · DC-1",
+            "Site B · DC-1",
+            "Plane 1",
+            "Plane 2",
+            "Site A",
+            "Site B",
+            "DC access",
+            "WAN",
+            "Secondary WAN (wan-b)",
+        }
         assert len(svg.findall(".//s:g[@id='nodes']/s:circle", ns)) == 6
         assert not path.with_suffix(".png").exists()
+
+
+def _intersects_box(start, end, bounds, margin):
+    t_min, t_max = 0, 1
+    for a, b, low, high in zip(start, end, bounds[:2], bounds[2:], strict=True):
+        if a == b:
+            if not low - margin <= a <= high + margin:
+                return False
+            continue
+        t1, t2 = sorted(((low - margin - a) / (b - a), (high + margin - a) / (b - a)))
+        t_min, t_max = max(t_min, t1), min(t_max, t2)
+    return t_min <= t_max
+
+
+def test_drawing_routes_wires_between_uneven_groups(tmp_path):
+    graph = nx.MultiGraph()
+    graph.add_node("dc/a/1", role="dc", site="A", dc_row_id=2)
+    graph.add_node("dc/a/2", role="dc", site="A", dc_row_id=2)
+    graph.add_node("dc/b", role="dc", site="B", dc_row_id=11)
+    graph.add_node("bb/a/1", role="bb", site="A", bb_plane_id=3)
+    graph.add_node("bb/a/2", role="bb", site="A", bb_plane_id=3)
+    graph.add_node("bb/b/1", role="bb", site="B", bb_plane_id=3)
+    for index in range(2, 13):
+        graph.add_node(f"bb/b/{index}", role="bb", site="B", bb_plane_id=3)
+    graph.add_node("bb/isolated", role="bb", site="A", bb_plane_id=8)
+    graph.add_node("bb/b/other", role="bb", site="B", bb_plane_id=12)
+    wires = {
+        "access-a": ("dc/a/1", "bb/a/2", "dc_bb"),
+        "access-b": ("dc/b", "bb/b/other", "dc_bb"),
+        "wan-1": ("bb/a/2", "bb/b/1", "bb_intersite"),
+        "wan-cross-plane": ("bb/a/1", "bb/b/other", "bb_intersite"),
+    }
+    for key, (u, v, kind) in wires.items():
+        graph.add_edge(u, v, key=key, link_type=kind)
+    output = tmp_path / "uneven.svg"
+    drawing = DcBbVisualizer(graph)
+    drawing.render_svg(output, png=False)
+    root = ET.parse(output)
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    assert len(root.findall(".//s:g[@id='nodes']/s:circle", ns)) == len(graph)
+    boxes = []
+    for box in root.findall(".//s:g[@id='boxes']/s:rect", ns):
+        x, y, w, h = (float(box.get(key)) for key in ("x", "y", "width", "height"))
+        boxes.append((x, y, x + w, y + h))
+    edges = {
+        edge.findtext("s:title", namespaces=ns): edge
+        for edge in root.findall(".//s:g[@id='links']/*", ns)
+    }
+    assert edges.keys() == wires.keys()
+    for name, edge in edges.items():
+        if "points" in edge.attrib:
+            points = [
+                tuple(map(float, p.split(","))) for p in edge.get("points").split()
+            ]
+        else:
+            points = [
+                (float(edge.get(x)), float(edge.get(y)))
+                for x, y in (("x1", "y1"), ("x2", "y2"))
+            ]
+        u, v, _ = wires[name]
+        assert {points[0], points[-1]} == {drawing.positions[u], drawing.positions[v]}
+        obstacles = [
+            box
+            for box in boxes
+            if not any(_intersects_box(p, p, box, 0) for p in (points[0], points[-1]))
+        ]
+        radius = drawing.style.node_radius
+        obstacles.extend(
+            (x - radius, y - radius, x + radius, y + radius)
+            for node, (x, y) in drawing.positions.items()
+            if node not in (u, v)
+        )
+        for box in obstacles:
+            for start, end in zip(points, points[1:], strict=False):
+                assert not _intersects_box(
+                    start, end, box, float(edge.get("stroke-width")) / 2
+                )
 
 
 @pytest.mark.parametrize("drawn", [False, True])

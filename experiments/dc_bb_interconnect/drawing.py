@@ -1,7 +1,9 @@
 """Draw DC-BB graphs with site A above the backbone and site B below it."""
 
+import re
 from collections import defaultdict
 from collections.abc import Mapping
+from dataclasses import replace
 from math import hypot
 from typing import Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -11,29 +13,38 @@ import networkx as nx
 
 from netlab.visualize import GraphVisualizer, StyleConfig, layout_row
 
+Point = tuple[float, float]
+Bounds = tuple[float, float, float, float]
+
 
 class DcBbVisualizer(GraphVisualizer):
     """Place DC rows above and below BB planes; group each plane in a box."""
 
-    # DC-BB specific layout constants (not in StyleConfig)
-    DC_ROW_GAP = 24
-    BB_PLANE_GAP = 30
-    BB_NODE_SPACING = 20
+    INK = "#172739"
+    SECONDARY_DASH = "7 4"
+    GROUP_GAP = 32
 
     def __init__(self, graph: nx.Graph, style: Optional[StyleConfig] = None):
         """Initialize DC-BB visualizer with appropriate style."""
         if style is None:
             style = StyleConfig(
-                node_radius=8,
-                node_spacing=20,
-                group_padding=16,
-                section_gap=180,
-                canvas_padding=40,
-                node_colors={"A": "#4CAF50", "B": "#2196F3"},
-                edge_colors={"bb_intersite": "#FF9800"},
+                node_radius=9,
+                node_spacing=32,
+                group_padding=18,
+                section_gap=36,
+                canvas_padding=32,
+                node_colors={"A": "#147653", "B": "#225EAA"},
+                default_edge_color="#526779",
+                default_box_fill="#F5F8FB",
+                default_box_stroke="#CCD6E0",
+                edge_width=2,
+                edge_opacity=1,
+                highlighted_edge_width=2.6,
+                highlighted_edge_opacity=1,
+                edge_colors={"bb_intersite": "#AD4B14"},
                 box_colors={
-                    "dc_A": ("#E8F5E9", "#4CAF50"),
-                    "dc_B": ("#E3F2FD", "#2196F3"),
+                    "dc_A": ("#E7F4EE", "#A9CFBC"),
+                    "dc_B": ("#EAF1FA", "#ACC6E5"),
                 },
                 highlight_edge_types={"bb_intersite"},
             )
@@ -41,169 +52,282 @@ class DcBbVisualizer(GraphVisualizer):
         self._groups: Optional[dict] = None
 
     def layout(self) -> Dict[str, Tuple[float, float]]:
-        """Position nodes by semantic attributes in 3-tier layout."""
-        groups = self._group_nodes()
-        self._groups = groups
-        positions = {}
-
-        dc_ids = sorted(set(groups["dc"]["A"].keys()) | set(groups["dc"]["B"].keys()))
-        bb_plane_ids = sorted(
-            set(groups["bb"]["A"].keys()) | set(groups["bb"]["B"].keys())
+        """Place aligned rows and reserve separate space for labels and wires."""
+        self._groups = groups = self._group_nodes()
+        sites = ("A", "B")
+        dc_ids = sorted(groups["dc"]["A"].keys() | groups["dc"]["B"].keys())
+        plane_ids = sorted(groups["bb"]["A"].keys() | groups["bb"]["B"].keys())
+        radius = self.style.node_radius
+        spacing = max(self.style.node_spacing, 2 * radius + 8)
+        self._row_spacing = spacing
+        self._row_clearance = (
+            radius
+            + max(self.style.edge_width, self.style.highlighted_edge_width) / 2
+            + 1
         )
+        padding = max(self.style.group_padding, radius + 6)
+        gap = max(self.style.section_gap, 28)
+        margin = max(self.style.canvas_padding, 32)
+        dc_a = 108 + padding
+        bb_a = dc_a + 2 * padding + gap
+        bb_b = bb_a + max(80, 2 * radius + 36)
+        dc_b = bb_b + 2 * padding + gap
+        rows = {"dc": {"A": dc_a, "B": dc_b}, "bb": {"A": bb_a, "B": bb_b}}
+        self._gap_centers = (dc_a + padding + gap / 2, dc_b - padding - gap / 2)
+        self.canvas_height = dc_b + padding + 122
 
-        max_dc_nodes = 0
-        for site in ["A", "B"]:
-            for dc_id in dc_ids:
-                max_dc_nodes = max(max_dc_nodes, len(groups["dc"][site].get(dc_id, [])))
-
-        dc_row_box_width = (
-            max_dc_nodes * self.style.node_spacing + self.style.group_padding * 2
-        )
-
-        max_bb_nodes_per_plane = 0
-        for site in ["A", "B"]:
-            for plane_id in bb_plane_ids:
-                max_bb_nodes_per_plane = max(
-                    max_bb_nodes_per_plane, len(groups["bb"][site].get(plane_id, []))
+        self.positions = {}
+        self._bounds: dict[str, Bounds] = {}
+        self._node_groups: dict[str, str] = {}
+        bands = {}
+        for role, ids in (("dc", dc_ids), ("bb", plane_ids)):
+            columns = []
+            for group_id in ids:
+                count = max(len(groups[role][site].get(group_id, ())) for site in sites)
+                node_width = (count - 1) * spacing + 2 * padding
+                label = (
+                    f"Site A · DC-{group_id}" if role == "dc" else f"Plane {group_id}"
                 )
+                if role == "bb":
+                    # Equal space on each side keeps the device rows centered.
+                    box_width = node_width + 2 * self._label_width(label)
+                    column_width = box_width
+                else:
+                    box_width = node_width + 32
+                    column_width = max(box_width, self._label_width(label))
+                columns.append((group_id, box_width, column_width))
+            band_width = sum(width for _, _, width in columns)
+            band_width += self.GROUP_GAP * max(0, len(columns) - 1)
+            bands[role] = (columns, band_width)
 
-        bb_plane_width = max_bb_nodes_per_plane * self.BB_NODE_SPACING + 32
+        content_width = max(460, *(width for _, width in bands.values()))
+        self.canvas_width = content_width + 2 * margin
+        self._outside_x = (margin / 2, self.canvas_width - margin / 2)
+        for role, (columns, band_width) in bands.items():
+            left = (self.canvas_width - band_width) / 2
+            for group_id, box_width, width in columns:
+                center = left + width / 2
+                for site in sites:
+                    nodes = groups[role][site].get(group_id, [])
+                    if not nodes:
+                        continue
+                    name = (
+                        f"dc_{site}_{group_id}"
+                        if role == "dc"
+                        else f"bb_plane_{group_id}"
+                    )
+                    y = rows[role][site]
+                    self.positions.update(
+                        layout_row(
+                            nodes,
+                            center - (len(nodes) - 1) * spacing / 2,
+                            y,
+                            spacing,
+                            sort_key=self._get_node_index,
+                        )
+                    )
+                    self._node_groups.update(dict.fromkeys(nodes, name))
+                    if role == "dc":
+                        self._bounds[name] = (
+                            center - box_width / 2,
+                            y - padding,
+                            center + box_width / 2,
+                            y + padding,
+                        )
+                    else:
+                        self._bounds[name] = (
+                            left,
+                            bb_a - padding,
+                            left + width,
+                            bb_b + padding,
+                        )
+                left += width + self.GROUP_GAP
 
-        num_dc_rows = len(dc_ids)
-        num_planes = len(bb_plane_ids)
+        return self.positions
 
-        dc_band_width = (
-            num_dc_rows * dc_row_box_width + (num_dc_rows - 1) * self.DC_ROW_GAP
-        )
-        bb_band_width = (
-            num_planes * bb_plane_width + (num_planes - 1) * self.BB_PLANE_GAP
-        )
+    @staticmethod
+    def _label_width(label: str) -> float:
+        return max(76, 10 * len(label) + 10)
 
-        content_width = max(dc_band_width, bb_band_width)
-        self.canvas_width = content_width + self.style.canvas_padding * 2
-
-        y_dc_a = (
-            self.style.canvas_padding
-            + self.style.node_radius
-            + self.style.group_padding
-        )
-        y_bb_start = (
-            y_dc_a
-            + self.style.node_radius
-            + self.style.group_padding
-            + self.style.section_gap
-        )
-
-        bb_section_height = (
-            self.style.node_radius * 2 + 40 + self.style.node_radius * 2 + 60
-        )
-
-        y_dc_b = y_bb_start + bb_section_height + self.style.section_gap
-
-        self.canvas_height = (
-            y_dc_b
-            + self.style.node_radius
-            + self.style.group_padding
-            + self.style.canvas_padding
-        )
-
-        dc_start_x = self.style.canvas_padding + (content_width - dc_band_width) / 2
-        for i, dc_id in enumerate(dc_ids):
-            nodes = groups["dc"]["A"].get(dc_id, [])
-            row_x = (
-                dc_start_x
-                + i * (dc_row_box_width + self.DC_ROW_GAP)
-                + self.style.group_padding
-                + self.style.node_radius
+    def _draw_all_groups(
+        self, boxes_group: ET.Element, labels_group: ET.Element
+    ) -> None:
+        for name, (left, top, right, bottom) in self._bounds.items():
+            fill, stroke = self.get_group_style(name)
+            self.draw_box(
+                boxes_group, left, top, right - left, bottom - top, fill, stroke, rx=10
             )
-            row_positions = layout_row(
-                nodes,
-                row_x,
-                y_dc_a,
-                self.style.node_spacing,
-                sort_key=self._get_node_index,
+            label = self.get_group_label(name)
+            if not label:
+                continue
+            if name.startswith("bb_plane_"):
+                label_width = self._label_width(label)
+                x, y = right - label_width / 2, (top + bottom) / 2 + 5
+            else:
+                x = (left + right) / 2
+                y = top - 12 if name.startswith("dc_A_") else bottom + 24
+            self.draw_label(labels_group, x, y, label, self.INK, 16, "bold")
+
+        center = self.canvas_width / 2
+        self.draw_label(
+            labels_group, center, 39, "DC–BB interconnect", self.INK, 26, "bold"
+        )
+        self.draw_label(labels_group, center, 64, "Healthy topology", self.INK, 15)
+        self._draw_legend(labels_group, center)
+
+    def _draw_legend(self, parent: ET.Element, center: float) -> None:
+        y = self.canvas_height - 69
+        legend = ET.SubElement(parent, "g", id="legend")
+        for site, x in (("A", center - 60), ("B", center + 40)):
+            self.draw_node(
+                legend, x - 11, y, self.get_node_color("", {"site": site}), radius=6
             )
-            positions.update(row_positions)
+            self.draw_label(legend, x + 23, y + 5, f"Site {site}", self.INK, 15)
 
-        for i, dc_id in enumerate(dc_ids):
-            nodes = groups["dc"]["B"].get(dc_id, [])
-            row_x = (
-                dc_start_x
-                + i * (dc_row_box_width + self.DC_ROW_GAP)
-                + self.style.group_padding
-                + self.style.node_radius
-            )
-            row_positions = layout_row(
-                nodes,
-                row_x,
-                y_dc_b,
-                self.style.node_spacing,
-                sort_key=self._get_node_index,
-            )
-            positions.update(row_positions)
-
-        bb_start_x = self.style.canvas_padding + (content_width - bb_band_width) / 2
-        y_bb_a = y_bb_start + self.style.node_radius + 20
-        y_bb_b = y_bb_start + bb_section_height - self.style.node_radius - 20
-
-        for i, plane_id in enumerate(bb_plane_ids):
-            plane_left_x = bb_start_x + i * (bb_plane_width + self.BB_PLANE_GAP)
-
-            # Site A BB nodes (top row within plane)
-            nodes_a = groups["bb"]["A"].get(plane_id, [])
-            start_x = plane_left_x + 16 + self.style.node_radius
-            positions.update(
-                layout_row(
-                    nodes_a,
-                    start_x,
-                    y_bb_a,
-                    self.BB_NODE_SPACING,
-                    sort_key=self._get_node_index,
-                )
-            )
-
-            # Site B BB nodes (bottom row within plane)
-            nodes_b = groups["bb"]["B"].get(plane_id, [])
-            positions.update(
-                layout_row(
-                    nodes_b,
-                    start_x,
-                    y_bb_b,
-                    self.BB_NODE_SPACING,
-                    sort_key=self._get_node_index,
-                )
-            )
-
-        self.positions = positions
-        return positions
+        y += 31
+        for offset, kind, label, dashed in (
+            (-206, "dc_bb", "DC access", False),
+            (-79, "bb_intersite", "WAN", False),
+            (25, "bb_intersite", "Secondary WAN (wan-b)", True),
+        ):
+            x = center + offset
+            style = self.get_edge_style("", "", {self.style.edge_color_attr: kind})
+            line = self.draw_edge(legend, x, y, x + 26, y, style)
+            if dashed:
+                line.set("stroke-dasharray", self.SECONDARY_DASH)
+            text = self.draw_label(legend, x + 34, y + 5, label, self.INK, 15)
+            text.set("text-anchor", "start")
 
     def _draw_all_edges(self, parent: ET.Element) -> None:
-        """Give parallel wires distinct lanes, with highlighted wires on top."""
-        bundles: dict[tuple[str, str], list[dict]] = defaultdict(list)
-        for left, right, attrs in self.graph.edges(data=True):
+        """Draw each physical wire with its own lane between its endpoints."""
+        bundles: dict[tuple[str, str], list[tuple[object, dict]]] = defaultdict(list)
+        graph = self.graph
+        if isinstance(graph, nx.MultiGraph):
+            edges = graph.edges(keys=True, data=True)
+        else:
+            edges = ((u, v, None, attrs) for u, v, attrs in graph.edges(data=True))
+        for left, right, key, attrs in edges:
             if left in self.positions and right in self.positions:
-                bundles[left, right].append(attrs)
+                bundles[left, right].append((key, attrs))
+
         for highlighted in (False, True):
             for (left, right), wires in bundles.items():
                 x1, y1 = self.positions[left]
                 x2, y2 = self.positions[right]
                 dx, dy = x2 - x1, y2 - y1
                 length = hypot(dx, dy) or 1
-                spacing = min(5.0, self.style.node_radius / max(1, len(wires) - 1))
-                for lane, attrs in enumerate(wires):
+                spacing = min(
+                    7.0, self.style.node_radius * 1.5 / max(1, len(wires) - 1)
+                )
+                for lane, (key, attrs) in enumerate(wires):
                     edge_type = attrs.get(self.style.edge_color_attr)
                     if (edge_type in self.style.highlight_edge_types) != highlighted:
                         continue
-                    offset = spacing * (lane - (len(wires) - 1) / 2) / length
-                    shift_x, shift_y = -offset * dy, offset * dx
-                    self.draw_edge(
-                        parent,
-                        x1 + shift_x,
-                        y1 + shift_y,
-                        x2 + shift_x,
-                        y2 + shift_y,
-                        self.get_edge_style(left, right, attrs),
-                    )
+                    offset = spacing * (lane - (len(wires) - 1) / 2)
+                    shift_x, shift_y = -offset * dy / length, offset * dx / length
+                    start = (x1 + shift_x, y1 + shift_y)
+                    end = (x2 + shift_x, y2 + shift_y)
+                    style = self.get_edge_style(left, right, attrs)
+                    if len(wires) > 1 and style.width >= spacing:
+                        style = replace(style, width=spacing * 0.75)
+                    points = self._wire_points(left, right, start, end, offset)
+                    if len(points) == 2:
+                        wire = self.draw_edge(parent, *start, *end, style)
+                    else:
+                        wire = ET.SubElement(
+                            parent,
+                            "polyline",
+                            {
+                                "points": " ".join(f"{x},{y}" for x, y in points),
+                                "fill": "none",
+                                "stroke": style.color,
+                                "stroke-width": str(style.width),
+                                "stroke-opacity": str(style.opacity),
+                                "stroke-linejoin": "round",
+                            },
+                        )
+                    if key is not None:
+                        name = str(key)
+                        ET.SubElement(wire, "title").text = name
+                        if attrs.get("link_type") == "bb_intersite" and re.fullmatch(
+                            r"wan-b[0-9]*", name.rsplit("/", 1)[-1]
+                        ):
+                            wire.set("stroke-dasharray", self.SECONDARY_DASH)
+                            wire.set("stroke-dashoffset", "-3")
+
+    def _wire_points(
+        self, left: str, right: str, start: Point, end: Point, offset: float
+    ) -> tuple[Point, ...]:
+        """Keep travel between boxes in the upper and lower gaps."""
+        left_group = self._node_groups[left]
+        right_group = self._node_groups[right]
+        groups = (left_group, right_group)
+        if left_group == right_group:
+            row1 = self.positions[left][1]
+            row2 = self.positions[right][1]
+            if row1 == row2:
+                # Pass around intervening devices on the same row.
+                y = row1 - self._row_clearance - 4 + offset / 3
+                return start, (start[0] + offset, y), (end[0] + offset, y), end
+            lead = self._row_clearance + 2
+            faces = (
+                (row1 + lead, row2 - lead)
+                if row1 < row2
+                else (row1 - lead, row2 + lead)
+            )
+            return self._between_rows(start, end, faces, groups, offset)
+
+        face_and_gap = []
+        for node, name in ((left, left_group), (right, right_group)):
+            upper = self.graph.nodes[node]["site"] == "A"
+            box = self._bounds[name]
+            leaves_down = upper == name.startswith("dc_")
+            face_y = box[3] if leaves_down else box[1]
+            face_and_gap.append((face_y, self._gap_centers[0 if upper else 1] + offset))
+        (face1, gap1), (face2, gap2) = face_and_gap
+
+        if gap1 == gap2 and face1 != face2:
+            return self._between_rows(start, end, (face1, face2), groups, offset)
+
+        if gap1 == gap2:
+            return start, (start[0], gap1), (end[0], gap2), end
+
+        outside = min(
+            self._outside_x, key=lambda x: abs(x - start[0]) + abs(x - end[0])
+        )
+        outside += offset
+        return (
+            start,
+            (start[0], gap1),
+            (outside, gap1),
+            (outside, gap2),
+            (end[0], gap2),
+            end,
+        )
+
+    def _between_rows(
+        self,
+        start: Point,
+        end: Point,
+        faces: tuple[float, float],
+        groups: tuple[str, str],
+        offset: float,
+    ) -> tuple[Point, ...]:
+        """Limit the approach angle so a long diagonal clears adjacent devices."""
+        dx = end[0] - start[0]
+        dy = end[1] - start[1]
+        clearance = self._row_clearance + abs(offset)
+        slope = (self._row_spacing - clearance) / clearance
+        corners = []
+        straight = True
+        for (x, y), face, group in zip((start, end), faces, groups, strict=True):
+            desired = x + dx * (face - y) / dy
+            run = max(0, slope * abs(face - y))
+            left, _, right, _ = self._bounds[group]
+            port = min(max(desired, left + 4, x - run), right - 4, x + run)
+            corners.append((port, face))
+            straight &= port == desired
+        return (start, end) if straight else (start, *corners, end)
 
     def _group_nodes(self) -> dict:
         """Group nodes by role, site, and ID."""
@@ -285,7 +409,7 @@ class DcBbVisualizer(GraphVisualizer):
         if group_name.startswith("dc_"):
             parts = group_name.split("_")
             if len(parts) >= 3:
-                return f"DC-{parts[2]}"
+                return f"Site {parts[1]} · DC-{parts[2]}"
         elif group_name.startswith("bb_plane_"):
             plane_id = group_name.replace("bb_plane_", "")
             return f"Plane {plane_id}"

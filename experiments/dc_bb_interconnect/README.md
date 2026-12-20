@@ -35,6 +35,23 @@ if __name__ == "__main__":
     results["path-b-50"].topology.render_svg(output / "topology.svg", png=False)
 ```
 
+On macOS with Homebrew, install Cairo with `brew install cairo`. After
+running the example, use the same Python environment from the checkout
+root to export `build/dc-bb-study/topology.png`. This opens the two saved
+runs and sets the Cairo library path for the rendering process.
+
+```bash
+DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib" python - <<'PY'
+from pathlib import Path
+
+from experiments.dc_bb_interconnect.study import plan, report
+
+output = Path("build/dc-bb-study")
+results = report(plan(output))
+results["path-b-50"].topology.render_svg(output / "topology.svg", png=True)
+PY
+```
+
 The first design places 600 Gb/s while healthy and delivers 300 Gb/s after
 losing one plane. The second places 800 Gb/s and delivers 400 Gb/s under
 the same failure. Both deliver half of their own offered demand.
@@ -55,7 +72,8 @@ case lacks a ratio. The directional area instead measures availability against
 the healthy **delivered** traffic in each direction. For the directional
 cut in the 50 Gb/s design that area is 2/3 eastbound and 1 westbound.
 
-The SVG draws the shared healthy topology from the effective model of the
-50 Gb/s design. Parallel wires remain separate. The coordinates position
-devices on the diagram. Use `backbone_attachment_counts()` on the layout
-to inspect the number of DC wires per backbone device.
+The SVG and PNG draw the shared healthy topology from the effective model
+of the 50 Gb/s design. Dashed WAN lines identify the secondary wires
+(`wan-b`) in either variant. Parallel wires remain separate. Use
+`backbone_attachment_counts()` on the layout to inspect the number of DC
+wires per backbone device.
