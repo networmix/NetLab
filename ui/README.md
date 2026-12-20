@@ -23,33 +23,44 @@ terminal ends the session. Project files stay on your machine.
 ## Work through a cut
 
 1. With no path on the command line, NetLab starts a fresh editable
-   **Shared duct** example. In **Case explorer**, open `shared`,
-   question `duct-cut`, and the cut case. Select `duct` in **Physical
+   **Shared duct** example. In **Case explorer** (**Case** in the
+   navigation), choose `shared` in **Run variant**, question `duct-cut`,
+   and **Case 1 · duct**. Select `duct` in **Physical
    topology** to see links `a` and `b` in **Logical topology**. The cut
    delivers 0 Gb/s of the 80 Gb/s offer.
-2. Select the corresponding case for `upgraded` and `rerouted`. The upgrade
+2. Choose `upgraded` and then `rerouted` in **Run variant**. The same case
+   stays selected. The upgrade
    also delivers 0 Gb/s. The rerouted case delivers 80 Gb/s. Read the loss and
    limit above the diagrams for the violated case. Open **Case details**
    to see the demand's offered and delivered rates.
-3. In **Project**, open `shared.yaml` in **Project files**. In the **Split**
-   view, find `b` in **Find topology objects** and select
-   **Link b · DC1 ↔ PoP2**. Choose **Go to via** and type `bypass`.
-   The next accepted preview shows the route changing from `south-route`
-   to `bypass` while the model still has four links. Choose **Save**, check
-   **Run shared.yaml** in **Project files**, and choose **Run batch**.
-   Follow **Batch progress** until publication.
-   Open the published run in **Case explorer** to inspect delivery and
-   failure effects. **Cancel batch** stops unfinished work.
-   Published records stay available. Open a refused or incomplete row to
-   read its reason. A violated bound is a completed answer.
-4. Open **Compare** after the example publishes its plan, then select
+3. Open **Compare** after the example publishes its plan, then select
    **Compare selected files**. Read the baseline, matched rows and the
    claim's estimate and conclusion. **Planned pairs** includes pairs with
-   unavailable readings. In this example the bypass claim shows an estimate
-   from one usable pair and remains unestablished. In **Project**, copy
+   unavailable readings. In this example the `gain` claim for `rerouted`
+   shows an estimate from one usable pair and remains not established.
+   In **Project**, copy
    **Plan SHA-256** from the **Study plan** panel and keep it separately
-   from the project. Expand **Project location** and copy **Project path**
-   to reopen the same example.
+   from the project. Expand **Project location** in **Project files** and
+   copy **Project path** to reopen the same example.
+4. Compare before you edit. The plan records the SHA-256 of each original
+   input, and **Compare selected files** checks the selected inputs against
+   it. After **Save**, `shared.yaml` no longer has the recorded content, so
+   the plan's comparison stops with **Comparison unavailable** and
+   `shared.yaml changed since preparation`. Its run records are unchanged.
+   In **Project**, open `shared.yaml` in **Project files**. In the **Split**
+   view, find `b` in **Find topology objects** and select
+   **Link b · DC1 ↔ PoP2**. Choose **Go to via**, which selects
+   `$south-via`, and type `bypass`.
+   The next accepted preview shows the route changing from `south-route`
+   to `bypass` while the model still has four links. Choose **Save**. Open
+   **Project files** again, check **Run shared.yaml**, close **Project
+   files** and choose **Run batch**.
+   Follow **Batch progress** until publication.
+   In **Results**, choose `duct-cut` in the `shared.yaml` row, choose
+   **Case 1 · duct-down** in **Case** and choose **Open case**. The cut now
+   delivers 80 of 80 Gb/s. **Cancel batch** stops unfinished work.
+   Published records stay available. Open a refused or incomplete row to
+   read its reason. A violated bound is a completed answer.
 
 In **Project**, **Examples** also offers **Timed outage** and **Maintenance
 gate**. With Sim installed, open their **Timeline** to inspect delivery,
