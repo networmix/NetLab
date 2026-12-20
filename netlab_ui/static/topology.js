@@ -20,8 +20,7 @@ function bundleEdges(edges) {
   return bundles;
 }
 
-function edgeCurves(edges, positions, bypasses, focused) {
-  const bundles = bundleEdges(edges);
+function edgeCurves(bundles, positions, bypasses, focused) {
   const curves = new Map();
   let crowdedBundles = false;
   for (const bundle of bundles.values()) {
@@ -88,6 +87,14 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
     neighbours.get(from).add(to);
     neighbours.get(to).add(from);
   }
+  // Parallel wires, loops and bypasses are drawn bent, so index counting does not apply to their parts.
+  const bundles = bundleEdges(edges);
+  const bent = new Set();
+  for (const bundle of bundles.values()) {
+    for (const { id, from, to } of bundle) {
+      if (bundle.length > 1 || from === to || bypasses.has(id)) bent.add(from).add(to);
+    }
+  }
   const roots = neighbours.has(start) ? [start, ...neighbours.keys()] : neighbours.keys();
   const positions = new Map();
   const visited = new Set();
@@ -110,8 +117,9 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
     // Wide ranks use several strips so fitting a fabric does not shrink every wire to a sliver.
     const rows = largest <= 12 ? largest
       : Math.max(4, Math.ceil(Math.sqrt(largest * columnGap / (rowGap * aspect))));
+    const straight = largest <= rows && !queue.some(([id]) => bent.has(id));
     let left = margin;
-    for (const column of columns) {
+    for (const column of straight ? orderRanks(columns, neighbours) : columns) {
       const strips = Math.ceil(column.length / rows);
       const stripRows = Math.ceil(column.length / strips);
       for (let strip = 0; strip < strips; strip++) {
@@ -125,9 +133,63 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
     parts.push(queue.map(([id]) => id));
   }
   if (parts.length > 1) {
-    packParts(parts, positions, edgeCurves(edges, positions, bypasses, focused).curves, edges, aspect);
+    packParts(parts, positions, edgeCurves(bundles, positions, bypasses, focused).curves, edges, aspect);
   }
-  return { positions, ...edgeCurves(edges, positions, bypasses, focused) };
+  return { positions, ...edgeCurves(bundles, positions, bypasses, focused) };
+}
+
+// With one strip per rank and straight wires, two wires between the same adjacent ranks cross when their ends
+// are in opposite order, and a wire inside a rank passes every centre between its ends.
+function orderCost(columns, neighbours) {
+  const at = new Map(columns.flatMap((column, rank) => column.map((id, index) => [id, [rank, index]])));
+  const spans = columns.map(() => []);
+  let through = 0;
+  for (const [id, [rank, index]] of at) {
+    for (const next of neighbours.get(id)) {
+      const [nextRank, nextIndex] = at.get(next);
+      if (nextRank === rank + 1) spans[rank].push([index, nextIndex]);
+      else if (nextRank === rank && nextIndex > index) through += nextIndex - index - 1;
+    }
+  }
+  let crossings = 0;
+  for (const pairs of spans) {
+    for (let i = 0; i < pairs.length; i++) {
+      for (let j = i + 1; j < pairs.length; j++) {
+        if ((pairs[i][0] - pairs[j][0]) * (pairs[i][1] - pairs[j][1]) < 0) crossings++;
+      }
+    }
+  }
+  return { through, crossings };
+}
+
+// One pass sorts each rank by the mean index of its neighbours in the rank before it (step 1) or after it (step -1).
+function sweepRanks(columns, neighbours, step) {
+  const result = columns.map(column => [...column]);
+  for (let rank = step > 0 ? 1 : columns.length - 2; rank >= 0 && rank < columns.length; rank += step) {
+    const index = new Map(result[rank - step].map((id, at) => [id, at]));
+    const mean = new Map();
+    for (const id of result[rank]) {
+      const near = [...neighbours.get(id)].filter(next => index.has(next));
+      if (near.length) mean.set(id, near.reduce((sum, next) => sum + index.get(next), 0) / near.length);
+    }
+    // Nodes without neighbours there keep their places; a stable sort keeps the order of equal means.
+    const moving = result[rank].filter(id => mean.has(id)).sort((a, b) => mean.get(a) - mean.get(b));
+    let next = 0;
+    result[rank] = result[rank].map(id => mean.has(id) ? moving[next++] : id);
+  }
+  return result;
+}
+
+// Keep the first order with the fewest crossings among those that pass no more foreign centres than the start.
+function orderRanks(columns, neighbours) {
+  const start = orderCost(columns, neighbours);
+  const down = sweepRanks(columns, neighbours, 1);
+  let best = columns, fewest = start.crossings;
+  for (const candidate of [down, sweepRanks(columns, neighbours, -1), sweepRanks(down, neighbours, -1)]) {
+    const { through, crossings } = orderCost(candidate, neighbours);
+    if (through <= start.through && crossings < fewest) [best, fewest] = [candidate, crossings];
+  }
+  return best;
 }
 
 // Unconnected parts move whole into rows, so a fit is not limited by one tall column.
