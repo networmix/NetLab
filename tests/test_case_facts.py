@@ -8,9 +8,9 @@ import yaml
 from ngraph import Outputs
 
 from netlab import ModelJob, _case_facts, read_run, run_jobs, views
-from netlab._case_facts import fact_page
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
+from netlab.views import facts
 from tests.record_samples import cases_of
 
 _MODELS = Path(__file__).parent / "data/models"
@@ -79,7 +79,7 @@ def test_demand_leaves_and_load_directions_are_independently_pageable(
     monkeypatch.setattr(views, "case_view", forbidden)
     monkeypatch.setattr(views, "topology_view", forbidden)
     outcome = records["split"]["split"]
-    assert fact_page(outcome, 0, section="demand_readings") == {
+    assert facts(outcome, 0, section="demand_readings") == {
         "offset": 0,
         "total": 1,
         "items": [
@@ -88,10 +88,12 @@ def test_demand_leaves_and_load_directions_are_independently_pageable(
                 "offered": _rate(10),
                 "delivered": _rate(10),
                 "excused": _rate(0),
+                "lost_capacity": {"status": "observed", "value": _rate(0)},
+                "lost_path": {"status": "observed", "value": _rate(0)},
             }
         ],
     }
-    assert fact_page(outcome, 0, section="leaves", offset=1, limit=1) == {
+    assert facts(outcome, 0, section="leaves", offset=1, limit=1) == {
         "offset": 1,
         "total": 2,
         "items": [
@@ -104,30 +106,50 @@ def test_demand_leaves_and_load_directions_are_independently_pageable(
             }
         ],
     }
-    assert fact_page(outcome, 0, section="leaves", offset=2) == {
+    assert facts(outcome, 0, section="leaves", offset=2) == {
         "offset": 2,
         "total": 2,
         "items": [],
     }
     scope = {"kind": "domain", "address": "net"}
-    assert fact_page(outcome, 0, section="load_scopes") == {
+    assert facts(outcome, 0, section="load_scopes") == {
         "offset": 0,
         "total": 1,
-        "items": [{"scope": scope, "direction_count": 8}],
+        "items": [{"scope": scope, "nonzero": 2}],
     }
-    assert fact_page(outcome, 0, section="load_directions", limit=2) == {
+
+    def share(text, approx):
+        value = {"exact": text, "approx": approx, "unit": None}
+        return {
+            "status": "observed",
+            "value": value,
+            "basis": "configured",
+            "scope": scope,
+        }
+
+    assert facts(outcome, 0, section="load_directions", limit=2) == {
         "offset": 0,
         "total": 8,
         "items": [
-            {"scope": scope, "load_key": ["ab", "A", None], "amount": _rate(5)},
-            {"scope": scope, "load_key": ["ab", "B", None], "amount": _rate(0)},
+            {
+                "direction": ["ab", "A", "B"],
+                "wire": ["ab", "A", "B"],
+                "amount": _rate(5),
+                "utilization": share("5/11", 5 / 11),
+            },
+            {
+                "direction": ["ab", "B", "A"],
+                "wire": ["ab", "A", "B"],
+                "amount": _rate(0),
+                "utilization": share("0/1", 0.0),
+            },
         ],
     }
 
 
 def test_violations_only_match_the_selected_study_state_and_local_index(records):
     outcome = records["maintenance"]["maintained"]
-    assert fact_page(outcome, 3, section="causes") == {
+    assert facts(outcome, 3, section="causes") == {
         "offset": 0,
         "total": 1,
         "items": [
@@ -135,14 +157,16 @@ def test_violations_only_match_the_selected_study_state_and_local_index(records)
                 "failure": "cut-bd",
                 "effect": "down",
                 "element": {"kind": "link", "address": "bd"},
+                "ref": {"kind": "wire", "id": ["bd", "B", "D"]},
+                "direction": None,
             }
         ],
     }
-    assert fact_page(outcome, 3, section="drained")["items"] == [
+    assert facts(outcome, 3, section="drained")["items"] == [
         {"drain": "hard", "kind": "node", "address": "C"}
     ]
-    first = fact_page(outcome, 3, section="violations", limit=1)
-    second = fact_page(outcome, 3, section="violations", offset=1, limit=1)
+    first = facts(outcome, 3, section="violations", limit=1)
+    second = facts(outcome, 3, section="violations", offset=1, limit=1)
     assert first["total"] == second["total"] == 2
     assert {row["value"]["exact"] for row in first["items"] + second["items"]} == {
         "10/1",
@@ -155,14 +179,14 @@ def test_violations_only_match_the_selected_study_state_and_local_index(records)
             1,
         )
         assert row["bound"] == "max_loss" and row["limit"] == _rate(0)
-    other = fact_page(outcome, 1, section="violations")
+    other = facts(outcome, 1, section="violations")
     assert other["items"] and all(
         row["state"] == [["service", "nodes", "B"]] for row in other["items"]
     )
 
 
 def test_pair_zero_and_unrequested_loads_remain_distinct(records):
-    assert fact_page(
+    assert facts(
         records["failover"]["flow_cut"], 1, section="pairs", offset=1, limit=1
     ) == {
         "offset": 1,
@@ -170,12 +194,12 @@ def test_pair_zero_and_unrequested_loads_remain_distinct(records):
         "items": [{"sources": ["M2/r"], "destinations": ["B/r"], "flow": _rate(0)}],
     }
     outcome = records["failover"]["under_cut"]
-    assert fact_page(outcome, 1, section="down")["items"] == [
+    assert facts(outcome, 1, section="down")["items"] == [
         {"kind": "link", "address": "m2"}
     ]
-    assert fact_page(outcome, 1, section="load_directions")["total"] == 0
+    assert facts(outcome, 1, section="load_directions")["total"] == 0
     assert views.case_view(outcome, 1)["loads"]["status"] == "not_requested"
-    assert fact_page(outcome, 1, section="delay_within")["items"] == []
+    assert facts(outcome, 1, section="delay_within")["items"] == []
 
 
 def test_circuit_loss_delay_and_directional_drop_are_pageable(tmp_path):
@@ -205,10 +229,10 @@ questions:
     run_jobs((job,))
     result = read_run(job.output)
     partial = result["partial"]
-    assert fact_page(partial, 1, section="circuits")["items"] == [
+    assert facts(partial, 1, section="circuits")["items"] == [
         {"link": {"link": "wire"}, "carrier": "red", "down": 2}
     ]
-    assert fact_page(partial, 1, section="delay_within")["items"] == [
+    assert facts(partial, 1, section="delay_within")["items"] == [
         {
             "key": None,
             "limit": {"exact": "2/1", "approx": 2, "unit": "ms"},
@@ -219,7 +243,7 @@ questions:
             "refusal": None,
         }
     ]
-    assert fact_page(result["dropped"], 1, section="drop")["items"] == [
+    assert facts(result["dropped"], 1, section="drop")["items"] == [
         {"kind": "link", "address": "wire", "from": "A"}
     ]
 
@@ -248,20 +272,28 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
     )
     _publish(job, record)
     outcome = read_run(job.output)["static"]
-    assert fact_page(outcome, 1, section="causes")["items"] == [
+    assert facts(outcome, 1, section="causes")["items"] == [
         {
             "failure": "cut",
             "effect": "down",
             "element": {"kind": "link", "address": "wire"},
+            "ref": {"kind": "wire", "id": ["wire", "A", "B"]},
+            "direction": None,
         }
     ]
     for section in ("demand_readings", "leaves", "load_scopes", "delay_within"):
-        assert fact_page(outcome, 1, section=section) == {
+        assert facts(outcome, 1, section=section) == {
             "offset": 0,
             "total": 0,
             "items": [],
         }
     assert views.case_view(outcome, 1)["demands"]["status"] == "refused"
+    scope = {"kind": "domain", "address": "net"}
+    for view in (
+        views.case_view(outcome, 1, scope=scope),
+        views.case_view(outcome, 1, include_topology=True, scope=scope),
+    ):
+        assert view["loads"]["status"] == "refused"
 
 
 @pytest.mark.parametrize(
@@ -279,18 +311,18 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
 )
 def test_invalid_fact_page_selectors(records, case_index, options, message):
     with pytest.raises(ValueError, match=message):
-        fact_page(records["split"]["split"], case_index, **options)
+        facts(records["split"]["split"], case_index, **options)
 
 
 def test_reply_budget_shortens_the_page_or_refuses_its_first_item(records, monkeypatch):
     outcome = records["split"]["split"]
-    first = fact_page(outcome, 0, section="leaves", limit=1)
+    first = facts(outcome, 0, section="leaves", limit=1)
     budget = len(_http_bytes(first))
     monkeypatch.setattr(_case_facts, "_PAGE_BYTES", budget)
-    assert fact_page(outcome, 0, section="leaves", limit=2) == first
+    assert facts(outcome, 0, section="leaves", limit=2) == first
     monkeypatch.setattr(_case_facts, "_PAGE_BYTES", budget - 1)
     with pytest.raises(ValueError, match="leaves item at offset 0 exceeds"):
-        fact_page(outcome, 0, section="leaves", limit=2)
+        facts(outcome, 0, section="leaves", limit=2)
 
 
 def _http_bytes(value):

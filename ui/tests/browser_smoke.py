@@ -2028,7 +2028,8 @@ def paged_duct_marker(page: Page, publication: Path) -> None:
     case = selected.value.json()
     assert case["ref"]["offset"] == 1
     omitted = case["navigation"]["omitted"]
-    assert omitted["load_directions"] > 0
+    # Every direction of the one scope fits; evidence pages still list them.
+    assert case["loads"]["coverage"] == {"shown": 66, "received": 66, "not_received": 0}
     assert not any(
         omitted.get(kind, 0) for kind in ("physical", "nodes", "wires", "demands")
     )

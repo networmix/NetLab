@@ -109,18 +109,8 @@ function captions(labels, limit) {
   });
 }
 
-export function matchingCauseWires(wires, target) {
-  const directed = target.from != null || target.to != null;
-  return wires.filter(({ identity, directions }) => identity[0] === target.address
-    && (!target.ends || canonical(identity.slice(1)) === canonical(target.ends))
-    && (!directed || directions.some(({ identity: [, from, to] }) =>
-      (target.from == null || from === target.from) && (target.to == null || to === target.to))));
-}
-
-function causeDirectionLabel({ address, from, to }) {
-  const direction = from != null && to != null ? `${from} → ${to}`
-    : from != null ? `from ${from}` : `to ${to}`;
-  return `${address} · ${direction}`;
+function causeDirectionLabel([link, from, to]) {
+  return `${link} · ${from} → ${to}`;
 }
 
 
@@ -139,10 +129,14 @@ function caseError(heading, detail, issues) {
 }
 
 function demandFacts(row) {
+  const losses = [["Lost to capacity", row.lost_capacity], ["Lost without a path", row.lost_path]]
+    .filter(([, reading]) => reading?.status === "observed")
+    .map(([label, reading]) => [label, exactText(reading.value)]);
   return facts([
     ["Offered", exactText(row.offered)],
     ["Delivered", exactText(row.delivered)],
     ["Excused", exactText(row.excused)],
+    ...losses,
   ]);
 }
 
@@ -193,17 +187,9 @@ export function recordedSources(provenance) {
   ];
 }
 
-const gcd = (a, b) => b ? gcd(b, a % b) : a;
-
-function capacityShare(amount, capacity) {
-  if (!capacity) return "Unavailable · no configured capacity";
-  if (capacity.unit !== amount.unit) return "Unavailable · capacity in another unit";
-  const [a, b] = amount.exact.split("/").map(BigInt);
-  const [c, d] = capacity.exact.split("/").map(BigInt);
-  if (!c) return "Unavailable · zero configured capacity";
-  const [numerator, denominator] = [100n * a * d, b * c];
-  const divisor = gcd(numerator, denominator);
-  return `${timeText({ exact: `${numerator / divisor}/${denominator / divisor}` })}%`;
+function shareText(share) {
+  if (share.status === "observed") return timeText(share.value);
+  return share.reason === "zero_capacity" ? "Unavailable · zero configured capacity" : readingLabel[share.status];
 }
 
 function linkLoadNotes(detail, hasTime) {
@@ -219,25 +205,26 @@ function linkLoadNotes(detail, hasTime) {
 }
 
 function directionalEvidence(detail, wire, hasTime) {
-  const { omitted } = detail.navigation;
-  const missingLoad = omitted?.load_scopes || omitted?.load_directions
-    ? "No load shown for this direction. Open More case evidence for additional load readings."
+  const { loads } = detail;
+  const missingLoad = loads.status !== "observed" ? ""
+    : loads.value === null ? `Loads are read for one scope at a time. Scopes: ${loads.scopes.total}.`
+    : loads.coverage.not_received ? "No load shown for this direction. Open More case evidence for additional load readings."
     : "No load recorded in this direction.";
-  const basis = detail.loads.status === "observed"
-    ? element("p", { class: "case-muted" }, "Static case · loads as a percentage of configured capacity") : "";
+  const basis = loads.status === "observed"
+    ? element("p", { class: "case-muted" }, "Static case · utilization as a share of configured capacity") : "";
   return element("div", { class: "wire-directions" }, basis, ...wire.directions.map(direction => {
     const [, from, to] = direction.identity;
     const status = (direction.effects ?? []).map(kind => effectLabel[kind]).join(" · ");
-    const loaded = detail.loads.status !== "observed" ? [] : detail.loads.value.flatMap(({ scope, directions }) => directions
-      .filter(row => canonical(row.load_key) === canonical(direction.load_key))
-      .flatMap(row => [[`Load · ${scope.kind} / ${scope.address}`, exactText(row.amount)],
-        [`% of capacity · ${scope.kind} / ${scope.address}`, capacityShare(row.amount, direction.capacity)]]));
+    const loaded = loads.status !== "observed" || loads.value === null ? [] : loads.value
+      .filter(row => canonical(row.direction) === canonical(direction.identity))
+      .flatMap(({ amount, utilization: share }) => [[`Load · ${share.scope.kind} / ${share.scope.address}`, exactText(amount)],
+        [`Utilization · ${share.scope.kind} / ${share.scope.address}`, shareText(share)]]);
     return element("div", { class: "wire-direction" },
       element("h4", {}, `${from} → ${to}`),
       status ? element("p", { class: "wire-effect" }, status) : "",
       facts([["Capacity", exactText(direction.capacity)],
         ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)], ...loaded]),
-      detail.loads.status === "observed" && !loaded.length ? element("p", { class: "case-muted" }, missingLoad) : "",
+      missingLoad && !loaded.length ? element("p", { class: "case-muted" }, missingLoad) : "",
     );
   }), ...linkLoadNotes(detail, hasTime));
 }
@@ -680,20 +667,18 @@ export function mount(root, context) {
     const hiddenCauses = detail.causes.length - shownCauses.length;
     const causeLabels = new Map();
     const directions = new Map();
-    const causeObjects = shownCauses.flatMap(({ element: target }) => {
-      if (target.kind === "physical" || target.kind === "node") {
-        const id = objectKey(target.kind, target.address);
-        if (bounded) causeLabels.set(id, target.address);
+    const causeObjects = shownCauses.flatMap(({ ref, direction }) => {
+      if (!ref) return [];
+      if (ref.kind !== "wire") {
+        const id = objectKey(ref.kind, ref.id);
+        if (bounded) causeLabels.set(id, ref.id);
         return [id];
       }
-      if (target.kind !== "link") return [];
-      const matches = matchingCauseWires(detail.topology.wires, target);
-      if (target.from == null && target.to == null) {
-        return matches.map(({ identity }) => objectKey("wire", ...identity));
-      }
-      const label = causeDirectionLabel(target);
-      const id = matches.length === 1 ? objectKey("wire", ...matches[0].identity) : null;
-      directions.set(canonical([id, label]), { id, label });
+      const id = objectKey("wire", ...ref.id);
+      if (!direction) return [id];
+      const label = causeDirectionLabel(direction);
+      const shown = objects.has(id) ? id : null;
+      directions.set(canonical([shown, label]), { id: shown, label });
       return [];
     });
     const affectedIds = new Set(detail.topology.wires

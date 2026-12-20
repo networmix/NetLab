@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from decimal import Decimal
 from fractions import Fraction
-from heapq import nlargest
 from itertools import chain, islice
 from json import JSONEncoder
 from math import inf, isfinite
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
     from .plan import StudyPlan
     from .results import Case, Outcome, Run, TimeDelivery, TimeRun
     from .study import StudyReport
-    from .topology import Topology
+    from .topology import Topology, _WireTable
 
 _T = TypeVar("_T")
 _FACT_PREVIEW_LIMIT = 96
@@ -336,7 +335,7 @@ def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
     }
 
 
-def _select(items: Sequence[_T], offset: int, label: str) -> _T:
+def _select(items: Sequence[_T], offset: object, label: str) -> _T:
     if type(offset) is not int or not 0 <= offset < len(items):
         raise ValueError(
             f"{label} must be a zero-based offset into {len(items)} entries"
@@ -355,11 +354,35 @@ def _element(element: Mapping) -> dict:
     raise ValueError(f"Unknown element reference: {element!r}")
 
 
-def _causes(causes: Iterable[Mapping]) -> list[dict]:
-    return [
-        {**_items(cause, "failure", "effect"), "element": _element(cause["element"])}
-        for cause in causes
-    ]
+def _cause_target(element: Mapping, topology: Topology) -> tuple[dict | None, Any]:
+    """Name the one node, physical object or wire of a cause, and its direction."""
+    for kind in ("node", "physical"):
+        if kind in element:
+            return ref_json((kind, element[kind])), None
+    if "link" not in element:
+        return None, None
+    # The wire table owns the translation from Model link references.
+    wires = cast("_WireTable", topology.wires)
+    if "from" not in element:
+        return ref_json(("wire", wires.wire_id(element))), None
+    direction = wires.direction_id(element)
+    link, sender, receiver = direction
+    wire = direction if direction in wires else (link, receiver, sender)
+    return ref_json(("wire", wire)), list(direction)
+
+
+def _causes(causes: Iterable[Mapping], topology: Topology | None = None) -> list[dict]:
+    """Serialize causes; with the case topology, add the object each one names."""
+    result = []
+    for cause in causes:
+        item = {
+            **_items(cause, "failure", "effect"),
+            "element": _element(cause["element"]),
+        }
+        if topology is not None:
+            item["ref"], item["direction"] = _cause_target(cause["element"], topology)
+        result.append(item)
+    return result
 
 
 def _case_ref(case: Case, offset: int) -> dict:
@@ -450,11 +473,13 @@ def _encoded_size(value: Any, budget: int) -> int | None:
     return size
 
 
-def _cause_preview(causes: Sequence[Mapping]) -> tuple[list[dict], int]:
+def _cause_preview(
+    causes: Sequence[Mapping], topology: Topology | None = None
+) -> tuple[list[dict], int]:
     preview: list[dict] = []
     budget = _CAUSE_PREVIEW_BYTES - 2
     for cause in causes[:8]:
-        (item,) = _causes((cause,))
+        (item,) = _causes((cause,), topology)
         size = _encoded_size(item, budget - bool(preview))
         if size is None:
             break
@@ -557,15 +582,8 @@ def _reading(status: str, value: Any = None, reason: str | None = None) -> dict:
 
 
 class _CaseWindow:
-    def __init__(
-        self,
-        focus: Ref | None,
-        load_keys: tuple[tuple, ...] | None = None,
-        focus_load_keys: tuple[tuple, ...] = (),
-    ) -> None:
+    def __init__(self, focus: Ref | None) -> None:
         self.focus = focus
-        self.load_keys = load_keys
-        self.focus_load_keys = focus_load_keys
         self.omitted: dict[str, int] = {}
 
     def note(self, name: str, count: int) -> None:
@@ -616,6 +634,7 @@ def case_view(
     *,
     include_topology: bool = False,
     focus: dict | None = None,
+    scope: dict | None = None,
     resolve_delay: bool = False,
 ) -> dict:
     """Read the selected static case at its zero-based position in the outcome.
@@ -623,17 +642,34 @@ def case_view(
     Without topology, the case readings are complete. With topology, the
     answer is the bounded frame that ``RunExplorer.case`` returns: the full
     topology or a neighborhood of the focus, with navigation and wire states.
+    Loads are read for one forwarding ``scope``, selected without asking
+    when the question has only one.
     """
+    from ._case_facts import load_reading, scope_key
+    from .topology import topology
+
     case = _select(outcome.cases, offset, "Case offset")
+    selected = scope_key(scope)
     if not include_topology:
         if focus is not None or resolve_delay is not False:
             raise ValueError("focus and resolve_delay require include_topology")
-        return _case_view(outcome, case, offset, None)
-    from .topology import topology
-
+        base = topology(case.model)
+        view = _case_view(
+            outcome, case, offset, None, causes=_causes(case.causes, base)
+        )
+        if view["loads"]["status"] == "observed":
+            view["loads"] = load_reading(case, base, None, selected, None)
+        return view
     graph = Graph(topology(case.model))
     return _case_frame(
-        outcome, case, offset, graph, graph.base.with_case(case), focus, resolve_delay
+        outcome,
+        case,
+        offset,
+        graph,
+        graph.base.with_case(case),
+        focus,
+        selected,
+        resolve_delay,
     )
 
 
@@ -643,8 +679,9 @@ def _case_view(
     offset: int,
     window: _CaseWindow | None,
     *,
-    causes: list[dict] | None = None,
+    causes: list[dict],
 ) -> dict:
+    """Read a case; an observed load reading is completed by the caller."""
     failure = case.failure
     kind = case.kind
     ref = _case_ref(case, offset)
@@ -657,7 +694,7 @@ def _case_view(
         "failure": None
         if failure is None
         else _fields(failure, "kind", "message", "in_source"),
-        "causes": _causes(case.causes) if causes is None else causes,
+        "causes": causes,
         "down": _effect(case.down, window, "down"),
         "drop": _effect(case.drop, window, "drop"),
         "drained": {
@@ -763,82 +800,33 @@ def _endpoints(item: Any, *names: str) -> dict:
     return _fields(item, *names, "sources", "destinations")
 
 
-def _case_loads(case: Case, window: _CaseWindow | None) -> list[dict]:
-    result = []
-    loads = case.loads
-    preferred = window.focus_load_keys if window is not None else ()
-    scopes: Iterable = loads.items()
-    if preferred:
-        # A focused wire can have readings in more than 16 scopes. Show the
-        # largest recorded readings first and retain the count of the remainder.
-        ranked = nlargest(
-            16,
-            (
-                (
-                    max(
-                        directions[key].amount for key in preferred if key in directions
-                    ),
-                    -index,
-                    scope,
-                )
-                for index, (scope, directions) in enumerate(loads.items())
-                if any(key in directions for key in preferred)
-            ),
-        )
-        first = {scope for _, _, scope in ranked}
-        scopes = chain(
-            ((scope, loads[scope]) for _, _, scope in ranked),
-            (
-                (scope, directions)
-                for scope, directions in loads.items()
-                if scope not in first
-            ),
-        )
-    for (kind, address), directions in scopes:
-        if window is None:
-            selected = directions.items()
-        else:
-            available = (
-                directions.items()
-                if window.load_keys is None
-                else (
-                    (key, directions[key])
-                    for key in window.load_keys
-                    if key in directions
-                )
-            )
-            selected = list(
-                islice(
-                    chain(
-                        (
-                            (key, directions[key])
-                            for key in preferred
-                            if key in directions
-                        ),
-                        (
-                            (key, amount)
-                            for key, amount in available
-                            if key not in preferred
-                        ),
-                    ),
-                    64,
-                )
-            )
-            if len(result) >= 16 or (window.load_keys is not None and not selected):
-                window.note("load_scopes", 1)
-                window.note("load_directions", len(directions))
-                continue
-            window.note("load_directions", len(directions) - len(selected))
-        result.append(
-            {
-                "scope": {"kind": kind, "address": address},
-                "directions": [
-                    {"load_key": list(key), "amount": json_value(amount)}
-                    for key, amount in selected
-                ],
+def _demand_rows(case: Case) -> Callable[[str], dict]:
+    """Render a demand's rates; losses by kind apply to placement only."""
+    offered, delivered, excused = case.offered, case.delivered, case.excused
+    if case.kind == "placement":
+        lost = {name: getattr(case, name) for name in ("lost_capacity", "lost_path")}
+
+        def losses(demand: str) -> dict:
+            return {
+                name: _reading("observed", json_value(rates[demand]))
+                for name, rates in lost.items()
             }
+    else:
+        inapplicable = _reading(
+            "inapplicable",
+            reason="A replay reports admitted, unadmitted and dropped rates",
         )
-    return result
+
+        def losses(demand: str) -> dict:
+            return {"lost_capacity": inapplicable, "lost_path": inapplicable}
+
+    return lambda demand: {
+        "demand": demand,
+        "offered": json_value(offered[demand]),
+        "delivered": json_value(delivered[demand]),
+        "excused": json_value(excused[demand]),
+        **losses(demand),
+    }
 
 
 def _placement(case: Case, window: _CaseWindow | None) -> dict:
@@ -862,20 +850,11 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
         leaves.setdefault(leaf.demand, []).append(
             _endpoints(leaf, "expansion", "delivered")
         )
-    delivered, excused = case.delivered, case.excused
+    row = _demand_rows(case)
     result = {
         "demands": _reading(
             "observed",
-            [
-                {
-                    "demand": demand,
-                    "offered": json_value(offered[demand]),
-                    "delivered": json_value(delivered[demand]),
-                    "excused": json_value(excused[demand]),
-                    "leaves": leaves.get(demand, []),
-                }
-                for demand in demands
-            ],
+            [{**row(demand), "leaves": leaves.get(demand, [])} for demand in demands],
         )
     }
     if case.kind == "replay":
@@ -887,7 +866,8 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
         )
     if case.kind == "placement":
         if case.has_loads:
-            result["loads"] = _reading("observed", _case_loads(case, window))
+            # The caller reads one scope's directions on the frame's wires.
+            result["loads"] = _reading("observed")
         else:
             result["loads"] = _reading("not_requested")
     if case.has_delay_reading:
@@ -1213,7 +1193,7 @@ def _wire_view(
     sides = None if state is None else state.directions.get(key, ((), ()))
     directions = []
     for position, direction in enumerate(wire.directions):
-        item = _fields(direction, "identity", "load_key", "metric", "capacity")
+        item = _fields(direction, "identity", "metric", "capacity")
         delay = None if delays is False else direction.delay
         item["delay"] = json_value(delay)
         if delays is not None:
@@ -1421,13 +1401,35 @@ def _object_label(ref: Ref) -> str:
     return f"{link} ({left} ↔ {right})"
 
 
-def _focus_load_keys(graph: Graph, ref: Ref | None) -> tuple[tuple, ...]:
-    if ref is None or ref[0] != "wire":
-        return ()
-    return tuple(
-        direction.load_key
-        for direction in graph.base.wire_summary(cast(WireKey, ref[1])).directions
-    )
+def _case_choice(
+    outcome: Outcome,
+    case: Case,
+    offset: int,
+    graph: Graph,
+    overlay: Topology,
+    selected: Ref | None,
+) -> tuple[Frame, _CaseWindow, dict]:
+    """Choose a case's frame: the full topology if it and the readings fit.
+
+    Load directions do not take part in the choice, so the scope never
+    changes the frame. The readings come back without their load rows.
+    """
+    if _encoded_size(_case_ref(case, offset), _PAGE_BYTES) is None:
+        raise ValueError("The case identity exceeds the response size limit")
+    causes, omitted_causes = _cause_preview(case.causes, graph.base)
+    read = None
+    if graph.small:
+        window = _CaseWindow(selected)
+        detail = _case_view(outcome, case, offset, window, causes=causes)
+        if _encoded_size({**detail, "loads": None}, _PAGE_BYTES) is not None:
+            read = window, detail
+    frame = graph.frame(selected, full=read is not None, state=graph.state(overlay))
+    if read is None:
+        window = _CaseWindow(frame.focus)
+        read = window, _case_view(outcome, case, offset, window, causes=causes)
+    window, detail = read
+    window.note("causes", omitted_causes)
+    return frame, window, detail
 
 
 def _case_read(
@@ -1437,34 +1439,22 @@ def _case_read(
     graph: Graph,
     overlay: Topology,
     selected: Ref | None,
+    scope: tuple[str, str] | None,
 ) -> tuple[Frame, _CaseWindow, dict]:
-    """Choose a case's frame: the full topology if it and the readings fit."""
-    if _encoded_size(_case_ref(case, offset), _PAGE_BYTES) is None:
-        raise ValueError("The case identity exceeds the response size limit")
-    causes, omitted_causes = _cause_preview(case.causes)
-    read = None
-    if graph.small:
-        window = _CaseWindow(
-            selected, focus_load_keys=_focus_load_keys(graph, selected)
-        )
-        detail = _case_view(outcome, case, offset, window, causes=causes)
-        if _encoded_size(detail, _PAGE_BYTES) is not None:
-            read = window, detail
-    frame = graph.frame(selected, full=read is not None, state=graph.state(overlay))
-    if read is None:
-        # The neighborhood reads the loads of its own wires only.
-        window = _CaseWindow(
-            frame.focus,
-            tuple(
-                direction.load_key
-                for key in cast(Mapping, frame.visible)["wire"]
-                for direction in graph.base.wire_summary(key).directions
-            ),
-            focus_load_keys=_focus_load_keys(graph, frame.focus),
-        )
-        read = window, _case_view(outcome, case, offset, window, causes=causes)
-    window, detail = read
-    window.note("causes", omitted_causes)
+    """Read a case in its frame; load rows fill the remaining case budget."""
+    from ._case_facts import load_reading
+
+    frame, window, detail = _case_choice(
+        outcome, case, offset, graph, overlay, selected
+    )
+    if detail["loads"]["status"] == "observed":
+        used = _encoded_size({**detail, "loads": None}, _PAGE_BYTES)
+        budget = 0 if used is None else _PAGE_BYTES - used + len("null")
+        focus = None if selected is None else ref_json(selected)
+        detail["loads"] = load_reading(case, graph.base, frame, scope, budget, focus)
+    # Only the readings that cannot continue on evidence pages remain here.
+    if _encoded_size(detail, _PAGE_BYTES) is None:
+        raise ValueError("The case readings exceed the 768 KiB response size limit")
     return frame, window, detail
 
 
@@ -1475,6 +1465,7 @@ def _case_frame(
     graph: Graph,
     overlay: Topology,
     focus: object,
+    scope: tuple[str, str] | None,
     resolve_delay: object,
 ) -> dict:
     """Read a case with its frame, navigation and wire states."""
@@ -1483,7 +1474,9 @@ def _case_frame(
     selected = graph.focus(focus)
     if resolve_delay and (selected is None or selected[0] != "wire"):
         raise ValueError("Choose a wire to resolve its delay")
-    frame, window, detail = _case_read(outcome, case, offset, graph, overlay, selected)
+    frame, window, detail = _case_read(
+        outcome, case, offset, graph, overlay, selected, scope
+    )
     resolved = cast(WireKey, frame.focus[1]) if resolve_delay and frame.focus else None
     view, navigation = _frame_view(graph, overlay, frame, resolved)
     navigation["omitted"].update(window.omitted)
@@ -1545,14 +1538,18 @@ class RunExplorer:
         case_index: int,
         *,
         focus: dict | None = None,
+        scope: dict | None = None,
         resolve_delay: bool = False,
     ) -> dict:
         """Return a checked case with an admitted full graph or a local topology."""
+        from ._case_facts import scope_key
+
         outcome = self._outcome(question)
         case = _select(outcome.cases, case_index, "Case offset")
+        selected = scope_key(scope)
         graph, overlay = self._topology(case)
         return _case_frame(
-            outcome, case, case_index, graph, overlay, focus, resolve_delay
+            outcome, case, case_index, graph, overlay, focus, selected, resolve_delay
         )
 
     def objects(
@@ -1643,45 +1640,82 @@ class RunExplorer:
         *,
         section: str,
         focus: dict | None = None,
+        scope: dict | None = None,
         offset: int = 0,
         limit: int = 32,
     ) -> dict:
         """Read a bounded section of original case evidence."""
-        from ._case_facts import _page, fact_page
+        from ._case_facts import fact_page
 
         outcome = self._outcome(question)
-        if section not in ("segments", "carriers"):
-            if focus is not None:
-                raise ValueError("Only route and carrier pages accept focus")
-            return fact_page(
-                outcome,
-                case_index,
-                section=section,
-                offset=offset,
-                limit=limit,
-            )
-        _check_page(offset, limit)
-        expected = "physical" if section == "segments" else "wire"
         case = _select(outcome.cases, case_index, "Case offset")
-        graph, _ = self._topology(case)
-        ref = graph.focus(focus)
-        if ref is None or ref[0] != expected:
-            raise ValueError(f"{section} requires a {expected} focus")
-        if section == "segments":
-            return _page(
-                graph.base.physical[cast(str, ref[1])].segments,
-                lambda address: {"address": address},
-                section=section,
-                offset=offset,
-                limit=limit,
-            )
-        return _page(
-            graph.base.wire_summary(cast(WireKey, ref[1])).carriers,
-            lambda carrier: {"address": carrier.address, "circuits": carrier.circuits},
+        graph, overlay = self._topology(case)
+        return fact_page(
+            graph,
+            outcome,
+            case_index,
+            overlay,
             section=section,
+            focus=focus,
+            scope=scope,
             offset=offset,
             limit=limit,
         )
+
+
+def facts(
+    source: Model | Outcome,
+    case_index: int | None = None,
+    *,
+    section: str,
+    focus: dict | None = None,
+    scope: dict | None = None,
+    offset: int = 0,
+    limit: int = 32,
+) -> dict:
+    """Read one bounded page of a model's routes and carriers or of a case's evidence.
+
+    A model answers ``segments`` for a physical focus and ``carriers`` for a
+    wire focus. An outcome also answers the case sections, in original order.
+    ``load_scopes`` counts nonzero directions in the case frame of ``focus``,
+    as ``case_view`` chooses it. ``load_directions`` lists every direction of
+    one ``scope``, or of every scope, in model order.
+    """
+    from netlab_model import Model
+
+    from ._case_facts import fact_page
+    from .results import Outcome
+    from .topology import topology
+
+    if isinstance(source, Model):
+        if case_index is not None:
+            raise ValueError("A model has no cases; omit case_index")
+        return fact_page(
+            Graph(topology(source)),
+            None,
+            None,
+            None,
+            section=section,
+            focus=focus,
+            scope=scope,
+            offset=offset,
+            limit=limit,
+        )
+    if not isinstance(source, Outcome):
+        raise ValueError("facts reads a netlab_model.Model or a netlab.Outcome")
+    case = _select(source.cases, case_index, "Case offset")
+    graph = Graph(topology(case.model))
+    return fact_page(
+        graph,
+        source,
+        case_index,
+        graph.base.with_case(case),
+        section=section,
+        focus=focus,
+        scope=scope,
+        offset=offset,
+        limit=limit,
+    )
 
 
 def _plan_header(report: StudyReport) -> dict:

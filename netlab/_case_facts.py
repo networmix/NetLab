@@ -1,15 +1,30 @@
-"""Bounded pages of evidence from the selected checked case."""
+"""Bounded pages of model routes and checked case evidence, and directional loads."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from json import JSONEncoder
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, cast
 
-from .views import _causes, _element, _fields, _items, _select, _witness, json_value
+from .views import (
+    _case_choice,
+    _causes,
+    _demand_rows,
+    _element,
+    _encoded_size,
+    _exact,
+    _fields,
+    _items,
+    _reading,
+    _select,
+    _witness,
+    json_value,
+)
 
 if TYPE_CHECKING:
-    from .results import Outcome
+    from ._view_graph import Frame, Graph, WireKey
+    from .results import Case, Outcome, Quantity
+    from .topology import DirectionSummary, Topology, WireSummary
 
 _T = TypeVar("_T")
 _SECTIONS = frozenset(
@@ -28,6 +43,8 @@ _SECTIONS = frozenset(
         "pairs",
     }
 )
+_ROUTE_SECTIONS = {"segments": "physical", "carriers": "wire"}
+_SCOPE_PREVIEW = 16
 # Leave room for the inspection worker's response envelope.
 _PAGE_BYTES = 4 * 1024**2 - 1024
 # Match the inspection and HTTP encoders: compact JSON with ASCII escaping.
@@ -88,28 +105,210 @@ def _scope(key: tuple[str, str]) -> dict[str, str]:
     return {"kind": kind, "address": address}
 
 
-def fact_page(
-    outcome: Outcome,
-    case_index: int,
-    *,
-    section: str,
-    offset: int = 0,
-    limit: int = 32,
+def scope_key(value: object) -> tuple[str, str] | None:
+    """Read a forwarding scope selector; the case's own loads decide if it exists."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, Mapping)
+        or set(value) != {"kind", "address"}
+        or value["kind"] not in ("domain", "mesh")
+        or not isinstance(value["address"], str)
+    ):
+        raise ValueError("A load scope needs kind domain or mesh and a text address")
+    return value["kind"], value["address"]
+
+
+def _known_scope(loads: Mapping, scope: tuple[str, str] | None) -> None:
+    if scope is not None and scope not in loads:
+        raise ValueError("The case has no such load scope")
+
+
+def load_row(
+    scope: tuple[str, str],
+    wire: WireSummary,
+    direction: DirectionSummary,
+    amount: Quantity,
 ) -> dict:
-    """Read one bounded section of evidence for a case in outcome order."""
-    if not isinstance(section, str) or section not in _SECTIONS:
+    """Name a direction's load in one scope and its share of configured capacity."""
+    capacity = direction.capacity.amount
+    share = (
+        _reading("observed", _exact(amount.amount / capacity))
+        if capacity
+        else _reading("unavailable", reason="zero_capacity")
+    )
+    return {
+        "direction": list(direction.identity),
+        "wire": list(wire.identity),
+        "amount": json_value(amount),
+        "utilization": {**share, "basis": "configured", "scope": _scope(scope)},
+    }
+
+
+def _directions(
+    topology: Topology, frame: Frame | None
+) -> list[tuple[int, WireSummary, DirectionSummary]]:
+    """List shown directions in model order with their positions in a scope page."""
+    rows = []
+    for position, key in enumerate(topology.wires):
+        if frame is None or frame.shows("wire", key):
+            wire = topology.wire_summary(key)
+            rows.extend(
+                (2 * position + side, wire, direction)
+                for side, direction in enumerate(wire.directions)
+            )
+    return rows
+
+
+def load_reading(
+    case: Case,
+    topology: Topology,
+    frame: Frame | None,
+    scope: tuple[str, str] | None,
+    budget: int | None,
+    focus: dict | None = None,
+) -> dict:
+    """Read one scope's loads on the shown wires and the scopes to choose from.
+
+    A single scope is selected without asking, and scopes are never added
+    together. Within a byte budget, at most 16 scopes and the directions that
+    fit are included. The rest continue on the named evidence page; the scope
+    page repeats the frame's ``focus`` to count the same directions.
+    """
+    loads = case.loads
+    _known_scope(loads, scope)
+    keys = tuple(loads)
+    if scope is None and len(keys) == 1:
+        (scope,) = keys
+    shown = _directions(topology, frame)
+    selected = None if scope is None else _scope(scope)
+
+    def view(
+        items: list[dict],
+        rows: list[dict],
+        next_scope: int | None,
+        next_row: int | None,
+    ) -> dict:
+        return {
+            "status": "observed",
+            "scope": selected,
+            "scopes": {
+                "total": len(keys),
+                "not_received": len(keys) - len(items),
+                "continuation": None
+                if next_scope is None
+                else {"section": "load_scopes", "focus": focus, "offset": next_scope},
+                "items": items,
+            },
+            "coverage": None
+            if scope is None
+            else {
+                "shown": len(shown),
+                "received": len(rows),
+                "not_received": len(shown) - len(rows),
+            },
+            "continuation": None
+            if next_row is None
+            else {"section": "load_directions", "scope": selected, "offset": next_row},
+            "value": None if scope is None else rows,
+        }
+
+    remaining = budget
+    if remaining is not None:
+        # Reserve the widest counts and offsets that the final reading can carry.
+        skeleton = view([], [], len(keys), 2 * len(topology.wires))
+        remaining -= cast(int, _encoded_size(skeleton, 2**62))
+        if scope is not None:
+            remaining -= len(str(len(shown))) - 1
+
+    def fit(items: Iterable[dict]) -> list[dict]:
+        nonlocal remaining
+        result: list[dict] = []
+        for item in items:
+            if remaining is not None:
+                size = _encoded_size(item, remaining - bool(result))
+                if size is None:
+                    break
+                remaining -= size + bool(result)
+            result.append(item)
+        return result
+
+    listed = fit(
+        {
+            "scope": _scope(key),
+            "nonzero": sum(
+                bool(loads[key][direction.load_key].amount) for _, _, direction in shown
+            ),
+        }
+        for key in (keys if budget is None else keys[:_SCOPE_PREVIEW])
+    )
+    rows: list[dict] = []
+    if scope is not None:
+        amounts = loads[scope]
+        rows = fit(
+            load_row(scope, wire, direction, amounts[direction.load_key])
+            for _, wire, direction in shown
+        )
+    return view(
+        listed,
+        rows,
+        len(listed) if len(listed) < len(keys) else None,
+        shown[len(rows)][0] if scope is not None and len(rows) < len(shown) else None,
+    )
+
+
+def fact_page(
+    graph: Graph,
+    outcome: Outcome | None,
+    case_index: int | None,
+    overlay: Topology | None,
+    *,
+    section: object,
+    focus: object = None,
+    scope: object = None,
+    offset: object = 0,
+    limit: object = 32,
+) -> dict:
+    """Read one bounded page of a model's routes or of a case's evidence."""
+    if not isinstance(section, str) or (
+        section not in _SECTIONS and section not in _ROUTE_SECTIONS
+    ):
         raise ValueError("Unknown case evidence section")
     if type(offset) is not int or offset < 0:
         raise ValueError("Case evidence offset must be a nonnegative integer")
     if type(limit) is not int or not 1 <= limit <= 64:
         raise ValueError("Case evidence limit must be between 1 and 64")
-    case = _select(outcome.cases, case_index, "Case offset")
+    selected = scope_key(scope)
+    if selected is not None and section != "load_directions":
+        raise ValueError("Only directional load pages accept a scope")
 
     def page(rows: Iterable[_T], render: Callable[[_T], dict]) -> dict:
         return _page(rows, render, section=section, offset=offset, limit=limit)
 
+    if section in _ROUTE_SECTIONS:
+        expected = _ROUTE_SECTIONS[section]
+        ref = graph.focus(focus)
+        if ref is None or ref[0] != expected:
+            raise ValueError(f"{section} requires a {expected} focus")
+        if section == "segments":
+            # A route lists each pass over a segment, including repeats.
+            return page(
+                graph.base.physical[cast(str, ref[1])].segments,
+                lambda address: {"address": address},
+            )
+        return page(
+            graph.base.wire_summary(cast("WireKey", ref[1])).carriers,
+            lambda carrier: {"address": carrier.address, "circuits": carrier.circuits},
+        )
+    if focus is not None and section != "load_scopes":
+        raise ValueError("Only route, carrier and load scope pages accept focus")
+    if outcome is None or overlay is None:
+        raise ValueError("A model has route and carrier pages only")
+    case = _select(outcome.cases, case_index, "Case offset")
+    framed = graph.focus(focus)
+
     if section == "causes":
-        return page(case.causes, lambda row: _causes((row,))[0])
+        return page(case.causes, lambda row: _causes((row,), graph.base)[0])
     if section in ("down", "drop"):
         return page(_effects(case.down if section == "down" else case.drop), _element)
     if section == "drained":
@@ -138,16 +337,7 @@ def fact_page(
     if case.failure is None:
         if case.kind in ("placement", "replay"):
             if section == "demand_readings":
-                delivered, excused = case.delivered, case.excused
-                return page(
-                    case.offered.items(),
-                    lambda row: {
-                        "demand": row[0],
-                        "offered": json_value(row[1]),
-                        "delivered": json_value(delivered[row[0]]),
-                        "excused": json_value(excused[row[0]]),
-                    },
-                )
+                return page(case.offered, _demand_rows(case))
             if section == "leaves":
                 return page(
                     case.leaves,
@@ -177,25 +367,37 @@ def fact_page(
         if case.has_loads and section in ("load_scopes", "load_directions"):
             loads = case.loads
             if section == "load_scopes":
+                # Count the directions of the frame that the case view shows.
+                frame, _, _ = _case_choice(
+                    outcome,
+                    case,
+                    cast(int, case_index),
+                    graph,
+                    overlay,
+                    framed,
+                )
+                shown = _directions(graph.base, frame)
                 return page(
                     loads.items(),
                     lambda row: {
                         "scope": _scope(row[0]),
-                        "direction_count": len(row[1]),
+                        "nonzero": sum(
+                            bool(row[1][direction.load_key].amount)
+                            for _, _, direction in shown
+                        ),
                     },
                 )
-            directions = (
-                (scope, key, amount)
-                for scope, values in loads.items()
-                for key, amount in values.items()
+            _known_scope(loads, selected)
+            shown = _directions(graph.base, None)
+            scopes = tuple(loads) if selected is None else (selected,)
+            rows = (
+                (key, wire, direction) for key in scopes for _, wire, direction in shown
             )
             return page(
-                directions,
-                lambda row: {
-                    "scope": _scope(row[0]),
-                    "load_key": list(row[1]),
-                    "amount": json_value(row[2]),
-                },
+                rows,
+                lambda row: load_row(
+                    row[0], row[1], row[2], loads[row[0]][row[2].load_key]
+                ),
             )
         if section == "pairs" and case.kind == "max_flow":
             return page(

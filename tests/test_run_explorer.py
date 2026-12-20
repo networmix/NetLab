@@ -150,7 +150,8 @@ def test_default_cut_keeps_both_failed_spines_and_links(records, monkeypatch):
 
 
 def test_cause_byte_budget_keeps_selection_and_facts_continuation(records, monkeypatch):
-    monkeypatch.setattr(views, "_CAUSE_PREVIEW_BYTES", 120)
+    # One cause fits with or without the object it names, two do not.
+    monkeypatch.setattr(views, "_CAUSE_PREVIEW_BYTES", 160)
     explorer = RunExplorer(records["many"])
     (item,) = explorer.cases("replication", offset=78)["items"]
     assert item["ref"]["offset"] == 78

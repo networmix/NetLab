@@ -75,14 +75,19 @@ function fact(section, item, ordinal) {
       return join(reference({ address: item.link.link, ends: item.link.ends }), item.carrier, `Circuits down ${item.down}`);
     case "demand_readings":
       return join(item.demand, `Offered ${exactText(item.offered)}`,
-        `Delivered ${exactText(item.delivered)}`, `Excused ${exactText(item.excused)}`);
+        `Delivered ${exactText(item.delivered)}`, `Excused ${exactText(item.excused)}`,
+        ...[["Lost to capacity", item.lost_capacity], ["Lost without a path", item.lost_path]]
+          .filter(([, reading]) => reading.status === "observed")
+          .map(([label, reading]) => `${label} ${exactText(reading.value)}`));
     case "leaves":
       return join(item.demand, `Expansion ${item.expansion}`, endpoints(item), `Delivered ${exactText(item.delivered)}`);
     case "load_scopes":
-      return join(reference(item.scope), `Directions ${item.direction_count}`);
+      return join(reference(item.scope), `Directions with load ${item.nonzero}`);
     case "load_directions": {
-      const [link, from, to] = item.load_key;
-      return join(reference(item.scope), reference({ address: link, from, to }), `Load ${exactText(item.amount)}`);
+      const [link, from, to] = item.direction;
+      const { utilization: share } = item;
+      return join(reference(share.scope), reference({ address: link, from, to }), `Load ${exactText(item.amount)}`,
+        share.status === "observed" ? `Utilization ${exactText(share.value)}` : `Utilization ${share.reason ?? share.status}`);
     }
     case "delay_within":
       return join(item.key ?? "Aggregate", `Limit ${exactText(item.limit)}`,
@@ -100,8 +105,12 @@ function button(label) {
 
 export function caseFacts(context, opening, detail, lifetime) {
   const { focus, focus_details: focusDetails, omitted } = detail.navigation ?? {};
+  const { loads } = detail;
+  // Load pages list every scope's directions; the case shows one scope's shown wires.
+  const loadRows = loads?.status !== "observed" ? {}
+    : { load_scopes: loads.scopes.not_received, load_directions: loads.scopes.total };
   const options = sections.filter(([id, , kind]) =>
-    kind ? focus?.kind === kind && focusDetails?.[id] > 0 : omitted?.[id] > 0);
+    kind ? focus?.kind === kind && focusDetails?.[id] > 0 : (omitted?.[id] ?? loadRows[id]) > 0);
   if (!options.length) return document.createDocumentFragment();
 
   const picker = element("select", { class: "object-picker" },

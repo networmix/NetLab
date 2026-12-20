@@ -585,9 +585,11 @@ class Case:
         return Quantity(self._q * int(counts), self._unit)
 
     def _demand_rates(
-        self, name: Literal["offered", "delivered", "excused"]
+        self,
+        name: Literal["offered", "delivered", "excused", "lost_capacity", "lost_path"],
+        *kinds: str,
     ) -> dict[str, Quantity]:
-        self._check(name, "placement", "replay")
+        self._check(name, *kinds)
         if self._live is None:
             return {
                 row["demand"]: self._rate(row[f"{name}_units"])
@@ -601,15 +603,25 @@ class Case:
 
     @property
     def offered(self) -> dict[str, Quantity]:
-        return self._demand_rates("offered")
+        return self._demand_rates("offered", "placement", "replay")
 
     @property
     def delivered(self) -> dict[str, Quantity]:
-        return self._demand_rates("delivered")
+        return self._demand_rates("delivered", "placement", "replay")
 
     @property
     def excused(self) -> dict[str, Quantity]:
-        return self._demand_rates("excused")
+        return self._demand_rates("excused", "placement", "replay")
+
+    @property
+    def lost_capacity(self) -> dict[str, Quantity]:
+        """Read each placement demand's rate lost to insufficient capacity."""
+        return self._demand_rates("lost_capacity", "placement")
+
+    @property
+    def lost_path(self) -> dict[str, Quantity]:
+        """Read each placement demand's rate lost for lack of a forwarding path."""
+        return self._demand_rates("lost_path", "placement")
 
     @property
     def table(self) -> str | None:

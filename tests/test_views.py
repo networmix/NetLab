@@ -272,10 +272,9 @@ def test_run_and_case_views_of_a_checked_record(published):
     assert cut["loads"]["value"] is None
     load_view = case_view(loaded["under_cut"], 1)["loads"]
     assert load_view["status"] == "observed"
-    (scope,) = load_view["value"]
-    assert scope["scope"] == {"kind": "domain", "address": "net"}
+    assert load_view["scope"] == {"kind": "domain", "address": "net"}
     (zero,) = [
-        row for row in scope["directions"] if row["load_key"] == ["m2", "M2/r", None]
+        row for row in load_view["value"] if row["direction"][:2] == ["m2", "M2/r"]
     ]
     assert zero["amount"] == exact("0/1", 0.0, "Gb/s")
     assert run_view(loaded)["coordinates"] == {
@@ -406,7 +405,7 @@ def test_topology_view_joins_carrier_to_the_actual_cut():
         if item["identity"] == ["ny-cle", "ny", "cle"]
     ]
     assert direction["delay"] == exact("4/1", 4.0, "ms")
-    assert direction["load_key"] == ["ny-cle", "ny", None]
+    assert "load_key" not in direction
     assert bare["effects"] is None
 
     outcome = run(model, names="two_sets", workers=1)["two_sets"]
@@ -417,6 +416,8 @@ def test_topology_view_joins_carrier_to_the_actual_cut():
             "failure": "cle-once",
             "effect": "down",
             "element": {"kind": "physical", "address": "NYC-CLE"},
+            "ref": {"kind": "physical", "id": "NYC-CLE"},
+            "direction": None,
         },
     ]
     assert detail["topology"]["effects"]["down"]["wires"] == [wire["identity"]]

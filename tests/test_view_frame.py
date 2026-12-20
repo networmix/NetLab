@@ -172,7 +172,7 @@ def test_trunk_cut_frame_is_full_and_shared_by_live_and_published_cases(tmp_path
     for wire in reopened["topology"]["wires"]:
         assert (wire["state"], wire["circuit_loss"]) == ("down", [])
         assert [d["effects"] for d in wire["directions"]] == [["down"], ["down"]]
-        assert all("load_key" in direction for direction in wire["directions"])
+        assert all("load_key" not in direction for direction in wire["directions"])
     assert reopened["topology"]["effects"]["physical_down"] == ["trunk"]
     for node in reopened["topology"]["nodes"]:
         assert (node["role"], node["tier"], node["geo_location"]) == (None, None, None)

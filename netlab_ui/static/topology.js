@@ -517,10 +517,10 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
   const physical = { nodes: [], edges: [] };
   const wireEnds = new Set(view.wires.flatMap(({ identity }) => identity.slice(1)));
   const siteEnds = new Set(view.physical.flatMap(({ ends }) => ends ?? []));
-  const scope = loads?.status === "observed" && loads.value.length === 1 ? loads.value[0] : null;
-  const observedTraffic = new Set(scope?.directions
-    .filter(({ amount }) => amount.exact !== "0/1").map(({ load_key }) => JSON.stringify(load_key)));
-  const loadedCarriers = new Set();
+  // A load reading covers one scope; the physical carrier of a flow is not known.
+  const rows = loads?.status === "observed" ? loads.value ?? [] : [];
+  const observedTraffic = new Set(rows
+    .filter(({ amount }) => amount.exact !== "0/1").map(({ direction }) => JSON.stringify(direction)));
 
   for (const node of view.nodes) {
     if (!node.is_leaf && !wireEnds.has(node.address)) continue;
@@ -535,8 +535,7 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
     const id = objectKey("wire", ...wire.identity);
     const [forward, reverse] = wire.directions.map(direction => Boolean(direction.effects?.includes("down")));
     const full = wire.state === "down";
-    const loaded = wire.directions.some(direction => observedTraffic.has(JSON.stringify(direction.load_key)));
-    if (loaded && !full && wire.carriers.length === 1) loadedCarriers.add(wire.carriers[0].address);
+    const loaded = wire.directions.some(direction => observedTraffic.has(JSON.stringify(direction.identity)));
     logical.edges.push({
       id,
       address,
@@ -553,15 +552,6 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
       ],
     });
   }
-  const carrierParts = new Set();
-  const physicalById = new Map(view.physical.map(item => [item.address, item]));
-  const stack = [...loadedCarriers];
-  while (stack.length) {
-    const address = stack.pop();
-    if (carrierParts.has(address)) continue;
-    carrierParts.add(address);
-    for (const segment of physicalById.get(address)?.segments ?? []) stack.push(segment);
-  }
   for (const item of view.physical) {
     const id = objectKey("physical", item.address);
     const tone = cuts.has(item.address) ? "failed" : null;
@@ -575,7 +565,7 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
         label: item.address,
         segment: item.segment_of.length > 0,
         cuts: tone ? [.5] : [],
-        tone: tone ?? (carrierParts.has(item.address) ? "active" : item.wires.length ? null : "unused"),
+        tone: tone ?? (item.wires.length ? null : "unused"),
       });
     } else if (item.nodes.length || !item.children.length || siteEnds.has(item.address)) {
       physical.nodes.push({ id, label: item.address, tone });
@@ -587,7 +577,7 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
   }
   const site = view.nodes.find(node => node.address === start)?.site;
   return {
-    logical, physical, scope: observedTraffic.size ? scope.scope : null,
+    logical, physical, scope: observedTraffic.size ? loads.scope : null,
     logicalStart: start ? objectKey("node", start) : null,
     physicalStart: site == null ? null : objectKey("physical", site),
   };
