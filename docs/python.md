@@ -248,7 +248,8 @@ print(view["navigation"]["counts"])
 ```
 
 `questions_view(model)` lists the model's questions in run order, each
-as `{name, type}`.
+as `{name, type}`. `netlab check` prints this list, `netlab --json check`
+returns it as `data.questions` and the workspace preview as `questions`.
 
 The view is a frame: the whole topology or a bounded neighborhood.
 `navigation.mode` is `full` or `neighborhood`. In either mode, `counts`
@@ -459,9 +460,10 @@ For the full ordered route, call `explorer.facts(question, offset,
 section="segments", focus=physical_ref)` with a physical object reference.
 For a wire, use `section="carriers", focus=wire` to read its ordered
 carriers and their configured circuit counts. Both sections start at
-ordinal zero. Segment pages preserve repeated segments. Only
-`load_directions` takes a `scope`, and only `load_scopes` takes a `focus`.
-That focus is the argument given to `case()`, `None` included, not
+ordinal zero. Segment pages preserve repeated segments. Of the two load
+pages, only `load_directions` takes a `scope`, and only `load_scopes`
+takes a `focus`, as `segments` and `carriers` do. The `load_scopes`
+focus is the argument given to `case()`, `None` included, not
 `navigation.focus`, so the page counts the same frame. The reading's
 `loads.scopes.continuation` and `loads.continuation` already carry these
 arguments and the next offset. The other case sections take neither.
@@ -578,10 +580,11 @@ model or case. Its rows give `ref`, `label`, `ends`, the wire `state` in
 a case and `in_frame`. The filters `kind`, `query`, `focus`, `group`,
 `ends`, `affected` and `down` combine, and `focus` keeps the objects
 related to one object. `frame_focus` filters nothing. It names the `focus`
-of the frame that `in_frame` refers to, and `None` is the frame without a
-focus. Reading rows never changes a frame. The case readings list 96 of
-the 103 down elements, the node and its wires. The `down` section pages
-all of them.
+of the frame that `in_frame` refers to, and `None` is the default frame
+that a view without `focus` returns. A default neighborhood has an
+automatically chosen center. Reading rows never changes a frame. The
+case readings list 96 of the 103 down elements, the node and its wires.
+The `down` section pages all of them.
 
 A wire's `state` is `down` when both of its directions have the `down`
 effect, `partial` when exactly one has it and `up` otherwise.

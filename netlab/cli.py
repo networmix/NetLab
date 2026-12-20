@@ -432,12 +432,10 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
 
 
 def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
-    from netlab_model import question_order
-
     from .jobs import ModelJob
     from .pipeline import InputError, preview
     from .topology import topology
-    from .views import topology_view
+    from .views import questions_view, topology_view
 
     source: Path = args.source
     job = ModelJob(
@@ -456,12 +454,7 @@ def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
         )
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
-    table = model.questions
-    indices = {name: index for index, name in enumerate(table.addresses)}
-    questions = [
-        {"name": name, "type": table.column("type").value_at(indices[name])}
-        for name in question_order(model)
-    ]
+    questions = questions_view(model)
     if not machine:
         print(f"Checked {source}")
         for question in questions:

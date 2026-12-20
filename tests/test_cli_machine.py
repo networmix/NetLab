@@ -113,6 +113,44 @@ def test_preview_timeout_is_an_execution_error(monkeypatch, capsys):
     assert "Preview exceeded its limit" in captured.err
 
 
+def test_check_lists_questions_in_run_order_with_their_types(tmp_path, capsys):
+    # alpha needs the scale of night/grow, so run order differs from the
+    # written order and from address order, and every type is distinct.
+    source = tmp_path / "ordered.yaml"
+    source.write_text(
+        """\
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10}}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  base: {source: A, destination: B, rate: 5}
+questions:
+  zeta: {type: max_flow, source: A, destination: B}
+  alpha: {type: placement, demands: base, scale: night/grow}
+  night:
+    questions:
+      grow: {type: max_scale, resolution: 0.01, demands: base}
+""",
+        encoding="utf-8",
+    )
+    expected = [
+        {"name": "night/grow", "type": "max_scale"},
+        {"name": "alpha", "type": "placement"},
+        {"name": "zeta", "type": "max_flow"},
+    ]
+    main(["check", str(source), "--json"])
+    assert json.loads(capsys.readouterr().out)["data"]["questions"] == expected
+    main(["check", str(source)])
+    assert capsys.readouterr().out.splitlines() == [
+        f"Checked {source}",
+        "night/grow: max_scale",
+        "alpha: placement",
+        "zeta: max_flow",
+    ]
+
+
 def test_preview_build_and_case_inspection_share_checked_values(tmp_path):
     source = tmp_path / "сеть.yaml"
     source.write_bytes(DIAMOND.read_bytes())
