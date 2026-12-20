@@ -252,7 +252,7 @@ export function createPreview({ button, signal, reveal }) {
       : [element("li", {}, "None")]));
     waiting.hidden = true;
     content.hidden = false;
-    const graph = projectDrawing(topology, [], topology.demands[0]?.sources[0], null, index.wireLabels);
+    const graph = projectDrawing(topology, topology.demands[0]?.sources[0], null, index.wireLabels);
     scene.render({ graph, index, mode: navigation.mode, demandEnds: [], physicalCount: navigation.counts.physical },
       { reset: resetLayout });
     resetLayout = false;

@@ -675,8 +675,11 @@ def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
         assert base["navigation"] == {
             "mode": "full",
             "focus": None,
+            "focus_details": {},
             "counts": counts,
             "omitted": dict.fromkeys(counts, 0),
+            "effects": None,
+            "delay_deferred": False,
         }
         assert base["questions"] == [
             {"name": "duct-cut", "type": "placement"},

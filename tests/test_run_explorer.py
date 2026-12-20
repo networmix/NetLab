@@ -95,7 +95,9 @@ def test_dense_graph_focus_search_and_related_pages(records):
     assert detail["navigation"]["focus"] == focus
     assert detail["navigation"]["counts"]["wires"] == 80 * 16
     assert detail["navigation"]["omitted"]["wires"] > 0
-    assert detail["navigation"]["affected_wires"] == 80
+    down = detail["navigation"]["effects"]["down"]
+    shown = [w for w in detail["topology"]["wires"] if w["state"] == "down"]
+    assert down == {"total": 80, "shown": len(shown), "outside": 80 - len(shown)}
     nodes = {item["address"] for item in detail["topology"]["nodes"]}
     assert "spine[1]" in nodes
     assert all(
@@ -138,7 +140,11 @@ def test_default_cut_keeps_both_failed_spines_and_links(records, monkeypatch):
         for leaf in ("leaf[1]", "leaf[2]")
         for spine in ("spine[12]", "spine[13]")
     }
-    assert case["navigation"]["affected_wires"] == 4
+    assert case["navigation"]["effects"]["down"] == {
+        "total": 4,
+        "shown": 4,
+        "outside": 0,
+    }
     reading = case["demands"]["value"][0]
     assert reading["offered"]["exact"] == reading["delivered"]["exact"] == "80/1"
 
@@ -168,7 +174,9 @@ def test_shipped_small_fabric_does_not_change_presentation_on_cut(records):
     for index in (0, 1):
         case = explorer.case("replication", index)
         assert case == case_view(run["replication"], index, include_topology=True)
-        assert "navigation" not in case
+        navigation = case["navigation"]
+        assert (navigation["mode"], navigation["focus"]) == ("full", None)
+        assert navigation["omitted"] == dict.fromkeys(navigation["counts"], 0)
         assert len(case["topology"]["wires"]) == 512
         assert len(case["down"]) == (65 if index else 0)
 

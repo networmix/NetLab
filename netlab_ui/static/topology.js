@@ -509,15 +509,10 @@ export function objectIndex(topology, bounded = false) {
   return { objects, wireLabels };
 }
 
-export function projectDrawing(view, causes = [], start = null, loads = null,
-  wireLabels = wireDisplayLabels(view.wires)) {
+export function projectDrawing(view, start = null, loads = null, wireLabels = wireDisplayLabels(view.wires)) {
   const effects = view.effects;
-  const wiresDown = new Set(effects?.down.wires.map(wire => objectKey("wire", ...wire)));
   const nodesDown = new Set(effects?.down.nodes);
-  const directionsDown = new Set(effects?.down.directions.map(direction => objectKey("direction", ...direction)));
-  const cuts = new Set(effects?.physical_down ?? causes
-    .filter(cause => cause.effect === "down" && cause.element.kind === "physical")
-    .map(cause => cause.element.address));
+  const cuts = new Set(effects?.physical_down);
   const logical = { nodes: [], edges: [] };
   const physical = { nodes: [], edges: [] };
   const wireEnds = new Set(view.wires.flatMap(({ identity }) => identity.slice(1)));
@@ -538,10 +533,8 @@ export function projectDrawing(view, causes = [], start = null, loads = null,
   for (const wire of view.wires) {
     const [address, from, to] = wire.identity;
     const id = objectKey("wire", ...wire.identity);
-    const forward = directionsDown.has(objectKey("direction", ...wire.directions[0].identity));
-    const reverse = wire.directions.slice(1).some(direction =>
-      directionsDown.has(objectKey("direction", ...direction.identity)));
-    const full = wiresDown.has(id) || forward && reverse;
+    const [forward, reverse] = wire.directions.map(direction => Boolean(direction.effects?.includes("down")));
+    const full = wire.state === "down";
     const loaded = wire.directions.some(direction => observedTraffic.has(JSON.stringify(direction.load_key)));
     if (loaded && !full && wire.carriers.length === 1) loadedCarriers.add(wire.carriers[0].address);
     logical.edges.push({

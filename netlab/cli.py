@@ -474,7 +474,8 @@ def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
 
 def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .run_record import read_run
-    from .views import case_view, outcome_view, run_view, timeline_view
+    from .topology import topology
+    from .views import case_view, outcome_view, run_view, timeline_view, topology_view
 
     if args.question is None and (args.case is not None or args.timeline is not None):
         args.parser.error("--case and --timeline require --question")
@@ -495,7 +496,10 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
         ),
     }
     if args.case is not None:
-        data["case"] = case_view(outcome, args.case, include_topology=True)
+        # The machine output keeps the unbounded topology form.
+        data["case"] = case_view(outcome, args.case)
+        case = outcome.cases[args.case]
+        data["case"]["topology"] = topology_view(topology(case.model, case=case))
     if args.timeline is not None:
         data["timeline"] = timeline_view(outcome, *args.timeline)
     return _Reply(data=data)

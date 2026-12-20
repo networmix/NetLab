@@ -13,7 +13,15 @@ from math import inf, isfinite
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from ._view_graph import Graph, Ref, WireKey, ref_json
+from ._view_graph import (
+    _FULL_TOPOLOGY_BUDGET,
+    CaseState,
+    Frame,
+    Graph,
+    Ref,
+    WireKey,
+    ref_json,
+)
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -427,6 +435,7 @@ def _static_study(
 
 _CAUSE_PREVIEW_BYTES = 4096
 _PAGE_BYTES = 768 * 1024
+_FRAME_BYTES = _FULL_TOPOLOGY_BUDGET + _PAGE_BYTES
 _ENCODER = JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(",", ":"))
 
 
@@ -599,15 +608,31 @@ def _witness(item: Mapping, rate_unit: str | None) -> dict:
     }
 
 
-def case_view(outcome: Outcome, offset: int, *, include_topology: bool = False) -> dict:
-    """Read the selected static case at its zero-based position in the outcome."""
-    case = _select(outcome.cases, offset, "Case offset")
-    view = _case_view(outcome, case, offset, None)
-    if include_topology:
-        from .topology import topology
+def case_view(
+    outcome: Outcome,
+    offset: int,
+    *,
+    include_topology: bool = False,
+    focus: dict | None = None,
+    resolve_delay: bool = False,
+) -> dict:
+    """Read the selected static case at its zero-based position in the outcome.
 
-        view["topology"] = topology_view(topology(case.model, case=case))
-    return view
+    Without topology, the case readings are complete. With topology, the
+    answer is the bounded frame that ``RunExplorer.case`` returns: the full
+    topology or a neighborhood of the focus, with navigation and wire states.
+    """
+    case = _select(outcome.cases, offset, "Case offset")
+    if not include_topology:
+        if focus is not None or resolve_delay is not False:
+            raise ValueError("focus and resolve_delay require include_topology")
+        return _case_view(outcome, case, offset, None)
+    from .topology import topology
+
+    graph = Graph(topology(case.model))
+    return _case_frame(
+        outcome, case, offset, graph, graph.base.with_case(case), focus, resolve_delay
+    )
 
 
 def _case_view(
@@ -990,32 +1015,60 @@ def topology_view(topology: Topology) -> dict:
     return _topology_view(topology)
 
 
-def preview_topology_view(model: Model) -> dict:
+def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     """Project a prepared model, with full counts and written places for visible objects.
 
-    A neighborhood shows a bounded selection. Its relations can be incomplete
-    and its wire delays are deferred. Places describe authored declarations in
-    the model's sources. A shared place can affect multiple objects.
+    A neighborhood shows a bounded selection around the focus. Its relations
+    can be incomplete and its wire delays are deferred. Wire states are null
+    because no case applies. Places describe authored declarations in the
+    model's sources. A shared place can affect multiple objects.
     """
     from .topology import topology
 
-    base = topology(model)
-    graph = Graph(base)
-    focus = None if graph.small else _initial_focus(graph, set(), ())
-    visible = None if graph.small else graph.neighborhood(focus)
-    view = _topology_view(base, graph=graph, visible=visible)
-    return {
-        "topology": view,
-        "navigation": {
-            "mode": "full" if graph.small else "neighborhood",
-            "focus": None if focus is None else ref_json(focus),
-            "counts": graph.counts,
-            "omitted": {
-                kind: count - len(view[kind]) for kind, count in graph.counts.items()
-            },
+    graph = Graph(topology(model))
+    frame = graph.frame(graph.focus(focus), full=graph.small, state=None)
+    view, navigation = _frame_view(graph, graph.base, frame, None)
+    return _bounded(
+        {
+            "topology": view,
+            "navigation": navigation,
+            "locations": _preview_locations(model, view),
+        }
+    )
+
+
+def _bounded(response: dict) -> dict:
+    if _encoded_size(response, _FRAME_BYTES) is None:
+        raise ValueError(
+            "The topology view exceeds its 3 MiB plus 768 KiB response size limit"
+        )
+    return response
+
+
+def _frame_view(
+    graph: Graph, topology: Topology, frame: Frame, resolved: WireKey | None
+) -> tuple[dict, dict]:
+    """Render a frame's topology and navigation with shown and total counts."""
+    state = graph.state(topology)
+    view = _topology_view(
+        topology, graph=graph, frame=frame, state=state, resolved=resolved
+    )
+    focus = frame.focus
+    navigation = {
+        "mode": frame.mode,
+        "focus": None if focus is None else ref_json(focus),
+        "focus_details": graph.focus_details(focus),
+        "counts": dict(graph.counts),
+        "omitted": {
+            name: total - len(view[name]) for name, total in graph.counts.items()
         },
-        "locations": _preview_locations(model, view),
+        "effects": None if state is None else state.counts(frame),
+        "delay_deferred": frame.visible is not None
+        and focus is not None
+        and focus[0] == "wire"
+        and resolved is None,
     }
+    return view, navigation
 
 
 def _preview_locations(model: Model, view: dict) -> list[dict]:
@@ -1099,10 +1152,18 @@ def _preview_locations(model: Model, view: dict) -> list[dict]:
 
 
 def _wire_view(
-    wire: Any, delays: bool | None, focused_carrier: str | None = None
+    wire: Any,
+    delays: bool | None,
+    focused_carrier: str | None = None,
+    *,
+    framed: bool = False,
+    state: CaseState | None = None,
 ) -> dict:
+    """Serialize a wire, with its case state in a frame; null without a case."""
+    key = cast(WireKey, wire.identity)
+    sides = None if state is None else state.directions.get(key, ((), ()))
     directions = []
-    for direction in wire.directions:
+    for position, direction in enumerate(wire.directions):
         item = _fields(direction, "identity", "load_key", "metric", "capacity")
         delay = None if delays is False else direction.delay
         item["delay"] = json_value(delay)
@@ -1114,6 +1175,8 @@ def _wire_view(
                 if delay is None
                 else "observed"
             )
+        if framed:
+            item["effects"] = None if sides is None else list(sides[position])
         directions.append(item)
     carriers = wire.carriers
     if delays is not None:
@@ -1131,21 +1194,43 @@ def _wire_view(
             )
             if selected is not None:
                 carriers = (*carriers[:15], selected)
-    return {
+    view = {
         "identity": json_value(wire.identity),
         "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
         "directions": directions,
     }
+    if framed:
+        view["state"] = None if state is None else state.state(key)
+        view["circuit_loss"] = (
+            None
+            if state is None
+            else [
+                {"carrier": carrier, "circuits": circuits}
+                for carrier, circuits in state.losses.get(key, ())
+            ]
+        )
+    return view
 
 
 def _topology_view(
     topology: Topology,
     *,
     graph: Graph | None = None,
-    visible: Mapping | None = None,
-    resolved: tuple[str, str, str] | None = None,
-    focused_carrier: str | None = None,
+    frame: Frame | None = None,
+    state: CaseState | None = None,
+    resolved: WireKey | None = None,
 ) -> dict:
+    """Serialize the documented full form, or a frame with its added fields."""
+    visible = focus = None
+    if frame is not None:
+        visible, focus = frame.visible, frame.focus
+    # A neighborhood keeps a focused carrier among a wire's first carriers.
+    focused_carrier = (
+        cast(str, focus[1])
+        if visible is not None and focus is not None and focus[0] == "physical"
+        else None
+    )
+
     def keys(kind: str, table: Mapping) -> Iterable:
         return table if visible is None else visible[kind]
 
@@ -1165,31 +1250,47 @@ def _topology_view(
             else topology.wires_over(address)
         )
         segments = relation(item.segments, "physical")
-        physical.append(
-            {
-                **_fields(item, "address", "ends", "holder", "length"),
-                "children": relation(item.children, "physical"),
-                "segments": segments or list(item.segments[:1]),
-                "segment_of": relation(item.segment_of, "physical"),
-                "nodes": relation(item.nodes, "node"),
-                "wires": relation(paths, "wire"),
+        lists = {
+            "children": (item.children, relation(item.children, "physical")),
+            "segments": (item.segments, segments or list(item.segments[:1])),
+            "segment_of": (item.segment_of, relation(item.segment_of, "physical")),
+            "nodes": (item.nodes, relation(item.nodes, "node")),
+            "wires": (paths, relation(paths, "wire")),
+        }
+        entry = {
+            **_fields(item, "address", "ends", "holder", "length"),
+            **{name: shown for name, (_, shown) in lists.items()},
+        }
+        if frame is not None:
+            entry["geo_location"] = None
+            omitted = {
+                name: len(values) - len(shown)
+                for name, (values, shown) in lists.items()
+                if len(values) > len(shown)
             }
-        )
+            if omitted:
+                entry["omitted"] = omitted
+        physical.append(entry)
     nodes = []
     for address in keys("node", topology.nodes):
         node = topology.nodes[address]
-        nodes.append(
-            {
-                **_fields(node, "address", "site", "holder", "is_leaf"),
-                "wires": relation(node.wires, "wire"),
-                "demands": relation(node.demands, "demand"),
-            }
-        )
+        entry = {
+            **_fields(node, "address", "site", "holder", "is_leaf"),
+            "wires": relation(node.wires, "wire"),
+            "demands": relation(node.demands, "demand"),
+        }
+        if frame is not None:
+            entry.update(role=None, tier=None)
+        nodes.append(entry)
     wires = []
     for key in keys("wire", topology.wires):
         delays = None if visible is None else key == resolved
         wire = topology.wire_summary(key) if delays is False else topology.wires[key]
-        wires.append(_wire_view(wire, delays, focused_carrier))
+        wires.append(
+            _wire_view(
+                wire, delays, focused_carrier, framed=frame is not None, state=state
+            )
+        )
     demands = []
     for address in keys("demand", topology.demands):
         demand = topology.demands[address]
@@ -1230,6 +1331,12 @@ def _topology_view(
             for loss in effects.circuit_losses
             if visible is None or loss.wire in visible["wire"]
         ]
+        if state is not None:
+            effects_view["physical_down"] = [
+                item["address"]
+                for item in physical
+                if item["address"] in state.physical_down
+            ]
     return {
         "physical": physical,
         "nodes": nodes,
@@ -1258,27 +1365,6 @@ def _object_label(ref: Ref) -> str:
     return f"{link} ({left} ↔ {right})"
 
 
-def _initial_focus(
-    graph: Graph, down: set[WireKey], causes: Iterable[dict]
-) -> Ref | None:
-    for cause in causes:
-        target = cause["element"]
-        kind, address = target["kind"], target["address"]
-        if kind == "physical" and address in graph.base.physical:
-            return kind, address
-        if kind == "node" and address in graph.base.nodes:
-            return kind, address
-    for wire in graph.base.wires:
-        if wire in down:
-            return "wire", wire
-    for demand in graph.base.demands.values():
-        if demand.sources:
-            return "node", demand.sources[0]
-        if demand.destinations:
-            return "node", demand.destinations[0]
-    return next(graph.refs("all"), None)
-
-
 def _focus_load_keys(graph: Graph, ref: Ref | None) -> tuple[tuple, ...]:
     if ref is None or ref[0] != "wire":
         return ()
@@ -1286,6 +1372,66 @@ def _focus_load_keys(graph: Graph, ref: Ref | None) -> tuple[tuple, ...]:
         direction.load_key
         for direction in graph.base.wire_summary(cast(WireKey, ref[1])).directions
     )
+
+
+def _case_read(
+    outcome: Outcome,
+    case: Case,
+    offset: int,
+    graph: Graph,
+    overlay: Topology,
+    selected: Ref | None,
+) -> tuple[Frame, _CaseWindow, dict]:
+    """Choose a case's frame: the full topology if it and the readings fit."""
+    if _encoded_size(_case_ref(case, offset), _PAGE_BYTES) is None:
+        raise ValueError("The case identity exceeds the response size limit")
+    causes, omitted_causes = _cause_preview(case.causes)
+    read = None
+    if graph.small:
+        window = _CaseWindow(
+            selected, focus_load_keys=_focus_load_keys(graph, selected)
+        )
+        detail = _case_view(outcome, case, offset, window, causes=causes)
+        if _encoded_size(detail, _PAGE_BYTES) is not None:
+            read = window, detail
+    frame = graph.frame(selected, full=read is not None, state=graph.state(overlay))
+    if read is None:
+        # The neighborhood reads the loads of its own wires only.
+        window = _CaseWindow(
+            frame.focus,
+            tuple(
+                direction.load_key
+                for key in cast(Mapping, frame.visible)["wire"]
+                for direction in graph.base.wire_summary(key).directions
+            ),
+            focus_load_keys=_focus_load_keys(graph, frame.focus),
+        )
+        read = window, _case_view(outcome, case, offset, window, causes=causes)
+    window, detail = read
+    window.note("causes", omitted_causes)
+    return frame, window, detail
+
+
+def _case_frame(
+    outcome: Outcome,
+    case: Case,
+    offset: int,
+    graph: Graph,
+    overlay: Topology,
+    focus: object,
+    resolve_delay: object,
+) -> dict:
+    """Read a case with its frame, navigation and wire states."""
+    if type(resolve_delay) is not bool:
+        raise ValueError("resolve_delay must be a boolean")
+    selected = graph.focus(focus)
+    if resolve_delay and (selected is None or selected[0] != "wire"):
+        raise ValueError("Choose a wire to resolve its delay")
+    frame, window, detail = _case_read(outcome, case, offset, graph, overlay, selected)
+    resolved = cast(WireKey, frame.focus[1]) if resolve_delay and frame.focus else None
+    view, navigation = _frame_view(graph, overlay, frame, resolved)
+    navigation["omitted"].update(window.omitted)
+    return _bounded({**detail, "topology": view, "navigation": navigation})
 
 
 class RunExplorer:
@@ -1346,115 +1492,12 @@ class RunExplorer:
         resolve_delay: bool = False,
     ) -> dict:
         """Return a checked case with an admitted full graph or a local topology."""
-        if type(resolve_delay) is not bool:
-            raise ValueError("resolve_delay must be a boolean")
         outcome = self._outcome(question)
         case = _select(outcome.cases, case_index, "Case offset")
         graph, overlay = self._topology(case)
-        selected = graph.focus(focus)
-        if resolve_delay and (selected is None or selected[0] != "wire"):
-            raise ValueError("Choose a wire to resolve its delay")
-        reported_causes = case.causes
-        causes, omitted_causes = _cause_preview(reported_causes)
-        if _encoded_size(_case_ref(case, case_index), _PAGE_BYTES) is None:
-            raise ValueError("The case identity exceeds the response size limit")
-        if graph.small and not omitted_causes:
-            full_window = _CaseWindow(
-                selected, focus_load_keys=_focus_load_keys(graph, selected)
-            )
-            detail = _case_view(outcome, case, case_index, full_window, causes=causes)
-            if _encoded_size(detail, _PAGE_BYTES) is not None:
-                detail["topology"] = topology_view(overlay)
-                if full_window.omitted:
-                    _, down = graph.affected(overlay)
-                    chosen = selected or _initial_focus(graph, down, causes)
-                    detail["navigation"] = {
-                        "focus": ref_json(chosen) if chosen is not None else None,
-                        "focus_details": graph.focus_details(chosen),
-                        "counts": dict(graph.counts),
-                        "omitted": {
-                            **dict.fromkeys(graph.counts, 0),
-                            **full_window.omitted,
-                        },
-                        "affected_wires": len(down),
-                        "delay_deferred": False,
-                    }
-                return detail
-
-        _, down = graph.affected(overlay)
-        priorities: Iterable[Ref] = ()
-        if selected is None:
-            selected = _initial_focus(graph, down, causes)
-            effects = overlay.effects
-            priorities = chain(
-                (("node", key) for key in effects.down.nodes)
-                if effects is not None
-                else (),
-                (
-                    ("physical", cause["element"]["physical"])
-                    for cause in reported_causes
-                    if cause["effect"] == "down"
-                    and cause["element"].get("physical") in graph.base.physical
-                ),
-                (("wire", key) for key in graph.base.wires if key in down),
-            )
-        visible = graph.neighborhood(selected, priorities)
-        is_wire = selected is not None and selected[0] == "wire"
-        resolved = (
-            cast(tuple[str, str, str], selected[1])
-            if selected and resolve_delay
-            else None
+        return _case_frame(
+            outcome, case, case_index, graph, overlay, focus, resolve_delay
         )
-        physical_focus = (
-            cast(str, selected[1])
-            if selected is not None and selected[0] == "physical"
-            else None
-        )
-        view = _topology_view(
-            overlay,
-            graph=graph,
-            visible=visible,
-            resolved=resolved,
-            focused_carrier=physical_focus,
-        )
-        if view["effects"] is not None:
-            physical_down = {
-                cause["element"]["physical"]
-                for cause in reported_causes
-                if cause["effect"] == "down" and "physical" in cause["element"]
-            }
-            view["effects"]["physical_down"] = [
-                item["address"]
-                for item in view["physical"]
-                if item["address"] in physical_down
-            ]
-        window = _CaseWindow(
-            selected,
-            tuple(
-                tuple(direction["load_key"])
-                for wire in view["wires"]
-                for direction in wire["directions"]
-            ),
-            focus_load_keys=_focus_load_keys(graph, selected),
-        )
-        window.note("causes", omitted_causes)
-        detail = _case_view(outcome, case, case_index, window, causes=causes)
-        detail["topology"] = view
-        detail["navigation"] = {
-            "focus": ref_json(selected) if selected is not None else None,
-            "focus_details": graph.focus_details(selected),
-            "counts": dict(graph.counts),
-            "omitted": {
-                **{
-                    name: total - len(view[name])
-                    for name, total in graph.counts.items()
-                },
-                **window.omitted,
-            },
-            "affected_wires": len(down),
-            "delay_deferred": is_wire and not resolve_delay,
-        }
-        return detail
 
     def objects(
         self,
@@ -1485,7 +1528,8 @@ class RunExplorer:
         case = _select(self._outcome(question).cases, case_index, "Case offset")
         graph, overlay = self._topology(case)
         origin = graph.focus(focus)
-        impacted = graph.affected(overlay)[0] if affected else None
+        state = graph.state(overlay)
+        impacted = (set() if state is None else state.affected) if affected else None
 
         def candidates() -> Iterable[Ref]:
             refs = graph.related(origin) if origin is not None else graph.refs(kind)

@@ -2087,7 +2087,8 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     }
     wires = len(case["topology"]["wires"])
     assert 0 < wires <= 128 and wires + overview["omitted"]["wires"] == 4096
-    assert overview["affected_wires"] == 256
+    effects = overview["effects"]
+    assert effects["down"]["total"] + effects["partial"]["total"] == 256
     cause = explorer.locator(".case-cause-row")
     expect(cause.get_by_role("button", name="spine[1]", exact=True)).to_be_visible()
     outage = cause.get_by_text("Links with an outage: 256", exact=True)

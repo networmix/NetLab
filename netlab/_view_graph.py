@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from itertools import chain
 from json.encoder import encode_basestring_ascii
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from .topology import Targets, Topology
+    from .results import Case
+    from .topology import CaseEffects, Topology
 
 WireKey = tuple[str, str, str]
 Address = str | WireKey
@@ -21,6 +23,8 @@ _PLURAL = {
 }
 _BUDGET = {"physical": 18, "node": 18, "wire": 24, "demand": 8}
 _FULL_TOPOLOGY_BUDGET = 3 * 1024**2
+_FULL_INCIDENCE = 8192
+_EFFECTS = ("down", "drop", "hard_drain", "soft_drain")
 
 
 def ref_json(ref: Ref) -> dict:
@@ -29,6 +33,103 @@ def ref_json(ref: Ref) -> dict:
         "kind": kind,
         "id": list(address) if isinstance(address, tuple) else address,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    """The objects of one bounded answer: the full topology or a neighborhood."""
+
+    focus: Ref | None
+    visible: Mapping[str, Mapping[Address, None]] | None
+
+    @property
+    def mode(self) -> str:
+        return "full" if self.visible is None else "neighborhood"
+
+    def shows(self, kind: str, address: Address) -> bool:
+        return self.visible is None or address in self.visible[kind]
+
+
+class CaseState:
+    """Per-wire and per-node consequences of one case, read once per overlay."""
+
+    def __init__(self, base: Topology, overlay: Topology) -> None:
+        effects = cast("CaseEffects", overlay.effects)
+        sides: dict[WireKey, tuple[dict[str, None], dict[str, None]]] = {}
+
+        def mark(key: WireKey, positions: Iterable[int], kind: str) -> None:
+            entry = sides.setdefault(key, ({}, {}))
+            for position in positions:
+                entry[position][kind] = None
+
+        nodes: dict[str, None] = {}
+        for kind in _EFFECTS:
+            targets = getattr(effects, kind)
+            nodes.update(dict.fromkeys(targets.nodes))
+            for key in targets.wires:
+                mark(key, (0, 1), kind)
+            for link, sender, receiver in targets.directions:
+                forward = link, sender, receiver
+                if forward in base.wires:
+                    mark(forward, (0,), kind)
+                else:
+                    mark((link, receiver, sender), (1,), kind)
+        self.directions = {
+            key: (tuple(first), tuple(second)) for key, (first, second) in sides.items()
+        }
+        self.losses: dict[WireKey, list[tuple[str, int]]] = {}
+        for loss in effects.circuit_losses:
+            self.losses.setdefault(loss.wire, []).append((loss.carrier, loss.down))
+        self.nodes_down = dict.fromkeys(effects.down.nodes)
+        self.causes = cast("Case", overlay.case).causes
+        self.physical_down = dict.fromkeys(
+            cause["element"]["physical"]
+            for cause in self.causes
+            if cause["effect"] == "down" and "physical" in cause["element"]
+        )
+        self.down: dict[WireKey, None] = {}
+        self.partial: dict[WireKey, None] = {}
+        for key in base.wires:
+            if key in self.directions:
+                state = self.state(key)
+                if state != "up":
+                    (self.down if state == "down" else self.partial)[key] = None
+        self.affected: set[Ref] = {("wire", key) for key in self.directions}
+        self.affected.update(("node", key) for key in nodes)
+        self.affected.update(("wire", key) for key in self.losses)
+        self.affected.update(
+            ("physical", carrier)
+            for losses in self.losses.values()
+            for carrier, _ in losses
+        )
+        self.affected.update(
+            ("physical", cause["element"]["physical"])
+            for cause in self.causes
+            if "physical" in cause["element"]
+        )
+
+    def state(self, key: WireKey) -> str:
+        """Report down, partial or up by the down effect on each direction."""
+        down = ["down" in side for side in self.directions.get(key, ((), ()))]
+        return "down" if all(down) else "partial" if any(down) else "up"
+
+    def outage(self, key: WireKey) -> bool:
+        return key in self.down or key in self.partial
+
+    def counts(self, frame: Frame) -> dict[str, dict[str, int]]:
+        def count(kind: str, keys: Iterable[Address]) -> dict[str, int]:
+            total = shown = 0
+            for key in keys:
+                total += 1
+                shown += frame.shows(kind, key)
+            return {"total": total, "shown": shown, "outside": total - shown}
+
+        return {
+            "down": count("wire", self.down),
+            "partial": count("wire", self.partial),
+            "circuit_loss": count("wire", self.losses),
+            "nodes_down": count("node", self.nodes_down),
+        }
 
 
 class Graph:
@@ -43,15 +144,14 @@ class Graph:
             "demand": base.demands,
         }
         self.counts = {_PLURAL[kind]: len(table) for kind, table in self.tables.items()}
+        self._over: dict[str, tuple[WireKey, ...]] = {}
         self.small = self._small()
         self._focus: Ref | None = None
         self._related: tuple[Ref, ...] = ()
+        self._state: tuple[Topology, CaseState] | None = None
 
     def _small(self) -> bool:
         if sum(self.counts.values()) > 1024:
-            return False
-        # The unbounded form includes every physical area's reverse incidence.
-        if self.counts["physical"] * self.counts["wires"] > 8192:
             return False
         if any(
             len(part) > 128
@@ -76,11 +176,25 @@ class Graph:
                 len(self.base.wire_summary(key).carriers) <= 64
                 for key in self.base.wires
             )
+            and self._incidence()
             and self._estimated_encoded_size() <= _FULL_TOPOLOGY_BUDGET
         )
 
+    def _incidence(self) -> bool:
+        """Keep each physical object's reverse wire list if their total is bounded."""
+        # The full form lists the wires over each physical object and its contents.
+        total = 0
+        over = {}
+        for address in self.base.physical:
+            wires = over[address] = self.base.wires_over(address)
+            total += len(wires)
+            if total > _FULL_INCIDENCE:
+                return False
+        self._over = over
+        return True
+
     def _estimated_encoded_size(self) -> int:
-        """Charge escaped address repetitions without expanding reverse incidence."""
+        """Bound the full form by its escaped address repetitions."""
         lengths: dict[str, int] = {}
 
         def strings(addresses: Iterable[str | None]) -> int:
@@ -98,21 +212,29 @@ class Graph:
             return size
 
         size = 4096
-        physical_count = self.counts["physical"]
-        for key in self.base.wires:
+        identities = {key: strings(key) + 2 for key in self.base.wires}
+        for key, identity in identities.items():
             wire = self.base.wire_summary(key)
-            # Identity, incidence in up to two nodes, two directions and their load keys.
-            # A physical reverse list can contain each wire once.
-            size += (7 + physical_count) * (strings(key) + 2) + 1024
-            size += sum(64 + strings((carrier.address,)) for carrier in wire.carriers)
+            # Identity, incidence in up to two nodes, two directions, their load
+            # keys, and up to twelve effect entries. The constant covers the
+            # exact values, the state and the direction effects.
+            size += 19 * identity + 1280
+            # A carrier, its circuit loss on the wire and in the case effects.
+            size += sum(
+                3 * (64 + strings((carrier.address,))) + identity
+                for carrier in wire.carriers
+            )
+        size += sum(identities[key] for wires in self._over.values() for key in wires)
         for node in self.base.nodes.values():
-            size += 256 + strings(
-                chain((node.address, node.site, node.holder), node.demands)
+            # The node can be listed in each of the four effect kinds.
+            size += 288 + strings(
+                chain((node.address,) * 5, (node.site, node.holder), node.demands)
             )
         for item in self.base.physical.values():
-            size += 384 + strings(
+            # The address can repeat as a cut physical object.
+            size += 416 + strings(
                 chain(
-                    (item.address, item.holder),
+                    (item.address, item.address, item.holder),
                     item.ends or (),
                     item.children,
                     item.segments,
@@ -216,10 +338,60 @@ class Graph:
             self._focus = focus
         return self._related
 
-    def wires_over(self, address: str) -> Iterable[WireKey]:
+    def wires_over(self, address: str) -> tuple[WireKey, ...]:
+        over = self._over.get(address)
+        if over is not None:
+            return over
         if self._focus == ("physical", address):
-            return (cast(WireKey, key) for kind, key in self._related if kind == "wire")
+            return tuple(
+                cast(WireKey, key) for kind, key in self._related if kind == "wire"
+            )
         return self.base.wires_over(address)
+
+    def state(self, topology: Topology) -> CaseState | None:
+        """Read the case consequences once for the current overlay."""
+        if topology.effects is None:
+            return None
+        if self._state is None or self._state[0] is not topology:
+            self._state = topology, CaseState(self.base, topology)
+        return self._state[1]
+
+    def frame(self, focus: Ref | None, *, full: bool, state: CaseState | None) -> Frame:
+        """Choose the full topology or a neighborhood around the focus."""
+        if full:
+            return Frame(focus, None)
+        priorities: Iterable[Ref] = ()
+        if focus is None:
+            focus = self._initial_focus(state)
+            if state is not None:
+                priorities = chain(
+                    (("node", key) for key in state.nodes_down),
+                    (
+                        ("physical", key)
+                        for key in state.physical_down
+                        if key in self.base.physical
+                    ),
+                    (("wire", key) for key in self.base.wires if state.outage(key)),
+                )
+        return Frame(focus, self.neighborhood(focus, priorities))
+
+    def _initial_focus(self, state: CaseState | None) -> Ref | None:
+        if state is not None:
+            for cause in state.causes:
+                element = cause["element"]
+                if element.get("physical") in self.base.physical:
+                    return "physical", element["physical"]
+                if element.get("node") in self.base.nodes:
+                    return "node", element["node"]
+            for wire in self.base.wires:
+                if state.outage(wire):
+                    return "wire", wire
+        for demand in self.base.demands.values():
+            if demand.sources:
+                return "node", demand.sources[0]
+            if demand.destinations:
+                return "node", demand.destinations[0]
+        return next(self.refs("all"), None)
 
     def neighborhood(
         self, focus: Ref | None, priorities: Iterable[Ref] = ()
@@ -264,32 +436,3 @@ class Graph:
                 item = self.base.physical[carrier.address]
                 add("physical", (item.address, *(item.ends or ())))
         return visible
-
-    def _effect_wires(self, targets: Targets) -> set[WireKey]:
-        wires = set(targets.wires)
-        for link, sender, receiver in targets.directions:
-            forward = link, sender, receiver
-            wires.add(
-                forward if forward in self.base.wires else (link, receiver, sender)
-            )
-        return wires
-
-    def affected(self, topology: Topology) -> tuple[set[Ref], set[WireKey]]:
-        effects = topology.effects
-        if effects is None:
-            return set(), set()
-        down = self._effect_wires(effects.down)
-        refs: set[Ref] = {("wire", key) for key in down}
-        refs.update(("node", key) for key in effects.down.nodes)
-        for targets in (effects.drop, effects.hard_drain, effects.soft_drain):
-            refs.update(("wire", key) for key in self._effect_wires(targets))
-            refs.update(("node", key) for key in targets.nodes)
-        refs.update(("wire", loss.wire) for loss in effects.circuit_losses)
-        refs.update(("physical", loss.carrier) for loss in effects.circuit_losses)
-        if topology.case is not None:
-            refs.update(
-                ("physical", cause["element"]["physical"])
-                for cause in topology.case.causes
-                if "physical" in cause["element"]
-            )
-        return refs, down

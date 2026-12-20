@@ -20,6 +20,12 @@ export function createCaseLayout(root) {
 }
 
 
+const effectLabel = { down: "Down", drop: "Drop", hard_drain: "Hard drain", soft_drain: "Soft drain" };
+
+function neighborhood(payload) {
+  return payload?.navigation.mode === "neighborhood";
+}
+
 const readingLabel = {
   not_requested: "Not requested",
   unavailable: "Unavailable",
@@ -213,25 +219,15 @@ function linkLoadNotes(detail, hasTime) {
 }
 
 function directionalEvidence(detail, wire, hasTime) {
-  const { effects } = detail.topology;
-  const omitted = detail.navigation?.omitted;
+  const { omitted } = detail.navigation;
   const missingLoad = omitted?.load_scopes || omitted?.load_directions
     ? "No load shown for this direction. Open More case evidence for additional load readings."
     : "No load recorded in this direction.";
-  const itemKey = canonical(wire.identity);
-  const layers = [
-    ["down", "Down"], ["drop", "Drop"], ["hard_drain", "Hard drain"], ["soft_drain", "Soft drain"],
-  ];
   const basis = detail.loads.status === "observed"
     ? element("p", { class: "case-muted" }, "Static case · loads as a percentage of configured capacity") : "";
   return element("div", { class: "wire-directions" }, basis, ...wire.directions.map(direction => {
     const [, from, to] = direction.identity;
-    const directionKey = canonical(direction.identity);
-    const status = effects ? layers.filter(([key]) => {
-      const bucket = effects[key];
-      return bucket.wires.some(identity => canonical(identity) === itemKey)
-        || bucket.directions.some(identity => canonical(identity) === directionKey);
-    }).map(([, label]) => label).join(" · ") : "";
+    const status = (direction.effects ?? []).map(kind => effectLabel[kind]).join(" · ");
     const loaded = detail.loads.status !== "observed" ? [] : detail.loads.value.flatMap(({ scope, directions }) => directions
       .filter(row => canonical(row.load_key) === canonical(direction.load_key))
       .flatMap(row => [[`Load · ${scope.kind} / ${scope.address}`, exactText(row.amount)],
@@ -253,15 +249,12 @@ function demandEndpoints(demand) {
 function caseSceneFrame(payload, index, demandName) {
   const { topology, navigation } = payload;
   const demand = index.objects.get(objectKey("demand", demandName))?.value;
-  const graph = projectDrawing(topology, payload.causes, demand?.sources[0], payload.loads, index.wireLabels);
-  const physical = navigation ? physicalDrawingFocus(graph.physical, index, navigation.focus) : graph.physical;
-  const omitted = navigation?.omitted;
-  const graphOmitted = ["nodes", "wires", "physical", "demands"].some(key => omitted?.[key] > 0);
+  const graph = projectDrawing(topology, demand?.sources[0], payload.loads, index.wireLabels);
+  const physical = neighborhood(payload) ? physicalDrawingFocus(graph.physical, index, navigation.focus) : graph.physical;
   const outsideDrawing = graph.physical.nodes.length + graph.physical.edges.length -
     physical.nodes.length - physical.edges.length;
-  return { graph: { ...graph, physical }, index, mode: graphOmitted || navigation?.delay_deferred ? "neighborhood" : "full",
-    demandEnds: demandEndpoints(demand),
-    physicalCount: navigation?.counts.physical ?? topology.physical.length, outsideDrawing };
+  return { graph: { ...graph, physical }, index, mode: navigation.mode,
+    demandEnds: demandEndpoints(demand), physicalCount: navigation.counts.physical, outsideDrawing };
 }
 
 function objectCaption(item, counts) {
@@ -383,7 +376,8 @@ export function mount(root, context) {
     const { question, ...coordinates } = detail.ref;
     return { record: row, base: { row: row.row, content_sha256: row.content_sha256,
       case_question: question, case: coordinates }, flow: selectedFlow(), object, view: scene.getView(),
-      objectCaption: objectCaption(objects.get(key), detail.navigation?.focus_details), ...timeInfo };
+      objectCaption: objectCaption(objects.get(key), neighborhood(detail) ? detail.navigation.focus_details : null),
+      ...timeInfo };
   }
 
   function timeContext() {
@@ -411,7 +405,7 @@ export function mount(root, context) {
     focusController.intent();
     const fromDetails = objectDetails?.contains(trigger);
     if (!fromDetails) focusOrigin = trigger;
-    if (detail?.navigation) {
+    if (neighborhood(detail)) {
       loadCase(context.selection, selectedCase, { focus: keyRef(id) }, true);
       return;
     }
@@ -429,7 +423,7 @@ export function mount(root, context) {
 
   function objectLinks(known, name) {
     if (!known.length) return "";
-    const visible = captions(known.map(item => item.label), detail.navigation ? 42 : Infinity);
+    const visible = captions(known.map(item => item.label), neighborhood(detail) ? 42 : Infinity);
     const buttons = known.map(({ id, label }, index) => {
       if (!id) return element("span", { class: "case-muted", title: label }, visible[index]);
       const button = element("button", {
@@ -508,7 +502,7 @@ export function mount(root, context) {
   }
 
   async function loadObjects(offset = 0, restoreFocus = false, focusResults = false) {
-    if (!detail?.navigation || !objectBrowser) return;
+    if (!neighborhood(detail) || !objectBrowser) return;
     objectRequest?.abort();
     objectRequest = new AbortController();
     const { signal } = objectRequest;
@@ -578,20 +572,21 @@ export function mount(root, context) {
 
     const { kind, label, value, related } = selected;
     const name = kind === "Link" ? `${value.identity[0]} · ${value.identity[1]} ↔ ${value.identity[2]}` : label;
-    const close = detail.navigation
+    const close = neighborhood(detail)
       ? element("button", { class: "action return-to-case", type: "button" }, "Return to case")
       : element("button", { class: "action detail-close", type: "button", "aria-label": "Clear object selection" }, "×");
     close.addEventListener("click", clearObject);
     objectDetails.append(element("div", { class: "object-heading" },
       element("div", {}, element("span", { class: "case-muted" }, kind), element("h3", { tabindex: "-1" }, name)),
       close));
-    const focusDetails = detail.navigation?.focus_details;
+    const bounded = neighborhood(detail);
+    const focusDetails = bounded ? detail.navigation.focus_details : null;
     if (kind === "Physical") {
       if (value.length) objectDetails.append(facts([["Length", exactText(value.length)]]));
       if (focusDetails?.segments > 0) {
         objectDetails.append(section("Route segments", element("p", {},
           `${focusDetails.segments} configured segments. Open More case evidence for the full route in order.`)));
-      } else if (!detail.navigation && value.segments.length) {
+      } else if (!bounded && value.segments.length) {
         objectDetails.append(section("Route segments", orderedPhysical(value.segments.map(address => ({ address })))));
       }
       if (value.wires.length) {
@@ -611,16 +606,14 @@ export function mount(root, context) {
       if (focusDetails?.carriers > 0) {
         objectDetails.append(section("Link carriers", element("p", {},
           `${focusDetails.carriers} configured carriers. Open More case evidence for the full list and circuit counts.`)));
-      } else if (!detail.navigation && value.carriers.length) {
+      } else if (!bounded && value.carriers.length) {
         objectDetails.append(section("Link carriers", orderedPhysical(value.carriers)));
-      } else if (focusDetails?.carriers === 0 || !detail.navigation && !value.carriers.length) {
+      } else if (focusDetails?.carriers === 0 || !bounded && !value.carriers.length) {
         objectDetails.append(element("p", { class: "case-muted" }, "No physical route assigned."));
       }
-      const id = canonical(value.identity);
-      const lost = detail.topology.effects?.circuit_losses
-        .filter(loss => canonical(loss.wire) === id) ?? [];
+      const lost = value.circuit_loss ?? [];
       if (lost.length) objectDetails.append(section("Circuits down",
-        facts(lost.map(entry => [entry.carrier ?? "Link", String(entry.down)]))));
+        facts(lost.map(entry => [entry.carrier, String(entry.circuits)]))));
     }
     if (kind === "Node" && !value.site) {
       objectDetails.append(element("p", { class: "case-muted" }, "No physical location assigned."));
@@ -632,7 +625,7 @@ export function mount(root, context) {
           element("p", { class: "value" }, `${leaf.sources.join(", ")} → ${leaf.destinations.join(", ")} · ${exactText(leaf.delivered)}`)));
       }
     }
-    if (!detail.navigation) {
+    if (!bounded) {
       const links = relationLinks(related);
       if (links) objectDetails.append(section("Related objects", links));
     }
@@ -640,7 +633,7 @@ export function mount(root, context) {
 
   function clearObject() {
     focusController.intent();
-    if (detail?.navigation) {
+    if (neighborhood(detail)) {
       objectRequest?.abort();
       if (objectScope !== "all") {
         objectScope = "all";
@@ -661,8 +654,9 @@ export function mount(root, context) {
     const selected = verifiedFlow ?? local;
     const demand = objects.get(objectKey("demand", chosenDemand))?.value;
     const endpoint = demand ? `${demand.sources.join(", ")} → ${demand.destinations.join(", ")}` : outcome.name;
-    const heading = detail.navigation && selected ? `Demand ${selected.demand}` : endpoint;
-    const headingText = detail.navigation ? shortLabel(heading, 54) : heading;
+    const bounded = neighborhood(detail);
+    const heading = bounded && selected ? `Demand ${selected.demand}` : endpoint;
+    const headingText = bounded ? shortLabel(heading, 54) : heading;
     const measure = selected ? element("p", { class: "case-measure" },
       exactText(selected.delivered, false), element("span", {}, ` of ${exactText(selected.offered)} delivered`)) : "";
     const verdict = outcome.verdict ? element("span", { class: `case-verdict${outcome.verdict === "violated" ? " case-tone-danger" : ""}` },
@@ -682,14 +676,14 @@ export function mount(root, context) {
       result.append(element("ul", { class: "case-witnesses", "aria-label": "Selected case violations" }, ...detail.violations.map(item =>
         element("li", {}, violationText(item)))));
     }
-    const shownCauses = detail.navigation ? detail.causes.slice(0, 2) : detail.causes;
+    const shownCauses = bounded ? detail.causes.slice(0, 2) : detail.causes;
     const hiddenCauses = detail.causes.length - shownCauses.length;
     const causeLabels = new Map();
     const directions = new Map();
     const causeObjects = shownCauses.flatMap(({ element: target }) => {
       if (target.kind === "physical" || target.kind === "node") {
         const id = objectKey(target.kind, target.address);
-        if (detail.navigation) causeLabels.set(id, target.address);
+        if (bounded) causeLabels.set(id, target.address);
         return [id];
       }
       if (target.kind !== "link") return [];
@@ -702,20 +696,14 @@ export function mount(root, context) {
       directions.set(canonical([id, label]), { id, label });
       return [];
     });
-    const effects = detail.topology.effects;
-    const glyphs = ["down", "drop", "hard_drain", "soft_drain"].flatMap(kind => {
-      if (!effects) return [];
-      const links = effects[kind].wires.map(identity => objectKey("wire", ...identity));
-      const directionLinks = effects[kind].directions.flatMap(([address, from, to]) =>
-        detail.topology.wires.filter(({ identity }) => identity[0] === address
-          && (identity[1] === from && identity[2] === to || identity[1] === to && identity[2] === from))
-          .map(({ identity }) => objectKey("wire", ...identity)));
-      return [...links, ...directionLinks];
-    });
-    const affectedIds = new Set(glyphs);
-    const affected = detail.navigation ? "" : relationLinks(affectedIds, "affected links");
-    const causesOmitted = hiddenCauses + (detail.navigation?.omitted.causes ?? 0);
-    if (shownCauses.length || causesOmitted || detail.navigation?.affected_wires) {
+    const affectedIds = new Set(detail.topology.wires
+      .filter(wire => wire.directions.some(direction => direction.effects?.length))
+      .map(({ identity }) => objectKey("wire", ...identity)));
+    const affected = bounded ? "" : relationLinks(affectedIds, "affected links");
+    const causesOmitted = hiddenCauses + (detail.navigation.omitted.causes ?? 0);
+    const effects = detail.navigation.effects;
+    const outages = bounded && effects ? effects.down.total + effects.partial.total : 0;
+    if (shownCauses.length || causesOmitted || outages) {
       const causes = new Set(shownCauses.map(cause => `${cause.failure} · ${cause.effect}`));
       result.append(element("div", { class: "case-cause-row" },
         causes.size ? element("strong", {}, "Cause") : "",
@@ -726,8 +714,7 @@ export function mount(root, context) {
         objectLinks([...directions.values()], "cause directions"),
         affected?.tagName === "DIV" ? element("strong", {}, "Affected links") : "",
         affected,
-        detail.navigation?.affected_wires ? element("span", { class: "case-muted" },
-          `Links with an outage: ${detail.navigation.affected_wires}`) : "",
+        outages ? element("span", { class: "case-muted" }, `Links with an outage: ${outages}`) : "",
       ));
     }
 
@@ -798,7 +785,7 @@ export function mount(root, context) {
       ? element("div", {}, ...groups.map(group => element("p", { class: "value" }, group.refusal?.message
         ?? `${group.key ? `${group.key} · ` : ""}${exactText(group.within)} within ${exactText(group.limit)} · ${exactText(group.offered)} offered`)))
       : null)));
-    if (detail.navigation) {
+    if (bounded) {
       objectPicker = null;
       objectDetails = element("div", { class: "object-details" });
       inspector.append(objectBrowser.root, objectDetails, objectBrowser.response);
@@ -1115,16 +1102,15 @@ export function mount(root, context) {
           [...graph.logical.nodes, ...graph.physical.nodes].some(node => node.tone === "failed")
         ? [element("span", { class: "legend-cut" }, "Down")] : []),
     );
-    if (payload.navigation) {
-      const labels = { nodes: "nodes", wires: "wires", physical: "physical objects", demands: "demands" };
-      const counts = Object.entries(payload.navigation.omitted).filter(([name, count]) => Object.hasOwn(labels, name) && count > 0)
-        .map(([name, count]) => `${count} ${labels[name]} omitted`);
-      const factsOmitted = Object.entries(payload.navigation.omitted).some(([name, count]) =>
-        !Object.hasOwn(labels, name) && count > 0);
-      legend.append(element("span", { class: "topology-coverage" },
-        ["Focused topology", ...counts, ...(factsOmitted ? ["More case evidence available"] : []),
-          ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])].join(" · ")));
-    }
+    const labels = { nodes: "nodes", wires: "wires", physical: "physical objects", demands: "demands" };
+    const { omitted } = payload.navigation;
+    const counts = Object.entries(omitted).filter(([name, count]) => Object.hasOwn(labels, name) && count > 0)
+      .map(([name, count]) => `${count} ${labels[name]} omitted`);
+    const factsOmitted = Object.entries(omitted).some(([name, count]) => !Object.hasOwn(labels, name) && count > 0);
+    const coverage = [...(neighborhood(payload) ? ["Focused topology", ...counts] : []),
+      ...(factsOmitted ? ["More case evidence available"] : []),
+      ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])];
+    if (coverage.length) legend.append(element("span", { class: "topology-coverage" }, coverage.join(" · ")));
     legend.hidden = !legend.childElementCount;
   }
 
@@ -1132,7 +1118,7 @@ export function mount(root, context) {
     const initialActive = document.activeElement;
     focusController.intent({ reset: !keepBrowser });
     const signal = stopRequest();
-    const oldFocus = detail?.navigation?.focus;
+    const oldFocus = neighborhood(detail) ? detail.navigation.focus : undefined;
     if (!keepBrowser) clearCase();
     else if (objectScope === "related" && canonical(options.focus) !== canonical(oldFocus)) objectRequest?.abort();
     result.replaceChildren(element("h1", {}, outcome.name),
@@ -1147,16 +1133,17 @@ export function mount(root, context) {
       if (canonical(payload.ref) !== canonical(selected.ref)) {
         throw new Error("The returned case has a different identity.");
       }
-      if (options.focus && payload.navigation && canonical(options.focus) !== canonical(payload.navigation.focus)) {
+      if (options.focus && canonical(options.focus) !== canonical(payload.navigation.focus)) {
         throw new Error("The returned object has a different identity.");
       }
       const activeBeforeDraw = document.activeElement;
       const moveFocus = keepBrowser && (activeBeforeDraw === initialActive ||
         !initialActive?.isConnected && activeBeforeDraw === document.body);
       detail = payload;
-      const index = objectIndex(payload.topology, Boolean(payload.navigation));
+      const bounded = neighborhood(payload);
+      const index = objectIndex(payload.topology, bounded);
       objects = index.objects;
-      const focus = payload.navigation?.focus;
+      const focus = bounded ? payload.navigation.focus : undefined;
       if (!keepBrowser) {
         const demand = detail.demands.value?.find(item => item.demand === chosenDemand) ?? detail.demands.value?.[0];
         setFlow(demand ? { demand: demand.demand } : undefined, demand);
@@ -1169,17 +1156,17 @@ export function mount(root, context) {
       sceneFrame = nextFrame;
       drawLegend(payload);
       const focusChanged = canonical(oldFocus) !== canonical(focus);
-      const reset = !drawingReady || Boolean(payload.navigation && focusChanged);
+      const reset = !drawingReady || bounded && focusChanged;
       diagrams.hidden = false;
       inspector.hidden = false;
       scene.render(sceneFrame, { reset });
       drawingReady = true;
-      const initializeObjects = Boolean(payload.navigation && !objectBrowser);
+      const initializeObjects = bounded && !objectBrowser;
       if (initializeObjects) objectBrowser = buildObjectBrowser();
       const resolved = Object.freeze({ row: rowId, ...selected });
       const initialPhysical = payload.causes.find(cause => cause.element.kind === "physical")?.element.address;
       const initialObject = initialPhysical == null ? null : objectKey("physical", initialPhysical);
-      const object = payload.navigation ? focus ? refKey(focus) : null
+      const object = bounded ? focus ? refKey(focus) : null
         : options.focus ? refKey(options.focus) : objects.has(selection.object) ? selection.object : initialObject;
       if (options.focus && object) scene.select(keyRef(object), { reveal: true });
       loadingCase = false;
@@ -1239,10 +1226,10 @@ export function mount(root, context) {
     }, { signal, opening });
     if (!isCurrent()) return false;
     if (!matches(payload)) throw new Error("case · The returned case has a different identity.");
-    if (object && payload.navigation && canonical(payload.navigation.focus) !== canonical(object)) {
+    if (object && canonical(payload.navigation.focus) !== canonical(object)) {
       throw new Error("object · The returned topology has a different focus.");
     }
-    const index = objectIndex(payload.topology, Boolean(payload.navigation));
+    const index = objectIndex(payload.topology, neighborhood(payload));
     const frame = caseSceneFrame(payload, index, flow?.demand);
     const reading = reply.flow_reading;
     useFlowEndpoints(frame, reading);
@@ -1266,7 +1253,7 @@ export function mount(root, context) {
     drawingReady = true;
     loadingCase = false;
     setFlow(flow, reading);
-    const initializeObjects = payload.navigation && !objectBrowser;
+    const initializeObjects = neighborhood(payload) && !objectBrowser;
     if (initializeObjects) objectBrowser = buildObjectBrowser();
     if (link?.search && objectBrowser) {
       objectScope = link.search.scope;
@@ -1280,7 +1267,7 @@ export function mount(root, context) {
     drawLegend(payload);
     drawRail(outcome, item);
     drawCase();
-    if (objectBrowser && payload.navigation) loadObjects();
+    if (objectBrowser && neighborhood(payload)) loadObjects();
     return true;
   }
 

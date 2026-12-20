@@ -42,11 +42,18 @@ def test_preview_topology_view_of_a_prepared_model(tmp_path):
     assert view["navigation"] == {
         "mode": "full",
         "focus": None,
+        "focus_details": {},
         "counts": counts,
         "omitted": {"physical": 0, "nodes": 0, "wires": 0, "demands": 0},
+        "effects": None,
+        "delay_deferred": False,
     }
     assert [node["address"] for node in view["topology"]["nodes"]] == ["A", "B"]
-    assert view["topology"] == topology_view(topology(model))
+    full = topology_view(topology(model))
+    assert view["topology"] == {
+        **full,
+        "nodes": [{**node, "role": None, "tier": None} for node in full["nodes"]],
+    }
     assert view["locations"] == [
         {
             "ref": {"kind": "node", "id": name},
@@ -136,9 +143,9 @@ def test_preview_topology_view_keeps_hidden_route_tails_out_of_the_slice(monkeyp
         assert not address.startswith("stack[") and address not in {"s33", "spare"}
         return fields(source, *names)
 
-    def projected_wire(wire, delays, focused_carrier):
+    def projected_wire(wire, delays, focused_carrier, **frame):
         assert wire.identity == ("ab", "a", "b") and delays is False
-        return wire_view(wire, delays, focused_carrier)
+        return wire_view(wire, delays, focused_carrier, **frame)
 
     fragments = []
     for tail in ("s33", "spare"):
@@ -189,6 +196,7 @@ def test_preview_topology_view_keeps_hidden_route_tails_out_of_the_slice(monkeyp
             p for p in fragment["topology"]["physical"] if p["address"] == "A-route"
         )
         assert route["segments"] == prefix[:7]
+        assert route["omitted"] == {"segments": 27}
         fragments.append(fragment)
     assert fragments[0] == fragments[1]
 
