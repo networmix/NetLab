@@ -414,34 +414,6 @@ function drawNode(node, [x, y], caption) {
   );
 }
 
-export function physicalDrawingFocus(graph, index, ref) {
-  if (!graph.edges.length) return graph;
-  const connected = new Map(graph.nodes.map(({ id }) => [id, []]));
-  const { id, related, parts } = drawingSelection(index, ref);
-  const focusIsEdge = graph.edges.some(edge => edge.id === id);
-  const seeds = focusIsEdge ? new Set([id]) : new Set([id, ...related, ...parts]);
-  for (const edge of graph.edges) {
-    connected.get(edge.from).push(edge.to);
-    connected.get(edge.to).push(edge.from);
-    if (seeds.has(edge.id)) {
-      seeds.add(edge.from);
-      seeds.add(edge.to);
-    }
-  }
-  const visible = new Set([...seeds].filter(id => connected.has(id)));
-  if (!visible.size) {
-    for (const [id, neighbours] of connected) {
-      if (neighbours.length) visible.add(id);
-    }
-  } else {
-    for (const id of visible) for (const neighbour of connected.get(id)) visible.add(neighbour);
-  }
-  return {
-    nodes: graph.nodes.filter(({ id }) => visible.has(id)),
-    edges: graph.edges.filter(({ from, to }) => visible.has(from) && visible.has(to)),
-  };
-}
-
 export function objectKey(kind, ...parts) {
   return JSON.stringify([kind, ...parts]);
 }

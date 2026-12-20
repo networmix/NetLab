@@ -1920,6 +1920,180 @@ def publish_paged_duct(project: Path) -> Path:
     return publication
 
 
+def publish_scoped_loads(project: Path) -> Path:
+    """Seventeen forwarding scopes, one wire and demand each, in a neighborhood frame."""
+    project.mkdir()
+    count = range(17)
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "physical: {block: {count: 1025}}",
+        "network:",
+        "  nodes:",
+        "    end: {}",
+        *(f"    a{i}: {{}}" for i in count),
+        "  links:",
+        *(f"    wire{i}: {{ends: [a{i}, end], capacity: 20}}" for i in count),
+        "domains:",
+        *(
+            f"  scope{i}: {{nodes: [a{i}, end], forwarding: {{routing: shortest_paths}}}}"
+            for i in count
+        ),
+        "demands:",
+        *(f"  need{i}: {{source: a{i}, destination: end, rate: 17}}" for i in count),
+        "questions:",
+        f"  spread: {{type: placement, demands: [{', '.join(f'need{i}' for i in count)}]}}",
+    ]
+    source = project / "scopes.yaml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    publication = project / "scopes.run.json"
+    job = ModelJob(
+        "scoped-loads",
+        source,
+        publication,
+        outputs=StaticSelection(loads=True),
+        workers=1,
+        timeout=30,
+    )
+    run_jobs((job,), inputs=(source,))
+    record = read_run(publication)
+    assert record.status == "completed"
+    loads = record["spread"].cases[0].loads
+    # Scopes sort by address, so scope9 is the seventeenth.
+    assert list(loads)[16] == ("domain", "scope9")
+    assert loads[("domain", "scope9")][("wire9", "a9", None)] == Quantity(
+        Fraction(17), "Gb/s"
+    )
+    assert loads[("domain", "scope9")][("wire9", "end", None)] == Quantity(
+        Fraction(0), "Gb/s"
+    )
+    return publication
+
+
+def scoped_loads(page: Page) -> None:
+    """Choose the seventeenth scope, read one wire there and keep frame and demand."""
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    details = explorer.get_by_role("complementary", name="Case details", exact=True)
+    focus = explorer.get_by_role("region", name="Case focus", exact=True)
+    loads = details.locator("section").filter(
+        has=page.get_by_role("heading", name="Link loads", exact=True)
+    )
+    scope = loads.get_by_role("combobox", name="Load scope", exact=True)
+    options = scope.locator("option")
+    selected_option(scope, "Choose a scope")
+    expect(options).to_have_count(17)
+    expect(loads).to_contain_text(
+        "16 of 17 scopes listed · 1 more in More case evidence → Load scopes"
+    )
+    demand = focus.get_by_role("combobox", name="Demand", exact=True)
+    expect(demand).to_have_value("need0")
+    more = explorer.get_by_text("More case evidence", exact=True)
+    # The scope page repeats the automatic frame as a null focus.
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "facts", section="load_scopes", offset=16)
+    ) as listed:
+        more.press("Enter")
+    body = listed.value.request.post_data_json
+    assert "focus" in body and body["focus"] is None
+    assert listed.value.json() == {
+        "offset": 16,
+        "total": 17,
+        "items": [{"scope": {"kind": "domain", "address": "scope9"}, "nonzero": 0}],
+    }
+    scope9 = {"kind": "domain", "address": "scope9"}
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", scope=scope9)
+    ) as chosen:
+        explorer.get_by_role(
+            "button", name="Read loads in domain / scope9", exact=True
+        ).press("Enter")
+    assert "focus" not in chosen.value.request.post_data_json
+    reply = chosen.value.json()
+    assert reply["navigation"]["focus"] == {"kind": "node", "id": "a0"}
+    assert reply["loads"]["scope"] == scope9
+    expect(scope).to_be_focused()
+    selected_option(scope, "domain / scope9")
+    expect(options).to_have_count(17)
+    expect(loads).to_contain_text(
+        "17 of 17 scopes listed · counts for domain / scope9 in More case evidence"
+    )
+    expect(demand).to_have_value("need0")
+    expect(loads).to_contain_text("Directions in the frame: 2 · received 2")
+
+    find = explorer.get_by_role("searchbox", name="Find topology objects", exact=True)
+    results = explorer.locator(".object-results")
+    with page.expect_response(
+        lambda reply: inspection_reply(
+            reply, "objects", query="wire9", frame_focus=None
+        )
+    ):
+        find.fill("wire9")
+        find.press("Enter")
+    row = results.get_by_role("listitem").filter(
+        has=page.get_by_role("button", name="wire9 (a9 ↔ end)", exact=True)
+    )
+    expect(row).to_contain_text("Outside the frame")
+    wire9 = {"kind": "wire", "id": ["wire9", "a9", "end"]}
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", focus=wire9, scope=scope9)
+    ):
+        row.get_by_role("button").press("Enter")
+    expect(
+        details.get_by_role("heading", name="wire9 · a9 ↔ end", exact=True)
+    ).to_be_focused()
+    selected_option(scope, "domain / scope9")
+    expect(demand).to_have_value("need0")
+    for sender, receiver, amount, share in (
+        ("a9", "end", "17 Gb/s", "0.85 of configured 20 Gb/s"),
+        ("end", "a9", "0 Gb/s", "0 of configured 20 Gb/s"),
+    ):
+        direction = details.locator(".wire-direction").filter(
+            has=page.get_by_role("heading", name=f"{sender} → {receiver}", exact=True)
+        )
+        expect(fact(direction, "Load · domain / scope9")).to_have_text(amount)
+        expect(fact(direction, "Utilization · domain / scope9")).to_have_text(share)
+    with page.expect_response(
+        lambda reply: inspection_reply(
+            reply, "facts", section="load_scopes", focus=wire9, offset=16
+        )
+    ) as framed:
+        more.press("Enter")
+    assert framed.value.json()["items"] == [{"scope": scope9, "nonzero": 1}]
+    expect(
+        details.get_by_text(
+            re.compile(r"Directions with load in this frame 1 · Selected$")
+        )
+    ).to_be_visible()
+    copied = json.loads(copy_case_focus(page, focus))
+    assert copied["object"] == wire9 and "scope" not in copied
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", scope=scope9)
+    ) as returned:
+        details.get_by_role("button", name="Return to case", exact=True).press("Enter")
+    assert "focus" not in returned.value.request.post_data_json
+    selected_option(scope, "domain / scope9")
+    expect(demand).to_have_value("need0")
+    scope0 = {"kind": "domain", "address": "scope0"}
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", scope=scope0)
+    ):
+        scope.select_option(
+            label="domain / scope0 · 1 direction with load in this frame"
+        )
+    expect(options).to_have_count(16)
+    expect(loads).to_contain_text(
+        "16 of 17 scopes listed · 1 more in More case evidence → Load scopes"
+    )
+    # The scope page still continues with the seventeenth scope and its frame count.
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "facts", section="load_scopes", offset=16)
+    ) as tail:
+        more.press("Enter")
+    assert tail.value.json()["items"] == [{"scope": scope9, "nonzero": 0}]
+    expect(
+        explorer.get_by_role("button", name="Read loads in domain / scope9", exact=True)
+    ).to_be_visible()
+
+
 def publish_paged_timed_cut(project: Path) -> Path:
     project.mkdir()
     example = package_files("netlab_ui").joinpath("examples/static-timed-cut.yaml")
@@ -2109,8 +2283,21 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     assert effects["down"]["total"] + effects["partial"]["total"] == 256
     cause = explorer.locator(".case-cause-row")
     expect(cause.get_by_role("button", name="spine[1]", exact=True)).to_be_visible()
-    outage = cause.get_by_text("Links with an outage: 256", exact=True)
-    expect(outage).to_be_visible()
+    # Each effect states its frame boundary from the whole-model counts.
+    labels = {
+        "down": "Links down",
+        "partial": "Links down in one direction",
+        "circuit_loss": "Links with circuit loss",
+        "nodes_down": "Nodes down",
+    }
+    boundary = [
+        f"{label}: {count['total']} · {count['shown']} in frame · {count['outside']} outside"
+        for name, label in labels.items()
+        if (count := effects[name])["total"]
+    ]
+    for text in boundary:
+        expect(cause.get_by_text(text, exact=True)).to_be_visible()
+    outage = cause.get_by_text(boundary[0], exact=True)
     expect(explorer.locator(".topology-coverage")).to_contain_text(
         f"{4096 - wires} wires omitted"
     )
@@ -2122,7 +2309,9 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     find = browser.get_by_role("searchbox", name="Find topology objects", exact=True)
     kind = browser.get_by_role("combobox", name="Object type", exact=True)
     with page.expect_response(
-        lambda reply: inspection_reply(reply, "objects", query="spine[16]")
+        lambda reply: inspection_reply(
+            reply, "objects", query="spine[16]", frame_focus=None
+        )
     ) as matches:
         find.fill("spine[16]")
         find.press("Enter")
@@ -2142,16 +2331,28 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "state": None,
         "in_frame": False,
     }
+    expect(results.get_by_role("listitem").first).to_contain_text("Outside the frame")
     with page.expect_response(
         lambda reply: inspection_reply(reply, "case", focus=spine)
-    ):
+    ) as spine_reply:
         results.get_by_role("button", name=spine_label, exact=True).press("Enter")
+    spine_wires = [
+        wire["identity"] for wire in spine_reply.value.json()["topology"]["wires"]
+    ]
+    assert spine_wires
     details = explorer.get_by_role("complementary", name="Case details", exact=True)
     expect(details.get_by_role("heading", name="spine[16]", exact=True)).to_be_visible()
 
+    # Rows now report membership in the drawn frame of spine[16].
     with page.expect_response(
         lambda reply: inspection_reply(
-            reply, "objects", focus=spine, kind="wire", query="", offset=0
+            reply,
+            "objects",
+            focus=spine,
+            frame_focus=spine,
+            kind="wire",
+            query="",
+            offset=0,
         )
     ) as related:
         browser.get_by_role("button", name="Related objects", exact=True).press("Enter")
@@ -2163,7 +2364,13 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     assert all(item["ref"]["kind"] == "wire" for item in first["items"])
     with page.expect_response(
         lambda reply: inspection_reply(
-            reply, "objects", focus=spine, kind="wire", query="", offset=size
+            reply,
+            "objects",
+            focus=spine,
+            frame_focus=spine,
+            kind="wire",
+            query="",
+            offset=size,
         )
     ) as continued:
         results.get_by_role("button", name="Next objects", exact=True).press("Enter")
@@ -2171,10 +2378,14 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     assert second["offset"] == size and second["total"] == 256
     visible_object_page(results, "Related objects", second)
     assert all(item["ref"]["kind"] == "wire" for item in second["items"])
-    # The cut spine[1] leaves every wire of spine[16] up and outside the frame.
-    for item in first["items"] + second["items"]:
+    # The cut spine[1] leaves every wire of spine[16] up and outside its frame.
+    related_rows = first["items"] + second["items"]
+    for item in related_rows:
         assert item["ends"] == item["ref"]["id"][1:]
-        assert (item["state"], item["in_frame"]) == ("up", False)
+        assert (item["state"], item["in_frame"]) == (
+            "up",
+            item["ref"]["id"] in spine_wires,
+        )
         assert item["ref"]["id"] not in framed_wires
     wire = second["items"][0]
     link, left, right = wire["ref"]["id"]
@@ -2187,7 +2398,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "label": wire_label,
         "ends": [left, right],
         "state": "up",
-        "in_frame": False,
+        "in_frame": wire["ref"]["id"] in spine_wires,
     }
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")
     heading = details.get_by_role(
@@ -2397,6 +2608,11 @@ def main() -> None:
         ) as page:
             paged_duct_marker(page, paged_duct)
         print("PASS compact duct cut with paged load facts", flush=True)
+
+        scoped = publish_scoped_loads(root / "scoped-loads-project")
+        with workspace(browser, entrypoint, root / "scoped-loads", scoped) as page:
+            scoped_loads(page)
+        print("PASS seventeenth load scope kept across frames", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

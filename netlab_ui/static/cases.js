@@ -3,7 +3,7 @@ import { element, exactText, issueDetails } from "./dom.js";
 import { missingSimulation, mountFocus, timeText } from "./focus.js";
 import { recordKey } from "./project-evidence.js";
 import {
-  keyRef, mountTopology, objectIndex, objectKey, physicalDrawingFocus, projectDrawing, refKey, shortLabel,
+  keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
 } from "./topology.js";
 
 export function createCaseLayout(root) {
@@ -187,9 +187,13 @@ export function recordedSources(provenance) {
   ];
 }
 
-function shareText(share) {
-  if (share.status === "observed") return timeText(share.value);
+function shareText(share, capacity) {
+  if (share.status === "observed") return `${timeText(share.value)} of configured ${exactText(capacity)}`;
   return share.reason === "zero_capacity" ? "Unavailable · zero configured capacity" : readingLabel[share.status];
+}
+
+function scopeName({ kind, address }) {
+  return `${kind} / ${address}`;
 }
 
 function linkLoadNotes(detail, hasTime) {
@@ -206,10 +210,10 @@ function linkLoadNotes(detail, hasTime) {
 
 function directionalEvidence(detail, wire, hasTime) {
   const { loads } = detail;
+  // Every shown direction has a row in the selected scope unless the reply had no room for it.
   const missingLoad = loads.status !== "observed" ? ""
-    : loads.value === null ? `Loads are read for one scope at a time. Scopes: ${loads.scopes.total}.`
-    : loads.coverage.not_received ? "No load shown for this direction. Open More case evidence for additional load readings."
-    : "No load recorded in this direction.";
+    : loads.value === null ? `Choose a load scope under Link loads to read this direction. Scopes: ${loads.scopes.total}.`
+    : `Load in ${scopeName(loads.scope)} not received in this reply. Continue in More case evidence → Directional loads.`;
   const basis = loads.status === "observed"
     ? element("p", { class: "case-muted" }, "Static case · utilization as a share of configured capacity") : "";
   return element("div", { class: "wire-directions" }, basis, ...wire.directions.map(direction => {
@@ -217,8 +221,8 @@ function directionalEvidence(detail, wire, hasTime) {
     const status = (direction.effects ?? []).map(kind => effectLabel[kind]).join(" · ");
     const loaded = loads.status !== "observed" || loads.value === null ? [] : loads.value
       .filter(row => canonical(row.direction) === canonical(direction.identity))
-      .flatMap(({ amount, utilization: share }) => [[`Load · ${share.scope.kind} / ${share.scope.address}`, exactText(amount)],
-        [`Utilization · ${share.scope.kind} / ${share.scope.address}`, shareText(share)]]);
+      .flatMap(({ amount, utilization: share }) => [[`Load · ${scopeName(share.scope)}`, exactText(amount)],
+        [`Utilization · ${scopeName(share.scope)}`, shareText(share, direction.capacity)]]);
     return element("div", { class: "wire-direction" },
       element("h4", {}, `${from} → ${to}`),
       status ? element("p", { class: "wire-effect" }, status) : "",
@@ -237,12 +241,22 @@ function caseSceneFrame(payload, index, demandName) {
   const { topology, navigation } = payload;
   const demand = index.objects.get(objectKey("demand", demandName))?.value;
   const graph = projectDrawing(topology, demand?.sources[0], payload.loads, index.wireLabels);
-  const physical = neighborhood(payload) ? physicalDrawingFocus(graph.physical, index, navigation.focus) : graph.physical;
-  const outsideDrawing = graph.physical.nodes.length + graph.physical.edges.length -
-    physical.nodes.length - physical.edges.length;
-  return { graph: { ...graph, physical }, index, mode: navigation.mode,
-    demandEnds: demandEndpoints(demand), physicalCount: navigation.counts.physical, outsideDrawing };
+  return { graph, index, mode: navigation.mode,
+    demandEnds: demandEndpoints(demand), physicalCount: navigation.counts.physical };
 }
+
+const effectCounts = [["down", "Links down"], ["partial", "Links down in one direction"],
+  ["circuit_loss", "Links with circuit loss"], ["nodes_down", "Nodes down"]];
+
+// The frame boundary of each case effect, as counted over the whole model.
+function effectBoundary(effects) {
+  return effectCounts.filter(([name]) => effects[name].total).map(([name, label]) => {
+    const { total, shown, outside } = effects[name];
+    return `${label}: ${total} · ${shown} in frame · ${outside} outside`;
+  });
+}
+
+const wireStateLabel = { down: "Down", partial: "Down in one direction" };
 
 function objectCaption(item, counts) {
   if (!item) return { full: "Selected object · None" };
@@ -292,6 +306,12 @@ export function mount(root, context) {
   let objectBrowser;
   let objectScope = "all";
   let detail;
+  // The /case fields that produced detail; its focus, null for the automatic frame, is the frame focus.
+  let caseRequest;
+  // The /case fields of a case request still in flight; a scope change applies on top of them.
+  let requested;
+  // The load scope last chosen for the open case; never part of a portable focus.
+  let scopeChoice = null;
   let factsDetail;
   let factsPane;
   let factsLifetime;
@@ -329,7 +349,7 @@ export function mount(root, context) {
       const caseLink = {
         record: row, confirmed, time: selection?.time, instantText,
         selection: context.selection.case, object: context.selection.object,
-        flow: selectedFlow(), reading: verifiedFlow, page: casePage,
+        flow: selectedFlow(), reading: verifiedFlow, page: casePage, scope: caseRequest?.scope ?? null,
         view: scene.getView(), camera: scene.getCamera(),
         ...(objectBrowser ? { search: { scope: objectScope, query: objectBrowser.search.value,
           kind: objectBrowser.kind.value, global: objectBrowser.global } } : {}),
@@ -446,8 +466,8 @@ export function mount(root, context) {
     } else {
       objectBrowser.search.value = "";
       const focus = detail.navigation.focus?.kind;
-      objectBrowser.kind.value = scope === "affected" || focus === "node" || focus === "physical" ? "wire"
-        : focus === "wire" ? "physical" : "all";
+      objectBrowser.kind.value = scope === "affected" || scope === "down" || focus === "node" || focus === "physical"
+        ? "wire" : focus === "wire" ? "physical" : "all";
     }
   }
 
@@ -476,7 +496,7 @@ export function mount(root, context) {
     form.addEventListener("submit", event => { event.preventDefault(); focusController.intent(); loadObjects(0, false, true); });
     kind.addEventListener("change", () => { focusController.intent(); loadObjects(); });
     const scopes = new Map([
-      ["all", "All objects"], ["related", "Related objects"], ["affected", "Affected links"],
+      ["all", "All objects"], ["related", "Related objects"], ["affected", "Affected objects"], ["down", "Down links"],
     ].map(([scope, name]) => {
       const button = element("button", { class: "action", type: "button" }, name);
       button.addEventListener("click", () => enterObjectScope(scope));
@@ -510,8 +530,10 @@ export function mount(root, context) {
       const page = await context.request("/objects", {
         row_id: rowId, question: detail.ref.question, case_index: detail.ref.offset,
         kind: objectBrowser.kindValue, query: objectBrowser.query, offset, limit: 32,
+        frame_focus: caseRequest.focus ?? null,
         ...(related ? { focus } : {}),
         ...(objectScope === "affected" ? { affected: true } : {}),
+        ...(objectScope === "down" ? { down: true } : {}),
       }, { signal, opening: row });
       const previous = element("button", {
         class: "action", type: "button", "data-action-id": "previous",
@@ -523,17 +545,21 @@ export function mount(root, context) {
       next.disabled = page.offset + page.items.length >= page.total;
       previous.addEventListener("click", () => { focusController.intent(); loadObjects(Math.max(0, page.offset - 32), true); });
       next.addEventListener("click", () => { focusController.intent(); loadObjects(page.offset + page.items.length, true); });
-      const subject = related ? "Related objects" : objectScope === "affected" ? "Affected objects" : "Objects";
+      const subject = related ? "Related objects" : objectScope === "affected" ? "Affected objects"
+        : objectScope === "down" ? "Down links" : "Objects";
       const names = captions(page.items.map(({ label }) => label), 52);
       response.replaceChildren(element("p", { role: "status", class: "case-muted" }, `${subject} ${pageRange(page)}`),
         element("div", { class: "case-page-actions" }, previous, next),
-        element("ul", { class: "object-results-list", tabindex: "-1", "aria-label": "Topology search results" }, ...page.items.map(({ ref, label }, index) => {
+        element("ul", { class: "object-results-list", tabindex: "-1", "aria-label": "Topology search results" }, ...page.items.map(({ ref, label, state, in_frame }, index) => {
           const id = refKey(ref);
           const button = element("button", {
             class: "object-link", type: "button", title: label, "aria-label": label,
           }, names[index]);
           button.addEventListener("click", () => selectObject(id, button));
-          return element("li", {}, button);
+          // in_frame refers to the drawn frame; opening a row outside it draws that object's frame.
+          const notes = [wireStateLabel[state], in_frame ? null : "Outside the frame"].filter(Boolean);
+          return element("li", {}, button,
+            notes.length ? element("span", { class: "case-muted" }, ` ${notes.join(" · ")}`) : "");
         })));
       if (focusResults && page.items.length && document.activeElement === trigger) {
         response.querySelector("ul").focus();
@@ -548,6 +574,48 @@ export function mount(root, context) {
     } finally {
       if (!signal.aborted) response.removeAttribute("aria-busy");
     }
+  }
+
+  function chooseScope(scope, control = "load-scope") {
+    scopeChoice = scope;
+    loadCase(context.selection, selectedCase, { ...(requested ?? caseRequest), scope }, true, control);
+  }
+
+  function linkLoads(loads) {
+    if (loads.status !== "observed" || !loads.scopes.total) return "";
+    const { scope, scopes, coverage } = loads;
+    const content = [];
+    if (scopes.total === 1) {
+      content.push(element("p", { class: "value" }, `Scope ${scopeName(scope)}`));
+    } else {
+      const same = item => canonical(item) === canonical(scope);
+      const listed = scopes.items.map(({ scope: item, nonzero }) => [item,
+        `${scopeName(item)} · ${nonzero} ${nonzero === 1 ? "direction" : "directions"} with load in this frame`]);
+      if (scope && !listed.some(([item]) => same(item))) listed.push([scope, scopeName(scope)]);
+      const picker = element("select", { id: "load-scope", class: "case-picker" },
+        ...(scope ? [] : [element("option", { value: "" }, "Choose a scope")]),
+        ...listed.map(([, label], index) => element("option", { value: index, title: label }, shortLabel(label, 64))));
+      picker.value = scope ? String(listed.findIndex(([item]) => same(item))) : "";
+      picker.addEventListener("change", () => {
+        const chosen = listed[Number(picker.value)];
+        if (picker.value !== "" && chosen) chooseScope(chosen[0], picker.id);
+      });
+      content.push(element("label", { class: "field-label", for: picker.id }, "Load scope"), picker);
+      // Count the options actually listed; a scope chosen from the scope page is listed without its count.
+      const remaining = scopes.total - listed.length;
+      if (scopes.not_received) {
+        content.push(element("p", { class: "case-muted" }, `${listed.length} of ${scopes.total} scopes listed · ` +
+          (remaining ? `${remaining} more in More case evidence → Load scopes`
+            : `counts for ${scopeName(scope)} in More case evidence → Load scopes`)));
+      }
+      content.push(element("p", { class: "case-muted" }, "Each scope is read on its own; scopes are not added together."));
+    }
+    if (coverage) {
+      content.push(element("p", { class: "case-muted" },
+        `Directions in the frame: ${coverage.shown} · received ${coverage.received}`,
+        coverage.not_received ? ` · ${coverage.not_received} more in More case evidence → Directional loads` : ""));
+    }
+    return section("Link loads", element("div", {}, ...content));
   }
 
   function drawInspector() {
@@ -687,8 +755,8 @@ export function mount(root, context) {
     const affected = bounded ? "" : relationLinks(affectedIds, "affected links");
     const causesOmitted = hiddenCauses + (detail.navigation.omitted.causes ?? 0);
     const effects = detail.navigation.effects;
-    const outages = bounded && effects ? effects.down.total + effects.partial.total : 0;
-    if (shownCauses.length || causesOmitted || outages) {
+    const boundary = bounded && effects ? effectBoundary(effects) : [];
+    if (shownCauses.length || causesOmitted || boundary.length) {
       const causes = new Set(shownCauses.map(cause => `${cause.failure} · ${cause.effect}`));
       result.append(element("div", { class: "case-cause-row" },
         causes.size ? element("strong", {}, "Cause") : "",
@@ -699,7 +767,7 @@ export function mount(root, context) {
         objectLinks([...directions.values()], "cause directions"),
         affected?.tagName === "DIV" ? element("strong", {}, "Affected links") : "",
         affected,
-        outages ? element("span", { class: "case-muted" }, `Links with an outage: ${outages}`) : "",
+        ...boundary.map(text => element("span", { class: "case-muted" }, text)),
       ));
     }
 
@@ -762,6 +830,8 @@ export function mount(root, context) {
         ? "No demand selected." : "No demand readings.";
       inspector.append(section("Delivery", presentReading(detail.demands, () => null, empty)));
     }
+    const loads = linkLoads(detail.loads);
+    if (loads) inspector.append(loads);
     if (detail.targets) {
       const targets = targetFacts(detail.targets);
       if (targets.length) inspector.append(section("Configured targets", facts(targets)));
@@ -797,7 +867,7 @@ export function mount(root, context) {
           ...detail.navigation, omitted: { ...detail.navigation.omitted, causes: causesOmitted },
         },
       } : detail;
-      factsPane = caseFacts(context, row, evidence, factsLifetime.signal);
+      factsPane = caseFacts(context, row, evidence, factsLifetime.signal, chooseScope);
     }
     inspector.append(factsPane);
     const metadata = [[detail.weight_kind === "occurrences" ? "Occurrences" : "Chance", exactText(detail.weight)]];
@@ -825,6 +895,7 @@ export function mount(root, context) {
     factsLifetime?.abort();
     objectBrowser = null;
     objectScope = "all";
+    caseRequest = undefined;
     diagrams.hidden = true;
     inspector.hidden = true;
     inspector.replaceChildren();
@@ -1079,7 +1150,7 @@ export function mount(root, context) {
   }
 
   function drawLegend(payload) {
-    const { graph, outsideDrawing } = sceneFrame;
+    const { graph } = sceneFrame;
     legend.replaceChildren(
       ...(payload.topology.effects === null ? [element("span", { class: "legend-unavailable" }, "Case effects unavailable")] : []),
       ...(graph.scope ? [element("span", { class: "legend-load" }, `Observed load · ${graph.scope.kind} / ${graph.scope.address}`)] : []),
@@ -1093,19 +1164,24 @@ export function mount(root, context) {
       .map(([name, count]) => `${count} ${labels[name]} omitted`);
     const factsOmitted = Object.entries(omitted).some(([name, count]) => !Object.hasOwn(labels, name) && count > 0);
     const coverage = [...(neighborhood(payload) ? ["Focused topology", ...counts] : []),
-      ...(factsOmitted ? ["More case evidence available"] : []),
-      ...(outsideDrawing ? [`${outsideDrawing} physical graph objects outside the drawing`] : [])];
+      ...(factsOmitted ? ["More case evidence available"] : [])];
     if (coverage.length) legend.append(element("span", { class: "topology-coverage" }, coverage.join(" · ")));
     legend.hidden = !legend.childElementCount;
   }
 
-  async function loadCase(selection, selected, options = {}, keepBrowser = false) {
+  // scopeControl names the control that changed only the load scope of the open case.
+  async function loadCase(selection, selected, options = {}, keepBrowser = false, scopeControl = null) {
     const initialActive = document.activeElement;
     focusController.intent({ reset: !keepBrowser });
     const signal = stopRequest();
     const oldFocus = neighborhood(detail) ? detail.navigation.focus : undefined;
-    if (!keepBrowser) clearCase();
-    else if (objectScope === "related" && canonical(options.focus) !== canonical(oldFocus)) objectRequest?.abort();
+    if (!keepBrowser) {
+      clearCase();
+      scopeChoice = null;
+    }
+    // A new frame of the open case keeps the chosen scope; a new case starts without one.
+    const request = scopeChoice && !Object.hasOwn(options, "scope") ? { ...options, scope: scopeChoice } : options;
+    requested = request;
     result.replaceChildren(element("h1", {}, outcome.name),
       element("p", { class: "case-muted", role: "status" }, "Opening case…"));
     loadingCase = true;
@@ -1113,18 +1189,24 @@ export function mount(root, context) {
     const opening = row;
     try {
       const payload = await context.request("/case", {
-        row_id: rowId, question: outcome.name, case_index: selected.ref.offset, ...options,
+        row_id: rowId, question: outcome.name, case_index: selected.ref.offset, ...request,
       }, { signal, opening });
       if (canonical(payload.ref) !== canonical(selected.ref)) {
         throw new Error("The returned case has a different identity.");
       }
-      if (options.focus && canonical(options.focus) !== canonical(payload.navigation.focus)) {
+      if (request.focus && canonical(request.focus) !== canonical(payload.navigation.focus)) {
         throw new Error("The returned object has a different identity.");
+      }
+      if (request.scope && canonical(request.scope) !== canonical(payload.loads.scope)) {
+        throw new Error("The returned loads have a different scope.");
       }
       const activeBeforeDraw = document.activeElement;
       const moveFocus = keepBrowser && (activeBeforeDraw === initialActive ||
         !initialActive?.isConnected && activeBeforeDraw === document.body);
+      const frameChanged = canonical(caseRequest?.focus ?? null) !== canonical(request.focus ?? null);
       detail = payload;
+      caseRequest = request;
+      scopeChoice = request.scope ?? null;
       const bounded = neighborhood(payload);
       const index = objectIndex(payload.topology, bounded);
       objects = index.objects;
@@ -1152,16 +1234,18 @@ export function mount(root, context) {
       const initialPhysical = payload.causes.find(cause => cause.element.kind === "physical")?.element.address;
       const initialObject = initialPhysical == null ? null : objectKey("physical", initialPhysical);
       const object = bounded ? focus ? refKey(focus) : null
-        : options.focus ? refKey(options.focus) : objects.has(selection.object) ? selection.object : initialObject;
-      if (options.focus && object) scene.select(keyRef(object), { reveal: true });
+        : options.focus && !scopeControl ? refKey(options.focus)
+        : objects.has(selection.object) ? selection.object : initialObject;
+      if (options.focus && object && !scopeControl) scene.select(keyRef(object), { reveal: true });
       loadingCase = false;
       publishCase({ question: outcome.name, case: resolved, time: null, object });
       drawCase();
-      const changedRelated = objectScope === "related" && focusChanged;
-      if (changedRelated) collectionDefaults("related");
-      if (initializeObjects || keepBrowser && !options.focus || changedRelated) loadObjects();
+      if (objectScope === "related" && focusChanged) collectionDefaults("related");
+      // Rows report membership in the frame of caseRequest.focus, so a new frame reads them again.
+      if (bounded && (initializeObjects || frameChanged || keepBrowser && !options.focus && !scopeControl)) loadObjects();
       if (moveFocus) {
-        const target = options.focus ? objectDetails.querySelector("h3") : objectBrowser?.search;
+        const target = scopeControl ? document.getElementById(scopeControl)
+          : options.focus ? objectDetails.querySelector("h3") : objectBrowser?.search;
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "nearest" });
       } else if (keepBrowser && activeBeforeDraw !== document.body && activeBeforeDraw?.isConnected &&
@@ -1172,14 +1256,18 @@ export function mount(root, context) {
     } catch (error) {
       if (signal.aborted) return;
       loadingCase = false;
+      scopeChoice = caseRequest?.scope ?? null;
       if (keepBrowser && detail) drawCase();
       else { clearCase(); result.replaceChildren(element("h1", {}, "Unable to open case")); }
       result.append(element("div", { class: "case-diagnostic", role: "alert" },
         element("p", {}, error.message), issueDetails(error.issues)));
       const retry = element("button", { class: "action", type: "button" }, "Try again");
-      retry.addEventListener("click", () => loadCase(context.selection, selected, options, keepBrowser), { once: true });
+      retry.addEventListener("click", () => loadCase(context.selection, selected, request, keepBrowser, scopeControl),
+        { once: true });
       result.append(retry);
       context.status("Case open failed", { error: true });
+    } finally {
+      if (requested === request) requested = undefined;
     }
   }
 
@@ -1206,13 +1294,19 @@ export function mount(root, context) {
       item = page.items.find(matches);
     }
     if (!item) throw new Error("case · The requested case was not returned.");
+    // Only a return from Timeline keeps the scope; a portable focus carries none.
+    const scope = link?.scope ?? null;
+    const request = { ...(object ? { focus: object } : {}), ...(scope ? { scope } : {}) };
     const payload = await context.request("/case", {
-      row_id: opening.id, question, case_index: coordinates.offset, ...(object ? { focus: object } : {}),
+      row_id: opening.id, question, case_index: coordinates.offset, ...request,
     }, { signal, opening });
     if (!isCurrent()) return false;
     if (!matches(payload)) throw new Error("case · The returned case has a different identity.");
     if (object && canonical(payload.navigation.focus) !== canonical(object)) {
       throw new Error("object · The returned topology has a different focus.");
+    }
+    if (scope && canonical(payload.loads.scope) !== canonical(scope)) {
+      throw new Error("scope · The returned loads have a different scope.");
     }
     const index = objectIndex(payload.topology, neighborhood(payload));
     const frame = caseSceneFrame(payload, index, flow?.demand);
@@ -1232,6 +1326,8 @@ export function mount(root, context) {
     currentOffset = coordinates.offset;
     casePage = page;
     detail = payload;
+    caseRequest = request;
+    scopeChoice = scope;
     objects = index.objects;
     sceneFrame = frame;
     notice = null;
