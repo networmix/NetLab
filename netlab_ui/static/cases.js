@@ -1,6 +1,6 @@
 import { caseFacts } from "./case-facts.js";
 import { element, exactText, issueDetails } from "./dom.js";
-import { missingSimulation, mountFocus } from "./focus.js";
+import { missingSimulation, mountFocus, timeText } from "./focus.js";
 import { recordKey } from "./project-evidence.js";
 import {
   keyRef, mountTopology, objectIndex, objectKey, physicalDrawingFocus, projectDrawing, refKey, shortLabel,
@@ -60,6 +60,8 @@ function stateName(state) {
     return `${task} · ${kind} ${name}`;
   }).join(" · ") : "No maintenance";
 }
+
+const studyName = study => study == null ? "Default study" : `Study ${study}`;
 
 function caseDescription({ ref, causes }) {
   return causes.length ? causes.map(({ element }) => element.address).join(", ")
@@ -185,7 +187,32 @@ export function recordedSources(provenance) {
   ];
 }
 
-function directionalEvidence(detail, wire) {
+const gcd = (a, b) => b ? gcd(b, a % b) : a;
+
+function capacityShare(amount, capacity) {
+  if (!capacity) return "Unavailable · no configured capacity";
+  if (capacity.unit !== amount.unit) return "Unavailable · capacity in another unit";
+  const [a, b] = amount.exact.split("/").map(BigInt);
+  const [c, d] = capacity.exact.split("/").map(BigInt);
+  if (!c) return "Unavailable · zero configured capacity";
+  const [numerator, denominator] = [100n * a * d, b * c];
+  const divisor = gcd(numerator, denominator);
+  return `${timeText({ exact: `${numerator / divisor}/${denominator / divisor}` })}%`;
+}
+
+function linkLoadNotes(detail, hasTime) {
+  const { status, reason } = detail.loads;
+  const notes = status === "not_requested"
+    ? ["Link loads were not recorded for this case. To record them, open Results → Batch settings → " +
+      "Recorded readings, select Link loads and run the batch again."]
+    : status === "observed" ? [] : [`Link loads · ${readingLabel[status]}${reason ? ` · ${reason}` : ""}`];
+  if (hasTime && status !== "inapplicable") {
+    notes.push("Link load over time is not recorded. Delivery at a selected instant describes the demand, not this link.");
+  }
+  return notes.map(note => element("p", { class: "case-muted" }, note));
+}
+
+function directionalEvidence(detail, wire, hasTime) {
   const { effects } = detail.topology;
   const omitted = detail.navigation?.omitted;
   const missingLoad = omitted?.load_scopes || omitted?.load_directions
@@ -195,7 +222,9 @@ function directionalEvidence(detail, wire) {
   const layers = [
     ["down", "Down"], ["drop", "Drop"], ["hard_drain", "Hard drain"], ["soft_drain", "Soft drain"],
   ];
-  return element("div", { class: "wire-directions" }, ...wire.directions.map(direction => {
+  const basis = detail.loads.status === "observed"
+    ? element("p", { class: "case-muted" }, "Static case · loads as a percentage of configured capacity") : "";
+  return element("div", { class: "wire-directions" }, basis, ...wire.directions.map(direction => {
     const [, from, to] = direction.identity;
     const directionKey = canonical(direction.identity);
     const status = effects ? layers.filter(([key]) => {
@@ -203,20 +232,18 @@ function directionalEvidence(detail, wire) {
       return bucket.wires.some(identity => canonical(identity) === itemKey)
         || bucket.directions.some(identity => canonical(identity) === directionKey);
     }).map(([, label]) => label).join(" · ") : "";
-    const loads = presentReading(detail.loads, scopes => {
-      const loaded = scopes.flatMap(({ scope, directions }) => directions
-        .filter(row => canonical(row.load_key) === canonical(direction.load_key))
-        .map(row => [`Load · ${scope.kind} / ${scope.address}`, exactText(row.amount)]));
-      return loaded.length ? facts(loaded) : null;
-    }, missingLoad);
+    const loaded = detail.loads.status !== "observed" ? [] : detail.loads.value.flatMap(({ scope, directions }) => directions
+      .filter(row => canonical(row.load_key) === canonical(direction.load_key))
+      .flatMap(row => [[`Load · ${scope.kind} / ${scope.address}`, exactText(row.amount)],
+        [`% of capacity · ${scope.kind} / ${scope.address}`, capacityShare(row.amount, direction.capacity)]]));
     return element("div", { class: "wire-direction" },
       element("h4", {}, `${from} → ${to}`),
       status ? element("p", { class: "wire-effect" }, status) : "",
       facts([["Capacity", exactText(direction.capacity)],
-        ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)]]),
-      loads,
+        ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)], ...loaded]),
+      detail.loads.status === "observed" && !loaded.length ? element("p", { class: "case-muted" }, missingLoad) : "",
     );
-  }));
+  }), ...linkLoadNotes(detail, hasTime));
 }
 
 function demandEndpoints(demand) {
@@ -573,7 +600,7 @@ export function mount(root, context) {
       }
     }
     if (kind === "Link") {
-      objectDetails.append(directionalEvidence(detail, value));
+      objectDetails.append(directionalEvidence(detail, value, timeInfo?.hasTime));
       if (value.directions.some(direction => direction.delay_status === "deferred")) {
         const resolve = element("button", { class: "action", type: "button" }, "Resolve delay");
         resolve.addEventListener("click", () => loadCase(context.selection, selectedCase, {
@@ -642,7 +669,7 @@ export function mount(root, context) {
       `Question ${outcome.verdict}`) : "";
     const { study, index, state, offset } = detail.ref;
     const identity = `${row.row} · ${outcome.name} · Case ${index}${offset !== index ? ` · Offset ${offset}` : ""}`;
-    const conditions = [study, state.length ? stateName(state) : null].filter(Boolean).join(" · ");
+    const conditions = [study ? studyName(study) : null, state.length ? stateName(state) : null].filter(Boolean).join(" · ");
     result.replaceChildren(element("div", { class: "case-context" },
       element("span", { class: "focus-case-label", title: identity }, identity),
       conditions ? element("span", { class: "focus-case-label", title: conditions }, conditions) : "", verdict),
@@ -949,13 +976,13 @@ export function mount(root, context) {
     const picks = element("select", { id: "case-selection", class: "case-picker" },
       element("option", { value: "" }, "Choose a case"),
       ...page.items.map(item => {
-        const study = item.ref.study ?? "Default study";
+        const study = studyName(item.ref.study);
         const cause = causePreview(item);
         const more = item.causes_omitted ? ` · ${item.causes_omitted} more causes` : "";
         return element("option", {
           value: item.ref.offset,
           title: `${item.ref.offset} · ${study} · ${caseName(item)}${more}`,
-        }, `${item.ref.offset} · ${shortLabel(study, 28)} · Case ${item.ref.index} · ${cause}`);
+        }, `${item.ref.offset} · ${shortLabel(study, 34)} · Case ${item.ref.index} · ${cause}`);
       }));
     picks.value = selected?.ref.offset ?? "";
     picks.addEventListener("change", () => {
@@ -987,7 +1014,7 @@ export function mount(root, context) {
         `Selected offset ${selected.ref.offset}`,
         selected.ref.index !== selected.ref.offset ? ` · Case ${selected.ref.index}` : "",
         ` · ${causePreview(selected)}`,
-        selected.ref.study ? ` · ${shortLabel(selected.ref.study, 26)}` : "",
+        selected.ref.study ? ` · ${shortLabel(studyName(selected.ref.study), 32)}` : "",
         selected.ref.state.length ? ` · ${shortLabel(stateName(selected.ref.state), 38)}` : "") : "",
       element("p", { class: "case-muted case-page-status", role: "status" }, caseOffsetRange(page)),
       element("div", { class: "case-page-actions" }, previous, next), jump,
@@ -1030,7 +1057,7 @@ export function mount(root, context) {
         element("option", { value: "" }, "Choose a case"));
       for (const items of studies.values()) {
         const { study, state } = items[0].ref;
-        const name = study ?? "Default study";
+        const name = studyName(study);
         const studyId = `case-study-${items[0].ref.offset}`;
         const stateId = `${studyId}-state`;
         const description = state.length ? `${studyId} ${stateId}` : studyId;

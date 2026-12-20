@@ -13,6 +13,7 @@ from .results import (
     StaticSelection,
     TimeSelection,
     _issue,
+    _keeps_loads,
     _normalize_static_outputs,
     _normalize_time_outputs,
     _search_facts,
@@ -313,7 +314,7 @@ def _run_questions(
             failure_seeds=failure_seeds,
             _issues=tuple(map(_issue, refusals)),
             _search=search,
-            _has_loads="loads" in flags,
+            _has_loads=_keeps_loads(flags),
         )
     return Run(
         model,

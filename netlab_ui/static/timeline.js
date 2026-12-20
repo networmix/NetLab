@@ -11,6 +11,7 @@ const eventNames = {
 };
 
 const words = value => String(value).replaceAll("_", " ");
+const instantText = quantity => quantity ? `${timeText(quantity)} ${quantity.unit}` : exactText(quantity);
 const instantRange = ([from, to]) => `[${exactText(from, false)}, ${exactText(to, false)}) ${to.unit}`;
 
 function evidenceText(value) {
@@ -263,7 +264,7 @@ function timelineView(view, study, signal, confirmed) {
   const overview = [
     ["Status", words(view.status)], ["Covered", instantRange(view.covered)],
     ["Horizon", exactText(view.horizon)], ["Covered loss", exactText(view.lost)],
-    ["Certified stable from", exactText(view.convergence)],
+    ["Certified stable from", instantText(view.convergence)],
     [words(view.weight_kind), exactText(view.weight)],
   ];
   if (view.complete === false) overview.push(["Coverage", "Partial window"]);
@@ -360,7 +361,7 @@ function timelineView(view, study, signal, confirmed) {
     const rows = byLeaf.get(leaf.value) ?? [];
     const visible = marker?.key === leaf.value ? marker : undefined;
     if (marker) observation.textContent = visible
-      ? `Selected instant ${timeText(marker.instant)} ${marker.instant.unit} · Recorded interval ${timeRange(marker.sample)}`
+      ? `Selected instant ${instantText(marker.instant)} · Recorded interval ${timeRange(marker.sample)}`
       : "";
     plot.replaceChildren(timelinePlot(view, rows, marks.map(({ name, instant, type }, index) =>
       ({ name, instant, kind: type, index })), compact.matches, visible));
@@ -375,7 +376,7 @@ function timelineView(view, study, signal, confirmed) {
   const summary = element("div", { class: "timeline-study" },
     element("h3", {}, "Study summary"),
     facts([["Worst loss", exactText(study.worst_loss)], ["Weighted loss", exactText(study.weighted_loss)],
-      ["Largest stable start", exactText(study.largest_convergence)]]));
+      ["Largest stable start", instantText(study.largest_convergence)]]));
   const chart = element("section", { class: "timeline-graph" },
     element("h2", {}, "Delivery over time"),
     byLeaf.size ? element("label", { class: "field-label" }, "Demand expansion", leaf) : "",

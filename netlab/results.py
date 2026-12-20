@@ -334,6 +334,11 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...]]):
         return 2
 
 
+def _keeps_loads(outputs: StaticSelection | None) -> bool:
+    """Whether a computed placement keeps directional loads for these outputs."""
+    return outputs is not None and ("loads" in outputs or "edge_flows" in outputs)
+
+
 def _normalize_static_outputs(
     value: object, *, publish: bool = False
 ) -> StaticSelection:
@@ -1487,7 +1492,7 @@ def _from_record(
                 _issues=tuple(item["issues"]),
                 _observation=observation,
                 _inner=inner,
-                _has_loads=outputs is not None and "loads" in outputs,
+                _has_loads=_keeps_loads(outputs),
                 _model=model,
                 _time_unit=time_unit,
             )

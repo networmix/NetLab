@@ -97,8 +97,8 @@ diagnostics use `StaticSelection(loads=True)` or native `ngraph.Outputs`.
 For a computed placement, `case.loads` gives physical rates keyed first by
 `(kind, address)` of the scope and then by `(link, sender, receiver)`
 of the wire. The receiver is `None` when the link and sender identify
-the direction.
-Check `case.has_loads` before reading loads. Use `TimeSelection` or
+the direction. Requesting either `loads` or `edge_flows` keeps these
+loads. Check `case.has_loads` before reading them. Use `TimeSelection` or
 `netlab_sim.frontend.Outputs` for [time outputs](time_runs.md).
 The settings take typed selections. Their constructors validate flags,
 and `run` and `ModelJob` reject raw dictionaries as output settings.
