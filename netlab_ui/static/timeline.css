@@ -129,7 +129,9 @@
   padding-inline: 8px;
   text-align: start;
 }
-.timeline-view .timeline-graph .data-table :is(th, td):not(:last-child) { white-space: nowrap; }
+.timeline-view .timeline-graph .data-table { overflow-wrap: normal; }
+.timeline-view .timeline-graph .data-table :is(thead th, td):not(:last-child),
+.timeline-view .timeline-unit-value { white-space: nowrap; }
 .timeline-view .timeline-loss-list { margin: 0; padding-inline-start: 17px; }
 .timeline-view .timeline-study { border-block-start: 1px solid var(--line); }
 

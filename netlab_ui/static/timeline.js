@@ -13,6 +13,8 @@ const eventNames = {
 const words = value => String(value).replaceAll("_", " ");
 const instantText = quantity => quantity ? `${timeText(quantity)} ${quantity.unit}` : exactText(quantity);
 const instantRange = ([from, to]) => `[${exactText(from, false)}, ${exactText(to, false)}) ${to.unit}`;
+// Delivery interval cells wrap only between words, so a value keeps its unit on one line.
+const unitValue = text => element("span", { class: "timeline-unit-value" }, text);
 
 function evidenceText(value) {
   if (value == null) return "Unavailable";
@@ -263,10 +265,10 @@ function intervalTable(intervals, reading, sample) {
   if (!intervals.length) return element("p", {}, readingMessage(reading, "No delivery intervals were recorded."));
   return table("Delivery intervals", ["Interval", "Offered", "Delivered", "Excused", "Loss"],
     intervals.map(({ interval, offered, delivered, excused, loss }) => [
-      interval === sample ? `${instantRange(interval)} · selected observation` : instantRange(interval),
+      element("span", {}, unitValue(instantRange(interval)), interval === sample ? " · selected observation" : ""),
       exactText(offered), exactText(delivered), exactText(excused),
       loss.length ? element("ul", { class: "timeline-loss-list" }, ...loss.map(({ reason, amount }) =>
-        element("li", {}, `${words(reason)} · ${exactText(amount)}`))) : "None",
+        element("li", {}, `${words(reason)} · `, unitValue(exactText(amount))))) : "None",
     ]));
 }
 
