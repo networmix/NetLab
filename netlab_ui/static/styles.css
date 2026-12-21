@@ -380,8 +380,24 @@ a { color: var(--accent); }
 .topology-frame { fill: none; stroke: #9fb4ae; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .topology-heading { fill: var(--muted); }
 .topology-band-fill { fill: #667e7b; fill-opacity: .16; stroke: #667e7b; stroke-opacity: .4; stroke-width: 1;
-  vector-effect: non-scaling-stroke; }
+  vector-effect: non-scaling-stroke; cursor: pointer; }
 .topology-band[data-expanded="true"] > .topology-band-fill { display: none; }
+.topology-band:hover > .topology-band-fill { fill-opacity: .26; stroke: var(--accent); stroke-opacity: 1; }
+/* While its control has the pointer or the focus, a band marks its block with an outline, dashed once open. */
+.topology-band-mark { display: none; fill: none; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+.topology-band-mark:has(+ .topology-band-control:is(:hover, :focus)) { display: inline; }
+.topology-band-mark:has(+ .topology-band-control[aria-expanded="true"]) { stroke-dasharray: 4 3; }
+/* A band control reads as an action in both states: its first shown line is underlined in the accent colour. The
+   focus ring is drawn around its placed text, with the halo. */
+.topology-band-control { cursor: pointer; outline: none; }
+/* Without a place for its text a control is not shown and takes no Tab. */
+.topology-band-control:not(:has(> text)) { display: none; }
+.topology-band-control > .topology-band-label:first-of-type { fill: var(--accent); text-decoration: underline; }
+/* Under the wires, the pad takes a pointer between the letters of the control's text and nowhere else. */
+.topology-band-pad { fill: transparent; pointer-events: all; cursor: pointer; }
+.topology-band-pad[data-label-hidden] { display: none; }
+.topology-band-ring { display: none; fill: none; stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.topology-band-control:focus-visible > .topology-band-ring:not([data-label-hidden]) { display: inline; }
 .topology-object[data-band-hidden] { display: none; }
 .topology-row-leader {
   stroke: var(--ink);

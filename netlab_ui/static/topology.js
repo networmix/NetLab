@@ -1264,15 +1264,28 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
           texts.push(label);
           surface.rows.frames.push({ ...item, label, text: heading, offset });
         }
+        const nodeNames = new Map(graph.nodes.map(node => [node.id, node.label]));
+        const span = ids => `${nodeNames.get(ids[0])} … ${nodeNames.get(ids.at(-1))}`;
         for (const item of geometry.bands) {
           const lines = item.lines.map(line => svgElement("text", { class: "topology-label topology-band-label", x: 0, y: 0 }, line));
-          const svg = svgElement("g", { class: "topology-band", "data-band": item.key,
-            ...surface.expanded.has(item.key) ? { "data-expanded": "true" } : {} },
+          const open = surface.expanded.has(item.key);
+          // Under the wires: the fill, the pad of the control's text and the caption lines the control does not show.
+          const pad = svgElement("rect", { class: "topology-band-pad" });
+          const svg = svgElement("g", { class: "topology-band", "data-band": item.key, "aria-hidden": "true",
+            ...open ? { "data-expanded": "true" } : {} },
             svgElement("title", {}, item.lines.join(" · ")),
-            svgElement("path", { class: "topology-band-fill", d: shape(item.outline) }));
+            svgElement("path", { class: "topology-band-fill", d: shape(item.outline) }), pad);
           group.append(svg);
-          texts.push(...lines);
-          surface.rows.bands.push({ ...item, svg, labels: lines, offset });
+          // The band's own control holds its caption, on top of the drawing: the whole caption while the band is
+          // closed, its first line once open. Its name gives the rows it joins and their group, so equal blocks differ.
+          const ring = svgElement("rect", { class: "topology-band-ring", "aria-hidden": "true", rx: 3 });
+          const control = svgElement("g", { class: "topology-band-control", "data-band": item.key, role: "button", tabindex: "0",
+            "aria-expanded": String(open), "aria-label": `Link band ${span(item.left)} ↔ ${span(item.right)}` +
+              `${item.block ? ` in ${graph.groups.get(item.block).heading}` : ""}: ${item.lines.join(", ")}` },
+            svgElement("title", {}, item.lines.join(" · ")), ring, ...lines);
+          // The outline that marks the block stands right before the control, whose :hover and :focus show it.
+          texts.push(svgElement("path", { class: "topology-band-mark", "aria-hidden": "true", d: shape(item.outline) }), control);
+          surface.rows.bands.push({ ...item, svg, control, ring, pad, labels: lines, offset });
         }
       }
       const bundles = bundleEdges(graph.edges);
@@ -1304,6 +1317,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       surface.groups.push({ id: layer, graph, geometry, svg: group, offset, rows: rowGroup });
     }
     scene.replaceChildren(connectors, ...surface.groups.map(group => group.svg));
+    // A canvas with band controls is a group of them; any other stays one image.
+    canvas.setAttribute("role", surface.rows?.bands.length ? "group" : "img");
+    // The control focused before the canvas was drawn again takes the focus back, or the canvas when its band is
+    // gone, unless the focus has moved on meanwhile.
+    if (surface.focusBand && (!document.activeElement || document.activeElement === document.body)) {
+      (surface.rows?.bands.find(band => band.key === surface.focusBand)?.control ?? canvas).focus({ preventScroll: true });
+    }
+    surface.focusBand = null;
     const nodes = surface.glyphs.filter(glyph => glyph.node);
     const column = id === "isometric" || rows ? null : outerColumn(nodes.map(glyph => glyph.points[0]));
     surface.side = column && { ...column,
@@ -1347,11 +1368,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   }
 
   // A collapsed band hides the wires it stands for, except required, selected and related ones, which stay on top
-  // with their own ids (П5). The wires keep their geometry in the drawing; data-expanded on the band opens it.
+  // with their own ids (П5). The wires keep their geometry in the drawing; data-expanded on the band opens it, and
+  // its control states what the attribute says.
   function showBands(surface, required) {
     for (const band of surface.rows.bands) {
       const open = band.svg.getAttribute("data-expanded") === "true";
       band.open = open;
+      band.control.setAttribute("aria-expanded", String(open));
       for (const glyph of surface.glyphs) {
         if (!band.wires.has(glyph.id)) continue;
         glyph.svg.toggleAttribute("data-band-hidden", !open && !required.has(glyph.id) && glyph.id !== selection.id &&
@@ -1387,6 +1410,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       // The third value numbers the place along the row, the same for every line of the block.
       return order.map(i => [a[0] + (b[0] - a[0]) * i / 64, a[1] + (b[1] - a[1]) * i / 64 + shift, i]);
     };
+    // Places over the part of an outline within an area, 32 rows of 32 from the top.
+    const placesIn = (outline, area) => {
+      const box = bounds(outline);
+      const left = Math.max(box.left, area.left), top = Math.max(box.top, area.top);
+      const across = Math.min(box.right, area.right) - left, down = Math.min(box.bottom, area.bottom) - top;
+      if (across <= 0 || down <= 0) return [];
+      return Array.from({ length: 32 * 32 }, (_, i) => [left + across * (i % 32 + .5) / 32, top + down * (Math.floor(i / 32) + .5) / 32]);
+    };
     // The ink rectangle of a text about its anchor in screen px, as the browser lays it out (baseline included).
     const textInk = (holder, element, text, variant = false) => {
       holder.inks ??= new Map();
@@ -1399,7 +1430,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       return holder.inks.get(key);
     };
     const inkWidth = ink => ink.right - ink.left;
-    const texts = [...rows.frames.map(item => item.label), ...rows.bands.flatMap(band => band.labels)];
+    const texts = [...rows.frames.map(item => item.label), ...rows.bands.flatMap(band => [...band.labels, band.ring, band.pad])];
     for (const text of texts) text.toggleAttribute("data-label-hidden", true);
     const outwardOf = glyph => {
       const out = glyph.rows && rows.outward.get(glyph.id);
@@ -1481,11 +1512,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       });
       // A closed band names its block on the first line and states the rest under it, off its fill, as one text: the
       // lines stand one under another with their halos touching, each centred on the block, so the caption has one
-      // place for all its lines or one key for all of them.
-      const captions = rows.bands.filter(band => !band.open).map(band => {
-        const inks = band.labels.map((element, index) => textInk(band, element, band.lines[index]));
+      // place for all its lines or one key for all of them. An open band keeps its first line alone, the control that
+      // closes it, in the room its caption has reserved.
+      const captions = rows.bands.map(band => {
+        const shown = band.open ? band.labels.slice(0, 1) : band.labels;
+        const inks = shown.map((element, index) => textInk(band, element, band.lines[index]));
         let top = 0;
-        const parts = band.labels.map((element, index) => {
+        const parts = shown.map((element, index) => {
           const ink = inks[index], part = { element, text: band.lines[index], ink, top };
           top += ink.bottom - ink.top + 2 * labelHalo;
           return part;
@@ -1494,10 +1527,15 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         const ink = { left: -half, right: half, top: labelHalo, bottom: top - labelHalo };
         // A slot is the centre of the first line's halo; the block centre stands below it.
         const shift = top / 2 - (inks[0].bottom - inks[0].top) / 2 - labelHalo;
+        // A closed caption starts at its own line. The first line of an open band may take any line of the text block
+        // its caption shares, its caption's own lines first, so it stays in the room reserved in its frame.
+        const own = band.lines.map((_, index) => band.first + index);
+        const textLines = band.open ? [...own, ...Array.from({ length: band.total }, (_, index) => index).filter(line => !own.includes(line))]
+          : [band.first];
         return { kind: "band", id: band.key, block: band.block ?? band.key, line: band.first, last: band.first + parts.length - 1,
-          element: band.labels[0], text: band.lines.join(" · "), parts, offset: band.offset, required: true, ink,
+          element: band.labels[0], text: parts.map(part => part.text).join(" · "), parts, band, offset: band.offset, required: true, ink,
           inkOf: key => textInk(band, band.labels[0], key),
-          slots: band.caption.flatMap(outline => slots(outline.map(point => screen(point, band.offset)), band.first, band.total))
+          slots: band.caption.flatMap(outline => textLines.flatMap(line => slots(outline.map(point => screen(point, band.offset)), line, band.total)))
             .map(([px, py, slot]) => [px, py + shift, slot]),
           frame: band.block ? outlines.get(band.block) : null, frameKey: band.block };
       });
@@ -1505,12 +1543,15 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const spread = spreadOrder(runs, runs.map(ids => Math.floor((ids.length - 1) * room) + 1))
         .map(id => byId.get(id)).filter(label => label && !label.required);
       const wires = all.filter(label => label.kind === "wire" && !label.required);
-      return { mandatory, texts: [...headings, ...captions], optional: [...spread, ...wires] };
+      return { mandatory, texts: [...headings, ...captions.filter(label => !label.band.open)], optional: [...spread, ...wires],
+        opened: captions.filter(label => label.band.open) };
     }
     // Required nodes first, each with its key at once when it has no place, then headings and band captions with their
     // keys, then required wires chosen together, each on a place of its own or through a pass, else a key, on a place
     // of its own or through a pass. Then optional names on clean places only: neither keys nor required names yield to
-    // optional text. Closed bands keep their fill free of text.
+    // optional text. Last the first line of each open band, its short form or its key, so it takes no place of any
+    // name (В2); a band with no place for any of them has no control until it is painted again with one.
+    // Closed bands keep their fill free of text.
     const fills = rows.bands.filter(band => !band.open).map(band => band.outline.map(point => screen(point, band.offset)));
     function placeAll(shortened, window) {
       const placer = rowPlacer({ width, height, obstacles, lines, frames, fills, window });
@@ -1523,19 +1564,21 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         if (spot) placed.push([label, spot]);
         return spot;
       };
-      const keyFor = (label, full) => {
+      const putKey = (label, full) => {
         const text = String(keys.length + 1);
         // A key is set in the face of its label and measured there.
         const key = { ...label, text, key: true, ink: label.inkOf(text), parts: undefined };
         const spot = placer.place(key);
-        if (!spot) {
-          missed++;
-          return;
+        if (spot) {
+          keys.push([text, full]);
+          placed.push([key, spot]);
         }
-        keys.push([text, full]);
-        placed.push([key, spot]);
+        return spot;
       };
-      const { mandatory, texts, optional } = labels(shortened);
+      const keyFor = (label, full) => {
+        if (!putKey(label, full)) missed++;
+      };
+      const { mandatory, texts, optional, opened } = labels(shortened);
       for (const label of mandatory.filter(label => label.kind !== "wire")) if (!put(label)) keyFor(label, label.full);
       for (const label of texts.filter(label => !put(label))) keyFor(label, label.text);
       // A required wire's name and key are variants of one label, chosen together; a key is asked for with the next
@@ -1566,6 +1609,19 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         placed.push([{ ...variant, text }, spot]);
       }
       for (const label of optional) put(label);
+      // Without room for the whole line an open band shows its rows as `2 × 4` there, and only then a key. When the
+      // camera has moved those places off the canvas, both are tried over what is left of its frame, or of its block
+      // when it has none: first in the window, then on the rest of the canvas.
+      for (const label of opened) {
+        if (put(label)) continue;
+        const text = `${label.band.left.length} × ${label.band.right.length}`;
+        const short = { ...label, text, ink: label.inkOf(text), parts: undefined };
+        if (put(short) || putKey(short, label.text)) continue;
+        const frame = label.frame ?? label.band.outline.map(point => screen(point, label.offset));
+        const moved = { ...short, block: undefined, frame,
+          slots: [window, { left: 0, top: 0, right: width, bottom: height }].flatMap(area => placesIn(frame, area)) };
+        if (!put(moved)) keyFor(moved, label.text);
+      }
       return { placed, keys, missed };
     }
     // The window is the canvas seen in the viewport above the list, within the visible area where the viewport
@@ -1614,6 +1670,16 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         text.removeAttribute("data-label-hidden");
       }
       if (label.glyph) label.glyph.shownCaption = label.text;
+      if (label.band) {
+        // The focus ring of a band control and the pad under the wires that takes a pointer between its letters
+        // follow the place its text takes, with the halo.
+        const { left, right, top, bottom } = spot.box;
+        for (const rect of [label.band.ring, label.band.pad]) {
+          for (const [name, value] of Object.entries({ x: (left - x) / scale, y: (top - y - offset) / scale,
+            width: (right - left) / scale, height: (bottom - top) / scale })) rect.setAttribute(name, value);
+          rect.removeAttribute("data-label-hidden");
+        }
+      }
       if (!spot.leader) continue;
       // A straight leader is a line, one with a turn a polyline of its three points.
       const { glyph } = label;
@@ -1629,6 +1695,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) glyph.leader.setAttribute(name, value);
       } else glyph.leader.setAttribute("points", points.map(point => point.join(",")).join(" "));
       glyph.leader.removeAttribute("hidden");
+    }
+    // A band control holds only the lines it shows, so its bounds, its focus ring and what it names on screen agree;
+    // the hidden lines wait, still measurable, under the band. A control left without a line is not rendered, so Tab
+    // passes it by, and the canvas takes the focus it had.
+    for (const band of rows.bands) {
+      const focused = band.control === document.activeElement;
+      for (const text of band.labels) (text.hasAttribute("data-label-hidden") ? band.svg : band.control).append(text);
+      if (focused && !band.control.querySelector("text")) surface.canvas.focus({ preventScroll: true });
     }
     // The final check (PROJECTED): one read of the text and discs as drawn, before any visibility changes, then the
     // placed labels in their order on the same screen system with the drawn curves; an optional text that fails is
@@ -1659,7 +1733,19 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (glyph.label.hasAttribute("data-label-hidden")) glyph.label.firstChild.nodeValue = glyph.caption;
     }
     viewport.style.maxHeight = `${Math.max(120, room - list)}px`;
+    orderBands(surface);
     return result.missed;
+  }
+
+  // Tab stops only at the band controls seen, at least in part, in the scrolled viewport.
+  function orderBands({ rows, viewport }) {
+    const { left, top } = viewport.getBoundingClientRect();
+    const view = { left, top, right: left + viewport.clientWidth, bottom: top + viewport.clientHeight };
+    const seen = rows.bands.map(({ control }) => {
+      const box = control.getBoundingClientRect();
+      return box.width > 0 && overlaps(box, view);
+    });
+    rows.bands.forEach(({ control }, index) => control.setAttribute("tabindex", seen[index] ? "0" : "-1"));
   }
 
   function createSurface(id) {
@@ -1711,7 +1797,21 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       button.addEventListener("click", action, { signal });
       tools.append(button);
     }
+    // A click, a tap, Enter and Space on a band control, or a click and a tap on a closed band's fill, flip its
+    // attribute; the canvas is painted again with its camera, so positions, scale and scroll stay (П5).
+    function toggleBand(key) {
+      const band = surface.rows?.bands.find(item => item.key === key);
+      if (!band) return;
+      if (band.svg.getAttribute("data-expanded") === "true") band.svg.removeAttribute("data-expanded");
+      else band.svg.setAttribute("data-expanded", "true");
+      paint(surface);
+    }
     canvas.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target.closest(".topology-band-control")) {
+        event.preventDefault();
+        if (!event.repeat) toggleBand(event.target.closest(".topology-band-control").dataset.band);
+        return;
+      }
       const motions = { ArrowLeft: [28, 0], ArrowRight: [-28, 0], ArrowUp: [0, 28], ArrowDown: [0, -28] };
       if (Object.hasOwn(motions, event.key)) adjust("pan", ...motions[event.key]);
       else if (event.key === "+" || event.key === "=") adjust("zoom", 1.25);
@@ -1741,8 +1841,18 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const moved = drag?.moved;
       drag = null;
       if (moved) return;
+      const band = event.target.closest("[data-band]");
+      if (band) {
+        toggleBand(band.dataset.band);
+        return;
+      }
       const id = event.target.closest("[data-object-id]")?.getAttribute("data-object-id");
       if (id) onSelect?.(keyRef(id), canvas);
+    }, { signal });
+    viewport.addEventListener("scroll", () => { if (surface.rows) orderBands(surface); }, { signal, passive: true });
+    // A key needs the window, so an open band left without a control is tried again where the scrolling ends.
+    viewport.addEventListener("scrollend", () => {
+      if (surface.rows?.bands.some(band => band.open && !band.control.querySelector("text"))) paint(surface);
     }, { signal });
     resize.observe(canvas);
     resize.observe(viewport);
@@ -1750,10 +1860,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   }
 
   function clearSurface(surface) {
-    // A band opened on this frame stays open when the rows are laid out again.
+    // A band opened on this frame stays open when the rows are laid out again, and its focused control is focused
+    // again once drawn.
     for (const band of surface.rows?.bands ?? []) {
       if (band.svg.getAttribute("data-expanded") === "true") surface.expanded.add(band.key);
       else surface.expanded.delete(band.key);
+      if (band.control === document.activeElement) surface.focusBand = band.key;
     }
     surface.groups = [];
     surface.glyphs = [];
@@ -1880,7 +1992,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
   function applyFrame(next, { reset = false, saved, ref = selected, reveal = false } = {}) {
     const nextKey = layoutKey(next);
-    if (reset || key !== nextKey) {
+    // A frame with the same layout has the same bands, so they keep their state; another layout starts closed.
+    const relayout = reset || key !== nextKey;
+    if (relayout) {
       placements = {};
       aspects = { ...saved?.aspects };
       planes = null;
@@ -1899,7 +2013,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     }
     for (const surface of surfaces.values()) {
       clearSurface(surface);
-      surface.expanded.clear();
+      if (relayout) surface.expanded.clear();
     }
     const active = document.activeElement;
     const unplacedId = unplaced.contains(active) ? active.dataset.unplaced : null;

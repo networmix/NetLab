@@ -573,7 +573,7 @@ export function rowLayout(graph, parts, metrics, room) {
         });
       }
       bandShapes.push({ part: index, block: band.block?.group ?? null, column: band.column, outline, caption, first, total,
-        lines: band.lines, wires: band.wires,
+        lines: band.lines, wires: band.wires, left: band.left, right: band.right,
         key: JSON.stringify([index, band.column, band.block?.group ?? null, band.left[0]]) });
     }
     // Routes: between adjacent columns, inside a column, and past columns for a wire that skips a level. They are

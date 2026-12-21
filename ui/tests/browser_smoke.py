@@ -2079,13 +2079,38 @@ def declared_rows(page: Page) -> None:
     expect(tail).not_to_have_attribute("data-band-hidden", "")
     hidden = figure.locator(".topology-object[data-band-hidden]")
     assert hidden.count() > 0
-    # The stand opens every band by attribute; Fit lays the text out again.
-    bands.evaluate_all(
-        "bands => bands.forEach(band => band.setAttribute('data-expanded', 'true'))"
-    )
-    figure.get_by_role("button", name="Fit topology", exact=True).click()
+    # Only this canvas holds controls; each band has its own, named by its rows.
+    expect(
+        figure.get_by_role("group", name=re.compile(r"^Logical topology\."))
+    ).to_be_visible()
+    upper, lower = (band_control(figure, *block) for block in BLOCKS)
+    for control in (upper, lower):
+        expect(control).to_have_attribute("aria-expanded", "false")
+    plane = figure.locator('g[data-plane="logical"]')
+    fitted = plane.get_attribute("transform")
+    # The pointer on the control opens one band alone: the other keeps its wires. The
+    # control spans only the text it shows, the whole caption and then its first line.
+    control_shows(upper)
+    upper.click()
+    expect(upper).to_have_attribute("aria-expanded", "true")
+    control_shows(upper, 1)
+    expect(lower).to_have_attribute("aria-expanded", "false")
+    assert banded_wires(figure) == block_wires(figure, BLOCKS[1])
+    # A click on the fill of the other opens it too; the camera stays.
+    bands.nth(1).locator(".topology-band-fill").click()
+    expect(lower).to_have_attribute("aria-expanded", "true")
+    expect(plane).to_have_attribute("transform", fitted or "")
+    fit = figure.get_by_role("button", name="Fit topology", exact=True)
+    fit.click()
     expect(hidden).to_have_count(0)
-    expect(figure.locator(".topology-band-fill").first).to_be_hidden()
+    # The pointer has left the canvas for Fit, so no block stays marked; the pointer on a
+    # control marks its own block alone, and leaving it clears the mark again.
+    unmarked(figure)
+    upper.hover()
+    expect(band_mark(figure, 0)).to_be_visible()
+    expect(band_mark(figure, 1)).to_be_hidden()
+    fit.hover()
+    unmarked(figure)
     # Every key mark has its row in the list below the same figure.
     keys = figure.locator(".topology-key-list li")
     for index in range(keys.count()):
@@ -2094,6 +2119,64 @@ def declared_rows(page: Page) -> None:
 
 # The complete blocks of publish_declared_tiers, which close into bands.
 BLOCKS = (("top", "mid"), ("mid", "low"))
+
+
+def band_control(figure: Locator, a: str, b: str) -> Locator:
+    """The control of the band between tiers a and b, found by the rows its name gives."""
+    rows = " ↔ ".join(f"{name}[1] … {name}[{TIERS[name][1]}]" for name in (a, b))
+    return figure.get_by_role(
+        "button", name=re.compile(f"^Link band {re.escape(rows)}: ")
+    )
+
+
+def band_mark(figure: Locator, index: int) -> Locator:
+    """The outline that marks a band's block for the pointer or the focus."""
+    return figure.locator(".topology-band-mark").nth(index)
+
+
+def unmarked(figure: Locator) -> None:
+    """Every band is open and none shows its fill or the outline of its block."""
+    for index in range(len(BLOCKS)):
+        expect(figure.locator(".topology-band-fill").nth(index)).to_be_hidden()
+        expect(band_mark(figure, index)).to_be_hidden()
+
+
+# The box of a band control and of the texts it holds, in CSS px.
+SHOWN_BOXES = """control => {
+    const box = item => {
+        const { left, top, right, bottom } = item.getBoundingClientRect();
+        return [left, top, right, bottom];
+    };
+    const texts = [...control.querySelectorAll("text")].map(box);
+    return [box(control), [
+        Math.min(...texts.map(b => b[0])), Math.min(...texts.map(b => b[1])),
+        Math.max(...texts.map(b => b[2])), Math.max(...texts.map(b => b[3])),
+    ]];
+}"""
+
+
+def control_shows(control: Locator, lines: int | None = None) -> None:
+    """The control holds only the lines it shows, so its box is theirs."""
+    if lines is not None:
+        expect(control.locator("text")).to_have_count(lines)
+    own, shown = control.evaluate(SHOWN_BOXES)
+    assert all(abs(a - b) < 0.5 for a, b in zip(own, shown, strict=True)), (own, shown)
+
+
+def block_wires(figure: Locator, block: tuple[str, str]) -> set[str]:
+    """The wires of one complete block, by the families of their ends."""
+    wires = set()
+    for item, _, _ in figure.evaluate(OBJECT_NAMES):
+        kind, _, *ends = json.loads(item)
+        if kind == "wire" and {end.partition("[")[0] for end in ends} == set(block):
+            wires.add(item)
+    return wires
+
+
+def banded_wires(figure: Locator) -> set[str]:
+    """The wires hidden under closed bands."""
+    return {item for item, _, hidden in figure.evaluate(OBJECT_NAMES) if hidden}
+
 
 SETTLE = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
 
@@ -2209,6 +2292,113 @@ def tier_names(page: Page, figure: Locator, banded: set[str]) -> None:
             expect(group).to_be_visible()
 
 
+# Whether some of a focused control stands in the window of its diagram.
+IN_WINDOW = """control => {
+    const own = control.getBoundingClientRect();
+    const view = control.closest(".topology-viewport").getBoundingClientRect();
+    return own.width > 0 && own.height > 0 && own.left < view.right && own.right > view.left &&
+        own.top < view.bottom && own.bottom > view.top;
+}"""
+
+
+# How far to scroll a diagram to put a control just past its top, and how far it goes.
+SCROLL_PAST = """control => {
+    const view = control.closest(".topology-viewport");
+    const past = control.getBoundingClientRect().bottom - view.getBoundingClientRect().top;
+    return [Math.ceil(past) + 2, view.scrollHeight - view.clientHeight - view.scrollTop];
+}"""
+
+
+def wheel_diagram(page: Page, figure: Locator, distance: int) -> None:
+    """Turn the wheel over the diagram, wherever the page has moved it."""
+    viewport = figure.locator(".topology-viewport")
+    viewport.scroll_into_view_if_needed()
+    box = viewport.bounding_box()
+    assert box
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.wheel(0, distance)
+
+
+def tab_visits(page: Page, figure: Locator, controls: list[Locator]) -> None:
+    """Tab from the canvas visits these controls in order, each in sight, and no other."""
+    canvas = figure.get_by_role("group", name=re.compile(r"^Logical topology\."))
+    canvas.evaluate("canvas => canvas.focus({ preventScroll: true })")
+    for control in controls:
+        page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+        page.evaluate(SETTLE)
+        assert control.evaluate(IN_WINDOW)
+    page.keyboard.press("Tab")
+    expect(figure.locator(".topology-band-control:focus")).to_have_count(0)
+
+
+def band_tab_order(page: Page) -> None:
+    """Tab passes a control moved or scrolled out of the window and finds it on return.
+
+    Starts where declared_rows ends, every band open after Fit, and ends there too.
+    """
+    figure = page.locator('figure[data-layer="logical"]')
+    canvas = figure.get_by_role("group", name=re.compile(r"^Logical topology\."))
+    zoom = figure.get_by_role("button", name="Zoom in", exact=True)
+    fit = figure.get_by_role("button", name="Fit topology", exact=True)
+    upper, lower = (band_control(figure, *block) for block in BLOCKS)
+    opened = composition(page, figure)
+    tab_visits(page, figure, [upper, lower])
+
+    # Zooming in moves the caption row of the upper block past the top of the canvas and
+    # the block itself past the bottom, while the lower one keeps a place for its control.
+    # A control that is not shown has no role, so it is not found.
+    for _ in range(10):
+        zoom.click()
+        if lower.is_visible() and not upper.is_visible():
+            break
+    expect(upper).to_have_count(0)
+    expect(lower).to_be_visible()
+    tab_visits(page, figure, [lower])
+
+    # The arrows pan that caption row back into the window, and Tab reaches it again.
+    canvas.focus()
+    for _ in range(60):
+        page.keyboard.press("ArrowUp")
+        if upper.is_visible():
+            break
+    expect(upper).to_be_visible()
+    tab_visits(page, figure, [item for item in (upper, lower) if item.is_visible()])
+
+    # Panned away while focused, it leaves the focus to the canvas.
+    upper.focus()
+    for _ in range(60):
+        page.keyboard.press("ArrowDown")
+        if not upper.is_visible():
+            break
+    expect(upper).to_have_count(0)
+    expect(canvas).to_be_focused()
+
+    fit.click()
+    assert composition(page, figure) == opened
+    tab_visits(page, figure, [upper, lower])
+
+    # In a low window the diagram scrolls. Scrolled past the upper control, Tab goes to
+    # the lower one alone; scrolled back, it stops at both.
+    size = page.viewport_size
+    assert size
+    page.set_viewport_size({"width": size["width"], "height": 400})
+    fit.click()
+    page.evaluate(SETTLE)
+    past, room = upper.evaluate(SCROLL_PAST)
+    assert 0 < past <= room, (past, room)
+    wheel_diagram(page, figure, past)
+    expect(upper).to_have_attribute("tabindex", "-1")
+    expect(lower).to_have_attribute("tabindex", "0")
+    tab_visits(page, figure, [lower])
+    wheel_diagram(page, figure, -past)
+    expect(upper).to_have_attribute("tabindex", "0")
+    tab_visits(page, figure, [upper, lower])
+    page.set_viewport_size(size)
+    fit.click()
+    assert composition(page, figure) == opened
+
+
 def declared_rows_names(page: Page) -> None:
     """Names stay reachable, frames keep their members and labels return on a new show.
 
@@ -2216,24 +2406,27 @@ def declared_rows_names(page: Page) -> None:
     """
     figure = page.locator('figure[data-layer="logical"]')
     fit = figure.get_by_role("button", name="Fit topology", exact=True)
-    bands = figure.locator(".topology-band")
     opened = composition(page, figure)
     assert opened["texts"] and not opened["banded"], opened
     tier_names(page, figure, set())
     frames_hold_members(figure)
 
     # The wires of each complete block, by the families of their ends.
-    banded = set()
-    for item, _, _ in figure.evaluate(OBJECT_NAMES):
-        kind, _, *ends = json.loads(item)
-        families = {end.partition("[")[0] for end in ends}
-        if kind == "wire" and any(families == set(block) for block in BLOCKS):
-            banded.add(item)
+    banded = set().union(*(block_wires(figure, block) for block in BLOCKS))
     assert len(banded) == sum(TIERS[a][1] * TIERS[b][1] for a, b in BLOCKS), banded
 
-    bands.evaluate_all(
-        "bands => bands.forEach(band => band.removeAttribute('data-expanded'))"
-    )
+    # The keyboard closes both: Tab reaches each control after the canvas, Enter and
+    # Space close it again and the focus stays on it.
+    upper, lower = (band_control(figure, *block) for block in BLOCKS)
+    figure.get_by_role("group", name=re.compile(r"^Logical topology\.")).focus()
+    for control, key in ((upper, "Enter"), (lower, " ")):
+        page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+        for index, other in enumerate((upper, lower)):
+            expect(band_mark(figure, index)).to_be_visible(visible=other is control)
+        page.keyboard.press(key)
+        expect(control).to_have_attribute("aria-expanded", "false")
+        expect(control).to_be_focused()
     fit.click()
     closed = composition(page, figure)
     assert set(closed["banded"]) == banded, closed["banded"]
@@ -2249,15 +2442,84 @@ def declared_rows_names(page: Page) -> None:
     expect(plane).to_have_attribute("transform", fitted or "")
     assert composition(page, figure) == closed
 
-    bands.evaluate_all(
-        "bands => bands.forEach(band => band.setAttribute('data-expanded', 'true'))"
-    )
+    # The pointer and Enter open them again to the same composition.
+    upper.click()
+    lower.focus()
+    page.keyboard.press("Enter")
+    expect(lower).to_be_focused()
+    for control in (upper, lower):
+        expect(control).to_have_attribute("aria-expanded", "true")
     fit.click()
     assert composition(page, figure) == opened
     # Last, since reaching an object may scroll the page: every drawn wire and node,
     # its text shown or hidden, takes the pointer itself.
     for item, _, _ in figure.evaluate(OBJECT_NAMES):
         hover_object(page, figure.locator(f"[data-object-id={json.dumps(item)}]"))
+
+
+def band_actions(page: Page) -> None:
+    """A drag from a fill pans, a selected node keeps its wires over its closed band and
+    a focused control keeps the focus across a new width.
+
+    Starts where declared_rows_names ends, every band open.
+    """
+    figure = page.locator('figure[data-layer="logical"]')
+    fit = figure.get_by_role("button", name="Fit topology", exact=True)
+    plane = figure.locator('g[data-plane="logical"]')
+    upper = band_control(figure, *BLOCKS[0])
+    upper.focus()
+    page.keyboard.press("Enter")
+    expect(upper).to_have_attribute("aria-expanded", "false")
+
+    # A drag that starts on the closed fill moves the camera and leaves the band closed.
+    fitted = plane.get_attribute("transform")
+    box = figure.locator(".topology-band-fill").first.bounding_box()
+    assert box
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 40, y, steps=4)
+    page.mouse.up()
+    expect(plane).not_to_have_attribute("transform", fitted or "")
+    expect(upper).to_have_attribute("aria-expanded", "false")
+    fit.click()
+    expect(plane).to_have_attribute("transform", fitted or "")
+
+    # The selected node keeps its own wires of the closed block drawn; the rest hide.
+    node = glyph(page, "logical", "node", "top[1]")
+    point = node.evaluate(OBJECT_POINT)
+    assert point
+    page.mouse.click(point["x"], point["y"])
+    expect(node).to_have_attribute("data-selected", "")
+    block = block_wires(figure, BLOCKS[0])
+    own = {item for item in block if "top[1]" in json.loads(item)[2:]}
+    assert len(own) == TIERS["mid"][1], own
+    assert banded_wires(figure) == block - own
+    # The control opens and, pressed again where it now shows its first line, closes the
+    # band; the selection and the same wires stay.
+    upper.click()
+    expect(upper).to_have_attribute("aria-expanded", "true")
+    assert not banded_wires(figure)
+    control_shows(upper, 1)
+    upper.click()
+    expect(upper).to_have_attribute("aria-expanded", "false")
+    expect(node).to_have_attribute("data-selected", "")
+    assert banded_wires(figure) == block - own
+
+    # A new width lays the rows out again (1280 px wide at the start, then 1024): the
+    # control drawn anew takes the focus back with its state, and Enter still opens it.
+    upper.focus()
+    drawn = upper.element_handle()
+    size = page.viewport_size
+    assert size and size["width"] == 1280, size
+    page.set_viewport_size({"width": 1024, "height": size["height"]})
+    page.wait_for_function("control => !control.isConnected", arg=drawn)
+    expect(upper).to_be_focused()
+    expect(upper).to_have_attribute("aria-expanded", "false")
+    expect(node).to_have_attribute("data-selected", "")
+    page.keyboard.press("Enter")
+    expect(upper).to_have_attribute("aria-expanded", "true")
+    page.set_viewport_size(size)
 
 
 def scoped_loads(page: Page) -> None:
@@ -2908,9 +3170,13 @@ def main() -> None:
         tiers = publish_declared_tiers(root / "declared-tiers-project")
         with workspace(browser, entrypoint, root / "declared-tiers", tiers) as page:
             declared_rows(page)
+            band_tab_order(page)
             declared_rows_names(page)
-        print("PASS declared tiers as rows with bands opened by attribute", flush=True)
+            band_actions(page)
+        print("PASS declared tiers as rows with bands opened by pointer", flush=True)
+        print("PASS Tab passes band controls out of sight", flush=True)
         print("PASS declared tiers keep names, frame members and labels", flush=True)
+        print("PASS band controls keep selection, camera and focus", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(
