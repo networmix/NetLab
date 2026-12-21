@@ -442,7 +442,7 @@ export function createPreview({ button, signal, reveal }) {
     content.hidden = false;
     // The whole model is searched only where the view can omit objects.
     modelSearch.hidden = !focused;
-    const graph = projectDrawing(topology, topology.demands[0]?.sources[0], null, index.wireLabels);
+    const graph = projectDrawing(topology, topology.demands[0]?.sources[0], null, index.wireLabels, reply);
     const drawing = { graph, index, mode: navigation.mode, demandEnds: [], physicalCount: navigation.counts.physical };
     if (camera) {
       scene.restore({ frame: drawing, view: scene.getView(), ref: index.objects.has(selected) ? keyRef(selected) : null, camera });

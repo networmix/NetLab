@@ -240,8 +240,8 @@ function demandEndpoints(demand) {
 function caseSceneFrame(payload, index, demandName) {
   const { topology, navigation } = payload;
   const demand = index.objects.get(objectKey("demand", demandName))?.value;
-  const graph = projectDrawing(topology, demand?.sources[0], payload.loads, index.wireLabels);
-  return { graph, index, mode: navigation.mode,
+  const graph = projectDrawing(topology, demand?.sources[0], payload.loads, index.wireLabels, payload);
+  return { graph, index, mode: navigation.mode, causes: payload.causes.flatMap(({ ref }) => ref ? [refKey(ref)] : []),
     demandEnds: demandEndpoints(demand), physicalCount: navigation.counts.physical };
 }
 

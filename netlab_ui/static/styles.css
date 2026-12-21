@@ -310,6 +310,10 @@ a { color: var(--accent); }
 }
 
 .topology[data-layer="physical"] .topology-canvas { height: 212px; }
+/* A canvas with declared rows takes the size of its content; past the visible height it scrolls here. */
+.topology-viewport { overflow: auto; border-radius: 0 0 7px 7px; }
+.topology-viewport[data-rows] { scrollbar-gutter: stable; }
+.topology-ruler { visibility: hidden; }
 .topology-canvas.is-panning { cursor: grabbing; }
 .topology-canvas:focus-visible { outline-offset: -3px; }
 .topology-node {
@@ -372,6 +376,31 @@ a { color: var(--accent); }
   stroke-dasharray: 1 4;
   pointer-events: none;
 }
+[data-rows] { --topology-node-base: 0px; }
+.topology-frame { fill: none; stroke: #9fb4ae; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+.topology-heading { fill: var(--muted); }
+.topology-band-fill { fill: #667e7b; fill-opacity: .16; stroke: #667e7b; stroke-opacity: .4; stroke-width: 1;
+  vector-effect: non-scaling-stroke; }
+.topology-band[data-expanded="true"] > .topology-band-fill { display: none; }
+.topology-object[data-band-hidden] { display: none; }
+.topology-row-leader {
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.topology-key-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
+  padding: 6px 12px;
+  border-block-start: 1px solid var(--line);
+  list-style: none;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.topology-key-mark { font-weight: 750; }
 .topology-route-leader {
   stroke: var(--accent);
   stroke-width: 1;

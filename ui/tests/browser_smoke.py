@@ -233,6 +233,45 @@ def glyph(page: Page, layer: str, *identity: str) -> Locator:
     return page.locator(f'figure[data-layer="{layer}"] [data-object-id={value}]')
 
 
+# A point where the browser finds the object itself, in whole CSS px: the pointer
+# area of its wire or disc, with half its stroke, within the visible part of its
+# viewport, from the middle outwards; the first such point ends the search.
+OBJECT_POINT = """group => {
+    const hit = group.querySelector(":scope > .topology-hit, :scope > .topology-node-hit");
+    hit.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const m = hit.getScreenCTM();
+    const pad = parseFloat(getComputedStyle(hit).strokeWidth) *
+        Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)) / 2;
+    const shape = hit.getBoundingClientRect();
+    const view = group.closest(".topology-viewport").getBoundingClientRect();
+    const outward = (low, high) => {
+        const from = Math.ceil(low), to = Math.floor(high), middle = (from + to) / 2;
+        return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
+            .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+    };
+    const xs = outward(Math.max(shape.left - pad, view.left, 0),
+        Math.min(shape.right + pad, view.right, innerWidth - 1));
+    for (const y of outward(Math.max(shape.top - pad, view.top, 0),
+        Math.min(shape.bottom + pad, view.bottom, innerHeight - 1))) {
+        for (const x of xs) {
+            if (document.elementFromPoint(x, y)?.closest("[data-object-id]") === group) {
+                return { x, y };
+            }
+        }
+    }
+    return null;
+}"""
+
+
+def hover_object(page: Page, item: Locator) -> None:
+    """The pointer reaches the object itself, so the browser shows its title."""
+    point = item.evaluate(OBJECT_POINT)
+    assert point, f"No point of {item} reaches the object"
+    page.mouse.move(point["x"], point["y"])
+    assert item.evaluate("group => group.matches(':hover')"), item
+    page.mouse.move(0, 0)
+
+
 def shared_cases(page: Page) -> None:
     variant = page.get_by_role("combobox", name="Run variant", exact=True)
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
@@ -257,8 +296,12 @@ def shared_cases(page: Page) -> None:
         assert set(buttons.all_text_contents()) == {"duct", *down}
 
         if name == "shared":
-            objects.select_option(label="duct")
             duct = glyph(page, "physical", "physical", "duct")
+            # Its text is its whole address, yet the unselected wire keeps its name
+            # for hover, which stays when the text is hidden.
+            expect(duct.locator(":scope > title")).to_have_text("duct")
+            hover_object(page, duct)
+            objects.select_option(label="duct")
             expect(duct).to_have_attribute("data-selected", "")
             for link, end in (("a", "PoP1"), ("b", "PoP2")):
                 wire = glyph(page, "logical", "wire", link, "DC1", end)
@@ -1969,6 +2012,254 @@ def publish_scoped_loads(project: Path) -> Path:
     return publication
 
 
+TIERS = {"top": (1, 2), "mid": (19, 3), "low": (10**9, 2), "edge": (2**53 + 1, 2)}
+
+
+def publish_declared_tiers(project: Path) -> Path:
+    """Four declared tiers, two complete blocks between neighbours and one sparse pair."""
+    project.mkdir()
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "network:",
+        "  nodes:",
+        *(
+            f"    {name}: {{count: {count}, attrs: {{tier: {tier}}}}}"
+            for name, (tier, count) in TIERS.items()
+        ),
+        "  links:",
+        "    upper: {ends: [top, mid], capacity: 10}",
+        "    lower: {ends: [mid, low], capacity: 10}",
+        "    tail: {ends: ['low[1]', 'edge[1]'], capacity: 10}",
+        "domains:",
+        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
+        "demands:",
+        "  across: {source: 'top[1]', destination: 'edge[1]', rate: 1}",
+        "questions:",
+        "  reach: {type: placement, demands: across}",
+    ]
+    source = project / "tiers.yaml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    publication = project / "tiers.run.json"
+    job = ModelJob("declared-tiers", source, publication, workers=1, timeout=30)
+    run_jobs((job,), inputs=(source,))
+    record = read_run(publication)
+    assert record.status == "completed" and record.model is not None
+    assert len(record.model.links) == 6 + 6 + 1
+    return publication
+
+
+def declared_rows(page: Page) -> None:
+    """Declared tiers draw as rows: column order, frames, bands opened by attribute, keys."""
+    figure = page.locator('figure[data-layer="logical"]')
+    expect(figure.locator(".topology-viewport[data-rows]")).to_have_count(1)
+    # Columns follow the tiers exactly, past 2^53 included.
+    columns = [
+        glyph(page, "logical", "node", f"{name}[1]")
+        .locator("circle.topology-node")
+        .bounding_box()
+        for name in TIERS
+    ]
+    assert all(columns)
+    xs = [box["x"] for box in columns if box]
+    assert xs == sorted(xs) and len(set(xs)) == len(xs), xs
+    for name, (_, count) in TIERS.items():
+        expect(
+            figure.locator(".topology-heading").filter(has_text=f"{name} ({count})")
+        ).to_be_visible()
+    expect(figure.locator(".topology-frame")).to_have_count(len(TIERS))
+    # Two complete blocks become bands; the single tail wire stays drawn.
+    bands = figure.locator(".topology-band")
+    expect(bands).to_have_count(2)
+    # The caption states the block from the data; its full text is also the title.
+    expect(bands.locator("title")).to_have_text(
+        [re.compile(r"^2 × 3, all 6 pairs · "), re.compile(r"^3 × 2, all 6 pairs · ")]
+    )
+    tail = figure.locator(".topology-object[data-object-id*='\"tail\"']")
+    expect(tail).to_have_count(1)
+    expect(tail).not_to_have_attribute("data-band-hidden", "")
+    hidden = figure.locator(".topology-object[data-band-hidden]")
+    assert hidden.count() > 0
+    # The stand opens every band by attribute; Fit lays the text out again.
+    bands.evaluate_all(
+        "bands => bands.forEach(band => band.setAttribute('data-expanded', 'true'))"
+    )
+    figure.get_by_role("button", name="Fit topology", exact=True).click()
+    expect(hidden).to_have_count(0)
+    expect(figure.locator(".topology-band-fill").first).to_be_hidden()
+    # Every key mark has its row in the list below the same figure.
+    keys = figure.locator(".topology-key-list li")
+    for index in range(keys.count()):
+        expect(keys.nth(index)).to_be_visible()
+
+
+# The complete blocks of publish_declared_tiers, which close into bands.
+BLOCKS = (("top", "mid"), ("mid", "low"))
+
+SETTLE = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+# Every text of the figure in document order with its owner, its letters and whether
+# it is hidden, the objects under closed bands and the rows of the key list.
+COMPOSITION = """figure => ({
+    texts: [...figure.querySelectorAll(".topology-label")].map(text => [
+        text.closest("[data-object-id]")?.dataset.objectId ?? null,
+        text.firstChild.nodeValue,
+        text.hasAttribute("data-label-hidden"),
+    ]),
+    banded: [...figure.querySelectorAll("[data-band-hidden]")]
+        .map(group => group.dataset.objectId).sort(),
+    keys: [...figure.querySelectorAll(".topology-key-list li")].map(row => row.textContent),
+})"""
+
+OBJECT_NAMES = """figure => [...figure.querySelectorAll("[data-object-id]")].map(group => [
+    group.dataset.objectId,
+    group.querySelector(":scope > title")?.textContent ?? null,
+    group.hasAttribute("data-band-hidden"),
+])"""
+
+FRAME_MEMBERS = """figure => {
+    const box = item => {
+        const { left, top, right, bottom } = item.getBoundingClientRect();
+        return [left, top, right, bottom];
+    };
+    return {
+        frames: [...figure.querySelectorAll(".topology-frame")].map(box),
+        nodes: [...figure.querySelectorAll("[data-object-id]")]
+            .filter(group => group.querySelector(":scope > circle.topology-node"))
+            .map(group => [JSON.parse(group.dataset.objectId)[1],
+                box(group.querySelector(":scope > circle.topology-node"))]),
+        headings: [...figure.querySelectorAll(".topology-heading")].map(text => [
+            text.firstChild.nodeValue, text.hasAttribute("data-label-hidden"), box(text)]),
+    };
+}"""
+
+
+def composition(page: Page, figure: Locator) -> dict:
+    page.evaluate(SETTLE)
+    return figure.evaluate(COMPOSITION)
+
+
+def frames_hold_members(figure: Locator) -> None:
+    """Each frame holds exactly its tier's nodes; its whole heading meets it and no other."""
+    found = figure.evaluate(FRAME_MEMBERS)
+
+    def inside(box: list[float], frame: list[float]) -> bool:
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        return frame[0] < x < frame[2] and frame[1] < y < frame[3]
+
+    def meets(a: list[float], b: list[float]) -> bool:
+        return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+    members = [
+        {name for name, box in found["nodes"] if inside(box, f)}
+        for f in found["frames"]
+    ]
+    expected = {
+        name: {f"{name}[{index + 1}]" for index in range(count)}
+        for name, (_, count) in TIERS.items()
+    }
+    assert sorted(map(sorted, members)) == sorted(map(sorted, expected.values())), (
+        members
+    )
+    headings = sorted(found["headings"])
+    assert [text for text, _, _ in headings] == sorted(
+        f"{name} ({count})" for name, (_, count) in TIERS.items()
+    ), headings
+    for text, hidden, box in headings:
+        assert not hidden, text
+        name = text.partition(" (")[0]
+        own = members.index(expected[name])
+        touched = [index for index, f in enumerate(found["frames"]) if meets(box, f)]
+        assert touched == [own], (text, touched)
+
+
+def tier_names(page: Page, figure: Locator, banded: set[str]) -> None:
+    """Each drawn object keeps its name in its title and once in the object list, by ref.
+
+    Only the wires of the complete blocks hide under closed bands; text hidden for
+    lack of room leaves its object drawn.
+    """
+    drawn = figure.evaluate(OBJECT_NAMES)
+    ids = [item for item, _, _ in drawn]
+    assert len(ids) == len(set(ids)), ids
+    assert {item for item, _, hidden in drawn if hidden} == banded
+    picker = page.get_by_role("combobox", name="Topology objects", exact=True)
+    options = picker.evaluate(
+        "select => [...select.options].filter(option => option.value)"
+        ".map(option => [option.value, option.text, option.parentElement.label])"
+    )
+    listed = [
+        (value, text) for value, text, kind in options if kind in {"Node", "Link"}
+    ]
+    assert sorted(value for value, _ in listed) == sorted(ids), listed
+    kinds = {"node": "Node", "wire": "Link"}
+    for item, title, hidden in drawn:
+        ref = json.loads(item)
+        assert [(text, kind) for value, text, kind in options if value == item] == [
+            (title, kinds[ref[0]])
+        ], (item, title)
+        # A node is named by its address, a wire starts with its own.
+        if ref[0] == "node":
+            assert title == ref[1], (item, title)
+        else:
+            assert title.startswith(ref[1]), (item, title)
+        group = figure.locator(f"[data-object-id={json.dumps(item)}]")
+        if hidden:
+            expect(group).to_be_hidden()
+        else:
+            expect(group).to_be_visible()
+
+
+def declared_rows_names(page: Page) -> None:
+    """Names stay reachable, frames keep their members and labels return on a new show.
+
+    Starts where declared_rows ends, every band open after Fit, and ends there too.
+    """
+    figure = page.locator('figure[data-layer="logical"]')
+    fit = figure.get_by_role("button", name="Fit topology", exact=True)
+    bands = figure.locator(".topology-band")
+    opened = composition(page, figure)
+    assert opened["texts"] and not opened["banded"], opened
+    tier_names(page, figure, set())
+    frames_hold_members(figure)
+
+    # The wires of each complete block, by the families of their ends.
+    banded = set()
+    for item, _, _ in figure.evaluate(OBJECT_NAMES):
+        kind, _, *ends = json.loads(item)
+        families = {end.partition("[")[0] for end in ends}
+        if kind == "wire" and any(families == set(block) for block in BLOCKS):
+            banded.add(item)
+    assert len(banded) == sum(TIERS[a][1] * TIERS[b][1] for a, b in BLOCKS), banded
+
+    bands.evaluate_all(
+        "bands => bands.forEach(band => band.removeAttribute('data-expanded'))"
+    )
+    fit.click()
+    closed = composition(page, figure)
+    assert set(closed["banded"]) == banded, closed["banded"]
+    tier_names(page, figure, banded)
+    frames_hold_members(figure)
+
+    # A new show after a zoom repeats the placement; Fit brings back the same labels.
+    plane = figure.locator('g[data-plane="logical"]')
+    fitted = plane.get_attribute("transform")
+    figure.get_by_role("button", name="Zoom in", exact=True).click()
+    expect(plane).not_to_have_attribute("transform", fitted or "")
+    fit.click()
+    expect(plane).to_have_attribute("transform", fitted or "")
+    assert composition(page, figure) == closed
+
+    bands.evaluate_all(
+        "bands => bands.forEach(band => band.setAttribute('data-expanded', 'true'))"
+    )
+    fit.click()
+    assert composition(page, figure) == opened
+    # Last, since reaching an object may scroll the page: every drawn wire and node,
+    # its text shown or hidden, takes the pointer itself.
+    for item, _, _ in figure.evaluate(OBJECT_NAMES):
+        hover_object(page, figure.locator(f"[data-object-id={json.dumps(item)}]"))
+
+
 def scoped_loads(page: Page) -> None:
     """Choose the seventeenth scope, read one wire there and keep frame and demand."""
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
@@ -2613,6 +2904,13 @@ def main() -> None:
         with workspace(browser, entrypoint, root / "scoped-loads", scoped) as page:
             scoped_loads(page)
         print("PASS seventeenth load scope kept across frames", flush=True)
+
+        tiers = publish_declared_tiers(root / "declared-tiers-project")
+        with workspace(browser, entrypoint, root / "declared-tiers", tiers) as page:
+            declared_rows(page)
+            declared_rows_names(page)
+        print("PASS declared tiers as rows with bands opened by attribute", flush=True)
+        print("PASS declared tiers keep names, frame members and labels", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(
