@@ -20,6 +20,7 @@ from ._view_graph import (
     Graph,
     Ref,
     WireKey,
+    cause_target,
     ref_json,
 )
 from ._view_groups import group_json
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
     from .plan import StudyPlan
     from .results import Case, Outcome, Run, TimeDelivery, TimeRun
     from .study import StudyReport
-    from .topology import Topology, _WireTable
+    from .topology import Topology
 
 _T = TypeVar("_T")
 _FACT_PREVIEW_LIMIT = 96
@@ -356,23 +357,6 @@ def _element(element: Mapping) -> dict:
     raise ValueError(f"Unknown element reference: {element!r}")
 
 
-def _cause_target(element: Mapping, topology: Topology) -> tuple[dict | None, Any]:
-    """Name the one node, physical object or wire of a cause, and its direction."""
-    for kind in ("node", "physical"):
-        if kind in element:
-            return ref_json((kind, element[kind])), None
-    if "link" not in element:
-        return None, None
-    # The wire table owns the translation from Model link references.
-    wires = cast("_WireTable", topology.wires)
-    if "from" not in element:
-        return ref_json(("wire", wires.wire_id(element))), None
-    direction = wires.direction_id(element)
-    link, sender, receiver = direction
-    wire = direction if direction in wires else (link, receiver, sender)
-    return ref_json(("wire", wire)), list(direction)
-
-
 def _causes(causes: Iterable[Mapping], topology: Topology | None = None) -> list[dict]:
     """Serialize causes; with the case topology, add the object each one names."""
     result = []
@@ -382,7 +366,9 @@ def _causes(causes: Iterable[Mapping], topology: Topology | None = None) -> list
             "element": _element(cause["element"]),
         }
         if topology is not None:
-            item["ref"], item["direction"] = _cause_target(cause["element"], topology)
+            ref, direction = cause_target(cause["element"], topology)
+            item["ref"] = None if ref is None else ref_json(ref)
+            item["direction"] = None if direction is None else list(direction)
         result.append(item)
     return result
 
@@ -660,7 +646,7 @@ def case_view(
             outcome, case, offset, None, causes=_causes(case.causes, base)
         )
         if view["loads"]["status"] == "observed":
-            view["loads"] = load_reading(case, base, None, selected, None)
+            view["loads"] = load_reading(case.loads, base, None, selected, None)
         return view
     graph = Graph(topology(case.model))
     return _case_frame(
@@ -1058,7 +1044,7 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
 
     graph = Graph(topology(model))
     view = _frame_view(
-        graph, graph.base, _preview_frame(graph, graph.focus(focus)), None
+        graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
     )
     return _bounded({**view, "locations": _preview_locations(model, view["topology"])})
 
@@ -1088,14 +1074,23 @@ def _bounded(response: dict) -> dict:
 
 
 def _frame_view(
-    graph: Graph, topology: Topology, frame: Frame, resolved: WireKey | None
+    graph: Graph,
+    topology: Topology,
+    frame: Frame,
+    resolved: WireKey | None,
+    loads: Mapping | None,
 ) -> dict:
-    """Render a frame's topology, groups, parallels and navigation with counts."""
+    """Render a frame's topology, groups, parallels and navigation with counts.
+
+    ``loads`` holds the selected scope's direction loads, or None without one.
+    """
     state = graph.state(topology)
     view = _topology_view(
         topology, graph=graph, frame=frame, state=state, resolved=resolved
     )
-    groups, parallels = graph.groups.frame(graph.base, frame, state)
+    groups, parallels, links = graph.groups.frame(graph.base, frame, state, loads)
+    for node in view["nodes"]:
+        node["between"] = links.get(node["address"], [])
     focus = frame.focus
     navigation = {
         "mode": frame.mode,
@@ -1463,22 +1458,32 @@ def _case_read(
     overlay: Topology,
     selected: Ref | None,
     scope: tuple[str, str] | None,
-) -> tuple[Frame, _CaseWindow, dict]:
-    """Read a case in its frame; load rows fill the remaining case budget."""
+) -> tuple[Frame, _CaseWindow, dict, Mapping | None]:
+    """Read a case in its frame; load rows fill the remaining case budget.
+
+    Also return the direction loads of the scope that the reading selected.
+    """
     from ._case_facts import load_reading
 
     frame, window, detail = _case_choice(
         outcome, case, offset, graph, overlay, selected
     )
+    selected_loads = None
     if detail["loads"]["status"] == "observed":
         used = _encoded_size({**detail, "loads": None}, _PAGE_BYTES)
         budget = 0 if used is None else _PAGE_BYTES - used + len("null")
         focus = None if selected is None else ref_json(selected)
-        detail["loads"] = load_reading(case, graph.base, frame, scope, budget, focus)
+        loads = case.loads
+        reading = load_reading(loads, graph.base, frame, scope, budget, focus)
+        detail["loads"] = reading
+        if reading["scope"] is not None:
+            selected_loads = loads[
+                reading["scope"]["kind"], reading["scope"]["address"]
+            ]
     # Only the readings that cannot continue on evidence pages remain here.
     if _encoded_size(detail, _PAGE_BYTES) is None:
         raise ValueError("The case readings exceed the 768 KiB response size limit")
-    return frame, window, detail
+    return frame, window, detail, selected_loads
 
 
 def _case_frame(
@@ -1497,11 +1502,11 @@ def _case_frame(
     selected = graph.focus(focus)
     if resolve_delay and (selected is None or selected[0] != "wire"):
         raise ValueError("Choose a wire to resolve its delay")
-    frame, window, detail = _case_read(
+    frame, window, detail, loads = _case_read(
         outcome, case, offset, graph, overlay, selected, scope
     )
     resolved = cast(WireKey, frame.focus[1]) if resolve_delay and frame.focus else None
-    view = _frame_view(graph, overlay, frame, resolved)
+    view = _frame_view(graph, overlay, frame, resolved, loads)
     view["navigation"]["omitted"].update(window.omitted)
     return _bounded({**detail, **view})
 

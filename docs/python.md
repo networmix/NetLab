@@ -363,9 +363,22 @@ cases, so one family at two sites forms two groups. Other nodes have
 
 Each entry in `groups` has the `key`, a `label` (the holder or the family
 pattern) and `members` with the model's `total` and the frame's `shown`.
-`inside` counts the frame's wires between members. `between` counts the
-frame's wires to each other group or ungrouped node. In a case both also
-count `down` and `partial` wires. They describe only wires in the frame.
+In a case, `members` also counts shown members that are `down` and those
+that a cause names (`causes`). `components` counts the connected parts of
+the frame's logical graph, over all its shown nodes and wires including
+failed ones, that hold the group's shown members. `inside` counts the
+frame's wires between members. `between` has one entry per other group or
+ungrouped node, with its group key or node reference as `key` and counts
+of the frame's wires to it, not the wires themselves. Each node of a frame
+has its own `between`, possibly empty, with one such entry per other
+group. Every such entry has the number of `wires` and, in a case, the
+wires that are `down` or `partial`, that have any consequence (`affected`,
+including lost circuits and drops) and that a cause names (`causes`, a
+direction naming its wire). `loaded` counts wires with a nonzero load in
+either direction in the selected scope and is null without one. All counts
+except `members.total` describe only the frame's nodes and wires and read
+every cause and direction, also those that the response leaves out. Case
+counts are null in a preview.
 
 `parallels` marks ×N. A `logical` entry has two or more model wires
 between one pair of nodes. A `physical` entry has two or more physical

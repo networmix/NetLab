@@ -102,13 +102,19 @@ class Groups:
         return key
 
     def frame(
-        self, base: Topology, frame: Frame, state: CaseState | None
-    ) -> tuple[list[dict], list[dict]]:
-        """Summarize a frame's groups and parallels over its shown wires.
+        self,
+        base: Topology,
+        frame: Frame,
+        state: CaseState | None,
+        loads: Mapping | None,
+    ) -> tuple[list[dict], list[dict], dict[str, list[dict]]]:
+        """Summarize a frame's groups, parallels and node links to other groups.
 
-        Member and parallel totals count the whole model. Wire counts and
-        capacities describe shown wires only. Without a case, the down and
-        partial counts are null.
+        Member and parallel totals count the whole model. Every other count
+        describes the frame's shown nodes and wires. Without a case, the case
+        counts are null. ``loads`` are the selected scope's direction loads;
+        without them ``loaded`` is null. A group's components are those of
+        the shown logical graph, failed wires included, that hold its members.
         """
         visible = frame.visible
 
@@ -123,35 +129,87 @@ class Groups:
                 "partial": sum(wire in state.partial for wire in wires),
             }
 
+        loaded: dict[WireKey, None] = {}
+
         def counts(wires: list[WireKey]) -> dict:
-            return {"wires": len(wires), **states(wires)}
+            view = {"wires": len(wires), **states(wires)}
+            if state is None:
+                view.update(affected=None, causes=None)
+            else:
+                named = state.cause_refs
+                view["affected"] = sum(
+                    ("wire", wire) in state.affected for wire in wires
+                )
+                view["causes"] = sum(("wire", wire) in named for wire in wires)
+            view["loaded"] = (
+                None if loads is None else sum(wire in loaded for wire in wires)
+            )
+            return view
+
+        # One union-find over the shown logical graph gives every group's components.
+        parent: dict[str, str] = {}
+
+        def root(node: str) -> str:
+            parent.setdefault(node, node)
+            while parent[node] != node:
+                grandparent = parent[parent[node]]
+                parent[node] = grandparent
+                node = grandparent
+            return node
 
         # Shown members, wires inside, and wires to each other group or node.
-        groups: dict[GroupKey, tuple[list[int], list[WireKey], dict]] = {}
+        groups: dict[GroupKey, tuple[list[str], list[WireKey], dict]] = {}
         for address in shown("node", base.nodes):
             key = self.key.get(address)
             if key is not None:
-                groups.setdefault(key, ([0], [], {}))[0][0] += 1
+                groups.setdefault(key, ([], [], {}))[0].append(cast(str, address))
+        # Each node's wires to every group other than its own.
+        links: dict[str, dict[GroupKey, list[WireKey]]] = {}
         logical: dict[tuple[str, str], list[WireKey]] = {}
         for wire in shown("wire", base.wires):
             ends = wire[1:]
+            parent[root(ends[0])] = root(ends[1])
+            if loads is not None and any(
+                loads[direction.load_key].amount
+                for direction in base.wire_summary(wire).directions
+            ):
+                loaded[wire] = None
             keys = [self.key.get(end) for end in ends]
             if keys[0] is not None and keys[0] == keys[1]:
                 groups[keys[0]][1].append(wire)
             else:
                 for side, key in enumerate(keys):
+                    other = keys[1 - side]
                     if key is not None:
-                        other = keys[1 - side] or ("node", ends[1 - side])
-                        groups[key][2].setdefault(other, []).append(wire)
+                        target = other or ("node", ends[1 - side])
+                        groups[key][2].setdefault(target, []).append(wire)
+                    if other is not None:
+                        links.setdefault(ends[side], {}).setdefault(other, []).append(
+                            wire
+                        )
             pair = _pair(*ends)
             if pair in self.wires:
                 logical.setdefault(pair, []).append(wire)
+
+        def members(key: GroupKey, present: list[str]) -> dict:
+            view: dict[str, int | None] = {
+                "total": self.members[key],
+                "shown": len(present),
+            }
+            if state is None:
+                view.update(down=None, causes=None)
+            else:
+                named = state.cause_refs
+                view["down"] = sum(node in state.nodes_down for node in present)
+                view["causes"] = sum(("node", node) in named for node in present)
+            return view
 
         group_views = [
             {
                 "key": group_json(key),
                 "label": key[0] if key[1] is None else key[1],
-                "members": {"total": self.members[key], "shown": members[0]},
+                "members": members(key, present),
+                "components": len({root(node) for node in present}),
                 "inside": counts(inside),
                 "between": [
                     {
@@ -163,8 +221,15 @@ class Groups:
                     for other, wires in between.items()
                 ],
             }
-            for key, (members, inside, between) in groups.items()
+            for key, (present, inside, between) in groups.items()
         ]
+        node_links = {
+            address: [
+                {"key": group_json(key), **counts(wires)}
+                for key, wires in others.items()
+            ]
+            for address, others in links.items()
+        }
         parallels = []
         for pair, wires in logical.items():
             model_wires = self.wires[pair]
@@ -211,7 +276,7 @@ class Groups:
                     "partial": None,
                 }
             )
-        return group_views, parallels
+        return group_views, parallels, node_links
 
     def estimate(self, base: Topology, strings: Callable[[Iterable], int]) -> int:
         """Bound the encoded groups, parallels and node keys of the full frame."""
@@ -219,21 +284,29 @@ class Groups:
         def key_size(key: GroupKey) -> int:
             return 48 + strings(key)
 
-        # A node's key field, then each group's key, label and counts.
+        # A full frame has at most 1024 objects, so a count has at most four
+        # digits, as long as "null". Each field below is its name, separators
+        # and four characters.
+        # A node's key field and its between list, then each group's key,
+        # label, five member and component counts and six inside counts.
         size = sum(16 + key_size(self.key[address]) for address in self.key)
-        size += 13 * len(base.nodes)
-        size += sum(192 + 2 * key_size(key) for key in self.members)
+        size += 27 * len(base.nodes)
+        size += sum(288 + 2 * key_size(key) for key in self.members)
         for wire in base.wires:
             ends = wire[1:]
             keys = [self.key.get(end) for end in ends]
             for side, key in enumerate(keys):
                 other = keys[1 - side]
                 if key is not None:
-                    size += 64 + (
+                    # An entry of the group's between list with six counts.
+                    size += 112 + (
                         32 + strings((ends[1 - side],))
                         if other is None
                         else key_size(other)
                     )
+                if other is not None and other != key:
+                    # The node's entry towards the other group, with six counts.
+                    size += 112 + key_size(other)
         for wires in self.wires.values():
             # Ends, two senders with their exact sums, counts and the flag.
             size += 384 + 2 * strings(wires[0][1:])

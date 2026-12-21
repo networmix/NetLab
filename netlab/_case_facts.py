@@ -23,7 +23,7 @@ from .views import (
 
 if TYPE_CHECKING:
     from ._view_graph import Frame, Graph, WireKey
-    from .results import Case, Outcome, Quantity
+    from .results import Outcome, Quantity
     from .topology import DirectionSummary, Topology, WireSummary
 
 _T = TypeVar("_T")
@@ -161,7 +161,7 @@ def _directions(
 
 
 def load_reading(
-    case: Case,
+    loads: Mapping[tuple[str, str], Mapping],
     topology: Topology,
     frame: Frame | None,
     scope: tuple[str, str] | None,
@@ -174,8 +174,8 @@ def load_reading(
     together. Within a byte budget, at most 16 scopes and the directions that
     fit are included. The rest continue on the named evidence page; the scope
     page repeats the frame's ``focus`` to count the same directions.
+    ``loads`` are a case's direction loads by scope, as ``Case.loads`` gives.
     """
-    loads = case.loads
     _known_scope(loads, scope)
     keys = tuple(loads)
     if scope is None and len(keys) == 1:

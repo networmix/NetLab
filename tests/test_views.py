@@ -65,6 +65,7 @@ def test_preview_topology_view_of_a_prepared_model(tmp_path):
                 "role": None,
                 "tier": None,
                 "geo_location": None,
+                "between": [],
             }
             for node in full["nodes"]
         ],

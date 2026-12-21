@@ -11,6 +11,7 @@ from netlab_model import build_model
 
 from netlab import ModelJob, StaticSelection, read_run, run, run_jobs, topology, views
 from netlab._case_facts import fact_page
+from netlab._view_graph import cause_target
 from netlab.views import (
     RunExplorer,
     case_view,
@@ -171,6 +172,13 @@ def test_byte_budget_continues_directions_on_the_evidence_page(tmp_path, monkeyp
     _check_loads(loads)
     received = loads["coverage"]["received"]
     assert 0 < received < 192 and loads["value"] == complete[:received]
+    # The loaded direction hub[1] to leaf[41] is row 80, cut from the reading,
+    # yet the summaries count it.
+    assert received <= 80
+    assert frame["groups"] == whole["groups"]
+    assert frame["topology"]["nodes"] == whole["topology"]["nodes"]
+    (hubs,) = [group for group in frame["groups"] if group["label"] == "hub"]
+    assert [(item["wires"], item["loaded"]) for item in hubs["between"]] == [(96, 1)]
     detail = {
         key: value
         for key, value in frame.items()
@@ -224,6 +232,58 @@ def _scopes(count, rate=3):
             }
         },
     }
+
+
+def _paired_scopes():
+    """Two scopes, each over one wire from the family s to t[1]."""
+    return {
+        "units": {"rate": "Gb/s", "resolution": 1},
+        "network": {
+            "nodes": {"s": {"count": 2}, "t": {"count": 2}},
+            "links": {
+                f"l{i}": {"ends": [f"s[{i}]", "t[1]"], "capacity": 10} for i in (1, 2)
+            },
+        },
+        "domains": {f"d{i}": _forwarding([f"s[{i}]", "t[1]"]) for i in (1, 2)},
+        "demands": {
+            f"e{i}": {"source": f"s[{i}]", "destination": "t[1]", "rate": 3}
+            for i in (1, 2)
+        },
+        "questions": {"probe": {"type": "placement", "demands": ["e1", "e2"]}},
+    }
+
+
+def test_summaries_count_loads_of_the_selected_scope_only(tmp_path):
+    """С7: no scope gives null, a scope counts its own nonzero wires, zero is observed."""
+    published = _publish(tmp_path, "paired", _paired_scopes())
+    explorer = RunExplorer(published)
+
+    def loaded(view):
+        nodes = {node["address"]: node["between"] for node in view["topology"]["nodes"]}
+        (group,) = [group for group in view["groups"] if group["label"] == "s"]
+        return (
+            [item["loaded"] for item in group["between"]],
+            [item["loaded"] for name in ("s[1]", "s[2]") for item in nodes[name]],
+        )
+
+    unchosen = explorer.case("probe", 0)
+    assert unchosen["loads"]["scope"] is None
+    assert loaded(unchosen) == ([None], [None, None])
+    for index, expected in ((1, [1, 0]), (2, [0, 1])):
+        scope = {"kind": "domain", "address": f"d{index}"}
+        view = explorer.case("probe", 0, scope=scope)
+        assert loaded(view) == ([1], expected)
+        assert view["navigation"] == unchosen["navigation"]
+        live = case_view(
+            _live(_paired_scopes())["probe"], 0, include_topology=True, scope=scope
+        )
+        assert (live["groups"], live["topology"]) == (view["groups"], view["topology"])
+
+    # Without requested loads, nothing is observed.
+    model = build_model(_paired_scopes())
+    unrequested = case_view(run(model, workers=1)["probe"], 0, include_topology=True)
+    assert unrequested["loads"]["status"] == "not_requested"
+    assert loaded(unrequested) == ([None], [None, None])
 
 
 def test_each_scope_is_read_alone_and_the_choice_keeps_the_frame(tmp_path):
@@ -544,7 +604,7 @@ def test_causes_name_one_object_alike_in_frame_and_page(tmp_path, monkeypatch):
         "outside": 1,
     }
     base = topology(outcome.cases[0].model)
-    assert views._cause_target({"domain": "net"}, base) == (None, None)
+    assert cause_target({"domain": "net"}, base) == (None, None)
 
 
 def test_model_and_case_pages_share_one_path_and_check_arguments(tmp_path):

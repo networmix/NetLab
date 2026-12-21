@@ -14,7 +14,7 @@ from ._view_groups import Groups
 
 if TYPE_CHECKING:
     from .results import Case
-    from .topology import CaseEffects, Topology
+    from .topology import CaseEffects, Topology, _WireTable
 
 WireKey = tuple[str, str, str]
 Address = str | WireKey
@@ -39,6 +39,23 @@ def ref_json(ref: Ref) -> dict:
     }
 
 
+def cause_target(element: Mapping, base: Topology) -> tuple[Ref | None, WireKey | None]:
+    """Name the one node, physical object or wire of a cause, and its direction."""
+    for kind in ("node", "physical"):
+        if kind in element:
+            return (kind, element[kind]), None
+    if "link" not in element:
+        return None, None
+    # The wire table owns the translation from Model link references.
+    wires = cast("_WireTable", base.wires)
+    if "from" not in element:
+        return ("wire", wires.wire_id(element)), None
+    direction = wires.direction_id(element)
+    link, sender, receiver = direction
+    wire = direction if direction in wires else (link, receiver, sender)
+    return ("wire", wire), direction
+
+
 @dataclass(frozen=True, slots=True)
 class Frame:
     """The objects of one bounded answer: the full topology or a neighborhood."""
@@ -58,6 +75,7 @@ class CaseState:
     """Per-wire and per-node consequences of one case, read once per overlay."""
 
     def __init__(self, base: Topology, overlay: Topology) -> None:
+        self._base = base
         effects = cast("CaseEffects", overlay.effects)
         sides: dict[WireKey, tuple[dict[str, None], dict[str, None]]] = {}
 
@@ -111,6 +129,14 @@ class CaseState:
             for cause in self.causes
             if "physical" in cause["element"]
         )
+
+    @cached_property
+    def cause_refs(self) -> dict[Ref, None]:
+        """The objects that the full cause list names; a direction names its wire."""
+        targets = (
+            cause_target(cause["element"], self._base)[0] for cause in self.causes
+        )
+        return dict.fromkeys(ref for ref in targets if ref is not None)
 
     def state(self, key: WireKey) -> str:
         """Report down, partial or up by the down effect on each direction."""

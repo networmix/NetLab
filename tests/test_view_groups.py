@@ -1,14 +1,18 @@
 """Groups and parallel wires on one frame, and object rows read from the same input."""
 
+import json
+from collections import Counter
+
 import pytest
 from netlab_model import build_model
 
-from netlab import ModelJob, read_run, run, run_jobs, topology, views
+from netlab import ModelJob, StaticSelection, read_run, run, run_jobs, topology, views
 from netlab.views import (
     RunExplorer,
     case_view,
     objects,
     preview_topology_view,
+    topology_view,
 )
 
 _FORWARDING = {"net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}}
@@ -194,14 +198,39 @@ def _ids(page):
     ]
 
 
+def _check_counts(summary):
+    """A summary's case counts are within its shown wires; down and partial are affected."""
+    if summary["down"] is not None:
+        assert summary["down"] + summary["partial"] <= summary["affected"]
+    for name in ("affected", "causes", "loaded"):
+        assert summary[name] is None or 0 <= summary[name] <= summary["wires"]
+
+
 def _check_frame(view, model=None):
-    """Conditions 13 and 14: shown counts within totals; a full frame within its estimate."""
+    """Conditions 13 and 14: shown counts within totals; a full frame within its estimate.
+
+    Each group's wires to another group or node equal the node entries towards it.
+    """
     for group in view["groups"]:
         assert 0 < group["members"]["shown"] <= group["members"]["total"]
+        assert 1 <= group["components"] <= group["members"]["shown"]
     nodes = {node["address"]: node["group"] for node in view["topology"]["nodes"]}
     assert sum(group["members"]["shown"] for group in view["groups"]) == sum(
         key is not None for key in nodes.values()
     )
+    towards, links = Counter(), Counter()
+    for group in view["groups"]:
+        _check_counts(group["inside"])
+        for item in group["between"]:
+            _check_counts(item)
+            towards[json.dumps(group["key"]), json.dumps(item["key"])] += item["wires"]
+    for node in view["topology"]["nodes"]:
+        own = node["group"] or {"kind": "node", "id": node["address"]}
+        for item in node["between"]:
+            _check_counts(item)
+            assert item["key"] != node["group"]
+            links[json.dumps(item["key"]), json.dumps(own)] += item["wires"]
+    assert links == towards
     for parallel in view["parallels"]:
         counted = parallel["wires"]
         assert 0 < counted["shown"] <= counted["total"] and counted["total"] > 1
@@ -245,10 +274,27 @@ def test_both_forms_give_the_same_groups_and_frame(clos):
         ("plane/spine-plane[2]", None, "core"),
     }
     assert groups[pod]["label"] == "plane/pod[1]"
-    assert groups[pod]["members"] == {"total": 4, "shown": 4}
-    assert groups[pod]["inside"] == {"wires": 4, "down": 0, "partial": 0}
+    assert groups[pod]["members"] == {"total": 4, "shown": 4, "down": 0, "causes": 0}
+    assert groups[pod]["components"] == 1
+    # The record has no loads, and a physical cause names no wire.
+    assert groups[pod]["inside"] == {
+        "wires": 4,
+        "down": 0,
+        "partial": 0,
+        "affected": 0,
+        "causes": 0,
+        "loaded": None,
+    }
     between = {tuple(item["key"].values()): item for item in groups[pod]["between"]}
-    assert between[plane] == {"key": _key(*plane), "wires": 2, "down": 2, "partial": 0}
+    assert between[plane] == {
+        "key": _key(*plane),
+        "wires": 2,
+        "down": 2,
+        "partial": 0,
+        "affected": 2,
+        "causes": 0,
+        "loaded": None,
+    }
     assert groups[plane]["inside"]["wires"] == 0
     assert view["navigation"]["effects"]["down"] == {
         "total": 2,
@@ -266,9 +312,14 @@ def test_both_forms_give_the_same_groups_and_frame(clos):
     _check_frame(view, clos[0]["probe"].cases[1].model)
 
     preview = previews[0]
+    case_counts = ("down", "partial", "affected", "causes", "loaded")
     for group in preview["groups"]:
-        assert group["inside"]["down"] is None
-        assert {item["down"] for item in group["between"]} == {None}
+        assert (group["members"]["down"], group["members"]["causes"]) == (None, None)
+        assert group["components"] == 1
+        assert {group["inside"][name] for name in case_counts} == {None}
+        assert {item[name] for item in group["between"] for name in case_counts} == {
+            None
+        }
     _check_frame(preview, clos[0]["probe"].cases[1].model)
 
 
@@ -358,8 +409,22 @@ def test_parallel_wires_sum_capacity_by_sender_and_mark_incompleteness(monkeypat
     assert [d["effects"] for d in wires["p", _A, _B]["directions"]] == [[], ["down"]]
     groups = _groups(view)
     (between,) = groups["left[1]", None, None]["between"]
-    assert between == {"key": _key("right[1]"), "wires": 3, "down": 0, "partial": 1}
-    assert groups["right[1]", None, None]["members"] == {"total": 2, "shown": 2}
+    # The cut direction B to A names p; the record has no loads.
+    assert between == {
+        "key": _key("right[1]"),
+        "wires": 3,
+        "down": 0,
+        "partial": 1,
+        "affected": 1,
+        "causes": 1,
+        "loaded": None,
+    }
+    assert groups["right[1]", None, None]["members"] == {
+        "total": 2,
+        "shown": 2,
+        "down": 0,
+        "causes": 0,
+    }
     _check_frame(view, outcome.cases[1].model)
 
     monkeypatch.setattr(views.Graph, "_small", lambda graph: False)
@@ -470,7 +535,12 @@ def test_keys_follow_declared_families_and_sites():
         assert nodes[single] is None
     groups = _groups(view)
     assert groups["plane", "plane/leaf", "X"]["label"] == "plane/leaf"
-    assert groups["plane", "plane/leaf", "X"]["members"] == {"total": 2, "shown": 2}
+    assert groups["plane", "plane/leaf", "X"]["members"] == {
+        "total": 2,
+        "shown": 2,
+        "down": None,
+        "causes": None,
+    }
     # Entries follow the model order of their first wire.
     assert groups["plane", "plane/leaf", "X"]["between"] == [
         {
@@ -478,8 +548,19 @@ def test_keys_follow_declared_families_and_sites():
             "wires": 1,
             "down": None,
             "partial": None,
+            "affected": None,
+            "causes": None,
+            "loaded": None,
         },
-        {"key": y, "wires": 1, "down": None, "partial": None},
+        {
+            "key": y,
+            "wires": 1,
+            "down": None,
+            "partial": None,
+            "affected": None,
+            "causes": None,
+            "loaded": None,
+        },
     ]
     hub = {"kind": "node", "id": "east/hub"}
     assert _ids(objects(model, ends=[hub, x])) == [
@@ -517,6 +598,204 @@ def test_model_rows_match_the_preview_frame(monkeypatch):
     ]
     # A parallel needs a shown wire: p and q are outside this frame.
     assert shown == {("r", _A, _C)} and near["parallels"] == []
+
+
+def _summaries():
+    """Groups a, b and c and an ungrouped hub; c[2] has no wire.
+
+    a[1] and a[2] meet only through b[1]. One case takes both directions of ab1
+    down, cuts red under hb, drops hub to c[1] and takes c[2] down.
+    """
+    return _placement(
+        {
+            "physical": {
+                "West": {},
+                "East": {},
+                "red": {"ends": ["West", "East"]},
+                "blue": {"ends": ["West", "East"]},
+            },
+            "network": {
+                "nodes": {
+                    "a": {"count": 2, "location": "West"},
+                    "b": {"count": 2, "location": "East"},
+                    "c": {"count": 2},
+                    "hub": {"location": "West"},
+                },
+                "links": {
+                    "ab1": {"ends": ["a[1]", "b[1]"], "capacity": 10},
+                    "ab2": {"ends": ["b[1]", "a[2]"], "capacity": 10},
+                    "bb": {"ends": ["b[1]", "b[2]"], "capacity": 10},
+                    "hb": {
+                        "ends": ["hub", "b[2]"],
+                        "capacity": 9,
+                        "via": {"red": 2, "blue": 1},
+                    },
+                    "hc": {"ends": ["hub", "c[1]"], "capacity": 10},
+                },
+            },
+        },
+        {
+            "modes": [
+                {
+                    "weight": 1,
+                    "failures": [
+                        {"links": "ab1", "from": "a[1]"},
+                        {"links": "ab1", "from": "b[1]"},
+                        {"physical": "red"},
+                        {"links": "hc", "from": "hub", "effect": "drop"},
+                        {"nodes": "c[2]"},
+                    ],
+                }
+            ]
+        },
+        ("hub", "a[2]"),
+    )
+
+
+def _counts(wires, *, down=0, affected=0, causes=0, loaded=0):
+    return {
+        "wires": wires,
+        "down": down,
+        "partial": 0,
+        "affected": affected,
+        "causes": causes,
+        "loaded": loaded,
+    }
+
+
+def test_summaries_count_shown_wires_by_causes_effects_and_loads(tmp_path, monkeypatch):
+    """С7: every count reads the shown wires, the full causes and the chosen scope."""
+    document = _summaries()
+    loads = StaticSelection(loads=True)
+    outcome = run(build_model(document), workers=1, outputs=loads)["probe"]
+    view = case_view(outcome, 1, include_topology=True)
+    assert view["navigation"]["mode"] == "full"
+    assert view["loads"]["scope"] == {"kind": "domain", "address": "net"}
+    assert [
+        (row["wire"], row["direction"])
+        for row in view["loads"]["value"]
+        if row["amount"]["exact"] != "0/1"
+    ] == [
+        (["ab2", "a[2]", "b[1]"], ["ab2", "b[1]", "a[2]"]),
+        (["bb", "b[1]", "b[2]"], ["bb", "b[2]", "b[1]"]),
+        (["hb", "b[2]", "hub"], ["hb", "hub", "b[2]"]),
+    ]
+    ab1 = {"kind": "wire", "id": ["ab1", "a[1]", "b[1]"]}
+    assert [cause["ref"] for cause in view["causes"]] == [
+        ab1,
+        ab1,
+        {"kind": "physical", "id": "red"},
+        # The model orders the ends of hc in node order.
+        {"kind": "wire", "id": ["hc", "c[1]", "hub"]},
+        {"kind": "node", "id": "c[2]"},
+    ]
+    a, b, c = _key(None, "a", "West"), _key(None, "b", "East"), _key(None, "c")
+    hub = {"kind": "node", "id": "hub"}
+    # Both cut directions of ab1 name one wire. The red cut leaves hb up with
+    # lost circuits and names no wire; the drop on hc is neither down nor partial.
+    # The only route from hub to a[2] loads ab2, bb and hb from their second ends.
+    assert view["groups"] == [
+        {
+            "key": a,
+            "label": "a",
+            "members": {"total": 2, "shown": 2, "down": 0, "causes": 0},
+            "components": 1,
+            "inside": _counts(0),
+            "between": [
+                {"key": b, **_counts(2, down=1, affected=1, causes=1, loaded=1)}
+            ],
+        },
+        {
+            "key": b,
+            "label": "b",
+            "members": {"total": 2, "shown": 2, "down": 0, "causes": 0},
+            "components": 1,
+            "inside": _counts(1, loaded=1),
+            "between": [
+                {"key": a, **_counts(2, down=1, affected=1, causes=1, loaded=1)},
+                {"key": hub, **_counts(1, affected=1, loaded=1)},
+            ],
+        },
+        {
+            "key": c,
+            "label": "c",
+            "members": {"total": 2, "shown": 2, "down": 1, "causes": 1},
+            "components": 2,
+            "inside": _counts(0),
+            "between": [{"key": hub, **_counts(1, affected=1, causes=1)}],
+        },
+    ]
+    assert {node["address"]: node["between"] for node in view["topology"]["nodes"]} == {
+        "a[1]": [{"key": b, **_counts(1, down=1, affected=1, causes=1)}],
+        "a[2]": [{"key": b, **_counts(1, loaded=1)}],
+        "b[1]": [{"key": a, **_counts(2, down=1, affected=1, causes=1, loaded=1)}],
+        "b[2]": [],
+        "c[1]": [],
+        "c[2]": [],
+        "hub": [
+            {"key": b, **_counts(1, affected=1, loaded=1)},
+            {"key": c, **_counts(1, affected=1, causes=1)},
+        ],
+    }
+    model = outcome.cases[1].model
+    _check_frame(view, model)
+    assert "between" not in topology_view(topology(model))["nodes"][0]
+
+    job = ModelJob("summaries", document, tmp_path / "s.run.json", outputs=loads)
+    run_jobs([job])
+    reopened = RunExplorer(read_run(job.output)).case("probe", 1)
+    drawn = ("topology", "groups", "parallels", "navigation", "loads")
+    assert {name: reopened[name] for name in drawn} == {
+        name: view[name] for name in drawn
+    }
+
+    # A preview has no case: structure only, case counts null.
+    preview = preview_topology_view(model)
+    members = {"total": 2, "shown": 2, "down": None, "causes": None}
+    nulls = dict.fromkeys(("down", "partial", "affected", "causes", "loaded"))
+    assert [
+        (group["components"], group["members"], group["inside"])
+        for group in preview["groups"]
+    ] == [
+        (1, members, {"wires": 0, **nulls}),
+        (1, members, {"wires": 1, **nulls}),
+        (2, members, {"wires": 0, **nulls}),
+    ]
+    _check_frame(preview, model)
+
+    # A window without b[1] splits a; its counts keep to the window's wires.
+    monkeypatch.setattr(views.Graph, "_small", lambda graph: False)
+    west = case_view(
+        outcome, 1, include_topology=True, focus={"kind": "physical", "id": "West"}
+    )
+    assert west["navigation"]["mode"] == "neighborhood"
+    shown = {node["address"] for node in west["topology"]["nodes"]}
+    assert {"a[1]", "a[2]", "hub"} <= shown and "b[1]" not in shown
+    group = _groups(west)[None, "a", "West"]
+    assert (group["members"]["shown"], group["components"]) == (2, 2)
+    assert group["between"] == []
+    _check_frame(west)
+
+
+def test_summaries_count_every_cause_beyond_the_preview():
+    """Nine causes: the case lists eight, and the summaries count all nine."""
+    links = {f"w{i}": {"ends": [f"g[{i}]", "hub"], "capacity": 1} for i in range(1, 10)}
+    document = _placement(
+        {"network": {"nodes": {"g": {"count": 9}, "hub": {}}, "links": links}},
+        {"modes": [{"weight": 1, "failures": [{"links": name} for name in links]}]},
+        ("g[1]", "hub"),
+    )
+    outcome = run(build_model(document), workers=1)["probe"]
+    view = case_view(outcome, 1, include_topology=True)
+    assert (len(view["causes"]), view["navigation"]["omitted"]["causes"]) == (8, 1)
+    hub = {"kind": "node", "id": "hub"}
+    (group,) = view["groups"]
+    nine = {**_counts(9, down=9, affected=9, causes=9), "loaded": None}
+    assert group["between"] == [{"key": hub, **nine}]
+    nodes = {node["address"]: node["between"] for node in view["topology"]["nodes"]}
+    assert nodes["hub"] == [{"key": group["key"], **nine}]
+    assert group["components"] == 1
+    _check_frame(view, outcome.cases[1].model)
 
 
 def test_down_and_affected_rows_match_frame_counts(tmp_path, monkeypatch):
