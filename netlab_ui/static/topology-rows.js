@@ -811,6 +811,8 @@ export const drawnSlack = .02;
 // its band and the texts chosen with it, each label of a column packed, and each own place, whose comparison with one
 // kept before it is far cheaper and counts a twentieth. A count, not a time: the same data always gives the same labels.
 const searchLimit = 2.2e6;
+// The places tried for the straight leaders of all wires of one drawing: ten wires that find none by name or key.
+const leadLimit = 5e5;
 
 // The part of a convex polygon where n · p ≥ c.
 function clip(polygon, [nx, ny], c) {
@@ -1040,6 +1042,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     return clean.length ? clean : fallback ? [fallback] : [];
   }
   const taken = [];
+  let led = 0;
   function commit(spot) {
     taken.push([spot.box, spot.leader]);
     placed.add({ box: spot.box }, spot.box);
@@ -1598,26 +1601,32 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       const spot = best(candidates(label), label, label.required || label.key || label.moved ? 1 : 0);
       return spot && commit(spot);
     },
-    // The text of a node farther from it, joined by a straight leader, the nearest such place; or null (П4, В5).
+    // The text of a node or a wire farther from it, joined by a straight leader, the nearest such place; or null (П4, В5).
+    // The leader of a wire starts at one of up to 12 points spread along its route.
     led(label) {
-      const { half, rise } = halfOf(label), [cx, cy] = label.center;
-      for (let reach = label.touch + 14; reach <= label.touch + 220; reach += 5) {
-        for (let turn = 0; turn < 48; turn++) {
-          const dx = Math.cos(turn * Math.PI / 24), dy = Math.sin(turn * Math.PI / 24);
-          const spot = spotAt(label, cx + dx * reach, cy + dy * reach);
-          const inside = Math.min(half / Math.max(1e-6, Math.abs(dx)), rise / Math.max(1e-6, Math.abs(dy)));
-          if (inside > reach - label.touch - 4 || !fits(spot, label)) continue;
-          const { count, highlighted } = crossings(spot.ink, label, 1);
-          const leader = [label.touch, reach - inside].map(at => [cx + dx * at, cy + dy * at]);
-          if (count < 2 && !highlighted && passable(...leader, label)) return commit({ ...spot, leader });
+      const { half, rise } = halfOf(label), route = label.route && along(label.route, 1);
+      const starts = route ? route.filter((_, index) => index % Math.ceil(route.length / 12) === 0) : [label.center], touch = label.touch ?? 0;
+      for (let reach = touch + 14; reach <= touch + 220; reach += 5) {
+        for (const [cx, cy] of starts) {
+          for (let turn = 0; turn < 48; turn++) {
+            const dx = Math.cos(turn * Math.PI / 24), dy = Math.sin(turn * Math.PI / 24);
+            if (route && ++led > leadLimit) return null;
+            const spot = spotAt(label, cx + dx * reach, cy + dy * reach);
+            const inside = Math.min(half / Math.max(1e-6, Math.abs(dx)), rise / Math.max(1e-6, Math.abs(dy)));
+            if (inside > reach - touch - 4 || !fits(spot, label)) continue;
+            const { count, highlighted } = crossings(spot.ink, label, 1);
+            const leader = [touch, reach - inside].map(at => [cx + dx * at, cy + dy * at]);
+            if (count < 2 && !highlighted && (route ? piece(...leader, label) !== null : passable(...leader, label))) return commit({ ...spot, leader });
+          }
         }
       }
       return null;
     },
-    // Keeps a text where it stands unless it is a bad label there (М1); a kept one takes its room.
+    // Keeps a text where it stands unless it is a bad label there (М1); a kept one takes its room. An optional wire
+    // name stays only on a clean place (П6).
     keep(label, ink) {
       const box = grow(ink, drawnSlack), spot = { ink: box, box };
-      return counted(spot, label, 1, ink, drawnSlack) !== null && Boolean(commit(spot));
+      return counted(spot, label, label.kind === "wire" && !label.required ? 0 : 1, ink, drawnSlack) !== null && Boolean(commit(spot));
     },
     // The final check on a text as drawn, in the order the labels were placed (PROJECTED, П4, В5). `ink` is the
     // rectangle the browser reports, grown by the slack wherever it may meet something; the halo, the 4 px of a

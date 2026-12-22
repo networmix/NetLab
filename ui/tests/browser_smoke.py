@@ -3011,6 +3011,7 @@ def group_overview(page: Page) -> None:
 
 
 SPOKES = 32
+TWINS = ("parallel-ab-1", "parallel-ab-2")
 
 
 def publish_star(project: Path, *, placed: bool = False) -> Path:
@@ -3144,7 +3145,8 @@ def star_names(page: Page, *, placed: bool) -> None:
 def tailed_star(project: Path) -> Path:
     """The placed star with a physical tail from the hub's site to that of each spoke.
 
-    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs.
+    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs, and
+    twins.yaml two parallel links of one pair.
     """
     project.mkdir()
     lines = [
@@ -3188,6 +3190,14 @@ def tailed_star(project: Path) -> Path:
         ),
     ]
     (project / "pairs.yaml").write_text("\n".join(pairs) + "\n", encoding="utf-8")
+    twins = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "network:",
+        "  nodes: {a: {}, b: {}}",
+        "  links:",
+        *(f"    {name}: {{ends: [a, b], capacity: 10}}" for name in TWINS),
+    ]
+    (project / "twins.yaml").write_text("\n".join(twins) + "\n", encoding="utf-8")
     return project
 
 
@@ -3301,6 +3311,92 @@ def star_branches(page: Page) -> None:
         every_node_named(page, figure, index)
         faults = figure.evaluate(SITE_TEXTS, ["hub-site", f"branch-site[{index}]"])
         assert faults == [], (index, faults)
+
+
+# The leaders of lines that do not start on their own line, and the given lines without a
+# name: a text nearest to its own line or led from it, or a key whose row names the line
+# and shows whole in the list.
+LINE_NAMES = """(figure, ids) => {
+    const shown = item => !item.hasAttribute("hidden") && item.getClientRects().length > 0;
+    const lines = new Map();
+    for (const group of figure.querySelectorAll("[data-object-id]")) {
+        const parts = [...group.querySelectorAll(".topology-wire:not(.topology-arrow)")];
+        if (!parts.length) continue;
+        const points = parts.flatMap(part => {
+            const matrix = part.getScreenCTM(), length = part.getTotalLength();
+            return Array.from({ length: 2001 }, (_, i) =>
+                part.getPointAtLength(length * i / 2000).matrixTransform(matrix));
+        });
+        lines.set(group.dataset.objectId, { group, points });
+    }
+    const gap = (points, box) => Math.min(...points.map(({ x, y }) => Math.hypot(
+        Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))));
+    const led = new Set(), faults = [];
+    for (const [id, { group, points }] of lines) {
+        for (const leader of group.querySelectorAll('[class$="-leader"]')) {
+            if (!shown(leader)) continue;
+            const at = leader.localName === "line"
+                ? [leader.getAttribute("x1"), leader.getAttribute("y1")]
+                : leader.getAttribute("points").split(/[ ,]+/).slice(0, 2);
+            const { x, y } = new DOMPoint(...at.map(Number))
+                .matrixTransform(leader.getScreenCTM());
+            const off = gap(points, { left: x, right: x, top: y, bottom: y });
+            if (off < 1) led.add(id);
+            else faults.push([id, "leader", off]);
+        }
+    }
+    const list = figure.querySelector(".topology-key-list")?.getBoundingClientRect();
+    for (const id of ids) {
+        const { group, points } = lines.get(id);
+        const text = group.querySelector("text:not([data-label-hidden])");
+        if (!text) { faults.push([id, "no text"]); continue; }
+        const row = figure.querySelector(
+            `.topology-key-list [data-key="${text.firstChild.nodeValue}"]`);
+        const [kind, name, ...ends] = JSON.parse(id);
+        if (row) {
+            const { top, bottom } = row.getBoundingClientRect();
+            const full = [name, ...ends].every(part => row.textContent.includes(part));
+            if (!full || top < list.top || bottom > list.bottom) faults.push([id, "row"]);
+        }
+        if (led.has(id)) continue;
+        const box = text.getBoundingClientRect(), own = gap(points, box);
+        const nearer = [...lines].filter(([other, line]) =>
+            other !== id && gap(line.points, box) <= own).map(([other]) => other);
+        if (nearer.length) faults.push([id, "nearer", nearer]);
+    }
+    return faults;
+}"""
+
+
+def line_names(page: Page) -> None:
+    """A selected line has its name or a key with a row, and each leader its line."""
+    page.set_viewport_size({"width": 1024, "height": 768})
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
+    project_files(page).get_by_role("button", name="twins.yaml", exact=True).click()
+    figure = preview.locator('figure[data-layer="logical"]')
+    expect(figure).to_be_visible()
+    twins = [f'["wire","{name}","a","b"]' for name in TWINS]
+    for chosen in ('["node","a"]', *twins):
+        picker.select_option(value=chosen)
+        page.evaluate(SETTLE)
+        faults = figure.evaluate(LINE_NAMES, [chosen] if chosen in twins else [])
+        assert faults == [], (chosen, faults)
+    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
+    for name, buttons in (
+        ("isometric", ("Isometric",)),
+        ("physical", ("Plan", "Physical")),
+    ):
+        for button in buttons:
+            preview.get_by_role("button", name=button, exact=True).click()
+        figure = preview.locator(f'figure[data-layer="{name}"]')
+        expect(figure).to_be_visible()
+        for index in range(4, SPOKES + 1, 7):
+            tail = f'["physical","tail[{index}]"]'
+            picker.select_option(value=tail)
+            page.evaluate(SETTLE)
+            faults = figure.evaluate(LINE_NAMES, [tail])
+            assert faults == [], (name, index, faults)
 
 
 def scoped_loads(page: Page) -> None:
@@ -3988,9 +4084,12 @@ def main() -> None:
             sparse_preview_planes(page)
         with workspace(browser, entrypoint, root / "star-branches", tails) as page:
             star_branches(page)
+        with workspace(browser, entrypoint, root / "line-names", tails) as page:
+            line_names(page)
         print("PASS preview of a star with tails after its physical plan", flush=True)
         print("PASS isometric view of a sparse network keeps its plan", flush=True)
         print("PASS branches of a star apart, with both ends of a tail", flush=True)
+        print("PASS selected lines named, with every leader on its line", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

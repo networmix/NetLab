@@ -1425,7 +1425,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
     connectors.replaceChildren();
     const lines = [];
-    const required = surface.rows && requiredObjects();
+    const required = (surface.rows || surface.loose) && requiredObjects();
     if (surface.rows) showBands(surface, required);
     const obstacles = [];
     const labels = [];
@@ -1456,9 +1456,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         // Every drawn arrow counts, also on a dense canvas.
         for (const segments of glyph.cutShapes ?? []) shapes.push({ segments: segments.map(pair => pair.map(toScreen)), pad: 1, owner: id, mark: true });
         for (const segments of glyph.arrowShapes ?? []) shapes.push({ segments: segments.map(pair => pair.map(toScreen)), pad: stroke / 2, owner: id, arrow: true });
-        // A curve its chords only follow is kept for the check of the drawn text.
-        if (chords) lines.push({ ...polyline(id, chords.map(toScreen)), stroke,
-          highlighted: current || related || tone === "active" || tone === "failed", curve: glyph.drawn ? null : glyph.curve.map(toScreen) });
+        // The whole drawn axis: chords where they are that axis, else the curve as near as the final check needs.
+        if (chords) lines.push({ ...polyline(id, glyph.drawn ? chords.map(toScreen) : flatten(glyph.curve.map(toScreen), drawnSlack / 4)), stroke,
+          highlighted: current || related || tone === "active" || tone === "failed" });
       }
       if (surface.rows) continue;
       const protectedPoints = arrowPoints?.length && (current || !surface.dense) ? [...points, ...arrowPoints] : points;
@@ -1475,13 +1475,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
           highlighted: current || related || tone === "active" || tone === "failed" });
       }
       const failed = tone === "failed";
-      if (!node && !current && !related && !failed && (dense || surface.focused && planLayers === "active")) continue;
+      const needed = required?.has(id) && !node && overlaps(lines.at(-1), { left: 0, top: 0, right: width, bottom: height });
+      if (!node && !current && !related && !failed && !needed && (dense || surface.focused && planLayers === "active")) continue;
       const route = Boolean(bundleCurve && (current || related));
       if (route) glyph.alternates ??= [.38, .62, .28, .72].map(t => splitCurve(bundleCurve, t)[1][0]);
       const priority = current ? 0 : end ? 1 : route ? 2 : related ? 3 : failed && node ? 4 :
         demandEnds.has(id) ? 5 : failed ? 6 : node ? 7 : 8;
       const anchorX = Number(label.getAttribute("x")), anchorY = Number(label.getAttribute("y"));
-      if (!route && (x + anchorX * scale < 0 || x + anchorX * scale > width ||
+      if (!route && !needed && (x + anchorX * scale < 0 || x + anchorX * scale > width ||
           y + anchorY * scale + offset < 0 || y + anchorY * scale + offset > height)) continue;
       let caption = glyph.caption;
       if (current && width < 320 && glyph.address?.length > 28 && caption.length > 16) {
@@ -1499,7 +1500,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         glyph.roomy = roomy;
       }
       labels.push({ id, x: anchorX, y: anchorY, node, offset, width: glyph.textWidth, priority, label,
-        halfHeight: current || roomy ? 10 : 9, alternates: route ? glyph.alternates : undefined, glyph: route ? glyph : null });
+        halfHeight: current || roomy ? 10 : 9, alternates: route ? glyph.alternates : undefined });
     }
     const fills = surface.signs ? paintSigns(surface, { x, y, scale }, obstacles, lines) : [];
     let connected = false;
@@ -1559,24 +1560,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     }
     labels.sort((a, b) => a.priority - b.priority);
     const placed = visibleLabels(labels, { x, y, scale }, width, height, obstacles, lines);
-    const loose = surface.loose && paintLoose(surface, { x, y, scale }, width, height, shapes, lines, labels, placed);
-    if (loose && sizeLoose(surface, height, loose)) {
+    const loose = surface.loose && paintLoose(surface, { x, y, scale }, width, height, shapes, lines, required, labels, placed);
+    // The physical plan keeps its canvas and camera; the list of its keys follows it on the page.
+    if (loose && surface.id !== "physical" && sizeLoose(surface, height, loose)) {
       paint(surface);
       return;
     }
-    for (const { label: item, x: labelX, y: labelY, anchorX, anchorY } of loose?.shown ?? placed) {
-      if (item.glyph && item.width <= 96 &&
-          !item.glyph.points.some(([x, y]) => Math.hypot(anchorX - x, anchorY - y) * scale < 10)) {
-        if (!item.glyph.leader) {
-          item.glyph.leader = svgElement("line", { class: "topology-route-leader", "aria-hidden": "true" });
-          item.glyph.svg.insertBefore(item.glyph.leader, item.label);
-        }
-        const { leader } = item.glyph;
-        for (const [name, value] of Object.entries({ x1: anchorX, y1: anchorY, x2: labelX, y2: labelY })) {
-          leader.setAttribute(name, value);
-        }
-        leader.removeAttribute("hidden");
-      }
+    for (const { label: item, x: labelX, y: labelY } of loose?.shown ?? placed) {
       item.label.setAttribute("transform",
         `translate(${labelX} ${labelY}) scale(${1 / scale}) translate(${-item.x} ${-item.y})`);
       item.label.removeAttribute("data-label-hidden");
@@ -1584,18 +1574,87 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     orderControls(surface);
   }
 
-  // A logical layer without rows (П2–П4, В1, В4) and the physical plane beside it, over the usual places of their
-  // labels. A bad optional name gives way: the first and last node of each group or layer look for another place at once
-  // (В2), the other nodes next. Each required node without a name takes the first clean place, else a key, else a key
-  // with a leader; then the wires that gave way look for another place, and the nodes left take what is free. A group
-  // keeps a frame only where the frame holds its nodes, their names and its heading and meets no other text or node.
-  // Keys and groups without a frame are listed under the diagram. Returns the labels to show, the required nodes left
-  // without a name or a key, and the height of the list.
-  function paintLoose(surface, camera, width, height, obstacles, lines, labels, placed) {
-    const { x, y, scale } = camera, required = requiredObjects(), rows = [], leaders = [];
+  // The leader of a label from its object, given in screen px: a straight one is a line, one with a turn a polyline.
+  function drawLeader(glyph, leader, { x, y, scale }) {
+    const kind = leader.length === 2 ? "line" : "polyline";
+    if (glyph.leader?.localName !== kind) {
+      glyph.leader?.remove();
+      glyph.leader = svgElement(kind, { class: "topology-row-leader", "aria-hidden": "true", fill: "none" });
+      glyph.svg.insertBefore(glyph.leader, glyph.label);
+    }
+    const points = leader.map(([px, py]) => [(px - x) / scale, (py - y - glyph.offset) / scale]);
+    if (kind === "line") {
+      const [[x1, y1], [x2, y2]] = points;
+      for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) glyph.leader.setAttribute(name, value);
+    } else glyph.leader.setAttribute("points", points.map(point => point.join(",")).join(" "));
+    glyph.leader.removeAttribute("hidden");
+  }
+
+  // Places the required wires, each by its name or its key: the two are variants of one label, chosen together. The
+  // selected wire is placed first, alone, so no other wire takes the room of its name. Keys are numbered after the
+  // `count` taken before and measured in the face of their label. Returns the pairs of a label, or its key, and its spot
+  // and the wires left without either.
+  function placeWires(surface, placer, wires, count) {
+    if (wires.length) releaseLater(surface.repeat);
+    const keyOf = (label, order) => {
+      const text = String(count + 1 + order);
+      return { ...label, text, key: true, ink: label.inkOf(text) };
+    };
+    const joined = placer.joint(wires.filter(label => label.id === selection.id), keyOf);
+    const keyed = [...joined.values()].filter(({ key }) => key).length;
+    const rest = placer.joint(wires.filter(label => label.id !== selection.id),
+      (label, order) => keyOf(label, keyed + order), surface.repeat);
+    for (const [label, result] of rest) joined.set(label, result);
+    const found = wires.filter(label => joined.has(label)).map(label => [label, joined.get(label)]);
+    const placed = found.filter(([, { key }]) => !key).map(([label, { spot }]) => [label, spot]);
+    // The keys placed take the numbers that follow in the order they were asked for; a key keeps the number it was
+    // measured with when the next number would take other room.
+    let last = count;
+    for (const { variant, spot } of found.map(([, result]) => result).filter(({ key }) => key)
+      .sort((p, q) => Number(p.variant.text) - Number(q.variant.text))) {
+      const next = String(last + 1), ink = variant.inkOf(next);
+      const same = ["left", "right", "top", "bottom"].every(side => ink[side] === variant.ink[side]);
+      const text = same ? next : variant.text;
+      last = Number(text);
+      placed.push([{ ...variant, text }, spot]);
+    }
+    // A wire no pass leads out from takes a straight leader, as a node does, the selected one first; not a wire of
+    // declared rows, whose passes lie between its own columns.
+    const missed = wires.filter(label => !joined.has(label)).sort((p, q) => (q.id === selection.id) - (p.id === selection.id)).filter(label => {
+      if (label.rows) return true;
+      for (const variant of [label, keyOf(label, last - count)]) {
+        const spot = placer.led(variant);
+        if (!spot) continue;
+        placed.push([variant, spot]);
+        if (variant.key) last++;
+        return false;
+      }
+      return true;
+    });
+    return { placed, missed };
+  }
+
+  // The full name of an object in the row of its key: a logical wire with both of its ends.
+  function fullName({ id, item }) {
+    const [kind, , from, to] = JSON.parse(id);
+    return kind !== "wire" || item.label.includes(" ↔ ") ? item.label : `${item.label} · ${from} ↔ ${to}`;
+  }
+
+  // A logical layer without rows (П2–П4, В1, В4), the physical plane beside it and the physical plan alone, over the
+  // usual places of their labels. Required names that are good there stay. Each other required node takes the first clean
+  // place, else a key, else a key with a leader; the required wires follow (placeWires), then the nodes that stand for
+  // the heading of their group. A bad optional name gives way: the first and last node of each group or layer look for
+  // another place at once (В2), the other nodes next, then the wires, for a clean place only (П6), and the nodes left
+  // take what is free. A group keeps a frame only where the frame holds its nodes, their names and its heading and meets
+  // no other text or node. Keys, required objects without a place and groups without a frame are listed under the
+  // diagram. Returns the labels to show, the required nodes left without a name or a key, and the height of the list.
+  function paintLoose(surface, camera, width, height, obstacles, lines, required, labels, placed) {
+    const { x, y, scale } = camera, rows = [], leaders = [];
     const logical = new Map(frame.graph.logical.nodes.map(node => [node.id, node]));
     const glyphs = new Map(surface.glyphs.map(glyph => [glyph.id, glyph])), discs = new Map(obstacles.filter(item => item.node).map(item => [item.owner, item.disc]));
     const placer = rowPlacer({ width, height, obstacles, lines, frames: [], fills: [] });
+    // A text is measured at the size it is drawn with: the browser rounds its height for that size.
+    for (const { label } of labels) label.setAttribute("transform", `scale(${1 / scale})`);
     // The size of a name depends on the selection and on the room of the canvas.
     const variant = id => `${id === selection.id} ${surface.canvas.hasAttribute("data-roomy")}`;
     const inkAt = ({ label, box }) => {
@@ -1607,12 +1666,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const [cx, cy, touch] = discs.get(label.id);
       return { kind: "node", id: label.id, owner: label.id, center: [cx, cy], touch };
     };
-    const isNode = ({ id }) => glyphs.get(id).node;
+    const isNode = ({ id }) => glyphs.get(id).node, routes = new Map(lines.map(line => [line.id, line.points]));
     const kept = spot => {
       const { label } = spot, ink = inkAt(spot);
-      if (isNode(label)) return placer.keep(nodeLabel(label), ink);
-      // A required wire keeps its usual place, which the other texts leave free.
-      return placer.keep({ kind: "wire", id: label.id }, ink) || required.has(label.id) && placer.verify({ key: true }, ink);
+      return placer.keep(isNode(label) ? nodeLabel(label) : { kind: "wire", id: label.id, required: required.has(label.id) }, ink);
     };
     const shown = placed.filter(spot => required.has(spot.label.id) && kept(spot));
     const named = new Set(shown.map(({ label }) => label.id));
@@ -1625,29 +1682,43 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       shown.push({ label, box: spot.box, x: (spot.x - x) / scale, y: (spot.y - y - label.offset) / scale });
       named.add(label.id);
       if (!spot.leader) return;
-      if (glyph.leader?.localName !== "line") {
-        glyph.leader?.remove();
-        glyph.leader = svgElement("line", { class: "topology-row-leader", "aria-hidden": "true" });
-        glyph.svg.insertBefore(glyph.leader, glyph.label);
-      }
-      const [[x1, y1], [x2, y2]] = spot.leader.map(([px, py]) => [(px - x) / scale, (py - y - glyph.offset) / scale]);
-      for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) glyph.leader.setAttribute(name, value);
-      glyph.leader.removeAttribute("hidden");
+      drawLeader(glyph, spot.leader, camera);
       leaders.push({ id: label.id, box: bounds(spot.leader) });
     };
     const text = (label, value) => ({ ...nodeLabel(label), ink: textInk(glyphs.get(label.id), label.label, value, variant(label.id)) });
+    // The greatest key number taken; a key may keep a greater number than the count of rows, and a row may have none.
+    let last = 0;
+    const keyRow = (key, name) => {
+      if (key) last = Number(key);
+      rows.push(element("li", key ? { "data-key": key } : {}, ...key ? [element("span", { class: "topology-key-mark" }, key), " "] : [], name));
+    };
     const missed = [], placeRequired = label => {
-      const glyph = glyphs.get(label.id), key = String(rows.length + 1), name = placer.place({ ...text(label, glyph.caption), required: true });
+      const glyph = glyphs.get(label.id), key = String(last + 1), name = placer.place({ ...text(label, glyph.caption), required: true });
       const spot = name ?? placer.place({ ...text(label, key), key: true }) ?? placer.led(text(label, key));
       if (spot) show(label, name ? glyph.caption : key, spot);
       if (name) return;
       if (!spot) missed.push(label.id);
-      rows.push(element("li", spot ? { "data-key": key } : {}, ...spot ? [element("span", { class: "topology-key-mark" }, key), " "] : [], glyph.item.label));
+      keyRow(spot && key, fullName(glyph));
     };
     const open = wanted => labels.filter(label => isNode(label) && !named.has(label.id) && !missed.includes(label.id) && wanted(label));
-    // The required nodes that earlier attempts left without a key go before the optional names, the others after them.
+    // The required nodes go first, so their rows open the list, then the required wires, then the nodes that stand for
+    // the heading of their group (П4); the nodes that earlier attempts left without a key lead.
     const first = [...surface.sized?.first ?? []];
     open(({ id }) => first.includes(id)).sort((a, b) => first.indexOf(a.id) - first.indexOf(b.id)).forEach(placeRequired);
+    const own = requiredObjects(false);
+    open(({ id }) => own.has(id)).forEach(placeRequired);
+    const wires = placeWires(surface, placer, labels.filter(label => !isNode(label) && required.has(label.id) && !named.has(label.id)).map(label => {
+      const glyph = glyphs.get(label.id), inkOf = value => textInk(glyph, label.label, value, variant(label.id));
+      return { kind: "wire", id: label.id, owner: label.id, required: true, text: glyph.caption, ink: inkOf(glyph.caption), inkOf,
+        route: routes.get(label.id), full: fullName(glyph), label };
+    }), last);
+    const showWire = ([{ label, text, key, full }, spot]) => {
+      show(label, text, spot);
+      if (key) keyRow(text, full);
+    };
+    wires.placed.forEach(showWire);
+    for (const { full } of wires.missed) keyRow(null, full);
+    open(({ id }) => required.has(id)).forEach(placeRequired);
     const runs = [...composition.members.values(), frame.graph.logical.nodes.filter(node => !node.group), frame.graph.physical.nodes]
       .map(nodes => nodes.map(({ id }) => id));
     const outer = new Set(runs.flatMap(ids => [ids[0], ids.at(-1)]));
@@ -1655,7 +1726,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const again = label => {
       const glyph = glyphs.get(label.id), caption = glyph.shownCaption, ink = textInk(glyph, label.label, caption, variant(label.id));
       const spot = placer.place(glyph.node ? { ...text(label, caption), moved: true }
-        : { kind: "wire", id: label.id, ink, route: lines.find(({ id }) => id === label.id).points, moved: true });
+        : { kind: "wire", id: label.id, ink, route: routes.get(label.id) });
       if (spot) show(label, caption, spot);
       return Boolean(spot);
     };
@@ -1668,7 +1739,6 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       } else if (!outer.has(label.id) || !again(label)) moved.push(label);
     }
     moved.filter(isNode).forEach(again);
-    open(({ id }) => required.has(id)).forEach(placeRequired);
     moved.filter(label => !isNode(label)).forEach(again);
     for (const label of open(({ id }) => !required.has(id))) {
       const spot = placer.place(text(label, glyphs.get(label.id).caption));
@@ -1761,7 +1831,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       }
     }
     const room = Math.min(visibleHeight(surface), visibleBottom() - viewport.getBoundingClientRect().top);
-    const shown = Math.min(list, Math.max(listFloor, room - height));
+    let floor = Math.max(listFloor, room - height);
+    if (list > floor) {
+      // A scrolled list shows its tallest row whole above the line that says more follows.
+      const top = keyList.getBoundingClientRect().top - keyList.scrollTop, rows = [...keyList.children].map(row => row.getBoundingClientRect());
+      floor = Math.max(floor, Math.ceil(rows[0].top - top + Math.max(...rows.map(row => row.height)) + parseFloat(getComputedStyle(keyList).lineHeight)));
+    }
+    const shown = Math.min(list, floor);
     fitList(keyList, shown);
     viewport.style.maxHeight = `${Math.max(120, room - shown)}px`;
     return false;
@@ -2056,6 +2132,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const signs = geometry.overview ? drawSigns(surface, geometry, rows.scale) : null;
       if (signs) group.append(...signs.bands.map(band => band.fill));
       if (!rowGroup && layer === "logical") headings.push(...looseFrames(surface, graph, group));
+      else if (id === "physical") surface.loose = [];
       const bundles = bundleEdges(graph.edges);
       const captions = wireCaptions(graph.edges, surface.focused && planLayers === "active" ? 22 : 28, bundles);
       const frameOf = new Map(rowGroup ? geometry.frames.flatMap(item => item.members.map(member => [member, item.key])) : []);
@@ -2113,7 +2190,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
   // VIS-SPEC М3 from one list: the selection with its ends or neighbours, causes, affected links, demand ends,
   // failed nodes and sites, and one-member groups, which their node label covers (В4).
-  function requiredObjects() {
+  function requiredObjects(sole = true) {
     const ids = new Set(frame.causes ?? []);
     if (selection.id) ids.add(selection.id);
     for (const end of selection.endpoints) ids.add(end);
@@ -2129,6 +2206,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         }
       }
     }
+    // The only member of a group stands for its heading.
+    if (!sole) return ids;
     const members = new Map();
     for (const node of frame.graph.logical.nodes) if (node.group) members.set(node.group, [...members.get(node.group) ?? [], node.id]);
     for (const list of members.values()) if (list.length === 1) ids.add(list[0]);
@@ -2213,12 +2292,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         : neighbours.map(other => [Math.min(own, other) + rim, Math.max(own, other) - rim]);
       return { normal, corridors };
     };
-    const fullName = glyph => {
-      const { item } = glyph;
-      // A key row names a wire with both of its ends.
-      if (glyph.node || JSON.parse(glyph.id)[0] !== "wire" || item.label.includes(" ↔ ") || !item.endpoints) return item.label;
-      return `${item.label} · ${item.endpoints.join(" ↔ ")}`;
-    };
+    const routes = new Map(lines.map(line => [line.id, line.points]));
     const glyphLabel = (glyph, text) => {
       const current = glyph.id === selection.id;
       const center = glyph.node ? centers.get(glyph.id) : null;
@@ -2226,12 +2300,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         kind: glyph.node ? "node" : "wire", id: glyph.id, owner: glyph.id, element: glyph.label, glyph, text,
         offset: glyph.offset, required: required.has(glyph.id), center,
         ink: textInk(glyph, glyph.label, text, current), inkOf: key => textInk(glyph, glyph.label, key, current),
-        // A wire label and its key are tried along the whole route, a leader also from its bends.
-        route: glyph.node ? null : glyph.chords.map(point => screen(point, glyph.offset)),
+        // A required wire label and its key are tried along the whole route, a leader also from its bends, so it starts
+        // on the drawn axis. An optional name takes a few places by the chords, each checked against the drawn axes.
+        route: glyph.node ? null : required.has(glyph.id) ? routes.get(glyph.id) : glyph.chords.map(point => screen(point, glyph.offset)),
+        rows: Boolean(glyph.rows),
         // Beside signs a node has its name's own room under its lines.
         slots: glyph.node && rows.names?.has(glyph.id) ? [screen(rows.names.get(glyph.id), glyph.offset)] : undefined,
-        // Its chords are the drawn axis on declared rows and on a straight wire; elsewhere they follow a curve.
-        drawn: glyph.node ? null : glyph.drawn,
         // Text and leaders start on the rim of a node or on the wire axis.
         touch: glyph.node ? glyph.rim : 0,
         outward: glyph.node ? outwardOf(glyph) : null, lane: laneOf(glyph), full: fullName(glyph),
@@ -2324,6 +2398,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     function placeAll(shortened, window) {
       const placer = rowPlacer({ width, height, obstacles, lines, frames, fills, window, byAxis });
       const placed = [], keys = [], chosen = new Map();
+      // The greatest key number taken: a key may keep a greater number than the count of rows.
+      const lastKey = () => Number(keys.at(-1)?.[0] ?? 0);
       let missed = 0;
       const put = label => {
         const block = label.block === undefined ? null : `${label.block}\n${label.line - 1}`;
@@ -2333,7 +2409,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         return spot;
       };
       const putKey = (label, full) => {
-        const text = String(keys.length + 1);
+        const text = String(lastKey() + 1);
         // A key is set in the face of its label and measured there.
         const key = { ...label, text, key: true, ink: label.inkOf(text), parts: undefined };
         const spot = placer.place(key);
@@ -2351,39 +2427,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       for (const label of texts.filter(label => !put(label))) keyFor(label, label.text);
       // Beside signs the layout keeps a place for every node name, which the names of wires leave free.
       const reserved = new Set(optional.filter(label => label.slots && put(label)));
-      // A required wire's name and key are variants of one label, chosen together; a key is asked for with the next
-      // free number and measured in the face of its label.
-      const wires = mandatory.filter(label => label.kind === "wire");
-      const keyOf = (label, order) => {
-        const text = String(keys.length + 1 + order);
-        return { ...label, text, key: true, ink: label.inkOf(text), parts: undefined };
-      };
-      if (wires.length) releaseLater(surface.repeat);
-      // The selected wire is placed first, alone, so no other wire takes the room of its name; the rest are chosen
-      // together, their keys numbered after its own.
-      const joined = placer.joint(wires.filter(label => label.id === selection.id), keyOf);
-      const keyed = [...joined.values()].filter(({ key }) => key).length;
-      const rest = placer.joint(wires.filter(label => label.id !== selection.id),
-        (label, order) => keyOf(label, keyed + order), surface.repeat);
-      for (const [label, result] of rest) joined.set(label, result);
-      for (const label of wires) {
-        const result = joined.get(label);
-        if (!result) missed++;
-        else if (!result.key) placed.push([label, result.spot]);
-      }
-      // The keys placed take the numbers that follow in the order they were asked for; a key keeps the number it was
-      // measured with when the next number would take other room.
-      const chosenKeys = wires.map(label => joined.get(label)).filter(result => result?.key)
-        .sort((p, q) => Number(p.variant.text) - Number(q.variant.text));
-      let last = keys.length;
-      for (const { variant, spot } of chosenKeys) {
-        const next = String(last + 1), ink = variant.inkOf(next);
-        const same = ["left", "right", "top", "bottom"].every(side => ink[side] === variant.ink[side]);
-        const text = same ? next : variant.text;
-        last = Number(text);
-        keys.push([text, variant.full]);
-        placed.push([{ ...variant, text }, spot]);
-      }
+      const wires = placeWires(surface, placer, mandatory.filter(label => label.kind === "wire"), lastKey());
+      placed.push(...wires.placed);
+      for (const [label] of wires.placed) if (label.key) keys.push([label.text, label.full]);
+      missed += wires.missed.length;
       for (const label of optional) if (!reserved.has(label)) put(label);
       // Without room for the whole line an open band shows its rows as `2 × 4` there, and only then a key. When the
       // camera has moved those places off the canvas, both are tried over what is left of its frame, or of its block
@@ -2475,21 +2522,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
           rect.removeAttribute("data-label-hidden");
         }
       }
-      if (!spot.leader) continue;
-      // A straight leader is a line, one with a turn a polyline of its three points.
-      const { glyph } = label;
-      const kind = spot.leader.length === 2 ? "line" : "polyline";
-      if (glyph.leader?.localName !== kind) {
-        glyph.leader?.remove();
-        glyph.leader = svgElement(kind, { class: "topology-row-leader", "aria-hidden": "true", fill: "none" });
-        glyph.svg.insertBefore(glyph.leader, glyph.label);
-      }
-      const points = spot.leader.map(([px, py]) => [(px - x) / scale, (py - y - offset) / scale]);
-      if (kind === "line") {
-        const [[x1, y1], [x2, y2]] = points;
-        for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) glyph.leader.setAttribute(name, value);
-      } else glyph.leader.setAttribute("points", points.map(point => point.join(",")).join(" "));
-      glyph.leader.removeAttribute("hidden");
+      if (spot.leader) drawLeader(label.glyph, spot.leader, { x, y, scale });
     }
     // A band control holds only the lines it shows, so its bounds, its focus ring and what it names on screen agree;
     // the hidden lines wait, still measurable, under the band. A control left without a line is not rendered, so Tab
@@ -2515,7 +2548,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     });
     const drawn = result.placed.map(([label, spot]) => [label, spot, (label.parts ?? [label]).map(part => drawnBox(part.element))]);
     const checker = rowPlacer({ width, height, obstacles: drawnObstacles, frames, fills, window, byAxis,
-      lines: lines.map(line => line.curve ? { ...line, ...polyline(line.id, flatten(line.curve, drawnSlack / 4)) } : line) });
+      lines });
     for (const [label, spot, boxes] of drawn) {
       if (boxes.every(ink => checker.verify(label, ink, spot.leader))) continue;
       // Only an optional node or wire label fails, so the text is its glyph's own.
