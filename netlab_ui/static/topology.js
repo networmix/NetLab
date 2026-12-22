@@ -1067,6 +1067,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   let frame, key, selection, planes;
   let view = defaultView;
   let selected = null;
+  // The layouts by surface and layer, and the proportion each surface lays out for: the view opened first does not
+  // decide the others (В3).
   let placements = {};
   let aspects = {};
   let cameras = {};
@@ -1858,7 +1860,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const pad = padding(surface);
     const graph = frame.graph.logical;
     const iso = id === "isometric";
-    const physical = iso ? projectPlane(placements.physical, 0) : null;
+    const own = placements[id];
+    const physical = iso ? projectPlane(own.physical, 0) : null;
     const physicalWidth = physical ? physical.box.right - physical.box.left : 0;
     const scale = physicalWidth ? Math.min(1.85, (width - pad) / physicalWidth) : 1;
     const below = physical ? (physical.box.bottom - physical.box.top + 18) * scale + planeGap : 0;
@@ -1878,7 +1881,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       caption: node => measure(surface, members.get(nodes.get(node).group) > 1 ? shortCaption(nodes.get(node)) : nodes.get(node).label),
     };
     const folded = composition.folded.size > 0, mapGeometry = folded ? mapOverview : mapRows;
-    const layout = folded ? overviewLayout({ ...graph, mode: frame.mode }, composition, foldedPlan, metrics, { width: width - pad }) : rowLayout({ ...graph, mode: frame.mode }, placements.logical.parts, metrics,
+    const layout = folded ? overviewLayout({ ...graph, mode: frame.mode }, composition, foldedPlan, metrics, { width: width - pad }) : rowLayout({ ...graph, mode: frame.mode }, own.logical.parts, metrics,
       // Affected links are required in every state of the frame, so their names are reserved before Fit: a line
       // each, and corridors that hold the longest beside the arrows and marks at both ends.
       { width: width - pad, visible: visible - pad - below, base: base - pad - below, lines: affected.length,
@@ -1889,7 +1892,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const [dx, dy] = [-(box.left + box.right) / 2, -box.top];
       geometry = mapGeometry(geometry, ([px, py]) => [px + dx, py + dy]);
       geometry.box = { left: box.left + dx, right: box.right + dx, top: 0, bottom: box.bottom - box.top };
-      planes = { logical: geometry, physical: physical && projectPlane(placements.physical, geometry.box.bottom + 18) };
+      planes = { logical: geometry, physical: physical && projectPlane(own.physical, geometry.box.bottom + 18) };
     }
     const [contentWidth, contentHeight] = [layout.size[0], layout.size[1] + below];
     canvas.style.height = `${Math.max(base, contentHeight + pad)}px`;
@@ -1925,6 +1928,42 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return surface.loose.flatMap(item => [item.label, item.fold].filter(Boolean));
   }
 
+  // The canvas height a logical plan starts with, read from a hidden figure so that no plan has to be open.
+  function planHeight() {
+    const canvas = svgElement("svg", { class: "topology-canvas" });
+    const figure = element("figure", { class: "topology", "data-layer": "logical", hidden: "" }, canvas);
+    panels.append(figure);
+    const height = parseFloat(getComputedStyle(canvas).height);
+    figure.remove();
+    return height;
+  }
+
+  // The layout of a layer on a surface, made once. The first one fixes the proportion of the surface.
+  function layoutOn(id, layer, proportion) {
+    const own = placements[id] ??= {};
+    if (own[layer]) return own[layer];
+    const graph = frame.graph[layer], start = frame.graph[`${layer}Start`];
+    // Declared rows are laid out for the size of the surface, so only their parts are kept here.
+    const parts = layer === "logical" && rowParts(graph.nodes, graph.edges, start);
+    if (parts) return own[layer] = { parts };
+    aspects[id] ??= Math.max(.75, Math.round(proportion * 4) / 4);
+    return own[layer] = layoutTopology(graph.nodes, graph.edges, start, aspects[id], frame.mode === "neighborhood");
+  }
+
+  // The centre of a plan camera on the isometric plane of its layer. The two surfaces place the nodes apart, so the
+  // centre keeps its offset from the node nearest to it on the plan. Null without a plan both share, as with declared
+  // rows, or without the proportion of the plan.
+  function planCentre(layer, center) {
+    if (!planes[layer]?.project || !aspects[layer]) return null;
+    const own = placements.isometric[layer].positions;
+    let nearest = Infinity, shift;
+    for (const [id, point] of layoutOn(layer, layer).positions) {
+      const distance = Math.hypot(point[0] - center[0], point[1] - center[1]);
+      if (distance < nearest) [nearest, shift] = [distance, own.get(id).map((value, axis) => value - point[axis])];
+    }
+    return planes[layer].project(center.map((value, axis) => value + shift[axis]));
+  }
+
   function draw(surface) {
     const { id, canvas, scene, connectors } = surface;
     const { width, height } = canvas.getBoundingClientRect();
@@ -1936,31 +1975,21 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const parts = rowParts(logical.nodes, logical.edges, logicalStart);
       foldedPlan = parts ? { parts } : foldedOrder(compose(logical, { overview: true }), logicalStart, orderRanks);
     }
-    for (const layer of shown) {
-      if (placements[layer] || layer === "logical" && folded) continue;
-      const graph = frame.graph[layer];
-      const start = frame.graph[`${layer}Start`];
-      // Declared rows are laid out for each surface and its size, so only their parts are kept here.
-      const parts = layer === "logical" && rowParts(graph.nodes, graph.edges, start);
-      if (parts) {
-        placements[layer] = { parts };
-        continue;
-      }
-      const aspect = aspects[layer] ?? Math.max(.75, Math.round(width / height * 4) / 4);
-      aspects[layer] = aspect;
-      placements[layer] = layoutTopology(graph.nodes, graph.edges, start, aspect, surface.focused);
-    }
-    const rows = folded || shown.includes("logical") && placements.logical.parts ? rowGeometry(surface) : null;
+    // The planes of a sparse isometric scene keep the layout of a plan; the tall canvas would pack them anew.
+    const proportion = width / (id === "isometric" && !surface.dense ? planHeight() : height);
+    for (const layer of shown) if (layer === "physical" || !folded) layoutOn(id, layer, proportion);
+    const own = placements[id];
+    const rows = folded || shown.includes("logical") && own.logical.parts ? rowGeometry(surface) : null;
     if (id === "isometric" && !planes) {
-      const logical = projectPlane(placements.logical, 0);
-      planes = { logical, physical: projectPlane(placements.physical, logical ? logical.box.bottom + 18 : 0) };
+      const logical = projectPlane(own.logical, 0);
+      planes = { logical, physical: projectPlane(own.physical, logical ? logical.box.bottom + 18 : 0) };
     }
     const stacked = id === "isometric" && planes.logical && planes.physical;
     surface.rows = rows && { ...rows.geometry, width: rows.width, frames: [], bands: [] };
     for (const layer of shown) {
       // Nodes and wires inside signs and under summary lines are not drawn one by one.
       const graph = folded && layer === "logical" ? { ...frame.graph.logical, nodes: composition.nodes, edges: composition.edges } : frame.graph[layer];
-      const geometry = id === "isometric" ? planes[layer] : layer === "logical" && rows ? rows.geometry : placements[layer];
+      const geometry = id === "isometric" ? planes[layer] : layer === "logical" && rows ? rows.geometry : own[layer];
       if (!geometry?.positions.size) continue;
       const offset = stacked && layer === "physical" ? planeGap : 0;
       const group = svgElement("g", { "data-plane": layer });
@@ -2053,10 +2082,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       text: Math.max(...column.members.map(index => nodes[index].label.getComputedTextLength())) };
     if (id === "isometric" && surface.initialCamera && !cameras[id]) {
       const { layer, camera } = surface.initialCamera;
-      const plane = planes[layer];
-      // A plan camera carries over only where both surfaces share the plan, which declared rows do not.
-      if (camera?.intent === "manual" && plane?.project) {
-        const center = plane.project(camera.center);
+      const center = camera?.intent === "manual" ? planCentre(layer, camera.center) : null;
+      if (center) {
         if (stacked && layer === "physical") center[1] += planeGap / camera.scale;
         cameras[id] = { intent: "manual", scale: camera.scale, minimumScale: camera.minimumScale, center };
       } else if (camera?.intent === "reveal") {
@@ -2767,7 +2794,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
             (box.bottom - y) * scale + bottomOffset <= height / 2 - 12) continue;
       }
       const overview = !surface.dense && (!surface.focused || surface.glyphs.length <= 16) &&
-        surface.groups.every(({ id }) => !placements[id]?.crowdedBundles);
+        surface.groups.every(({ id }) => !placements[surface.id][id]?.crowdedBundles);
       if (overview) delete cameras[surface.id];
       else cameras[surface.id] = { intent: "reveal", target: selection };
       paint(surface);
@@ -2894,8 +2921,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (status === "invalid-ref" || status === "missing") return { status };
       const nextKey = layoutKey(next);
       const same = nextKey === key;
-      const compatible = saved?.key === nextKey && (!same || layers.every(layer =>
-        aspects[layer] === undefined || saved.aspects[layer] === undefined || aspects[layer] === saved.aspects[layer]));
+      const compatible = saved?.key === nextKey && (!same || Object.keys(aspects).every(id =>
+        saved.aspects[id] === undefined || aspects[id] === saved.aspects[id]));
       view = { projection: nextView.projection, layer: nextView.layer };
       applyFrame(next, { reset: true, saved: compatible ? saved : undefined, groups: saved, ref, reveal: !camera });
       if (camera && !compatible) {

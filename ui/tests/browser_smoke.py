@@ -6,6 +6,7 @@ Python Playwright, and its Chromium browser.
 
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -2938,6 +2939,14 @@ FAR_ROWS = """figure => {
 }"""
 
 
+def every_node_named(page: Page, figure: Locator, where: object) -> None:
+    page.evaluate(SETTLE)
+    figure.scroll_into_view_if_needed()
+    texts = figure.evaluate(NODE_TEXTS)
+    assert texts == {"faults": [], "nodes": SPOKES + 1}, (where, texts)
+    assert figure.evaluate(FAR_ROWS) == [], where
+
+
 def star_names(page: Page, *, placed: bool) -> None:
     """A selected hub leaves every neighbor its name, or a key with a row in reach.
 
@@ -2953,13 +2962,8 @@ def star_names(page: Page, *, placed: bool) -> None:
         expect(isometric).to_have_count(0)
 
     def check(layer: str) -> None:
-        page.evaluate(SETTLE)
         shown = explorer.locator(f'figure[data-layer="{layer}"]:not([hidden])')
-        shown.scroll_into_view_if_needed()
-        texts = shown.evaluate(NODE_TEXTS)
-        where = (placed, width, layer)
-        assert texts == {"faults": [], "nodes": SPOKES + 1}, (where, texts)
-        assert shown.evaluate(FAR_ROWS) == [], where
+        every_node_named(page, shown, (placed, width, layer))
 
     for width, height in ((1440, 900), (1024, 768)):
         page.set_viewport_size({"width": width, "height": height})
@@ -2968,6 +2972,104 @@ def star_names(page: Page, *, placed: bool) -> None:
             check("isometric")
             plan.click()
         check("logical")
+
+
+def tailed_star(project: Path) -> Path:
+    """The placed star with a physical tail from the hub's site to that of each spoke.
+
+    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs.
+    """
+    project.mkdir()
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "physical:",
+        "  hub-site: {}",
+        f"  branch-site: {{count: {SPOKES}}}",
+        f"  tail: {{count: {SPOKES}}}",
+        "  tail[$i]: {ends: [hub-site, 'branch-site[$i]']}",
+        "network:",
+        "  nodes:",
+        "    hub: {location: hub-site}",
+        f"    spoke: {{count: {SPOKES}}}",
+        "    spoke[$i]: {location: '/branch-site[$i]'}",
+        "  links:",
+        "    uplink: {ends: [hub, spoke], capacity: 10}",
+        "rules:",
+        "- links: uplink",
+        f"  expand: {{vars: [{{i: {list(range(1, SPOKES + 1))}}}]}}",
+        "  match: {ends: [hub, 'spoke[$i]']}",
+        "  set: {via: '/tail[$i]'}",
+        "domains:",
+        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
+        "demands:",
+        "  across: {source: 'spoke[1]', destination: 'spoke[17]', rate: 1}",
+        "questions:",
+        "  reach: {type: placement, demands: across}",
+    ]
+    (project / "star.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    pairs = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "physical: {site: {}}",
+        "network:",
+        "  nodes:",
+        "    a: {count: 9, location: site}",
+        "    b: {count: 9, location: site}",
+        "  links:",
+        *(
+            f"    pair-{index}: {{ends: ['a[{index}]', 'b[{index}]'], capacity: 10}}"
+            for index in range(1, 10)
+        ),
+    ]
+    (project / "pairs.yaml").write_text("\n".join(pairs) + "\n", encoding="utf-8")
+    return project
+
+
+def star_preview_names(page: Page) -> None:
+    """The physical plan opened first does not cost the isometric view a name.
+
+    In a preview the canvases of the two views differ in proportion. A page keeps its
+    layouts, so this one is new.
+    """
+    page.set_viewport_size({"width": 1024, "height": 768})
+    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
+    picker.select_option(value='["node","hub"]')
+    for name in ("Physical", "Isometric"):
+        preview.get_by_role("button", name=name, exact=True).click()
+        figure = preview.locator(f'figure[data-layer="{name.lower()}"]')
+        expect(figure).to_be_visible()
+        page.evaluate(SETTLE)
+    every_node_named(page, figure, "first view")
+    figure.get_by_role("button", name="Fit topology", exact=True).click()
+    every_node_named(page, figure, "Fit")
+
+
+# The places of the logical nodes on the drawing, relative to the first one.
+NODE_PLACES = """(figure, isometric) => {
+    const at = [...figure.querySelectorAll('[data-plane="logical"] .topology-node')]
+        .map(node => [node.cx.baseVal.value, node.cy.baseVal.value])
+        .map(([x, y]) => isometric ? [x, y]
+            : [Math.sqrt(3) / 2 * (x - y), (x + y) / 2]);
+    return at.map(([x, y]) => [x - at[0][0], y - at[0][1]]);
+}"""
+
+
+def sparse_preview_planes(page: Page) -> None:
+    """A sparse scene opened in the isometric view is the plan, projected."""
+    project_files(page).get_by_role("button", name="pairs.yaml", exact=True).click()
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    places = []
+    for name, layer in (("Isometric", "isometric"), ("Plan", "logical")):
+        preview.get_by_role("button", name=name, exact=True).click()
+        if layer == "logical":
+            preview.get_by_role("button", name="Logical", exact=True).click()
+        figure = preview.locator(f'figure[data-layer="{layer}"]')
+        nodes = figure.locator('[data-plane="logical"] .topology-node')
+        expect(nodes).to_have_count(18)
+        places.append(figure.evaluate(NODE_PLACES, layer == "isometric"))
+    for projected, planned in zip(*places, strict=True):
+        assert math.dist(projected, planned) < 0.01, places
 
 
 def scoped_loads(page: Page) -> None:
@@ -3640,6 +3742,13 @@ def main() -> None:
         with workspace(browser, entrypoint, root / "placed-star", placed_star) as page:
             star_names(page, placed=True)
         print("PASS both views of a placed star name every neighbor", flush=True)
+
+        tails = tailed_star(root / "tailed-star-project")
+        with workspace(browser, entrypoint, root / "tailed-star", tails) as page:
+            star_preview_names(page)
+            sparse_preview_planes(page)
+        print("PASS preview of a star with tails after its physical plan", flush=True)
+        print("PASS isometric view of a sparse network keeps its plan", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(
