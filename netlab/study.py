@@ -896,7 +896,7 @@ def _check_row(
     _check_build(plan, payload.get("build"), label)
 
     try:
-        tables, snapshots, files = _table_inputs(model, plan.results, plan._inputs)
+        tables, snapshots, files = _table_inputs(model, plan)
     except ValueError as error:
         raise ValueError(
             f"{label} cannot read its planned external results: {error}"

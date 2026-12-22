@@ -42,6 +42,20 @@ netlab run build/cli/models --question /healthy --jobs 2 --output-dir build/cli/
 refusal at the negative link capacity. The command reports the bad row and
 exits with code 1. Both files are under `build/cli/records`.
 
+## Raise the row limit
+
+NetLab-Model refuses to build a table above its default
+[row limit](https://github.com/networmix/NetLab-Model/blob/v0.3.2/docs/limits.md#rows-per-build).
+This stops a mistyped `count` before it fills
+the memory. For a model that is meant to be larger, pass `--max-rows N` to
+`run`, `build` or `check`. The refusal names this flag.
+
+The limit applies to every model and external table the command builds. It
+does not change an answer. The run record keeps it, so `inspect` and
+`read_run` need no flag. In a recipe, it covers the starting model and the
+final model. TopoGen steps build their own models under the default limit,
+and a refusal inside a step does not name the flag.
+
 ## Read verdicts
 
 For each model, the command prints the record path and a line for each

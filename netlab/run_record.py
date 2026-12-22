@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from .artifacts import fingerprint
 
@@ -799,6 +799,7 @@ def _check_settings(
         "outputs",
         "price_equipment",
         "time_outputs",
+        "max_rows",
     }
     if (
         settings.keys() - fields
@@ -932,7 +933,16 @@ def _check_build(build: dict) -> Mapping | None:
     return None if steps is None else steps[-1]
 
 
-def _checked_model(provenance: dict) -> Model:
+class _RowLimit(TypedDict, total=False):
+    max_rows: int
+
+
+def _row_limit(max_rows: int | None) -> _RowLimit:
+    """Leave an omitted limit to NetLab-Model."""
+    return {} if max_rows is None else {"max_rows": max_rows}
+
+
+def _checked_model(provenance: dict, max_rows: int | None = None) -> Model:
     from netlab_model import build_model, read_document, view_digest
 
     data = provenance["model"]
@@ -942,7 +952,9 @@ def _checked_model(provenance: dict) -> Model:
         document = data["document"].encode("utf-8")
         if _digest(document) != data.get("sha256"):
             raise ValueError("does not match provenance.model.sha256")
-        model = build_model(read_document(document, name="<published model>"))
+        model = build_model(
+            read_document(document, name="<published model>"), **_row_limit(max_rows)
+        )
     if view_digest(model) != data.get("view_digest"):
         raise ValueError("provenance.model.view_digest does not match the model")
     return model
@@ -1424,7 +1436,11 @@ def _check_record(
         if completed and build.get("status") != "completed":
             raise ValueError("build.status must be completed for a completed run")
         final_step = _check_build(build)
-    model = _checked_model(provenance) if "model" in provenance else None
+    model = (
+        _checked_model(provenance, record["settings"].get("max_rows"))
+        if "model" in provenance
+        else None
+    )
     if final_step is not None and model is not None:
         if final_step["output_digest"] != provenance["model"]["sha256"]:
             raise ValueError(

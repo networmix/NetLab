@@ -138,7 +138,8 @@ It refuses a law whose produced policy does not match the model.
 Use `ModelJob.metrics` to name the metric versions a report requests.
 For each answered question, `observation.document` is the
 `netlab-answers/2` document that NetLab-Model projects for that one answer.
-A time answer that holds link loads is `netlab-answers/3`.
+A time answer that holds link loads is `netlab-answers/4`. Records with
+`netlab-answers/3` documents from earlier NetLab-Model releases still open.
 Each includes the model view digest and the versions of NetLab-Model and
 the engines that answered. A bounded placement includes the verdict and
 violations. A maximum-scale case includes its scale, search bound, stop
@@ -164,6 +165,12 @@ rational strings in `provenance.equipment_totals.capex` and
 `provenance.equipment_totals.power`. The latter is in watts. A pricing
 refusal refuses the row. When pricing is not requested, the record has no
 pricing fields.
+
+A row submitted with `ModelJob.max_rows` keeps it in `settings.max_rows`.
+Opening a record builds its effective model under that limit, or under
+NetLab-Model's default when the record has none. A plan row keeps the
+limit in the same way. An earlier client cannot open a record that has
+this field. The limit takes part in the reuse key, as the other settings do.
 
 With `Outputs(reference_cost=True)`, each computed placement keeps
 NetGraph's `reference_cost` in `observation.reference_cost`: per placement

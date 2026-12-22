@@ -269,7 +269,9 @@ for initial verification, 15 seconds for ordinary inspection and
 90 seconds when explicitly resolving delay. It inspects one run at a
 time, with a 4 MiB reply ceiling and a 3 GiB worker memory budget.
 Model complexity can reach a limit even for a small file. Project
-sources have a 2 MiB limit. Plans and each run file used in comparison
+sources have a 2 MiB limit. Drafts and batches started here build models under
+NetLab-Model's default [row limit](../docs/cli.md#raise-the-row-limit).
+The page has no setting for it. A saved run opens with its own limit. Plans and each run file used in comparison
 have a 32 MiB limit, with a 128 MiB total for the plan and run files in
 a comparison. Build and solve use their own deadlines.
 

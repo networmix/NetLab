@@ -13,7 +13,7 @@ from sys import maxsize
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, BinaryIO
 
-from .run_record import _digest
+from .run_record import _digest, _row_limit
 
 if TYPE_CHECKING:
     from netlab_model import Model, Refused, Results
@@ -310,9 +310,11 @@ def _read_model_files(
     binding: _Inputs | None,
     *,
     source: bytes | None = None,
+    max_rows: int | None = None,
 ) -> tuple[Model, list[dict]]:
     from netlab_model import Refused, build_model, read_document, read_model
 
+    limit = _row_limit(max_rows)
     if binding is not None and (
         binding.allowed is not None
         or binding.max_bytes is not None
@@ -322,21 +324,23 @@ def _read_model_files(
             data = (
                 binding.read(path) if source is None else binding.overlay(path, source)
             )
-            model = build_model(read_document(data, name=str(path)))
+            model = build_model(read_document(data, name=str(path)), **limit)
         else:
             overlay = None if source is None else (path, source)
             with _staged(binding, (path, *libraries), overlay=overlay) as copies:
                 names = {str(copy): str(original) for original, copy in copies.items()}
                 try:
                     model = read_model(
-                        copies[path], (copies[item] for item in libraries)
+                        copies[path], (copies[item] for item in libraries), **limit
                     )
                 except Refused as error:
                     raise _logical_refusal(error, names) from None
     elif binding is not None and binding.base != Path.cwd():
-        model = read_model(binding.require(path), map(binding.require, libraries))
+        model = read_model(
+            binding.require(path), map(binding.require, libraries), **limit
+        )
     else:
-        model = read_model(path, libraries)
+        model = read_model(path, libraries, **limit)
     facts = []
     for index, (original, parsed) in enumerate(
         zip((path, *libraries), model.sources, strict=True)
@@ -355,22 +359,23 @@ def _read_model_files(
 
 
 def _read_results_file(
-    path: Path, binding: _Inputs | None
+    path: Path, binding: _Inputs | None, max_rows: int | None = None
 ) -> tuple[Results, list[dict]]:
     from netlab_model import Refused, read_results
 
+    limit = _row_limit(max_rows)
     if binding is not None and (
         binding.allowed is not None or binding.max_bytes is not None
     ):
         with _staged(binding, (path,)) as copies:
             try:
-                table = read_results(copies[path])
+                table = read_results(copies[path], **limit)
             except Refused as error:
                 raise _logical_refusal(error, {str(copies[path]): str(path)}) from None
     elif binding is not None and binding.base != Path.cwd():
-        table = read_results(binding.require(path))
+        table = read_results(binding.require(path), **limit)
     else:
-        table = read_results(path)
+        table = read_results(path, **limit)
     (source,) = table.sources
     assert source.data is not None
     if binding is not None:

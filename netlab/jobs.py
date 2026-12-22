@@ -41,6 +41,7 @@ from .run_record import (
     _check_build_inputs,
     _check_build_steps,
     _digest,
+    _row_limit,
     _seal_record,
     _time_captures,
 )
@@ -87,6 +88,7 @@ class ModelJob:
     recipe: Sequence[Mapping[str, Mapping[str, object]]] | Path = ()
     build_input_files: tuple[Mapping[str, object], ...] = ()
     time_seed: int | None = None
+    max_rows: int | None = None
     _inputs: _Inputs | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -150,6 +152,7 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
             "outputs": dict(_normalize_static_outputs(job.outputs)),
             **({"time_outputs": time} if time is not None else {}),
             **({"price_equipment": True} if job.price_equipment else {}),
+            **_row_limit(job.max_rows),
         },
         "questions": [],
         "issues": [],
@@ -338,10 +341,17 @@ def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
 
     if isinstance(job.model, Path):
         model, files = _read_model_files(
-            job.model, cast(tuple[Path, ...], job.libraries), job._inputs
+            job.model,
+            cast(tuple[Path, ...], job.libraries),
+            job._inputs,
+            max_rows=job.max_rows,
         )
     else:
-        model = build_model(job.model, cast(tuple[Document, ...], job.libraries))
+        model = build_model(
+            job.model,
+            cast(tuple[Document, ...], job.libraries),
+            **_row_limit(job.max_rows),
+        )
         files = []
     if job.time_seed is not None:
         try:
@@ -361,7 +371,7 @@ def _written_model(job: ModelJob) -> tuple[Model, str]:
 
 
 def _table_inputs(
-    model: Model, sources: Sequence[ModelInput], binding: _Inputs | None = None
+    model: Model, job: ModelJob
 ) -> tuple[tuple[Results, ...], list[dict], list[dict]]:
     """Keep ordered table facts and the identity of each parsed external file."""
     from netlab_model import build_results
@@ -371,12 +381,12 @@ def _table_inputs(
     tables = []
     snapshots = _snapshots(model.results, None, None)
     files = []
-    for index, source in enumerate(sources):
+    for index, source in enumerate(job.results):
         if isinstance(source, Path):
-            table, source_files = _read_results_file(source, binding)
+            table, source_files = _read_results_file(source, job._inputs, job.max_rows)
             files.extend({**entry, "input": index} for entry in source_files)
         else:
-            table = build_results(source)
+            table = build_results(source, **_row_limit(job.max_rows))
         tables.append(table)
         snapshots.extend(_snapshots(table.results, table, index))
     return tuple(tables), snapshots, files
@@ -447,7 +457,7 @@ def _run_job(
                     if key != "policy"
                 }
         provenance["failure_laws"] = law_records
-        tables, snapshots, files = _table_inputs(model, job.results, job._inputs)
+        tables, snapshots, files = _table_inputs(model, job)
         for fact in files:
             names.update(_source_names(tables[fact["input"]].sources, (fact,)))
         provenance["tables"] = snapshots
@@ -989,6 +999,7 @@ def _normalize_job(
         "price_equipment",
         "time_outputs",
         "time_seed",
+        "max_rows",
     ):
         try:
             clean = replace(

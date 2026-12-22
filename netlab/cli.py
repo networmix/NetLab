@@ -51,6 +51,15 @@ class _Diagnostic:
     source: Path | None = None
     window: dict[str, Any] | None = None
 
+    def __post_init__(self) -> None:
+        # --max-rows does not reach the models a recipe step builds.
+        if self.issue["rule"] == "too-large" and not any(
+            place["key_path"][:1] == ["recipe"]
+            for place in self.issue.get("places", ())
+        ):
+            message = f"{self.issue.get('message')} with --max-rows"
+            object.__setattr__(self, "issue", {**self.issue, "message": message})
+
     def text(self, *, identify_rows: bool = False) -> str:
         places = [
             f"{place['source']}:{place['line']}:{place['column']}"
@@ -349,6 +358,7 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
                     recipe=path if build else (),
                     coordinates={} if seed is None else {"seed": seed},
                     time_seed=seed,
+                    max_rows=args.max_rows,
                 )
             )
     if seeds:
@@ -444,6 +454,7 @@ def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
         output=Path(),
         recipe=source if args.recipe else (),
         timeout=args.deadline,
+        max_rows=args.max_rows,
     )
     try:
         model = preview(job, build_timeout=args.deadline, inputs=(source, *args.input))
@@ -550,12 +561,18 @@ def _parser() -> _Parser:
         child.set_defaults(func=handler, parser=child)
         return child
 
-    def deadline(child: _Parser) -> None:
+    def limits(child: _Parser) -> None:
         child.add_argument(
             "--deadline",
             type=float,
             metavar="SECONDS",
             help="Time limit for each build or answer stage",
+        )
+        child.add_argument(
+            "--max-rows",
+            type=int,
+            metavar="N",
+            help="Row limit for each model build (default: NetLab-Model's)",
         )
 
     def inputs(child: _Parser) -> None:
@@ -576,7 +593,7 @@ def _parser() -> _Parser:
         child.add_argument(
             "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
         )
-        deadline(child)
+        limits(child)
     run.add_argument("--question", action="append", default=[], dest="questions")
     run.add_argument(
         "--seeds",
@@ -591,7 +608,7 @@ def _parser() -> _Parser:
     check = command("check", _cmd_check, "Validate a model or recipe without solving")
     check.add_argument("source", type=Path, metavar="FILE")
     check.add_argument("--recipe", action="store_true")
-    deadline(check)
+    limits(check)
     inputs(check)
 
     inspect = command("inspect", _cmd_inspect, "Open a checked run record")

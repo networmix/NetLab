@@ -366,7 +366,7 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
     }
     assert forms == {
         "static": "netlab-answers/2",
-        "timed": "netlab-answers/3",
+        "timed": "netlab-answers/4",
         "whole": "netlab-answers/2",
     }
     reopened = read_run(job.output)
@@ -394,7 +394,27 @@ def drop_link(record):
     study = series(record)
     del study["scopes"][0]["directions"][2:]
     for row in study["runs"]:
-        del row["loads"][0]["directions"][2:]
+        loads = row["loads"][0]
+        del loads["directions"][2:]
+        # Loss rows name directions by position.
+        loads["loss"] = [
+            loss for loss in loads["loss"] if loss.get("out", loss.get("in", 0)) < 2
+        ]
+
+
+def test_a_record_with_version_3_answers_keeps_its_readings(tmp_path):
+    _, sealed, record = published(tmp_path / "new.json", True)
+    for question in record["questions"]:
+        if question["name"] == "timed":
+            question["observation"]["document"]["schema"] = "netlab-answers/3"
+    for row in series(record)["runs"]:
+        del row["loads"][0]["loss"]
+    seal_answer(record)
+    older, newer = (
+        cut_run(result) for result in (reopen(tmp_path / "old.json", record), sealed)
+    )
+    assert older.loads.directions == newer.loads.directions
+    assert older.lost == newer.lost == Quantity(Fraction(250), ("Gb/s", "ms"))
 
 
 CHANGES = {

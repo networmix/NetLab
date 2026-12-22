@@ -43,7 +43,7 @@ from .jobs import (
     _source_paths,
     _table_inputs,
 )
-from .run_record import _digest, _file_inputs, _same_typed
+from .run_record import _digest, _file_inputs, _row_limit, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
@@ -276,6 +276,7 @@ def _build_document(
 
     packages = None if preview_model else run_packages(built=True)
     start = job.model
+    limit = _row_limit(job.max_rows)
     binding = job._inputs
     inline_source = None
     starting = True
@@ -293,7 +294,7 @@ def _build_document(
                 data = binding.overlay(start, source_override)
             else:
                 data = _read_input(start) if binding is None else binding.read(start)
-            authored = build_model(read_document(data, name=source))
+            authored = build_model(read_document(data, name=source), **limit)
         elif recipe_document is not None:
             try:
                 inline = recipe_document.part("model")
@@ -301,10 +302,10 @@ def _build_document(
                 pass  # The recipe has no explicit start.
             else:
                 source = inline_source = inline.place().source
-                authored = build_model(inline)
+                authored = build_model(inline, **limit)
         if authored is None:
             assert not isinstance(start, Path)  # A path start is read above.
-            authored = build_model(start)
+            authored = build_model(start, **limit)
         else:
             if source != inline_source:
                 inputs.extend(_file_inputs(authored.sources, "model"))
@@ -767,7 +768,14 @@ def _preview_job(
     source: bytes | None,
     archive: Path | None = None,
 ):
-    from netlab_model import Model, Refused, question_order, save_model
+    from netlab_model import (
+        Model,
+        Refused,
+        build_model,
+        model_document,
+        question_order,
+        save_model,
+    )
 
     places = {}
     names: dict[str, str] = {}
@@ -779,6 +787,9 @@ def _preview_job(
             if failed is not None:
                 return None, failed
             assert isinstance(model, Model)
+            if job.max_rows is not None:
+                # Steps build with the default limit. The run rebuilds with the job's.
+                model = build_model(model_document(model), **_row_limit(job.max_rows))
         elif source is not None:
             assert isinstance(job.model, Path)
             model, files = _read_model_files(
@@ -786,6 +797,7 @@ def _preview_job(
                 cast(tuple[Path, ...], job.libraries),
                 job._inputs,
                 source=source,
+                max_rows=job.max_rows,
             )
             names = _source_names(model.sources, files)
             model = _apply_time_seed(
@@ -794,7 +806,7 @@ def _preview_job(
         else:
             model, _, files = _prepare_model(job)
             names = _source_names(model.sources, files)
-        _table_inputs(model, job.results, job._inputs)
+        _table_inputs(model, job)
         question_order(model, job.names)
         if archive is not None:
             save_model(model, archive)

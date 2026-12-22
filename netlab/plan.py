@@ -29,6 +29,7 @@ from .run_record import (
     _json_float,
     _json_object,
     _located,
+    _row_limit,
     _same_typed,
 )
 
@@ -437,13 +438,14 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
         "build_input_files": _input(submitted.build_input_files, "build_input_files"),
         "time_seed": _input(submitted.time_seed, "time_seed"),
         "base": str(base),
+        **_input(_row_limit(submitted.max_rows), "max_rows"),
     }
 
 
 def _read_job(value: object, binding: _Inputs) -> ModelJob:
     from .results import _read_time_settings
 
-    data = _object(value, _JOB_FIELDS)
+    data = _object(value, _JOB_FIELDS, ("max_rows",))
     model = _read_model_input(data["model"])
     libraries = tuple(map(_read_model_input, _array(data["libraries"])))
     results = tuple(map(_read_model_input, _array(data["results"])))
@@ -488,6 +490,7 @@ def _read_job(value: object, binding: _Inputs) -> ModelJob:
         recipe=recipe if isinstance(recipe, Path) else tuple(recipe),
         build_input_files=tuple(files),
         time_seed=None if data["time_seed"] is None else _integer(data["time_seed"]),
+        max_rows=data.get("max_rows"),
         _inputs=binding,
     )
 
@@ -884,7 +887,7 @@ def read_plan(
                 unavailable.append(job.row)
                 model = None
             else:
-                model = _checked_model({"model": effective})
+                model = _checked_model({"model": effective}, job.max_rows)
             if row["steps"] is not None:
                 job = _built_job(
                     job,
