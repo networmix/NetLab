@@ -9,7 +9,9 @@ export const rowAxes = { plan: { x: [1, 0], y: [0, 1] }, isometric: { x: [halfRo
 // A 12 px label has 14 px letters; a side label box starts 13 px from its node centre and keeps 3 px padding.
 // Lines of one text block stand 18 px apart, the height of a label box.
 const textHeight = 14, sideGap = 13, labelPad = 3, lineStep = 18;
-// The widest wire stroke in styles.css is the selected one, so clearances hold in every state.
+// The widest wire stroke in styles.css is the one of a wire under the pointer or in focus, so nodes stay clear of
+// wires in every state. Labels keep clear of the selected stroke.
+export const widestWire = 5;
 const wireStroke = 4, nodeStroke = 1.75;
 const maxStep = 74, maxCorridor = 168, partGap = 24;
 
@@ -125,8 +127,8 @@ function shrink({ x: [a, c], y: [b, d] }) {
 export function rowSizes(axes, step) {
   const sigma = shrink(axes);
   const radius = Math.min(6, Math.max(4, sigma * step / 3));
-  const clear = (radius + wireStroke / 2 + 1) / sigma;
-  return { sigma, radius, clear, stub: clear + 2 / sigma };
+  const clear = (radius + widestWire / 2 + 1) / sigma;
+  return { sigma, radius, clear, stub: clear + 1.5 / sigma };
 }
 
 // A step keeps 8 px nodes, their strokes and 2 px between them along the projected column.

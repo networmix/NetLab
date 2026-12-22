@@ -87,3 +87,4 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   topology gets an “Unplaced node” button for every leaf below the empty physical plan. Show just the
   explanation in that case. Keep the buttons for missing placements when the model does have physical sites.
   Check Preview and Case when revisiting navigation between the two plans.
+- **Dense fabrics with every node shown**. For a complete bipartite graph without declared tiers, check straight links between neighbouring columns that keep the node order, so that opening all nodes of a dense fabric does not draw false connections.

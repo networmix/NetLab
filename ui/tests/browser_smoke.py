@@ -3488,8 +3488,10 @@ def star_names(page: Page, *, placed: bool) -> None:
 def tailed_star(project: Path) -> Path:
     """The placed star with a physical tail from the hub's site to that of each spoke.
 
-    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs, and
-    twins.yaml two parallel links of one pair.
+    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs,
+    twins.yaml two parallel links of one pair, and ring.yaml a ring of twelve sites with
+    three chords, one of them written from its far end. In spares.yaml two hops of that
+    ring have eight links each, every other one written from its far end.
     """
     project.mkdir()
     lines = [
@@ -3541,6 +3543,35 @@ def tailed_star(project: Path) -> Path:
         *(f"    {name}: {{ends: [a, b], capacity: 10}}" for name in TWINS),
     ]
     (project / "twins.yaml").write_text("\n".join(twins) + "\n", encoding="utf-8")
+    hops = [(index, index % 12 + 1) for index in range(1, 13)]
+    hops += [(1, 7), (9, 3), (5, 11)]
+    ring = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "physical:",
+        "  site: {count: 12}",
+        *(f"  duct-{a}-{b}: {{ends: ['site[{a}]', 'site[{b}]']}}" for a, b in hops),
+        "network:",
+        "  nodes:",
+        "    router: {count: 12}",
+        "    router[$i]: {location: '/site[$i]'}",
+        "  links:",
+        *(
+            f"    link-{a}-{b}: {{ends: ['router[{a}]', 'router[{b}]'], "
+            f"via: duct-{a}-{b}, capacity: 10}}"
+            for a, b in hops
+        ),
+    ]
+    (project / "ring.yaml").write_text("\n".join(ring) + "\n", encoding="utf-8")
+    for index in range(1, 8):
+        for a, b in ((4, 5), (9, 10)):
+            ends = f"'router[{a}]', 'router[{b}]'"
+            if index % 2:
+                ends = f"'router[{b}]', 'router[{a}]'"
+            ring.append(
+                f"    spare-{index}-{a}-{b}: {{ends: [{ends}], "
+                f"via: duct-{a}-{b}, capacity: 10}}"
+            )
+    (project / "spares.yaml").write_text("\n".join(ring) + "\n", encoding="utf-8")
     return project
 
 
@@ -3735,6 +3766,96 @@ def line_names(page: Page) -> None:
             page.evaluate(SETTLE)
             faults = figure.evaluate(LINE_NAMES, [tail])
             assert faults == [], (name, index, faults)
+
+
+# The wires on each plane whose whole line, also under a sign, comes nearer to a node they
+# do not end at than its disc, half the widest stroke and 1 px, or bends more than twice,
+# and the parallel wires that are nowhere 2 px apart. The paths are returned to compare
+# them between states.
+WIRE_GAPS = """figure => {
+    const faults = [], paths = {};
+    let wires = 0;
+    for (const plane of figure.querySelectorAll("[data-plane]")) {
+        const nodes = [...plane.querySelectorAll(".topology-node")].map(node => {
+            const box = node.getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2, r: box.width / 2 };
+        });
+        const lines = [];
+        for (const group of plane.querySelectorAll("[data-object-id]")) {
+            if (!group.querySelector(".topology-wire")) continue;
+            const line = group.querySelector(".topology-hit"), id = group.dataset.objectId;
+            const matrix = line.getScreenCTM(), length = line.getTotalLength();
+            const points = Array.from({ length: 1001 }, (_, i) =>
+                line.getPointAtLength(length * i / 1000).matrixTransform(matrix));
+            const near = ({ x, y }) => points.reduce((least, point) =>
+                Math.min(least, Math.hypot(point.x - x, point.y - y)), Infinity);
+            wires++;
+            paths[id] = line.getAttribute("d");
+            // A start and three points for each piece between two bends.
+            const pieces = (paths[id].match(/[-+.\\de]+/g).length / 2 - 1) / 3;
+            if (![1, 2, 3].includes(pieces)) faults.push([id, "bends", pieces - 1]);
+            const ends = nodes.filter(node => [points[0], points.at(-1)].some(end =>
+                Math.hypot(end.x - node.x, end.y - node.y) < 1));
+            if (ends.length !== 2) faults.push([id, "ends", ends.length]);
+            for (const node of nodes) {
+                const gap = near(node) - node.r - 3.5;
+                if (!ends.includes(node) && gap < 0) faults.push([id, "node", gap]);
+            }
+            for (const other of lines) {
+                if (!ends.every(node => other.ends.includes(node))) continue;
+                const apart = Math.max(...other.points.filter((_, i) => i % 10 === 0).map(near));
+                if (apart < 2) faults.push([id, other.id, apart]);
+            }
+            lines.push({ id, ends, points });
+        }
+    }
+    return { faults, paths, wires };
+}"""
+
+
+def wires_clear_nodes(page: Page) -> None:
+    """After Fit no wire touches a foreign node, even with the stroke of a pointed wire.
+
+    Neither a selection nor the pointer moves a wire.
+    """
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
+    chord = '["wire","link-1-7","router[1]","router[7]"]'
+    views = (
+        ("logical", ("Plan", "Logical"), 15),
+        ("physical", ("Plan", "Physical"), 15),
+        ("isometric", ("Isometric",), 30),
+    )
+    spare = '["wire","spare-2-4-5","router[4]","router[5]"]'
+    spares = (views[0][:2] + (29,), views[2][:2] + (44,))
+    for width, height in ((1024, 768), (1440, 900)):
+        page.set_viewport_size({"width": width, "height": height})
+        for source, chosen, shown in (
+            ("ring.yaml", chord, views),
+            ("spares.yaml", spare, spares),
+            ("star.yaml", '["node","hub"]', (("isometric", ("Isometric",), 64),)),
+        ):
+            project_files(page).get_by_role("button", name=source, exact=True).click()
+            for layer, buttons, wires in shown:
+                for name in buttons:
+                    preview.get_by_role("button", name=name, exact=True).click()
+                figure = preview.locator(f'figure[data-layer="{layer}"]')
+                expect(figure).to_be_visible()
+                figure.get_by_role("button", name="Fit topology", exact=True).click()
+                page.evaluate(SETTLE)
+                plain = figure.evaluate(WIRE_GAPS)
+                where = (width, source, layer)
+                assert plain["wires"] == wires, (where, plain["wires"])
+                assert plain["faults"] == [], (where, plain["faults"])
+                if layer == "physical":
+                    continue
+                picker.select_option(value=chosen)
+                page.evaluate(SETTLE)
+                assert figure.evaluate(WIRE_GAPS) == plain, (where, "selected")
+                if source == "ring.yaml":
+                    hover_object(page, glyph(page, layer, *json.loads(chord)))
+                    page.evaluate(SETTLE)
+                    assert figure.evaluate(WIRE_GAPS) == plain, (where, "pointed")
 
 
 def scoped_loads(page: Page) -> None:
@@ -4438,11 +4559,14 @@ def main() -> None:
             star_branches(page)
         with workspace(browser, entrypoint, root / "line-names", tails) as page:
             line_names(page)
+        with workspace(browser, entrypoint, root / "clear-wires", tails) as page:
+            wires_clear_nodes(page)
         print("PASS preview of a star with tails after its physical plan", flush=True)
         print("PASS isometric view of a sparse network keeps its plan", flush=True)
         print("PASS site names of a star clear of its lines", flush=True)
         print("PASS branches of a star apart, with the selected tail named", flush=True)
         print("PASS selected lines named on their own axes", flush=True)
+        print("PASS wires go round the nodes they do not end at", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

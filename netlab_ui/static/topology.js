@@ -4,7 +4,7 @@ import { element, svgElement } from "./dom.js";
 import { compose, endOf, groupBand, heldNodes, isGroup, lineText, memberText, overviewLimit, relatedCount, selectionNeighbours, signMarks } from "./topology-groups.js";
 import { createTopologyList } from "./topology-list.js";
 import { connectorPaths, controlSize, dotStep, foldedOrder, mapOverview, overviewLayout, signPad, signRow } from "./topology-overview.js";
-import { boxInside, boxMeets, drawnSlack, mapRows, pairKey, rowAxes, rowLayout, rowParts, rowPlacer, unproject } from "./topology-rows.js";
+import { boxInside, boxMeets, cubicPath, drawnSlack, mapRows, pairKey, rowAxes, rowLayout, rowParts, rowPlacer, unproject, widestWire } from "./topology-rows.js";
 
 const columnGap = 168;
 const stripGap = 108;
@@ -303,6 +303,139 @@ function flatten(curve, tolerance) {
   };
   for (let i = 0; i + 3 < curve.length; i += 3) add(curve.slice(i, i + 4));
   return points;
+}
+
+function lineDistance(point, line) {
+  let distance = Infinity;
+  for (let i = 1; i < line.length; i++) distance = Math.min(distance, segmentDistance(point, line[i - 1], line[i]));
+  return distance;
+}
+
+function linesCross(line, other) {
+  for (let i = 1; i < line.length; i++) {
+    for (let j = 1; j < other.length; j++) if (segmentsCross(line[i - 1], line[i], other[j - 1], other[j])) return true;
+  }
+  return false;
+}
+
+// The route from a to b on one side of the nodes in `struck` and of any other it then meets, `clear` from each centre.
+// It follows the tangents from both ends: one node takes one bend, several take a run beside them between two bends.
+// Null when an end is too near a node, the way round them turns back or the straight line already clears them.
+function aroundNodes(a, b, nodes, struck, clear, side) {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  const at = (along, off) => [a[0] + along * ux - off * side * uy, a[1] + along * uy + off * side * ux];
+  const met = new Set(struck);
+  for (;;) {
+    let first = 0, last = 0, height = 0;
+    for (const [x, y] of met) {
+      const along = (x - a[0]) * ux + (y - a[1]) * uy, off = ((y - a[1]) * ux - (x - a[0]) * uy) * side;
+      const near = Math.hypot(along, off), far = Math.hypot(length - along, off);
+      if (Math.min(near, far) <= clear) return null;
+      first = Math.max(first, Math.atan2(off, along) + Math.asin(clear / near));
+      last = Math.max(last, Math.atan2(off, length - along) + Math.asin(clear / far));
+      height = Math.max(height, off + clear);
+    }
+    if (!(first > 0 && last > 0) || Math.max(first, last) > Math.PI / 3) return null;
+    const [up, down] = [Math.tan(first), Math.tan(last)], peak = length * down / (up + down);
+    const route = met.size > 1 && height < peak * up ? [a, at(height / up, height), at(length - height / down, height), b]
+      : [a, at(peak, peak * up), b];
+    const more = nodes.filter(point => !met.has(point) && lineDistance(point, route) < clear);
+    if (!more.length) return route;
+    for (const point of more) met.add(point);
+  }
+}
+
+// The curves of parallel wires with the first bow, down to a tenth, whose drawn lines `fits` accepts, else null. A
+// smaller bow would not keep the wires apart.
+function flatterBows(curves, fits) {
+  for (let share = .9; share > .05; share -= .1) {
+    const next = curves.map(([start, one, two, end]) => [start, interpolate(interpolate(start, end, 1 / 3), one, share),
+      interpolate(interpolate(start, end, 2 / 3), two, share), end]);
+    if (next.every(fits)) return next;
+  }
+  return null;
+}
+
+// The pairs of a way round and a wire that one choice for a bundle weighs.
+const wayPairs = (bundle, edges) => 2 * (bundle.length + 3) * bundle.length * edges.length;
+
+// The bundles with a wire nearer than `clear` to a foreign centre, and every wire as a line. Takes the pairs that a
+// first choice for them weighs from `budget`, before any way is built; null as soon as they run out.
+export function nearNodes({ positions, curves }, edges, clear, lane, budget) {
+  const line = curve => straight(curve) ? [curve[0], curve.at(-1)] : flatten(curve, lane / 20);
+  const lines = new Map(edges.map(({ id }) => [id, line(curves.get(id))])), hits = [];
+  for (const bundle of bundleEdges(edges).values()) {
+    const [from, to] = [bundle[0].from, bundle[0].to].sort();
+    if (from === to) continue;
+    const nodes = [...positions].filter(([id]) => id !== from && id !== to).map(([, point]) => point);
+    const free = line => nodes.every(point => lineDistance(point, line) >= clear);
+    if (bundle.every(({ id }) => free(lines.get(id)))) continue;
+    if ((budget.pairs -= wayPairs(bundle, edges)) < 0) return null;
+    hits.push({ bundle, from, a: positions.get(from), b: positions.get(to), nodes, free });
+  }
+  return { line, lines, hits };
+}
+
+// Off declared rows, a wire nearer than `clear` to a foreign centre goes round it (П7); every other wire and all
+// nodes keep their places. Of the ways round, the one that leaves the straight line least wins; every wire it crosses
+// counts as leaving by the width a node keeps clear, and so does one it would lie on, less with the distance up to a
+// `lane`. Each way is also tried a few lanes farther out, so two wires round one node stay apart. Parallel wires
+// never share a way; where too few ways fit, their lanes are narrower. Where only the bow of parallel wires reaches a
+// node, all their bows flatten first. The bundles come from nearNodes; null when narrower lanes overrun `budget`.
+export function clearNodes({ positions, curves, ...rest }, edges, clear, lane, budget, { line, lines, hits }) {
+  const drawn = new Map(curves), routes = new Map();
+  const bent = [];
+  for (const { bundle, from, a, b, nodes, free } of hits) {
+    const open = free([a, b]);
+    const flatter = open && flatterBows(bundle.map(({ id }) => curves.get(id)), curve => free(line(curve)));
+    if (flatter) {
+      flatter.forEach((curve, index) => {
+        drawn.set(bundle[index].id, curve);
+        lines.set(bundle[index].id, line(curve));
+      });
+      continue;
+    }
+    const struck = nodes.filter(point => open ? bundle.some(({ id }) => lineDistance(point, lines.get(id)) < clear)
+      : segmentDistance(point, a, b) < clear);
+    let ways = [];
+    for (let space = lane; ways.length < bundle.length && space > lane / 20; space /= 2) {
+      if (space < lane && (budget.pairs -= wayPairs(bundle, edges)) < 0) return null;
+      ways = [];
+      for (let step = 0; step < bundle.length + 3; step++) {
+        for (const side of [1, -1]) {
+          const route = aroundNodes(a, b, nodes, struck, clear + step * space, side);
+          if (!route) continue;
+          const bends = route.slice(1, -1);
+          ways.push({ route, bends, off: Math.max(...bends.map(point => segmentDistance(point, a, b))), wire: null });
+        }
+      }
+    }
+    if (ways.length) bent.push(...bundle.map(({ id, from: start }) => ({ id, ways, reversed: start !== from })));
+  }
+  // The second pass chooses again beside the wires that the first has bent.
+  for (const { id, ways, reversed } of [...bent, ...bent]) {
+    lines.delete(id);
+    let best = null, least = Infinity;
+    for (const way of ways) {
+      if (way.wire === id) way.wire = null;
+      if (way.wire !== null) continue;
+      let cost = way.off;
+      for (const other of lines.values()) {
+        if (cost > least - 1e-6) break;
+        const near = linesCross(way.route, other) ? 0 : Math.min(lane, ...way.bends.map(point => lineDistance(point, other)));
+        cost += 2 * clear * (1 - near / lane);
+      }
+      if (cost < least - 1e-6) [best, least] = [way, cost];
+    }
+    // Without a way left the wire keeps its own curve.
+    lines.set(id, best?.route ?? line(curves.get(id)));
+    if (!best) continue;
+    best.wire = id;
+    routes.set(id, reversed ? [...best.route].reverse() : best.route);
+  }
+  for (const [id, route] of routes) drawn.set(id, cubicPath(route));
+  return { ...rest, positions, curves: drawn, routes };
 }
 
 function pathData([start, ...rest]) {
@@ -944,9 +1077,10 @@ function polyline(id, points) {
   return { id, points, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
 }
 
-function segmentsMeet([a, b], [c, d]) {
-  const side = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
-  return side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0;
+// Whether two segments cross inside both; a shared end is no crossing.
+function segmentsCross(a, b, c, d) {
+  const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
 // A label box keeps 3 px around its text and 2 px inside the canvas; a side label box starts 13 px from the centre.
@@ -956,6 +1090,11 @@ const labelPad = 3, sideGap = 13, canvasInset = 2;
 const nodeRadius = 4;
 const nodeFloor = scale => Math.min(rowGap / 3, nodeRadius / scale);
 const obstacleRadius = (node, floor, scale) => (node ? Math.max(7.5, floor) : 4.6) * scale + 2;
+// Wires beside each other keep their axes this far apart, as on declared rows.
+const wireLane = 3;
+// Ways round nodes are for a picture that needs few: at most this many pairs of a way and a wire to weigh, and at
+// least this share of the scale that Fit has without them.
+const mostPairs = 4e5, leastFit = .975;
 const nodeLabelShift = (scale, halfHeight) => Math.max(19, 7.5 * scale + halfHeight + 3);
 
 // The nodes of the rightmost plan column and the closest step between them; null for a single node.
@@ -1100,6 +1239,41 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
   }
 
   const padding = surface => surface.id !== "isometric" && surface.focused ? 48 : 36;
+
+  // The scale of Fit for what the surface draws.
+  function fitScale(surface) {
+    const { width, height } = surface.canvas.getBoundingClientRect();
+    return fitCamera(boxFor(surface), padding(surface), width, height, surface.side, surface.edgeNames).scale;
+  }
+
+  // Leads the wires of layers without rows round foreign nodes at the scale of Fit (П7), with room for the widest
+  // stroke, so neither a selection nor the pointer moves a wire. A bend past the edge of the layout makes Fit
+  // smaller, so this repeats until the scale holds. When all this would weigh too many pairs or shrink Fit too much,
+  // every layer keeps its plain wires.
+  function clearWires(surface) {
+    const free = surface.groups.filter(({ rows }) => !rows).map(group => [group, group.geometry]);
+    if (!free.length) return;
+    const plain = fitScale(surface), budget = { pairs: mostPairs };
+    let scale, next = plain;
+    do {
+      scale = next;
+      const clear = Math.max(7.5, nodeFloor(scale)) + (widestWire / 2 + 1 + .1) / scale;
+      const near = free.map(([group, geometry]) =>
+        budget.pairs < 0 ? null : nearNodes(geometry, group.graph.edges, clear, wireLane / scale, budget));
+      for (const [index, [group, geometry]] of free.entries()) {
+        const cleared = budget.pairs < 0 ? null
+          : clearNodes(geometry, group.graph.edges, clear, wireLane / scale, budget, near[index]);
+        if (cleared && geometry.box) cleared.box = bounds(geometryPoints(cleared));
+        group.geometry = cleared ?? geometry;
+      }
+      next = budget.pairs < 0 ? -1 : fitScale(surface);
+    } while (next >= plain * leastFit && next < scale * .999);
+    if (!(next >= plain * leastFit)) {
+      for (const [group, geometry] of free) group.geometry = geometry;
+      scale = plain;
+    }
+    surface.clearScale = scale;
+  }
 
   // Hovering a row must not unfold anything. Mark the representative in the
   // current composition until the person asks to see the object itself.
@@ -1853,9 +2027,20 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
       const graph = folded && layer === "logical" ? { ...frame.graph.logical, nodes: composition.nodes, edges: composition.edges } : frame.graph[layer];
       const geometry = id === "isometric" ? planes[layer] : layer === "logical" && rows ? rows.geometry : own[layer];
       if (!geometry?.positions.size) continue;
-      const offset = stacked && layer === "physical" ? planeGap : 0;
-      const group = svgElement("g", { "data-plane": layer });
-      const rowGroup = Boolean(geometry.rows);
+      const rowGroup = Boolean(geometry.rows), offset = stacked && layer === "physical" ? planeGap : 0;
+      const names = graph.nodes.map(node => node.label);
+      surface.groups.push({ id: layer, graph, geometry, svg: svgElement("g", { "data-plane": layer }), offset, rows: rowGroup,
+        names: rowGroup ? names : nodeCaptions(names) });
+    }
+    // The room Fit keeps for names beside a plan.
+    const [flat] = surface.groups;
+    const points = id === "isometric" || rows ? [] : flat.graph.nodes.map(node => flat.geometry.positions.get(node.id));
+    const column = points.length ? outerColumn(points) : null;
+    surface.side = column && { ...column, text: Math.max(...column.members.map(index => measure(surface, flat.names[index]))) };
+    surface.edgeNames = id !== "logical" || rows ? [] : flat.graph.nodes.flatMap((node, index) => demandEnds.has(node.id)
+      ? [{ x: points[index][0], width: measure(surface, answer.nodeText(node.id, flat.names[index])) }] : []);
+    clearWires(surface);
+    for (const { id: layer, graph, geometry, svg: group, offset, rows: rowGroup, names } of surface.groups) {
       if (id === "isometric") {
         const { left, right, top, bottom } = geometry.box;
         group.append(svgElement("rect", { class: "topology-plane", x: left - 12, y: top - 4,
@@ -1922,7 +2107,6 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
         const { wire, cutPoints, arrowShapes, cutShapes } = drawWire(edge, curve, surface.focused, caption);
         add(edge, wire, false, cutPoints, { caption, arrowShapes, cutShapes, curve, axis: geometry.routes?.get(edge.id) });
       });
-      const names = rowGroup ? graph.nodes.map(node => node.label) : nodeCaptions(graph.nodes.map(node => node.label));
       const hit = rowGroup ? Math.min(12, geometry.step / 2) / (rows.scale || 1) : 12;
       graph.nodes.forEach((node, index) => {
         const point = geometry.positions.get(node.id);
@@ -1930,7 +2114,6 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
       });
       if (signs) group.append(...signs.bands.map(band => band.svg), ...signs.lines.map(line => line.svg), ...signs.signs.map(sign => sign.svg));
       group.append(...texts, ...headings);
-      surface.groups.push({ id: layer, graph, geometry, svg: group, offset, rows: rowGroup });
     }
     scene.replaceChildren(connectors, ...surface.groups.map(group => group.svg));
     // A canvas with controls is a group of them; any other stays one image.
@@ -1957,11 +2140,6 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
     const inRow = new Set(surface.runs.flat());
     surface.singles = nodes.filter(({ id, item }) => item.group && !inRow.has(id) && composition.members.get(item.group)?.length === 1);
     surface.ends = new Set(surface.runs.flatMap(run => [run[0], run.at(-1)]));
-    surface.edgeNames = id !== "logical" || rows ? [] : nodes.filter(node => demandEnds.has(node.id))
-      .map(node => ({ x: node.points[0][0], width: measure(surface, answer.nodeText(node.id, node.caption)) }));
-    const column = id === "isometric" || rows ? null : outerColumn(nodes.map(glyph => glyph.points[0]));
-    surface.side = column && { ...column,
-      text: Math.max(...column.members.map(index => nodes[index].label.getComputedTextLength())) };
     if (id === "isometric" && surface.initialCamera && !cameras[id]) {
       const { layer, camera } = surface.initialCamera;
       const center = camera?.intent === "manual" ? planCentre(layer, camera.center) : null;
@@ -2507,7 +2685,7 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
     surface.raised = null;
     surface.groups = [];
     surface.glyphs = [];
-    surface.rows = surface.signs = surface.loose = null;
+    surface.rows = surface.signs = surface.loose = surface.clearScale = null;
     surface.scrolled = false;
     surface.canvas.style.removeProperty("width");
     surface.canvas.style.removeProperty("height");
@@ -2736,6 +2914,8 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
         clearSurface(surface);
         if (surface.id === "isometric") planes = null;
       }
+      // Wires clear the nodes at the scale they were laid out for, so a smaller Fit lays them out again.
+      if (surface.clearScale && surface.groups.length && fitScale(surface) < surface.clearScale * .999) clearSurface(surface);
       draw(surface);
       paint(surface);
     }
