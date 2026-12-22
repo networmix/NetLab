@@ -196,19 +196,16 @@ function scopeName({ kind, address }) {
   return `${kind} / ${address}`;
 }
 
-function linkLoadNotes(detail, hasTime) {
+function linkLoadNotes(detail) {
   const { status, reason } = detail.loads;
   const notes = status === "not_requested"
     ? ["Link loads were not recorded for this case. To record them, open Results → Batch settings → " +
       "Recorded readings, select Link loads and run the batch again."]
     : status === "observed" ? [] : [`Link loads · ${readingLabel[status]}${reason ? ` · ${reason}` : ""}`];
-  if (hasTime && status !== "inapplicable") {
-    notes.push("Link load over time is not recorded. Delivery at a selected instant describes the demand, not this link.");
-  }
   return notes.map(note => element("p", { class: "case-muted" }, note));
 }
 
-function directionalEvidence(detail, wire, hasTime) {
+function directionalEvidence(detail, wire) {
   const { loads } = detail;
   // Every shown direction has a row in the selected scope unless the reply had no room for it.
   const missingLoad = loads.status !== "observed" ? ""
@@ -230,7 +227,7 @@ function directionalEvidence(detail, wire, hasTime) {
         ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)], ...loaded]),
       missingLoad && !loaded.length ? element("p", { class: "case-muted" }, missingLoad) : "",
     );
-  }), ...linkLoadNotes(detail, hasTime));
+  }), ...linkLoadNotes(detail));
 }
 
 // `causes` is the full list read from /facts where the reply shortened its own. `focus` is the focus of the request, which
@@ -352,6 +349,7 @@ export function mount(root, context) {
   let publishing;
   let timeInfo;
   let revoked = false;
+  let toLinkLoad = false;
 
   const flowControls = element("div", { class: "focus-actions" });
   const focusController = mountFocus(focusPanel, context, {
@@ -372,7 +370,7 @@ export function mount(root, context) {
         record: row, confirmed, time: selection?.time, instantText,
         selection: context.selection.case, object: context.selection.object,
         flow: selectedFlow(), reading: verifiedFlow, page: casePage, scope: caseRequest?.scope ?? null,
-        view: scene.getView(), camera: scene.getCamera(),
+        view: scene.getView(), camera: scene.getCamera(), line: selectedLine(),
         ...(objectBrowser ? { search: { scope: objectScope, query: objectBrowser.search.value,
           kind: objectBrowser.kind.value, global: objectBrowser.global } } : {}),
       };
@@ -382,6 +380,22 @@ export function mount(root, context) {
       });
     },
   });
+
+  // The selected wire by its own recorded identity, with the scope of the static loads shown for it.
+  function selectedLine() {
+    const selected = objects.get(context.selection.object);
+    if (selected?.kind !== "Link" || !selected.value.directions.length) return null;
+    return { direction: selected.value.directions[0].identity, scope: detail.loads.scope ?? null, open: toLinkLoad };
+  }
+
+  // The focus panel holds the confirmed comparison, so both ways to Timeline go through its button.
+  function openLinkLoad() {
+    focusController.focusTimeline();
+    if (!focusPanel.contains(document.activeElement)) return;
+    toLinkLoad = true;
+    document.activeElement.click();
+    toLinkLoad = false;
+  }
 
   function selectedFlow() {
     return chosenDemand == null ? undefined : { demand: chosenDemand,
@@ -704,7 +718,13 @@ export function mount(root, context) {
       }
     }
     if (kind === "Link") {
-      objectDetails.append(directionalEvidence(detail, value, timeInfo?.hasTime));
+      objectDetails.append(directionalEvidence(detail, value));
+      if (timeInfo?.hasTime && value.directions.length) {
+        const overTime = element("button", { class: "action", type: "button" }, "Open link load over time");
+        overTime.addEventListener("click", openLinkLoad);
+        objectDetails.append(overTime, element("p", { class: "case-muted" },
+          "The readings above are for the static case. A time run has its own link loads if they were recorded."));
+      }
       if (value.directions.some(direction => direction.delay_status === "deferred")) {
         const resolve = element("button", { class: "action", type: "button" }, "Resolve delay");
         resolve.addEventListener("click", () => loadCase(context.selection, selectedCase, {

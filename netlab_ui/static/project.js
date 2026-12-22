@@ -657,7 +657,10 @@ export function mount(root, context) {
         inputChoices("Table inputs", row.results, ["model"], row.id),
         details("Recorded readings",
           checked("Link loads", row.loads, value => { row.loads = value; }),
-          checked("Timeline delivery", row.delivery, value => { row.delivery = value; })),
+          checked("Timeline delivery", row.delivery, value => { row.delivery = value; }),
+          checked("Timeline link loads (all links)", row.timeLoads, value => { row.timeLoads = value; }),
+          element("small", { class: "project-muted" },
+            "Timeline link loads keep every link direction over each time run, so a large network gives a larger record.")),
         coordinatesEditor(row, updateRun));
     }));
     updateRun();
@@ -1061,7 +1064,9 @@ export function mount(root, context) {
       coordinates: rowCoordinates(row.coordinates),
       settings: {
         ...(row.loads ? { outputs: { loads: true } } : {}),
-        ...(row.delivery ? { time_outputs: { delivery: true, tables_at: [] } } : {}),
+        ...(row.delivery || row.timeLoads ? { time_outputs: {
+          delivery: Boolean(row.delivery), tables_at: [], ...(row.timeLoads ? { loads: true } : {}),
+        } } : {}),
       },
       ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}),
       ...buildTimeout,

@@ -772,13 +772,19 @@ class Workspace:
         return self._view_case(body, "facts", _FACT_OPTIONS, _SECTION)
 
     def time_view(self, body: object) -> dict:
-        request = _body(body, {"row_id", "question", "study_index", "run_index"})
+        request = _body(
+            body,
+            {"row_id", "question", "study_index", "run_index"},
+            {"direction", "list_directions"},
+        )
         return self._view_run(
             request["row_id"],
             "time",
             _text(request["question"]),
             _index(request["study_index"]),
             _index(request["run_index"]),
+            request.get("direction"),
+            request.get("list_directions", False),
         )
 
     def focus_view(self, body: object) -> dict:
