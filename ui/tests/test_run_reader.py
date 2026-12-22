@@ -6,13 +6,33 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
 from netlab_ui import _inspection as inspection
 from netlab_ui import server
 from netlab_ui.errors import WorkspaceError
+
+_PRIOR_THRESHOLDS = (701, 11, 13)
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """Record collector calls in order and leave pytest's own collector alone."""
+    steps = Mock()
+    steps.gc.get_threshold.return_value = _PRIOR_THRESHOLDS
+    monkeypatch.setattr(inspection, "gc", steps.gc)
+    return steps
+
+
+def _relaxed_read(path):
+    return [
+        call.gc.get_threshold(),
+        call.gc.set_threshold(100_000, 50, 100),
+        call.read_run(path),
+        call.gc.set_threshold(*_PRIOR_THRESHOLDS),
+    ]
 
 
 def test_run_reader_keeps_one_worker_until_close(monkeypatch):
@@ -67,7 +87,7 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
         reader.view("row")
 
 
-def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
+def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     import netlab
     import netlab.views as views
 
@@ -82,6 +102,8 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
     }
     opened = Mock(return_value=run)
     constructor = Mock(return_value=explorer)
+    steps.attach_mock(opened, "read_run")
+    steps.attach_mock(constructor, "RunExplorer")
     monkeypatch.setattr(netlab, "read_run", opened)
     monkeypatch.setattr(views, "RunExplorer", constructor, raising=False)
     monkeypatch.setattr(views, "run_view", lambda run: {"row": "checked"})
@@ -99,6 +121,8 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
     inspection._read_record(receive, send, path, inspection.PROCESS_MEMORY)
     opened.assert_called_once_with(path)
     constructor.assert_called_once_with(run)
+    assert steps.mock_calls[:5] == [*_relaxed_read(path), call.RunExplorer(run)]
+    assert len(steps.gc.mock_calls) == 3
     explorer.cases.assert_called_once_with("placed", offset=19900, limit=1)
     explorer.case.assert_called_once_with("placed", 19900)
     explorer.facts.assert_called_once_with("placed", 19900, section="down")
@@ -111,6 +135,66 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch):
         {"value": {"ref": {"offset": 19900}}},
         {"value": {"total": 2}},
         {"value": {"status": "rejected", "field": "case_question"}},
+    ]
+
+
+def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, steps):
+    import netlab
+
+    steps.read_run.side_effect = ValueError("The record is damaged.")
+    monkeypatch.setattr(netlab, "read_run", steps.read_run)
+    monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
+    receive, send = MagicMock(), MagicMock()
+
+    path = Path("snapshot.run.json")
+    inspection._read_record(receive, send, path, inspection.PROCESS_MEMORY)
+    assert steps.mock_calls == _relaxed_read(path)
+    (reply,) = send.send_bytes.call_args_list
+    assert json.loads(reply.args[0]) == {
+        "error": ["The record is damaged.", "invalid", [], 400]
+    }
+    receive.recv_bytes.assert_not_called()
+
+
+@pytest.fixture
+def compared(monkeypatch, steps):
+    import netlab
+    import netlab.views as views
+
+    steps.read_run.side_effect = lambda path: SimpleNamespace(row=path.name)
+    for name in ("read_plan", "read_run", "compare"):
+        monkeypatch.setattr(netlab, name, getattr(steps, name))
+    for name in ("comparison_view", "plan_view"):
+        monkeypatch.setattr(views, name, getattr(steps, name))
+    return steps
+
+
+def _compare(paths):
+    return inspection._render("compare", (Path("plan.json"), paths, {}, None))
+
+
+def test_compare_relaxes_thresholds_only_for_each_record_read(compared):
+    paths = [Path("a"), Path("b"), Path("c")]
+    _compare(paths)
+    plan, *reads, compare, comparison_view, plan_view = compared.mock_calls
+    assert reads == [step for path in paths for step in _relaxed_read(path)]
+    assert [plan[0], compare[0], comparison_view[0], plan_view[0]] == [
+        "read_plan",
+        "compare",
+        "comparison_view",
+        "plan_view",
+    ]
+
+
+def test_compare_restores_thresholds_when_a_middle_read_fails(compared):
+    paths = [Path("a"), Path("b"), Path("c")]
+    failure = ValueError("The record is damaged.")
+    compared.read_run.side_effect = [SimpleNamespace(row="a"), failure]
+    with pytest.raises(ValueError) as error:
+        _compare(paths)
+    assert error.value is failure
+    assert compared.mock_calls[1:] == [
+        step for path in paths[:2] for step in _relaxed_read(path)
     ]
 
 

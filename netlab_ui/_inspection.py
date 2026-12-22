@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 from collections.abc import Callable
 from dataclasses import asdict
@@ -78,6 +79,22 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     return reply
 
 
+def _read_run(path: Path) -> Any:
+    """Read one record in a worker with less frequent garbage collection.
+
+    Reading allocates many objects that stay alive, so frequent collections
+    mostly rescan them. The previous thresholds return after each read.
+    """
+    from netlab import read_run
+
+    thresholds = gc.get_threshold()
+    gc.set_threshold(100_000, 50, 100)
+    try:
+        return read_run(path)
+    finally:
+        gc.set_threshold(*thresholds)
+
+
 def _render(operation: str, values: tuple) -> dict:
     if operation == "validate_new":
         from netlab_model import build_model, read_document
@@ -111,8 +128,6 @@ def _render(operation: str, values: tuple) -> dict:
 
         return views.plan_view(read_plan(values[0]))
     if operation == "compare":
-        from netlab import read_run
-
         sdk = import_module("netlab")
         plan_path, record_paths, input_paths, expected_sha256 = values
         plan = sdk.read_plan(
@@ -123,7 +138,7 @@ def _render(operation: str, values: tuple) -> dict:
         )
         records = {}
         for path in record_paths:
-            run = read_run(path)
+            run = _read_run(path)
             if run.row is None or run.row in records:
                 raise ValueError("Select exactly one run record for each plan row.")
             records[run.row] = run
@@ -215,10 +230,8 @@ def _read_record(
 
         def open_record() -> dict:
             nonlocal run, explorer
-            from netlab import read_run
-
             views = import_module("netlab.views")
-            run = read_run(path)
+            run = _read_run(path)
             explorer = views.RunExplorer(run)
             return views.run_view(run)
 
