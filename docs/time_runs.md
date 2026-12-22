@@ -139,7 +139,8 @@ Each row has a place, volume, cause and demand priority:
 - `out` is where a router sends on a link, and `in` is where a router
   receives from it. `at` is the router where the lost traffic originated.
 - The cause is `capacity`, `down`, `drop`, `hard_drain`, `loop` or
-  `no_route`.
+  `no_route`. Without `mitigation_time` on its element, a `drop` lasts
+  until the repair.
 
 At most five rows are printed. A last line counts the others and gives their
 volume. The volumes of all rows add up to the lost volume in the line. After
@@ -262,3 +263,38 @@ In Python, give each plain job the original model path, a distinct row
 name and output path, and pass `time_seed=seed` with
 `coordinates={"seed": seed}`. Submit the rows together to `run_jobs`.
 For an in-process run, use `model.with_seed(question, seed)`.
+
+## Run BGP
+
+A domain with `forwarding: {routing: bgp}` runs BGP between autonomous
+systems. Write `asn` on every node, `delay` on every link and
+`decision_delay` on the domain. NetLab-Model
+[derives the sessions](https://github.com/networmix/NetLab-Model/blob/v0.3.3/docs/language.md#8-domains-and-routing).
+In the [fabric example](../tests/data/models/bgp_fabric.yaml) each leaf has
+its own AS and both spines share one. One leaf's link to `spine[1]` fails.
+
+```bash
+netlab run tests/data/models/bgp_fabric.yaml --loads --output-dir build/time
+```
+
+```text
+build/time/bgp_fabric.run.json
+timed: lost 1560 Gb/s·ms, stable from 52 ms
+  out up from spine[1] to leaf[65001]: 1350 Gb/s·ms, down, priority 0
+  in up from leaf[65002] to spine[1]: 210 Gb/s·ms, no_route, priority 0
+```
+
+Half of the 60 Gb/s goes through `spine[1]`. This router reports the failure
+at 10 ms, decides at 15 ms and has a table without the route at 45 ms. Its
+withdrawal reaches `leaf[65002]` at 17 ms. The leaf decides at 22 ms and
+installs its new table at 52 ms. So 30 Gb/s is lost for 52 ms, on the failed
+link for the first 45 ms and then at `spine[1]`.
+
+For links inside an AS, add `igp: shortest_paths` to `forwarding` and write
+`spf_delay` on the domain. The [exit example](../tests/data/models/bgp_exits.yaml)
+has a full iBGP mesh over such an IGP. When the nearer exit loses its link,
+traffic loops between it and `R` until `R` installs the other exit.
+
+Only `loss_over_time` computes BGP. A placement or maximum-scale question on
+the domain is refused, and a maintenance `gate` that asks one stops the run.
+A `max_flow` question does not use the routes and is answered.

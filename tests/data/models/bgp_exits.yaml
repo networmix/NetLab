@@ -1,0 +1,23 @@
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {R: {asn: 65000}, E1: {asn: 65000}, E2: {asn: 65000}, X: {asn: 65100}}
+  links:
+    R-E1: {ends: [R, E1], metric: 10}
+    R-E2: {ends: [R, E2], metric: 20}
+    E1-X: {ends: [E1, X]}
+    E2-X: {ends: [E2, X]}
+rules:
+  - {nodes: '**', set: {detection_time: 10, fib_update_time: 30, local_repair: true}}
+  - {links: '**', set: {capacity: 100, delay: 2}}
+domains:
+  wan:
+    nodes: '**'
+    spf_delay: 5
+    decision_delay: 5
+    forwarding: {routing: bgp, igp: shortest_paths, admission: none}
+demands:
+  out: {source: R, destination: X, rate: 80}
+failures:
+  exit: {links: E1-X}
+questions:
+  timed: {type: loss_over_time, demands: out, failures: exit, horizon: 1000}

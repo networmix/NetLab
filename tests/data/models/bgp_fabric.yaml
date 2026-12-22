@@ -1,0 +1,20 @@
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes:
+    leaf: {expand: {vars: [{as: [65001, 65002, 65003]}]}, asn: $as}
+    spine: {count: 2, asn: 64512}
+  links:
+    up: {ends: [leaf, spine], capacity: 100, delay: 2}
+rules:
+  - {nodes: '**', set: {detection_time: 10, fib_update_time: 30, local_repair: true}}
+domains:
+  dc:
+    nodes: '**'
+    decision_delay: 5
+    forwarding: {routing: bgp, admission: none}
+demands:
+  web: {source: 'leaf[65002]', destination: 'leaf[65001]', rate: 60}
+failures:
+  cut: {links: {link: up, from: 'leaf[65001]', to: 'spine[1]'}}
+questions:
+  timed: {type: loss_over_time, demands: web, failures: cut, horizon: 1000}

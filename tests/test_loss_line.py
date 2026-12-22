@@ -65,10 +65,6 @@ ONE_TASK = {
 DROPS = {
     "failures/all": EVERY | {"effect": "drop"},
     f"{ASKED}/failures": ["cut", "all"],
-    "rules": [
-        {"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 50}},
-        {"links": "**", "set": {"mitigation_time": "never"}},
-    ],
 }
 TWO_FAILURES = {
     "failures/all": EVERY,
@@ -89,7 +85,7 @@ TWO_FAILURES = {
             {f"{ASKED}/horizon": 40},
             "lost 200 Gb/s·ms by 40 ms, no stable interval",
         ),
-        # Every link drops 10 Gb/s for 100 ms and no router notices.
+        # Every link drops 10 Gb/s for 100 ms. Without mitigation_time nobody reacts.
         (
             "timed_loads",
             DROPS,

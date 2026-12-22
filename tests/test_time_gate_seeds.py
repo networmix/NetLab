@@ -260,11 +260,12 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-def test_documented_loss_places(documented_time_run):
+@pytest.mark.parametrize(("command", "output"), [(1, 1), (4, 2)])
+def test_documented_loss_places(documented_time_run, command, output):
     text, example, _ = documented_time_run
-    result = example(1)
+    result = example(command)
     assert result.returncode == 0, result.stderr
-    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[1]
+    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[output]
 
 
 def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
