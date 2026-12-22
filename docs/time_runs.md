@@ -117,6 +117,41 @@ A control run does not count. If any run stopped early, the worst is not
 known. The line then says how many are incomplete and describes the first.
 The command prints no average. `TimeStudy.weighted_loss` has it.
 
+## See where traffic was lost
+
+Add `--loads` to record every link's traffic and print the greatest losses
+of the run that the line describes.
+
+```bash
+netlab run tests/data/models/timed_loads.yaml --question timed --loads \
+  --output-dir build/time
+```
+
+```text
+build/time/timed_loads.run.json
+timed: lost 250 Gb/s·ms, stable from 50 ms
+  out B-D from B to D: 250 Gb/s·ms, down, priority 0
+```
+
+B kept sending 5 Gb/s to the failed link until its new route at 50 ms.
+Each row has a place, volume, cause and demand priority:
+
+- `out` is where a router sends on a link, and `in` is where a router
+  receives from it. `at` is the router where the lost traffic originated.
+- The cause is `capacity`, `down`, `drop`, `hard_drain`, `loop` or
+  `no_route`.
+
+At most five rows are printed. A last line counts the others and gives their
+volume. The volumes of all rows add up to the lost volume in the line. If
+they do not, or the loads outgrew NetLab-Sim's limit of 16 MiB, the command
+says that the places are unknown. Every selected model needs a
+`loss_over_time` question, and `--json` does not include the places.
+
+In Python, `loads.loss` holds the same rows with their `intervals`. It is
+`None` when the places are unknown, including in records whose answers are
+`netlab-answers/3`. With a tuple of links in `loads`, the `out` and `in`
+rows cover only those links, so their sum can be below `run.lost`.
+
 ## Read the traffic on a link over time
 
 Set `loads` to a tuple of link addresses to keep the traffic and the
@@ -145,6 +180,7 @@ reading = loads.at("A-C", "A", "C", 50)
 assert reading.value == Quantity(Fraction(10), "Gb/s")
 assert reading.utilization == Fraction(10, 11)
 assert loads.at("B-D", "B", "D", 50).status == "not_selected"
+assert loads.loss == ()  # B-D lost the traffic and was not selected.
 
 view = timeline_view(result["timed"], 0, 1, ("A-C", "A", "C"))
 assert [row["value"]["exact"] for row in view["loads"]["series"]["value"]] == [

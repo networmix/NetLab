@@ -245,6 +245,34 @@ def _shown_run(outcome: Outcome) -> tuple[TimeRun | None, str]:
     return run, f" ({label}: case {run.index}{draw}, {_time_causes(run)})"
 
 
+def _loss_places(run: TimeRun) -> Iterator[str]:
+    """List the greatest losses of a run by place, cause and priority."""
+    loads, lost, unit = run.loads, run.lost, f"{run.rate_unit}·{run.time_unit}"
+    if loads.limit is not None:
+        limit = f"{loads.limit.value} {loads.limit.unit}"
+        yield f"places unknown: load series exceeded {limit} and were not recorded"
+        return
+    if loads.status == "not_requested" or lost is None or not lost.amount:
+        return
+    if loads.loss is None:
+        yield "places unknown: the answer does not give them"
+        return
+    rows = sorted(loads.loss, key=lambda row: row.volume, reverse=True)
+    total = sum(row.volume for row in rows)
+    if total != lost.amount:
+        yield f"places unknown: they add up to {_number(Fraction(total))} {unit}"
+        return
+    for row in rows[:5]:
+        place = row.place
+        if not isinstance(place, str):
+            place = f"{place[0]} from {place[1]} to {place[2]}"
+        volume = f"{_number(row.volume)} {unit}"
+        yield f"{row.side} {place}: {volume}, {row.cause}, priority {row.priority}"
+    if rest := rows[5:]:
+        volume = _number(sum((row.volume for row in rest), Fraction(0)))
+        yield f"{len(rest)} more not shown: {volume} {unit}"
+
+
 def _answer_line(result: Run, name: str) -> str | None:
     """Render a checked placement verdict, scale or loss over time in one line."""
     from .metrics.model import worst_scale_case
@@ -393,6 +421,10 @@ def _show_jobs(
                     )
                     line += f" [draw seeds: {seeds}]"
                 print(f"{prefix}{name}: {line}")
+                if outcome.type == "loss_over_time":
+                    run, _ = _shown_run(outcome)
+                    for place in _loss_places(run) if run else ():
+                        print(f"  {place}")
     if unsuccessful:
         raise SystemExit(1)
 
@@ -400,9 +432,11 @@ def _show_jobs(
 def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
     from .jobs import ModelJob, run_jobs
     from .pipeline import InputError, preview
+    from .results import TimeSelection
     from .run_record import PublicationError
 
     build = args.command == "build"
+    loads = not build and args.loads
     source: Path = args.source
     seeds: tuple[int, ...] = tuple(args.seeds) if not build else ()
     directory = source.is_dir()
@@ -427,6 +461,7 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
                     coordinates={} if seed is None else {"seed": seed},
                     time_seed=seed,
                     max_rows=args.max_rows,
+                    time_outputs=TimeSelection(loads=True) if loads else None,
                 )
             )
     if seeds:
@@ -670,6 +705,11 @@ def _parser() -> _Parser:
         default=(),
         metavar="SEED",
         help="Run one row per seed, reseeding selected drawn time questions",
+    )
+    run.add_argument(
+        "--loads",
+        action="store_true",
+        help="Record link loads over time and print where traffic was lost",
     )
     inputs(build)
 

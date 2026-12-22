@@ -89,6 +89,7 @@ timed: lost 250 Gb/s·ms, stable from 50 ms
 ```
 
 [Read the loss line](time_runs.md#read-the-loss-line) explains its other forms.
+Add `--loads` to [see where traffic was lost](time_runs.md#see-where-traffic-was-lost).
 
 A placement line gives NetLab-Model's verdict for each study. It counts
 draws for a drawn study and judged cases for an exact study with more

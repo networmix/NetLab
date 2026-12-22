@@ -934,6 +934,33 @@ class LoadPeriod:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadLoss:
+    """The traffic lost at one place for one cause and demand priority.
+
+    ``side`` is ``out`` or ``in`` for a ``(link, from, to)`` direction, at its
+    sender or its receiver, and ``at`` for traffic a router originated itself.
+    ``place`` is that direction or the router's address. ``intervals`` holds
+    each period and the rate lost in it.
+    """
+
+    side: Literal["out", "in", "at"]
+    place: _LoadKey | str
+    cause: str
+    priority: int
+    intervals: tuple[tuple[tuple[Quantity, Quantity], Quantity], ...]
+
+    @property
+    def volume(self) -> Fraction:
+        return sum(
+            (
+                rate.amount * (end.amount - start.amount)
+                for (start, end), rate in self.intervals
+            ),
+            Fraction(0),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class LoadReading:
     """One link direction's load at one offset, or why there is none.
 
@@ -1040,6 +1067,32 @@ class TimeLoads:
         return tuple(
             _period(period, time) for period in self._row["loads"][0]["loop_intervals"]
         )
+
+    @property
+    def loss(self) -> tuple[LoadLoss, ...] | None:
+        """Where the run lost traffic, or None if its answer does not say.
+
+        It covers the selected directions and every router. A place without a row
+        lost nothing in the covered window.
+        """
+        if self.status != "observed" or "loss" not in self._row["loads"][0]:
+            return None
+        run, keys = self._row["run"], tuple(self._source.positions)
+        found = []
+        for row in self._row["loads"][0]["loss"]:
+            side = "out" if "out" in row else "in" if "in" in row else "at"
+            place = row[side] if side == "at" else keys[row[side]]
+            intervals = tuple(
+                (
+                    _period((start, end), run["time_unit"]),
+                    Quantity(Fraction(rate), run["rate_unit"]),
+                )
+                for start, end, rate in row["intervals"]
+            )
+            found.append(
+                LoadLoss(side, place, row["cause"], row["priority"], intervals)
+            )
+        return tuple(found)
 
     def at(self, link: str, from_: str, to: str, offset: _Offset) -> LoadReading:
         """Read one direction at an offset in the run's time unit.

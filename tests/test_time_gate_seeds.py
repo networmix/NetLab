@@ -260,9 +260,16 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
+def test_documented_loss_places(documented_time_run):
+    text, example, _ = documented_time_run
+    result = example(1)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[1]
+
+
 def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
     _, example, out = documented_time_run
-    response = example(1)
+    response = example(2)
     assert response.returncode == 0, response.stderr
     cli = json.loads((out / "gated_upgrade.run.json").read_text())
     job = ModelJob(
@@ -299,7 +306,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     python = {job.row: json.loads(job.output.read_text()) for job in jobs}
     observations = []
     for _ in range(2):
-        command = example(2)
+        command = example(3)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
             "build/time/drawn_time__seed3.run.json",
