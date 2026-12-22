@@ -283,10 +283,12 @@ a { color: var(--accent); }
   font-size: 12px;
   line-height: 1.5;
 }
-[data-inspecting] .topology-object:not([data-inspected], [data-tone="failed"]) .topology-wire { opacity: .27; }
-[data-inspected] :is(.topology-node, .topology-wire, .topology-plate) { stroke-width: 5; opacity: 1; }
-[data-inspecting] [data-ref][data-inspected], [data-unplaced][data-inspected] { background: var(--accent-light); }
-[data-inspected] .topology-control-ring, [data-inspected] .topology-band-ring { display: inline; stroke: var(--focus); stroke-width: 2; }
+@media screen {
+  [data-inspecting] .topology-object:not([data-inspected], [data-tone="failed"]) .topology-wire { opacity: .27; }
+  [data-inspected] :is(.topology-node, .topology-wire, .topology-plate) { stroke-width: 5; opacity: 1; }
+  [data-inspecting] [data-ref][data-inspected], [data-unplaced][data-inspected] { background: var(--accent-light); }
+  [data-inspected] .topology-control-ring, [data-inspected] .topology-band-ring { display: inline; stroke: var(--focus); stroke-width: 2; }
+}
 .topology-note { margin: 0; color: var(--muted); font-size: 12px; }
 .topology-panels { display: grid; gap: var(--space-3); min-width: 0; }
 
@@ -406,6 +408,7 @@ a { color: var(--accent); }
 .topology[data-dense][data-layer] .topology-canvas { height: clamp(340px, 49vh, 500px); }
 .topology[data-layer="isometric"] .topology-canvas { height: clamp(340px, 47vh, 480px); }
 .topology[data-stacked] .topology-canvas { height: clamp(360px, 50vh, 492px); }
+.topology-object[data-tone="unused"] .topology-wire { stroke-dasharray: 2 4; opacity: .6; }
 :where(.topology-canvas[data-dense-overview]) .topology-object:not([data-inspected], [data-selected], [data-related], [data-answer-line], [data-tone="failed"], :hover) .topology-wire {
   stroke-width: 1;
   opacity: .46;
@@ -551,7 +554,6 @@ a { color: var(--accent); }
   .topology-switch .action, .topology-reveal { padding-inline: 5px; }
 }
 
-.topology-object[data-tone="unused"] .topology-wire { stroke-dasharray: 2 4; opacity: .6; }
 .topology-object[data-tone="failed"] .topology-node { stroke: var(--danger); }
 .topology-arrow { pointer-events: none; }
 .workspace-project { display: flex; align-items: center; gap: var(--space-3); }
@@ -930,4 +932,38 @@ body > * { flex: none; }
 @container view (min-width: 1051px) {
   .case-content { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 304px); }
   .case-content .case-inspector { grid-column: 3; grid-row: 1 / -1; border-block-start: 0; border-inline-start: 1px solid var(--line); }
+}
+
+.topology-print { display: none; }
+@media print {
+  body:has(.topology-print) {
+    height: auto;
+    overflow: visible;
+    background: white;
+    display: block;
+    padding: 8pt;
+    print-color-adjust: exact;
+  }
+  :is(.workspace-main, .workspace-view, .case-view, .case-content, .case-workbench,
+    .case-diagrams, .project-preview, .project-preview-diagrams):has(.topology-print),
+  body:has(.topology-print) .topology-panels {
+    display: block !important;
+    overflow: visible !important;
+    min-height: 0;
+  }
+  body:has(.topology-print) :is(.workspace-nav, .workspace-footer, .workspace-separator, .case-rail, .case-inspector,
+    .case-focus, .project-preview .action, .project-files-disclosure, .project-source-panel, .project-object-search, .project-editor-heading,
+    .project-toolbar-status, .project-status-fields, .topology-controls, .topology-tools, .topology-pins, .topology-tip,
+    .topology-unplaced, .topology-list) { display: none !important; }
+  :root:has(.topology-print) { background: white; }
+  .topology { break-inside: avoid; margin-block: 8pt; }
+  .topology-viewport { max-height: none !important; overflow: visible; scrollbar-gutter: auto !important; }
+  .topology-canvas[viewBox] { width: 100% !important; height: auto !important; max-height: 84vh; }
+  .topology-panels:has([data-layer="physical"] [viewBox]) .topology:not([data-dense]) .topology-canvas[viewBox] { max-height: 24vh; }
+  .topology-print { display: block; font-size: 9pt; }
+  .topology-print h3 { break-after: avoid; margin-block: 8pt; }
+  .topology-print ul { list-style: none; margin: 0; padding: 0; }
+  .topology-print li { padding-block: 4pt; border-top: 1px solid var(--line); break-inside: avoid; overflow-wrap: anywhere; }
+  .topology-print strong { font-family: var(--mono); }
+  .topology-print li div { white-space: pre-line; }
 }

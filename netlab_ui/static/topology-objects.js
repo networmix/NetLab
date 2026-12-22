@@ -37,6 +37,8 @@ export function matchesObject(item, query) {
   return `${item.kind} ${item.label} ${(item.value.identity ?? item.value.ends)?.join(" ") ?? ""}`.toLowerCase().includes(query);
 }
 
+const nodeEffects = ["down", "drop", "hard_drain", "soft_drain"];
+
 // The tooltip and the pinned rows describe the same frame. Physical routes have no
 // measured direction of their own, even when they carry a loaded logical link.
 function describe(frame, item) {
@@ -56,7 +58,7 @@ function describe(frame, item) {
   const state = [];
   if (effects && kind === "Physical") state.push(effects.physical_down.includes(value.address) ? "Down" : "Up");
   if (effects && kind === "Node") {
-    for (const effect of ["down", "drop", "hard_drain", "soft_drain"]) {
+    for (const effect of nodeEffects) {
       if (effects[effect].nodes.includes(value.address)) state.push(effect.replaceAll("_", " "));
     }
     if (!state.length) state.push("Up");
@@ -77,6 +79,41 @@ export function createInspection(owner, signal, select, highlight) {
   });
   signal.addEventListener("abort", () => height.disconnect(), { once: true });
 
+  function details(item) {
+    return item ? describe(frame, item) : frame.mode === "neighborhood" ? "Outside this frame" : "Absent from this view";
+  }
+
+  // Print the entire frame, including objects folded into a group. Keep the
+  // interactive rows intact so closing print preview preserves their scroll.
+  const paper = element("section", { class: "topology-print" });
+  window.addEventListener("beforeprint", () => {
+    const root = rows.parentElement;
+    if (!frame || !root?.getClientRects().length) return;
+    const ids = new Set([...rows.children].map(row => row.dataset.ref));
+    const effects = frame.source.topology.effects;
+    if (effects) {
+      for (const id of effects.physical_down) ids.add(objectKey("physical", id));
+      for (const effect of nodeEffects) for (const id of effects[effect].nodes) ids.add(objectKey("node", id));
+      for (const edge of frame.graph.logical.edges) if (edge.affected) ids.add(edge.id);
+    }
+    const list = element("ul");
+    for (const id of ids) {
+      const item = frame.index.objects.get(id);
+      list.append(element("li", { "data-ref": id },
+        element("strong", {}, item ? name(item) : pins.get(id)), element("div", {}, details(item))));
+    }
+    if (ids.size) paper.replaceChildren(element("h3", {}, "Selected, pinned and affected objects in this view"), list);
+    for (const canvas of root.querySelectorAll(".topology-canvas")) {
+      if (canvas.clientWidth) canvas.setAttribute("viewBox", `0 0 ${canvas.clientWidth} ${canvas.clientHeight}`);
+    }
+    root.append(paper);
+  }, { signal });
+  window.addEventListener("afterprint", () => {
+    for (const canvas of owner.querySelectorAll(".topology-canvas[viewBox]")) canvas.removeAttribute("viewBox");
+    paper.remove();
+    paper.replaceChildren();
+  }, { signal });
+
   function render() {
     const focused = rows.contains(document.activeElement);
     height.disconnect();
@@ -95,7 +132,6 @@ export function createInspection(owner, signal, select, highlight) {
       const show = element("button", { type: "button", class: "object-link", "data-ref": id,
         disabled: !item && !outside ? "" : null, "aria-label": `Show ${text}` },
         element("span", { class: id === selected ? "topology-choice" : null, "data-ref": id }, text));
-      const info = item ? describe(frame, item) : outside ? "Outside this frame" : "Absent from this view";
       show.addEventListener("click", () => select(keyRef(id), show, outside));
       const remove = element("button", { type: "button", class: "action", "aria-label": `Remove ${text}` }, "×");
       remove.addEventListener("click", () => {
@@ -110,7 +146,7 @@ export function createInspection(owner, signal, select, highlight) {
         else height.observe(rows.children[2]);
         (next?.querySelector(".action") ?? owner.querySelector(".topology-reveal:not(:disabled), .topology-canvas:not([hidden])"))?.focus();
       });
-      return element("li", { "data-ref": id }, element("div", {}, show, element("div", {}, info)), remove);
+      return element("li", { "data-ref": id }, element("div", {}, show, element("div", {}, details(item))), remove);
     }));
     if (focused) rows.querySelector(".object-link:not(:disabled)")?.focus({ preventScroll: true });
     rows.scrollTop = 0;

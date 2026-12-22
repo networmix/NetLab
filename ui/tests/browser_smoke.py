@@ -793,6 +793,11 @@ def resume_timed_cut(page: Page, publication: Path, raw: str) -> None:
             expect(focus.get_by_text("Static delivery", exact=True)).to_be_in_viewport()
             expect(fact(focus, "Static delivery")).to_have_text("80 / 80 Gb/s")
             expect(fact(focus, "At 1.1 s")).to_be_in_viewport()
+            print_fitted_frame(page, "0cm")
+            # Restoring a focus can select a healthy wire without pinning it.
+            assert (
+                printed_objects(page)['["wire","b","DC1","PoP2"]'] == "b · DC1 ↔ PoP2"
+            )
         else:
             assert checked.value.json()["field"] == "content_sha256"
             expect(focus.get_by_role("status")).to_contain_text("content_sha256")
@@ -2790,6 +2795,54 @@ def visible_cuts(page: Page) -> None:
         assert covered is None, (width, covered)
 
 
+def print_fitted_frame(page: Page, margin: str) -> None:
+    """Cross the responsive breakpoint on paper without redrawing the fitted scene."""
+    page.evaluate(SETTLE)
+    page.evaluate("""() => {
+        function drawing(printing = false) {
+            return [...document.querySelectorAll(".topology-canvas")].filter(c => c.clientWidth).map(c => {
+                const {x, y, width, height} = c.firstElementChild.getBBox();
+                const box = printing ? c.viewBox.baseVal : {width: c.clientWidth, height: c.clientHeight};
+                const planes = [...c.querySelectorAll("[data-plane]")].map(g => g.dataset.plane);
+                return [planes, box.width, box.height, x, y, x + width, y + height];
+            });
+        }
+        window.screenFrame = drawing();
+        window.paperFrame = null;
+        matchMedia("print").addEventListener("change", () => {
+            window.paperFrame = drawing(true);
+        }, {once: true});
+        window.addEventListener("afterprint", () => {
+            window.restoredFrame = drawing();
+        }, {once: true});
+    }""")
+    page.pdf(format="A4", margin={"left": margin, "right": margin})
+    screen, paper, restored = page.evaluate("[screenFrame, paperFrame, restoredFrame]")
+    assert paper and [p[:3] for p in paper] == [s[:3] for s in screen], (screen, paper)
+    for layer, width, height, left, top, right, bottom in paper:
+        assert 0 <= left < right <= width and 0 <= top < bottom <= height, (
+            layer,
+            paper,
+        )
+    assert restored == screen
+
+
+def printed_objects(page: Page) -> dict[str, str]:
+    """Collect full names during Chromium printing and check the screen is restored."""
+    pins = page.get_by_role("list", name="Pinned objects")
+    before = pins.inner_text()
+    page.evaluate("""() => window.addEventListener("beforeprint", () => {
+        window.printedRows = [...document.querySelectorAll(".topology-print li")].map(
+            row => [row.dataset.ref, row.querySelector("strong").textContent]);
+    }, {once: true})""")
+    page.pdf(format="A4")
+    rows = page.evaluate("window.printedRows")
+    assert len(rows) == len(dict(rows))
+    expect(page.locator(".topology-print, .topology-canvas[viewBox]")).to_have_count(0)
+    assert pins.inner_text() == before
+    return dict(rows)
+
+
 def pinned_objects(page: Page) -> None:
     """Start on the spine failure. Names are shared, so the ends identify a wire."""
     panel = page.get_by_role("region", name="Case explorer", exact=True)
@@ -2873,6 +2926,21 @@ def pinned_objects(page: Page) -> None:
         const height = [...list.children].slice(0,3).reduce((n,item) => n + item.offsetHeight, 0);
         return Math.abs(list.clientHeight - height) < 2 && list.scrollHeight > list.clientHeight;
     }""")
+    saved = printed_objects(page)
+    assert len(saved) == 5 and saved[key] == "plane[1]/fabric · " + " ↔ ".join(ends)
+    cut = panel.get_by_role("radio", name=re.compile(r"^Case 1 · "))
+    cut.press("Space")
+    expect(rows.last).to_contain_text("down")
+    affected = printed_objects(page)
+    assert len(affected) == 9
+    assert affected.items() >= saved.items()
+    assert affected['["node","plane[1]/spine[1]"]'] == "plane[1]/spine[1]"
+    for i in range(1, 5):
+        leaf = f"plane[1]/leaf[{i}]"
+        ref = json.dumps([*identity[:2], leaf, ends[1]], separators=(",", ":"))
+        assert affected[ref] == f"{identity[1]} · {leaf} ↔ {ends[1]}"
+    healthy.press("Space")
+    expect(rows.last).to_contain_text("up")
     rows.first.locator(".action").click()
     expect(rows).to_have_count(4)
     rows.last.locator(".object-link").click()
@@ -2965,6 +3033,11 @@ def inspect_circuits(page: Page) -> None:
     expect(page.get_by_role("list", name="Pinned objects")).to_contain_text(
         "Circuits down · red · 2"
     )
+    print_fitted_frame(page, "1cm")
+    assert printed_objects(page) == {
+        '["wire","wire","A","B"]': "wire · A ↔ B",
+        '["physical","red"]': "red · West ↔ East",
+    }
 
 
 def publish_group_overview(project: Path) -> Path:
@@ -3490,6 +3563,7 @@ def star_preview_names(page: Page) -> None:
     check_star_names(page, figure, "first view")
     figure.get_by_role("button", name="Fit topology", exact=True).click()
     check_star_names(page, figure, "Fit")
+    assert printed_objects(page) == {'["node","hub"]': "hub"}
 
 
 # The places of the logical nodes on the drawing, relative to the first one.

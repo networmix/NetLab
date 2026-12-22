@@ -2740,7 +2740,11 @@ export function mountTopology(root, { owner = root, signal, groupLists, planLaye
       paint(surface);
     }
   });
-  narrow.addEventListener("change", display, { signal });
+  // Paper can cross the breakpoint. Keep the screen layers and the scene
+  // fitted to the viewBox captured before printing.
+  narrow.addEventListener("change", () => {
+    if (!window.matchMedia("print").matches) display();
+  }, { signal });
   signal.addEventListener("abort", () => {
     resize.disconnect();
   }, { once: true });
