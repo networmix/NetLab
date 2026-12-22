@@ -1,5 +1,6 @@
 import { element, exactText } from "./dom.js";
 import { sameInputs } from "./project-evidence.js";
+import { matchesObject } from "./topology-objects.js";
 import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
 
 const countLabels = { nodes: "Nodes", wires: "Links", demands: "Demands", physical: "Physical objects" };
@@ -134,7 +135,7 @@ export function createPreview({ button, signal, reveal }) {
   const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
-    groupLists,
+    owner: root, groupLists,
     signal, planLayers: "active", onSelect: ref => select(refKey(ref), { reveal: true }),
     // Rows of a list refer to the shown view, as the search does; the reads end with the accepted draft.
     readObjects: (options, reading) => binding.read("/preview/objects", { ...options, frame_focus: frameFocus },
@@ -192,8 +193,7 @@ export function createPreview({ button, signal, reveal }) {
 
   function showMatches() {
     const query = search.value.trim().toLowerCase();
-    const found = [...index.objects.values()].filter(item =>
-      `${item.kind} ${item.label} ${(item.value.identity ?? item.value.ends)?.join(" ") ?? ""}`.toLowerCase().includes(query));
+    const found = [...index.objects.values()].filter(item => matchesObject(item, query));
     picker.replaceChildren(element("option", { value: "" }, "Choose an object"),
       ...found.map(item => element("option", { value: item.id },
         `${item.kind} ${item.value.identity ? wireName(item.value.identity) : item.label}`)));
@@ -229,7 +229,7 @@ export function createPreview({ button, signal, reveal }) {
       nextFound.disabled = end >= page.total;
       foundPager.hidden = page.offset === 0 && end >= page.total;
       foundList.replaceChildren(...page.items.map(row => {
-        const choice = element("button", { class: "object-link", type: "button" }, row.label);
+        const choice = element("button", { class: "object-link", type: "button", "data-ref": refKey(row.ref) }, row.label);
         choice.addEventListener("click", () => {
           chosen = row;
           select(refKey(row.ref), { reveal: true });
@@ -351,6 +351,7 @@ export function createPreview({ button, signal, reveal }) {
     if (!selected) delete selection.dataset.objectRef;
     picker.value = [...picker.options].some(option => option.value === selected) ? selected : "";
     const ref = item ? keyRef(selected) : null;
+    if (show && !missing) scene.pin(key);
     scene.select(ref, { reveal: show });
     showChanges();
     if (outside) {
@@ -472,6 +473,7 @@ export function createPreview({ button, signal, reveal }) {
       const follow = document.activeElement === trigger;
       if (shown === original) originalCamera = scene.getCamera();
       selected = refKey(ref);
+      scene.pin(selected);
       changeFrame(ref);
       show(reply, { reset: true, reveal: true });
       if (follow) focusHeading();
@@ -525,6 +527,7 @@ export function createPreview({ button, signal, reveal }) {
       delete root.dataset.coverage;
       delete selection.dataset.objectRef;
       if (reset) {
+        scene.clearPins();
         resetLayout = true;
         selected = "";
         search.value = "";

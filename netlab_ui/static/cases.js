@@ -1,3 +1,4 @@
+import { matchesObject, missingReading, scopeName } from "./topology-objects.js";
 import { caseFacts } from "./case-facts.js";
 import { element, exactText, issueDetails } from "./dom.js";
 import { missingSimulation, mountFocus, timeText } from "./focus.js";
@@ -192,10 +193,6 @@ function shareText(share, capacity) {
   return share.reason === "zero_capacity" ? "Unavailable · zero configured capacity" : readingLabel[share.status];
 }
 
-function scopeName({ kind, address }) {
-  return `${kind} / ${address}`;
-}
-
 function linkLoadNotes(detail) {
   const { status, reason } = detail.loads;
   const notes = status === "not_requested"
@@ -208,9 +205,8 @@ function linkLoadNotes(detail) {
 function directionalEvidence(detail, wire) {
   const { loads } = detail;
   // Every shown direction has a row in the selected scope unless the reply had no room for it.
-  const missingLoad = loads.status !== "observed" ? ""
-    : loads.value === null ? `Choose a load scope under Link loads to read this direction. Scopes: ${loads.scopes.total}.`
-    : `Load in ${scopeName(loads.scope)} not received in this reply. Continue in More case evidence → Directional loads.`;
+  const missingLoad = missingReading(loads);
+  const next = loads.value === null ? `Scopes: ${loads.scopes?.total}.` : "Continue in More case evidence → Directional loads.";
   const basis = loads.status === "observed"
     ? element("p", { class: "case-muted" }, "Static case · utilization as a share of configured capacity") : "";
   return element("div", { class: "wire-directions" }, basis, ...wire.directions.map(direction => {
@@ -225,7 +221,7 @@ function directionalEvidence(detail, wire) {
       status ? element("p", { class: "wire-effect" }, status) : "",
       facts([["Capacity", exactText(direction.capacity)],
         ["Delay", direction.delay_status === "deferred" ? "Not requested" : exactText(direction.delay)], ...loaded]),
-      missingLoad && !loaded.length ? element("p", { class: "case-muted" }, missingLoad) : "",
+      missingLoad && !loaded.length ? element("p", { class: "case-muted" }, `${missingLoad} ${next}`) : "",
     );
   }), ...linkLoadNotes(detail));
 }
@@ -296,7 +292,7 @@ export function mount(root, context) {
   result.after(focusPanel);
   const groupLists = element("div");
   const scene = mountTopology(diagrams, {
-    groupLists,
+    owner: root, groupLists,
     signal: context.signal, planLayers: "responsive",
     onSelect: (ref, trigger) => {
       cancelCasePage();
@@ -490,6 +486,7 @@ export function mount(root, context) {
       loadCase(context.selection, selectedCase, { focus: keyRef(id) }, true);
       return;
     }
+    scene.pin(id);
     context.select({ object: id });
     scene.select(id ? keyRef(id) : null, { reveal: true });
     if (fromDetails) objectDetails.querySelector("h3")?.focus({ preventScroll: true });
@@ -628,7 +625,7 @@ export function mount(root, context) {
         element("ul", { class: "object-results-list", tabindex: "-1", "aria-label": "Topology search results" }, ...page.items.map(({ ref, label, state, in_frame }, index) => {
           const id = refKey(ref);
           const button = element("button", {
-            class: "object-link", type: "button", title: label, "aria-label": label,
+            class: "object-link", type: "button", title: label, "aria-label": label, "data-ref": id,
           }, names[index]);
           button.addEventListener("click", () => selectObject(id, button));
           // in_frame refers to the drawn frame; opening a row outside it draws that object's frame.
@@ -933,18 +930,30 @@ export function mount(root, context) {
       objectDetails = element("div", { class: "object-details" });
       inspector.append(objectBrowser.root, objectDetails, objectBrowser.response);
     } else {
-      const groups = new Map();
-      for (const item of objects.values()) {
-        if (!groups.has(item.kind)) groups.set(item.kind, []);
-        groups.get(item.kind).push(element("option", { value: item.id }, item.label));
-      }
-      objectPicker = element("select", { class: "object-picker", id: "case-object" },
-        element("option", { value: "" }, "Select an object"),
-        ...Array.from(groups, ([label, options]) => element("optgroup", { label }, ...options)));
+      const search = element("input", { type: "search", placeholder: "Name or endpoint", "aria-label": "Find topology objects" });
+      objectPicker = element("select", { class: "object-picker", id: "case-object" });
+      const matches = () => {
+        const query = search.value.trim().toLowerCase();
+        const groups = new Map();
+        for (const item of objects.values()) {
+          if (query && !matchesObject(item, query)) continue;
+          if (!groups.has(item.kind)) groups.set(item.kind, []);
+          groups.get(item.kind).push(element("option", { value: item.id }, query ? lineName(item) ?? item.label : item.label));
+        }
+        objectPicker.replaceChildren(element("option", { value: "" }, groups.size ? "Select an object" : "No matches"),
+          ...Array.from(groups, ([label, options]) => element("optgroup", { label }, ...options)));
+      };
+      matches();
+      search.addEventListener("input", matches);
+      search.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || objectPicker.options.length < 2) return;
+        if (objectPicker.options.length === 2) selectObject(objectPicker.options[1].value, search);
+        objectPicker.focus();
+      });
       objectPicker.addEventListener("change", () => selectObject(objectPicker.value || null, objectPicker));
       objectDetails = element("div", { class: "object-details" });
       inspector.append(element("label", { class: "field-label", for: "case-object" }, "Topology objects"),
-        objectPicker, objectDetails);
+        search, objectPicker, objectDetails);
     }
     if (factsDetail !== detail) {
       factsLifetime?.abort();
@@ -1327,7 +1336,10 @@ export function mount(root, context) {
       const object = bounded ? focus ? refKey(focus) : null
         : options.focus && !scopeControl ? refKey(options.focus)
         : objects.has(selection.object) ? selection.object : initialObject;
-      if (options.focus && object && !scopeControl) scene.select(keyRef(object), { reveal: true });
+      if (options.focus && object && !scopeControl) {
+        scene.pin(object);
+        scene.select(keyRef(object), { reveal: true });
+      }
       loadingCase = false;
       publishCase({ question: outcome.name, case: resolved, time: null, object });
       drawCase();
@@ -1538,6 +1550,7 @@ export function mount(root, context) {
       return;
     }
     project = context.project;
+    scene.clearPins();
     revoked = false;
     rowId = selection.row;
     row = null;

@@ -125,6 +125,8 @@ def workspace(
     directory: Path,
     project: Path | None = None,
     refusals: tuple[str, ...] = (),
+    *,
+    touch: bool = False,
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -153,7 +155,9 @@ def workspace(
             origin, _, token = url.partition("/#")
             errors: list[str] = []
             rejected: list[str] = []
-            with closing(browser.new_context(service_workers="block")) as context:
+            with closing(
+                browser.new_context(service_workers="block", has_touch=touch)
+            ) as context:
                 context.set_default_timeout(WAIT)
 
                 def route_request(route: Route) -> None:
@@ -362,7 +366,7 @@ def shared_cases(page: Page) -> None:
     expect(physical).to_be_focused()
     page.keyboard.press("Enter")
     expect(physical).to_have_attribute("aria-pressed", "true")
-    diagram = page.get_by_role("img", name=re.compile(r"^Physical topology"))
+    diagram = page.get_by_role("group", name=re.compile(r"^Physical topology"))
     expect(diagram).to_be_visible()
     page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth")
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -1242,6 +1246,13 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
         "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
     )
 
+    pinned = graph.get_by_role("list", name="Pinned objects").get_by_role("listitem")
+    expect(pinned).to_have_count(1)
+    expect(pinned).to_contain_text("DC1 → PoP2")
+    expect(pinned).to_contain_text("No load data")
+    pinned.locator(".object-link").focus()
+    expect(wire).to_have_attribute("data-inspected", "")
+
     invalid = rerouted + "invalid: [}\n"
     with page.expect_response(
         lambda response: inspection_reply(response, "preview", text=invalid)
@@ -1306,7 +1317,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     expect(panel.locator(".project-files-disclosure")).not_to_have_attribute("open", "")
     page.evaluate("window.scrollTo(0, 0)")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    canvas = graph.get_by_role("img", name=re.compile(r"^Logical topology\."))
+    canvas = graph.get_by_role("group", name=re.compile(r"^Logical topology\."))
     assert canvas.evaluate("(svg) => svg.getBoundingClientRect().top") < 600
     selected.get_by_role("button", name="Go to via", exact=True).focus()
     page.keyboard.press("Tab")
@@ -2543,7 +2554,7 @@ def selected_wire_names(page: Page) -> None:
         expect(
             figure.get_by_text("both directions · 72 other · 72 causes", exact=True)
         ).to_be_visible()
-        choice = figure.locator(".topology-choice")
+        choice = explorer.locator(".topology-choice")
         before = figure.locator(".topology-node").evaluate_all(
             "nodes => nodes.map(n => [n.cx.baseVal.value, n.cy.baseVal.value])"
         )
@@ -2777,6 +2788,183 @@ def visible_cuts(page: Page) -> None:
             }
         }""")
         assert covered is None, (width, covered)
+
+
+def pinned_objects(page: Page) -> None:
+    """Start on the spine failure. Names are shared, so the ends identify a wire."""
+    panel = page.get_by_role("region", name="Case explorer", exact=True)
+    figure = panel.locator('figure[data-layer="logical"]')
+    canvas = figure.locator("svg.topology-canvas")
+    pins = panel.get_by_role("list", name="Pinned objects")
+    rows = pins.get_by_role("listitem")
+    tip = panel.get_by_role("tooltip")
+    ends = ("plane[1]/leaf[2]", "plane[1]/spine[1]")
+    identity = ("wire", "plane[1]/fabric", *ends)
+    key = json.dumps(identity, separators=(",", ":"))
+    wire = glyph(page, "logical", *identity)
+    left = panel.locator(f".case-cause-row [data-ref={json.dumps(key)}]").first
+    geometry = """figure => [...figure.querySelectorAll(".topology-node")].map(
+        node => [node.cx.baseVal.value, node.cy.baseVal.value])"""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.evaluate(SETTLE)
+    before = figure.evaluate(geometry)
+    left.hover()
+    expect(wire).to_have_attribute("data-inspected", "")
+    expect(tip).to_contain_text("domain / net")
+    expect(tip).to_contain_text("0 Gb/s")
+    for end in ends:
+        expect(tip).to_contain_text(end)
+    page.mouse.move(0, 0)
+    canvas.press("Enter")
+    objects = figure.locator("[data-object-id]:not([data-band-hidden])")
+    for _ in range(objects.count()):
+        if wire.evaluate("g => g === document.activeElement"):
+            break
+        page.keyboard.press("ArrowRight")
+    expect(wire).to_be_focused()
+    expect(left).to_have_attribute("data-inspected", "")
+    expect(tip).to_contain_text("down")
+    page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    expect(tip).to_be_hidden()
+    wire.press("Enter")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_have_attribute("data-ref", key)
+    expect(rows.first).to_contain_text("down")
+    assert before == figure.evaluate(geometry)
+    canvas.press("Enter")
+    expect(wire).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    expect(wire).to_have_attribute("data-selected", "")
+    # A pointer over a healthy line must leave every failure opaque.
+    peak = glyph(
+        page, "logical", "wire", identity[1], "plane[1]/leaf[1]", "plane[1]/spine[2]"
+    )
+    point = peak.evaluate(OBJECT_POINT)
+    assert point
+    page.mouse.move(point["x"], point["y"])
+    expect(peak).to_have_attribute("data-inspected", "")
+    expect(wire.locator(".topology-wire").first).to_have_css("opacity", "1")
+    assert before == figure.evaluate(geometry)
+    page.mouse.move(0, 0)
+
+    healthy = panel.get_by_role("radio", name="Case 0 · No failure", exact=True)
+    healthy.press("Space")
+    expect(healthy).to_be_checked()
+    expect(rows.first).to_have_attribute("data-ref", key)
+    expect(rows.first).to_contain_text("up")
+    expect(rows.first).not_to_contain_text("down")
+    search = panel.get_by_role("searchbox", name="Find topology objects", exact=True)
+    picker = panel.get_by_role("combobox", name="Topology objects", exact=True)
+    for term in identity[1:]:
+        search.fill(term)
+        assert key in picker.evaluate("s => [...s.options].map(o => o.value)")
+    picker.select_option(value=key)
+    expect(wire).to_have_attribute("data-selected", "")
+    expect(rows).to_have_count(1)
+    for i in range(1, 5):
+        node = glyph(page, "logical", "node", f"plane[1]/leaf[{i}]")
+        node.locator("circle.topology-node").tap()
+        expect(rows.first).to_contain_text(f"plane[1]/leaf[{i}]")
+    expect(rows).to_have_count(5)
+    page.evaluate(SETTLE)
+    assert pins.evaluate("""list => {
+        const height = [...list.children].slice(0,3).reduce((n,item) => n + item.offsetHeight, 0);
+        return Math.abs(list.clientHeight - height) < 2 && list.scrollHeight > list.clientHeight;
+    }""")
+    rows.first.locator(".action").click()
+    expect(rows).to_have_count(4)
+    rows.last.locator(".object-link").click()
+    expect(wire).to_have_attribute("data-selected", "")
+    expect(rows.first).to_have_attribute("data-ref", key)
+    expect(rows).to_have_count(4)
+
+
+def scroll_to_object(page: Page) -> None:
+    """An arrow that scrolls the viewport must not dismiss the new tooltip."""
+    page.set_viewport_size({"width": 1024, "height": 400})
+    figure = page.locator('figure[data-layer="logical"]')
+    viewport = figure.locator(".topology-viewport")
+    figure.locator("svg.topology-canvas").press("Enter")
+    page.evaluate(SETTLE)
+    for _ in range(figure.locator("[data-object-id]").count()):
+        before = viewport.evaluate("v => v.scrollTop")
+        page.keyboard.press("ArrowRight")
+        page.evaluate(SETTLE)
+        if viewport.evaluate("v => v.scrollTop") != before:
+            obj = figure.locator("[data-object-id]:focus")
+            expect(obj).to_have_attribute("data-inspected", "")
+            expect(page.get_by_role("tooltip")).to_have_text(
+                obj.get_attribute("aria-description") or ""
+            )
+            page.keyboard.press("Escape")
+            return
+    raise AssertionError("Arrow keys did not scroll the diagram")
+
+
+def inspect_dense_wire(page: Page) -> None:
+    """An ordinary wire at Fit must stand out when its row is hovered."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    picker = page.get_by_role("combobox", name="Topology objects", exact=True)
+    picker.select_option(value='["wire","uplink","hub","spoke[9]"]')
+    picker.select_option(value='["node","spoke[14]"]')
+    wire = glyph(page, "logical", "wire", "uplink", "hub", "spoke[9]")
+    stroke = wire.locator(".topology-wire").first
+    expect(stroke).to_have_css("stroke-width", "1px")
+    row = page.locator(".topology-pins li").filter(has_text="spoke[9]")
+    row.scroll_into_view_if_needed()
+    page.evaluate(SETTLE)
+    row.hover()
+    expect(stroke).to_have_css("stroke-width", "5px")
+    expect(stroke).to_have_css("opacity", "1")
+    page.mouse.move(0, 0)
+
+
+def publish_circuits(project: Path) -> Path:
+    """Loss of two circuits leaves the third one up."""
+    project.mkdir()
+    source = project / "circuits.yaml"
+    source.write_text(
+        """units: {rate: Gb/s, resolution: 1}
+physical:
+  West: {}
+  East: {}
+  red: {ends: [West, East]}
+  blue: {ends: [West, East]}
+network:
+  nodes: {A: {location: West}, B: {location: East}}
+  links: {wire: {ends: [A, B], capacity: 9, via: {red: 2, blue: 1}}}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  d: {source: A, destination: B, rate: 1}
+failures:
+  cut: {physical: red}
+questions:
+  probe: {type: placement, demands: d, failures: cut}
+""",
+        encoding="utf-8",
+    )
+    publication = project / "circuits.run.json"
+    job = ModelJob("circuits", source, publication, workers=1, timeout=30)
+    run_jobs((job,), inputs=(source,))
+    assert read_run(publication).status == "completed"
+    return publication
+
+
+def inspect_circuits(page: Page) -> None:
+    page.get_by_role("radio", name=re.compile(r"^Case 1 · ")).press("Space")
+    wire = glyph(page, "logical", "wire", "wire", "A", "B")
+    expect(wire).to_have_attribute("data-tone", "failed")
+    wire.focus()
+    tip = page.get_by_role("tooltip")
+    expect(tip).to_contain_text("up")
+    expect(tip).to_contain_text("Circuits down · red · 2")
+    wire.press("Enter")
+    expect(page.get_by_role("list", name="Pinned objects")).to_contain_text(
+        "Circuits down · red · 2"
+    )
 
 
 def publish_group_overview(project: Path) -> Path:
@@ -3425,7 +3613,7 @@ LINE_NAMES = r"""(figure, ids) => {
             if (text) faults.push([id, "unexpected text"]);
             continue;
         }
-        const choice = figure.querySelector(".topology-choice:not([hidden])");
+        const choice = figure.closest(".topology-panels").parentElement.querySelector(".topology-choice:not([hidden])");
         const [kind, name, a, b] = JSON.parse(id);
         const site = name.match(/^tail\[(\d+)\]$/);
         const expected = kind === "physical"
@@ -4140,9 +4328,16 @@ def main() -> None:
         print("PASS tight wires keep their names and highlighted endpoints", flush=True)
 
         spine = publish_spine_failure(root / "spine-project")
-        with workspace(browser, entrypoint, root / "spine", spine) as page:
+        with workspace(browser, entrypoint, root / "spine", spine, touch=True) as page:
+            scroll_to_object(page)
             visible_cuts(page)
+            pinned_objects(page)
         print("PASS failed links retain their crosses beside the peak", flush=True)
+
+        circuits = publish_circuits(root / "circuits-project")
+        with workspace(browser, entrypoint, root / "circuits", circuits) as page:
+            inspect_circuits(page)
+        print("PASS a surviving link reports its lost circuits", flush=True)
 
         pods = publish_group_overview(root / "group-overview-project")
         with workspace(browser, entrypoint, root / "group-overview", pods) as page:
@@ -4157,6 +4352,7 @@ def main() -> None:
         placed_star = publish_star(root / "placed-star-project", placed=True)
         with workspace(browser, entrypoint, root / "placed-star", placed_star) as page:
             star_names(page, placed=True)
+            inspect_dense_wire(page)
         print("PASS both views of a placed star label the answer", flush=True)
 
         tails = tailed_star(root / "tailed-star-project")

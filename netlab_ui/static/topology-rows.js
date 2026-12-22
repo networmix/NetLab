@@ -872,7 +872,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, byAx
   // П4: the ink is strictly nearer its own node centre or wire axis than any other; a foreign axis by `margin` more.
   function owned(ink, label, margin = ownMargin) {
     if (label.kind === "node") {
-      const d = pointBox(label.center, ink) + (label.required ? 0 : drawnSlack);
+      const d = pointBox(label.center, ink) + (label.required ? 0 : margin);
       return shapes.near(ink, d + .01).every(item => !item.node || item.owner === label.owner || pointBox(item.disc, ink) > d + .01);
     }
     if (label.kind !== "wire") return true;
@@ -956,11 +956,11 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, byAx
     const { count, highlighted } = crossings(spot.ink, label, limit);
     return count > limit || highlighted || !fits(spot, label) || !owned(ink, label, margin) ? null : count;
   }
-  function best(spots, label, limit) {
+  function best(spots, label, limit, margin) {
     let best = null;
     for (const spot of spots) {
       const trial = label.required ? spot : { ...spot, ink: grow(spot.ink, drawnSlack) };
-      const count = counted(trial, label, limit, spot.ink);
+      const count = counted(trial, label, limit, spot.ink, margin);
       if (count === null) continue;
       const rank = 2 * count + (label.kind === "wire" && frameContact(spot.box) ? 1 : 0);
       if (!rank) return spot;
@@ -976,7 +976,9 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, byAx
   return {
     // A place of the label's own, or null.
     place(label) {
-      const spot = best(candidates(label), label, label.required ? 1 : 0);
+      // Prefer a clear association over a near tie, even if the near tie came first.
+      let spot = best(candidates(label), label, label.required ? 1 : 0);
+      if (!spot && label.kind === "node" && !label.required) spot = best(candidates(label), label, 0, drawnSlack);
       if (spot && label.kind === "node") named.add(label.owner);
       return spot && commit(spot);
     },

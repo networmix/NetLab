@@ -1,6 +1,7 @@
 // The list beside a diagram (VIS-SPEC С4): the objects of one group, line or band. The owner supplies the reading of
 // a page of objects; the list keeps the pages, the filter and the keyboard focus. Opening it never changes the
 // geometry of the diagram, and a reply that arrives for another list, frame or filter is dropped.
+import { refKey } from "./topology-objects.js";
 import { element } from "./dom.js";
 
 const pageSize = 32;
@@ -50,7 +51,7 @@ export function createTopologyList({ signal, read, onSelect, onOutside, onClose 
     const { ref, label, ends, state, in_frame: shown } = row;
     const name = ends && !label.includes(" ↔ ") ? `${label} · ${ends.join(" ↔ ")}` : label;
     const notes = [stateText[state], shown ? null : "Outside the diagram"].filter(Boolean).join(" · ");
-    const button = shown ? element("button", { class: "object-link", type: "button" }, name) : element("span", {}, name);
+    const button = shown ? element("button", { class: "object-link", type: "button", "data-ref": refKey(ref) }, name) : element("span", {}, name);
     if (shown) button.addEventListener("click", () => onSelect(ref, button));
     return element("li", { "data-in-frame": String(shown) }, button, notes ? element("small", {}, notes) : "",
       shown ? "" : action("Open neighborhood", control => onOutside(ref, control), { "aria-label": `Open neighborhood of ${name}` }));

@@ -1,3 +1,5 @@
+import { createInspection, keyRef, objectKey, refKey } from "./topology-objects.js";
+export { keyRef, lineName, objectKey, refKey } from "./topology-objects.js";
 import { element, svgElement } from "./dom.js";
 import { compose, endOf, groupBand, heldNodes, isGroup, lineText, memberText, overviewLimit, relatedCount, selectionNeighbours, signMarks } from "./topology-groups.js";
 import { createTopologyList } from "./topology-list.js";
@@ -602,19 +604,6 @@ function drawGroupBand(item, unit) {
   return { ...item, fill, svg: svgElement("g", { transform: place(centre, unit) }, caption, lined) };
 }
 
-export function objectKey(kind, ...parts) {
-  return JSON.stringify([kind, ...parts]);
-}
-
-export function refKey(ref) {
-  return ref.kind === "wire" ? objectKey(ref.kind, ...ref.id) : objectKey(ref.kind, ref.id);
-}
-
-export function keyRef(key) {
-  const [kind, ...id] = JSON.parse(key);
-  return { kind, id: kind === "wire" ? id : id[0] };
-}
-
 export function wireDisplayLabels(wires, qualifyAll = false) {
   const counts = new Map();
   for (const { identity: [address] } of wires) counts.set(address, (counts.get(address) ?? 0) + 1);
@@ -667,16 +656,6 @@ export function objectIndex(topology, bounded = false) {
     ]);
   }
   return { objects, wireLabels };
-}
-
-// Full name for an answer or a pinned row, even when the drawing uses a shorter, unique caption.
-export function lineName(object) {
-  if (object?.kind === "Physical" && object.value.ends) return `${object.label} · ${object.value.ends.join(" ↔ ")}`;
-  if (object?.kind !== "Link") return null;
-  const { identity: [name, a, b], directions } = object.value;
-  if (directions.length !== 1) return `${name} · ${a} ↔ ${b}`;
-  const [, from, to] = directions[0].identity;
-  return `${name} · ${from} → ${to}`;
 }
 
 export function failedLinks(object, down) {
@@ -1016,7 +995,7 @@ function fitCamera(box, padding, width, height, side = null, edges = []) {
 
 // readObjects(options, signal) reads one page of /objects for the drawn frame; onOutside(ref, trigger) opens the
 // neighborhood of a row outside it.
-export function mountTopology(root, { signal, groupLists, planLayers, onSelect, onView, onCameraIntent, readObjects, onOutside }) {
+export function mountTopology(root, { owner = root, signal, groupLists, planLayers, onSelect, onView, onCameraIntent, readObjects, onOutside }) {
   const narrow = window.matchMedia("(max-width: 760px)");
   const controls = element("div", { class: "topology-controls" });
   const panels = element("div", { class: "topology-panels" });
@@ -1033,7 +1012,9 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
         .flatMap(holder => shownControls(holder, `[data-list="${CSS.escape(id)}"]`)))[0];
       (from ?? drawn[0]?.canvas)?.focus();
     } });
-  root.append(controls, panels, list.root, message, unplaced);
+  const inspection = createInspection(owner, signal, (ref, trigger, outside) =>
+    (outside ? onOutside : onSelect)?.(ref, trigger), highlightRepresentative);
+  root.append(controls, panels, inspection.rows, list.root, message, unplaced, inspection.tip);
   unplaced.addEventListener("click", event => {
     const button = event.target.closest("[data-unplaced]");
     if (button) onSelect?.(keyRef(button.dataset.unplaced), button);
@@ -1086,11 +1067,6 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
   }, "Show");
   reveal.addEventListener("click", () => {
     onCameraIntent?.();
-    const layer = layers.find(layer => [...frame.graph[layer].nodes, ...frame.graph[layer].edges]
-      .some(({ id }) => id === selection.id || selected.kind === "physical" && selection.parts.has(id)));
-    if (view.projection === "plan" && layer && !visibleLayers().includes(layer)) {
-      changeView({ ...view, layer }, true);
-    }
     revealSelection();
     message.hidden = true;
   }, { signal });
@@ -1124,6 +1100,20 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
   }
 
   const padding = surface => surface.id !== "isometric" && surface.focused ? 48 : 36;
+
+  // Hovering a row must not unfold anything. Mark the representative in the
+  // current composition until the person asks to see the object itself.
+  function highlightRepresentative({ id }) {
+    const contains = line => line.wires.some(wire => wire.id === id);
+    for (const surface of logicalSurfaces()) {
+      const shown = surface.signs;
+      const sign = shown?.signs.find(({ sign }) => sign.id === composition.itemOf.get(id) || contains(sign));
+      const line = shown?.lines.find(({ line }) => contains(line));
+      const band = shown?.bands.find(({ pairs }) => pairs.some(contains));
+      const block = surface.rows?.bands.find(item => !item.open && item.wires.has(id));
+      (sign ?? line ?? band ?? block)?.svg.toggleAttribute("data-inspected", true);
+    }
+  }
 
   // Works out what the layer shows; true when the folded groups have changed, so the layer needs a new layout.
   function recompose() {
@@ -1412,15 +1402,6 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
       ends.add(item.from);
       ends.add(item.to);
     }
-    const selectedLine = picked && lineName(frame.index.objects.get(picked.id));
-    surface.chosen.hidden = !selectedLine;
-    if (selectedLine) {
-      surface.chosen.dataset.ref = picked.id;
-      surface.chosen.textContent = selectedLine;
-    } else {
-      delete surface.chosen.dataset.ref;
-      surface.chosen.textContent = "";
-    }
     const obstacles = [];
     for (const glyph of glyphs) {
       const { id, node, offset, svg, label, points, chords } = glyph;
@@ -1635,7 +1616,7 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
   // a control the camera has moved off the canvas or whose text is hidden takes no Tab. Link bands keep their own order.
   function orderControls(surface) {
     const canvas = surface.canvas.getBoundingClientRect();
-    const seen = [...surface.scene.querySelectorAll('[role="button"]:not(.topology-band-control)')].map(item => {
+    const seen = [...surface.scene.querySelectorAll('[role="button"]:not(.topology-band-control, [data-object-id])')].map(item => {
       const box = item.getBoundingClientRect();
       return [item, box.width > 0 && overlaps(box, canvas) && !item.closest("[data-label-hidden], [data-band-hidden]")];
     });
@@ -1644,6 +1625,7 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
 
   // The control with the same purpose after the drawing or a list is made again.
   const controlSelector = dataset => {
+    if (dataset.objectId) return `[data-object-id="${CSS.escape(dataset.objectId)}"]`;
     const name = ["fold", "lines", "list"].find(name => dataset[name] !== undefined);
     return `[data-${name}="${CSS.escape(dataset[name])}"]`;
   };
@@ -1924,6 +1906,9 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
       const frameOf = new Map(rowGroup ? geometry.frames.flatMap(item => item.members.map(member => [member, item.key])) : []);
       function add(item, svg, node, points, { caption, arrowShapes, cutShapes, curve, axis } = {}) {
         svg.setAttribute("data-object-id", item.id);
+        svg.setAttribute("role", "button");
+        svg.setAttribute("tabindex", "-1");
+        svg.setAttribute("aria-label", item.label);
         group.append(svg);
         const chords = axis ?? (curve && Array.from({ length: 13 }, (_, i) => splitPath(curve, i / 12)[1][0]));
         const own = node ? frameOf.get(item.id) : frameOf.get(item.from) === frameOf.get(item.to) ? frameOf.get(item.from) : undefined;
@@ -2357,7 +2342,7 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
     const title = id === "isometric" ? "Isometric topology" : `${layerNames[id]} topology`;
     const tools = element("div", { class: "topology-tools" });
     const canvas = svgElement("svg", { class: "topology-canvas", role: "img", tabindex: "0",
-      "aria-label": `${title}. Use arrow keys to pan, plus and minus to zoom.` });
+      "aria-label": `${title}. Use arrow keys to pan, plus and minus to zoom. Press Enter to browse objects, arrows to move, Enter to pin and Escape to return.` });
     const scene = svgElement("g");
     const connectors = svgElement("g", { "aria-hidden": "true" });
     const empty = element("p", { class: "topology-empty", role: "status" });
@@ -2371,14 +2356,13 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
       [kind, element("span", { "data-key": kind, hidden: "" }, text)]));
     const key = element("small", { class: "topology-key", role: "group", "aria-label": "Diagram key", hidden: "" },
       ...Object.values(keyItems));
-    const chosen = element("p", { class: "topology-choice", role: "status", hidden: "" });
     const figure = element("figure", { class: "topology", "data-layer": id },
       element("figcaption", { class: "topology-header" },
         element("span", { class: "topology-title" }, title, key), tools),
-      viewport, chosen, empty);
+      viewport, empty);
     groupLists.append(unframed);
     panels.append(figure);
-    const surface = { id, figure, canvas, viewport, unframed, ruler, chosen, widths: new Map(), scene, connectors, tools, empty,
+    const surface = { id, figure, canvas, viewport, unframed, ruler, widths: new Map(), scene, connectors, tools, empty,
       key, keyItems, groups: [], glyphs: [], rows: null, signs: null, loose: null, expanded: new Set(),
     };
     let drag;
@@ -2429,9 +2413,31 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
     }, { signal });
     unframed.addEventListener("click", event => { act(event.target); }, { signal });
     canvas.addEventListener("keydown", event => {
+      const object = event.target.closest("[data-object-id]");
+      if (event.target === canvas && event.key === "Enter") {
+        event.preventDefault();
+        const all = surface.glyphs.filter(g => !g.svg.hasAttribute("data-band-hidden"));
+        const first = all.find(g => g.id === selection.id) ?? all[0];
+        if (!event.repeat) first?.svg.focus();
+        return;
+      }
+      if (object && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        canvas.focus({ preventScroll: true });
+        return;
+      }
+      if (object && event.key.startsWith("Arrow")) {
+        event.preventDefault();
+        const all = surface.glyphs.filter(g => !g.svg.hasAttribute("data-band-hidden"));
+        const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+        all[(all.findIndex(g => g.svg === object) + step + all.length) % all.length].svg.focus();
+        return;
+      }
       if ((event.key === "Enter" || event.key === " ") && event.target !== canvas && !event.target.closest(".topology-band-control")) {
         event.preventDefault();
-        if (!event.repeat) act(event.target);
+        if (!event.repeat && object) onSelect?.(keyRef(object.dataset.objectId), object);
+        else if (!event.repeat) act(event.target);
         return;
       }
       if ((event.key === "Enter" || event.key === " ") && event.target.closest(".topology-band-control")) {
@@ -2499,7 +2505,6 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
     const active = document.activeElement;
     if (active !== surface.canvas && (surface.canvas.contains(active) || surface.unframed.contains(active)) && !surface.focusBand) surface.focusControl = active.dataset;
     surface.raised = null;
-    surface.chosen.hidden = true;
     surface.groups = [];
     surface.glyphs = [];
     surface.rows = surface.signs = surface.loose = null;
@@ -2593,6 +2598,7 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
   function setSelection(ref, status = selectionStatus(frame, ref)) {
     selected = ref;
     selection = drawingSelection(frame.index, ref);
+    inspection.update(frame, selection.id);
     const focused = document.activeElement === reveal;
     reveal.disabled = status !== "drawable";
     if (focused && reveal.disabled) buttons.get(view.layer).focus({ preventScroll: true });
@@ -2610,6 +2616,11 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
 
   function revealSelection({ preserveVisible = false } = {}) {
     if (reveal.disabled) return;
+    const layer = layers.find(layer => [...frame.graph[layer].nodes, ...frame.graph[layer].edges]
+      .some(({ id }) => id === selection.id || selected.kind === "physical" && selection.parts.has(id)));
+    if (view.projection === "plan" && layer && !visibleLayers().includes(layer)) {
+      changeView({ ...view, layer }, true);
+    }
     for (const surface of surfaces.values()) {
       if (surface.figure.hidden) continue;
       // A scrolled canvas has a smaller window than its camera. A list choice
@@ -2746,6 +2757,7 @@ export function mountTopology(root, { signal, groupLists, planLayers, onSelect, 
       if (physical && !physical.figure.hidden) paint(physical);
     },
     show(next) { return changeView(next); },
+    pin: inspection.pin, clearPins: inspection.clear,
     getView: () => ({ ...view }),
     select(ref, { reveal = false } = {}) {
       const status = selectionStatus(frame, ref);
