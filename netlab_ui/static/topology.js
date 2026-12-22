@@ -2152,10 +2152,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   }
 
   // Labels on a surface with declared rows (VIS-SPEC П4, В2, В5). Required nodes come first, then headings and the
-  // whole caption of each closed band, then required wires, chosen together: each takes a place of its own or leads
-  // through a pass between discs (rowPlacer.joint). Then in each block column the first, last and every k-th node,
-  // then the other wires, each optional one on a clean place only. A required label without a place gets a numbered
-  // key in the window, the part of the canvas seen above its open list.
+  // whole caption of each closed band, then the selected wire, then the other required wires, chosen together: each
+  // takes a place of its own or leads through a pass between discs (rowPlacer.joint). Then in each block column the
+  // first, last and every k-th node, then the other wires, each optional one on a clean place only. A required label
+  // without a place gets a numbered key in the window, the part of the canvas seen above its open list.
   // A node keeps its short caption only while its heading is shown, so placement repeats when a heading is not.
   function paintRows(surface, camera, width, height, obstacles, lines, required, plates) {
     const { x, y, scale } = camera;
@@ -2312,10 +2312,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         opened: captions.filter(label => label.band.open) };
     }
     // Required nodes first, each with its key at once when it has no place, then headings and band captions with their
-    // keys, then required wires chosen together, each on a place of its own or through a pass, else a key, on a place
-    // of its own or through a pass. Then optional names on clean places only: neither keys nor required names yield to
-    // optional text. Last the first line of each open band, its short form or its key, so it takes no place of any
-    // name (В2); a band with no place for any of them has no control until it is painted again with one.
+    // keys, then the selected wire and after it the other required wires chosen together, each on a place of its own or
+    // through a pass, else a key, on a place of its own or through a pass. Then optional names on clean places only:
+    // neither keys nor required names yield to optional text. Last the first line of each open band, its short form or
+    // its key, so it takes no place of any name (В2); a band with no place for any of them has no control until it is
+    // painted again with one.
     // Closed bands keep their fill free of text.
     const fills = [...plates, ...rows.bands.filter(band => !band.open).map(band => band.outline.map(point => screen(point, band.offset)))];
     // Beside signs a text keeps off the whole stroke of every line.
@@ -2358,7 +2359,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         return { ...label, text, key: true, ink: label.inkOf(text), parts: undefined };
       };
       if (wires.length) releaseLater(surface.repeat);
-      const joined = placer.joint(wires, keyOf, surface.repeat);
+      // The selected wire is placed first, alone, so no other wire takes the room of its name; the rest are chosen
+      // together, their keys numbered after its own.
+      const joined = placer.joint(wires.filter(label => label.id === selection.id), keyOf);
+      const keyed = [...joined.values()].filter(({ key }) => key).length;
+      const rest = placer.joint(wires.filter(label => label.id !== selection.id),
+        (label, order) => keyOf(label, keyed + order), surface.repeat);
+      for (const [label, result] of rest) joined.set(label, result);
       for (const label of wires) {
         const result = joined.get(label);
         if (!result) missed++;

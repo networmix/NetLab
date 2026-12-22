@@ -807,6 +807,10 @@ const ownMargin = .5;
 // a quarter of it, so a curve that meets a text meets its box grown by the slack, and an own axis nearer than a foreign
 // one by the slack stays nearer on the curves themselves.
 export const drawnSlack = .02;
+// How much one search for wire labels chosen together may look at: each height tried for a text with the obstacles in
+// its band and the texts chosen with it, each label of a column packed, and each own place, whose comparison with one
+// kept before it is far cheaper and counts a twentieth. A count, not a time: the same data always gives the same labels.
+const searchLimit = 2.2e6;
 
 // The part of a convex polygon where n · p ≥ c.
 function clip(polygon, [nx, ny], c) {
@@ -1253,6 +1257,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // place that fails for another reason it moves on by 4 px. `mates` are texts and pieces chosen with it, not yet
   // placed; `pool` is what stands near g, taken once for the stack.
   const reach = 72, passSide = 12;
+  let looked = 0;
   const clashes = (box, pieces, mates) => mates.some(mate => box && (overlapsBox(box, mate.box) ||
     mate.pieces.some(([a, b]) => segmentMeets(a, b, box))) || pieces.some(([a, b]) => segmentMeets(a, b, mate.box) ||
     mate.pieces.some(([c, d]) => segmentsCross(a, b, c, d))));
@@ -1279,6 +1284,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       add(boxSpan(mate.box));
       for (const [a, b] of mate.pieces) add(segmentSpan(a, b, top, bottom));
     }
+    looked += 1 + spans.length + mates.length;
     for (let x = g[0] + side * 2; side * (g[0] + side * reach - x) >= 0;) {
       const [low, high] = side > 0 ? [x, x + 2 * half] : [x - 2 * half, x];
       const hits = spans.filter(([p, q]) => p < high && q > low);
@@ -1301,7 +1307,6 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // as near its pass as the one below allows, the place moved down towards the pass. An entry has its label, pass point g, anchor and side.
   const mateOf = entry => ({ box: entry.place.box, pieces: [[entry.anchor, entry.g], [entry.g, entry.place.end]] });
   function attempt(entry, y, mates) {
-    if (clashes(null, [[entry.anchor, entry.g]], mates)) return null;
     entry.pool ??= poolOf(entry.label, entry.g, entry.side);
     const place = beyond(entry.label, entry.g, entry.side, y, mates, entry.pool);
     return place && !clashes(place.box, [[entry.anchor, entry.g]], mates) ? { ...place, y } : null;
@@ -1324,8 +1329,10 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     const mates = [...fixed];
     let floor = -Infinity;
     for (const entry of entries) {
+      looked += 1 + mates.length;
       entry.place = null;
-      if (entry.shut || !entry.anchor || piece(entry.anchor, entry.g, entry.label) === null) continue;
+      if (entry.shut || !entry.anchor || piece(entry.anchor, entry.g, entry.label) === null ||
+        clashes(null, [[entry.anchor, entry.g]], mates)) continue;
       const { rise } = halfOf(entry.label);
       entry.place = scan(Math.max(floor + rise, entry.g[1] - reach), entry.g[1] + reach, 1, y => attempt(entry, y, mates));
       if (!entry.place) continue;
@@ -1353,8 +1360,10 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // a fixed order, each clear of the own places and of the stacks before it. A choice is better when it places more
   // labels, then more full names. The full names are chosen first; the labels then left without a place gain their
   // keys, with the names still open to change, so a key may also take a place a name held. The choice is
-  // improved one label at a time (see below). Returns what the best choice places as a Map label → { spot, key, variant }.
+  // improved one label at a time (see below), up to `searchLimit`; past it each label left tries its options once, the
+  // others staying where they are (fill). Returns what the best choice places as a Map label → { spot, key, variant }.
   function choose(labels, keyOf) {
+    looked = 0;
     const options = new Map();
     const passOptions = new Map();
     function variants(label, variant, key) {
@@ -1393,6 +1402,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       const result = [];
       for (const [label, index] of choice) {
         const { spot } = options.get(label)[index];
+        looked += 1 + result.length / 20;
         if (spot && !result.some(other => overlapsBox(other.spot.box, spot.box))) result.push({ label, index, spot });
       }
       return result;
@@ -1461,11 +1471,11 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       state = evaluate();
       if (!best || better(state, best.state) > 0) best = { state, choice: new Map(choice) };
       const order = [...choice.keys()].sort((p, q) => options.get(q).length - options.get(p).length);
-      for (let round = 0, flat = 0; round < 2 * labels.length && flat < 4 && (state.count < choice.size || state.names < names) && !settled(best.state); round++) {
+      for (let round = 0, flat = 0; round < 2 * labels.length && flat < 4 && (state.count < choice.size || state.names < names) && looked < searchLimit && !settled(best.state); round++) {
         let move = null;
         for (const label of order) {
           const current = choice.get(label);
-          for (let index = 0; index < options.get(label).length; index++) {
+          for (let index = 0; index < options.get(label).length && looked < searchLimit; index++) {
             if (index === current) continue;
             choice.set(label, index);
             if (!met.has(sign())) {
@@ -1492,6 +1502,35 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       for (const [label, index] of best.choice) choice.set(label, index);
       state = best.state;
     }
+    // Each label the best choice leaves without a place takes the first of its options that stands clear of all placed,
+    // names before keys, the labels with the fewest options first. A leader tries its pass at ten points, as others may
+    // have taken the middle.
+    function fill() {
+      const mates = [...state.fixed.map(({ spot }) => ({ box: spot.box, pieces: [] })),
+        ...state.stacks.flatMap(({ members }) => members.filter(member => member.place).map(mateOf))];
+      const stands = (label, index) => {
+        const option = options.get(label)[index], { spot, gate, variant } = option;
+        if (spot) {
+          if (clashes(spot.box, [], mates)) return false;
+          state.fixed.push({ label, index, spot });
+          mates.push({ box: spot.box, pieces: [] });
+          return true;
+        }
+        for (let tenth = 0; tenth < 10 && !option.shut; tenth++) {
+          const { g, anchor } = seen(variant, gate, lerp(gate.a, gate.b, (tenth + .5) / 10));
+          const entry = { ...option, owner: label, index, label: variant, g, anchor };
+          if (!pack([entry], mates)) continue;
+          state.stacks.push({ members: [entry] });
+          mates.push(mateOf(entry));
+          return true;
+        }
+        return false;
+      };
+      let left = labels.filter(label => !state.placed.has(label)).sort((p, q) => options.get(p).length - options.get(q).length);
+      for (const key of [false, true]) {
+        left = left.filter(label => !options.get(label).some((option, index) => option.key === key && stands(label, index)));
+      }
+    }
     improve(choice.size);
     if (keyOf && state.count < labels.length) {
       // The keys of the labels left without a place join, with every name still open to change: each such label
@@ -1505,6 +1544,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       // No choice of the names alone placed more of them than the best one so far.
       improve(state.names);
     }
+    if (looked >= searchLimit) fill();
     // What the evaluation placed, own places first, then the stacks in their order.
     const chosen = new Map();
     for (const { label, index, spot } of state.fixed) {

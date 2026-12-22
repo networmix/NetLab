@@ -2456,6 +2456,117 @@ def repeated_labels(page: Page) -> None:
     assert len(found["searched"]) == 4 and all(found["searched"].values()), found
 
 
+# All wires between two columns, more names than the search can settle: what it looks at is
+# counted by the reads of the sizes of the names, so the count is the same on any machine.
+LIMITED_LABELS = """async () => {
+    const { rowPlacer } = await import("/static/topology-rows.js");
+    const rows = [0, 1, 2, 3, 4, 5, 6], y = i => 90 + 74 * i;
+    const paint = () => {
+        const discs = [170, 340].flatMap(x => rows.map(i => ({ disc: [x, y(i), 7],
+            node: true, owner: `${x} ${i}` })));
+        const wires = rows.flatMap(i => rows.map(j => ({ id: `w${i}${j}`, stroke: 1.5,
+            points: [[340, y(i)], [170, y(j)]], highlighted: false })));
+        const placer = rowPlacer({ width: 510, height: 620, obstacles: discs,
+            lines: wires, frames: [], fills: [], byAxis: true });
+        let reads = 0;
+        const labels = wires.map(({ id, points }) => ({ kind: "wire", id, owner: id,
+            text: id, route: points, drawn: true, required: true, get ink() {
+                reads++;
+                return { left: -65, right: 65, top: -8, bottom: 6 };
+            } }));
+        const placed = [...placer.joint(labels)];
+        return { reads, names: placed.length,
+            places: JSON.stringify(placed.map(([{ id }, { spot }]) => [id, spot])) };
+    };
+    const [first, again] = [paint(), paint()];
+    return { reads: first.reads, names: first.names,
+        same: first.places === again.places && first.reads === again.reads };
+}"""
+
+
+def limited_labels(page: Page) -> None:
+    """A search for many wire names ends early, the same way each time, with most named."""
+    found = page.evaluate(LIMITED_LABELS)
+    assert found["same"], found
+    assert found["reads"] < 4_500_000 and found["names"] >= 40, found
+
+
+def publish_dense_rows(project: Path) -> Path:
+    """All 72 wires between two tiers, each affected in the one failure case."""
+    project.mkdir()
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "network:",
+        "  nodes:",
+        "    u: {count: 9, attrs: {tier: 2}}",
+        "    v: {count: 8, attrs: {tier: 1}}",
+        "  links:",
+        "    line: {ends: [u, v], capacity: 20}",
+        "domains:",
+        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
+        "demands:",
+        "  across: {source: 'u[1]', destination: 'v[1]', rate: 3}",
+        "failures:",
+        "  cut: {links: line, effect: drop, any: all}",
+        "questions:",
+        "  reach: {type: placement, demands: across, failures: cut}",
+    ]
+    source = project / "dense.yaml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    publication = project / "dense.run.json"
+    job = ModelJob("dense-rows", source, publication, workers=1, timeout=30)
+    run_jobs((job,), inputs=(source,))
+    assert read_run(publication).status == "completed"
+    return publication
+
+
+# Each wire with its full name, the text it shows on the canvas or null, and whether it
+# is drawn as selected.
+WIRE_TEXTS = """figure => {
+    const canvas = figure.querySelector(".topology-canvas").getBoundingClientRect();
+    return [...figure.querySelectorAll("[data-object-id^='[\\"wire\\"']")].map(group => {
+        const text = group.querySelector(".topology-label");
+        const box = text.getBoundingClientRect();
+        const shown = !text.hasAttribute("data-label-hidden") && box.width > 0 &&
+            box.left >= canvas.left && box.right <= canvas.right &&
+            box.top >= canvas.top && box.bottom <= canvas.bottom;
+        return [group.dataset.objectId, group.querySelector(":scope > title").textContent,
+            shown ? text.textContent : null, group.hasAttribute("data-selected")];
+    });
+}"""
+
+
+def selected_wire_names(page: Page) -> None:
+    """A wire without room for its name shows it once selected, one after another."""
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    figure = explorer.locator('figure[data-layer="logical"]')
+    picker = page.get_by_role("combobox", name="Topology objects", exact=True)
+
+    def names() -> dict[str, tuple[str, str | None, bool]]:
+        page.evaluate(SETTLE)
+        return {item: tuple(rest) for item, *rest in figure.evaluate(WIRE_TEXTS)}
+
+    # The failure affects every wire, so each asks for a name.
+    cut = explorer.get_by_role("radio", name=re.compile(r"^Case 1 · "))
+    cut.press("Space")
+    expect(cut).to_be_checked()
+    for width, height in ((1440, 900), (1024, 768)):
+        page.set_viewport_size({"width": width, "height": height})
+        explorer.get_by_role("button", name="All nodes", exact=True).click()
+        figure.get_by_role("button", name="Fit topology", exact=True).click()
+        plain = names()
+        unnamed = [item for item, (name, text, _) in plain.items() if name != text]
+        assert len(plain) == 72 and 4 <= len(unnamed) <= 32, (width, unnamed)
+        for item in (*unnamed[:4], unnamed[0]):
+            picker.select_option(value=item)
+            wire = figure.locator(f"[data-object-id={json.dumps(item)}]")
+            expect(wire).to_have_attribute("data-selected", "")
+            found = names()
+            name, text, _ = found[item]
+            assert text == name, (width, name, text)
+            assert [key for key, (_, _, chosen) in found.items() if chosen] == [item]
+
+
 def declared_rows_names(page: Page) -> None:
     """Names stay reachable, frames keep their members and labels return on a new show.
 
@@ -3844,11 +3955,17 @@ def main() -> None:
             declared_rows_names(page)
             band_actions(page)
             repeated_labels(page)
+            limited_labels(page)
         print("PASS declared tiers as rows with bands opened by pointer", flush=True)
         print("PASS Tab passes band controls out of sight", flush=True)
         print("PASS declared tiers keep names, frame members and labels", flush=True)
         print("PASS band controls keep selection, camera and focus", flush=True)
         print("PASS wire labels are chosen again only for other data", flush=True)
+
+        dense_rows = publish_dense_rows(root / "dense-rows-project")
+        with workspace(browser, entrypoint, root / "dense-rows", dense_rows) as page:
+            selected_wire_names(page)
+        print("PASS a selected wire shows its name between dense rows", flush=True)
 
         pods = publish_group_overview(root / "group-overview-project")
         with workspace(browser, entrypoint, root / "group-overview", pods) as page:

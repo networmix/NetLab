@@ -157,6 +157,7 @@ the chosen view, such as **Show case**, switch it. **Find in text**
 searches the whole draft, including folded text. **Find topology objects**
 searches the accepted view by name or endpoint. The object picker preserves
 the wire name and both endpoints even where the diagram uses shorter labels.
+In a very dense diagram, some names may appear only in that list.
 When the SDK can prove an editable source location, **Go to via** selects the
 value in that draft.
 
