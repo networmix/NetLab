@@ -3072,6 +3072,70 @@ def sparse_preview_planes(page: Page) -> None:
         assert math.dist(projected, planned) < 0.01, places
 
 
+# The links drawn on each plane and the pairs of them that leave one node in the same
+# direction, where one covers the other.
+SHARED_RAYS = """figure => [...figure.querySelectorAll("[data-plane]")].map(plane => {
+    const links = [...plane.querySelectorAll("[data-object-id]")].flatMap(group => {
+        const line = group.querySelector(".topology-wire:not(.topology-arrow)");
+        if (!line) return [];
+        const ends = [0, line.getTotalLength()].map(at => line.getPointAtLength(at));
+        return [{ id: group.dataset.objectId, ways: [ends, ends.toReversed()] }];
+    });
+    const along = ([a, b], [c, d]) => {
+        const [ux, uy, vx, vy] = [b.x - a.x, b.y - a.y, d.x - c.x, d.y - c.y];
+        return Math.hypot(a.x - c.x, a.y - c.y) < 0.01 && ux * vx + uy * vy > 0 &&
+            Math.abs(ux * vy - uy * vx) < 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    };
+    const shared = links.flatMap((p, index) => links.slice(index + 1)
+        .filter(q => p.ways.some(a => q.ways.some(b => along(a, b))))
+        .map(q => [p.id, q.id]));
+    return { links: links.length, shared };
+})"""
+
+# The sites with neither a name nor a key with a row, and those whose text more than one
+# line crosses.
+SITE_TEXTS = """(figure, sites) => {
+    const lines = [...figure.querySelectorAll(".topology-wire:not(.topology-arrow)")]
+        .map(line => {
+            const matrix = line.getScreenCTM(), length = line.getTotalLength();
+            return Array.from({ length: 401 }, (_, i) =>
+                line.getPointAtLength(length * i / 400).matrixTransform(matrix));
+        });
+    return sites.flatMap(site => {
+        const id = CSS.escape(JSON.stringify(["physical", site]));
+        const text = figure.querySelector(
+            `[data-object-id="${id}"] text:not([data-label-hidden])`);
+        if (!text) return [[site, "no text"]];
+        const shown = text.textContent;
+        const row = figure.querySelector(`.topology-key-list [data-key="${shown}"]`);
+        if (shown !== site && !row?.textContent.endsWith(site)) return [[site, shown]];
+        const box = text.getBoundingClientRect();
+        const crossed = lines.filter(points => points.some(({ x, y }) =>
+            x > box.left && x < box.right && y > box.top && y < box.bottom)).length;
+        return crossed > 1 ? [[site, crossed]] : [];
+    });
+}"""
+
+
+def star_branches(page: Page) -> None:
+    """Each branch has a direction of its own, and a selected tail names both its sites."""
+    page.set_viewport_size({"width": 1024, "height": 768})
+    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    preview.get_by_role("button", name="Isometric", exact=True).click()
+    figure = preview.locator('figure[data-layer="isometric"]')
+    expect(figure).to_be_visible()
+    page.evaluate(SETTLE)
+    planes = figure.evaluate(SHARED_RAYS)
+    assert planes == [{"links": SPOKES, "shared": []}] * 2, planes
+    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
+    for index in range(4, SPOKES + 1, 7):
+        picker.select_option(value=f'["physical","tail[{index}]"]')
+        every_node_named(page, figure, index)
+        faults = figure.evaluate(SITE_TEXTS, ["hub-site", f"branch-site[{index}]"])
+        assert faults == [], (index, faults)
+
+
 def scoped_loads(page: Page) -> None:
     """Choose the seventeenth scope, read one wire there and keep frame and demand."""
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
@@ -3747,8 +3811,11 @@ def main() -> None:
         with workspace(browser, entrypoint, root / "tailed-star", tails) as page:
             star_preview_names(page)
             sparse_preview_planes(page)
+        with workspace(browser, entrypoint, root / "star-branches", tails) as page:
+            star_branches(page)
         print("PASS preview of a star with tails after its physical plan", flush=True)
         print("PASS isometric view of a sparse network keeps its plan", flush=True)
+        print("PASS branches of a star apart, with both ends of a tail", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

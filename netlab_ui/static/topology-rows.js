@@ -851,8 +851,9 @@ function polygonSpan(polygon, top, bottom) {
 // Without a leader the ink is strictly nearer its own object than any other. Required wire labels with no such place
 // are placed together (`joint`): each leads from its route through a pass between two neighbouring discs to a text
 // beyond them, and the texts beyond one column stand one under another in the order of their passes. A key keeps to
-// the window, the canvas seen with its open list.
-export function rowPlacer({ width, height, obstacles, lines, frames, fills, window = null }) {
+// the window, the canvas seen with its open list. An ordinary line crosses the ink with its stroke, or with its axis
+// alone (`byAxis`, М1) where the text is checked again as drawn; a highlighted one always with its stroke.
+export function rowPlacer({ width, height, obstacles, lines, frames, fills, window = null, byAxis = false }) {
   const shapes = grid(), segments = grid(), placed = grid();
   // Frames and fills with their bounds, so a box far from them skips the polygon test.
   const areas = list => list.map(outline => ({ outline, box: bounds(outline) }));
@@ -890,13 +891,13 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   }
   // A wire label prefers free space, a place that meets no frame.
   const frameContact = box => framed.some(area => meets(box, area));
-  // Lines whose stroke the ink meets: a highlighted one, the own included, rules the place out; counting stops past the
-  // limit.
+  // Lines the ink meets: a highlighted one, the own included, rules the place out; counting stops past the limit.
   function crossings(ink, label, limit) {
     const met = new Set(), reach = grow(ink, widest / 2);
     for (const { line, a, b } of segments.near(reach)) {
-      if (!line.highlighted && (met.has(line) || line.id === label.id) || !segmentMeets(a, b, reach) ||
-        segmentBox(a, b, ink) >= (line.stroke ?? wireStroke) / 2) continue;
+      if (!line.highlighted && (met.has(line) || line.id === label.id) || !segmentMeets(a, b, reach)) continue;
+      const half = byAxis && !line.highlighted ? 0 : (line.stroke ?? wireStroke) / 2, gap = segmentBox(a, b, ink);
+      if (gap && gap >= half) continue;
       if (line.highlighted) return { count: 0, highlighted: true };
       met.add(line);
       if (met.size > limit) break;

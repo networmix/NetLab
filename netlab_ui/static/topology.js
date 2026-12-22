@@ -130,7 +130,8 @@ export function layoutTopology(nodes, edges, start = null, aspect = 2, focused =
       const stripRows = Math.ceil(column.length / strips);
       for (let index = 0; index < strips; index++) {
         const members = column.slice(index * stripRows, (index + 1) * stripRows);
-        const offset = (rows - members.length) * rowGap / 2;
+        // Strips of an odd length move down by half a step: the wires from one node to their middles would share a ray.
+        const offset = (rows - members.length + (strips > 1 ? stripRows % 2 : 0)) * rowGap / 2;
         members.forEach((id, row) =>
           positions.set(id, [left + index * stripGap, margin + offset + row * rowGap]));
       }
@@ -764,6 +765,7 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
 
 const layerNames = { logical: "Logical", physical: "Physical" };
 const layers = Object.keys(layerNames);
+const planeKey = (surface, layer) => `${surface} ${layer}`;
 const projections = { plan: "Plan", isometric: "Isometric" };
 const defaultView = { projection: "plan", layer: "logical" };
 const planeGap = 24;
@@ -1067,8 +1069,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   let frame, key, selection, planes;
   let view = defaultView;
   let selected = null;
-  // The layouts by surface and layer, and the proportion each surface lays out for: the view opened first does not
-  // decide the others (В3).
+  // The layouts by surface and layer, and the proportion of each by planeKey: the view opened first does not decide
+  // the others (В3).
   let placements = {};
   let aspects = {};
   let cameras = {};
@@ -1582,14 +1584,16 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     orderControls(surface);
   }
 
-  // A logical layer without rows (П2–П4, В1, В4), over the usual places of its labels. A bad optional name gives way;
-  // each required node without a name takes the first clean place, else a key, else a key with a leader; then the names
-  // that gave way look for another place, and the other nodes take what is free. A group keeps a frame only where the frame holds its nodes, their names and its heading and
-  // meets no other text or node. Keys and groups without a frame are listed under the diagram. Returns the labels to
-  // show, the required nodes left without a name or a key, and the height of the list.
+  // A logical layer without rows (П2–П4, В1, В4) and the physical plane beside it, over the usual places of their
+  // labels. A bad optional name gives way: the first and last node of each group or layer look for another place at once
+  // (В2), the other nodes next. Each required node without a name takes the first clean place, else a key, else a key
+  // with a leader; then the wires that gave way look for another place, and the nodes left take what is free. A group
+  // keeps a frame only where the frame holds its nodes, their names and its heading and meets no other text or node.
+  // Keys and groups without a frame are listed under the diagram. Returns the labels to show, the required nodes left
+  // without a name or a key, and the height of the list.
   function paintLoose(surface, camera, width, height, obstacles, lines, labels, placed) {
     const { x, y, scale } = camera, required = requiredObjects(), rows = [], leaders = [];
-    const logical = new Map(frame.graph.logical.nodes.map(node => [node.id, node])), wires = new Set(frame.graph.logical.edges.map(({ id }) => id));
+    const logical = new Map(frame.graph.logical.nodes.map(node => [node.id, node]));
     const glyphs = new Map(surface.glyphs.map(glyph => [glyph.id, glyph])), discs = new Map(obstacles.filter(item => item.node).map(item => [item.owner, item.disc]));
     const placer = rowPlacer({ width, height, obstacles, lines, frames: [], fills: [] });
     // The size of a name depends on the selection and on the room of the canvas.
@@ -1603,12 +1607,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const [cx, cy, touch] = discs.get(label.id);
       return { kind: "node", id: label.id, owner: label.id, center: [cx, cy], touch };
     };
+    const isNode = ({ id }) => glyphs.get(id).node;
     const kept = spot => {
       const { label } = spot, ink = inkAt(spot);
-      if (logical.has(label.id)) return placer.keep(nodeLabel(label), ink);
-      if (wires.has(label.id) && placer.keep({ kind: "wire", id: label.id }, ink)) return true;
-      // A required wire and the physical layer keep their usual places, which the other texts leave free.
-      return (!wires.has(label.id) || required.has(label.id)) && placer.verify({ key: true }, ink);
+      if (isNode(label)) return placer.keep(nodeLabel(label), ink);
+      // A required wire keeps its usual place, which the other texts leave free.
+      return placer.keep({ kind: "wire", id: label.id }, ink) || required.has(label.id) && placer.verify({ key: true }, ink);
     };
     const shown = placed.filter(spot => required.has(spot.label.id) && kept(spot));
     const named = new Set(shown.map(({ label }) => label.id));
@@ -1640,25 +1644,32 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (!spot) missed.push(label.id);
       rows.push(element("li", spot ? { "data-key": key } : {}, ...spot ? [element("span", { class: "topology-key-mark" }, key), " "] : [], glyph.item.label));
     };
-    const open = wanted => labels.filter(label => logical.has(label.id) && !named.has(label.id) && !missed.includes(label.id) && wanted(label));
+    const open = wanted => labels.filter(label => isNode(label) && !named.has(label.id) && !missed.includes(label.id) && wanted(label));
     // The required nodes that earlier attempts left without a key go before the optional names, the others after them.
     const first = [...surface.sized?.first ?? []];
     open(({ id }) => first.includes(id)).sort((a, b) => first.indexOf(a.id) - first.indexOf(b.id)).forEach(placeRequired);
-    const moved = [];
-    for (const spot of placed.filter(({ label }) => !required.has(label.id))) {
-      if (!kept(spot)) moved.push(spot.label);
-      else {
-        shown.push(spot);
-        named.add(spot.label.id);
-      }
-    }
-    open(({ id }) => required.has(id)).forEach(placeRequired);
-    for (const label of moved) {
-      const caption = glyphs.get(label.id).shownCaption, ink = textInk(glyphs.get(label.id), label.label, caption, variant(label.id));
-      const spot = placer.place(logical.has(label.id) ? { ...text(label, caption), moved: true }
+    const runs = [...composition.members.values(), frame.graph.logical.nodes.filter(node => !node.group), frame.graph.physical.nodes]
+      .map(nodes => nodes.map(({ id }) => id));
+    const outer = new Set(runs.flatMap(ids => [ids[0], ids.at(-1)]));
+    const order = new Map(spreadOrder(runs, runs.map(() => 2)).map((id, index) => [id, index])), rank = ({ label }) => order.get(label.id) ?? order.size;
+    const again = label => {
+      const glyph = glyphs.get(label.id), caption = glyph.shownCaption, ink = textInk(glyph, label.label, caption, variant(label.id));
+      const spot = placer.place(glyph.node ? { ...text(label, caption), moved: true }
         : { kind: "wire", id: label.id, ink, route: lines.find(({ id }) => id === label.id).points, moved: true });
       if (spot) show(label, caption, spot);
+      return Boolean(spot);
+    };
+    const moved = [];
+    for (const spot of placed.filter(({ label }) => !required.has(label.id)).sort((a, b) => rank(a) - rank(b))) {
+      const { label } = spot;
+      if (kept(spot)) {
+        shown.push(spot);
+        named.add(label.id);
+      } else if (!outer.has(label.id) || !again(label)) moved.push(label);
     }
+    moved.filter(isNode).forEach(again);
+    open(({ id }) => required.has(id)).forEach(placeRequired);
+    moved.filter(label => !isNode(label)).forEach(again);
     for (const label of open(({ id }) => !required.has(id))) {
       const spot = placer.place(text(label, glyphs.get(label.id).caption));
       if (spot) show(label, glyphs.get(label.id).caption, spot);
@@ -1718,28 +1729,30 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return { shown, missed, list: rows.length ? surface.keyList.getBoundingClientRect().height : 0 };
   }
 
-  // The canvas of a layer without rows and the list of its keys share the visible area (В1). The canvas keeps its usual
-  // height while every required node has a name or a key and the whole list is in sight; otherwise it tries all the
-  // list leaves when only its first rows stay in sight, and what the whole list leaves. At each height the nodes left
-  // without a key go first in the next attempt. The attempts are made once for a selection in a drawing; the one with
-  // the fewest such nodes and then the least of the list out of sight stays, and what does not fit scrolls. True when
-  // the canvas is to be painted again.
+  // The canvas of a layer without rows and the list of its keys share the visible area (В1). The canvas never gives up
+  // its usual height for the list; what does not fit scrolls, each on its own. Required nodes left without a key go
+  // first in the next of at most eight attempts. While some still have none, the canvas grows by a quarter of its way
+  // to the visible height, with two attempts at each step. So a selection in a drawing takes at most 16 attempts, made
+  // once; the first with the fewest such nodes stays. True when the canvas is to be painted again.
   function sizeLoose(surface, height, { missed, list }) {
     const { canvas, viewport, keyList, id } = surface, state = `${selection.id} ${viewport.clientWidth}`;
-    const room = Math.min(visibleHeight(surface), visibleBottom() - viewport.getBoundingClientRect().top);
     if (surface.sized?.state !== state) surface.sized = { state, tried: [], first: new Set(), done: false };
     const { sized } = surface, { tried, first } = sized;
     if (!sized.done && cameras[id].intent !== "manual") {
-      const hidden = Math.max(0, height + list - room), at = value => tried.filter(item => Math.abs(item.height - value) < 2).length;
-      tried.push({ height, first, missed: missed.length, hidden });
-      const rest = missed.filter(node => !first.has(node));
-      const other = [room - Math.min(list, listFloor), room - list].find(value => value >= 160 && !at(value));
+      // Another selection starts from the usual height, not from the one the last selection has left.
+      if (!tried.length && canvas.style.height) {
+        canvas.style.removeProperty("height");
+        return true;
+      }
+      tried.push({ height, first, missed: missed.length });
+      const rest = missed.filter(node => !first.has(node)), usual = tried[0].height, limit = visibleHeight(surface);
+      const here = tried.filter(item => item.height === height).length;
       let next = null;
-      if (rest.length && at(height) < 8) next = { height, first: new Set([...rest, ...first]) };
-      else if ((missed.length || hidden) && other && tried.length < 16) next = { height: other, first };
+      if (rest.length && here < (height === usual ? 8 : 2)) next = { height, first: new Set([...rest, ...first]) };
+      else if (missed.length && height < limit - 1) next = { height: Math.min(limit, height + Math.max(1, (limit - usual) / 4)), first };
       else {
         sized.done = true;
-        next = tried.reduce((best, item) => (item.missed - best.missed || item.hidden - best.hidden) < 0 ? item : best);
+        next = tried.reduce((best, item) => item.missed < best.missed ? item : best);
       }
       sized.first = next.first;
       if (Math.abs(next.height - height) >= 1 || next.first !== first) {
@@ -1747,6 +1760,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         return true;
       }
     }
+    const room = Math.min(visibleHeight(surface), visibleBottom() - viewport.getBoundingClientRect().top);
     const shown = Math.min(list, Math.max(listFloor, room - height));
     fitList(keyList, shown);
     viewport.style.maxHeight = `${Math.max(120, room - shown)}px`;
@@ -1929,16 +1943,17 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   }
 
   // The canvas height a logical plan starts with, read from a hidden figure so that no plan has to be open.
-  function planHeight() {
+  function planHeight(dense) {
     const canvas = svgElement("svg", { class: "topology-canvas" });
     const figure = element("figure", { class: "topology", "data-layer": "logical", hidden: "" }, canvas);
+    figure.toggleAttribute("data-dense", dense);
     panels.append(figure);
     const height = parseFloat(getComputedStyle(canvas).height);
     figure.remove();
     return height;
   }
 
-  // The layout of a layer on a surface, made once. The first one fixes the proportion of the surface.
+  // The layout of a layer on a surface, made once for the proportion it is first asked for.
   function layoutOn(id, layer, proportion) {
     const own = placements[id] ??= {};
     if (own[layer]) return own[layer];
@@ -1946,15 +1961,15 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     // Declared rows are laid out for the size of the surface, so only their parts are kept here.
     const parts = layer === "logical" && rowParts(graph.nodes, graph.edges, start);
     if (parts) return own[layer] = { parts };
-    aspects[id] ??= Math.max(.75, Math.round(proportion * 4) / 4);
-    return own[layer] = layoutTopology(graph.nodes, graph.edges, start, aspects[id], frame.mode === "neighborhood");
+    const aspect = aspects[planeKey(id, layer)] ??= Math.max(.75, Math.round(proportion * 4) / 4);
+    return own[layer] = layoutTopology(graph.nodes, graph.edges, start, aspect, frame.mode === "neighborhood");
   }
 
   // The centre of a plan camera on the isometric plane of its layer. The two surfaces place the nodes apart, so the
   // centre keeps its offset from the node nearest to it on the plan. Null without a plan both share, as with declared
   // rows, or without the proportion of the plan.
   function planCentre(layer, center) {
-    if (!planes[layer]?.project || !aspects[layer]) return null;
+    if (!planes[layer]?.project || !aspects[planeKey(layer, layer)]) return null;
     const own = placements.isometric[layer].positions;
     let nearest = Infinity, shift;
     for (const [id, point] of layoutOn(layer, layer).positions) {
@@ -1975,9 +1990,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const parts = rowParts(logical.nodes, logical.edges, logicalStart);
       foldedPlan = parts ? { parts } : foldedOrder(compose(logical, { overview: true }), logicalStart, orderRanks);
     }
-    // The planes of a sparse isometric scene keep the layout of a plan; the tall canvas would pack them anew.
-    const proportion = width / (id === "isometric" && !surface.dense ? planHeight() : height);
-    for (const layer of shown) if (layer === "physical" || !folded) layoutOn(id, layer, proportion);
+    // The physical plane of an isometric scene keeps the layout of a plan, and so does the logical one of a sparse
+    // scene; the tall canvas would pack them anew.
+    const plan = id === "isometric" ? planHeight(surface.dense) : height;
+    for (const layer of shown) {
+      if (layer === "physical" || !folded) layoutOn(id, layer, width / (layer === "physical" || !surface.dense ? plan : height));
+    }
     const own = placements[id];
     const rows = folded || shown.includes("logical") && own.logical.parts ? rowGeometry(surface) : null;
     if (id === "isometric" && !planes) {
@@ -2099,6 +2117,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const ids = new Set(frame.causes ?? []);
     if (selection.id) ids.add(selection.id);
     for (const end of selection.endpoints) ids.add(end);
+    for (const end of frame.index.objects.get(selection.id)?.value.ends ?? []) ids.add(objectKey("physical", end));
     for (const end of demandEnds) ids.add(end);
     for (const layer of layers) {
       const { nodes, edges } = frame.graph[layer];
@@ -2299,8 +2318,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     // name (В2); a band with no place for any of them has no control until it is painted again with one.
     // Closed bands keep their fill free of text.
     const fills = [...plates, ...rows.bands.filter(band => !band.open).map(band => band.outline.map(point => screen(point, band.offset)))];
+    // Beside signs a text keeps off the whole stroke of every line.
+    const byAxis = !surface.signs;
     function placeAll(shortened, window) {
-      const placer = rowPlacer({ width, height, obstacles, lines, frames, fills, window });
+      const placer = rowPlacer({ width, height, obstacles, lines, frames, fills, window, byAxis });
       const placed = [], keys = [], chosen = new Map();
       let missed = 0;
       const put = label => {
@@ -2486,7 +2507,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       return { ...item, disc: [(left + right) / 2, (top + bottom) / 2, (right - left) / 2] };
     });
     const drawn = result.placed.map(([label, spot]) => [label, spot, (label.parts ?? [label]).map(part => drawnBox(part.element))]);
-    const checker = rowPlacer({ width, height, obstacles: drawnObstacles, frames, fills, window,
+    const checker = rowPlacer({ width, height, obstacles: drawnObstacles, frames, fills, window, byAxis,
       lines: lines.map(line => line.curve ? { ...line, ...polyline(line.id, flatten(line.curve, drawnSlack / 4)) } : line) });
     for (const [label, spot, boxes] of drawn) {
       if (boxes.every(ink => checker.verify(label, ink, spot.leader))) continue;
@@ -2548,8 +2569,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (!cameras[id]) return;
       if (signalIntent) onCameraIntent?.();
       const { center, scale, minimumScale } = cameras[id];
-      if (action === "fit") delete cameras[id];
-      else if (action === "zoom") cameras[id] = { intent: "manual", center, minimumScale,
+      if (action === "fit") {
+        // The canvas is sized anew too, not left as a revealed object has made it.
+        delete cameras[id];
+        surface.sized = null;
+      } else if (action === "zoom") cameras[id] = { intent: "manual", center, minimumScale,
         scale: Math.min(5, Math.max(minimumScale, scale * x)) };
       else cameras[id] = { intent: "manual", scale, minimumScale, center: [center[0] - x / scale, center[1] - y / scale] };
       paint(surface);
