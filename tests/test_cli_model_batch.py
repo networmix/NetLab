@@ -349,20 +349,21 @@ def test_readme_duct_cut_quickstart(tmp_path):
 
 def test_cli_guide_run_examples(tmp_path):
     examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
-    run, verdicts, _ = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
-    # The verdict example is followed by the lines it prints.
-    printed = examples.split(verdicts, 1)[1].split("```text\n", 1)[1].split("```")[0]
+    run = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)[0]
+    # These examples are followed by the lines they print.
+    shown = re.findall(r"```bash\n([^`]*)```\n\n```text\n(.*?)```", examples, re.DOTALL)
+    assert len(shown) == 2
     shutil.copytree(DIAMOND.parent, tmp_path / "tests/data/models")
     out = tmp_path / "build/cli/records"
-    for script, code in ((run, 1), (verdicts, 0)):
+    for script, output in ((run, None), *shown):
         result = _shell(tmp_path, script)
-        assert result.returncode == code, result.stderr
-        if code:
+        assert result.returncode == (output is None), result.stderr
+        if output is None:
             assert (
                 "bad: link 'ab' capacity must be a nonnegative number" in result.stderr
             )
-        if script == verdicts:
-            assert result.stdout == printed
+        else:
+            assert result.stdout == output
     healthy = _read(out / "good.run.json")
     _healthy(healthy)
     assert healthy["settings"]["names"] == ["/healthy"]
@@ -372,7 +373,7 @@ def test_cli_guide_run_examples(tmp_path):
 
 def test_cli_guide_build_example_runs_on_its_own(tmp_path):
     examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
-    _, _, build = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
+    *_, build = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
     fixture = tmp_path / DIAMOND.relative_to(ROOT)
     fixture.parent.mkdir(parents=True)
     shutil.copyfile(DIAMOND, fixture)

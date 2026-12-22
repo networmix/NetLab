@@ -16,6 +16,11 @@ as required for a time question.
 netlab run tests/data/models/timed_outage.yaml --question timed --output-dir build/time
 ```
 
+```text
+build/time/timed_outage.run.json
+timed: lost 4 Gb/s·s, stable from 3 s
+```
+
 The command writes `build/time/timed_outage.run.json` through the same job path
 as Python's `run_jobs`. Repeat `--question` to select more than one question.
 Without a selection, NetLab runs all leaf questions in model order.
@@ -90,6 +95,27 @@ and ineligible for reuse as a complete run.
 For a standalone NetLab-Model answers document, use
 `netlab.metrics.time.time_metrics(document)` to check and reduce its
 time studies.
+
+## Read the loss line
+
+`netlab run` prints one line for each answered `loss_over_time` question.
+Loss is the total over the horizon, in the rate unit times the time unit.
+Numbers are exact, or start with `about` when they need more than 12 digits.
+
+| Line | Meaning |
+| --- | --- |
+| `lost 250 Gb/s·ms, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
+| `no loss` | Every run reached its horizon without loss. Traffic is excused, not lost, while its own source or destination is down. |
+| `lost 200 Gb/s·ms by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, and forwarding was still changing or had not been stable for `quiet_time`. |
+| `no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers the first 50 ms only. |
+| `no answer: nothing covered, gate_refused` | The run stopped before it covered any time. |
+
+With several runs, the line describes the one that lost the most and
+names it: `(worst: case 1 under all, link A-B down)`. The names after the
+case are its failures, including outages and random faults during the run.
+A control run does not count. If any run stopped early, the worst is not
+known. The line then says how many are incomplete and describes the first.
+The command prints no average. `TimeStudy.weighted_loss` has it.
 
 ## Read the traffic on a link over time
 

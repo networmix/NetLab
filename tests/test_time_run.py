@@ -933,8 +933,7 @@ def test_published_control_case_contains_only_outages_active_at_zero(sim, tmp_pa
 
 
 def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, capsys):
-    # A time question prints no line of its own; the command still checks
-    # the record before it reports success.
+    # The command checks the record before it reports success.
     job = ModelJob(
         "outage",
         two_nodes,
@@ -945,7 +944,8 @@ def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, ca
     )
     batch = run_jobs((job,))
     _show_jobs([job], batch, identify_rows=False)
-    assert capsys.readouterr() == (f"{job.output}\n", "")
+    line = "timed: lost 4 Gb/s·s, stable from 3 s"
+    assert capsys.readouterr() == (f"{job.output}\n{line}\n", "")
     record = json.loads(job.output.read_text())
     assert record["provenance"]["time_captures"]
     record["provenance"]["time_captures"] = []
@@ -1040,7 +1040,10 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
     )
     path = tmp_path / "cli" / "one_link.run.json"
     assert cli_process.returncode == 0, cli_process.stderr
-    assert cli_process.stdout.strip() == str(path)
+    assert cli_process.stdout.splitlines() == [
+        str(path),
+        "timed: lost 4 Gb/s·s, stable from 3 s",
+    ]
     cli = json.loads(path.read_text())
     job = ModelJob("one_link", source, tmp_path / "python.json")
     run_jobs((job,))

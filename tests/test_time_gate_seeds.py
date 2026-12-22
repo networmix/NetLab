@@ -66,6 +66,7 @@ def test_documented_outage(tmp_path, documented_time_run):
     text, example, out = documented_time_run
     result = example(0)
     assert result.returncode == 0, result.stderr
+    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[0]
     record = json.loads((out / "timed_outage.run.json").read_text())
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
@@ -301,7 +302,11 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         command = example(2)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
-            str(Path("build/time") / f"{job.row}.run.json") for job in jobs
+            "build/time/drawn_time__seed3.run.json",
+            "drawn_time__seed3: timed: lost 8 Gb/s·s, stable from 0 s [draw seeds: 3]",
+            "build/time/drawn_time__seed4.run.json",
+            "drawn_time__seed4: timed: lost 8 Gb/s·s, stable from 0 s "
+            "(worst: case 1, link ab down) [draw seeds: 4]",
         ]
         records = [
             json.loads((out / f"{job.row}.run.json").read_text()) for job in jobs

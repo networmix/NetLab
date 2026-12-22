@@ -59,7 +59,8 @@ and a refusal inside a step does not name the flag.
 ## Read verdicts
 
 For each model, the command prints the record path and a line for each
-answered placement question with a bound and each maximum-scale question.
+answered placement question with a bound, each maximum-scale question and
+each question about loss over time.
 
 ```bash
 netlab run tests/data/models/failover.yaml --question under_cut \
@@ -72,6 +73,22 @@ margin_m3: scale 11/10 (worst: case 0, no failure)
 sampled_links: violated in 11 of 16 draws
 under_cut: violated in 1 of 2 cases
 ```
+
+With [NetLab-Sim installed](time_runs.md), a `loss_over_time` question
+gives the lost volume in the model's units and the start of the final
+stable interval.
+
+```bash
+netlab run tests/data/models/timed_loads.yaml --question timed \
+  --output-dir build/cli/records
+```
+
+```text
+build/cli/records/timed_loads.run.json
+timed: lost 250 Gb/s·ms, stable from 50 ms
+```
+
+[Read the loss line](time_runs.md#read-the-loss-line) explains its other forms.
 
 A placement line gives NetLab-Model's verdict for each study. It counts
 draws for a drawn study and judged cases for an exact study with more

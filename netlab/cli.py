@@ -9,6 +9,7 @@ import math
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
@@ -17,7 +18,7 @@ from .log_config import configure_from_env, set_global_log_level
 if TYPE_CHECKING:
     from .jobs import JobEvent, ModelJob
     from .metrics.model import StaticStudy
-    from .results import Case, Delay, Issue, Run
+    from .results import Case, Delay, Issue, Outcome, Run, TimeRun
 
 _RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
 
@@ -185,13 +186,80 @@ def _delay_text(case: Case, delay: Delay) -> str:
     )
 
 
+def _number(value: Fraction) -> str:
+    """Write a number exactly if 12 digits allow it, or mark it as rounded."""
+    text = f"{float(value):.12g}"
+    return text if Fraction(text) == value else f"about {text}"
+
+
+def _loss_text(run: TimeRun) -> str:
+    end, time = run.covered[1].amount, run.time_unit
+    if run.lost is None or not end:
+        return f"nothing covered, {run.status}"
+    lost = run.lost.amount
+    text = f"lost {_number(lost)} {run.rate_unit}·{time}" if lost else "no loss"
+    if not run.complete:
+        horizon = _number(run.horizon.amount)
+        return f"{text} by {_number(end)} of {horizon} {time}, then {run.status}"
+    if run.convergence is None:
+        return f"{text} by {_number(end)} {time}, no stable interval"
+    stable = f", stable from {_number(run.convergence.amount)} {time}"
+    return text + (stable if lost else "")
+
+
+def _time_causes(run: TimeRun) -> str:
+    """Name what failed at the start of the run and during it."""
+    causes = list(run.causes)
+    for event in run.events:
+        if event["kind"] == "outage_start":
+            causes.append(event["cause"]["cause"])
+        elif event["kind"] == "failed" and event["instant"].amount:
+            causes.append({"element": event["element"], "effect": "down"})
+    names = list(
+        dict.fromkeys(f"{_element_text(c['element'])} {c['effect']}" for c in causes)
+    )
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return ", ".join(names[:3]) + more or "no failure"
+
+
+def _shown_run(outcome: Outcome) -> tuple[TimeRun | None, str]:
+    """Find an incomplete run or the greatest loss, and name it among several."""
+    studies = outcome.time_studies
+    # A control run has no weight and takes no part in the answer.
+    runs = [run for study in studies for run in study.runs if run.weight]
+    stopped = [run for run in runs if not run.complete]
+    if not runs:
+        return None, ""
+    run = max(
+        stopped[:1] or runs,
+        key=lambda run: (run.lost.amount if run.lost else 0, run.convergence is None),
+    )
+    if len(runs) == 1:
+        return run, ""
+    label = (
+        f"{len(stopped)} of {len(runs)} runs incomplete, first" if stopped else "worst"
+    )
+    draw = "" if run.occurrence is None else f" draw {run.occurrence}"
+    if len(studies) > 1:
+        draw += _study_label(run.study, (run.task,) if run.task else ())
+    return run, f" ({label}: case {run.index}{draw}, {_time_causes(run)})"
+
+
 def _answer_line(result: Run, name: str) -> str | None:
-    """Render a checked placement verdict or scale in one line."""
+    """Render a checked placement verdict, scale or loss over time in one line."""
     from .metrics.model import worst_scale_case
 
     outcome = result.get(name)
     if outcome is None or outcome.status != "answered":
         return None
+    if outcome.type == "loss_over_time":
+        run, where = _shown_run(outcome)
+        if run is None:
+            return "no answer: 0 draws"
+        text = _loss_text(run)
+        if text == "no loss":
+            return text
+        return ("" if run.complete else "no answer: ") + text + where
     if outcome.type == "placement" and outcome.verdict is not None:
         studies = outcome.static_studies
         texts = []

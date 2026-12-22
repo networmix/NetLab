@@ -1,0 +1,171 @@
+"""The line `netlab run` prints for an answered loss_over_time question."""
+
+from fractions import Fraction
+from pathlib import Path
+
+import netlab_model as nm
+import pytest
+import yaml
+
+from netlab import run
+from netlab.cli import _answer_line, _loss_text, _number
+from netlab.results import TimeRun
+
+frontend = pytest.importorskip("netlab_sim.frontend")
+
+MODELS = Path(__file__).parent / "data/models"
+ASKED = "questions/timed"
+EVERY = {"links": "**", "any": "all"}
+
+
+def answered(name, changes, **options):
+    """Answer `timed` in a fixture after replacing the values at some paths."""
+    document = yaml.safe_load((MODELS / f"{name}.yaml").read_text())
+    for path, value in changes.items():
+        *parents, key = path.split("/")
+        place = document
+        for parent in parents:
+            place = place[parent]
+        place[key] = value
+        if value is None:
+            del place[key]
+    result = run(nm.build_model(document), names="timed", workers=1, **options)
+    assert result["timed"].status == "answered", result["timed"].issues
+    return result
+
+
+def line(name, changes):
+    return _answer_line(answered(name, changes), "timed")
+
+
+def always(mean):
+    return {"mean": mean, "distribution": "constant"}
+
+
+# ab is down from 1 s to 2 s and from 3 s to the horizon. bc carries nothing.
+FAULTS = {
+    "failures": None,
+    f"{ASKED}/failures": None,
+    f"{ASKED}/random_failures": {"links": "**"},
+    "rules": [
+        {
+            "links": "**",
+            "set": {"time_to_failure": always(1), "time_to_repair": always(1)},
+        }
+    ],
+}
+MISSING = {"questions/operating/questions/one-more/forwarding": {"table": "missing"}}
+# One node is drained at a time while every link is down from 10 s to 20 s.
+ONE_TASK = {
+    "maintenance/upgrade/gate": None,
+    "failures/every": EVERY,
+    f"{ASKED}/maintenance": {"upgrade": {"any": 1}},
+    f"{ASKED}/outages": [{"failures": "every", "start": 10, "end": 20}],
+}
+DROPS = {
+    "failures/all": EVERY | {"effect": "drop"},
+    f"{ASKED}/failures": ["cut", "all"],
+    "rules": [
+        {"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 50}},
+        {"links": "**", "set": {"mitigation_time": "never"}},
+    ],
+}
+TWO_FAILURES = {
+    "failures/all": EVERY,
+    "failures/node": {"nodes": "B"},
+    f"{ASKED}/failures": ["all", "node"],
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "expected"),
+    [
+        # 2 Gb/s is lost from 1 s to 3 s.
+        ("timed_outage", {}, "lost 4 Gb/s·s, stable from 3 s"),
+        # Half of 10 Gb/s is lost until the new route at 50 ms.
+        ("timed_loads", {}, "lost 250 Gb/s·ms, stable from 50 ms"),
+        (
+            "timed_loads",
+            {f"{ASKED}/horizon": 40},
+            "lost 200 Gb/s·ms by 40 ms, no stable interval",
+        ),
+        # Every link drops 10 Gb/s for 100 ms and no router notices.
+        (
+            "timed_loads",
+            DROPS,
+            "lost 1000 Gb/s·ms, stable from 0 ms (worst: case 1 under all, "
+            "link A-B drop, link A-C drop, link B-D drop and 1 more)",
+        ),
+        # Traffic is excused, not lost, when its source is down.
+        ("timed_loads", {"failures/cut": {"nodes": "A"}}, "no loss"),
+        # Each draw cuts ab or bc. Only ab carries the 2 Gb/s.
+        (
+            "drawn_time",
+            {},
+            "lost 8 Gb/s·s, stable from 0 s (worst: case 1, link ab down)",
+        ),
+        ("drawn_time", {f"{ASKED}/iterations": 0}, "no answer: 0 draws"),
+        (
+            "drawn_time",
+            FAULTS,
+            "lost 4 Gb/s·s, stable from 3 s "
+            "(worst: case 0 draw 0, link ab down, link bc down)",
+        ),
+        ("gated_upgrade", {}, "no loss"),
+        ("gated_upgrade", MISSING, "no answer: nothing covered, gate_refused"),
+        # 8 Gb/s has no path for 10 s, whichever node is drained.
+        (
+            "gated_upgrade",
+            ONE_TASK,
+            "lost 80 Gb/s·s, stable from 60 s (worst: case 0 during upgrade of B, "
+            "link A-B down, link A-C down, link A-E down and 3 more)",
+        ),
+    ],
+)
+def test_loss_line(name, changes, expected):
+    assert line(name, changes) == expected
+
+
+@pytest.mark.parametrize(
+    ("budget", "changes", "where"),
+    [
+        (6, {}, ""),
+        # The larger loss of all links is complete after nine events.
+        (
+            9,
+            TWO_FAILURES,
+            " (1 of 2 runs incomplete, first: case 1 under node, node B down)",
+        ),
+    ],
+)
+def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where):
+    solve = frontend.run
+    monkeypatch.setattr(
+        frontend, "run", lambda *a, **options: solve(*a, event_budget=budget, **options)
+    )
+    text = "no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded"
+    assert line("timed_loads", changes) == text + where
+
+
+@pytest.mark.parametrize(
+    ("status", "end", "volume", "expected"),
+    [
+        ("incomplete_baseline", 0, 0, "nothing covered, incomplete_baseline"),
+        ("gate_refused", 60, 0, "no loss by 60 of 200 s, then gate_refused"),
+    ],
+)
+def test_a_stopped_run_says_what_it_covered(status, end, volume, expected):
+    run = {"status": status, "horizon": 200, "covered": [0, end]}
+    row = {"run": run | {"rate_unit": "Gb/s", "time_unit": "s"}, "convergence": {}}
+    loss = [{"period": [0, end], "volume": volume}]
+    assert _loss_text(TimeRun(row | {"loss": loss})) == expected
+
+
+def test_rounding_is_visible():
+    for value, text in (
+        (Fraction(183, 2), "91.5"),
+        (Fraction(123456789012), "123456789012"),
+        (Fraction(1234567890123), "about 1.23456789012e+12"),
+        (Fraction(10, 3), "about 3.33333333333"),
+    ):
+        assert _number(value) == text
