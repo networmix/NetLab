@@ -16,6 +16,7 @@ from netlab import read_run
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGNS = ("shared", "upgraded", "rerouted")
+USABLE = {"usable": True, "reason": None, "message": None}
 
 
 def _blocks(language):
@@ -77,6 +78,18 @@ def _cli(cwd, command, status=0):
     return reply
 
 
+def _paired(baseline, variant, unit=None):
+    def amount(value):
+        return {"exact": f"{value}/1", "approx": value, "unit": unit}
+
+    return {
+        "baseline": {"status": "observed", "value": amount(baseline)},
+        "variant": {"status": "observed", "value": amount(variant)},
+        "delta": amount(variant - baseline),
+        **USABLE,
+    }
+
+
 def test_cli_workflow(project):
     models, recipes, _ = _blocks("sh")
     check, run, inspect = models.splitlines()
@@ -122,6 +135,8 @@ def test_cli_workflow(project):
             "failure": "duct-down",
             "effect": "down",
             "element": {"kind": "physical", "address": "duct"},
+            "ref": {"kind": "physical", "id": "duct"},
+            "direction": None,
         }
     ]
     (demand,) = case["demands"]["value"]
@@ -208,8 +223,26 @@ def test_reopened_study(project):
     compare_cli = compare.replace("DIGEST", digest)
     checked = _cli(project, compare_cli)["data"]
     assert checked["pairs"] == [
-        {"baseline": "shared", "variant": "upgraded"},
-        {"baseline": "shared", "variant": "rerouted"},
+        {
+            "baseline": "shared",
+            "variant": "upgraded",
+            "metrics": {
+                "delivered": _paired(80, 80, "Gb/s"),
+                "bac.area": _paired(0, 0),
+                "bac.bw_at_100": _paired(0, 0),
+            },
+            "claims": {},
+        },
+        {
+            "baseline": "shared",
+            "variant": "rerouted",
+            "metrics": {
+                "delivered": _paired(80, 80, "Gb/s"),
+                "bac.area": _paired(0, 1),
+                "bac.bw_at_100": _paired(0, 1),
+            },
+            "claims": {"gain": USABLE},
+        },
     ]
     areas = {
         row["row"]: row["readings"]["bac"]["value"]["area"]["exact"]
