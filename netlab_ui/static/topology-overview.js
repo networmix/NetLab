@@ -98,8 +98,8 @@ function layPart(part, graph, composition, order, wiresByPair, metrics) {
   const along = (width, lines = 1) => planLength(axes, "y", "x", textRoom(axes, "y", width + 2 * labelPad, lines * lineStep - 4));
   const down = (width, lines = 1) => planLength(axes, "x", "y", textRoom(axes, "x", width + 2 * labelPad, lines * lineStep - 4));
   // The strip over a line that holds its caption, and the middle of the text box in it.
-  const captionStrip = width => {
-    const size = textRoom(axes, "x", width - 3, captionBox[0] + captionBox[1] - 3) - 4;
+  const captionStrip = (width, extra) => {
+    const size = textRoom(axes, "x", width - 3, captionBox[0] + captionBox[1] + extra - 3) - 4;
     return { rise: planLength(axes, "x", "y", size + ownRoom + otherRoom), lift: planLength(axes, "x", "y", size / 2 + ownRoom) };
   };
   const anchor = unproject(axes, [0, (captionBox[0] - captionBox[1]) / 2]);
@@ -136,6 +136,10 @@ function layPart(part, graph, composition, order, wiresByPair, metrics) {
     if (flip) [from, to] = [to, from];
     const [a, b] = [columnOf.get(from), columnOf.get(to)], level = a === b;
     const link = { id: item.id, flip, level, from, to, a, b, text: item.ends ? lineText(item) : null, via: new Map() };
+    if (item.peak) {
+      const forward = item.peak.sender === from;
+      link.peak = `${item.peak.percent} ${level ? forward ? "↓" : "↑" : forward ? "→" : "←"}`;
+    }
     link.ends = [{ link, item: from, column: a, side: level ? levelSide(a) : 1 }, { link, item: to, column: b, side: level ? levelSide(b) : -1 }];
     for (const end of link.ends) ports.get(end.item)[end.side].push(end);
     links.push(link);
@@ -149,8 +153,17 @@ function layPart(part, graph, composition, order, wiresByPair, metrics) {
     const [end] = link.ends.filter(end => composition.signs.has(end.item) || load(end) === 1)
       .sort((p, q) => crowd(p) - crowd(q) || composition.signs.has(q.item) - composition.signs.has(p.item));
     // The mark of the selection keeps its room in every caption.
-    link.width = measure(`◆ ${link.text}`);
-    Object.assign(end, { caption: true, across: along(link.width), ...captionStrip(link.width) });
+    // Use an existing wide strip before adding a second line to a whole column.
+    if (link.peak) {
+      const both = `${link.text} · ${link.peak}`;
+      if (links.some(other => other.a === link.a && other.b === link.b && other.text && measure(other.text) >= measure(both))) {
+        link.text = both;
+        link.peak = null;
+      }
+    }
+    link.extra = link.peak ? lineStep : 0;
+    link.width = Math.max(measure(`◆ ${link.text}`), link.peak ? measure(link.peak) : 0);
+    Object.assign(end, { caption: true, across: along(link.width, link.peak ? 2 : 1), ...captionStrip(link.width, link.extra) });
     link.captionEnd = end;
   }
 
@@ -426,7 +439,7 @@ function layPart(part, graph, composition, order, wiresByPair, metrics) {
     result.routes.set(link.id, points);
     if (link.text === null) continue;
     const { column, side, y, across, lift } = link.captionEnd;
-    result.lines.push({ id: link.id, line: composition.lines.get(link.id), text: link.text, width: link.width,
+    result.lines.push({ id: link.id, line: composition.lines.get(link.id), text: link.text, width: link.width, peak: link.peak, extra: link.extra,
       // The share of the route between two bands, where arrows and failure marks stand clear of every caption.
       turn: link.flip ? [1 - to, 1 - from] : [from, to],
       centre: at(xs[column] + side * (zone[column][side < 0 ? "left" : "right"] + across / 2) + anchor[0], y - lift + anchor[1]) });

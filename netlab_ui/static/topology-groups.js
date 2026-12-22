@@ -74,6 +74,15 @@ export function compose(graph, { overview = false, choices = new Map(), held = n
       lines.get(id).wires.push(edge);
     }
   }
+  // Keep the maximum on the representative of its wire, including over a closed band.
+  if (graph.peak?.id) {
+    const { id, direction, percent } = graph.peak;
+    const sender = itemOf.get(JSON.stringify(["node", direction[1]]));
+    const receiver = itemOf.get(JSON.stringify(["node", direction[2]]));
+    if (sender === receiver && signs.has(sender)) signs.get(sender).peak = `${percent} ↻`;
+    const line = lines.get(pairKey(sender, receiver));
+    if (line?.wires.some(wire => wire.id === id)) line.peak = { sender, percent };
+  }
   return { foldable, locked, folded, members, itemOf, signs, lines, edges, nodes: graph.nodes.filter(node => !folded.has(node.group)) };
 }
 
@@ -96,12 +105,12 @@ export function lineText({ counts }) {
 }
 
 // What a sign says whatever is selected: its name with the shown count, then its rows with a tone each.
-export function signText({ group, members }) {
+export function signText({ group, members, peak }) {
   const { inside } = group, links = effectText(inside, "link");
   const otherNodes = members.filter(node => node.tone !== "failed" && node.effects.length).length;
   const nodes = [group.members.down && `${count(group.members.down, "node")} down`,
     otherNodes && `${count(otherNodes, "node")} with other effects`].filter(Boolean).join(", ");
-  return { name: group.heading, rows: [{ text: `${count(inside.wires, "link")} inside` }, ...links ? [{ text: links, tone: "danger" }] : [],
+  return { name: group.heading, rows: [...peak ? [{ text: peak }] : [], { text: `${count(inside.wires, "link")} inside` }, ...links ? [{ text: links, tone: "danger" }] : [],
     ...nodes ? [{ text: nodes, tone: "danger" }] : []] };
 }
 
@@ -160,7 +169,7 @@ export function groupBand(composition, left, right, selection, load) {
   const over = new Map();
   for (const line of pairs) {
     const { counts, wires } = line;
-    const why = [counts.down && "down", counts.partial && "partial", otherLinks(counts) && "other effects", counts.causes && "cause",
+    const why = [line.peak && "peak", counts.down && "down", counts.partial && "partial", otherLinks(counts) && "other effects", counts.causes && "cause",
       relatedCount(wires, selection) && "selection", counts.loaded !== base && "load"].filter(Boolean);
     if (why.length) over.set(line.id, why);
   }

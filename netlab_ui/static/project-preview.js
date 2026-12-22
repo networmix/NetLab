@@ -129,10 +129,12 @@ export function createPreview({ button, signal, reveal }) {
   const frameBar = element("div", { class: "project-frame", hidden: "" }, frameNote, returnButton);
   const diagrams = element("div", { class: "project-preview-diagrams" });
   const questionsBar = element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions);
-  changes.append(selection, leadingRoute, frameBar, diagrams, objectDetails, totals, coverage, comparison);
+  const groupLists = element("div");
+  changes.append(selection, leadingRoute, frameBar, groupLists, diagrams, objectDetails, totals, coverage, comparison);
   const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
+    groupLists,
     signal, planLayers: "active", onSelect: ref => select(refKey(ref), { reveal: true }),
     // Rows of a list refer to the shown view, as the search does; the reads end with the accepted draft.
     readObjects: (options, reading) => binding.read("/preview/objects", { ...options, frame_focus: frameFocus },

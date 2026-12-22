@@ -292,7 +292,11 @@ def shared_cases(page: Page) -> None:
         expect(cut).to_be_checked(timeout=JOB_WAIT)
         demand_detail(page, "sync", 80, delivered)
         expect(cause.get_by_text(re.compile(r"\bduct-down\b"))).to_be_visible()
-        buttons = cause.get_by_role("button")
+        buttons = (
+            cause.locator(".case-answer-part")
+            .filter(has_text=re.compile(r"^(Cause|Affected links)"))
+            .get_by_role("button")
+        )
         expect(buttons).to_have_count(1 + len(down))
         assert set(buttons.all_text_contents()) == {"duct", *down}
 
@@ -331,7 +335,12 @@ def shared_cases(page: Page) -> None:
     healthy.press("Space")
     expect(healthy).to_be_checked()
     demand_detail(page, "sync", 80, 80)
-    expect(cause).to_have_count(0)
+    # The answer retains S, D and measured load when the failure and its effects clear.
+    expect(cause.locator(".case-answer-part > strong")).to_have_text(
+        ["S", "D", "Peak in frame"]
+    )
+    expect(cause.locator("summary")).to_have_count(0)
+    expect(cause).not_to_contain_text("duct-down")
     question.select_option(label="single-link")
 
     page.set_viewport_size({"width": 360, "height": 800})
@@ -2050,7 +2059,7 @@ def publish_declared_tiers(project: Path) -> Path:
 
 
 def declared_rows(page: Page) -> None:
-    """Declared tiers draw as rows: column order, frames, bands opened by attribute, keys."""
+    """Declared tiers draw as rows: column order, frames, bands opened by attribute."""
     figure = page.locator('figure[data-layer="logical"]')
     expect(figure.locator(".topology-viewport[data-rows]")).to_have_count(1)
     # Columns follow the tiers exactly, past 2^53 included.
@@ -2112,10 +2121,7 @@ def declared_rows(page: Page) -> None:
     expect(band_mark(figure, 1)).to_be_hidden()
     fit.hover()
     unmarked(figure)
-    # Every key mark has its row in the list below the same figure.
-    keys = figure.locator(".topology-key-list li")
-    for index in range(keys.count()):
-        expect(keys.nth(index)).to_be_visible()
+    expect(figure.locator(".topology-key-list, [class$='-leader']")).to_have_count(0)
 
 
 # The complete blocks of publish_declared_tiers, which close into bands.
@@ -2182,7 +2188,7 @@ def banded_wires(figure: Locator) -> set[str]:
 SETTLE = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
 
 # Every text of the figure in document order with its owner, its letters and whether
-# it is hidden, the objects under closed bands and the rows of the key list.
+# it is hidden, and the objects under closed bands.
 COMPOSITION = """figure => ({
     texts: [...figure.querySelectorAll(".topology-label")].map(text => [
         text.closest("[data-object-id]")?.dataset.objectId ?? null,
@@ -2191,7 +2197,6 @@ COMPOSITION = """figure => ({
     ]),
     banded: [...figure.querySelectorAll("[data-band-hidden]")]
         .map(group => group.dataset.objectId).sort(),
-    keys: [...figure.querySelectorAll(".topology-key-list li")].map(row => row.textContent),
 })"""
 
 OBJECT_NAMES = """figure => [...figure.querySelectorAll("[data-object-id]")].map(group => [
@@ -2386,6 +2391,19 @@ def band_tab_order(page: Page) -> None:
     page.set_viewport_size({"width": size["width"], "height": 400})
     fit.click()
     page.evaluate(SETTLE)
+    # Fit brings both ends into view, even when the upper band is above them.
+    ends = figure.locator("[data-demand-end] .topology-node-label")
+    expect(ends).to_have_count(2)
+    assert ends.evaluate_all("""labels => labels.every(label => {
+        const view = label.closest(".topology-viewport").getBoundingClientRect();
+        const box = label.getBoundingClientRect();
+        return box.width > 0 && box.left >= view.left && box.top >= view.top &&
+            box.right <= view.right && box.bottom <= view.bottom;
+    })""")
+    distance = figure.locator(".topology-viewport").evaluate("view => view.scrollTop")
+    if distance:
+        wheel_diagram(page, figure, -distance)
+    expect(upper).to_have_attribute("tabindex", "0")
     past, room = upper.evaluate(SCROLL_PAST)
     assert 0 < past <= room, (past, room)
     wheel_diagram(page, figure, past)
@@ -2400,95 +2418,52 @@ def band_tab_order(page: Page) -> None:
     assert composition(page, figure) == opened
 
 
-# Wire labels placed together, asked again with one record kept between the paints: a
-# record that answers stays the same object. Names wider than the canvas leave keys.
-REPEATED_LABELS = """async () => {
-    const { rowPlacer } = await import("/static/topology-rows.js");
-    const ends = [40, 80, 120].map(y => [[60, y], [240, y]]);
-    const paint = (repeat, { keys = [7, 5], shift = 0, number = 1 } = {}) => {
-        const wires = ends.map((points, i) => ({ id: `w${i}`, points, stroke: 4,
-            highlighted: false }));
-        const discs = ends.flat().map((point, i) => ({ disc: [...point, 6], node: true,
-            owner: `n${i}` }));
-        const placer = rowPlacer({ width: 300, height: 160 + shift, obstacles: discs,
-            lines: wires, frames: [], fills: [] });
-        const ink = half => ({ left: -half, right: half, top: -7, bottom: 6 });
-        const labels = wires.map(({ id, points }, i) => ({ kind: "wire", id, owner: id,
-            text: id, route: points, drawn: true, required: true,
-            ink: ink(i ? 200 : 20) }));
-        const placed = placer.joint(labels, (label, order) => ({ ...label, key: true,
-            text: String(number + order), ink: ink(keys[order]) }), repeat);
-        const own = [...placed].every(([label, { key, variant }]) =>
-            labels.includes(label) && (key ? variant.id === label.id : variant === label));
-        return { own, places: JSON.stringify([...placed].map(([label, found]) =>
-            [label.id, found.key, found.variant.text, found.variant.ink, found.spot])) };
-    };
-    const repeat = { record: null }, first = paint(repeat), kept = repeat.record;
-    const again = [paint(repeat), paint(repeat)];
-    const result = {
-        kinds: JSON.parse(first.places).map(([id, key]) => [id, key]),
-        own: [first, ...again].every(({ own }) => own),
-        repeated: repeat.record === kept &&
-            again.every(({ places }) => places === first.places),
-        text: Object.values(kept).every(value => typeof value === "string"),
-        searched: {},
-    };
-    // Each change alone asks for a new choice, the one an empty record gives.
-    const changes = { "key sizes of the same sum": { keys: [5, 7] },
-        "first number": { number: 2 }, "canvas": { shift: 1 } };
-    for (const [name, change] of Object.entries(changes)) {
-        const held = { record: kept }, alone = paint({ record: null }, change);
-        result.searched[name] = paint(held, change).places === alone.places &&
-            held.record !== kept;
-    }
-    repeat.record = null;
-    result.searched["a record let go"] = paint(repeat).places === first.places &&
-        repeat.record !== kept;
-    return result;
-}"""
+def label_clearance(page: Page) -> None:
+    """An edge name has room after a near tie. A wire cannot use a node name's place."""
+    result = page.evaluate("""async () => {
+        const { rowPlacer } = await import("/static/topology-rows.js");
+        const { clipWire } = await import("/static/topology.js");
+        const obstacles = [{disc:[50,50,4], node:true, owner:"a"},
+            {disc:[70.025,50,4], node:true, owner:"b"}];
+        const placer = rowPlacer({width:200, height:100, obstacles, frames:[], fills:[],
+            lines:[{id:"w", points:[[70,50],[150,50]], highlighted:true}]});
+        const ink = {left:-3, right:3, top:-4, bottom:4};
+        const name = placer.place({kind:"node", owner:"a", center:[50,50], ink,
+            end:true, slots:[[60,50],[35,50]]});
+        const wire = placer.place({kind:"wire", id:"w", required:true, ink,
+            slots:[[85,44],[110,32]]});
+        const peak = rowPlacer({width:200, height:100, obstacles, frames:[], fills:[],
+            lines:[{id:"w", points:[[45,68],[150,68]]}]});
+        const percent = peak.place({kind:"wire", id:"w", peak:{from:"start", to:"end"},
+            required:true, ink, slots:[[70,37],[90,50],[120,44]]});
+        const {paths} = clipWire([[0,0],[32,0],[64,0],[96,0]], [.5], .5);
+        return [name.x, wire.x, percent.x, (paths[1][0][0] - paths[0].at(-1)[0]) * .5];
+    }""")
+    name, wire, percent, gap = result
+    assert percent == 120, percent
+    assert (name, wire) == (35, 110)
+    assert gap >= 11.99
 
 
-def repeated_labels(page: Page) -> None:
-    """Wire labels chosen in one paint serve the next while their data stays the same."""
-    found = page.evaluate(REPEATED_LABELS)
-    assert found["kinds"] == [["w0", False], ["w1", True], ["w2", True]], found
-    assert found["own"] and found["repeated"] and found["text"], found
-    assert len(found["searched"]) == 4 and all(found["searched"].values()), found
-
-
-# All wires between two columns, more names than the search can settle: what it looks at is
-# counted by the reads of the sizes of the names, so the count is the same on any machine.
-LIMITED_LABELS = """async () => {
-    const { rowPlacer } = await import("/static/topology-rows.js");
-    const rows = [0, 1, 2, 3, 4, 5, 6], y = i => 90 + 74 * i;
-    const paint = () => {
-        const discs = [170, 340].flatMap(x => rows.map(i => ({ disc: [x, y(i), 7],
-            node: true, owner: `${x} ${i}` })));
-        const wires = rows.flatMap(i => rows.map(j => ({ id: `w${i}${j}`, stroke: 1.5,
-            points: [[340, y(i)], [170, y(j)]], highlighted: false })));
-        const placer = rowPlacer({ width: 510, height: 620, obstacles: discs,
-            lines: wires, frames: [], fills: [], byAxis: true });
-        let reads = 0;
-        const labels = wires.map(({ id, points }) => ({ kind: "wire", id, owner: id,
-            text: id, route: points, drawn: true, required: true, get ink() {
-                reads++;
-                return { left: -65, right: 65, top: -8, bottom: 6 };
-            } }));
-        const placed = [...placer.joint(labels)];
-        return { reads, names: placed.length,
-            places: JSON.stringify(placed.map(([{ id }, { spot }]) => [id, spot])) };
-    };
-    const [first, again] = [paint(), paint()];
-    return { reads: first.reads, names: first.names,
-        same: first.places === again.places && first.reads === again.reads };
-}"""
-
-
-def limited_labels(page: Page) -> None:
-    """A search for many wire names ends early, the same way each time, with most named."""
-    found = page.evaluate(LIMITED_LABELS)
-    assert found["same"], found
-    assert found["reads"] < 4_500_000 and found["names"] >= 40, found
+def peak_labels(page: Page) -> None:
+    """Compare exact shares before rounding. A tie keeps the first direction."""
+    result = page.evaluate("""async () => {
+        const { projectDrawing } = await import("/static/topology.js");
+        const direction = ["link", "b", "a"], wire = ["link", "a", "b"];
+        const view = { nodes: [], physical: [], wires: [{ identity: wire,
+            directions: [wire, direction].map(identity => ({identity})) }] };
+        const peak = (...values) => projectDrawing(view, null, {status:"observed",
+            value: values.map((exact, i) => ({ direction: i ? wire : direction, wire,
+                utilization: {status:"observed", value: {exact}}, amount: {exact} }))
+        }).logical.peak;
+        return [peak(), peak("0/1"), peak("1/3", "2/6"),
+            peak("1/2", "50000000000000001/100000000000000000")];
+    }""")
+    zero, empty, tied, close = result
+    assert zero is empty is None
+    assert tied["ties"] == 2 and tied["direction"] == ["link", "b", "a"]
+    assert tied["percent"] == "33.3%"
+    assert close["ties"] == 1 and close["direction"] == ["link", "a", "b"]
 
 
 def publish_dense_rows(project: Path) -> Path:
@@ -2537,7 +2512,7 @@ WIRE_TEXTS = """figure => {
 
 
 def selected_wire_names(page: Page) -> None:
-    """A wire without room for its name shows it once selected, one after another."""
+    """A tight wire keeps its tone, leads to both ends and is named below the diagram."""
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
     figure = explorer.locator('figure[data-layer="logical"]')
     picker = page.get_by_role("combobox", name="Topology objects", exact=True)
@@ -2546,7 +2521,7 @@ def selected_wire_names(page: Page) -> None:
         page.evaluate(SETTLE)
         return {item: tuple(rest) for item, *rest in figure.evaluate(WIRE_TEXTS)}
 
-    # The failure affects every wire, so each asks for a name.
+    # Drop affects every wire. No direction is down and there are over eight causes.
     cut = explorer.get_by_role("radio", name=re.compile(r"^Case 1 · "))
     cut.press("Space")
     expect(cut).to_be_checked()
@@ -2554,16 +2529,53 @@ def selected_wire_names(page: Page) -> None:
         page.set_viewport_size({"width": width, "height": height})
         explorer.get_by_role("button", name="All nodes", exact=True).click()
         figure.get_by_role("button", name="Fit topology", exact=True).click()
+        # The selection from the previous width survives Fit. Start each check on a node.
+        picker.select_option(value='["node","u[1]"]')
         plain = names()
         unnamed = [item for item, (name, text, _) in plain.items() if name != text]
-        assert len(plain) == 72 and 4 <= len(unnamed) <= 32, (width, unnamed)
-        for item in (*unnamed[:4], unnamed[0]):
+        assert len(plain) == len(unnamed) == 72, (width, unnamed)
+        expect(figure.locator(".topology-cut")).to_have_count(0)
+        expect(figure.locator('[data-tone="failed"] .topology-hit')).to_have_count(72)
+        answer = explorer.locator(".case-cause-row")
+        expect(answer.locator("summary")).to_have_text(
+            ["72 causes", "Affected links · 72 with other effects"]
+        )
+        expect(
+            figure.get_by_text("both directions · 72 other · 72 causes", exact=True)
+        ).to_be_visible()
+        choice = figure.locator(".topology-choice")
+        before = figure.locator(".topology-node").evaluate_all(
+            "nodes => nodes.map(n => [n.cx.baseVal.value, n.cy.baseVal.value])"
+        )
+        for item in (*unnamed[:4], unnamed[35], unnamed[-1], unnamed[0]):
             picker.select_option(value=item)
             wire = figure.locator(f"[data-object-id={json.dumps(item)}]")
             expect(wire).to_have_attribute("data-selected", "")
             found = names()
             name, text, _ = found[item]
-            assert text == name, (width, name, text)
+            if item in (unnamed[0], unnamed[-1]):
+                assert text == name, (width, name, text)
+            elif item == unnamed[35]:
+                assert text is None, (width, name, text)
+            expect(choice).to_be_visible()
+            expect(choice).to_have_attribute("data-ref", item)
+            expect(choice).to_have_text(name)
+            assert wire.evaluate("""group => {
+                const shown = group.querySelector(".topology-wire");
+                const clear = group.querySelector(".topology-clearance");
+                const other = group.parentNode.querySelector("[data-tone=failed]:not([data-selected]) .topology-wire");
+                return clear && clear.getAttribute("d") === shown.getAttribute("d") &&
+                    parseFloat(getComputedStyle(clear).strokeWidth) > parseFloat(getComputedStyle(shown).strokeWidth) &&
+                    getComputedStyle(shown).stroke === getComputedStyle(other).stroke &&
+                    getComputedStyle(shown).opacity === "1" &&
+                    ![...group.parentNode.querySelectorAll(".topology-hit")].some(
+                        line => !group.contains(line) && (group.compareDocumentPosition(line) & 4));
+            }""")
+            ends = figure.locator("[data-picked-end] > title").all_text_contents()
+            assert sorted(ends) == sorted(json.loads(item)[2:])
+            assert before == figure.locator(".topology-node").evaluate_all(
+                "nodes => nodes.map(n => [n.cx.baseVal.value, n.cy.baseVal.value])"
+            )
             assert [key for key, (_, _, chosen) in found.items() if chosen] == [item]
 
 
@@ -2691,6 +2703,80 @@ def band_actions(page: Page) -> None:
 
 
 PODS, PLANES = 4, 2
+
+
+def publish_spine_failure(project: Path) -> Path:
+    """Two planes. One loses a spine beside the busiest surviving link."""
+    project.mkdir()
+    source = project / "spine.yaml"
+    source.write_text(
+        """units: {rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    plane:
+      count: 2
+      nodes:
+        leaf: {count: 4, attrs: {role: leaf}}
+        spine: {count: 2, attrs: {role: spine}}
+      links:
+        fabric: {ends: [leaf, spine], capacity: 200}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  a: {source: 'plane[1]/leaf[1]', destination: 'plane[1]/leaf[4]', rate: 400}
+  b: {source: 'plane[2]/leaf[1]', destination: 'plane[2]/leaf[4]', rate: 400}
+failures:
+  cut: {nodes: 'plane[1]/spine[1]'}
+questions:
+  reach: {type: placement, demands: '**', failures: cut}
+""",
+        encoding="utf-8",
+    )
+    publication = project / "spine.run.json"
+    job = ModelJob(
+        "spine",
+        source,
+        publication,
+        outputs=StaticSelection(loads=True),
+        workers=1,
+        timeout=30,
+    )
+    run_jobs((job,), inputs=(source,))
+    assert read_run(publication).status == "completed"
+    return publication
+
+
+def visible_cuts(page: Page) -> None:
+    """No later white stroke may cover a cross on another wire."""
+    cut = page.get_by_role("radio", name=re.compile(r"^Case 1 · "))
+    cut.press("Space")
+    expect(cut).to_be_checked()
+    figure = page.locator('figure[data-layer="logical"]')
+    expect(figure.locator(".topology-cut")).to_have_count(4)
+    for width, height in ((1440, 900), (1024, 768)):
+        page.set_viewport_size({"width": width, "height": height})
+        figure.get_by_role("button", name="Fit topology", exact=True).click()
+        page.evaluate(SETTLE)
+        expect(
+            figure.locator("[data-answer-line] .topology-wire").first
+        ).to_be_visible()
+        covered = figure.evaluate("""figure => {
+            const cuts = [...figure.querySelectorAll(".topology-cut")];
+            for (const stroke of figure.querySelectorAll(".topology-clearance")) {
+                const matrix = stroke.getScreenCTM();
+                for (const cross of cuts) {
+                    if (stroke.closest("[data-object-id]").contains(cross) ||
+                        !(cross.compareDocumentPosition(stroke) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+                    const {x,y,width,height} = cross.getBoundingClientRect();
+                    for (let i = 0, end = stroke.getTotalLength(); i <= end; i += 1 / Math.hypot(matrix.a, matrix.b)) {
+                        const p = stroke.getPointAtLength(i).matrixTransform(matrix);
+                        if (Math.hypot(p.x - x - width / 2, p.y - y - height / 2) < 6)
+                            return cross.closest("[data-object-id]").dataset.objectId;
+                    }
+                }
+            }
+        }""")
+        assert covered is None, (width, covered)
 
 
 def publish_group_overview(project: Path) -> Path:
@@ -3060,63 +3146,49 @@ def publish_star(project: Path, *, placed: bool = False) -> Path:
     return publication
 
 
-# The nodes without a name or a key, the keys without a row in sight, the names off the
-# canvas and the pairs of names that overlap.
+# Unrequested names may be absent. All nodes keep their titles, and the selected node
+# and demand ends have their own labels. Check all visible texts against the canvas.
 NODE_TEXTS = """figure => {
     const canvas = figure.querySelector(".topology-canvas").getBoundingClientRect();
-    const rows = new Map([...figure.querySelectorAll(".topology-key-list [data-key]")]
-        .map(row => [row.dataset.key, row]));
+    let nodes = 0;
     const faults = [], texts = [];
     for (const group of figure.querySelectorAll("[data-object-id]")) {
         const [kind, name] = JSON.parse(group.dataset.objectId);
         if (kind !== "node") continue;
         const text = group.querySelector("text:not([data-label-hidden])");
-        if (!text) { faults.push([name, "no text"]); continue; }
-        const shown = text.textContent, row = rows.get(shown);
-        if (shown !== name && !(row?.getClientRects().length && row.textContent.endsWith(name)))
-            faults.push([name, shown]);
+        nodes++;
+        const disc = group.querySelector(".topology-node").getBoundingClientRect();
+        if (disc.width < 7.999) faults.push([name, "small", disc.width]);
+        if (group.querySelector(":scope > title").textContent !== name) faults.push([name, "title"]);
+        if (!text) {
+            if (group.matches("[data-demand-end], [data-selected]")) faults.push([name, "missing"]);
+            continue;
+        }
+        if (!text.textContent.endsWith(name)) faults.push([name, text.textContent]);
         const box = text.getBoundingClientRect();
+        const cx = disc.x + disc.width / 2, cy = disc.y + disc.height / 2;
+        if (Math.hypot(Math.max(box.left - cx, cx - box.right, 0),
+            Math.max(box.top - cy, cy - box.bottom, 0)) < disc.width / 2) faults.push([name, "on node"]);
         if (box.left < canvas.left || box.right > canvas.right || box.top < canvas.top ||
             box.bottom > canvas.bottom) faults.push([name, "off canvas"]);
         for (const [other, at] of texts) if (box.left < at.right && at.left < box.right &&
             box.top < at.bottom && at.top < box.bottom) faults.push([name, other]);
         texts.push([name, box]);
     }
-    return { faults, nodes: texts.length };
+    return { faults, nodes };
 }"""
 
 
-# The rows of the key list out of reach: past the window or the list once scrolled to, or in
-# a scrolled list that does not say that more of it follows.
-FAR_ROWS = """figure => {
-    const list = figure.querySelector(".topology-key-list"), far = [];
-    if (list.hidden) return far;
-    list.scrollIntoView({ block: "nearest" });
-    list.scrollTop = 0;
-    const scrolled = list.scrollHeight > list.clientHeight + 1;
-    if (scrolled !== list.hasAttribute("data-more") || scrolled !== (list.tabIndex === 0))
-        far.push("no sign of more");
-    for (const row of list.children) {
-        list.scrollTop = row.offsetTop - list.offsetTop;
-        const box = row.getBoundingClientRect(), frame = list.getBoundingClientRect();
-        if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 ||
-            box.bottom > window.innerHeight) far.push(row.textContent);
-    }
-    list.scrollTop = 0;
-    return far;
-}"""
-
-
-def every_node_named(page: Page, figure: Locator, where: object) -> None:
+def check_star_names(page: Page, figure: Locator, where: object) -> None:
     page.evaluate(SETTLE)
     figure.scroll_into_view_if_needed()
     texts = figure.evaluate(NODE_TEXTS)
     assert texts == {"faults": [], "nodes": SPOKES + 1}, (where, texts)
-    assert figure.evaluate(FAR_ROWS) == [], where
+    expect(figure.locator(".topology-key-list, [class$='-leader']")).to_have_count(0)
 
 
 def star_names(page: Page, *, placed: bool) -> None:
-    """A selected hub leaves every neighbor its name, or a key with a row in reach.
+    """A selected hub and the demand ends keep their labels at both sizes.
 
     A star without sites has only the plan and no choice of a view.
     """
@@ -3131,7 +3203,17 @@ def star_names(page: Page, *, placed: bool) -> None:
 
     def check(layer: str) -> None:
         shown = explorer.locator(f'figure[data-layer="{layer}"]:not([hidden])')
-        every_node_named(page, shown, (placed, width, layer))
+        check_star_names(page, shown, (placed, width, layer))
+        if placed:
+            # One family, even though its leaves are at different sites.
+            named = shown.locator(
+                ".topology-object:has(.topology-node-label:not([data-label-hidden])) > title"
+            ).all_text_contents()
+            for begin in (1, 17):
+                family = [f"spoke[{i}]" for i in range(begin, begin + 16)]
+                have = set(named).intersection(family)
+                ends = {family[0], family[-1]} | set(family).intersection({"spoke[20]"})
+                assert have in (set(family), ends), (width, layer, have)
 
     for width, height in ((1440, 900), (1024, 768)):
         page.set_viewport_size({"width": width, "height": height})
@@ -3217,9 +3299,9 @@ def star_preview_names(page: Page) -> None:
         figure = preview.locator(f'figure[data-layer="{name.lower()}"]')
         expect(figure).to_be_visible()
         page.evaluate(SETTLE)
-    every_node_named(page, figure, "first view")
+    check_star_names(page, figure, "first view")
     figure.get_by_role("button", name="Fit topology", exact=True).click()
-    every_node_named(page, figure, "Fit")
+    check_star_names(page, figure, "Fit")
 
 
 # The places of the logical nodes on the drawing, relative to the first one.
@@ -3269,31 +3351,6 @@ SHARED_RAYS = """figure => [...figure.querySelectorAll("[data-plane]")].map(plan
     return { links: links.length, shared };
 })"""
 
-# The sites with neither a name nor a key with a row, and those whose text more than one
-# line crosses.
-SITE_TEXTS = """(figure, sites) => {
-    const lines = [...figure.querySelectorAll(".topology-wire:not(.topology-arrow)")]
-        .map(line => {
-            const matrix = line.getScreenCTM(), length = line.getTotalLength();
-            return Array.from({ length: 401 }, (_, i) =>
-                line.getPointAtLength(length * i / 400).matrixTransform(matrix));
-        });
-    return sites.flatMap(site => {
-        const id = CSS.escape(JSON.stringify(["physical", site]));
-        const text = figure.querySelector(
-            `[data-object-id="${id}"] text:not([data-label-hidden])`);
-        if (!text) return [[site, "no text"]];
-        const shown = text.textContent;
-        const row = figure.querySelector(`.topology-key-list [data-key="${shown}"]`);
-        if (shown !== site && !row?.textContent.endsWith(site)) return [[site, shown]];
-        const box = text.getBoundingClientRect();
-        const crossed = lines.filter(points => points.some(({ x, y }) =>
-            x > box.left && x < box.right && y > box.top && y < box.bottom)).length;
-        return crossed > 1 ? [[site, crossed]] : [];
-    });
-}"""
-
-
 # The names shown on the physical plan and those of them a line crosses or a leader joins.
 SITE_NAMES = """figure => {
     const lines = [...figure.querySelectorAll(".topology-wire:not(.topology-arrow)")]
@@ -3328,7 +3385,7 @@ def star_site_names(page: Page) -> None:
 
 
 def star_branches(page: Page) -> None:
-    """Each branch has a direction of its own, and a selected tail names both its sites."""
+    """Each branch has its own direction. Only the selected tail has a wire name."""
     page.set_viewport_size({"width": 1024, "height": 768})
     project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
     preview = page.get_by_role("region", name="Source preview", exact=True)
@@ -3341,16 +3398,13 @@ def star_branches(page: Page) -> None:
     picker = preview.get_by_role("combobox", name="Topology object", exact=True)
     for index in range(4, SPOKES + 1, 7):
         picker.select_option(value=f'["physical","tail[{index}]"]')
-        every_node_named(page, figure, index)
-        faults = figure.evaluate(SITE_TEXTS, ["hub-site", f"branch-site[{index}]"])
+        check_star_names(page, figure, index)
+        faults = figure.evaluate(LINE_NAMES, [f'["physical","tail[{index}]"]'])
         assert faults == [], (index, faults)
 
 
-# The leaders of lines that do not start on their own line, and the given lines without a
-# name: a text nearest to its own line or led from it, or a key whose row names the line
-# and shows whole in the list.
-LINE_NAMES = """(figure, ids) => {
-    const shown = item => !item.hasAttribute("hidden") && item.getClientRects().length > 0;
+# The selected line owns its label. Other wires in this preview have none.
+LINE_NAMES = r"""(figure, ids) => {
     const lines = new Map();
     for (const group of figure.querySelectorAll("[data-object-id]")) {
         const parts = [...group.querySelectorAll(".topology-wire:not(.topology-arrow)")];
@@ -3364,45 +3418,34 @@ LINE_NAMES = """(figure, ids) => {
     }
     const gap = (points, box) => Math.min(...points.map(({ x, y }) => Math.hypot(
         Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))));
-    const led = new Set(), faults = [];
+    const faults = [];
     for (const [id, { group, points }] of lines) {
-        for (const leader of group.querySelectorAll('[class$="-leader"]')) {
-            if (!shown(leader)) continue;
-            const at = leader.localName === "line"
-                ? [leader.getAttribute("x1"), leader.getAttribute("y1")]
-                : leader.getAttribute("points").split(/[ ,]+/).slice(0, 2);
-            const { x, y } = new DOMPoint(...at.map(Number))
-                .matrixTransform(leader.getScreenCTM());
-            const off = gap(points, { left: x, right: x, top: y, bottom: y });
-            if (off < 1) led.add(id);
-            else faults.push([id, "leader", off]);
-        }
-    }
-    const list = figure.querySelector(".topology-key-list")?.getBoundingClientRect();
-    for (const id of ids) {
-        const { group, points } = lines.get(id);
         const text = group.querySelector("text:not([data-label-hidden])");
-        if (!text) { faults.push([id, "no text"]); continue; }
-        const row = figure.querySelector(
-            `.topology-key-list [data-key="${text.firstChild.nodeValue}"]`);
-        const [kind, name, ...ends] = JSON.parse(id);
-        if (row) {
-            const { top, bottom } = row.getBoundingClientRect();
-            const full = [name, ...ends].every(part => row.textContent.includes(part));
-            if (!full || top < list.top || bottom > list.bottom) faults.push([id, "row"]);
+        if (!ids.includes(id)) {
+            if (text) faults.push([id, "unexpected text"]);
+            continue;
         }
-        if (led.has(id)) continue;
+        const choice = figure.querySelector(".topology-choice:not([hidden])");
+        const [kind, name, a, b] = JSON.parse(id);
+        const site = name.match(/^tail\[(\d+)\]$/);
+        const expected = kind === "physical"
+            ? name + " · hub-site ↔ branch-site[" + site[1] + "]" : name + " · " + a + " ↔ " + b;
+        if (choice?.dataset.ref !== id || choice.textContent !== expected ||
+            !group.querySelector(".topology-clearance") || figure.querySelectorAll("[data-picked-end]").length !== 2)
+            faults.push([id, "selection", choice?.textContent]);
+        if (!text) continue;
         const box = text.getBoundingClientRect(), own = gap(points, box);
         const nearer = [...lines].filter(([other, line]) =>
             other !== id && gap(line.points, box) <= own).map(([other]) => other);
         if (nearer.length) faults.push([id, "nearer", nearer]);
     }
+    for (const id of ids) if (!lines.has(id)) faults.push([id, "no line"]);
     return faults;
 }"""
 
 
 def line_names(page: Page) -> None:
-    """A selected line has its name or a key with a row, and each leader its line."""
+    """A selected line is named at its own axis."""
     page.set_viewport_size({"width": 1024, "height": 768})
     preview = page.get_by_role("region", name="Source preview", exact=True)
     picker = preview.get_by_role("combobox", name="Topology object", exact=True)
@@ -4083,18 +4126,23 @@ def main() -> None:
             band_tab_order(page)
             declared_rows_names(page)
             band_actions(page)
-            repeated_labels(page)
-            limited_labels(page)
+            peak_labels(page)
+            label_clearance(page)
         print("PASS declared tiers as rows with bands opened by pointer", flush=True)
         print("PASS Tab passes band controls out of sight", flush=True)
         print("PASS declared tiers keep names, frame members and labels", flush=True)
         print("PASS band controls keep selection, camera and focus", flush=True)
-        print("PASS wire labels are chosen again only for other data", flush=True)
+        print("PASS peak share uses exact values and reply order", flush=True)
 
         dense_rows = publish_dense_rows(root / "dense-rows-project")
         with workspace(browser, entrypoint, root / "dense-rows", dense_rows) as page:
             selected_wire_names(page)
-        print("PASS a selected wire shows its name between dense rows", flush=True)
+        print("PASS tight wires keep their names and highlighted endpoints", flush=True)
+
+        spine = publish_spine_failure(root / "spine-project")
+        with workspace(browser, entrypoint, root / "spine", spine) as page:
+            visible_cuts(page)
+        print("PASS failed links retain their crosses beside the peak", flush=True)
 
         pods = publish_group_overview(root / "group-overview-project")
         with workspace(browser, entrypoint, root / "group-overview", pods) as page:
@@ -4104,12 +4152,12 @@ def main() -> None:
         star = publish_star(root / "star-project")
         with workspace(browser, entrypoint, root / "star", star) as page:
             star_names(page, placed=False)
-        print("PASS plan of a star without sites names every neighbor", flush=True)
+        print("PASS plan of a star without sites labels the answer", flush=True)
 
         placed_star = publish_star(root / "placed-star-project", placed=True)
         with workspace(browser, entrypoint, root / "placed-star", placed_star) as page:
             star_names(page, placed=True)
-        print("PASS both views of a placed star name every neighbor", flush=True)
+        print("PASS both views of a placed star label the answer", flush=True)
 
         tails = tailed_star(root / "tailed-star-project")
         with workspace(browser, entrypoint, root / "tailed-star", tails) as page:
@@ -4123,8 +4171,8 @@ def main() -> None:
         print("PASS preview of a star with tails after its physical plan", flush=True)
         print("PASS isometric view of a sparse network keeps its plan", flush=True)
         print("PASS site names of a star clear of its lines", flush=True)
-        print("PASS branches of a star apart, with both ends of a tail", flush=True)
-        print("PASS selected lines named, with every leader on its line", flush=True)
+        print("PASS branches of a star apart, with the selected tail named", flush=True)
+        print("PASS selected lines named on their own axes", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

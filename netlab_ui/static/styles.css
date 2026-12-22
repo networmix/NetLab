@@ -245,6 +245,14 @@ a { color: var(--accent); }
 .topology-switch .action { border-color: transparent; background: transparent; }
 .topology-switch [aria-pressed="true"] { color: var(--accent); background: var(--accent-light); }
 .topology-unplaced .action { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.topology-choice {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font: 650 12px/1.5 var(--mono);
+  color: var(--accent);
+}
 .topology-note { margin: 0; color: var(--muted); font-size: 12px; }
 .topology-panels { display: grid; gap: var(--space-3); min-width: 0; }
 
@@ -328,11 +336,12 @@ a { color: var(--accent); }
 .topology-cut { stroke: var(--danger); stroke-width: 2; stroke-linecap: round; }
 .topology-hit { fill: none; stroke: transparent; stroke-width: 15; pointer-events: stroke; }
 .topology-object { cursor: pointer; }
-.topology-object[data-tone="failed"] .topology-wire { stroke: var(--danger); }
+.topology-object[data-tone="failed"] .topology-wire { stroke: var(--danger); opacity: 1; }
 .topology-object[data-tone="active"] .topology-wire { stroke: var(--accent); stroke-width: 3; }
-.topology-object[data-related] .topology-wire { stroke-width: 3; }
+.topology-object:is([data-related], [data-answer-line]) .topology-wire { stroke-width: 3; }
+.topology-clearance { stroke: #fafbf9; stroke-width: 8; vector-effect: non-scaling-stroke; fill: none; pointer-events: none; }
 .topology-object[data-selected] .topology-wire { stroke-width: 4; }
-.topology-object:is([data-selected], [data-related]):not([data-tone="failed"]) .topology-wire {
+.topology-object:is([data-selected], [data-related], [data-answer-line]):not([data-tone="failed"]) .topology-wire {
   stroke: var(--accent);
   opacity: 1;
 }
@@ -341,6 +350,7 @@ a { color: var(--accent); }
   stroke-width: 2.5;
 }
 .topology-object[data-demand-end]:not([data-tone="failed"]) .topology-node { fill: var(--accent-light); }
+.topology-object[data-picked-end] .topology-node { fill: var(--accent); stroke-width: 3; }
 .topology-object[data-selected] .topology-label { fill: var(--accent); font-size: 13px; font-weight: 750; }
 .topology-canvas[data-roomy] .topology-label { font-size: 13px; }
 .topology-canvas[data-roomy] .topology-object[data-selected] .topology-label { font-size: 14px; }
@@ -362,7 +372,7 @@ a { color: var(--accent); }
 .topology[data-dense][data-layer] .topology-canvas { height: clamp(340px, 49vh, 500px); }
 .topology[data-layer="isometric"] .topology-canvas { height: clamp(340px, 47vh, 480px); }
 .topology[data-stacked] .topology-canvas { height: clamp(360px, 50vh, 492px); }
-.topology-canvas[data-dense-overview] .topology-object:not([data-selected], [data-related], [data-tone="failed"], :hover) .topology-wire {
+.topology-canvas[data-dense-overview] .topology-object:not([data-selected], [data-related], [data-answer-line], [data-tone="failed"], :hover) .topology-wire {
   stroke-width: 1;
   opacity: .46;
 }
@@ -419,18 +429,6 @@ a { color: var(--accent); }
 .topology-sign-open:focus-visible > .topology-plate { stroke: var(--focus); stroke-width: 3; }
 [data-lines]:focus-visible > .topology-control-mark, .topology-fold:focus-visible > .topology-control-mark { stroke: var(--focus); stroke-width: 3; }
 
-.topology-summary {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 2px 12px;
-  max-block-size: 9.5rem;
-  margin: 0;
-  overflow: auto;
-  font-size: 12px;
-}
-.topology-summary dt { color: var(--muted); font-weight: 650; }
-.topology-summary dd { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; overflow-wrap: anywhere; }
-.topology-summary-missing { color: var(--danger); }
 /* The list stays at the bottom of the visible page beside the drawing and never changes its size. */
 .topology-list {
   position: sticky;
@@ -478,13 +476,7 @@ a { color: var(--accent); }
 .topology-band-ring { display: none; fill: none; stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .topology-band-control:focus-visible > .topology-band-ring:not([data-label-hidden]) { display: inline; }
 .topology-object[data-band-hidden] { display: none; }
-.topology-row-leader {
-  stroke: var(--ink);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-.topology-key-list {
+.topology-unframed {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 14px;
@@ -496,25 +488,6 @@ a { color: var(--accent); }
   overflow-wrap: anywhere;
   overflow-y: auto;
 }
-/* Without rows a long list scrolls under its canvas and says that more of it follows. */
-.topology-key-list[data-more]::after {
-  content: "More below ↓";
-  position: sticky;
-  bottom: -6px;
-  flex: 1 0 100%;
-  background: var(--surface);
-  color: var(--muted);
-  font-weight: 650;
-}
-.topology-key-list:focus-visible { outline-offset: -3px; }
-.topology-key-mark { font-weight: 750; }
-.topology-route-leader {
-  stroke: var(--accent);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
 @media (max-width: 760px) {
   .workspace-header {
     display: grid;
@@ -665,7 +638,8 @@ a { color: var(--accent); }
 .case-verdict::before { content: "·"; display: inline-block; margin-inline-end: 8px; }
 .case-measure span { font: 560 14px/1.35 system-ui, sans-serif; color: var(--muted); }
 .case-cause-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; margin-block-start: 7px; }
-.case-cause-row > strong { font-size: 12px; }
+.case-answer-part { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; min-width: 0; }
+.case-answer-part > strong { font-size: 12px; }
 .case-witnesses { list-style: none; padding: 0; margin: 4px 0 0; font-size: 13px; color: var(--danger); }
 .case-diagnostic { padding-block: 12px; }
 .case-diagnostic h1 { margin-bottom: 6px; }

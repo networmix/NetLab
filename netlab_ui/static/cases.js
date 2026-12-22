@@ -3,7 +3,7 @@ import { element, exactText, issueDetails } from "./dom.js";
 import { missingSimulation, mountFocus, timeText } from "./focus.js";
 import { recordKey } from "./project-evidence.js";
 import {
-  keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
+  failedLinks, keyRef, lineName, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
 } from "./topology.js";
 
 export function createCaseLayout(root) {
@@ -247,11 +247,14 @@ function causeScene(causes, total, error = null) {
     const { ref, direction, element: named, failure } = cause;
     const text = direction ? causeDirectionLabel(direction) : ref?.kind === "wire" ? `${ref.id[0]} · ${ref.id.slice(1).join(" ↔ ")}`
       : ref?.id ?? [named.kind, Array.isArray(named.address) ? named.address.join(" / ") : named.address].filter(Boolean).join(" ");
-    return [canonical([failure, text]), { id: ref ? refKey(ref) : null, text: `${text} (${failure})` }];
+    return [canonical([ref ?? named, direction, failure, cause.effect]),
+      { id: ref ? refKey(ref) : null, label: text, direction, reason: `${failure} · ${cause.effect}` }];
   }));
-  return { causes: causes.flatMap(({ ref }) => ref ? [refKey(ref)] : []),
-    // Causes that read the same are one entry, so the total counts what is still missing beside them.
-    causeList: { items: [...items.values()], total: items.size + total - causes.length, error } };
+  const ids = new Set(causes.flatMap(({ ref }) => ref ? [refKey(ref)] : []));
+  const pending = total - causes.length;
+  // A pair of failed directions can name the same wire. Keep both facts in the list and count its ref once.
+  const count = ids.size + new Set(causes.filter(cause => !cause.ref).map(cause => canonical(cause.element))).size;
+  return { causes: [...ids], causeList: { items: [...items.values()], total: count + pending, pending, error } };
 }
 
 const effectCounts = [["down", "Links down"], ["partial", "Links down in one direction"],
@@ -291,7 +294,9 @@ export function mount(root, context) {
   const { rail, content, result, diagrams, inspector } = createCaseLayout(root);
   const focusPanel = element("section", { class: "case-focus", "aria-label": "Case focus", hidden: "" });
   result.after(focusPanel);
+  const groupLists = element("div");
   const scene = mountTopology(diagrams, {
+    groupLists,
     signal: context.signal, planLayers: "responsive",
     onSelect: (ref, trigger) => {
       cancelCasePage();
@@ -470,6 +475,7 @@ export function mount(root, context) {
     causeFacts = causeScene(found.length > payload.causes.length ? found : payload.causes, total, error);
     Object.assign(sceneFrame, causeFacts);
     scene.setCauses(causeFacts.causes, causeFacts.causeList);
+    drawAnswer();
   }
 
   function startCauses(payload) {
@@ -496,21 +502,22 @@ export function mount(root, context) {
     return objectLinks(known, name);
   }
 
-  function objectLinks(known, name) {
+  function objectLinks(known, name, summary = `${known.length} ${name}`) {
     if (!known.length) return "";
     const visible = captions(known.map(item => item.label), neighborhood(detail) ? 42 : Infinity);
-    const buttons = known.map(({ id, label }, index) => {
+    const buttons = known.map(({ id, label, full }, index) => {
       if (!id) return element("span", { class: "case-muted", title: label }, visible[index]);
       const button = element("button", {
-        class: "object-link", type: "button", title: label, "aria-label": label,
-      }, visible[index]);
+        class: "object-link", type: "button", title: label, "aria-label": label, "data-ref": id,
+      }, full ? label : visible[index]);
       button.addEventListener("click", () => selectObject(id, button));
       return button;
     });
-    const list = element("div", { class: "link-list" }, ...buttons);
+    const list = element("div", { class: "link-list" }, ...buttons.map((button, i) => known[i].note
+      ? element("span", {}, button, ` · ${known[i].note}`) : button));
     return buttons.length <= 8 ? list
       : element("details", { class: "link-disclosure" },
-        element("summary", {}, `${buttons.length} ${name}`), list);
+        element("summary", {}, summary), list);
   }
 
   function orderedPhysical(entries) {
@@ -777,6 +784,47 @@ export function mount(root, context) {
     focusOrigin = null;
   }
 
+  const answer = element("div", { class: "case-cause-row" });
+
+  function drawAnswer() {
+    const { graph: { logical }, sources, destinations, index } = sceneFrame;
+    const { items, total, pending, error } = causeFacts.causeList;
+    const affected = logical.edges.filter(edge => edge.affected);
+    const down = new Set(affected.filter(edge => edge.state === "down").map(edge => edge.id));
+    const partial = affected.filter(edge => edge.state === "partial").length;
+    const other = affected.length - down.size - partial;
+    answer.replaceChildren();
+    function show(title, rows) {
+      if (rows.length) answer.append(element("div", { class: "case-answer-part" },
+        rows.length <= 8 ? element("strong", {}, title) : "", objectLinks(rows, title, title)));
+    }
+    for (const [title, names] of [["S", sources], ["D", destinations]]) {
+      show(title, names.map(label => ({ id: objectKey("node", label), label })));
+    }
+    show(total > 1 ? `${total} causes` : "Cause", items.map(({ id, label, direction, reason }) => {
+      const object = index.objects.get(id);
+      const count = ["Physical", "Node"].includes(object?.kind) ? ` · ${failedLinks(object, down)} down in frame` : "";
+      const ends = !direction && object?.kind === "Physical" && object.value.ends;
+      const path = ends ? `${ends.join(" ↔ ")} · ` : "";
+      return { id, label: direction || ends ? label : lineName(object) ?? label, full: true, note: path + reason + count };
+    }));
+    if (pending) answer.append(element("span", { role: "status" },
+      `${pending} cause records ${error ? "could not be read. " + error : "still loading…"}`));
+    const counts = [down.size && `${down.size} down`, partial && `${partial} partial`, other && `${other} with other effects`].filter(Boolean);
+    show(`Affected links · ${counts.join(", ")}`, affected);
+    const peak = logical.peak;
+    if (peak) {
+      const { id, direction: [link, from, to], percent, ties, available, directions } = peak;
+      show("Peak in frame", [{ id, full: true, label: `${percent} · ${link} · ${from} → ${to}` }]);
+      answer.append(element("span", { class: "case-muted" },
+        `${scopeName(detail.loads.scope)} · ${ties} at maximum · ${available} of ${directions} directions measured` +
+        (available < directions || neighborhood(detail) ? " · partial coverage" : "")));
+    }
+    if (neighborhood(detail) && detail.navigation.effects) {
+      for (const text of effectBoundary(detail.navigation.effects)) answer.append(element("span", { class: "case-muted" }, text));
+    }
+  }
+
   function drawCase() {
     const readings = detail.demands.value ?? [];
     const local = readings.find(demand => demand.demand === chosenDemand);
@@ -807,43 +855,9 @@ export function mount(root, context) {
     }
     const shownCauses = bounded ? detail.causes.slice(0, 2) : detail.causes;
     const hiddenCauses = detail.causes.length - shownCauses.length;
-    const causeLabels = new Map();
-    const directions = new Map();
-    const causeObjects = shownCauses.flatMap(({ ref, direction }) => {
-      if (!ref) return [];
-      if (ref.kind !== "wire") {
-        const id = objectKey(ref.kind, ref.id);
-        if (bounded) causeLabels.set(id, ref.id);
-        return [id];
-      }
-      const id = objectKey("wire", ...ref.id);
-      if (!direction) return [id];
-      const label = causeDirectionLabel(direction);
-      const shown = objects.has(id) ? id : null;
-      directions.set(canonical([shown, label]), { id: shown, label });
-      return [];
-    });
-    const affectedIds = new Set(detail.topology.wires
-      .filter(wire => wire.directions.some(direction => direction.effects?.length))
-      .map(({ identity }) => objectKey("wire", ...identity)));
-    const affected = bounded ? "" : relationLinks(affectedIds, "affected links");
     const causesOmitted = hiddenCauses + (detail.navigation.omitted.causes ?? 0);
-    const effects = detail.navigation.effects;
-    const boundary = bounded && effects ? effectBoundary(effects) : [];
-    if (shownCauses.length || causesOmitted || boundary.length) {
-      const causes = new Set(shownCauses.map(cause => `${cause.failure} · ${cause.effect}`));
-      result.append(element("div", { class: "case-cause-row" },
-        causes.size ? element("strong", {}, "Cause") : "",
-        ...Array.from(causes, cause => element("span", {}, cause)),
-        causesOmitted ? element("span", { class: "case-muted" },
-          `${causesOmitted} more ${causesOmitted === 1 ? "cause" : "causes"} in More case evidence`) : "",
-        relationLinks(causeObjects.filter(id => !affectedIds.has(id)), "cause objects", causeLabels),
-        objectLinks([...directions.values()], "cause directions"),
-        affected?.tagName === "DIV" ? element("strong", {}, "Affected links") : "",
-        affected,
-        ...boundary.map(text => element("span", { class: "case-muted" }, text)),
-      ));
-    }
+    drawAnswer();
+    result.append(answer, groupLists);
 
     inspector.replaceChildren(element("h2", {}, "Case details"));
     flowControls.replaceChildren();

@@ -83,3 +83,7 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Publishing trigger and assets**: document the published-GitHub-release trigger and its required wheel, source
   distribution and `SHA256SUMS`, matching `.github/workflows/publish.yml`; the workflow already enforces the three
   assets, and maintainers need the preparation instructions before their next release.
+- **Unplaced nodes in the topology view**. In `netlab_ui/static/topology.js`, a model without a physical
+  topology gets an “Unplaced node” button for every leaf below the empty physical plan. Show just the
+  explanation in that case. Keep the buttons for missing placements when the model does have physical sites.
+  Check Preview and Case when revisiting navigation between the two plans.
