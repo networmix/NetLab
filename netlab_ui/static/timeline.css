@@ -196,7 +196,7 @@
 .timeline-view :is(.timeline-from-case, .timeline-list-note):empty { display: none; }
 .timeline-view :is(.timeline-list-note, .timeline-addresses) { flex: 1 0 100%; }
 .timeline-view .timeline-addresses:not([open]) { flex: none; }
-.timeline-view :is(.timeline-addresses, .timeline-load-intervals, .timeline-limit) summary { width: fit-content; padding: 7px 0; font-weight: 620; cursor: pointer; }
+.timeline-view :is(.timeline-addresses, .timeline-load-intervals, .timeline-load-places, .timeline-limit) summary { width: fit-content; padding: 7px 0; font-weight: 620; cursor: pointer; }
 .timeline-view .timeline-addresses form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 6px; }
 .timeline-view .timeline-addresses label { flex: 1 1 130px; }
 
@@ -204,7 +204,9 @@
 .timeline-view .timeline-load { position: relative; }
 .timeline-view .timeline-load .timeline-key svg { flex: none; }
 .timeline-view .timeline-load-panel { margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
-.timeline-view .timeline-panel-head { display: grid; grid-template-columns: minmax(104px, auto) minmax(0, 1fr); gap: 4px var(--space-4); min-height: 44px; }
+.timeline-view .timeline-panel-head { display: grid; grid-template-columns: minmax(104px, auto) minmax(0, 1fr); gap: 4px var(--space-4); min-height: 68px; }
+/* The loss has a line of its own, so several causes do not squeeze the other readings. */
+.timeline-view .timeline-panel-head .timeline-reading > :last-child { display: flex; grid-column: 1 / -1; align-items: baseline; gap: 8px; }
 .timeline-view .timeline-panel-head h3 { margin: 0; font-size: 16px; }
 .timeline-view .timeline-panel-head small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
 /* A panel keeps its height while it is read, so the page stays still. */
@@ -213,6 +215,8 @@
 .timeline-view .timeline-load-plot text { fill: var(--muted); font: 11px var(--mono); }
 .timeline-view .timeline-load-frame { fill: none; stroke: var(--line); }
 .timeline-view .timeline-load-loop { fill: #f0ecdd; stroke: #b7ad8b; }
+.timeline-view .timeline-load-loss { fill: var(--danger-light, #faeeea); stroke: var(--danger); stroke-width: 1.5; }
+.timeline-view .timeline-load-loss-strip { fill: var(--danger); }
 .timeline-view .timeline-load-uncovered { fill: url(#timeline-hatch); stroke: var(--muted); stroke-dasharray: 4 3; }
 .timeline-view #timeline-hatch path { stroke: #a9b6b3; stroke-width: 2; }
 /* Equal curves stay visible together: the load is wide and the capacity is a thin dash above it. */
@@ -225,7 +229,8 @@
 .timeline-view .timeline-load-intervals { margin-block-start: 10px; }
 .timeline-view .timeline-load-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: var(--space-4); }
 .timeline-view .timeline-load-tables > section { min-width: 0; }
-.timeline-view .timeline-load-tables .data-table :is(th, td) { padding: 5px 6px; }
+.timeline-view :is(.timeline-load-tables, .timeline-load-places) .data-table :is(th, td) { padding: 5px 6px; }
+.timeline-view .timeline-load-places .action { min-height: 28px; padding: 2px 8px; text-align: start; }
 .timeline-view .timeline-load-tables small { display: block; color: var(--muted); font-size: 12px; white-space: normal; }
 .timeline-view .timeline-load-tables small span { white-space: nowrap; }
 .timeline-view .timeline-load-tables .action { min-height: 28px; padding: 2px 8px; white-space: nowrap; }

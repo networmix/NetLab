@@ -8,8 +8,9 @@ import pytest
 import yaml
 
 from netlab import run
-from netlab.cli import _answer_line, _loss_text, _number
+from netlab.cli import _answer_line, _loss_text
 from netlab.results import TimeRun
+from netlab.views import _number
 
 frontend = pytest.importorskip("netlab_sim.frontend")
 

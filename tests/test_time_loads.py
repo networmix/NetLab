@@ -691,6 +691,22 @@ def test_timeline_describes_loads_and_reads_one_direction(tmp_path):
             "interval_count": 5,
             "loop_interval_count": 0,
         },
+        "loss": {
+            "status": "observed",
+            "value": [
+                {
+                    "side": "out",
+                    "place": ["B-D", "B", "D"],
+                    "text": "out B-D from B to D",
+                    "volume": "250 Gb/s·ms",
+                    "cause": "down",
+                    "priority": 0,
+                }
+            ],
+            "volume": "250 Gb/s·ms",
+            "rest": {"count": 0, "volume": "0 Gb/s·ms"},
+            "complete": True,
+        },
     }
 
     def amount(value, unit):
@@ -719,10 +735,17 @@ def test_timeline_describes_loads_and_reads_one_direction(tmp_path):
             row(50, 100, 10, Fraction(10, 11)),
         ],
         "loop_intervals": [],
+        "loss": [],
     }
-    (down,) = views.timeline_view(outcome, 0, 1, ("B-D", "B", "D"))["loads"]["series"][
-        "value"
+    failed = views.timeline_view(outcome, 0, 1, ("B-D", "B", "D"))["loads"]["series"]
+    assert failed["loss"] == [
+        {
+            "interval": [amount(0, "ms"), amount(50, "ms")],
+            "value": amount(5, "Gb/s"),
+            "causes": ["out down"],
+        }
     ]
+    (down,) = failed["value"]
     assert down["value"] == down["capacity"] == amount(0, "Gb/s")
     assert down["utilization"] == {
         "status": "unavailable",
@@ -756,6 +779,7 @@ def test_timeline_gives_the_reason_for_missing_loads(tmp_path, monkeypatch):
     assert views.timeline_view(plain["timed"], 0, 1)["loads"] == {
         "status": "not_requested",
         "value": None,
+        "loss": {"status": "not_requested", "value": None},
     }
     limited(monkeypatch, 460)
     _, short, record = published(tmp_path / "short.json", ("A-C",))
@@ -769,6 +793,7 @@ def test_timeline_gives_the_reason_for_missing_loads(tmp_path, monkeypatch):
     del expected["answer_sha256"]
     assert "advice" not in expected
     assert loads["limit"] == {**expected, "advice": "List fewer links in loads"}
+    assert loads["loss"] == {"status": "size_limit", "value": None}
     # Other readings of the run stay in the same view.
     assert views.timeline_view(short["timed"], 0, 1)["lost"]["exact"] == "250/1"
 

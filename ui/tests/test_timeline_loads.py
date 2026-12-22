@@ -138,6 +138,7 @@ def test_a_record_over_its_load_limit_keeps_the_reason(tmp_path, monkeypatch):
     assert view["loads"]["status"] == "size_limit"
     assert view["loads"]["limit"]["value"] == 460
     assert view["loads"]["series"]["status"] == "size_limit"
+    assert view["loads"]["loss"] == {"status": "size_limit", "value": None}
     assert view["delivery"]["status"] == "observed"
 
 
@@ -184,6 +185,6 @@ def test_batch_records_delivery_and_loads_independently(tmp_path, delivery, load
         reopened.close()
     named = {False: "not_requested", True: "observed"}
     assert view["delivery"]["status"] == named[delivery]
-    assert view["loads"]["status"] == named[loads]
+    assert view["loads"]["status"] == view["loads"]["loss"]["status"] == named[loads]
     # The static loads are a separate choice.
     assert "loads" not in read_run(record).outputs

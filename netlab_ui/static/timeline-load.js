@@ -109,6 +109,7 @@ const directionName = ([, from, to]) => `${from} → ${to}`;
 const lineName = line => `${line[0]} · ${directionName(line)}`;
 const scopeName = ({ kind, address }) => `${kind} ${address}`;
 const observed = side => side.series?.status === "observed";
+const lossText = ({ value, causes }) => `${amountText(value)} · ${causes.map(words).join(", ")}`;
 
 const left = 56;
 const right = 14;
@@ -122,7 +123,7 @@ function shortAmount(value) {
 }
 
 // One direction as two step curves. Both directions share the time axis and the rate scale.
-function drawPlot(host, width, { view, rows, loops, scale, ticks, events }) {
+function drawPlot(host, width, { view, rows, loops, losses, scale, ticks, events }) {
   const end = width - right;
   const x = at => left + at.approx / view.horizon.approx * (end - left);
   const y = rate => zero - rate.approx / (scale.max || 1) * (zero - top - 6);
@@ -147,6 +148,10 @@ function drawPlot(host, width, { view, rows, loops, scale, ticks, events }) {
     placed.push(at);
     plot.append(line("timeline-grid", left, at, end, at), text(shortAmount(level), left - 6, at + 4, "end"));
   }
+  for (const { interval: [from, to], value } of losses) {
+    plot.append(svgElement("rect", { class: "timeline-load-loss",
+      x: x(from), y: y(value), width: x(to) - x(from), height: zero - y(value) }));
+  }
   for (const field of ["value", "capacity"]) {
     const path = rows.map((row, index) =>
       `${index ? "V" : `M ${x(row.interval[0])}`} ${y(row[field])} H ${x(row.interval[1])}`).join(" ");
@@ -169,6 +174,12 @@ function drawPlot(host, width, { view, rows, loops, scale, ticks, events }) {
   const marker = line("focus-time-marker", 0, top, 0, floor);
   const caption = text("", 0, 11, "middle", "timeline-load-moment");
   plot.append(span, marker, caption);
+  // The load can cover a loss of the same rate, so a strip above the curves marks every loss, however short.
+  for (const { interval: [from, to] } of losses) {
+    const wide = Math.max(3, x(to) - x(from));
+    plot.append(svgElement("rect", { class: "timeline-load-loss-strip",
+      x: Math.min(x(from), end - wide), y: top - 1, width: wide, height: 4 }));
+  }
   if (events) {
     plot.append(text("Events", left - 10, floor + 36, "end"), line("timeline-grid", left, floor + 32, end, floor + 32));
     for (const { instant, name, index } of events) {
@@ -224,7 +235,9 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
   const hatch = svgElement("svg", { class: "timeline-load-defs", width: 0, height: 0, "aria-hidden": "true" },
     svgElement("defs", {}, svgElement("pattern", { id: "timeline-hatch", width: 7, height: 7,
       patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, svgElement("path", { d: "M0 0V7" }))));
-  const root = element("div", { class: "timeline-load" }, hatch, legend, panels, note, intervals);
+  const others = element("div");
+  const placeMarks = [];
+  const root = element("div", { class: "timeline-load" }, hatch, lossPlaces(), legend, panels, note, intervals);
 
   let at = view.covered[0];
   let opened = false;
@@ -257,7 +270,47 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
     Object.assign(place, { fromCase: null, line: null });
   }
 
+  function placeTable(rows, label) {
+    return element("div", { class: "scroll-x", tabindex: "0", role: "region", "aria-label": label },
+      element("table", { class: "data-table" },
+        element("thead", {}, element("tr", {}, ...["Place", "Volume", "Cause", "Priority"].map(name =>
+          element("th", { scope: "col" }, name)))),
+        element("tbody", {}, ...rows.map(({ side, place: line, text, volume, cause, priority }) => {
+          const button = side === "at" ? text : element("button", { type: "button", class: "action" }, text);
+          if (side !== "at") {
+            button.addEventListener("click", () => choose(line), { signal });
+            placeMarks.push([button, line]);
+          }
+          return element("tr", {}, element("th", { scope: "row" }, button),
+            ...[volume, words(cause), String(priority)].map(value => element("td", { class: "value" }, value)));
+        }))));
+  }
+
+  // The rows, their order and their sums come from the record's reader, as `netlab run --loads` prints them.
+  function lossPlaces() {
+    const { loss, limit } = loads;
+    const section = (...content) => element("section", { class: "timeline-load-places", "aria-label": "Places of loss" },
+      element("h3", {}, "Where traffic was lost"), ...content);
+    if (order(...view.covered) === 0) return section(paragraph("Unknown. The run covered no time."));
+    if (view.lost?.exact === "0/1") return section(paragraph("No loss in the covered time."));
+    if (loss.status !== "observed") {
+      const why = loss.status === "not_requested" ? "Not requested. The places are recorded together with the link loads over time."
+        : limit ? `Unknown. The link loads outgrew the limit of ${limit.value} ${limit.unit}, so the places were not recorded.`
+          : "Unknown. The answer in this record does not give the places. Run the model again to record them.";
+      return section(paragraph(`${why} This is not zero loss.`));
+    }
+    const sides = "out: where a router sends on the link. in: where a router receives from it. at: where the traffic originated.";
+    return section(...loss.value.length ? [placeTable(loss.value, "Greatest losses"),
+      element("p", { class: "timeline-muted" }, sides)] : [],
+      loss.rest.count ? element("details", {}, element("summary", {}, `${loss.rest.count} more · ${loss.rest.volume}`), others) : "",
+      loss.complete ? "" : notice(paragraph(`The places add up to ${loss.volume}, not to the covered loss. The places of the rest are ` +
+        "unknown. A run that records only some links does not list losses on the others.")));
+  }
+
   function showPick() {
+    for (const [button, line] of placeMarks) {
+      button.setAttribute("aria-pressed", String(Boolean(place.line && same(line, place.line))));
+    }
     const index = place.line ? list.items.findIndex(item => same(item, place.line)) : -1;
     if (index >= 0) {
       other.remove();
@@ -284,15 +337,18 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
   async function readList() {
     list = { status: "loading", items: [] };
     listNote.replaceChildren();
+    others.replaceChildren(paragraph("Reading the other places…"));
     showPick();
     try {
-      const { directions } = (await read({ list_directions: true }, signal)).loads;
+      const { directions, loss } = (await read({ list_directions: true }, signal)).loads;
       if (directions?.length !== loads.value.direction_count) throw new Error("The returned list of links is incomplete.");
       list = { status: "read", items: directions };
       select.replaceChildren(...directions.map((item, index) => element("option", { value: index }, lineName(item))));
+      others.replaceChildren(placeTable(loss.value?.slice(loads.loss.value.length) ?? [], "Other losses"));
     } catch (error) {
       if (signal.aborted) return;
       list = { status: "failed", items: [] };
+      others.replaceChildren(paragraph("The other places were not returned. Read the list of links again to see them."));
       const retry = element("button", { type: "button", class: "action" }, "Read the list again");
       retry.addEventListener("click", () => { manual.querySelector("summary").focus(); readList(); }, { signal });
       listNote.replaceChildren(notice(element("div", { role: "alert" },
@@ -373,13 +429,14 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
       : "Choose a link to see its load in both directions."));
   }
 
-  function showLegend(loops) {
+  function showLegend(loops, lossy) {
     const line = (...kinds) => svgElement("svg", { width: 26, height: 10 },
       ...kinds.map(kind => svgElement("path", { class: kind, d: "M0 5H26" })));
     const box = kind => svgElement("svg", { width: 16, height: 11 },
       svgElement("rect", { class: kind, x: .5, y: .5, width: 15, height: 10 }));
     const items = [[line("timeline-load-value"), "Load"], [line("timeline-load-capacity"), "Available capacity"],
       [line("timeline-load-value", "timeline-load-capacity"), "Both equal"],
+      ...(lossy ? [[box("timeline-load-loss"), "Loss"]] : []),
       ...(loops.length ? [[box("timeline-load-loop"), "Loop in scope"]] : []),
       ...(order(view.covered[1], view.horizon) < 0 ? [[box("timeline-load-uncovered"), "Not covered"]] : []),
       [line("focus-time-marker"), "Selected moment"]];
@@ -393,7 +450,7 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
     const shown = sides.filter(observed);
     const loops = shown[0]?.series.loop_intervals ?? [];
     legend.hidden = !shown.length;
-    showLegend(loops);
+    showLegend(loops, shown.some(({ series }) => series.loss?.length));
     panels.replaceChildren(...sides.length ? sides.map(side => {
       side.reading = element("div");
       side.plot = element("div", { class: "timeline-load-chart" });
@@ -445,14 +502,15 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
 
   function boundaries() {
     return sides.filter(observed).flatMap(({ series }) =>
-      [...series.value.map(row => row.interval), ...series.loop_intervals].flat());
+      [...[...series.value, ...series.loss ?? []].map(row => row.interval), ...series.loop_intervals].flat());
   }
 
   function draw() {
     drawn = [];
     const shown = sides.filter(observed);
     if (plotWidth && shown.length) {
-      const amounts = shown.flatMap(({ series }) => series.value.flatMap(row => [row.value, row.capacity]));
+      const amounts = shown.flatMap(({ series }) => [...series.value.flatMap(row => [row.value, row.capacity]),
+        ...(series.loss ?? []).map(row => row.value)]);
       const positions = [view.horizon, view.covered[1], ...boundaries()];
       if ([...amounts, ...positions].every(({ approx }) => Number.isFinite(approx)) && view.horizon.approx > 0) {
         const levels = [...new Map(amounts.map(item => [item.exact, item])).values()].sort((a, b) => order(b, a));
@@ -462,7 +520,8 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
         const ticks = [...new Map([view.covered[1], ...boundaries()].map(item => [item.exact, item])).values()].sort(order);
         const last = shown.at(-1);
         drawn = shown.map(side => [side, drawPlot(side.plot, plotWidth, {
-          view, rows: side.series.value, loops: side.series.loop_intervals, scale, ticks, events: side === last ? events : null,
+          view, rows: side.series.value, loops: side.series.loop_intervals, losses: side.series.loss ?? [], scale, ticks,
+          events: side === last ? events : null,
         })]);
       } else {
         for (const { plot } of shown) {
@@ -476,16 +535,18 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
   function sideReading({ series }) {
     const row = series.value.find(({ interval }) => holds(interval, at));
     if (!row) return { text: outsideText(view, at) };
+    const lost = series.loss?.find(({ interval }) => holds(interval, at));
     const bound = series.loop_intervals.some(interval => holds(interval, at)) ? ", lower bound" : "";
     return { row, entries: [[`Load${bound}`, amountText(row.value)], ["Capacity", amountText(row.capacity)],
-      [`Load / capacity${row.utilization.status === "observed" ? bound : ""}`, shareText(row.utilization)]] };
+      [`Load / capacity${row.utilization.status === "observed" ? bound : ""}`, shareText(row.utilization)],
+      ["In effect", periodText(row.interval)], ["Loss", lost ? lossText(lost) : series.loss ? "None" : "Unknown"]] };
   }
 
   function show(instant) {
     at = instant;
     for (const side of sides.filter(observed)) {
       const { row, entries, text } = sideReading(side);
-      side.reading.replaceChildren(row ? readingList([...entries, ["In effect", periodText(row.interval)]]) : paragraph(text));
+      side.reading.replaceChildren(row ? readingList(entries) : paragraph(text));
       drawn.find(([item]) => item === side)?.[1].show(at, row);
     }
     for (const [line, interval] of rowMarks) {
@@ -522,7 +583,7 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
       return `${directionName(side.key)}. ${entries ? entries.map(([name, value]) => `${name}: ${value}`).join("; ") : text}`;
     }),
     open() {
-      if (opened || !recorded || !loads.value.direction_count) return;
+      if (opened || !recorded || !(loads.value.direction_count || loads.loss.rest?.count)) return;
       opened = true;
       // The link itself is asked for first; the list only helps to choose another one.
       if (place.line) choose(place.line);

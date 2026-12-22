@@ -225,7 +225,9 @@ Open a published record with `netlab ui records/shared.run.json`, or
 select it in an open project. In **Case explorer**, choose a question
 and a case. Use the linked topology and **Case details** to follow a
 failure to its affected links and demands. For a time question, open
-its **Timeline**.
+its **Timeline**. There **Link load** lists where traffic was lost and
+shows a link's traffic and loss over time. To record them, select
+**Timeline link loads (all links)** in the batch settings.
 
 For a paged question in **Project**, use **Open full case explorer**.
 Enter the zero-based **Case offset** and choose **Go to case** or press

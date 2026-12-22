@@ -9,8 +9,6 @@ import math
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Context, Decimal, Inexact
-from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
@@ -187,16 +185,9 @@ def _delay_text(case: Case, delay: Delay) -> str:
     )
 
 
-def _number(value: Fraction) -> str:
-    """Write a number exactly if 12 digits allow it, or mark it as rounded."""
-    context = Context(prec=12)
-    top, bottom = Decimal(value.numerator), Decimal(value.denominator)
-    number = context.divide(top, bottom).normalize(context)
-    form = "f" if -5 < number.adjusted() < 12 else "e"
-    return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
-
-
 def _loss_text(run: TimeRun) -> str:
+    from .views import _number
+
     end, time = run.covered[1].amount, run.time_unit
     if run.lost is None or not end:
         return f"nothing covered, {run.status}"
@@ -251,30 +242,26 @@ def _shown_run(outcome: Outcome) -> tuple[TimeRun | None, str]:
 
 def _loss_places(run: TimeRun) -> Iterator[str]:
     """List the greatest losses of a run by place, cause and priority."""
-    loads, lost, unit = run.loads, run.lost, f"{run.rate_unit}·{run.time_unit}"
+    from .views import _loss_view
+
+    loads, lost = run.loads, run.lost
     if loads.limit is not None:
         limit = f"{loads.limit.value} {loads.limit.unit}"
         yield f"places unknown: load series exceeded {limit} and were not recorded"
         return
     if loads.status == "not_requested" or lost is None or not lost.amount:
         return
-    if loads.loss is None:
+    loss = _loss_view(run)
+    if loss["value"] is None:
         yield "places unknown: the answer does not give them"
         return
-    rows = sorted(loads.loss, key=lambda row: row.volume, reverse=True)
-    total = sum(row.volume for row in rows)
-    if total != lost.amount:
-        yield f"places unknown: they add up to {_number(Fraction(total))} {unit}"
+    if not loss["complete"]:
+        yield f"places unknown: they add up to {loss['volume']}"
         return
-    for row in rows[:5]:
-        place = row.place
-        if not isinstance(place, str):
-            place = f"{place[0]} from {place[1]} to {place[2]}"
-        volume = f"{_number(row.volume)} {unit}"
-        yield f"{row.side} {place}: {volume}, {row.cause}, priority {row.priority}"
-    if rest := rows[5:]:
-        volume = _number(sum((row.volume for row in rest), Fraction(0)))
-        yield f"{len(rest)} more not shown: {volume} {unit}"
+    for row in loss["value"]:
+        yield "{text}: {volume}, {cause}, priority {priority}".format_map(row)
+    if loss["rest"]["count"]:
+        yield "{count} more not shown: {volume}".format_map(loss["rest"])
 
 
 def _answer_line(result: Run, name: str) -> str | None:

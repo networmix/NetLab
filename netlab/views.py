@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact
 from fractions import Fraction
-from itertools import chain, islice
+from itertools import chain, islice, pairwise
 from json import JSONEncoder
 from math import inf, isfinite
 from re import fullmatch
@@ -47,6 +47,15 @@ def _integer(value: int | None) -> str | None:
 
 def _rational_text(amount: Fraction) -> str:
     return f"{_integer(amount.numerator)}/{_integer(amount.denominator)}"
+
+
+def _number(value: Fraction) -> str:
+    """Write a number exactly if 12 digits allow it, or mark it as rounded."""
+    context = Context(prec=12)
+    top, bottom = Decimal(value.numerator), Decimal(value.denominator)
+    number = context.divide(top, bottom).normalize(context)
+    form = "f" if -5 < number.adjusted() < 12 else "e"
+    return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
 
 
 def _exact(amount: Fraction, unit: str | tuple[str, str] | None = None) -> dict:
@@ -962,12 +971,63 @@ def _load_period(period: LoadPeriod) -> dict:
     }
 
 
+def _loss_view(run: TimeRun, every: bool = False) -> dict:
+    """List the five greatest losses of a run by place, or every one.
+
+    ``rest`` sums up the losses after the first five. ``complete`` says whether
+    all of them add up to the run's loss, which needs every link's loads.
+    """
+    status, losses = run.loads.status, run.loads.loss
+    if losses is None:
+        return _reading("unknown" if status == "observed" else status)
+    rows = sorted(losses, key=lambda row: row.volume, reverse=True)
+    lost, volumes = run.lost, [row.volume for row in rows]
+
+    def volume(parts: Sequence[Fraction]) -> str:
+        return f"{_number(sum(parts, Fraction(0)))} {run.rate_unit}·{run.time_unit}"
+
+    value = []
+    for row in rows if every else rows[:5]:
+        place = row.place
+        if not isinstance(place, str):
+            place = f"{place[0]} from {place[1]} to {place[2]}"
+        text = {"text": f"{row.side} {place}", "volume": volume([row.volume])}
+        value.append({**_fields(row, "side", "place", "cause", "priority"), **text})
+    return {
+        **_reading("observed", value),
+        "volume": volume(volumes),
+        "rest": {"count": len(volumes[5:]), "volume": volume(volumes[5:])},
+        "complete": lost is not None and sum(volumes) == lost.amount,
+    }
+
+
+def _loss_periods(run: TimeRun, key: tuple[str, str, str]) -> list[dict] | None:
+    """Add up one direction's losses in each period, at both of its ends."""
+    losses = run.loads.loss
+    if losses is None:
+        return None
+    parts = [
+        (start.amount, end.amount, rate.amount, f"{row.side} {row.cause}")
+        for row in losses
+        if row.place == key
+        for (start, end), rate in row.intervals
+    ]
+    periods = []
+    for start, end in pairwise(sorted({edge for part in parts for edge in part[:2]})):
+        if held := [part for part in parts if part[0] <= start < part[1]]:
+            interval = [_exact(edge, run.time_unit) for edge in (start, end)]
+            rate = _exact(sum((part[2] for part in held), Fraction(0)), run.rate_unit)
+            causes = list(dict.fromkeys(part[3] for part in held))
+            periods.append({"interval": interval, "value": rate, "causes": causes})
+    return periods
+
+
 def _loads_view(
     run: TimeRun, key: tuple[str, str, str] | None, list_directions: bool
 ) -> dict:
     """Describe a run's loads and, for one direction, read its whole series."""
     loads = run.loads
-    view = _reading(loads.status)
+    view = {**_reading(loads.status), "loss": _loss_view(run, list_directions)}
     if loads.limit is not None:
         view["limit"] = _fields(
             loads.limit, "reason", "name", "value", "unit", "context", "advice"
@@ -996,6 +1056,7 @@ def _loads_view(
         series = {
             **_reading("observed", list(map(_load_period, loads._periods(position)))),
             "loop_intervals": json_value(loads.loop_intervals),
+            "loss": _loss_periods(run, key),
         }
     return {**view, "series": {"direction": list(key), **series}}
 
@@ -1011,9 +1072,10 @@ def timeline_view(
 
     Delivery gaps inside coverage are listed under ``delivery.gaps``. Stability
     is stated only by ``convergence``; recovered delivery is not stability.
-    ``loads`` says whether the run has link loads and counts them. Give a
-    ``direction`` as ``(link, from, to)`` to read its whole series too.
-    ``list_directions`` adds every direction that has a series.
+    ``loads`` says whether the run has link loads, counts them and lists the
+    five greatest losses. Give a ``direction`` as ``(link, from, to)`` to read
+    its whole series too. ``list_directions`` adds every direction that has a
+    series, and lists every loss.
     """
     if direction is not None and (
         not isinstance(direction, (list, tuple))

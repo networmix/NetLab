@@ -229,7 +229,8 @@ result.
 `timeline_view` counts the directions and lists them only on request, so a
 long list cannot push the default view past its size limit. On a national
 backbone model the list has 6,766 directions and takes about 1.1 MB, more
-than a quarter of the limit.
+than a quarter of the limit. The default view has the five greatest losses,
+and the same request lists the others.
 
 ### Repeat a recorded run
 

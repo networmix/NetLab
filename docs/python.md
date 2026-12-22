@@ -658,11 +658,13 @@ stable interval, states stability. A return to full delivery does not
 `loads` says whether the run has
 [link loads](time_runs.md#read-the-traffic-on-a-link-over-time). When it
 does, `value` gives the scope, the units and the number of directions,
-periods and loop intervals. After a size refusal `limit` gives the exceeded
-limit. Pass `list_directions=True` to add `directions`, every direction that
-has a series. Pass `direction` as
-`(link, from, to)` to add `series` with every period of that direction and
-the loop intervals of the scope, or the status that explains its absence.
+periods and loop intervals. `loss` lists the five
+[greatest losses](time_runs.md#see-where-traffic-was-lost), and its `rest` sums
+up the others. After a size refusal `limit` gives the exceeded limit. Pass
+`list_directions=True` to list every loss and to add `directions`, every
+direction that has a series. Pass `direction` as `(link, from, to)` to add
+`series` with every period of that direction, its `loss` over time and the
+loop intervals of the scope, or the status that explains its absence.
 Each period's `utilization` has `basis: "in_force"`: it divides by the
 capacity left after failures, unlike the `configured` basis of a placement
 case. Inside a loop interval the value and its utilization are lower bounds

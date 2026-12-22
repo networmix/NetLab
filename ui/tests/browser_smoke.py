@@ -4007,7 +4007,7 @@ def publish_paged_timed_cut(project: Path) -> Path:
         publication,
         workers=1,
         timeout=30,
-        time_outputs=TimeSelection(delivery=True),
+        time_outputs=TimeSelection(delivery=True, loads=True),
     )
     run_jobs((job,), inputs=(source,))
     record = read_run(publication)
@@ -4077,6 +4077,29 @@ def paged_disclosure_priority(page: Page) -> None:
     expect(offset).to_have_value("32")
     expect(focus.get_by_role("heading", name="Static case", exact=True)).to_be_visible()
     expect(next_page).to_be_focused()
+
+
+def places_of_loss(page: Page) -> None:
+    timeline = view(page, "Timeline")
+    timeline.get_by_role("button", name="Link load", exact=True).click()
+    places = timeline.get_by_role("region", name="Places of loss", exact=True)
+    row = places.get_by_role("row").nth(1)
+    expect(row.get_by_role("cell")).to_have_text(["10 Gb/s·s", "down", "0"])
+    place = row.get_by_role("button", name="out a from DC1 to PoP1", exact=True)
+    place.click()
+    expect(place).to_have_attribute("aria-pressed", "true")
+    panel = timeline.get_by_role("region", name="Link a, DC1 → PoP1", exact=True)
+    # The load may cover the steps of the loss, but nothing covers its strip.
+    assert panel.locator(".timeline-load-loss-strip").evaluate("""node => {
+        node.scrollIntoView({ block: "center" });
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2) === node;
+    }""")
+    moment = timeline.get_by_role("textbox", name=re.compile(r"^Moment"))
+    for instant, loss in (("1.2", "40 Gb/s · out down"), ("1.25", "None")):
+        moment.fill(instant)
+        moment.press("Enter")
+        expect(fact(panel, "Loss")).to_have_text(loss)
 
 
 def paged_duct_marker(page: Page, publication: Path) -> None:
@@ -4573,7 +4596,9 @@ def main() -> None:
             browser, entrypoint, root / "paged-timed-cut", paged_time
         ) as page:
             paged_disclosure_priority(page)
+            places_of_loss(page)
         print("PASS manual disclosure and page priority on a timed cut", flush=True)
+        print("PASS places of loss select their link on the Timeline", flush=True)
     print("PASS installed NetLab UI browser smoke", flush=True)
 
 

@@ -7,6 +7,7 @@ import pytest
 from netlab import TimeSelection
 from netlab.cli import _loss_places
 from netlab.results import TimeRun
+from netlab.views import _loss_periods, _loss_view
 from tests.test_loss_line import answered, frontend
 
 
@@ -63,6 +64,40 @@ def test_places_are_ordered_by_volume(name, changes, expected):
     assert list(_loss_places(last_run(name, changes))) == expected
 
 
+def test_the_view_lists_the_rest_on_request():
+    timed = last_run("timed_outage", PRIORITIES)
+    first, every = _loss_view(timed), _loss_view(timed, every=True)
+    assert first["rest"] == {"count": 2, "volume": "6 Gb/s·s"}
+    assert [row["priority"] for row in every["value"]] == [7, 6, 5, 4, 3, 2, 1]
+    assert first == every | {"value": every["value"][:5]}
+
+
+def test_losses_of_one_direction_add_up_in_each_period():
+    timed = last_run("timed_loads", {})
+    (loads,) = timed._row["loads"]
+    out = loads["loss"][0]["out"]
+    rows = [
+        {"out": out, "cause": "down", "priority": 0, "intervals": [[0, 40, 2]]},
+        {"out": out, "cause": "down", "priority": 1, "intervals": [[60, 70, 1]]},
+        {"in": out, "cause": "loop", "priority": 0, "intervals": [[30, 50, "1/3"]]},
+    ]
+    run = TimeRun(timed._row | {"loads": [loads | {"loss": rows}]}, timed._loads)
+    periods = _loss_periods(run, ("B-D", "B", "D"))
+    assert periods is not None
+    found = [
+        ([edge["approx"] for edge in row["interval"]], row["value"]["exact"])
+        for row in periods
+    ]
+    assert found == [
+        ([0, 30], "2/1"),
+        ([30, 40], "7/3"),
+        ([40, 50], "1/3"),
+        ([60, 70], "1/1"),
+    ]
+    assert periods[1]["causes"] == ["out down", "in loop"]
+    assert _loss_periods(run, ("B-D", "D", "B")) == []
+
+
 def test_unknown_places_are_not_zero():
     timed = last_run("timed_loads", {})
     (row,) = timed.loads.loss
@@ -78,6 +113,8 @@ def test_unknown_places_are_not_zero():
         run = TimeRun(timed._row | {"loads": [changed]}, timed._loads)
         assert list(_loss_places(run)) == [text]
         assert (run.loads.loss is None) == (changed is older)
+        status = "unknown" if changed is older else "observed"
+        assert _loss_view(run)["status"] == status
     assert replace(timed, _loads=TimeRun(timed._row)._loads).loads.loss is None
 
 

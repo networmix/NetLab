@@ -149,6 +149,10 @@ exact volumes do not add up, or the loads outgrew NetLab-Sim's limit of
 16 MiB, the command says that the places are unknown. Every selected model
 needs a `loss_over_time` question, and `--json` does not include the places.
 
+`netlab ui RECORD` shows the same rows under **Timeline**, **Link load**.
+Choose a place to see the traffic of its link and the rate lost there over
+time.
+
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
 `None` when the places are unknown, including in records whose answers are
 `netlab-answers/3`. With a tuple of links in `loads`, the `out` and `in`
