@@ -163,9 +163,13 @@ def test_a_stopped_run_says_what_it_covered(status, end, volume, expected):
 
 def test_rounding_is_visible():
     for value, text in (
+        (Fraction(0), "0"),
+        (Fraction(3640), "3640"),
         (Fraction(183, 2), "91.5"),
         (Fraction(123456789012), "123456789012"),
         (Fraction(1234567890123), "about 1.23456789012e+12"),
-        (Fraction(10, 3), "about 3.33333333333"),
+        (Fraction(1, 3), "about 0.333333333333"),
+        (Fraction(2 * 10**308), "2e+308"),
+        (Fraction(1, 10**400), "1e-400"),
     ):
         assert _number(value) == text

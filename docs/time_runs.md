@@ -142,10 +142,11 @@ Each row has a place, volume, cause and demand priority:
   `no_route`.
 
 At most five rows are printed. A last line counts the others and gives their
-volume. The volumes of all rows add up to the lost volume in the line. If
-they do not, or the loads outgrew NetLab-Sim's limit of 16 MiB, the command
-says that the places are unknown. Every selected model needs a
-`loss_over_time` question, and `--json` does not include the places.
+volume. The volumes of all rows add up to the lost volume in the line. After
+rounding, the printed numbers can miss that sum in the last digit. If the
+exact volumes do not add up, or the loads outgrew NetLab-Sim's limit of
+16 MiB, the command says that the places are unknown. Every selected model
+needs a `loss_over_time` question, and `--json` does not include the places.
 
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
 `None` when the places are unknown, including in records whose answers are

@@ -9,6 +9,7 @@ import math
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Context, Decimal, Inexact
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
@@ -188,8 +189,11 @@ def _delay_text(case: Case, delay: Delay) -> str:
 
 def _number(value: Fraction) -> str:
     """Write a number exactly if 12 digits allow it, or mark it as rounded."""
-    text = f"{float(value):.12g}"
-    return text if Fraction(text) == value else f"about {text}"
+    context = Context(prec=12)
+    top, bottom = Decimal(value.numerator), Decimal(value.denominator)
+    number = context.divide(top, bottom).normalize(context)
+    form = "f" if -5 < number.adjusted() < 12 else "e"
+    return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
 
 
 def _loss_text(run: TimeRun) -> str:
