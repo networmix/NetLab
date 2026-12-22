@@ -90,7 +90,8 @@ def run(
     ``model.with_seed(question, seed)``. ``outputs`` apply to every static
     question, except ``reference_cost``, which only a computed placement keeps.
     Use ``outputs`` for NetGraph diagnostics such as ``forwarding`` and
-    ``time_outputs`` for NetLab-Sim delivery intervals and table captures.
+    ``time_outputs`` for NetLab-Sim delivery intervals, table captures and
+    link loads.
     """
     return _run_questions(
         model,
@@ -210,7 +211,9 @@ def _run_questions(
                 ) from error
             if time_selection is not None:
                 time_readings = SimOutputs(
-                    delivery=time_selection.delivery, tables_at=time_selection.tables_at
+                    delivery=time_selection.delivery,
+                    tables_at=time_selection.tables_at,
+                    loads=time_selection.loads,
                 )
         elif time_selection is not None:
             raise Refused(

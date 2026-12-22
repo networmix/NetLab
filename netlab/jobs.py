@@ -136,6 +136,7 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
         _time_settings,
     )
 
+    # Sealing moves a load selection that these settings cannot hold.
     time = _time_settings(_normalize_time_outputs(job.time_outputs))
     return {
         "row": job.row,
@@ -270,21 +271,34 @@ def _snapshots(
     return result
 
 
-def _time_answer(model: Model, answer: Answer[TimeStudy]) -> tuple[dict, dict]:
+def _time_answer(
+    model: Model, answer: Answer[TimeStudy]
+) -> tuple[dict, dict, dict | None]:
+    """A NetLab-Sim answer's digests and evidence, and why it has no load series."""
     assert answer.request is not None
     document = _projected(model, answer, ("netlab-sim",))
     (projected,) = document["answers"]
     metrics = [
         _plain(_study_metrics(study)) for study in projected["result"]["studies"]
     ]
+    digest = fingerprint(document)
+    limit = answer.load_size_limit
+    # NetLab-Model gives the constant advice again when the record is read.
+    stored = ("reason", "name", "value", "unit", "context")
     return (
         {
             "kind": "loss_over_time",
             "failure_seeds": [study.seed for study in answer.request.studies],
-            "answer_sha256": fingerprint(document),
+            "answer_sha256": digest,
             "metrics_sha256": fingerprint(metrics),
         },
         {"kind": "loss_over_time", "document": document, "time_metrics": metrics},
+        None
+        if limit is None
+        else {
+            **{name: _plain(getattr(limit, name)) for name in stored},
+            "answer_sha256": digest,
+        },
     )
 
 
@@ -379,7 +393,7 @@ def _run_job(
     try:
         from netlab_model import model_cost, view_digest
 
-        from .results import _normalize_static_outputs
+        from .results import _normalize_static_outputs, _written_loads
 
         model, document, source_files = _prepare_model(job)
         names = _source_names(model.sources, source_files)
@@ -462,6 +476,7 @@ def _run_job(
                 "power": str(cost.power),
             }
         questions = []
+        limits = {}
         requested = list(run)
         for name in requested:
             item = run[name]
@@ -469,9 +484,11 @@ def _run_job(
             if item.answer is not None:
                 request = item.answer.request
                 if request is not None and request.solver == "netlab-sim":
-                    expected, observation = _time_answer(
+                    expected, observation, limit = _time_answer(
                         model, cast("Answer[TimeStudy]", item.answer)
                     )
+                    if limit is not None:
+                        limits[name] = limit
                     provenance.setdefault("time_captures", []).extend(
                         _time_captures(observation)
                     )
@@ -498,6 +515,12 @@ def _run_job(
             # The version of the time metrics this record keeps; `metrics`
             # stays the versions the row was run for.
             provenance["time_metrics_version"] = TIME_METRICS_VERSION
+        if limits:
+            assert run.time_outputs is not None
+            provenance["loads"] = {
+                "selection": _written_loads(run.time_outputs.loads),
+                "questions": limits,
+            }
     except Exception as error:
         provenance.pop("time_captures", None)
         provenance.pop("time_metrics_version", None)

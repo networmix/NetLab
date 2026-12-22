@@ -91,6 +91,72 @@ For a standalone NetLab-Model answers document, use
 `netlab.metrics.time.time_metrics(document)` to check and reduce its
 time studies.
 
+## Read the traffic on a link over time
+
+Set `loads` to a tuple of link addresses to keep the traffic and the
+capacity in force on both directions of those links. `loads=True` keeps
+every link that joins two nodes. An address outside the model refuses the
+time question.
+
+```python
+from fractions import Fraction
+
+from netlab_model import read_model
+
+from netlab import TimeSelection, run
+from netlab.results import Quantity
+from netlab.views import timeline_view
+
+result = run(
+    read_model("tests/data/models/timed_loads.yaml"),
+    names="/timed",
+    time_outputs=TimeSelection(loads=("A-C",)),
+)
+(study,) = result["timed"].time_studies
+loads = study.runs[1].loads
+assert loads.status == "observed"
+reading = loads.at("A-C", "A", "C", 50)
+assert reading.value == Quantity(Fraction(10), "Gb/s")
+assert reading.utilization == Fraction(10, 11)
+assert loads.at("B-D", "B", "D", 50).status == "not_selected"
+
+view = timeline_view(result["timed"], 0, 1, ("A-C", "A", "C"))
+assert [row["value"]["exact"] for row in view["loads"]["series"]["value"]] == [
+    "5/1",
+    "10/1",
+]
+```
+
+Link B-D is down in this run. At 50 ms router A installs its new route,
+and A-C goes from 5 to 10 Gb/s. A reading at a boundary belongs to the
+period that starts there.
+
+A direction is `(link, from, to)`. `loads.directions` holds each
+direction's periods, which fill the covered window. An observed zero is a
+value. `utilization` divides the traffic by the capacity in force, after
+failures. With zero capacity there is none, and `reason` is
+`zero_capacity`. Full use alone does not show that traffic was lost.
+
+`loop_intervals` lists when the scope lost traffic to a forwarding loop,
+and a reading in such a period has `in_loop`. The mark does not say that
+the link was in the loop. Traffic that returns to a router is counted
+once, so in that period the traffic and `utilization` are lower bounds for
+a real network. The capacity is exact.
+
+When there is no reading, `status` says why:
+
+| Status | Meaning |
+| --- | --- |
+| `not_requested` | The run did not ask for loads. |
+| `not_selected` | The run kept loads, but not for this direction. |
+| `outside_coverage` | The run did not cover this instant. `covered` and `reason` say how far it got. |
+| `size_limit` | The loads of the question outgrew NetLab-Sim's limit, so none were kept. `loads.limit` has the limit. The question's other results stay. |
+| `unknown` | The source does not say, as with an answers document read on its own. |
+
+`ModelJob.time_outputs` takes the same selection. A record that holds loads
+has the schema `netlab-run/4`, which earlier NetLab versions refuse to open.
+Other records stay `netlab-run/3`.
+
 ## Maintenance gates
 
 A plan's `gate` names a group of static questions with bounds. For each

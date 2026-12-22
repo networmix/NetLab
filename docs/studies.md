@@ -214,7 +214,9 @@ published diagnostic detail.
 For time metrics, use
 `readings({"metrics": ["time_metrics"], "loss_over_time": "/timed"})`.
 Add a `time_outputs` entry with a `TimeSelection` to request delivery
-intervals or forwarding captures. Claims can select
+intervals, forwarding captures or link loads. When the report asks for
+loads, `measure` and `compare` refuse a record whose loads exceeded the size
+limit. Claims can select
 `time_metrics.worst_loss`, `time_metrics.weighted_loss` or
 `time_metrics.largest_convergence`.
 

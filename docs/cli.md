@@ -169,7 +169,8 @@ no directional loads, so a placement case reads `not_requested`. Other
 question kinds read `inapplicable` and a failed case `refused`. `inspect`
 selects no scope, so a record with loads in several scopes lists the
 scopes without rows. `--timeline` prints `timeline_view`, which refuses a run
-whose evidence exceeds one view. See
+whose evidence exceeds one view. For a run with link loads it prints their
+counts, and Python reads the series of one direction. See
 [time runs and comparisons](python.md#time-runs-and-comparisons).
 
 Use [`netlab compare`](study_plan.md#compare-after-restart) with the

@@ -49,10 +49,9 @@ from .results import (
     TimeStudy,
     _normalize_static_outputs,
     _normalize_time_outputs,
-    _read_time_settings,
     _time_settings,
 )
-from .run_record import _digest, _same_typed
+from .run_record import _digest, _located, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -614,8 +613,36 @@ def _metric_question(metric: str) -> str:
     return "placement"
 
 
+def _holds_loads(
+    record: Run, report: StudyReport, loads: bool | tuple[str, ...]
+) -> bool:
+    """Whether the report's answered time questions hold every selected direction."""
+    from netlab_model import resolved_network
+
+    question = report.get("loss_over_time")
+    outcomes = (
+        [item for item in record.values() if item.type == "loss_over_time"]
+        if question is None
+        else [_outcome(record, question, "loss_over_time")]
+    )
+    assert record.model is not None
+    rosters = resolved_network(record.model).bind_loads(loads) or ()
+    wanted = {key for roster in rosters for key in roster.directions}
+    for outcome in outcomes:
+        # The runs of a study share its directions.
+        for run in (run for study in outcome.time_studies for run in study.runs[:1]):
+            found = run.loads
+            if found.status == "size_limit":
+                raise ValueError(
+                    f"Question {outcome.name!r} has no loads: they exceeded their size limit"
+                )
+            if found.status != "observed" or not wanted <= run._loads.positions.keys():
+                return False
+    return True
+
+
 def _check_reading_settings(
-    record: Run, selected: StudyReadings, *, formal: bool
+    record: Run, report: StudyReport, selected: StudyReadings, *, formal: bool
 ) -> None:
     payload = _published(record)
     label = f"Record {record.row!r}"
@@ -625,30 +652,30 @@ def _check_reading_settings(
     time = selected.get("time_outputs")
     actual_outputs = settings.get("outputs", {})
     actual_priced = settings.get("price_equipment", False)
-    actual_time = settings.get("time_outputs")
+    available = record.time_outputs
     recorded = payload["provenance"]["metrics"]
     versions = selected["metrics"]
     if formal:
         enough = (
             actual_outputs == outputs
             and actual_priced is priced
-            and _same_typed(actual_time, _time_settings(time))
+            and _same_typed(_time_settings(available), _time_settings(time))
         )
         matching = _same_typed(recorded, versions)
     else:
         enough = outputs.keys() <= actual_outputs.keys() and (
             not priced or actual_priced
         )
-        if time is not None and (time.delivery or time.tables_at):
-            if actual_time is None:
+        if time is not None and (time.delivery or time.tables_at or time.loads):
+            if available is None:
                 enough = False
             else:
-                available = _read_time_settings(actual_time)
                 enough = (
                     enough
                     and (not time.delivery or available.delivery)
                     and {Fraction(instant) for instant in time.tables_at}
                     <= {Fraction(instant) for instant in available.tables_at}
+                    and (time.loads is False or available.loads is not False)
                 )
         matching = all(
             recorded.get(metric) == version
@@ -673,8 +700,14 @@ def _check_run(
         return {}
     published = record._record is not None
     if published:
-        _check_reading_settings(record, selected, formal=formal)
+        _check_reading_settings(record, report, selected, formal=formal)
     label = f"Record {record.row!r}"
+    time = selected.get("time_outputs")
+    if time is not None and time.loads is not False:
+        with _located(label):
+            enough = _holds_loads(record, report, time.loads)
+        if not enough:
+            raise ValueError(f"{label} was not run with the report's readings")
     targets = {}
     for kind, field in _STUDY.items():
         question = report.get(kind)
@@ -834,7 +867,7 @@ def _check_row(
         or settings.get("timeout") != plan.timeout
         or settings.get("outputs")
         != dict(_normalize_static_outputs(plan.outputs, publish=True))
-        or not _same_typed(settings.get("time_outputs"), time_outputs)
+        or not _same_typed(_time_settings(record.time_outputs), time_outputs)
         or settings.get("price_equipment", False) is not plan.price_equipment
     ):
         raise ValueError(f"{label} was run with other settings than its planned row")

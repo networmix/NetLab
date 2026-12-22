@@ -2,14 +2,14 @@
 
 ## [Unreleased]
 
-**BREAKING** NetLab answers questions in NetLab-Model documents. Run authored models with `netlab run` or generate models from TopoGen recipes with `netlab build`. Both write one checked `netlab-run/3` record per row. See the [command-line examples](README.md#run-and-build-models-from-the-command-line).
+**BREAKING** NetLab answers questions in NetLab-Model documents. Run authored models with `netlab run` or generate models from TopoGen recipes with `netlab build`. Both write one checked run record per row, `netlab-run/3` or, with link loads, `netlab-run/4`. See the [command-line examples](README.md#run-and-build-models-from-the-command-line).
 
 ### Changed
 
-- **Installation**: **BREAKING** Require `ngraph>=0.28.0,<0.29`, `netlab-model>=0.3.0,<0.4` and `netlab-topogen>=0.9.0,<0.10`. Install `netlab[sim]` for time questions and `netlab[visualization]` for the SVG/PNG renderer.
+- **Installation**: **BREAKING** Require `ngraph>=0.28.0,<0.29`, `netlab-model>=0.3.1,<0.4` and `netlab-topogen>=0.9.0,<0.10`. Install `netlab[sim]` for time questions and `netlab[visualization]` for the SVG/PNG renderer.
 - **Geography in source checkouts**. New `netlab build` runs use resolved model length units for geography imports, Census generation, site-link metrics and generated gravity and hose distances. Census generation sums the measured pieces of each road segment before converting its length to the model's length unit. Geography imports require matching time units when the map declares physical delays or timers.
 - **Command line**: **BREAKING** Give both commands an input file or directory and `--output-dir`. Use `--jobs` for concurrency and `--deadline` to limit each worker task. Use `run --question` to select questions and `run --seeds` to repeat drawn time questions with specified seeds.
-- **Results**: **BREAKING** [Run records](dev/ARCHITECTURE.md#run-records) replace the scenario results and timing files. Answered questions carry `netlab-answers/2` documents. In Python, use `run` for in-process results, `ModelJob` and `run_jobs` for published batches, and `read_run` to reopen records. All three expose named outcomes and cases.
+- **Results**: **BREAKING** [Run records](dev/ARCHITECTURE.md#run-records) replace the scenario results and timing files. Answered questions carry `netlab-answers/2` documents, or `netlab-answers/3` for time answers with link loads. In Python, use `run` for in-process results, `ModelJob` and `run_jobs` for published batches, and `read_run` to reopen records. All three expose named outcomes and cases.
 - **Time records**: NetLab rejects time answers at publication and refuses to open saved records when any time run's horizon, quiet time or precision differs from the effective model settings for its question. Valid partial runs can be read over their recorded coverage.
 - **Bandwidth**: **BREAKING** NetGraph rounds available capacity down and offers up. It refuses positive capacity below one quantum, including after a failure. Placements that use a `max_scale` answer inherit its quantum.
 - **Sampling**: **BREAKING** The same seed can produce different draws. Set each study's draw seed in the model.
@@ -23,6 +23,7 @@
 - **Records**: Inspect the effective model, build steps, package versions, failure cases and metric versions. [Reuse checks](docs/run_record_identity.md) require complete answers and verifiable installations.
 - **Verdicts**: Both commands print placement verdicts, including the worst delay group for multi-case studies with traffic, and the least maximum scale across judged cases. A violated bound is a valid answer.
 - **Time runs**: [Answer `loss_over_time`](docs/time_runs.md) with NetLab-Sim, including maintenance gates, delivery intervals and forwarding captures. `time_metrics` reads worst and weighted loss and convergence from an answers document.
+- **Link loads over time**: Set `TimeSelection(loads=...)` to keep the [traffic and capacity of selected links](docs/time_runs.md#read-the-traffic-on-a-link-over-time) during a time run. Read them with `TimeRun.loads`, or one direction with `timeline_view`. `netlab[sim]` requires `netlab-sim>=0.2.2,<0.3`.
 - **Failure policies**: `build_failure_policies` puts designs on one weight scale and checks shared modes. Length-based rates use the model's length unit. See [Failure policies](docs/failure_law.md).
 - **Studies**: Use `readings`, `measure` and `compare` to [compare planned rows](docs/studies.md). A pair differs along the comparison axis and has the same other coordinates. Claims use answers in one rate unit. `check_row` checks the planned row name and coordinates for every record. For completed rows, it also checks the model, settings and declared build evidence.
 - **Study plans**: Save declared intent and publication receipts with `write_plan`. Reopen with `read_plan`, explicit original input grants and the separately retained SHA-256 for comparison. Time claims also check equal horizons and matching time units.

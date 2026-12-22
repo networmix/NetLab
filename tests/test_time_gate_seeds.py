@@ -70,17 +70,18 @@ def test_documented_outage(tmp_path, documented_time_run):
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
     ]
-    (block,) = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
-    script = tmp_path / "outage.py"
-    script.write_text(block, encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "-B", str(script)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    assert result.returncode == 0, result.stderr
+    block, loads = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    for name, source in (("outage", block), ("loads", loads)):
+        script = tmp_path / f"{name}.py"
+        script.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-B", str(script)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 0, result.stderr
     result = subprocess.run(
         [
             sys.executable,

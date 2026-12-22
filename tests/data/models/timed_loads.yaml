@@ -1,0 +1,22 @@
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}, D: {}}
+  links:
+    A-B: {ends: [A, B], capacity: 11, metric: 1}
+    A-C: {ends: [A, C], capacity: 11, metric: 1}
+    B-D: {ends: [B, D], capacity: 11, metric: 1}
+    C-D: {ends: [C, D], capacity: 11, metric: 1}
+rules:
+  - {nodes: '**', set: {detection_time: 0, fib_update_time: 50, local_repair: false}}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+demands:
+  d: {source: A, destination: D, rate: 10}
+failures:
+  cut: {links: B-D}
+questions:
+  static: {type: placement, demands: d}
+  timed: {type: loss_over_time, demands: d, failures: [cut], horizon: 100}

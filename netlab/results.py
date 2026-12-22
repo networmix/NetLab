@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from netlab_model import (
         Answer,
         ForwardingFailure,
+        LoadSizeLimit,
         Model,
         Refusal,
         Request,
@@ -53,6 +55,7 @@ _CaseKind = Literal["placement", "replay", "max_scale", "max_flow"]
 _Task = tuple[str, str, str | Mapping[str, Any]]
 _Direction = tuple[str, str, str | None]
 _Offset = int | float | Fraction
+_Loads = bool | tuple[str, ...]
 _Default = TypeVar("_Default")
 
 
@@ -290,14 +293,24 @@ class StaticSelection(Mapping[str, bool]):
 
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
-class TimeSelection(Mapping[str, bool | tuple[_Offset, ...]]):
-    """Immutable delivery and capture choices in their original numeric types."""
+class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
+    """Immutable delivery, capture and load choices in their original types.
+
+    ``loads`` selects the links whose traffic and capacity a run keeps: True for
+    every link, or a tuple of link addresses. The mapping names it only when set.
+    Its addresses are checked against the model when a time question is asked.
+    """
 
     delivery: bool
     tables_at: tuple[_Offset, ...]
+    loads: _Loads
 
     def __init__(
-        self, *, delivery: bool = False, tables_at: Sequence[_Offset] = ()
+        self,
+        *,
+        delivery: bool = False,
+        tables_at: Sequence[_Offset] = (),
+        loads: _Loads = False,
     ) -> None:
         if type(delivery) is not bool:
             raise _OutputError("time_outputs.delivery: expected a boolean", "delivery")
@@ -317,21 +330,29 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...]]):
                     "tables_at",
                     index,
                 )
+        if isinstance(loads, tuple) and all(isinstance(name, str) for name in loads):
+            loads = tuple(map(str.__str__, loads))
+        elif type(loads) is not bool:
+            raise _OutputError(
+                "time_outputs.loads: expected a boolean or a tuple of link addresses",
+                "loads",
+            )
         object.__setattr__(self, "delivery", delivery)
         object.__setattr__(self, "tables_at", offsets)
+        object.__setattr__(self, "loads", loads)
 
-    def __getitem__(self, key: str) -> bool | tuple[_Offset, ...]:
-        if key == "delivery":
-            return self.delivery
-        if key == "tables_at":
-            return self.tables_at
-        raise KeyError(key)
+    def __getitem__(self, key: str) -> bool | tuple[_Offset, ...] | tuple[str, ...]:
+        if key not in tuple(self):
+            raise KeyError(key)
+        return getattr(self, key)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(("delivery", "tables_at"))
+        yield from ("delivery", "tables_at")
+        if self.loads is not False:
+            yield "loads"
 
     def __len__(self) -> int:
-        return 2
+        return 2 + (self.loads is not False)
 
 
 def _keeps_loads(outputs: StaticSelection | None) -> bool:
@@ -375,7 +396,9 @@ def _normalize_time_outputs(value: object) -> TimeSelection | None:
     outputs = getattr(frontend, "Outputs", None)
     if outputs is not None and isinstance(value, outputs):
         native = cast("TimeOutputs", value)
-        return TimeSelection(delivery=native.delivery, tables_at=native.tables_at)
+        return TimeSelection(
+            delivery=native.delivery, tables_at=native.tables_at, loads=native.loads
+        )
     message = (
         f"time_outputs: expected NetLab-Sim Outputs or TimeSelection, got {value!r}"
     )
@@ -390,7 +413,21 @@ def _time_settings(time: TimeSelection | None) -> _Data | None:
         "tables_at": [
             str(value) if type(value) is Fraction else value for value in time.tables_at
         ],
+        **({} if time.loads is False else {"loads": _written_loads(time.loads)}),
     }
+
+
+def _written_loads(loads: _Loads) -> bool | list[str]:
+    return list(loads) if isinstance(loads, tuple) else loads
+
+
+def _read_loads(value: object, where: str) -> _Loads:
+    """Read a written load selection. Collection that is off is never written."""
+    if value is True:
+        return True
+    if not isinstance(value, list) or any(type(name) is not str for name in value):
+        raise ValueError(f"{where} must be true or an array of link addresses")
+    return tuple(value)
 
 
 def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelection:
@@ -405,7 +442,10 @@ def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelec
 
 
 def _read_time_settings(value: object) -> TimeSelection:
-    if not isinstance(value, dict) or value.keys() != {"delivery", "tables_at"}:
+    if not isinstance(value, dict) or value.keys() - {"loads"} != {
+        "delivery",
+        "tables_at",
+    }:
         raise ValueError("settings.time_outputs must give delivery and tables_at")
     if not isinstance(value["tables_at"], list):
         raise ValueError("settings.time_outputs.tables_at must be an array")
@@ -428,7 +468,13 @@ def _read_time_settings(value: object) -> TimeSelection:
                 )
             offset = fraction
         offsets.append(offset)
-    return TimeSelection(delivery=value["delivery"], tables_at=offsets)
+    return TimeSelection(
+        delivery=value["delivery"],
+        tables_at=offsets,
+        loads=_read_loads(value["loads"], "settings.time_outputs.loads")
+        if "loads" in value
+        else False,
+    )
 
 
 @dataclass(frozen=True)
@@ -871,11 +917,175 @@ def _period(period: Sequence[_Amount], unit: str) -> tuple[Quantity, Quantity]:
     return Quantity(Fraction(start), unit), Quantity(Fraction(end), unit)
 
 
+_LoadKey = tuple[str, str, str]
+_LoadStatus = Literal["observed", "not_requested", "size_limit", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class LoadPeriod:
+    """One link direction's traffic and capacity, constant over the interval.
+
+    The interval includes its start and excludes its end.
+    """
+
+    interval: tuple[Quantity, Quantity]
+    value: Quantity
+    capacity: Quantity
+
+
+@dataclass(frozen=True, slots=True)
+class LoadReading:
+    """One link direction's load at one offset, or why there is none.
+
+    ``status`` is ``observed``, ``not_selected``, ``outside_coverage`` or the
+    status of the run's loads. ``reason`` says why an observed direction has no
+    utilization (``zero_capacity``) or why the run stopped before the offset.
+    ``in_loop`` says that the scope lost traffic to a forwarding loop then. It
+    does not say that this direction was in the loop.
+    """
+
+    status: str
+    value: Quantity | None = None
+    capacity: Quantity | None = None
+    in_loop: bool | None = None
+    covered: tuple[Quantity, Quantity] | None = None
+    reason: str | Mapping[str, Any] | None = None
+
+    @property
+    def utilization(self) -> Fraction | None:
+        if self.value is None or self.capacity is None or not self.capacity.amount:
+            return None
+        return self.value.amount / self.capacity.amount
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadSource:
+    """What a study's runs share about their loads."""
+
+    status: _LoadStatus
+    scope: tuple[str, str] | None = None
+    positions: Mapping[_LoadKey, int] = field(default_factory=dict)
+    limit: LoadSizeLimit | None = None
+
+
+def _load_source(study: _Data, limit: LoadSizeLimit | None) -> _LoadSource:
+    if "scopes" not in study:
+        return _LoadSource(
+            "not_requested" if limit is None else "size_limit", limit=limit
+        )
+    (roster,) = study["scopes"]
+    return _LoadSource(
+        "observed",
+        (roster["scope"]["kind"], roster["scope"]["address"]),
+        {
+            (key["link"], key["from"], key["to"]): position
+            for position, key in enumerate(roster["directions"])
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TimeLoads:
+    """The traffic and capacity of a run's selected link directions.
+
+    ``status`` is ``observed``, ``not_requested``, ``size_limit`` or
+    ``unknown``. Only ``observed`` has a scope and directions. ``size_limit``
+    has the exceeded ``limit``.
+    """
+
+    _row: _Data = field(repr=False)
+    _source: _LoadSource = field(repr=False)
+
+    @property
+    def status(self) -> _LoadStatus:
+        return self._source.status
+
+    @property
+    def limit(self) -> LoadSizeLimit | None:
+        return self._source.limit
+
+    @property
+    def scope(self) -> tuple[str, str] | None:
+        return self._source.scope
+
+    @property
+    def directions(self) -> dict[_LoadKey, tuple[LoadPeriod, ...]]:
+        """The covered periods of each ``(link, from, to)``, in address order."""
+        return {
+            key: self._periods(position)
+            for key, position in self._source.positions.items()
+        }
+
+    def _periods(self, position: int) -> tuple[LoadPeriod, ...]:
+        run = self._row["run"]
+        rate, time = run["rate_unit"], run["time_unit"]
+        return tuple(
+            LoadPeriod(
+                _period((start, end), time),
+                Quantity(Fraction(value), rate),
+                Quantity(Fraction(capacity), rate),
+            )
+            for start, end, value, capacity in self._series(position)
+        )
+
+    def _series(self, position: int) -> list[list[_Amount]]:
+        return self._row["loads"][0]["directions"][position]["intervals"]
+
+    @property
+    def loop_intervals(self) -> tuple[tuple[Quantity, Quantity], ...]:
+        """When the scope lost traffic to a forwarding loop."""
+        if self.status != "observed":
+            return ()
+        time = self._row["run"]["time_unit"]
+        return tuple(
+            _period(period, time) for period in self._row["loads"][0]["loop_intervals"]
+        )
+
+    def at(self, link: str, from_: str, to: str, offset: _Offset) -> LoadReading:
+        """Read one direction at an offset in the run's time unit.
+
+        Events at the offset have taken effect.
+        """
+        if type(offset) not in (int, float, Fraction) or (
+            type(offset) is float and not isfinite(offset)
+        ):
+            raise ValueError(f"offset: expected a finite number, got {offset!r}")
+        if self.status != "observed":
+            return LoadReading(self.status)
+        position = self._source.positions.get((link, from_, to))
+        if position is None:
+            return LoadReading("not_selected")
+        run = self._row["run"]
+        covered = tuple(map(Fraction, run["covered"]))
+        instant = Fraction(offset)
+        if not covered[0] <= instant < covered[1]:
+            return LoadReading(
+                "outside_coverage",
+                covered=_period(run["covered"], run["time_unit"]),
+                reason=_facts(run.get("reason", run["status"])),
+            )
+        series = self._row["loads"][0]
+        rows = self._series(position)
+        index = bisect_right(rows, instant, key=lambda row: Fraction(row[0])) - 1
+        _, _, value, capacity = rows[index]
+        return LoadReading(
+            "observed",
+            Quantity(Fraction(value), run["rate_unit"]),
+            Quantity(Fraction(capacity), run["rate_unit"]),
+            in_loop=any(
+                Fraction(start) <= instant < Fraction(end)
+                for start, end in series["loop_intervals"]
+            ),
+            reason=None if Fraction(capacity) else "zero_capacity",
+        )
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class TimeRun:
     """One exact or sampled time run, including incomplete covered intervals."""
 
     _row: _Data = field(repr=False)
+    _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1017,6 +1227,11 @@ class TimeRun:
         )
 
     @property
+    def loads(self) -> TimeLoads:
+        """The selected link directions' loads, or why the run has none."""
+        return TimeLoads(self._row, self._loads)
+
+    @property
     def events(self) -> tuple[_Data, ...]:
         unit = self._row["run"]["time_unit"]
         events = []
@@ -1050,12 +1265,14 @@ class TimeStudy:
 
 def _time_study(
     study: _Data,
+    limit: LoadSizeLimit | None,
     *,
     worst_loss: _Amount | None,
     weighted_loss: _Amount | None,
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
-    runs = tuple(TimeRun(row) for row in study["runs"])
+    source = _load_source(study, limit)
+    runs = tuple(TimeRun(row, source) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
@@ -1112,6 +1329,7 @@ class Outcome:
     _has_loads: bool = field(default=False, repr=False)
     _model: Model | None = field(default=None, repr=False)
     _time_unit: str | None = field(default=None, repr=False)
+    _load_limit: LoadSizeLimit | None = field(default=None, repr=False)
 
     @property
     def issues(self) -> tuple[Issue, ...]:
@@ -1260,7 +1478,7 @@ class Outcome:
         if self._inner is not None:
             assert self._observation is not None
             return tuple(
-                _time_study(study, **metrics)
+                _time_study(study, self._load_limit, **metrics)
                 for study, metrics in zip(
                     self._inner["result"]["studies"],
                     self._observation["time_metrics"],
@@ -1288,6 +1506,7 @@ class Outcome:
             studies.append(
                 _time_study(
                     study,
+                    answer.load_size_limit,
                     worst_loss=metrics.worst_loss,
                     weighted_loss=metrics.weighted_loss,
                     largest_convergence=metrics.largest_convergence,
@@ -1395,6 +1614,7 @@ class Run(Mapping[str, Outcome]):
                 "equipment_totals",
                 "time_captures",
                 "time_metrics_version",
+                "loads",
             )
             if key in facts
         }
@@ -1489,8 +1709,9 @@ def _from_record(
     settings = record["settings"]
     answers = {}
     outcomes = {}
+    limits = record.get("provenance", {}).get("loads", {}).get("questions", {})
     if model is not None and record["questions"]:
-        from netlab_model import RequestUnits, Stated
+        from netlab_model import LoadSizeLimit, RequestUnits, Stated
 
         stated_time = model.units.time
         time_unit = (
@@ -1520,6 +1741,11 @@ def _from_record(
                 _has_loads=_keeps_loads(outputs),
                 _model=model,
                 _time_unit=time_unit,
+                _load_limit=None
+                if name not in limits
+                else LoadSizeLimit(
+                    *(limits[name][key] for key in ("name", "value", "unit", "context"))
+                ),
             )
     rejected = record.get("rejected_settings", {})
     issues: list[Issue] = list(record["issues"])

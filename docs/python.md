@@ -653,6 +653,20 @@ stable interval, states stability. A return to full delivery does not
 ([time runs](time_runs.md)). A view larger than 3 MiB plus 768 KiB raises
 `ValueError`, and the record keeps all evidence.
 
+`loads` says whether the run has
+[link loads](time_runs.md#read-the-traffic-on-a-link-over-time). When it
+does, `value` gives the scope, the units and the number of directions,
+periods and loop intervals. After a size refusal `limit` gives the exceeded
+limit. Pass `list_directions=True` to add `directions`, every direction that
+has a series. Pass `direction` as
+`(link, from, to)` to add `series` with every period of that direction and
+the loop intervals of the scope, or the status that explains its absence.
+Each period's `utilization` has `basis: "in_force"`: it divides by the
+capacity left after failures, unlike the `configured` basis of a placement
+case. Inside a loop interval the value and its utilization are lower bounds
+for a real network, and the capacity is exact. A period can be partly in a
+loop interval. Read the two directions of a link with two calls.
+
 `comparison_view(compare(plan, records), plan=plan)` gives what
 `netlab --json compare` prints. For each pair and scalar metric it gives
 both readings, `delta` as variant minus baseline in the metric unit, and

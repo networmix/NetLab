@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
     from .plan import StudyPlan
-    from .results import Case, Outcome, Run, TimeDelivery, TimeRun
+    from .results import Case, LoadPeriod, Outcome, Run, TimeDelivery, TimeRun
     from .study import StudyReport
     from .topology import Topology
 
@@ -174,18 +174,20 @@ def decode_settings(settings: object) -> dict:
         time = settings["time_outputs"]
         if time is not None and (
             not isinstance(time, Mapping)
-            or set(time) != {"delivery", "tables_at"}
+            or set(time) - {"loads"} != {"delivery", "tables_at"}
             or not isinstance(time["tables_at"], (list, tuple))
         ):
             raise ValueError(
                 "time_outputs needs delivery and an ordered tables_at array"
             )
+        loads = False if time is None else time.get("loads", False)
         decoded["time_outputs"] = (
             None
             if time is None
             else TimeSelection(
                 delivery=time["delivery"],
                 tables_at=[_decode_offset(value) for value in time["tables_at"]],
+                loads=tuple(loads) if isinstance(loads, list) else loads,
             )
         )
     if "time_seed" in settings:
@@ -208,6 +210,7 @@ def _settings_view(run: Run) -> dict:
                 else _coordinate(instant)
                 for instant in time.tables_at
             ],
+            **({"loads": json_value(time.loads)} if "loads" in time else {}),
         },
     }
 
@@ -947,12 +950,80 @@ def _delivery_gaps(run: TimeRun, rows: Sequence[TimeDelivery]) -> list[dict]:
     return gaps
 
 
-def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
+def _load_period(period: LoadPeriod) -> dict:
+    share = (
+        _reading("observed", _exact(period.value.amount / period.capacity.amount))
+        if period.capacity.amount
+        else _reading("unavailable", reason="zero_capacity")
+    )
+    return {
+        **_fields(period, "interval", "value", "capacity"),
+        "utilization": {**share, "basis": "in_force"},
+    }
+
+
+def _loads_view(
+    run: TimeRun, key: tuple[str, str, str] | None, list_directions: bool
+) -> dict:
+    """Describe a run's loads and, for one direction, read its whole series."""
+    loads = run.loads
+    view = _reading(loads.status)
+    if loads.limit is not None:
+        view["limit"] = _fields(
+            loads.limit, "reason", "name", "value", "unit", "context", "advice"
+        )
+    positions = loads._source.positions
+    if loads.scope is not None:
+        kind, address = loads.scope
+        view["value"] = {
+            "scope": {"kind": kind, "address": address},
+            "load_basis": "traffic",
+            **_fields(run, "rate_unit", "time_unit"),
+            "direction_count": len(positions),
+            "interval_count": sum(len(loads._series(i)) for i in positions.values()),
+            "loop_interval_count": len(loads.loop_intervals),
+        }
+        if list_directions:
+            view["directions"] = [list(item) for item in positions]
+    if key is None:
+        return view
+    position = positions.get(key)
+    if loads.status != "observed":
+        series = _reading(loads.status)
+    elif position is None:
+        series = _reading("not_selected")
+    else:
+        series = {
+            **_reading("observed", list(map(_load_period, loads._periods(position)))),
+            "loop_intervals": json_value(loads.loop_intervals),
+        }
+    return {**view, "series": {"direction": list(key), **series}}
+
+
+def timeline_view(
+    outcome: Outcome,
+    study_index: int,
+    run_index: int,
+    direction: Sequence[str] | None = None,
+    list_directions: bool = False,
+) -> dict:
     """Read a single time run's observed window and recorded evidence.
 
     Delivery gaps inside coverage are listed under ``delivery.gaps``. Stability
     is stated only by ``convergence``; recovered delivery is not stability.
+    ``loads`` says whether the run has link loads and counts them. Give a
+    ``direction`` as ``(link, from, to)`` to read its whole series too.
+    ``list_directions`` adds every direction that has a series.
     """
+    if direction is not None and (
+        not isinstance(direction, (list, tuple))
+        or len(direction) != 3
+        or any(not isinstance(name, str) for name in direction)
+    ):
+        raise ValueError("A load direction needs link, from and to addresses")
+    if type(list_directions) is not bool:
+        raise ValueError("list_directions must be a boolean")
+    key = None if direction is None else cast(tuple[str, str, str], tuple(direction))
     study = _select(outcome.time_studies, study_index, "Time study index")
     run = _select(study.runs, run_index, "Time run index")
     delivery, captures = run.delivery, run.tables_at
@@ -1003,6 +1074,7 @@ def timeline_view(outcome: Outcome, study_index: int, run_index: int) -> dict:
                 for capture in captures
             ],
         ),
+        "loads": _loads_view(run, key, list_directions),
         "events": [
             {
                 **_items(

@@ -15,11 +15,13 @@ from typing import TYPE_CHECKING
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
-    from netlab_model import Model, RequestUnits, Source
+    from netlab_model import Model, RequestNetwork, RequestUnits, Source
 
     from .results import Run, StaticSelection, TimeSelection
 
 RUN_SCHEMA = "netlab-run/3"
+# The form of a record that holds at least one question's load series.
+LOAD_RUN_SCHEMA = "netlab-run/4"
 # The statuses run_jobs publishes; only a completed row has answers.
 STATUSES = ("completed", "timeout", "failed", "refused", "not_answered")
 # The readings a job may ask NetGraph to keep, as NetGraph's output flags.
@@ -491,6 +493,166 @@ def _check_static_answer(question: dict, record: dict) -> dict:
                     delivery_fields,
                 )
     return answer
+
+
+def _has_load_series(record: dict) -> bool:
+    """Whether an answer in the record holds load series, even for no directions."""
+    return any(
+        "scopes" in study
+        for question in record["questions"]
+        if question["status"] == "answered"
+        and question["observation"]["kind"] == "loss_over_time"
+        for answer in question["observation"]["document"]["answers"]
+        for study in answer["result"]["studies"]
+    )
+
+
+def _set_form(record: dict) -> None:
+    """Choose a new record's schema and place its load selection for that schema.
+
+    A record without load series keeps the earlier form, whose settings cannot
+    hold the selection, so the selection moves to its provenance.
+    """
+    record["schema"] = RUN_SCHEMA
+    settings = record["settings"].get("time_outputs")
+    if not isinstance(settings, dict) or "loads" not in settings:
+        return
+    if _has_load_series(record):
+        record["schema"] = LOAD_RUN_SCHEMA
+        return
+    selection = settings.pop("loads")
+    loads = record.setdefault("provenance", {}).setdefault(
+        "loads", {"selection": selection, "questions": {}}
+    )
+    if loads["questions"]:
+        reasons = [record.get("reuse_refusal"), "load series exceeded their size limit"]
+        record["reuse_refusal"] = "; ".join(filter(None, reasons))
+
+
+def _check_load_selection(
+    record: dict, time_outputs: TimeSelection | None
+) -> TimeSelection | None:
+    """Check where the record keeps its load selection and return the full selection."""
+    from .results import TimeSelection, _read_loads
+
+    held = record["schema"] == LOAD_RUN_SCHEMA
+    selected = time_outputs is not None and time_outputs.loads is not False
+    if selected != held:
+        raise ValueError(
+            f"settings.time_outputs.loads {'is required in' if held else 'does not belong in'} "
+            f"a {record['schema']} record"
+        )
+    provenance = record.get("provenance", {})
+    if "loads" not in provenance:
+        return time_outputs
+    loads = provenance["loads"]
+    if (
+        not isinstance(loads, dict)
+        or loads.keys() != {"selection", "questions"}
+        or not isinstance(loads["questions"], dict)
+    ):
+        raise ValueError("provenance.loads must give selection and questions")
+    if time_outputs is None:
+        raise ValueError("provenance.loads requires settings.time_outputs")
+    selection = _read_loads(loads["selection"], "provenance.loads.selection")
+    if held:
+        if selection != time_outputs.loads or not loads["questions"]:
+            raise ValueError(
+                "provenance.loads does not match settings.time_outputs.loads"
+            )
+    elif loads["questions"] and "reuse_refusal" not in record:
+        raise ValueError("provenance.loads requires reuse_refusal")
+    return TimeSelection(
+        delivery=time_outputs.delivery,
+        tables_at=time_outputs.tables_at,
+        loads=selection,
+    )
+
+
+def _check_loads(
+    question: dict,
+    record: dict,
+    answer: dict,
+    network: RequestNetwork,
+    loads: bool | tuple[str, ...],
+) -> None:
+    """Check that an answer has exactly the series selected, or its size limit."""
+    studies = answer["result"]["studies"]
+    limits = record["provenance"].get("loads", {}).get("questions", {})
+    rosters = network.bind_loads(loads)
+    series = any("scopes" in study for study in studies)
+    if question["name"] in limits:
+        if series:
+            raise _invalid(
+                question, "provenance.loads", "gives a size limit beside load series"
+            )
+        _check_load_limit(question, record, answer, limits[question["name"]])
+        return
+    if series != (rosters is not None):
+        raise _invalid(
+            question, "observation.document loads", "does not match the selected loads"
+        )
+    if rosters is None:
+        return
+    selected = [
+        {
+            "scope": {"kind": roster.scope[0], "address": roster.scope[1]},
+            "directions": [
+                {"link": key.link, "from": key.from_, "to": key.to}
+                for key in roster.directions
+            ],
+        }
+        for roster in rosters
+    ]
+    if any(study["scopes"] != selected for study in studies):
+        raise _invalid(
+            question,
+            "observation.document scopes",
+            "does not hold the selected link directions of the model",
+        )
+
+
+def _check_load_limit(
+    question: dict, record: dict, answer: dict, limit: object
+) -> None:
+    from netlab_model import LoadSizeLimit
+
+    label = f"provenance.loads.questions[{question['name']!r}]"
+    if not isinstance(limit, dict) or limit.keys() != {
+        "reason",
+        "name",
+        "value",
+        "unit",
+        "context",
+        "answer_sha256",
+    }:
+        raise _invalid(question, label)
+    built = LoadSizeLimit(
+        limit["name"], limit["value"], limit["unit"], limit["context"]
+    )
+    if limit["reason"] != built.reason:
+        raise _invalid(question, f"{label}.reason")
+    if limit["answer_sha256"] != question["expected"]["answer_sha256"]:
+        raise _invalid(question, label, "belongs to another answer")
+    model = record["provenance"]["model"]
+    contexts = [
+        {
+            "model": {
+                "digest": model["view_digest"],
+                "document_digest": model["sha256"],
+            },
+            "question": question["name"],
+        },
+        *(
+            run["context"]
+            for study in answer["result"]["studies"]
+            for run in study["runs"]
+        ),
+    ]
+    if not any(_same_typed(limit["context"], context) for context in contexts):
+        raise _invalid(
+            question, label, "names neither this question nor one of its runs"
+        )
 
 
 def _check_time_answer(
@@ -966,11 +1128,12 @@ def _check_answers(
     ):
         raise ValueError("settings.time_outputs requires a selected time question")
     dependencies = question_dependencies(model)
-    units = (
-        resolved_network(model).units
+    network = (
+        resolved_network(model)
         if any(question["status"] == "answered" for question in record["questions"])
         else None
     )
+    units = None if network is None else network.units
     prior: dict[str, dict] = {}
     captures: list[dict] = []
     complete, timed = bool(order), False
@@ -1112,7 +1275,7 @@ def _check_answers(
                     "observation.kind",
                     f"expected model question type {kind!r}",
                 )
-            assert units is not None
+            assert network is not None and units is not None
             if kind == "loss_over_time":
                 timed = True
                 for path, field_type in _TIME_ENVELOPE:
@@ -1131,6 +1294,13 @@ def _check_answers(
                         "quiet_time": time_setting(question, "quiet_time", default=0),
                         "precision": Fraction(units.precision),
                     },
+                )
+                _check_loads(
+                    question,
+                    record,
+                    answer,
+                    network,
+                    False if time_outputs is None else time_outputs.loads,
                 )
                 captures.extend(observed)
                 complete &= covered
@@ -1208,8 +1378,11 @@ def _check_record(
 ) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
     from netlab_model import question_order
 
-    if not isinstance(record, dict) or record.get("schema") != RUN_SCHEMA:
-        raise ValueError(f"expected a {RUN_SCHEMA} record")
+    if not isinstance(record, dict) or record.get("schema") not in (
+        RUN_SCHEMA,
+        LOAD_RUN_SCHEMA,
+    ):
+        raise ValueError(f"expected a {RUN_SCHEMA} or {LOAD_RUN_SCHEMA} record")
     if record.get("status") not in STATUSES:
         raise ValueError("status is missing or invalid")
     row = record.get("row")
@@ -1241,6 +1414,8 @@ def _check_record(
     provenance = record.get("provenance", {})
     if not isinstance(provenance, dict):
         raise ValueError("provenance must be an object")
+    time_outputs = _check_load_selection(record, time_outputs)
+    limited = provenance.get("loads", {}).get("questions", {})
     build = record.get("build")
     final_step = None
     if "build" in record:
@@ -1285,6 +1460,8 @@ def _check_record(
             raise ValueError(
                 "provenance.time_captures and time_metrics_version require a time answer"
             )
+        if limited or record["schema"] == LOAD_RUN_SCHEMA:
+            raise ValueError("load series and their size limits require a time answer")
         return model, False, False, outputs, time_outputs
     if model is None:
         raise ValueError("provenance.model is missing")
@@ -1302,6 +1479,15 @@ def _check_record(
             f"requested_questions and questions must match model order {list(ordered)!r}"
         )
     captures, complete, timed = _check_answers(model, ordered, record, time_outputs)
+    if (record["schema"] == LOAD_RUN_SCHEMA) != _has_load_series(record):
+        raise ValueError(f"a {record['schema']} record does not match its load series")
+    if limited.keys() - {
+        question["name"]
+        for question in questions
+        if question["status"] == "answered"
+        and question["observation"]["kind"] == "loss_over_time"
+    }:
+        raise ValueError("provenance.loads names a question without a time answer")
     if (
         timed != ("time_captures" in provenance)
         or not _same_typed(provenance.get("time_captures", []), captures)
@@ -1344,7 +1530,7 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
     model = provenance["model"]
     return fingerprint(
         {
-            "schema": RUN_SCHEMA,
+            "schema": record["schema"],
             "row": record["row"],
             "coordinates": record["coordinates"],
             "settings": record["settings"],
@@ -1408,7 +1594,7 @@ def _seal_record(record: dict) -> Run:
 
     try:
         with _located(f"Record {record.get('row')!r}"):
-            record["schema"] = RUN_SCHEMA
+            _set_form(record)
             model, complete, timed, outputs, time_outputs = _check_record(record)
             record["reuse_key"] = _reuse_key(record, complete, timed)
             record["content_sha256"] = _content_digest(record)

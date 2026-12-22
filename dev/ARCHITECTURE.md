@@ -104,7 +104,7 @@ and [study plan](../docs/study_plan.md).
 
 ## Run records
 
-The published `netlab-run/3` document has a row name and optional
+The published run document has a row name and optional
 `ModelJob.coordinates`, such as design and generation seed. It stores the
 effective model as written by NetLab-Model, the SHA-256 of that text and the
 model's network view digest. Authored input paths carry digests of the bytes
@@ -138,7 +138,8 @@ It refuses a law whose produced policy does not match the model.
 Use `ModelJob.metrics` to name the metric versions a report requests.
 For each answered question, `observation.document` is the
 `netlab-answers/2` document that NetLab-Model projects for that one answer.
-It includes the model view digest and the versions of NetLab-Model and
+A time answer that holds link loads is `netlab-answers/3`.
+Each includes the model view digest and the versions of NetLab-Model and
 the engines that answered. A bounded placement includes the verdict and
 violations. A maximum-scale case includes its scale, search bound, stop
 reason and ordered probe history. A case where every multiple fits has
@@ -183,10 +184,10 @@ including the checked Model answer and its optional diagnostics.
 
 Job, build, step and question durations and timeouts use wall-clock seconds,
 independent of the model's time unit. The record check first
-requires the record's current form: the `netlab-run/3` schema and a run
-status, then `duration` on the row, its build and each question, and
-`settings.timeout` on the row and `timeout` on its build. Each is a number of
-seconds or `null`. NetLab records `duration` for the steps it runs. The
+requires the record's current form: the `netlab-run/3` or `netlab-run/4`
+schema and a run status, then `duration` on the row, its build and each
+question, and `settings.timeout` on the row and `timeout` on its build. Each
+is a number of seconds or `null`. NetLab records `duration` for the steps it runs. The
 decoder checks each supplied step duration for a finite nonnegative number
 of seconds or `null`. The whole-record checksum covers step durations.
 Plan matching and reuse identity exclude them.
@@ -201,6 +202,27 @@ durations and the answer documents themselves are outside the reuse key.
 Empty, unanswered or unfinished runs and unverified installations give
 no key. Checked derived views can use `Run.reuse_key` together with the
 content digest and view options. Jobs always execute when submitted.
+
+### Link loads in a record
+
+Sealing a record chooses its schema. A record with a load series in any
+answer is `netlab-run/4` and keeps the selection in
+`settings.time_outputs.loads`. Every other record is `netlab-run/3`, and
+without a request for loads its bytes are those of earlier versions. A
+`netlab-run/3` record that asked for loads and holds no series keeps the
+selection in `provenance.loads.selection`, so an earlier client can still
+open it.
+
+`provenance.loads.questions` holds NetLab-Sim's size-limit diagnostic for
+each question that exceeded the limit, tied to its answer by
+`answer_sha256`. NetLab-Model binds the selection again when a record is
+published and when it is opened, and each study's directions must equal the
+result.
+
+`timeline_view` counts the directions and lists them only on request, so a
+long list cannot push the default view past its size limit. On a national
+backbone model the list has 6,766 directions and takes about 1.1 MB, more
+than a quarter of the limit.
 
 ### Repeat a recorded run
 
