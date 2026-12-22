@@ -426,6 +426,14 @@ export function nodeCaptions(names, limit = 28) {
   let tail = Math.min(commonCount(lists.map(list => list.slice().reverse())), shortest - head - 1);
   while (tail > 0 && !separator.test(lists[0].at(-tail))) tail--;
   if (tail && Array.from(lists[0].at(-tail - 1)).length < 2) tail = 0;
+  // The first word that differs is enough, as within a level (levelCaptions), where it tells every name apart, fits the
+  // limit and leaves out no number the longer form shows.
+  const words = names.map(name => {
+    if (!tokens.has(name)) return name;
+    const list = tokens.get(name), rest = list.slice(head + 1, list.length - tail).join("");
+    return /\p{N}/u.test(rest) ? null : `${head ? "…" : ""}${list[head]}${rest || tail ? "…" : ""}`;
+  });
+  if (words.every(word => word && Array.from(word).length <= limit) && new Set(words).size === names.length) return words;
   const shown = names.map(name => {
     if (!tokens.has(name)) return name;
     const list = tokens.get(name);
@@ -1561,12 +1569,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     labels.sort((a, b) => a.priority - b.priority);
     const placed = visibleLabels(labels, { x, y, scale }, width, height, obstacles, lines);
     const loose = surface.loose && paintLoose(surface, { x, y, scale }, width, height, shapes, lines, required, labels, placed);
-    // The physical plan keeps its canvas and camera; the list of its keys follows it on the page.
-    if (loose && surface.id !== "physical" && sizeLoose(surface, height, loose)) {
+    if (surface.loose && !loose) {
       paint(surface);
       return;
     }
-    for (const { label: item, x: labelX, y: labelY } of loose?.shown ?? placed) {
+    for (const { label: item, x: labelX, y: labelY } of loose ?? placed) {
       item.label.setAttribute("transform",
         `translate(${labelX} ${labelY}) scale(${1 / scale}) translate(${-item.x} ${-item.y})`);
       item.label.removeAttribute("data-label-hidden");
@@ -1643,11 +1650,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   // A logical layer without rows (П2–П4, В1, В4), the physical plane beside it and the physical plan alone, over the
   // usual places of their labels. Required names that are good there stay. Each other required node takes the first clean
   // place, else a key, else a key with a leader; the required wires follow (placeWires), then the nodes that stand for
-  // the heading of their group. A bad optional name gives way: the first and last node of each group or layer look for
-  // another place at once (В2), the other nodes next, then the wires, for a clean place only (П6), and the nodes left
-  // take what is free. A group keeps a frame only where the frame holds its nodes, their names and its heading and meets
+  // the heading of their group. An optional name stays only on a clean place (В5), else the first and last node of each
+  // group or layer look for another clean one at once (В2), the other nodes next, then the wires (П6), and the nodes
+  // left take what is free. A group keeps a frame only where the frame holds its nodes, their names and its heading and meets
   // no other text or node. Keys, required objects without a place and groups without a frame are listed under the
-  // diagram. Returns the labels to show, the required nodes left without a name or a key, and the height of the list.
+  // diagram. Returns the labels to show, or null when the canvas is to be painted again at another height or order,
+  // which the required nodes decide before any optional name is placed.
   function paintLoose(surface, camera, width, height, obstacles, lines, required, labels, placed) {
     const { x, y, scale } = camera, rows = [], leaders = [];
     const logical = new Map(frame.graph.logical.nodes.map(node => [node.id, node]));
@@ -1669,7 +1677,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const isNode = ({ id }) => glyphs.get(id).node, routes = new Map(lines.map(line => [line.id, line.points]));
     const kept = spot => {
       const { label } = spot, ink = inkAt(spot);
-      return placer.keep(isNode(label) ? nodeLabel(label) : { kind: "wire", id: label.id, required: required.has(label.id) }, ink);
+      return placer.keep({ ...isNode(label) ? nodeLabel(label) : { kind: "wire", id: label.id }, required: required.has(label.id) }, ink);
     };
     const shown = placed.filter(spot => required.has(spot.label.id) && kept(spot));
     const named = new Set(shown.map(({ label }) => label.id));
@@ -1719,16 +1727,21 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     wires.placed.forEach(showWire);
     for (const { full } of wires.missed) keyRow(null, full);
     open(({ id }) => required.has(id)).forEach(placeRequired);
+    // The physical plan keeps its canvas and camera; the list of its keys follows it on the page.
+    const resized = surface.id !== "physical";
+    if (resized && sizeLoose(surface, height, missed)) return null;
     const runs = [...composition.members.values(), frame.graph.logical.nodes.filter(node => !node.group), frame.graph.physical.nodes]
       .map(nodes => nodes.map(({ id }) => id));
     const outer = new Set(runs.flatMap(ids => [ids[0], ids.at(-1)]));
     const order = new Map(spreadOrder(runs, runs.map(() => 2)).map((id, index) => [id, index])), rank = ({ label }) => order.get(label.id) ?? order.size;
+    // Room only shrinks within a paint, so a node without a place is not tried again with the same text.
+    const tried = new Set();
     const again = label => {
       const glyph = glyphs.get(label.id), caption = glyph.shownCaption, ink = textInk(glyph, label.label, caption, variant(label.id));
-      const spot = placer.place(glyph.node ? { ...text(label, caption), moved: true }
+      const spot = placer.place(glyph.node ? { ...text(label, caption), around: true }
         : { kind: "wire", id: label.id, ink, route: routes.get(label.id) });
       if (spot) show(label, caption, spot);
-      return Boolean(spot);
+      else if (caption === glyph.caption) tried.add(label.id);
     };
     const moved = [];
     for (const spot of placed.filter(({ label }) => !required.has(label.id)).sort((a, b) => rank(a) - rank(b))) {
@@ -1736,12 +1749,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (kept(spot)) {
         shown.push(spot);
         named.add(label.id);
-      } else if (!outer.has(label.id) || !again(label)) moved.push(label);
+      } else if (outer.has(label.id)) again(label);
+      else moved.push(label);
     }
     moved.filter(isNode).forEach(again);
     moved.filter(label => !isNode(label)).forEach(again);
-    for (const label of open(({ id }) => !required.has(id))) {
-      const spot = placer.place(text(label, glyphs.get(label.id).caption));
+    for (const label of open(({ id }) => !required.has(id) && !tried.has(id))) {
+      const spot = placer.place({ ...text(label, glyphs.get(label.id).caption), around: true });
       if (spot) show(label, glyphs.get(label.id).caption, spot);
     }
     // Frames lie in the plan: the smallest plan rectangle around what the group must hold, drawn as its projection.
@@ -1796,7 +1810,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     surface.keyList.hidden = !rows.length;
     fitList(surface.keyList);
     if (active) (surface.keyList.querySelector(controlSelector(active.dataset)) ?? surface.canvas).focus({ preventScroll: true });
-    return { shown, missed, list: rows.length ? surface.keyList.getBoundingClientRect().height : 0 };
+    if (resized) fitLoose(surface, height, rows.length ? surface.keyList.getBoundingClientRect().height : 0);
+    return shown;
   }
 
   // The canvas of a layer without rows and the list of its keys share the visible area (В1). The canvas never gives up
@@ -1804,8 +1819,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   // first in the next of at most eight attempts. While some still have none, the canvas grows by a quarter of its way
   // to the visible height, with two attempts at each step. So a selection in a drawing takes at most 16 attempts, made
   // once; the first with the fewest such nodes stays. True when the canvas is to be painted again.
-  function sizeLoose(surface, height, { missed, list }) {
-    const { canvas, viewport, keyList, id } = surface, state = `${selection.id} ${viewport.clientWidth}`;
+  function sizeLoose(surface, height, missed) {
+    const { canvas, viewport, id } = surface, state = `${selection.id} ${viewport.clientWidth}`;
     if (surface.sized?.state !== state) surface.sized = { state, tried: [], first: new Set(), done: false };
     const { sized } = surface, { tried, first } = sized;
     if (!sized.done && cameras[id].intent !== "manual") {
@@ -1830,6 +1845,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         return true;
       }
     }
+    return false;
+  }
+
+  // Shares the visible area between the canvas and a list of this height.
+  function fitLoose(surface, height, list) {
+    const { viewport, keyList } = surface;
     const room = Math.min(visibleHeight(surface), visibleBottom() - viewport.getBoundingClientRect().top);
     let floor = Math.max(listFloor, room - height);
     if (list > floor) {
@@ -1840,7 +1861,6 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const shown = Math.min(list, floor);
     fitList(keyList, shown);
     viewport.style.maxHeight = `${Math.max(120, room - shown)}px`;
-    return false;
   }
 
   // Tab reaches every control on the canvas, also past the visible part of a scrolled one, which then scrolls to it;

@@ -3294,6 +3294,39 @@ SITE_TEXTS = """(figure, sites) => {
 }"""
 
 
+# The names shown on the physical plan and those of them a line crosses or a leader joins.
+SITE_NAMES = """figure => {
+    const lines = [...figure.querySelectorAll(".topology-wire:not(.topology-arrow)")]
+        .map(line => {
+            const matrix = line.getScreenCTM(), length = line.getTotalLength();
+            return Array.from({ length: 1001 }, (_, i) =>
+                line.getPointAtLength(length * i / 1000).matrixTransform(matrix));
+        });
+    const names = [...figure.querySelectorAll(".topology-node-label")]
+        .filter(text => !text.hasAttribute("data-label-hidden"));
+    const faults = names.filter(text => {
+        const box = text.getBoundingClientRect();
+        const leader = text.parentNode.querySelector(".topology-row-leader:not([hidden])");
+        return leader || lines.some(points => points.some(({ x, y }) =>
+            x > box.left && x < box.right && y > box.top && y < box.bottom));
+    });
+    return { names: names.length, faults: faults.map(text => text.textContent) };
+}"""
+
+
+def star_site_names(page: Page) -> None:
+    """With nothing selected no line crosses the name of a site, and enough sites have one."""
+    page.set_viewport_size({"width": 1024, "height": 768})
+    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
+    preview = page.get_by_role("region", name="Source preview", exact=True)
+    preview.get_by_role("button", name="Physical", exact=True).click()
+    figure = preview.locator('figure[data-layer="physical"]')
+    expect(figure).to_be_visible()
+    page.evaluate(SETTLE)
+    shown = figure.evaluate(SITE_NAMES)
+    assert shown["faults"] == [] and shown["names"] >= 10, shown
+
+
 def star_branches(page: Page) -> None:
     """Each branch has a direction of its own, and a selected tail names both its sites."""
     page.set_viewport_size({"width": 1024, "height": 768})
@@ -4083,11 +4116,13 @@ def main() -> None:
             star_preview_names(page)
             sparse_preview_planes(page)
         with workspace(browser, entrypoint, root / "star-branches", tails) as page:
+            star_site_names(page)
             star_branches(page)
         with workspace(browser, entrypoint, root / "line-names", tails) as page:
             line_names(page)
         print("PASS preview of a star with tails after its physical plan", flush=True)
         print("PASS isometric view of a sparse network keeps its plan", flush=True)
+        print("PASS site names of a star clear of its lines", flush=True)
         print("PASS branches of a star apart, with both ends of a tail", flush=True)
         print("PASS selected lines named, with every leader on its line", flush=True)
 

@@ -1014,6 +1014,15 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
         }
       }
     }
+    // An optional node name without a clean usual place slides around its node, up to three text heights
+    // away (В5). A place between two lines is a few px high, so the steps along the sides are finer than over and under.
+    if (!label.around) return;
+    const [x, y] = label.center;
+    for (let gap = 0; gap <= 3 * textHeight; gap += 4) {
+      const side = label.touch + half + gap, shift = label.touch + rise + gap;
+      for (const [cx] of along([[x - side, y], [x + side, y]], 8)) for (const cy of [y + shift, y - shift]) yield spotAt(label, cx, cy);
+      for (const [, cy] of along([[x, y - shift], [x, y + shift]], 1)) for (const cx of [x + side, x - side]) yield spotAt(label, cx, cy);
+    }
   }
   // The best of the spots by crossings, a clean one at once; frames break ties.
   function best(spots, label, limit) {
@@ -1598,7 +1607,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   return {
     // A place of the label's own, or null.
     place(label) {
-      const spot = best(candidates(label), label, label.required || label.key || label.moved ? 1 : 0);
+      const spot = best(candidates(label), label, label.required || label.key ? 1 : 0);
       return spot && commit(spot);
     },
     // The text of a node or a wire farther from it, joined by a straight leader, the nearest such place; or null (П4, В5).
@@ -1622,11 +1631,11 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       }
       return null;
     },
-    // Keeps a text where it stands unless it is a bad label there (М1); a kept one takes its room. An optional wire
-    // name stays only on a clean place (П6).
+    // Keeps a text where it stands unless it is a bad label there (М1); a kept one takes its room. An optional name
+    // stays only on a clean place (П6, В5).
     keep(label, ink) {
       const box = grow(ink, drawnSlack), spot = { ink: box, box };
-      return counted(spot, label, label.kind === "wire" && !label.required ? 0 : 1, ink, drawnSlack) !== null && Boolean(commit(spot));
+      return counted(spot, label, label.required ? 1 : 0, ink, drawnSlack) !== null && Boolean(commit(spot));
     },
     // The final check on a text as drawn, in the order the labels were placed (PROJECTED, П4, В5). `ink` is the
     // rectangle the browser reports, grown by the slack wherever it may meet something; the halo, the 4 px of a
