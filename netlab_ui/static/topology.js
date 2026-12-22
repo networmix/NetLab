@@ -1,5 +1,8 @@
 import { element, svgElement } from "./dom.js";
-import { boxInside, drawnSlack, mapRows, pairKey, rowAxes, rowLayout, rowParts, rowPlacer, spreadOrder } from "./topology-rows.js";
+import { compose, endOf, groupBand, heldNodes, isGroup, lineText, memberText, overviewLimit, relatedCount, selectionNeighbours, signMarks } from "./topology-groups.js";
+import { createTopologyList } from "./topology-list.js";
+import { connectorPaths, controlSize, dotStep, foldedOrder, mapOverview, overviewLayout, signPad, signRow } from "./topology-overview.js";
+import { boxInside, boxMeets, drawnSlack, mapRows, pairKey, rowAxes, rowLayout, rowParts, rowPlacer, spreadOrder, unproject } from "./topology-rows.js";
 
 const columnGap = 168;
 const stripGap = 108;
@@ -184,7 +187,7 @@ function sweepRanks(columns, neighbours, step) {
 }
 
 // Keep the first order with the fewest crossings among those that pass no more foreign centres than the start.
-function orderRanks(columns, neighbours) {
+export function orderRanks(columns, neighbours) {
   const start = orderCost(columns, neighbours);
   const down = sweepRanks(columns, neighbours, 1);
   let best = columns, fewest = start.crossings;
@@ -391,9 +394,28 @@ function wordStart(tokens, index) {
 
 // Drops whole words that all long names of one layer share and keeps the first differing word and
 // the last path level; a name whose short form is not unique keeps its full text.
+// Long addresses with levels: each level keeps its index and, when long, the first word in which it differs from the
+// others at its place, so an ellipsis never stands for a level (П2).
+function levelCaptions(names) {
+  const split = names.map(name => name.split("/").map(level => {
+    const [, body, index] = /^(.*?)((?:\[[^\]]*\])*)$/u.exec(level);
+    return { level, index, words: body.match(/[\-_.\s]|[^\-_.\s]+/gu) ?? [] };
+  }));
+  return split.map(levels => levels.map(({ level, index, words }, at) => {
+    if (words.length < 2 || Array.from(level).length - index.length <= 12) return level;
+    const others = [...new Map(split.filter(item => item.length > at).map(item => [item[at].level, item[at].words])).values()];
+    const start = others.length > 1 ? wordStart(words, Math.min(commonCount(others), words.length - 1)) : 0;
+    return `${start ? "…" : ""}${words[start]}${start + 1 < words.length ? "…" : ""}${index}`;
+  }).join("/"));
+}
+
 export function nodeCaptions(names, limit = 28) {
-  const tokens = new Map(names.filter(name => Array.from(name).length > limit)
-    .map(name => [name, name.match(/[/\-_.\s]|[^/\-_.\s]+/gu)]));
+  const long = names.filter(name => Array.from(name).length > limit);
+  if (long.some(name => name.includes("/"))) {
+    const short = new Map(levelCaptions(long).map((caption, index) => [long[index], caption]));
+    return unique(names, names.map(name => short.get(name) ?? name));
+  }
+  const tokens = new Map(long.map(name => [name, name.match(/[\-_.\s]|[^\-_.\s]+/gu)]));
   const lists = [...tokens.values()];
   if (lists.length < 2) return names.map(name => shortLabel(name, limit));
   const shortest = Math.min(...lists.map(list => list.length));
@@ -406,14 +428,14 @@ export function nodeCaptions(names, limit = 28) {
   const shown = names.map(name => {
     if (!tokens.has(name)) return name;
     const list = tokens.get(name);
-    let caption = `${head ? "…" : ""}${list.slice(head, list.length - tail).join("")}${tail ? "…" : ""}`;
-    const end = Math.max(head, differs) + 1, last = list.lastIndexOf("/");
-    if (Array.from(caption).length > limit && last >= end) {
-      caption = `${head ? "…" : ""}${list.slice(head, end).join("")}${last > end ? "…" : ""}/${
-        list.slice(last + 1).join("")}`;
-    }
+    const caption = `${head ? "…" : ""}${list.slice(head, list.length - tail).join("")}${tail ? "…" : ""}`;
     return Array.from(caption).length > limit ? shortLabel(name, limit) : caption;
   });
+  return unique(names, shown);
+}
+
+// A caption two names share gives way to the names in full.
+function unique(names, shown) {
   const seen = new Map();
   for (const caption of shown) seen.set(caption, (seen.get(caption) ?? 0) + 1);
   return shown.map((caption, index) => seen.get(caption) > 1 ? names[index] : caption);
@@ -465,6 +487,96 @@ function drawNode(node, [x, y], caption, hit = 12) {
     svgElement("circle", { class: "topology-node", cx: x, cy: y }),
     labelAt([x, y], node.label, false, caption),
   );
+}
+
+// A control on the drawing: an element that a click, a tap, Enter and Space activate, named for what it does.
+function control(attributes, label, ...children) {
+  return svgElement("g", { role: "button", tabindex: "0", "aria-label": label, ...attributes }, ...children);
+}
+
+// The control that opens a sign in place or folds a frame back, with a 24 px pointer target around a 14 px mark.
+function switchControl(attributes, label, open) {
+  const half = controlSize / 2;
+  return control({ ...attributes, "aria-expanded": String(open) }, label, svgElement("title", {}, label),
+    svgElement("rect", { class: "topology-control-hit", x: -half, y: -half, width: controlSize, height: controlSize }),
+    svgElement("rect", { class: "topology-control-mark", x: -7, y: -7, width: 14, height: 14, rx: 3 }),
+    svgElement("path", { class: "topology-control-mark", d: open ? "M -4 0 L 4 0" : "M -4 0 L 4 0 M 0 -4 L 0 4" }));
+}
+const foldControl = (key, heading, open) =>
+  switchControl({ class: "topology-fold", "data-fold": key }, `${open ? "Collapse" : "Expand"} ${heading}`, open);
+
+// Text that belongs to the drawing: the layout keeps its room, so it scales with the drawing and is never cut.
+function fixedText(x, y, text, attributes = {}) {
+  return svgElement("text", { ...attributes, class: `topology-fixed${attributes.class ? ` ${attributes.class}` : ""}`, x, y }, text);
+}
+const place = ([x, y], unit) => `translate(${x} ${y}) scale(${1 / unit})`;
+
+// An outline with its corners rounded by up to 7 px.
+function roundedPath(points, unit) {
+  const corner = points.map((point, index) => [points.at(index - 1), points[(index + 1) % points.length]].map(next => {
+    const length = Math.hypot(next[0] - point[0], next[1] - point[1]);
+    return interpolate(point, next, Math.min(.5, 7 / unit / length));
+  }));
+  return `${points.map((point, index) => `${index ? "L" : "M"} ${corner[index][0].join(" ")} Q ${point.join(" ")} ${corner[index][1].join(" ")}`).join(" ")} Z`;
+}
+
+// A sign (С2): the plate with its name, counts, role dots and marks, and its own control to open the group.
+function drawSign(item, unit, roles) {
+  const { id, sign, names, rows, width, height, outline, centre } = item;
+  const { heading } = sign.group, left = -width / 2 + signPad[0], top = -height / 2 + signPad[1];
+  const line = index => top + (index + .5) * signRow;
+  const texts = [...names.map(text => ({ text, tone: "name" })), ...rows].map(({ text, tone }, index) =>
+    fixedText(left, line(index), text, { "data-tone": tone }));
+  const last = line(names.length + rows.length), present = sign.members.map(({ role }) => role);
+  const dots = svgElement("g", {}), marks = fixedText(width / 2 - signPad[0], last, "", { "data-tone": "mark" });
+  // The marks end the row of the dots, which stand for the members, or for their roles where the marks take the room.
+  const showMarks = (text, room) => {
+    marks.textContent = text;
+    dots.replaceChildren(...(present.length * dotStep <= width - 2 * signPad[0] - room ? present : [...new Set(present)]).map((role, index) =>
+      svgElement("circle", { class: "topology-role", "data-role": roles.get(role) % 6, cx: left + 4 + dotStep * index, cy: last, r: 3.5 })));
+  };
+  const title = svgElement("title", {});
+  const open = control({ class: "topology-sign-open", "data-list": `group:${id}`, "aria-haspopup": "true" }, "", title,
+    svgElement("path", { class: "topology-plate", d: roundedPath(outline, unit) }),
+    svgElement("g", { transform: place(centre, unit) }, ...texts, dots, marks));
+  const fold = foldControl(id, heading, false);
+  const corner = [centre[0] + (width / 2 - controlSize / 2) / unit, centre[1] + (-height / 2 + controlSize / 2) / unit];
+  fold.setAttribute("transform", place(corner, unit));
+  const svg = svgElement("g", { class: "topology-sign", "data-tone": sign.group.members.down === sign.members.length ? "failed" : null }, open, fold);
+  return { ...item, svg, open, showMarks, title, says: [heading, ...rows.map(({ text }) => text)], about: memberText(sign) };
+}
+
+// A summary line (С3): the arrows of the configured directions, a cross for its failed links, a dashed stroke for a
+// load and its caption over the line near one end.
+function drawSummary(item, curve, composition, unit) {
+  const { line, turn: [from, to], centre, text, width } = item, { counts, ends, wires } = line;
+  const has = end => wires.some(({ directions }) => directions.some(([sender]) => composition.itemOf.get(sender) === end));
+  const at = share => from + (to - from) * share;
+  const tone = counts.down === counts.wires ? "failed" : counts.loaded ? "active" : null;
+  const { wire, arrowShapes, cutShapes } = drawWire({ id: line.id, label: text, tone, cuts: counts.down ? [at(.5)] : [],
+    arrows: [...has(ends[0]) ? [{ position: at(.75), reversed: false }] : [], ...has(ends[1]) ? [{ position: at(.25), reversed: true }] : []] },
+  curve, false, text);
+  wire.querySelector(".topology-label").remove();
+  const caption = fixedText(0, 0, text, { class: "topology-line-text", "data-tone": counts.affected ? "danger" : null });
+  const svg = control({ class: "topology-line", "data-list": `line:${line.id}`, "aria-haspopup": "true", "data-tone": tone }, "",
+    ...wire.childNodes, svgElement("g", { transform: place(centre, unit) },
+      svgElement("rect", { class: "topology-control-ring", x: -width / 2 - 3, y: -9, width: width + 6, height: 18, rx: 3 }), caption));
+  return { ...item, svg, caption, arrowShapes, cutShapes, title: svg.querySelector("title") };
+}
+
+// A band of groups (С3а): its fill under the lines and its caption over the columns, with a control that shows them.
+function drawGroupBand(item, unit) {
+  const { key, lines, width, height, outline, centre } = item, left = -width / 2 + signPad[0];
+  const says = lines.map(({ text }) => text).join(", ");
+  const fill = svgElement("path", { class: "topology-group-band", "data-list": `band:${key}`, ...item.open ? { "data-lined": "" } : {},
+    d: `M ${outline.map(point => point.join(" ")).join(" L ")} Z` }, svgElement("title", {}, says));
+  const caption = control({ class: "topology-band-list", "data-list": `band:${key}`, "aria-haspopup": "true" }, `Group band: ${says}`,
+    svgElement("title", {}, says),
+    svgElement("rect", { class: "topology-control-ring", x: -width / 2, y: -height / 2, width: width - controlSize, height, rx: 3 }),
+    ...lines.map(({ text, tone }, index) => fixedText(left, (index + .5 - lines.length / 2) * signRow, text, { "data-tone": tone })));
+  const lined = switchControl({ class: "topology-group-toggle", "data-lines": key,
+    transform: `translate(${width / 2 - controlSize / 2} ${(1 - lines.length) * signRow / 2})` }, `${item.open ? "Hide" : "Show"} lines: ${lines[0].text}`, item.open);
+  return { ...item, fill, svg: svgElement("g", { transform: place(centre, unit) }, caption, lined) };
 }
 
 export function objectKey(kind, ...parts) {
@@ -552,6 +664,13 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
     .filter(({ amount }) => amount.exact !== "0/1").map(({ direction }) => JSON.stringify(direction)));
 
   const groupId = key => key && objectKey("group", key.holder, key.family, key.site);
+  // The far end of a summary, a group or a node without one.
+  const farId = key => key.kind === "node" ? objectKey("node", key.id) : groupId(key);
+  const summaries = between => new Map(between.map(({ key, ...counts }) => [farId(key), counts]));
+  const nodeEffects = new Map();
+  for (const name of ["drop", "hard_drain", "soft_drain"]) {
+    for (const address of effects?.[name].nodes ?? []) nodeEffects.set(address, [...nodeEffects.get(address) ?? [], name]);
+  }
   for (const node of view.nodes) {
     if (!node.is_leaf && !wireEnds.has(node.address)) continue;
     logical.nodes.push({
@@ -563,15 +682,20 @@ export function projectDrawing(view, start = null, loads = null, wireLabels = wi
       // A heading names the levels of the holder, as its label or as the start of the family it names.
       within: node.group?.holder ?? null,
       tone: nodesDown.has(node.address) ? "failed" : null,
+      // The case effects of the node other than down.
+      effects: nodeEffects.get(node.address) ?? [],
+      between: summaries(node.between ?? []),
     });
   }
   // Groups that share a label differ in the rest of their key, so their headings name the site (or family) too.
   const named = new Map();
   for (const { label } of groups) named.set(label, (named.get(label) ?? 0) + 1);
-  logical.groups = new Map(groups.map(({ key, label, members: { total, shown } }) => {
+  logical.groups = new Map(groups.map(({ key, label, members, components, inside, between }) => {
+    const { total, shown } = members;
     const name = named.get(label) > 1 ? `${label} at ${key.site ?? key.family}` : label;
     return [groupId(key), {
       label: name, total, shown, heading: shown === total ? `${name} (${shown})` : `${name} (${shown} of ${total})`,
+      site: key.site, members, components, inside, between: summaries(between),
     }];
   }));
   logical.parallels = new Set(parallels.filter(({ layer }) => layer === "logical")
@@ -701,7 +825,8 @@ function layoutKey({ graph, mode }) {
   const { logical } = graph;
   // Declared rows also depend on groups, states, directions and loads, which decide bands and reserved text.
   const rows = rowParts(logical.nodes, logical.edges, graph.logicalStart) && [
-    logical.nodes.map(({ group }) => group), [...logical.groups], [...logical.parallels],
+    logical.nodes.map(({ group }) => group), [...logical.groups].map(([id, { label, total, shown, heading }]) =>
+      [id, { label, total, shown, heading }]), [...logical.parallels],
     logical.edges.map(({ state, directions }) => [state, directions]), logical.load && [logical.load.status ?? null,
       [...logical.load.rows ?? []]],
   ];
@@ -793,6 +918,11 @@ function segmentCrosses([ax, ay], [bx, by], box) {
   return low < high;
 }
 
+function segmentsMeet([a, b], [c, d]) {
+  const side = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0;
+}
+
 function lineCrosses(line, box) {
   return overlaps(box, line) && line.points.some((point, i) => i && segmentCrosses(line.points[i - 1], point, box));
 }
@@ -805,6 +935,19 @@ const nodeRadius = 4;
 const nodeFloor = scale => Math.min(rowGap / 3, nodeRadius / scale);
 const obstacleRadius = (node, floor, scale) => (node ? Math.max(7.5, floor) : 4.6) * scale + 2;
 const nodeLabelShift = (scale, halfHeight) => Math.max(19, 7.5 * scale + halfHeight + 3);
+
+// The height of a scrolled list of keys that always stays in sight without rows: two rows and the note of more.
+const listFloor = 64;
+// A list with rows below its visible part says so.
+const showMore = list => list.toggleAttribute("data-more", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+
+// Gives a list of keys at most this height, or its own; one that scrolls takes the keyboard.
+function fitList(list, height = null) {
+  list.style.maxHeight = height === null ? "" : `${height}px`;
+  if (list.scrollHeight > list.clientHeight + 1) list.setAttribute("tabindex", "0");
+  else list.removeAttribute("tabindex");
+  showMore(list);
+}
 
 // The nodes of the rightmost plan column and the closest step between them; null for a single node.
 function outerColumn(points) {
@@ -886,16 +1029,36 @@ export function visibleLabels(labels, camera, width, height, obstacles = [], lin
     placed[placed.indexOf(spot.box)] = better.box;
     visible[index] = better;
   });
-  return visible.map(({ box, center, ...shown }) => shown);
+  return visible.map(({ center, ...shown }) => shown);
 }
 
-export function mountTopology(root, { signal, planLayers, onSelect, onView, onCameraIntent }) {
+// readObjects(options, signal) reads one page of /objects for the drawn frame; onOutside(ref, trigger) opens the
+// neighborhood of a row outside it.
+export function mountTopology(root, { signal, planLayers, onSelect, onView, onCameraIntent, readObjects, onOutside }) {
   const narrow = window.matchMedia("(max-width: 760px)");
   const controls = element("div", { class: "topology-controls" });
   const panels = element("div", { class: "topology-panels" });
   const message = element("p", { class: "topology-note", role: "status", hidden: "" });
   const unplaced = element("div", { class: "topology-unplaced", role: "group", "aria-label": "Unplaced nodes" });
-  root.append(controls, panels, message, unplaced);
+  // The open row under the diagrams (С5): demand ends and causes in full, and the affected links while they fit.
+  const summary = element("dl", { class: "topology-summary", role: "group", tabindex: "0", "aria-label": "Demand ends, causes and affected links", hidden: "" });
+  const list = createTopologyList({ signal, read: readObjects, onOutside,
+    onSelect: (ref, trigger) => onSelect?.(ref, trigger),
+    onClose(id, follow) {
+      if (!follow) return;
+      const drawn = [...surfaces.values()].filter(surface => !surface.figure.hidden);
+      // A line hidden under a closed band of groups is reached from the band.
+      const band = drawn.flatMap(surface => surface.signs?.bands ?? []).find(({ pairs }) => pairs.some(line => `line:${line.id}` === id));
+      const from = [id, ...band ? [`band:${band.key}`] : []].flatMap(id => [summary, ...drawn.map(surface => surface.figure)]
+        .flatMap(holder => shownControls(holder, `[data-list="${CSS.escape(id)}"]`)))[0];
+      (from ?? drawn[0]?.canvas)?.focus();
+    } });
+  root.append(controls, panels, summary, list.root, message, unplaced);
+  summary.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (button?.dataset.ref) onSelect?.(keyRef(button.dataset.ref), button);
+    else if (button?.dataset.list) openList(button.dataset.list);
+  }, { signal });
   unplaced.addEventListener("click", event => {
     const button = event.target.closest("[data-unplaced]");
     if (button) onSelect?.(keyRef(button.dataset.unplaced), button);
@@ -907,7 +1070,16 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   let placements = {};
   let aspects = {};
   let cameras = {};
+  // The bands of groups whose summary lines the person has opened, by surface.
+  const noLines = { logical: new Set(), isometric: new Set() };
+  let lined = structuredClone(noLines);
   let demandEnds = new Set();
+  // The groups of the logical layer. `grouping` holds what the person decided: every group folded or open, and the
+  // groups they changed one by one. The composition adds the groups that the selection and the frame focus hold open.
+  let grouping = { overview: false, choices: new Map() };
+  let composition, structure;
+  // Without rows: the order of signs and nodes, chosen once for the layout.
+  let foldedPlan = null;
   const surfaces = new Map();
   const buttons = new Map();
 
@@ -925,6 +1097,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
   viewControls("layer", layerNames, "Topology layer");
   const projectionControls = viewControls("projection", projections, "Topology projection");
+  const groupSwitch = element("div", { class: "topology-switch", role: "group", "aria-label": "Topology groups", hidden: "" });
+  for (const [overview, name] of [[true, "Group overview"], [false, "All nodes"]]) {
+    const button = element("button", { class: "action", type: "button", "data-overview": String(overview) }, name);
+    button.addEventListener("click", () => regroup({ overview, choices: new Map() }), { signal });
+    groupSwitch.append(button);
+  }
+  controls.append(groupSwitch);
   const reveal = element("button", {
     class: "action topology-reveal", type: "button", "aria-label": "Show selected object",
   }, "Show");
@@ -969,6 +1148,248 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
 
   const padding = surface => surface.id !== "isometric" && surface.focused ? 48 : 36;
 
+  // Works out what the layer shows; true when the folded groups have changed, so the layer needs a new layout.
+  function recompose() {
+    const before = composition?.folded;
+    composition = compose(frame.graph.logical, { ...grouping, held: heldNodes(frame.index, [selected, frame.focus]) });
+    const { folded, foldable, locked } = composition;
+    groupSwitch.hidden = !foldable.size;
+    const all = foldable.size > 0 && folded.size === foldable.size - locked.size;
+    for (const button of groupSwitch.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.overview === "true" ? all && folded.size > 0 : !folded.size));
+    }
+    list.sync();
+    return !before || before.size !== folded.size || [...folded].some(key => !before.has(key));
+  }
+
+  const logicalSurfaces = () => [...surfaces.values()].filter(surface => surface.id !== "physical" && !surface.figure.hidden);
+
+  // A fitted camera follows the size of the layout; one the person moved stays.
+  function forgetFit() {
+    for (const id of ["logical", "isometric"]) if (cameras[id]?.intent !== "manual") delete cameras[id];
+  }
+
+  // Draws the shown logical layer again for another layout. Fit follows the new size; a camera the person moved keeps
+  // its scale. The physical layer stays as it is.
+  function redrawLogical(keepScroll) {
+    planes = null;
+    for (const surface of logicalSurfaces()) {
+      if (cameras[surface.id]?.intent !== "manual") delete cameras[surface.id];
+      clearSurface(surface, keepScroll);
+      draw(surface);
+      paint(surface);
+      returnFocus(surface);
+    }
+  }
+
+  // The same when the hidden surfaces change too, so that their cameras belong to the former layout. Without a new
+  // selection to show, the scrolled place stays.
+  function relayoutLogical(keepScroll = selection.id === null) {
+    redrawLogical(keepScroll);
+    for (const id of ["logical", "isometric"]) if (!logicalSurfaces().some(surface => surface.id === id)) delete cameras[id];
+  }
+
+  // Makes a change of the layout that keeps one point of it in its place on the screen, and the control that made the
+  // change its focus.
+  function anchored(pointOf, change) {
+    const at = surface => {
+      const point = pointOf(surface), camera = cameras[surface.id];
+      if (!point || !camera) return null;
+      const box = surface.canvas.getBoundingClientRect();
+      return [0, 1].map(axis => [box.left, box.top][axis] + [box.width, box.height][axis] / 2 + (point[axis] - camera.center[axis]) * camera.scale);
+    };
+    const before = logicalSurfaces().map(surface => [surface, at(surface)]);
+    change();
+    for (const [surface, from] of before) {
+      const to = at(surface);
+      if (!from || !to) continue;
+      const camera = cameras[surface.id];
+      if (camera.intent === "manual") {
+        cameras[surface.id] = { ...camera, center: camera.center.map((value, axis) => value + (to[axis] - from[axis]) / camera.scale) };
+      } else {
+        surface.viewport.scrollLeft += to[0] - from[0];
+        surface.viewport.scrollTop += to[1] - from[1];
+      }
+      paint(surface);
+    }
+    for (const surface of logicalSurfaces()) scrollToFocus(surface);
+  }
+
+  // The person folds or opens groups.
+  function regroup(next, anchor = null) {
+    anchored(({ groups }) => groups.find(({ id }) => id === "logical")?.geometry.positions
+      .get(composition.folded.has(anchor) ? anchor : composition.members.get(anchor)?.[0].id), () => {
+      grouping = next;
+      if (recompose()) relayoutLogical();
+      showSummary();
+    });
+  }
+
+  // The person shows or hides the summary lines under a band of groups, which take their room only while shown.
+  function toggleLines({ id }, key) {
+    anchored(({ signs }) => signs?.bands.find(band => band.key === key)?.centre, () => {
+      if (!lined[id].delete(key)) lined[id].add(key);
+      redrawLogical(true);
+    });
+  }
+
+  // Whether the selection has changed the lines drawn over a closed band of groups.
+  const linesMoved = () => logicalSurfaces().some(({ signs }) => signs?.bands.some(({ open, left, right, over }) => {
+    const next = groupBand(composition, left, right, selection, frame.graph.logical.load).over;
+    return !open && (next.size !== over.size || [...next.keys()].some(id => !over.has(id)));
+  }));
+
+  function toggleGroup(key) {
+    regroup({ ...grouping, choices: new Map(grouping.choices).set(key, !composition.folded.has(key)) }, key);
+  }
+
+  const nameOf = id => isGroup(id) ? frame.graph.logical.groups.get(id)?.heading : JSON.parse(id)[1];
+
+  // The request of a list: what the sign, frame, line or band with this id stands for in the drawn frame.
+  function listRequest(id) {
+    const cut = id.indexOf(":"), kind = id.slice(0, cut), key = id.slice(cut + 1);
+    if (kind === "affected") {
+      return { id, title: "Affected links", sections: [{ label: "Links", wires: true, options: { kind: "wire", affected: true } }] };
+    }
+    if (kind === "group") {
+      const group = frame.graph.logical.groups.get(key);
+      if (!group) return null;
+      const own = () => !composition.foldable.has(key) || composition.locked.has(key) ? null
+        : { label: composition.folded.has(key) ? "Expand group" : "Collapse group", run: () => toggleGroup(key) };
+      return { id, title: group.heading, note: memberText({ members: composition.members.get(key) ?? [] }), own, sections: [
+        { label: "Nodes", options: { group: endOf(key) } },
+        { label: "Links inside", wires: true, options: { ends: [endOf(key), endOf(key)] } }] };
+    }
+    if (kind === "line") {
+      const ends = JSON.parse(key), names = ends.map(nameOf);
+      if (names.includes(undefined)) return null;
+      return { id, title: names.join(" ↔ "), sections: [{ label: "Links", wires: true, options: { ends: ends.map(endOf) } }] };
+    }
+    const band = logicalSurfaces().flatMap(surface => surface.signs?.bands ?? []).find(item => item.key === key);
+    return band ? { id, title: band.lines[0].text, note: band.lines.slice(1).map(({ text }) => text).join(" · "),
+      rows: band.pairs.map(line => ({ label: line.ends.map(nameOf).join(" ↔ "), note: lineSays(line), request: listRequest(`line:${line.id}`) })) } : null;
+  }
+
+  function openList(id) {
+    const request = listRequest(id);
+    if (request) list.open(request);
+  }
+
+  // What a line says beyond its links: how many of them carry the load of the scope and how many the selection uses.
+  function lineSays(line) {
+    const related = relatedCount(line.wires, selection);
+    return [lineText(line), line.counts.loaded ? `load on ${line.counts.loaded}` : "", related ? `${related} in the selection` : ""].filter(Boolean).join(", ");
+  }
+
+  // Only while groups are folded: outside signs the names stand on the diagram.
+  function showSummary() {
+    summary.hidden = !composition.folded.size;
+    summary.replaceChildren();
+    if (summary.hidden) return;
+    const names = (label, items, ...rest) => {
+      if (!items.length && !rest.length) return;
+      summary.append(element("dt", {}, label), element("dd", {}, ...items.map(({ id, text }) => id && frame.index.objects.has(id)
+        ? element("button", { class: "object-link", type: "button", "data-ref": id }, text) : element("span", {}, text)), ...rest));
+    };
+    const ends = addresses => addresses.map(address => ({ id: objectKey("node", address), text: address }));
+    names("Demand S", ends(frame.sources));
+    names("Demand D", ends(frame.destinations));
+    const { items = [], total = 0, error = null } = frame.causeList ?? {};
+    const missing = total - items.length;
+    names("Causes", items, ...missing > 0 ? [element("span", { role: "status", class: "topology-summary-missing" },
+      error ? `${missing} of ${total} causes could not be read. ${error}` : `Reading ${missing} more causes…`)] : []);
+    const affected = frame.graph.logical.edges.filter(edge => edge.affected), fit = affected.length > 8 ? 6 : 8;
+    names("Affected links", affected.slice(0, fit).map(({ id, label, endpoints }) => ({ id, text: endpoints || label.includes(" ↔ ")
+      ? label : `${label} · ${keyRef(id).id.slice(1).join(" ↔ ")}` })), ...affected.length > fit ? [
+      element("button", { class: "action", type: "button", "data-list": "affected:" }, `${affected.length - fit} more · open list`)] : []);
+    summary.hidden = !summary.childElementCount;
+  }
+
+  // The state of the signs, lines and bands for this selection and demand; returns the outlines no text may meet.
+  function paintSigns(surface, { x, y, scale }, obstacles, lines) {
+    const { signs, lines: summaries, bands, unit, geometry } = surface.signs;
+    const screen = ([px, py]) => [x + px * scale, y + py * scale];
+    const textBox = (centre, width, height) => {
+      const [cx, cy] = screen(centre), [dx, dy] = [width * scale / unit / 2, height * scale / unit / 2];
+      return [[cx - dx, cy - dy], [cx + dx, cy - dy], [cx + dx, cy + dy], [cx - dx, cy + dy]];
+    };
+    const say = (item, button, text, about = "") => {
+      button.setAttribute("aria-label", text);
+      item.title.textContent = about ? `${text}\n${about}` : text;
+    };
+    const state = { sources: new Set(frame.sources.map(address => objectKey("node", address))),
+      destinations: new Set(frame.destinations.map(address => objectKey("node", address))), selection,
+      neighbours: selectionNeighbours(frame.graph.logical, selection) };
+    const fills = [];
+    for (const item of signs) {
+      const marks = signMarks(item.sign, state);
+      item.showMarks(marks, marks && measure(surface, marks) + dotStep);
+      item.svg.toggleAttribute("data-related", relatedCount(item.sign.wires, selection) > 0);
+      say(item, item.open, [...item.says, ...marks ? marks.split("  ") : []].join(", "), item.about);
+      const outline = item.outline.map(screen);
+      fills.push(outline);
+      obstacles.push({ segments: outline.map((point, index) => [point, outline[(index + 1) % outline.length]]), pad: 1, owner: item.id, mark: true });
+    }
+    for (const item of bands) {
+      fills.push(textBox(item.centre, item.width, item.height));
+      if (!item.open) fills.push(item.outline.map(screen));
+    }
+    for (const item of summaries) {
+      const related = relatedCount(item.line.wires, selection) > 0;
+      item.svg.toggleAttribute("data-related", related);
+      item.caption.textContent = `${related ? "◆ " : ""}${item.text}`;
+      say(item, item.svg, `${item.line.ends.map(nameOf).join(" ↔ ")}: ${lineSays(item.line)}`);
+      const tone = item.svg.getAttribute("data-tone");
+      lines.push({ ...polyline(item.id, geometry.routes.get(item.id).map(screen)), stroke: related ? 4 : 3, highlighted: related || Boolean(tone) });
+      fills.push(textBox(item.centre, item.width + 6, 18));
+      for (const segments of item.cutShapes) obstacles.push({ segments: segments.map(pair => pair.map(screen)), pad: 1, owner: item.id, mark: true });
+      for (const segments of item.arrowShapes) obstacles.push({ segments: segments.map(pair => pair.map(screen)), pad: related ? 2 : 1.5, owner: item.id, arrow: true });
+    }
+    return fills;
+  }
+
+  // The connectors of the isometric surface while groups are folded: from every sign and from the selection's nodes to
+  // their drawn sites, past everything else. The paths are found once for the layout at its planned scale.
+  function signConnectors(surface, { x, y, scale }) {
+    const [logical, physical] = surface.groups, { signs, lines: summaries, bands, unit } = surface.signs, state = surface.signs;
+    const flat = ([px, py]) => [px * unit, py * unit], low = ([px, py]) => [px * unit, py * unit + physical.offset];
+    const box = ([cx, cy], width, height) => [[cx - width / 2, cy - height / 2], [cx + width / 2, cy - height / 2],
+      [cx + width / 2, cy + height / 2], [cx - width / 2, cy + height / 2]];
+    if (!state.paths) {
+      const items = [
+        ...signs.map(item => ({ id: item.id, points: item.outline.map(flat) })),
+        ...summaries.map(item => ({ id: `text ${item.id}`, points: box(flat(item.centre), item.width, 16) })),
+        ...bands.map(item => ({ id: `text ${item.key}`, points: box(flat(item.centre), item.width, item.height) })),
+        ...logical.geometry.frames.flatMap(item => item.rows.map(outline => ({ id: `text ${item.key}`, points: outline.map(flat) }))),
+        ...composition.nodes.map(node => ({ id: `text ${node.id}`,
+          points: box(flat(logical.geometry.names.get(node.id)), measure(surface, node.group ? shortCaption(node) : node.label), 16) })),
+        ...composition.nodes.map(node => ({ id: node.id, disc: [...flat(logical.geometry.positions.get(node.id)), 8] })),
+        ...[...physical.geometry.positions].map(([id, point]) => ({ id, disc: [...low(point), Math.max(7.5, nodeFloor(unit)) * unit] })),
+      ];
+      state.trace = connectorPaths(items, bounds([...geometryPoints(logical.geometry).map(flat), ...geometryPoints(physical.geometry).map(low),
+        ...items.flatMap(item => item.points ?? [])]));
+      state.paths = new Map();
+    }
+    const edge = logical.geometry.box.bottom * unit + physical.offset / 2;
+    const pathOf = (id, start, site) => {
+      const key = JSON.stringify([id, site]);
+      if (!state.paths.has(key)) {
+        state.paths.set(key, state.trace(id, start, site, low(physical.geometry.positions.get(site)))
+          ?.map(([px, py]) => ({ below: py > edge, point: [px / unit, (py - (py > edge ? physical.offset : 0)) / unit] })) ?? null);
+      }
+      return state.paths.get(key);
+    };
+    const targets = [
+      ...signs.flatMap(({ id, sign, outline }) => sign.group.site === null ? [] : [[id, objectKey("physical", sign.group.site),
+        flat(outline.reduce((lowest, point) => point[1] > lowest[1] ? point : lowest))]]),
+      ...selection.pairs.filter(([node]) => logical.geometry.positions.has(node)).map(([node, site]) => [node, site, flat(logical.geometry.positions.get(node))]),
+    ];
+    return targets.filter(([, site]) => physical.geometry.positions.has(site)).flatMap(([id, start, at]) => {
+      const path = pathOf(id, at, start);
+      return path ? [{ id, site: start, points: path.map(({ below, point }) => [x + point[0] * scale, y + point[1] * scale + (below ? physical.offset : 0)]) }] : [];
+    });
+  }
+
   function paint(surface) {
     const { canvas, groups, connectors, glyphs, id } = surface;
     const { width, height } = canvas.getBoundingClientRect();
@@ -985,7 +1406,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     }
     const { scale, center } = camera;
     const x = width / 2 - center[0] * scale, y = height / 2 - center[1] * scale;
-    const dense = surface.dense && scale < 1.1;
+    const dense = surface.dense && scale < 1.1 && !surface.signs;
     // Declared rows reserve room for 12 px text before Fit, so their surface keeps that size.
     const roomy = id === "isometric" && width >= 600 && !surface.rows;
     canvas.toggleAttribute("data-dense-overview", dense);
@@ -1004,6 +1425,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     if (surface.rows) showBands(surface, required);
     const obstacles = [];
     const labels = [];
+    // The drawn outlines rowPlacer keeps text and leaders off.
+    const shapes = surface.rows ? obstacles : surface.loose ? [] : null;
     for (const glyph of glyphs) {
       const { id, node, offset, svg, label, points, arrowPoints, bundleCurve, chords } = glyph;
       const current = id === selection.id;
@@ -1018,22 +1441,22 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (svg.hasAttribute("data-band-hidden")) continue;
       const tone = svg.getAttribute("data-tone");
       const stroke = current ? 4 : related || tone === "active" ? 3 : 2;
-      if (surface.rows) {
-        // Declared rows keep text and leaders off the drawn outlines: the node disc with its stroke, the strokes of
+      if (shapes) {
+        // Declared rows, and names without rows, keep text and leaders off the drawn outlines: the node disc with its stroke, the strokes of
         // failure cuts and of arrows (П4).
         const toScreen = ([px, py]) => [x + px * scale, y + py * scale + offset];
         if (node) {
           glyph.rim = (glyph.rows ? surface.rows.radius : Math.max(7.5, floor) * scale) + 1;
-          obstacles.push({ disc: [...toScreen(points[0]), glyph.rim], owner: id, node: true });
+          shapes.push({ disc: [...toScreen(points[0]), glyph.rim], owner: id, node: true });
         }
         // Every drawn arrow counts, also on a dense canvas.
-        for (const segments of glyph.cutShapes ?? []) obstacles.push({ segments: segments.map(pair => pair.map(toScreen)), pad: 1, owner: id, mark: true });
-        for (const segments of glyph.arrowShapes ?? []) obstacles.push({ segments: segments.map(pair => pair.map(toScreen)), pad: stroke / 2, owner: id, arrow: true });
+        for (const segments of glyph.cutShapes ?? []) shapes.push({ segments: segments.map(pair => pair.map(toScreen)), pad: 1, owner: id, mark: true });
+        for (const segments of glyph.arrowShapes ?? []) shapes.push({ segments: segments.map(pair => pair.map(toScreen)), pad: stroke / 2, owner: id, arrow: true });
         // A curve its chords only follow is kept for the check of the drawn text.
         if (chords) lines.push({ ...polyline(id, chords.map(toScreen)), stroke,
           highlighted: current || related || tone === "active" || tone === "failed", curve: glyph.drawn ? null : glyph.curve.map(toScreen) });
-        continue;
       }
+      if (surface.rows) continue;
       const protectedPoints = arrowPoints?.length && (current || !surface.dense) ? [...points, ...arrowPoints] : points;
       const radius = obstacleRadius(node, floor, scale);
       for (const [index, [px, py]] of protectedPoints.entries()) {
@@ -1043,7 +1466,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         box.arrow = index >= points.length;
         if (box.left < width && box.right > 0 && box.top < height && box.bottom > 0) obstacles.push(box);
       }
-      if (chords) {
+      if (chords && !shapes) {
         lines.push({ ...polyline(id, chords.map(([px, py]) => [x + px * scale, y + py * scale + offset])),
           highlighted: current || related || tone === "active" || tone === "failed" });
       }
@@ -1074,8 +1497,19 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       labels.push({ id, x: anchorX, y: anchorY, node, offset, width: glyph.textWidth, priority, label,
         halfHeight: current || roomy ? 10 : 9, alternates: route ? glyph.alternates : undefined, glyph: route ? glyph : null });
     }
+    const fills = surface.signs ? paintSigns(surface, { x, y, scale }, obstacles, lines) : [];
     let connected = false;
-    if (groups.length === 2) {
+    const connect = (node, site, route) => {
+      connected = true;
+      lines.push(polyline(null, route));
+      for (let i = 1; i < route.length; i++) {
+        connectors.append(svgElement("line", { class: "topology-connector", "data-node": node, "data-site": site,
+          x1: route[i - 1][0], y1: route[i - 1][1], x2: route[i][0], y2: route[i][1] }));
+      }
+    };
+    if (groups.length === 2 && surface.signs) {
+      for (const { id, site, points } of signConnectors(surface, { x, y, scale })) connect(id, site, points);
+    } else if (groups.length === 2) {
       const [logical, physical] = groups;
       // Over declared rows a connector keeps clear of every other node: straight when it can, otherwise down to the
       // gap between the planes, along it and down to the site (П7 for connectors).
@@ -1087,37 +1521,46 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       for (const [node, site] of selection.pairs) {
         const a = logical.geometry.positions.get(node), b = physical.geometry.positions.get(site);
         if (!a || !b) continue;
-        connected = true;
         const ends = [[x + a[0] * scale, y + a[1] * scale], [x + b[0] * scale, y + b[1] * scale + physical.offset]];
         const route = logical.rows ? connectorRoute(ends, gap, centres.filter(([id]) => id !== node && id !== site), width)
           : ends;
-        lines.push(polyline(null, route));
-        for (let i = 1; i < route.length; i++) {
-          connectors.append(svgElement("line", { class: "topology-connector", "data-node": node, "data-site": site,
-            x1: route[i - 1][0], y1: route[i - 1][1], x2: route[i][0], y2: route[i][1] }));
-        }
+        connect(node, site, route);
       }
     }
     surface.keyItems.site.hidden = !connected;
     if (surface.rows) {
       // A canvas wider or taller than its viewport first shows the selection, else the start, else the top node.
-      if (!surface.scrolled) {
-        const nodes = glyphs.filter(glyph => glyph.node && !glyph.svg.hasAttribute("data-band-hidden"));
-        const target = nodes.find(glyph => glyph.id === selection.id) ?? nodes.find(glyph => glyph.id === frame.graph.logicalStart) ??
-          nodes.reduce((top, glyph) => !top || glyph.points[0][1] + glyph.offset < top.points[0][1] + top.offset ? glyph : top, null);
+      if (!surface.scrolled && surface.keep) {
+        [surface.viewport.scrollLeft, surface.viewport.scrollTop] = surface.keep;
+        surface.keep = null;
+        surface.scrolled = true;
+      } else if (!surface.scrolled) {
+        const items = [...glyphs.filter(glyph => glyph.node && !glyph.svg.hasAttribute("data-band-hidden"))
+          .map(({ id, points: [point], offset }) => ({ id, point, offset })),
+        ...(surface.signs?.signs ?? []).map(({ id, centre }) => ({ id, point: centre, offset: 0 }))];
+        const { from } = frame.graph.logical.edges.find(({ id }) => id === selection.id) ?? {};
+        const target = [selection.id, from, composition.itemOf.get(frame.graph.logicalStart)]
+          .map(id => items.find(item => item.id === id)).find(Boolean) ??
+          items.reduce((top, item) => !top || item.point[1] + item.offset < top.point[1] + top.offset ? item : top, null);
         if (target) {
-          const [px, py] = [x + target.points[0][0] * scale, y + target.points[0][1] * scale + target.offset];
+          const [px, py] = [x + target.point[0] * scale, y + target.point[1] * scale + target.offset];
           surface.viewport.scrollLeft = Math.max(0, px - surface.viewport.clientWidth / 2);
           surface.viewport.scrollTop = Math.max(0, py - visibleHeight(surface) / 3);
         }
         surface.scrolled = true;
       }
-      paintRows(surface, { x, y, scale }, width, height, obstacles, lines, required);
+      paintRows(surface, { x, y, scale }, width, height, obstacles, lines, required, fills);
+      orderControls(surface);
       return;
     }
     labels.sort((a, b) => a.priority - b.priority);
-    for (const { label: item, x: labelX, y: labelY, anchorX, anchorY } of
-        visibleLabels(labels, { x, y, scale }, width, height, obstacles, lines)) {
+    const placed = visibleLabels(labels, { x, y, scale }, width, height, obstacles, lines);
+    const loose = surface.loose && paintLoose(surface, { x, y, scale }, width, height, shapes, lines, labels, placed);
+    if (loose && sizeLoose(surface, height, loose)) {
+      paint(surface);
+      return;
+    }
+    for (const { label: item, x: labelX, y: labelY, anchorX, anchorY } of loose?.shown ?? placed) {
       if (item.glyph && item.width <= 96 &&
           !item.glyph.points.some(([x, y]) => Math.hypot(anchorX - x, anchorY - y) * scale < 10)) {
         if (!item.glyph.leader) {
@@ -1134,6 +1577,227 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         `translate(${labelX} ${labelY}) scale(${1 / scale}) translate(${-item.x} ${-item.y})`);
       item.label.removeAttribute("data-label-hidden");
     }
+    orderControls(surface);
+  }
+
+  // A logical layer without rows (П2–П4, В1, В4), over the usual places of its labels. A bad optional name gives way;
+  // each required node without a name takes the first clean place, else a key, else a key with a leader; then the names
+  // that gave way look for another place, and the other nodes take what is free. A group keeps a frame only where the frame holds its nodes, their names and its heading and
+  // meets no other text or node. Keys and groups without a frame are listed under the diagram. Returns the labels to
+  // show, the required nodes left without a name or a key, and the height of the list.
+  function paintLoose(surface, camera, width, height, obstacles, lines, labels, placed) {
+    const { x, y, scale } = camera, required = requiredObjects(), rows = [], leaders = [];
+    const logical = new Map(frame.graph.logical.nodes.map(node => [node.id, node])), wires = new Set(frame.graph.logical.edges.map(({ id }) => id));
+    const glyphs = new Map(surface.glyphs.map(glyph => [glyph.id, glyph])), discs = new Map(obstacles.filter(item => item.node).map(item => [item.owner, item.disc]));
+    const placer = rowPlacer({ width, height, obstacles, lines, frames: [], fills: [] });
+    // The size of a name depends on the selection and on the room of the canvas.
+    const variant = id => `${id === selection.id} ${surface.canvas.hasAttribute("data-roomy")}`;
+    const inkAt = ({ label, box }) => {
+      const ink = textInk(glyphs.get(label.id), label.label, glyphs.get(label.id).shownCaption, variant(label.id));
+      const [px, py] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+      return { left: px + ink.left, right: px + ink.right, top: py + ink.top, bottom: py + ink.bottom };
+    };
+    const nodeLabel = label => {
+      const [cx, cy, touch] = discs.get(label.id);
+      return { kind: "node", id: label.id, owner: label.id, center: [cx, cy], touch };
+    };
+    const kept = spot => {
+      const { label } = spot, ink = inkAt(spot);
+      if (logical.has(label.id)) return placer.keep(nodeLabel(label), ink);
+      if (wires.has(label.id) && placer.keep({ kind: "wire", id: label.id }, ink)) return true;
+      // A required wire and the physical layer keep their usual places, which the other texts leave free.
+      return (!wires.has(label.id) || required.has(label.id)) && placer.verify({ key: true }, ink);
+    };
+    const shown = placed.filter(spot => required.has(spot.label.id) && kept(spot));
+    const named = new Set(shown.map(({ label }) => label.id));
+    const show = (label, text, spot) => {
+      const glyph = glyphs.get(label.id);
+      if (glyph.shownCaption !== text) {
+        label.label.firstChild.nodeValue = glyph.shownCaption = text;
+        glyph.textWidth = undefined;
+      }
+      shown.push({ label, box: spot.box, x: (spot.x - x) / scale, y: (spot.y - y - label.offset) / scale });
+      named.add(label.id);
+      if (!spot.leader) return;
+      if (glyph.leader?.localName !== "line") {
+        glyph.leader?.remove();
+        glyph.leader = svgElement("line", { class: "topology-row-leader", "aria-hidden": "true" });
+        glyph.svg.insertBefore(glyph.leader, glyph.label);
+      }
+      const [[x1, y1], [x2, y2]] = spot.leader.map(([px, py]) => [(px - x) / scale, (py - y - glyph.offset) / scale]);
+      for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) glyph.leader.setAttribute(name, value);
+      glyph.leader.removeAttribute("hidden");
+      leaders.push({ id: label.id, box: bounds(spot.leader) });
+    };
+    const text = (label, value) => ({ ...nodeLabel(label), ink: textInk(glyphs.get(label.id), label.label, value, variant(label.id)) });
+    const missed = [], placeRequired = label => {
+      const glyph = glyphs.get(label.id), key = String(rows.length + 1), name = placer.place({ ...text(label, glyph.caption), required: true });
+      const spot = name ?? placer.place({ ...text(label, key), key: true }) ?? placer.led(text(label, key));
+      if (spot) show(label, name ? glyph.caption : key, spot);
+      if (name) return;
+      if (!spot) missed.push(label.id);
+      rows.push(element("li", spot ? { "data-key": key } : {}, ...spot ? [element("span", { class: "topology-key-mark" }, key), " "] : [], glyph.item.label));
+    };
+    const open = wanted => labels.filter(label => logical.has(label.id) && !named.has(label.id) && !missed.includes(label.id) && wanted(label));
+    // The required nodes that earlier attempts left without a key go before the optional names, the others after them.
+    const first = [...surface.sized?.first ?? []];
+    open(({ id }) => first.includes(id)).sort((a, b) => first.indexOf(a.id) - first.indexOf(b.id)).forEach(placeRequired);
+    const moved = [];
+    for (const spot of placed.filter(({ label }) => !required.has(label.id))) {
+      if (!kept(spot)) moved.push(spot.label);
+      else {
+        shown.push(spot);
+        named.add(spot.label.id);
+      }
+    }
+    open(({ id }) => required.has(id)).forEach(placeRequired);
+    for (const label of moved) {
+      const caption = glyphs.get(label.id).shownCaption, ink = textInk(glyphs.get(label.id), label.label, caption, variant(label.id));
+      const spot = placer.place(logical.has(label.id) ? { ...text(label, caption), moved: true }
+        : { kind: "wire", id: label.id, ink, route: lines.find(({ id }) => id === label.id).points, moved: true });
+      if (spot) show(label, caption, spot);
+    }
+    for (const label of open(({ id }) => !required.has(id))) {
+      const spot = placer.place(text(label, glyphs.get(label.id).caption));
+      if (spot) show(label, glyphs.get(label.id).caption, spot);
+    }
+    // Frames lie in the plan: the smallest plan rectangle around what the group must hold, drawn as its projection.
+    const project = surface.id === "isometric" ? planes.logical.project : point => point, origin = project([0, 0]);
+    const axes = { x: project([1, 0]).map((value, axis) => value - origin[axis]), y: project([0, 1]).map((value, axis) => value - origin[axis]) };
+    const around = box => {
+      const plan = bounds([[box.left, box.top], [box.right, box.top], [box.right, box.bottom], [box.left, box.bottom]]
+        .map(([px, py]) => unproject(axes, [(px - x) / scale - origin[0], (py - y) / scale - origin[1]])));
+      return { plan, corners: [[plan.left, plan.top], [plan.right, plan.top], [plan.right, plan.bottom], [plan.left, plan.bottom]].map(project) };
+    };
+    const union = boxes => ({ left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
+      top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom)) });
+    const pieces = [...[...discs].map(([id, [cx, cy, r]]) => ({ id, box: labelBox(cx, cy, r + 2, r + 2) })),
+      ...shown.map(({ label, box }) => ({ id: label.id, box })), ...leaders];
+    const ends = id => {
+      const { from, to } = glyphs.get(id).item;
+      return (from === undefined ? [id] : [from, to]).map(end => logical.get(end)?.group);
+    };
+    const framed = [];
+    for (const item of surface.loose) {
+      const own = union(pieces.filter(({ id }) => logical.has(id) && ends(id)[0] === item.key).map(({ box }) => box));
+      // The label of a wire that leaves the group may lie on its frame, as over declared rows.
+      const foreign = pieces.filter(({ id }) => !ends(id).includes(item.key)), room = item.fold ? controlSize : 0, half = (measure(surface, item.heading) + room) / 2;
+      const middle = (own.left + own.right) / 2, sides = [own.left + half, middle, own.right - half];
+      const levels = [own.top + 9, (own.top + own.bottom) / 2, own.bottom - 7];
+      let found = null;
+      const spot = placer.place({ kind: "heading", id: item.key, required: true, ink: { left: -half, right: half, top: -9, bottom: 7 },
+        slots: [...[own.top - 9, own.bottom + 12].flatMap(at => sides.map(side => [side, at])),
+          ...[own.left - half - 4, own.right + half + 4].flatMap(side => levels.map(at => [side, at]))],
+        accept(box) {
+          found = around(union([own, box]));
+          const drawn = found.corners.map(([px, py]) => [x + px * scale, y + py * scale]);
+          return drawn.every(([px, py]) => px >= 1 && px <= width - 1 && py >= 1 && py <= height - 1) &&
+            !framed.some(({ plan }) => overlaps(plan, found.plan)) && !foreign.some(({ box }) => boxMeets(box, drawn));
+        } });
+      for (const part of [item.path, item.label, item.fold]) part?.toggleAttribute("data-label-hidden", !spot || part === item.fold && composition.locked.has(item.key));
+      if (!spot) {
+        rows.push(element("li", {}, element("button", { class: "object-link", type: "button", "data-list": `group:${item.key}` }, item.heading),
+          ...item.fold && !composition.locked.has(item.key)
+            ? [element("button", { class: "action", type: "button", "data-fold": item.key, "aria-label": `Collapse ${item.heading}` }, "Collapse")] : []));
+        continue;
+      }
+      framed.push(found);
+      const at = ([px, py]) => [(px - x) / scale, (py - y) / scale];
+      item.path.setAttribute("d", `M ${found.corners.map(point => point.join(" ")).join(" L ")} Z`);
+      item.label.setAttribute("transform", place(at([spot.x + room / 2, spot.y]), scale));
+      item.fold?.setAttribute("transform", place(at([spot.x - half + room / 2, spot.y]), scale));
+    }
+    // A list painted again keeps the focus on the same control.
+    const active = surface.keyList.contains(document.activeElement) ? document.activeElement : null;
+    surface.keyList.replaceChildren(...rows);
+    surface.keyList.hidden = !rows.length;
+    fitList(surface.keyList);
+    if (active) (surface.keyList.querySelector(controlSelector(active.dataset)) ?? surface.canvas).focus({ preventScroll: true });
+    return { shown, missed, list: rows.length ? surface.keyList.getBoundingClientRect().height : 0 };
+  }
+
+  // The canvas of a layer without rows and the list of its keys share the visible area (В1). The canvas keeps its usual
+  // height while every required node has a name or a key and the whole list is in sight; otherwise it tries all the
+  // list leaves when only its first rows stay in sight, and what the whole list leaves. At each height the nodes left
+  // without a key go first in the next attempt. The attempts are made once for a selection in a drawing; the one with
+  // the fewest such nodes and then the least of the list out of sight stays, and what does not fit scrolls. True when
+  // the canvas is to be painted again.
+  function sizeLoose(surface, height, { missed, list }) {
+    const { canvas, viewport, keyList, id } = surface, state = `${selection.id} ${viewport.clientWidth}`;
+    const room = Math.min(visibleHeight(surface), visibleBottom() - viewport.getBoundingClientRect().top);
+    if (surface.sized?.state !== state) surface.sized = { state, tried: [], first: new Set(), done: false };
+    const { sized } = surface, { tried, first } = sized;
+    if (!sized.done && cameras[id].intent !== "manual") {
+      const hidden = Math.max(0, height + list - room), at = value => tried.filter(item => Math.abs(item.height - value) < 2).length;
+      tried.push({ height, first, missed: missed.length, hidden });
+      const rest = missed.filter(node => !first.has(node));
+      const other = [room - Math.min(list, listFloor), room - list].find(value => value >= 160 && !at(value));
+      let next = null;
+      if (rest.length && at(height) < 8) next = { height, first: new Set([...rest, ...first]) };
+      else if ((missed.length || hidden) && other && tried.length < 16) next = { height: other, first };
+      else {
+        sized.done = true;
+        next = tried.reduce((best, item) => (item.missed - best.missed || item.hidden - best.hidden) < 0 ? item : best);
+      }
+      sized.first = next.first;
+      if (Math.abs(next.height - height) >= 1 || next.first !== first) {
+        canvas.style.height = `${next.height}px`;
+        return true;
+      }
+    }
+    const shown = Math.min(list, Math.max(listFloor, room - height));
+    fitList(keyList, shown);
+    viewport.style.maxHeight = `${Math.max(120, room - shown)}px`;
+    return false;
+  }
+
+  // Tab reaches every control on the canvas, also past the visible part of a scrolled one, which then scrolls to it;
+  // a control the camera has moved off the canvas or whose text is hidden takes no Tab. Link bands keep their own order.
+  function orderControls(surface) {
+    const canvas = surface.canvas.getBoundingClientRect();
+    const seen = [...surface.scene.querySelectorAll('[role="button"]:not(.topology-band-control)')].map(item => {
+      const box = item.getBoundingClientRect();
+      return [item, box.width > 0 && overlaps(box, canvas) && !item.closest("[data-label-hidden], [data-band-hidden]")];
+    });
+    for (const [item, on] of seen) item.setAttribute("tabindex", on ? "0" : "-1");
+  }
+
+  // The control with the same purpose after the drawing or a list is made again.
+  const controlSelector = dataset => {
+    const name = ["fold", "lines", "list"].find(name => dataset[name] !== undefined);
+    return `[data-${name}="${CSS.escape(dataset[name])}"]`;
+  };
+  const shownControls = (holder, selector) => [...holder.querySelectorAll(selector)].filter(item =>
+    item.matches('[role="button"], button') && item.getClientRects().length && !item.closest("[data-label-hidden], [data-band-hidden]"));
+
+  // The control focused before the surface was drawn again takes the focus back, on the canvas or in the list under it;
+  // a fold control without a place leaves it to the heading of its group, and at last to the canvas.
+  function returnFocus(surface) {
+    const { focusControl: dataset, figure, canvas } = surface;
+    surface.focusControl = null;
+    if (!dataset || document.activeElement && document.activeElement !== document.body) return;
+    const group = dataset.fold === undefined ? [] : shownControls(figure, controlSelector({ list: `group:${dataset.fold}` }));
+    (shownControls(figure, controlSelector(dataset))[0] ?? group[0] ?? canvas).focus({ preventScroll: true });
+  }
+
+  // Brings the focused control of a canvas into the window by scrolling inside it, and a canvas the person has moved
+  // also by its camera; the scale stays.
+  function scrollToFocus(surface) {
+    const { canvas, viewport, id } = surface, target = document.activeElement;
+    if (target === canvas || !canvas.contains(target)) return;
+    const shift = () => {
+      const own = target.getBoundingClientRect(), view = viewport.getBoundingClientRect();
+      const along = (low, high, from, to) => low < from || high - low > to - from ? low - from : Math.max(0, high - to);
+      return [along(own.left - 8, own.right + 8, view.left, view.left + viewport.clientWidth),
+        along(own.top - 8, own.bottom + 8, view.top, view.top + viewport.clientHeight)];
+    };
+    const [dx, dy] = shift();
+    viewport.scrollLeft += dx;
+    viewport.scrollTop += dy;
+    const rest = shift(), camera = cameras[id];
+    if (camera?.intent !== "manual" || !rest.some(value => Math.abs(value) > 1)) return;
+    cameras[id] = { ...camera, center: camera.center.map((value, axis) => value + rest[axis] / camera.scale) };
+    paint(surface);
   }
 
   function scrollerOf() {
@@ -1163,6 +1827,20 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return surface.widths.get(key);
   }
 
+  // The ink rectangle of a text about its anchor in screen px, as the browser lays it out (baseline included).
+  function textInk(holder, element, text, variant = false) {
+    holder.inks ??= new Map();
+    const key = `${variant}\n${text}`;
+    if (!holder.inks.has(key)) {
+      const drawn = element.firstChild.nodeValue;
+      element.firstChild.nodeValue = text;
+      const box = element.getBBox(), ax = Number(element.getAttribute("x")), ay = Number(element.getAttribute("y"));
+      holder.inks.set(key, { left: box.x - ax, right: box.x + box.width - ax, top: box.y - ay, bottom: box.y + box.height - ay });
+      element.firstChild.nodeValue = drawn;
+    }
+    return holder.inks.get(key);
+  }
+
   // A node caption once its holder heading is shown: the levels that heading names are dropped (П2).
   const shortCaption = node => node.within && node.label.startsWith(`${node.within}/`)
     ? node.label.slice(node.within.length + 1) : node.label;
@@ -1190,22 +1868,26 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     for (const node of graph.nodes) if (node.group) members.set(node.group, (members.get(node.group) ?? 0) + 1);
     const captions = wireCaptions(graph.edges);
     const affected = graph.edges.flatMap((edge, index) => edge.affected ? [captions[index]] : []);
+    // Beside signs a heading keeps room for the control that folds its group. The detailed layout has none for it: there
+    // the control takes what the names leave free (В2).
+    const heading = key => measure(surface, graph.groups.get(key).heading) + (composition.folded.size && composition.foldable.has(key) ? controlSize : 0);
     const metrics = {
-      axes: rowAxes[iso ? "isometric" : "plan"], groups: graph.groups,
+      axes: rowAxes[iso ? "isometric" : "plan"], heading, selection, lined: lined[id],
       // A node keeps its short caption only inside a drawn frame, a group of two or more (В4).
       measure: text => measure(surface, text),
       caption: node => measure(surface, members.get(nodes.get(node).group) > 1 ? shortCaption(nodes.get(node)) : nodes.get(node).label),
     };
-    const layout = rowLayout({ ...graph, mode: frame.mode }, placements.logical.parts, metrics,
+    const folded = composition.folded.size > 0, mapGeometry = folded ? mapOverview : mapRows;
+    const layout = folded ? overviewLayout({ ...graph, mode: frame.mode }, composition, foldedPlan, metrics, { width: width - pad }) : rowLayout({ ...graph, mode: frame.mode }, placements.logical.parts, metrics,
       // Affected links are required in every state of the frame, so their names are reserved before Fit: a line
       // each, and corridors that hold the longest beside the arrows and marks at both ends.
       { width: width - pad, visible: visible - pad - below, base: base - pad - below, lines: affected.length,
         wire: Math.max(0, ...affected.map(caption => measure(surface, caption, surface.wireRuler))) + 2 * (labelPad + sideGap) });
-    let geometry = iso ? mapRows(layout, point => isometric(point).map(value => value / scale)) : layout;
+    let geometry = iso ? mapGeometry(layout, point => isometric(point).map(value => value / scale)) : layout;
     const box = bounds(geometry.extent);
     if (iso) {
       const [dx, dy] = [-(box.left + box.right) / 2, -box.top];
-      geometry = mapRows(geometry, ([px, py]) => [px + dx, py + dy]);
+      geometry = mapGeometry(geometry, ([px, py]) => [px + dx, py + dy]);
       geometry.box = { left: box.left + dx, right: box.right + dx, top: 0, bottom: box.bottom - box.top };
       planes = { logical: geometry, physical: physical && projectPlane(placements.physical, geometry.box.bottom + 18) };
     }
@@ -1215,13 +1897,47 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return { geometry, scale, width, nodes };
   }
 
+  // The heading of a frame opens the list of its group; beside it stands the control that folds the group.
+  function frameHeading(key, heading) {
+    return { label: svgElement("text", { class: "topology-label topology-heading", x: 0, y: 0, role: "button", tabindex: "0",
+      "data-list": `group:${key}`, "aria-haspopup": "true", "aria-label": `Group ${heading}` }, heading),
+    fold: composition.foldable.has(key) ? foldControl(key, heading, true) : null };
+  }
+
+  function drawSigns(surface, geometry, unit) {
+    const roles = new Map();
+    for (const { role } of frame.graph.logical.nodes) if (!roles.has(role)) roles.set(role, roles.size);
+    surface.signs = { unit, signs: geometry.signs.map(item => drawSign(item, unit, roles)),
+      lines: geometry.lines.map(item => drawSummary(item, geometry.curves.get(item.id), composition, unit)),
+      bands: geometry.groupBands.map(item => drawGroupBand(item, unit)), geometry, paths: null };
+    return surface.signs;
+  }
+
+  // The frames of a layer without rows; paintLoose gives them their outline.
+  function looseFrames(surface, graph, group) {
+    surface.viewport.toggleAttribute("data-loose", true);
+    surface.loose = [...composition.members].filter(([, nodes]) => nodes.length > 1).map(([key]) => {
+      const { heading } = graph.groups.get(key);
+      const path = svgElement("path", { class: "topology-frame", "data-list": `group:${key}` }, svgElement("title", {}, heading));
+      group.append(path);
+      return { key, heading, path, ...frameHeading(key, heading) };
+    });
+    return surface.loose.flatMap(item => [item.label, item.fold].filter(Boolean));
+  }
+
   function draw(surface) {
     const { id, canvas, scene, connectors } = surface;
     const { width, height } = canvas.getBoundingClientRect();
     if (!width || !height || surface.groups.length) return;
     const shown = id === "isometric" ? layers : [id];
+    const folded = shown.includes("logical") && composition.folded.size > 0;
+    if (folded && !foldedPlan) {
+      const { logical, logicalStart } = frame.graph;
+      const parts = rowParts(logical.nodes, logical.edges, logicalStart);
+      foldedPlan = parts ? { parts } : foldedOrder(compose(logical, { overview: true }), logicalStart, orderRanks);
+    }
     for (const layer of shown) {
-      if (placements[layer]) continue;
+      if (placements[layer] || layer === "logical" && folded) continue;
       const graph = frame.graph[layer];
       const start = frame.graph[`${layer}Start`];
       // Declared rows are laid out for each surface and its size, so only their parts are kept here.
@@ -1234,7 +1950,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       aspects[layer] = aspect;
       placements[layer] = layoutTopology(graph.nodes, graph.edges, start, aspect, surface.focused);
     }
-    const rows = shown.includes("logical") && placements.logical.parts ? rowGeometry(surface) : null;
+    const rows = folded || shown.includes("logical") && placements.logical.parts ? rowGeometry(surface) : null;
     if (id === "isometric" && !planes) {
       const logical = projectPlane(placements.logical, 0);
       planes = { logical, physical: projectPlane(placements.physical, logical ? logical.box.bottom + 18 : 0) };
@@ -1242,7 +1958,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     const stacked = id === "isometric" && planes.logical && planes.physical;
     surface.rows = rows && { ...rows.geometry, width: rows.width, frames: [], bands: [] };
     for (const layer of shown) {
-      const graph = frame.graph[layer];
+      // Nodes and wires inside signs and under summary lines are not drawn one by one.
+      const graph = folded && layer === "logical" ? { ...frame.graph.logical, nodes: composition.nodes, edges: composition.edges } : frame.graph[layer];
       const geometry = id === "isometric" ? planes[layer] : layer === "logical" && rows ? rows.geometry : placements[layer];
       if (!geometry?.positions.size) continue;
       const offset = stacked && layer === "physical" ? planeGap : 0;
@@ -1253,16 +1970,17 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         group.append(svgElement("rect", { class: "topology-plane", x: left - 12, y: top - 4,
           width: right - left + 24, height: bottom - top + 8, rx: 5 }));
       }
-      const texts = [];
+      const texts = [], headings = [];
       if (rowGroup) {
         group.toggleAttribute("data-rows", true);
         const shape = points => `M ${points.map(point => point.join(" ")).join(" L ")} Z`;
         for (const item of geometry.frames) {
           const { heading } = graph.groups.get(item.key);
-          group.append(svgElement("path", { class: "topology-frame", d: shape(item.outline) }));
-          const label = svgElement("text", { class: "topology-label topology-heading", x: 0, y: 0 }, heading);
-          texts.push(label);
-          surface.rows.frames.push({ ...item, label, text: heading, offset });
+          group.append(svgElement("path", { class: "topology-frame", "data-list": `group:${item.key}`, d: shape(item.outline) },
+            svgElement("title", {}, heading)));
+          const { label, fold } = frameHeading(item.key, heading);
+          headings.push(label, ...fold ? [fold] : []);
+          surface.rows.frames.push({ ...item, label, fold, text: heading, offset });
         }
         const nodeNames = new Map(graph.nodes.map(node => [node.id, node.label]));
         const span = ids => `${nodeNames.get(ids[0])} … ${nodeNames.get(ids.at(-1))}`;
@@ -1288,6 +2006,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
           surface.rows.bands.push({ ...item, svg, control, ring, pad, labels: lines, offset });
         }
       }
+      const signs = geometry.overview ? drawSigns(surface, geometry, rows.scale) : null;
+      if (signs) group.append(...signs.bands.map(band => band.fill));
+      if (!rowGroup && layer === "logical") headings.push(...looseFrames(surface, graph, group));
       const bundles = bundleEdges(graph.edges);
       const captions = wireCaptions(graph.edges, surface.focused && planLayers === "active" ? 22 : 28, bundles);
       const frameOf = new Map(rowGroup ? geometry.frames.flatMap(item => item.members.map(member => [member, item.key])) : []);
@@ -1313,12 +2034,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         const point = geometry.positions.get(node.id);
         add(node, drawNode(node, point, names[index], hit), true, [point], { caption: names[index] });
       });
-      group.append(...texts);
+      if (signs) group.append(...signs.bands.map(band => band.svg), ...signs.lines.map(line => line.svg), ...signs.signs.map(sign => sign.svg));
+      group.append(...texts, ...headings);
       surface.groups.push({ id: layer, graph, geometry, svg: group, offset, rows: rowGroup });
     }
     scene.replaceChildren(connectors, ...surface.groups.map(group => group.svg));
-    // A canvas with band controls is a group of them; any other stays one image.
-    canvas.setAttribute("role", surface.rows?.bands.length ? "group" : "img");
+    // A canvas with controls is a group of them; any other stays one image.
+    canvas.setAttribute("role", scene.querySelector('[role="button"]') ? "group" : "img");
     // The control focused before the canvas was drawn again takes the focus back, or the canvas when its band is
     // gone, unless the focus has moved on meanwhile.
     if (surface.focusBand && (!document.activeElement || document.activeElement === document.body)) {
@@ -1389,7 +2111,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   // then the other wires, each optional one on a clean place only. A required label without a place gets a numbered
   // key in the window, the part of the canvas seen above its open list.
   // A node keeps its short caption only while its heading is shown, so placement repeats when a heading is not.
-  function paintRows(surface, camera, width, height, obstacles, lines, required) {
+  function paintRows(surface, camera, width, height, obstacles, lines, required, plates) {
     const { x, y, scale } = camera;
     const { rows, viewport } = surface;
     const screen = ([px, py], offset) => [x + px * scale, y + py * scale + offset];
@@ -1418,19 +2140,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (across <= 0 || down <= 0) return [];
       return Array.from({ length: 32 * 32 }, (_, i) => [left + across * (i % 32 + .5) / 32, top + down * (Math.floor(i / 32) + .5) / 32]);
     };
-    // The ink rectangle of a text about its anchor in screen px, as the browser lays it out (baseline included).
-    const textInk = (holder, element, text, variant = false) => {
-      holder.inks ??= new Map();
-      const key = `${variant}\n${text}`;
-      if (!holder.inks.has(key)) {
-        element.firstChild.nodeValue = text;
-        const box = element.getBBox(), ax = Number(element.getAttribute("x")), ay = Number(element.getAttribute("y"));
-        holder.inks.set(key, { left: box.x - ax, right: box.x + box.width - ax, top: box.y - ay, bottom: box.y + box.height - ay });
-      }
-      return holder.inks.get(key);
-    };
     const inkWidth = ink => ink.right - ink.left;
-    const texts = [...rows.frames.map(item => item.label), ...rows.bands.flatMap(band => [...band.labels, band.ring, band.pad])];
+    const texts = [...rows.frames.flatMap(item => [item.label, ...item.fold ? [item.fold] : []]), ...rows.bands.flatMap(band => [...band.labels, band.ring, band.pad])];
     for (const text of texts) text.toggleAttribute("data-label-hidden", true);
     const outwardOf = glyph => {
       const out = glyph.rows && rows.outward.get(glyph.id);
@@ -1471,6 +2182,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         ink: textInk(glyph, glyph.label, text, current), inkOf: key => textInk(glyph, glyph.label, key, current),
         // A wire label and its key are tried along the whole route, a leader also from its bends.
         route: glyph.node ? null : glyph.chords.map(point => screen(point, glyph.offset)),
+        // Beside signs a node has its name's own room under its lines.
+        slots: glyph.node && rows.names?.has(glyph.id) ? [screen(rows.names.get(glyph.id), glyph.offset)] : undefined,
         // Its chords are the drawn axis on declared rows and on a straight wire; elsewhere they follow a curve.
         drawn: glyph.node ? null : glyph.drawn,
         // Text and leaders start on the rim of a node or on the wire axis.
@@ -1501,11 +2214,17 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       // so long as it meets its own frame and no other.
       const straddle = list => [...list, ...list.map(([x, y, i]) => [x, y - 9, `${i} up`])];
       const headings = rows.frames.map(item => {
-        const ink = textInk(item, item.label, item.text);
+        // Beside signs the control of the group stands before its heading and shares its place.
+        const fold = surface.signs && item.fold;
+        const inkOf = text => {
+          const { left, ...ink } = textInk(item, item.label, text);
+          return { ...ink, left: left - (fold ? controlSize : 0) };
+        };
+        const ink = inkOf(item.text);
         const width = Math.max(inkWidth(ink), ...rows.bands.filter(band => band.block === item.key)
           .flatMap(band => band.labels.map((element, index) => inkWidth(textInk(band, element, band.lines[index])))));
         return { kind: "heading", id: item.key, block: item.key, line: 0, element: item.label, text: item.text,
-          offset: item.offset, required: true, ink, inkOf: key => textInk(item, item.label, key),
+          offset: item.offset, required: true, ink, inkOf, fold,
           slots: straddle(item.rows.flatMap(outline => whole(slots(outline.map(point => screen(point, item.offset)), 0, item.lines,
             inkWidth(ink) / 2), ink, width, item.lines, outlines.get(item.key)))),
           meets: outlines.get(item.key), frameKey: item.key };
@@ -1552,7 +2271,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     // optional text. Last the first line of each open band, its short form or its key, so it takes no place of any
     // name (В2); a band with no place for any of them has no control until it is painted again with one.
     // Closed bands keep their fill free of text.
-    const fills = rows.bands.filter(band => !band.open).map(band => band.outline.map(point => screen(point, band.offset)));
+    const fills = [...plates, ...rows.bands.filter(band => !band.open).map(band => band.outline.map(point => screen(point, band.offset)))];
     function placeAll(shortened, window) {
       const placer = rowPlacer({ width, height, obstacles, lines, frames, fills, window });
       const placed = [], keys = [], chosen = new Map();
@@ -1581,6 +2300,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const { mandatory, texts, optional, opened } = labels(shortened);
       for (const label of mandatory.filter(label => label.kind !== "wire")) if (!put(label)) keyFor(label, label.full);
       for (const label of texts.filter(label => !put(label))) keyFor(label, label.text);
+      // Beside signs the layout keeps a place for every node name, which the names of wires leave free.
+      const reserved = new Set(optional.filter(label => label.slots && put(label)));
       // A required wire's name and key are variants of one label, chosen together; a key is asked for with the next
       // free number and measured in the face of its label.
       const wires = mandatory.filter(label => label.kind === "wire");
@@ -1608,7 +2329,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         keys.push([text, variant.full]);
         placed.push([{ ...variant, text }, spot]);
       }
-      for (const label of optional) put(label);
+      for (const label of optional) if (!reserved.has(label)) put(label);
       // Without room for the whole line an open band shows its rows as `2 × 4` there, and only then a key. When the
       // camera has moved those places off the canvas, both are tried over what is left of its frame, or of its block
       // when it has none: first in the window, then on the rest of the canvas.
@@ -1622,7 +2343,18 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
           slots: [window, { left: 0, top: 0, right: width, bottom: height }].flatMap(area => placesIn(frame, area)) };
         if (!put(moved)) keyFor(moved, label.text);
       }
-      return { placed, keys, missed };
+      // Last the controls that fold the groups, each beside its heading, else over the edge of its frame, past every
+      // text. The list of the group has the same action, also where no place is left.
+      const folds = surface.signs ? [] : placed.filter(([label]) => label.kind === "heading" && !label.key).flatMap(([label, spot]) => {
+        const { fold } = rows.frames.find(item => item.key === label.id), outline = outlines.get(label.id);
+        if (!fold || composition.locked.has(label.id)) return [];
+        const ink = { left: -7, right: 7, top: -7, bottom: 7 }, y = (spot.box.top + spot.box.bottom) / 2;
+        const edges = outline.flatMap((a, index) => Array.from({ length: 16 }, (_, i) => interpolate(a, outline[(index + 1) % 4], i / 16)));
+        const button = { kind: "heading", id: label.id, ink, slots: [[spot.box.left - 9, y], [spot.box.right + 9, y], ...edges], meets: outline, frameKey: label.id };
+        const at = placer.place(button) ?? placer.place({ ...button, required: true });
+        return at ? [{ fold, at, offset: label.offset }] : [];
+      });
+      return { placed, keys, missed, folds };
     }
     // The window is the canvas seen in the viewport above the list, within the visible area where the viewport
     // starts; a key outside it has no visible pair.
@@ -1657,6 +2389,11 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       result = settle(window);
       list = showList(result.keys);
     }
+    const putFold = (fold, at, offset) => {
+      fold.setAttribute("transform", place([(at[0] - x) / scale, (at[1] - y - offset) / scale], scale));
+      fold.removeAttribute("data-label-hidden");
+    };
+    for (const { fold, at, offset } of result.folds) putFold(fold, [at.x, at.y], offset);
     for (const [label, spot] of result.placed) {
       const { offset } = label;
       // A band caption sets each line at its own anchor in the block: centred, its letters at its top in the block.
@@ -1670,6 +2407,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         text.removeAttribute("data-label-hidden");
       }
       if (label.glyph) label.glyph.shownCaption = label.text;
+      if (label.fold && !composition.locked.has(label.id)) {
+        putFold(label.fold, [spot.x + label.ink.left + controlSize / 2, (spot.box.top + spot.box.bottom) / 2], offset);
+      }
       if (label.band) {
         // The focus ring of a band control and the pad under the wires that takes a pointer between its letters
         // follow the place its text takes, with the halo.
@@ -1774,7 +2514,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       viewport, keyList, empty);
     panels.append(figure);
     const surface = { id, figure, canvas, viewport, keyList, ruler, wireRuler, widths: new Map(), scene, connectors, tools, empty,
-      key, keyItems, groups: [], glyphs: [], rows: null, expanded: new Set() };
+      key, keyItems, groups: [], glyphs: [], rows: null, signs: null, loose: null, sized: null, expanded: new Set() };
     let drag;
 
     function adjust(action, x = 0, y = 0, signalIntent = true) {
@@ -1806,7 +2546,28 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       else band.svg.setAttribute("data-expanded", "true");
       paint(surface);
     }
+    // The controls of signs, lines, frames and group bands (С3а, С4); true when the target was one.
+    function act(target) {
+      const item = target.closest("[data-fold], [data-lines], [data-list]");
+      if (!item || item.closest("[data-object-id]")) return false;
+      const { fold, lines, list: id } = item.dataset;
+      if (fold !== undefined) toggleGroup(fold);
+      else if (lines !== undefined) {
+        toggleLines(surface, lines);
+      } else openList(id);
+      return true;
+    }
+    canvas.addEventListener("focusin", ({ target }) => {
+      if (target !== canvas && target.matches(":focus-visible")) scrollToFocus(surface);
+    }, { signal });
+    keyList.addEventListener("click", event => { act(event.target); }, { signal });
+    keyList.addEventListener("scroll", () => showMore(keyList), { signal, passive: true });
     canvas.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target !== canvas && !event.target.closest(".topology-band-control")) {
+        event.preventDefault();
+        if (!event.repeat) act(event.target);
+        return;
+      }
       if ((event.key === "Enter" || event.key === " ") && event.target.closest(".topology-band-control")) {
         event.preventDefault();
         if (!event.repeat) toggleBand(event.target.closest(".topology-band-control").dataset.band);
@@ -1846,6 +2607,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         toggleBand(band.dataset.band);
         return;
       }
+      if (act(event.target)) return;
       const id = event.target.closest("[data-object-id]")?.getAttribute("data-object-id");
       if (id) onSelect?.(keyRef(id), canvas);
     }, { signal });
@@ -1859,7 +2621,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return surface;
   }
 
-  function clearSurface(surface) {
+  function clearSurface(surface, keepScroll = false) {
+    surface.keep = keepScroll && surface.signs ? [surface.viewport.scrollLeft, surface.viewport.scrollTop] : null;
     // A band opened on this frame stays open when the rows are laid out again, and its focused control is focused
     // again once drawn.
     for (const band of surface.rows?.bands ?? []) {
@@ -1867,15 +2630,18 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       else surface.expanded.delete(band.key);
       if (band.control === document.activeElement) surface.focusBand = band.key;
     }
+    const active = document.activeElement;
+    if (active !== surface.canvas && (surface.canvas.contains(active) || surface.keyList.contains(active)) && !surface.focusBand) surface.focusControl = active.dataset;
     surface.groups = [];
     surface.glyphs = [];
-    surface.rows = null;
+    surface.rows = surface.signs = surface.loose = surface.sized = null;
     surface.scrolled = false;
     surface.canvas.style.removeProperty("width");
     surface.canvas.style.removeProperty("height");
     surface.viewport.style.removeProperty("max-height");
-    surface.viewport.toggleAttribute("data-rows", false);
+    for (const name of ["data-rows", "data-loose"]) surface.viewport.toggleAttribute(name, false);
     surface.keyList.replaceChildren();
+    fitList(surface.keyList);
     surface.keyList.hidden = true;
     surface.scene.replaceChildren();
     surface.connectors.replaceChildren();
@@ -1936,6 +2702,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
         }
         draw(surface);
         paint(surface);
+        returnFocus(surface);
       }
     }
     unplaced.hidden = !visibleLayers().includes("physical") || !unplaced.childElementCount;
@@ -1966,6 +2733,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     message.textContent = message.hidden ? "" : "The selected object is available in details.";
   }
 
+  // Whether a box of the drawing lies in the visible part of its scrolled canvas.
+  function inWindow({ canvas, viewport }, box, { scale, center: [cx, cy] }) {
+    const { width, height } = canvas.getBoundingClientRect();
+    const left = width / 2 + (box.left - cx) * scale - viewport.scrollLeft, top = height / 2 + (box.top - cy) * scale - viewport.scrollTop;
+    return left >= 0 && top >= 0 && left + (box.right - box.left) * scale <= viewport.clientWidth &&
+      top + (box.bottom - box.top) * scale + box.extra <= viewport.clientHeight;
+  }
+
   function revealSelection({ preserveVisible = false } = {}) {
     if (reveal.disabled) return;
     for (const surface of surfaces.values()) {
@@ -1973,6 +2748,15 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       const box = boxFor(surface, selection);
       const current = cameras[surface.id];
       if (!box || !current) continue;
+      if (surface.signs) {
+        // The overview keeps its scale and scrolls to the selection.
+        if (preserveVisible && inWindow(surface, box, current)) continue;
+        if (current.intent !== "manual") delete cameras[surface.id];
+        else cameras[surface.id] = { ...current, center: [(box.left + box.right) / 2, (box.top + box.bottom) / 2] };
+        surface.scrolled = false;
+        paint(surface);
+        continue;
+      }
       const { width, height } = surface.canvas.getBoundingClientRect();
       if (!width || !height) continue;
       if (preserveVisible) {
@@ -1983,27 +2767,48 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
             (box.bottom - y) * scale + bottomOffset <= height / 2 - 12) continue;
       }
       const overview = !surface.dense && (!surface.focused || surface.glyphs.length <= 16) &&
-        surface.groups.every(({ id }) => !placements[id].crowdedBundles);
+        surface.groups.every(({ id }) => !placements[id]?.crowdedBundles);
       if (overview) delete cameras[surface.id];
       else cameras[surface.id] = { intent: "reveal", target: selection };
       paint(surface);
     }
   }
 
-  function applyFrame(next, { reset = false, saved, ref = selected, reveal = false } = {}) {
-    const nextKey = layoutKey(next);
+  // The frame with the layout start it is drawn from. A frame with an overview keeps the start it was entered with, so
+  // another demand moves only the marks (С6); a saved view brings its own.
+  function settled(next, { reset = false, saved } = {}) {
+    const known = [saved, reset ? null : { structure, starts: frame?.graph }].find(item => item?.structure === structureKey(next));
+    if (!known || !wide(next)) return next;
+    const { logicalStart, physicalStart } = known.starts;
+    return { ...next, graph: { ...next.graph, logicalStart, physicalStart } };
+  }
+
+  // `saved` holds the cameras of the same layout, `groups` the snapshot they came from, with its group decisions.
+  function applyFrame(next, { reset = false, saved, groups, ref = selected, reveal = false } = {}) {
+    const nextKey = layoutKey(next), nextStructure = structureKey(next);
+    const newCase = frame?.source !== next.source;
+    if (groups?.structure === nextStructure) grouping = groups.grouping;
+    else if (reset || structure !== nextStructure) grouping = { overview: wide(next), choices: new Map() };
+    const sameObjects = structure === nextStructure;
+    structure = nextStructure;
     // A frame with the same layout has the same bands, so they keep their state; another layout starts closed.
     const relayout = reset || key !== nextKey;
     if (relayout) {
       placements = {};
       aspects = { ...saved?.aspects };
-      planes = null;
+      planes = foldedPlan = null;
       cameras = { ...saved?.cameras };
+      lined = structuredClone(saved?.lined ?? noLines);
     }
     key = nextKey;
     frame = next;
-    demandEnds = new Set(next.demandEnds.map(address => objectKey("node", address)));
+    demandEnds = new Set([...next.sources, ...next.destinations].map(address => objectKey("node", address)));
     setSelection(frame.index.objects.has(ref && refKey(ref)) ? ref : null);
+    // Sizes of signs follow the counts of the frame, so the isometric planes are projected again.
+    if (recompose() || composition.folded.size) {
+      planes = null;
+      if (!saved) forgetFit();
+    }
     if (saved) {
       for (const [id, camera] of Object.entries(cameras)) {
         if (camera.intent === "reveal") {
@@ -2012,7 +2817,7 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       }
     }
     for (const surface of surfaces.values()) {
-      clearSurface(surface);
+      clearSurface(surface, !relayout);
       if (relayout) surface.expanded.clear();
     }
     const active = document.activeElement;
@@ -2021,6 +2826,14 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       item.kind === "Node" && item.value.is_leaf && item.value.site === null).map(({ id, label }) =>
       element("button", { class: "action", type: "button", "data-unplaced": id }, `Unplaced node ${label}`)));
     display();
+    showSummary();
+    list.setEffects(next.effects);
+    // A list belongs to its frame: another frame closes it, another case of the same frame is read again.
+    if (list.id !== null && (newCase || !sameObjects)) {
+      const request = sameObjects && listRequest(list.id);
+      if (request) list.refresh(request);
+      else list.close();
+    }
     if (reveal) revealSelection({ preserveVisible: true });
     if (unplacedId) {
       const next = [...unplaced.children].find(button => button.dataset.unplaced === unplacedId);
@@ -2045,7 +2858,13 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
   signal.addEventListener("abort", () => resize.disconnect(), { once: true });
 
   return {
-    render(next, { reset = false } = {}) { applyFrame(next, { reset }); },
+    render(next, { reset = false } = {}) { applyFrame(settled(next, { reset }), { reset }); },
+    // The full list of causes, read apart from the frame when its reply was shortened.
+    setCauses(causes, causeList) {
+      frame = { ...frame, causes, causeList };
+      showSummary();
+      for (const surface of surfaces.values()) if (!surface.figure.hidden) paint(surface);
+    },
     show(next) { return changeView(next); },
     getView: () => ({ ...view }),
     select(ref, { reveal = false } = {}) {
@@ -2053,6 +2872,9 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       if (status === "invalid-ref" || status === "missing" || !frame) return status;
       if (!reveal && (ref && refKey(ref)) === selection.id) return status;
       setSelection(ref, status);
+      if (recompose()) relayoutLogical();
+      else if (linesMoved()) relayoutLogical(true);
+      showSummary();
       if (reveal) revealSelection({ preserveVisible: true });
       for (const surface of surfaces.values()) if (!surface.figure.hidden) paint(surface);
       return status;
@@ -2060,21 +2882,22 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     getCamera() {
       if (!frame) return null;
       const handle = {};
-      snapshotStore.set(handle, { key, aspects: { ...aspects }, cameras: { ...cameras } });
+      snapshotStore.set(handle, { key, aspects: { ...aspects }, cameras: { ...cameras }, lined: structuredClone(lined), structure,
+        grouping: { ...grouping, choices: new Map(grouping.choices) }, starts: frame.graph });
       return handle;
     },
-    restore({ frame: next = frame, view: nextView, ref, camera }) {
-      if (!validFrame(next)) return { status: "invalid-frame" };
+    restore({ frame: given = frame, view: nextView, ref, camera }) {
+      if (!validFrame(given)) return { status: "invalid-frame" };
       if (!validView(nextView)) return { status: "invalid-view" };
+      const saved = snapshotStore.get(camera), next = settled(given, { saved });
       const status = selectionStatus(next, ref);
       if (status === "invalid-ref" || status === "missing") return { status };
-      const saved = snapshotStore.get(camera);
       const nextKey = layoutKey(next);
       const same = nextKey === key;
       const compatible = saved?.key === nextKey && (!same || layers.every(layer =>
         aspects[layer] === undefined || saved.aspects[layer] === undefined || aspects[layer] === saved.aspects[layer]));
       view = { projection: nextView.projection, layer: nextView.layer };
-      applyFrame(next, { reset: true, saved: compatible ? saved : undefined, ref, reveal: !camera });
+      applyFrame(next, { reset: true, saved: compatible ? saved : undefined, groups: saved, ref, reveal: !camera });
       if (camera && !compatible) {
         message.textContent = status === "drawable" ? "The layout changed. Use Show selected object to see the selection."
           : "The layout changed. The camera has been fitted to the current view.";
@@ -2092,8 +2915,16 @@ function validView(view) {
     typeof view.layer === "string" && Object.hasOwn(layerNames, view.layer);
 }
 
+// What a frame shows, apart from its case, demand and loads: group decisions and an open list last as long as it does.
+function structureKey({ graph: { logical }, mode }) {
+  return JSON.stringify([mode, logical.nodes.map(({ id, group }) => [id, group]), logical.edges.map(({ id }) => id)]);
+}
+
+// A full frame past the limit opens as an overview (Р2).
+const wide = ({ graph, mode }) => mode === "full" && graph.logical.edges.length > overviewLimit;
+
 function validFrame(frame) {
-  return frame?.index?.objects instanceof Map && Array.isArray(frame.demandEnds) &&
+  return frame?.index?.objects instanceof Map && Array.isArray(frame.sources) && Array.isArray(frame.destinations) &&
     Number.isSafeInteger(frame.physicalCount) && frame.physicalCount >= 0 &&
     ["full", "neighborhood"].includes(frame.mode) && layers.every(layer =>
       Array.isArray(frame.graph?.[layer]?.nodes) && Array.isArray(frame.graph[layer].edges));

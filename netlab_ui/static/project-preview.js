@@ -134,6 +134,10 @@ export function createPreview({ button, signal, reveal }) {
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
     signal, planLayers: "active", onSelect: ref => select(refKey(ref), { reveal: true }),
+    // Rows of a list refer to the shown view, as the search does; the reads end with the accepted draft.
+    readObjects: (options, reading) => binding.read("/preview/objects", { ...options, frame_focus: frameFocus },
+      AbortSignal.any([reading, binding.signal])),
+    onOutside: (ref, trigger) => openNeighborhood(ref, trigger),
   });
   const pageSize = 32;
   const kinds = { node: "Node", wire: "Link", physical: "Physical", demand: "Demand" };
@@ -443,7 +447,8 @@ export function createPreview({ button, signal, reveal }) {
     // The whole model is searched only where the view can omit objects.
     modelSearch.hidden = !focused;
     const graph = projectDrawing(topology, topology.demands[0]?.sources[0], null, index.wireLabels, reply);
-    const drawing = { graph, index, mode: navigation.mode, demandEnds: [], physicalCount: navigation.counts.physical };
+    const drawing = { graph, index, mode: navigation.mode, source: reply, focus: frameFocus,
+      sources: [], destinations: [], physicalCount: navigation.counts.physical };
     if (camera) {
       scene.restore({ frame: drawing, view: scene.getView(), ref: index.objects.has(selected) ? keyRef(selected) : null, camera });
     } else {

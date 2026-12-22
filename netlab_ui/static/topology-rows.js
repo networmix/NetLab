@@ -103,13 +103,13 @@ function normal(axes, along) {
 }
 
 // Screen room of a horizontal text box w × h across lines that run along one plan axis (PLACEMENT §2.4).
-function textRoom(axes, along, w, h = textHeight) {
+export function textRoom(axes, along, w, h = textHeight) {
   const [nx, ny] = normal(axes, along);
   return (w + 3) * Math.abs(nx) + (h + 3) * Math.abs(ny) + 4;
 }
 
 // The plan length along step that moves a point the screen distance room across lines along the other axis.
-function planLength(axes, along, step, room) {
+export function planLength(axes, along, step, room) {
   const [nx, ny] = normal(axes, along);
   const [sx, sy] = axes[step];
   return room / Math.abs(sx * nx + sy * ny);
@@ -134,7 +134,7 @@ const minStep = axes => (8 + nodeStroke + 2) / Math.hypot(...axes.y);
 
 // Group blocks of one part. Columns that share a group form a cluster; a cluster stacks its blocks in model order
 // and aligns a group across its columns. A node outside every drawn group with two members is a block of its own.
-function partBlocks(part, groupOf, order) {
+export function partBlocks(part, groupOf, order) {
   const columnOf = new Map(part.columns.flatMap((column, index) => column.map(id => [id, index])));
   const parent = part.columns.map((_, index) => index);
   const root = index => parent[index] === index ? index : (parent[index] = root(parent[index]));
@@ -213,7 +213,7 @@ function completeBlock(left, right, graph, wiresByPair) {
 
 // Bands of one declared part: a complete pair of adjacent levels first; otherwise complete rows of one group
 // across the pair, where the frame shows every member of the group.
-function partBands(part, blocks, graph, wiresByPair) {
+export function partBands(part, blocks, graph, wiresByPair) {
   if (!part.declared) return [];
   const bands = [];
   for (let column = 0; column + 1 < part.columns.length; column++) {
@@ -307,11 +307,11 @@ function partShape(part, blocks, bands, metrics, step, corridor) {
     widen, invalid };
 }
 
-function project(axes, [x, y]) {
+export function project(axes, [x, y]) {
   return [x * axes.x[0] + y * axes.y[0], x * axes.x[1] + y * axes.y[1]];
 }
 
-function unproject({ x: [a, c], y: [b, d] }, [u, v]) {
+export function unproject({ x: [a, c], y: [b, d] }, [u, v]) {
   const det = a * d - b * c;
   return [(d * u - b * v) / det, (a * v - c * u) / det];
 }
@@ -341,7 +341,7 @@ function arrangement(shapes, stacked, axes) {
 // layout with the most room for text within it wins. With nothing fitting the width, the comfortable step
 // overflows and the canvas scrolls (В1).
 function chooseSizes(parts, blocks, bands, metrics, room) {
-  const { axes, measure, groups } = metrics;
+  const { axes, measure } = metrics;
   const lines = bands.flat().map(band => band.lines);
   const most = (map, key, value) => map.set(key, Math.max(map.get(key) ?? 0, value));
   const widths = { caption: new Map(), heading: new Map(),
@@ -352,7 +352,7 @@ function chooseSizes(parts, blocks, bands, metrics, room) {
     const count = part.columns.length;
     for (const column of [0, count - 1]) for (const id of part.columns[column]) most(widths.caption, `${column} ${count}`, metrics.caption(id));
     for (const block of blocks[index]) {
-      if (block.group !== null) most(widths.heading, `${block.first} ${block.last} ${count}`, measure(groups.get(block.group).heading));
+      if (block.group !== null) most(widths.heading, `${block.first} ${block.last} ${count}`, metrics.heading(block.group));
     }
   });
   metrics = { ...metrics, widths };
@@ -409,7 +409,7 @@ function lerp(a, b, t) {
 }
 
 // A polyline as cubic pieces with control points on its segments, so the drawing and splitting code takes it.
-function cubicPath(points) {
+export function cubicPath(points) {
   const path = [points[0]];
   for (let i = 1; i < points.length; i++) path.push(lerp(points[i - 1], points[i], 1 / 3), lerp(points[i - 1], points[i], 2 / 3), points[i]);
   return path;
@@ -716,7 +716,7 @@ function pointBox([x, y], box) {
   return Math.hypot(Math.max(0, box.left - x, x - box.right), Math.max(0, box.top - y, y - box.bottom));
 }
 
-function pointSegment([px, py], [ax, ay], [bx, by]) {
+export function pointSegment([px, py], [ax, ay], [bx, by]) {
   const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
   const t = length ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length)) : 0;
   return Math.hypot(px - ax - t * dx, py - ay - t * dy);
@@ -865,6 +865,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     for (let i = 1; i < line.points.length; i++) segments.add({ line, a: line.points[i - 1], b: line.points[i] }, bounds([line.points[i - 1], line.points[i]]));
   }
   const own = new Map(lines.filter(line => line.id).map(line => [line.id, line]));
+  const widest = Math.max(wireStroke, ...lines.map(line => line.highlighted ? line.stroke ?? wireStroke : 0));
   // П3: the halo projected on the column normal stays in one corridor with 4 px to spare there.
   function inLane(box, { normal: [nx, ny], corridors }) {
     const values = corners(box).map(([x, y]) => x * nx + y * ny);
@@ -881,6 +882,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     if (shapes.near(box).some(item => item.disc ? pointBox(item.disc, box) < item.disc[2]
       : item.segments.some(([a, b]) => segmentBox(a, b, box) < item.pad))) return false;
     if (filled.some(area => meets(box, area))) return false;
+    if (label.accept && !label.accept(box)) return false;
     if (label.kind === "wire") return true;
     if (label.frame && !boxInside(box, label.frame)) return false;
     if (label.meets && !boxMeets(box, label.meets)) return false;
@@ -888,13 +890,14 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   }
   // A wire label prefers free space, a place that meets no frame.
   const frameContact = box => framed.some(area => meets(box, area));
-  // Lines across the ink: a highlighted one, the own included, rules the place out; counting stops past the limit.
+  // Lines whose stroke the ink meets: a highlighted one, the own included, rules the place out; counting stops past the
+  // limit.
   function crossings(ink, label, limit) {
-    const met = new Set();
-    for (const { line, a, b } of segments.near(ink)) {
-      if (met.has(line) || !segmentMeets(a, b, ink)) continue;
+    const met = new Set(), reach = grow(ink, widest / 2);
+    for (const { line, a, b } of segments.near(reach)) {
+      if (!line.highlighted && (met.has(line) || line.id === label.id) || !segmentMeets(a, b, reach) ||
+        segmentBox(a, b, ink) >= (line.stroke ?? wireStroke) / 2) continue;
       if (line.highlighted) return { count: 0, highlighted: true };
-      if (line.id === label.id) continue;
       met.add(line);
       if (met.size > limit) break;
     }
@@ -928,14 +931,19 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     }
     return false;
   }
-  // One straight piece of a leader; its count of ordinary lines crossed, or null where it may not run.
-  function piece(from, to, label) {
+  // Whether a straight piece of a leader passes every text, leader, foreign node and failure mark. Arrows may lie under
+  // it; the own node is where it starts.
+  function passable(from, to, label) {
     const box = bounds([from, to]);
-    if (placed.near(box).some(item => item.box ? segmentMeets(from, to, item.box) : segmentsCross(from, to, item.a, item.b))) return null;
-    // Arrows may lie under a leader; the own node is where it starts.
-    if (shapes.near(box, leaderGap + spare).some(item => item.disc ? item.owner !== label.owner &&
-      pointSegment(item.disc, from, to) < item.disc[2] + leaderGap + spare
-      : item.mark && item.segments.some(([a, b]) => segmentGap(a, b, from, to) < item.pad + leaderHalf + spare))) return null;
+    return !placed.near(box).some(item => item.box ? segmentMeets(from, to, item.box) : segmentsCross(from, to, item.a, item.b)) &&
+      !shapes.near(box, leaderGap + spare).some(item => item.disc ? item.owner !== label.owner &&
+        pointSegment(item.disc, from, to) < item.disc[2] + leaderGap + spare
+        : item.mark && item.segments.some(([a, b]) => segmentGap(a, b, from, to) < item.pad + leaderHalf + spare));
+  }
+  // One straight piece of the leader of a wire; its count of ordinary lines crossed, or null where it may not run.
+  function piece(from, to, label) {
+    if (!passable(from, to, label)) return null;
+    const box = bounds([from, to]);
     const crossed = new Set();
     for (const { line, a, b } of segments.near(box, wireStroke / 2 + leaderHalf + spare)) {
       if (line.id === label.id) {
@@ -1445,8 +1453,29 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   return {
     // A place of the label's own, or null.
     place(label) {
-      const spot = best(candidates(label), label, label.required || label.key ? 1 : 0);
+      const spot = best(candidates(label), label, label.required || label.key || label.moved ? 1 : 0);
       return spot && commit(spot);
+    },
+    // The text of a node farther from it, joined by a straight leader, the nearest such place; or null (П4, В5).
+    led(label) {
+      const { half, rise } = halfOf(label), [cx, cy] = label.center;
+      for (let reach = label.touch + 14; reach <= label.touch + 220; reach += 5) {
+        for (let turn = 0; turn < 48; turn++) {
+          const dx = Math.cos(turn * Math.PI / 24), dy = Math.sin(turn * Math.PI / 24);
+          const spot = spotAt(label, cx + dx * reach, cy + dy * reach);
+          const inside = Math.min(half / Math.max(1e-6, Math.abs(dx)), rise / Math.max(1e-6, Math.abs(dy)));
+          if (inside > reach - label.touch - 4 || !fits(spot, label)) continue;
+          const { count, highlighted } = crossings(spot.ink, label, 1);
+          const leader = [label.touch, reach - inside].map(at => [cx + dx * at, cy + dy * at]);
+          if (count < 2 && !highlighted && passable(...leader, label)) return commit({ ...spot, leader });
+        }
+      }
+      return null;
+    },
+    // Keeps a text where it stands unless it is a bad label there (М1); a kept one takes its room.
+    keep(label, ink) {
+      const box = grow(ink, drawnSlack), spot = { ink: box, box };
+      return counted(spot, label, 1, ink, drawnSlack) !== null && Boolean(commit(spot));
     },
     // The final check on a text as drawn, in the order the labels were placed (PROJECTED, П4, В5). `ink` is the
     // rectangle the browser reports, grown by the slack wherever it may meet something; the halo, the 4 px of a

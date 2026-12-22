@@ -233,16 +233,28 @@ function directionalEvidence(detail, wire, hasTime) {
   }), ...linkLoadNotes(detail, hasTime));
 }
 
-function demandEndpoints(demand) {
-  return demand ? [...demand.sources, ...demand.destinations] : [];
-}
-
-function caseSceneFrame(payload, index, demandName) {
+// `causes` is the full list read from /facts where the reply shortened its own. `focus` is the focus of the request, which
+// keeps its groups open whatever the mode of the reply (С1); the automatic focus of a reply is none.
+function caseSceneFrame(payload, index, demandName, causes, focus) {
   const { topology, navigation } = payload;
   const demand = index.objects.get(objectKey("demand", demandName))?.value;
   const graph = projectDrawing(topology, demand?.sources[0], payload.loads, index.wireLabels, payload);
-  return { graph, index, mode: navigation.mode, causes: payload.causes.flatMap(({ ref }) => ref ? [refKey(ref)] : []),
-    demandEnds: demandEndpoints(demand), physicalCount: navigation.counts.physical };
+  return { graph, index, mode: navigation.mode, source: payload, effects: true, ...causes,
+    focus: focus ?? null,
+    sources: demand?.sources ?? [], destinations: demand?.destinations ?? [], physicalCount: navigation.counts.physical };
+}
+
+// The causes of a case for the diagram: the drawn objects they name, and each of them in words.
+function causeScene(causes, total, error = null) {
+  const items = new Map(causes.map(cause => {
+    const { ref, direction, element: named, failure } = cause;
+    const text = direction ? causeDirectionLabel(direction) : ref?.kind === "wire" ? `${ref.id[0]} · ${ref.id.slice(1).join(" ↔ ")}`
+      : ref?.id ?? [named.kind, Array.isArray(named.address) ? named.address.join(" / ") : named.address].filter(Boolean).join(" ");
+    return [canonical([failure, text]), { id: ref ? refKey(ref) : null, text: `${text} (${failure})` }];
+  }));
+  return { causes: causes.flatMap(({ ref }) => ref ? [refKey(ref)] : []),
+    // Causes that read the same are one entry, so the total counts what is still missing beside them.
+    causeList: { items: [...items.values()], total: items.size + total - causes.length, error } };
 }
 
 const effectCounts = [["down", "Links down"], ["partial", "Links down in one direction"],
@@ -290,6 +302,13 @@ export function mount(root, context) {
     },
     onView: sceneIntent,
     onCameraIntent: sceneIntent,
+    readObjects: (options, signal) => context.request("/objects", {
+      row_id: rowId, question: detail.ref.question, case_index: detail.ref.offset, frame_focus: caseRequest.focus ?? null, ...options,
+    }, { signal, opening: row }),
+    onOutside: (ref, trigger) => {
+      cancelCasePage();
+      selectObject(refKey(ref), trigger);
+    },
   });
   const legend = element("p", { class: "topology-legend case-muted" });
   diagrams.append(legend);
@@ -322,6 +341,9 @@ export function mount(root, context) {
   let currentOffset;
   let drawingReady = false;
   let sceneFrame;
+  // The causes of the open case and their reading, which ends with the case.
+  let causeFacts;
+  let causeRequest;
   let focusOrigin;
   let objectPicker;
   let objectDetails;
@@ -338,7 +360,7 @@ export function mount(root, context) {
     beforeApply: cancelCasePage,
     compare(reply) {
       setFlow(reply.selection.flow, reply.flow_reading);
-      sceneFrame = caseSceneFrame(detail, sceneFrame.index, chosenDemand);
+      sceneFrame = caseSceneFrame(detail, sceneFrame.index, chosenDemand, causeFacts, caseRequest.focus);
       useFlowEndpoints(sceneFrame, verifiedFlow);
       scene.render(sceneFrame);
       drawCase();
@@ -404,8 +426,40 @@ export function mount(root, context) {
 
   function useFlowEndpoints(frame, reading) {
     if (reading?.leaf) {
-      frame.demandEnds = reading.leaf.sources ? [...reading.leaf.sources, ...reading.leaf.destinations] : [];
+      frame.sources = reading.leaf.sources ?? [];
+      frame.destinations = reading.leaf.sources ? reading.leaf.destinations : [];
     }
+  }
+
+  // Reads the causes the reply left out, page after page, and hands the diagram the whole list. The pages belong to
+  // the case and its opening: another case, frame or run ends them.
+  async function readCauses() {
+    causeRequest?.abort();
+    const payload = detail, total = payload.causes.length + (payload.navigation.omitted.causes ?? 0);
+    if (payload.causes.length >= total) return;
+    causeRequest = new AbortController();
+    const { signal } = causeRequest, found = [];
+    let error = null;
+    try {
+      for (let count = total; found.length < count;) {
+        const page = await context.request("/facts", { row_id: rowId, question: payload.ref.question, case_index: payload.ref.offset,
+          section: "causes", offset: found.length, limit: 64 }, { signal, opening: row });
+        if (!page.items.length) throw new Error("The list of causes ended early.");
+        found.push(...page.items);
+        count = page.total;
+      }
+    } catch (reason) {
+      if (signal.aborted) return;
+      error = reason.message;
+    }
+    if (signal.aborted || detail !== payload) return;
+    causeFacts = causeScene(found.length > payload.causes.length ? found : payload.causes, total, error);
+    Object.assign(sceneFrame, causeFacts);
+    scene.setCauses(causeFacts.causes, causeFacts.causeList);
+  }
+
+  function startCauses(payload) {
+    causeFacts = causeScene(payload.causes, payload.causes.length + (payload.navigation.omitted.causes ?? 0));
   }
 
   function selectObject(id, trigger = document.activeElement) {
@@ -788,7 +842,7 @@ export function mount(root, context) {
         const reading = flow && (readings.find(item => item.demand === flow.demand) ??
           (flow.demand === chosenDemand ? verifiedFlow : undefined));
         setFlow(flow, reading ? { ...reading, leaf } : undefined);
-        const frame = caseSceneFrame(detail, sceneFrame.index, chosenDemand);
+        const frame = caseSceneFrame(detail, sceneFrame.index, chosenDemand, causeFacts, caseRequest.focus);
         useFlowEndpoints(frame, { leaf });
         sceneFrame = frame;
         scene.render(frame);
@@ -892,6 +946,7 @@ export function mount(root, context) {
 
   function clearCase() {
     objectRequest?.abort();
+    causeRequest?.abort();
     factsLifetime?.abort();
     objectBrowser = null;
     objectScope = "all";
@@ -1215,10 +1270,11 @@ export function mount(root, context) {
         const demand = detail.demands.value?.find(item => item.demand === chosenDemand) ?? detail.demands.value?.[0];
         setFlow(demand ? { demand: demand.demand } : undefined, demand);
       }
-      const nextFrame = caseSceneFrame(payload, index, chosenDemand);
+      startCauses(payload);
+      const nextFrame = caseSceneFrame(payload, index, chosenDemand, causeFacts, request.focus);
       useFlowEndpoints(nextFrame, verifiedFlow);
       if (keepBrowser && sceneFrame && !verifiedFlow?.leaf && !objects.has(objectKey("demand", chosenDemand))) {
-        nextFrame.demandEnds = sceneFrame.demandEnds;
+        ({ sources: nextFrame.sources, destinations: nextFrame.destinations } = sceneFrame);
       }
       sceneFrame = nextFrame;
       drawLegend(payload);
@@ -1227,6 +1283,7 @@ export function mount(root, context) {
       diagrams.hidden = false;
       inspector.hidden = false;
       scene.render(sceneFrame, { reset });
+      readCauses();
       drawingReady = true;
       const initializeObjects = bounded && !objectBrowser;
       if (initializeObjects) objectBrowser = buildObjectBrowser();
@@ -1309,17 +1366,21 @@ export function mount(root, context) {
       throw new Error("scope · The returned loads have a different scope.");
     }
     const index = objectIndex(payload.topology, neighborhood(payload));
-    const frame = caseSceneFrame(payload, index, flow?.demand);
+    const priorCauses = causeFacts;
+    startCauses(payload);
+    const frame = caseSceneFrame(payload, index, flow?.demand, causeFacts, request.focus);
     const reading = reply.flow_reading;
     useFlowEndpoints(frame, reading);
     const sceneResult = scene.restore({ frame, view, ref: object, camera: link?.camera });
     if (!["clear", "drawable", "details-only"].includes(sceneResult.status)) {
+      causeFacts = priorCauses;
       const field = sceneResult.status === "invalid-view" ? "view" : "object";
       throw new Error(`${field} · The current scene cannot show this selection (${sceneResult.status}).`);
     }
     if (!link) pending?.abort();
     cancelCasePage();
     objectRequest?.abort();
+    causeRequest?.abort();
     casePageError = null;
     outcome = nextOutcome;
     selectedCase = item;
@@ -1345,6 +1406,7 @@ export function mount(root, context) {
     diagrams.hidden = inspector.hidden = false;
     publishCase({ question, case: { row: opening.id, ...item }, time: null,
       object: object ? refKey(object) : null, caseLink: null });
+    readCauses();
     drawLegend(payload);
     drawRail(outcome, item);
     drawCase();

@@ -2522,6 +2522,454 @@ def band_actions(page: Page) -> None:
     page.set_viewport_size(size)
 
 
+PODS, PLANES = 4, 2
+
+
+def publish_group_overview(project: Path) -> Path:
+    """Four pods and two planes in two places: 64 links, shown in full as an overview."""
+    project.mkdir()
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        "physical: {hall: {}, core: {}}",
+        "network:",
+        "  nodes:",
+        "    pod:",
+        f"      count: {PODS}",
+        "      nodes:",
+        "        leaf: {count: 4, attrs: {role: leaf, tier: 1}}",
+        "        spine: {count: 2, attrs: {role: spine, tier: 2}}",
+        "      links:",
+        "        fabric: {ends: [leaf, spine], capacity: 100}",
+        "    plane:",
+        f"      count: {PLANES}",
+        "      nodes:",
+        "        super: {count: 4, attrs: {role: super, tier: 3}}",
+        "  links:",
+        *(
+            f"    up{plane}: {{ends: ['pod/spine[{plane}]', 'plane[{plane}]/super'], "
+            "capacity: 100}"
+            for plane in range(1, PLANES + 1)
+        ),
+        "rules:",
+        "  - {nodes: pod, set: {location: /hall}}",
+        "  - {nodes: plane, set: {location: /core}}",
+        "domains:",
+        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
+        "demands:",
+        "  across: {source: 'pod[1]/leaf[1]', destination: 'pod[4]/leaf[4]', rate: 1}",
+        "failures:",
+        "  cut: {nodes: 'pod[1]/spine[1]'}",
+        "questions:",
+        "  reach: {type: placement, demands: across, failures: cut}",
+    ]
+    source = project / "pods.yaml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    publication = project / "pods.run.json"
+    job = ModelJob("group-overview", source, publication, workers=1, timeout=30)
+    run_jobs((job,), inputs=(source,))
+    record = read_run(publication)
+    assert record.status == "completed" and record.model is not None
+    assert len(record.model.links) == 64
+    return publication
+
+
+# The camera of the drawing and the outlines of its signs, in document order.
+PLATES = """figure => [
+    figure.querySelector('g[data-plane="logical"]').getAttribute("transform"),
+    ...[...figure.querySelectorAll(".topology-plate")].map(plate => plate.getAttribute("d")),
+]"""
+
+
+# The signs higher than their rows of 16 px, the texts and one of dots, with 4 px over and
+# under them. A text is 15 px high, which gives the scale of the drawing.
+LOOSE_SIGNS = """figure => [...figure.querySelectorAll(".topology-sign")].filter(sign => {
+    const texts = [...sign.querySelectorAll('text:not([data-tone="mark"])')];
+    const unit = texts[0].getBoundingClientRect().height / 15;
+    const plate = sign.querySelector(".topology-plate").getBoundingClientRect();
+    return plate.height > ((texts.length + 1) * 16 + 8 + 4) * unit;
+}).map(sign => sign.textContent)"""
+
+
+# The captions of summary lines that do not stand nearest their own line.
+STRAY_CAPTIONS = """figure => {
+    const drawn = [...figure.querySelectorAll(".topology-line")];
+    const lines = drawn.map(line => {
+        const path = line.querySelector(".topology-hit"), matrix = path.getScreenCTM();
+        const length = path.getTotalLength();
+        const points = Array.from({ length: 201 }, (_, i) =>
+            path.getPointAtLength(length * i / 200).matrixTransform(matrix));
+        const box = line.querySelector(".topology-line-text").getBoundingClientRect();
+        return { name: line.getAttribute("aria-label"), points, box };
+    });
+    const gap = (box, points) => Math.min(...points.map(({ x, y }) => Math.hypot(
+        Math.max(0, box.left - x, x - box.right), Math.max(0, box.top - y, y - box.bottom))));
+    return lines.filter(({ box, points }) => lines.some(other =>
+        other.points !== points && gap(box, other.points) <= gap(box, points)))
+        .map(({ name }) => name);
+}"""
+
+
+def sign_button(figure: Locator, name: str) -> Locator:
+    """The part of a sign that opens its list; its name starts with the heading."""
+    return figure.get_by_role("button", name=re.compile(f"^{re.escape(name)}, "))
+
+
+def shown_links(figure: Locator) -> int:
+    """The links that the signs, the lines or their closed band and the wires stand for."""
+    texts = figure.locator(".topology-sign").all_text_contents()
+    inside = [re.search(r"(\d+) links? inside", text) for text in texts]
+    closed = figure.get_by_role("button", name=re.compile(r"^Show lines: "))
+    if closed.count():
+        # Every line of this model is in the one band, those drawn over it included.
+        says = figure.get_by_role("button", name=re.compile(r"^Group band: "))
+        lines = [says.get_attribute("aria-label") or ""]
+        between = [re.search(r", (\d+) links(?:,|$)", text) for text in lines]
+    else:
+        lines = figure.locator(".topology-line-text").all_text_contents()
+        between = [re.search(r"(\d+) links?", text) for text in lines]
+    assert all(inside) and all(between), (texts, lines)
+    drawn = [
+        item
+        for item, _, _ in figure.evaluate(OBJECT_NAMES)
+        if json.loads(item)[0] == "wire"
+    ]
+    return sum(int(found[1]) for found in [*inside, *between] if found) + len(drawn)
+
+
+def group_overview(page: Page) -> None:
+    """A full frame of 64 links opens as signs with lists, and opens and folds in place."""
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    details = explorer.get_by_role("complementary", name="Case details", exact=True)
+    figure = page.locator('figure[data-layer="logical"]')
+    canvas = figure.get_by_role("group", name=re.compile(r"^Logical topology\."))
+    signs = figure.locator(".topology-sign")
+    nodes = figure.locator("circle.topology-node")
+    heading = "pod[2] (6)"
+    groups = PODS + PLANES
+    expect(signs).to_have_count(groups)
+    expect(nodes).to_have_count(0)
+    # Four links join every pod and plane, so one band stands for the eight lines, which
+    # are not drawn and take no room: a sign is as high as its own texts and dots.
+    lines = figure.locator(".topology-line")
+    expect(lines).to_have_count(0)
+    expect(
+        figure.get_by_role("button", name=re.compile(r"^Group band: "))
+    ).to_have_attribute(
+        "aria-label",
+        f"Group band: {PODS} × {PLANES} groups, all 8 pairs, 4 links each, 32 links, "
+        "load not requested",
+    )
+    assert shown_links(figure) == 64
+    assert figure.evaluate(LOOSE_SIGNS) == []
+    expect(sign_button(figure, "pod[1] (6)")).to_have_attribute(
+        "aria-label", re.compile(r", S\b")
+    )
+    expect(sign_button(figure, "pod[4] (6)")).to_have_attribute(
+        "aria-label", re.compile(r", D\b")
+    )
+    # From here on, only the choice of a case reads one.
+    cases: list[Request] = []
+    page.on(
+        "request",
+        lambda request: cases.append(request)
+        if urlsplit(request.url).path == "/api/v1/case"
+        else None,
+    )
+
+    # The cut of a spine takes its links down: the groups stay folded and the line with
+    # an effect is drawn over the band.
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", case_index=1)
+    ):
+        explorer.get_by_role("group", name="Case", exact=True).get_by_role(
+            "radio", name=re.compile(r"^Case 1 ")
+        ).press("Space")
+    expect(sign_button(figure, "pod[1] (6)")).to_have_attribute(
+        "aria-label", re.compile(r"4 links down, 1 node down, .*cause 1")
+    )
+    expect(signs).to_have_count(groups)
+    expect(lines).to_have_count(1)
+    expect(lines).to_have_attribute(
+        "aria-label", re.compile(r"^plane\[1\] \(4\) ↔ pod\[1\] \(6\): 4 links, 4 down")
+    )
+    assert shown_links(figure) == 64
+    title = sign_button(figure, "pod[1] (6)").locator("title")
+    about = title.evaluate("title => title.textContent")
+    assert "leaf 4, spine 2 · tiers 1–2 · tier 1: 4, tier 2: 2" in about, about
+    closed = figure.evaluate(PLATES)
+    toggle = figure.get_by_role("button", name=re.compile(r"^Show lines: "))
+    toggle.press("Enter")
+    expect(lines).to_have_count(PODS * PLANES)
+    expect(lines.locator(".topology-line-text")).to_have_text(
+        [re.compile(r"^4 links(, 4 down)?$")] * (PODS * PLANES)
+    )
+    assert shown_links(figure) == 64
+    assert figure.evaluate(STRAY_CAPTIONS) == []
+    # A line whose band closes under its open list leaves the focus to that band.
+    listed = explorer.get_by_role("region", name="Diagram list", exact=True)
+    pair = figure.get_by_role(
+        "button", name=re.compile(r"^plane\[2\] \(4\) ↔ pod\[3\] \(6\): ")
+    )
+    pair.press("Enter")
+    expect(listed).to_be_visible()
+    toggle = figure.get_by_role("button", name=re.compile(r"^Hide lines: "))
+    toggle.press("Enter")
+    expect(lines).to_have_count(1)
+    assert figure.evaluate(PLATES) == closed
+    expect(
+        figure.get_by_role("button", name=re.compile(r"^Show lines: "))
+    ).to_be_focused()
+    listed.get_by_role("button", name="Close list", exact=True).press("Escape")
+    expect(listed).to_be_hidden()
+    expect(figure.locator('[role="button"][data-list^="band:"]')).to_be_focused()
+
+    # Tab from the canvas reaches every control once, each in sight.
+    controls = canvas.locator('[role="button"][tabindex="0"]')
+    names = controls.evaluate_all("all => all.map(e => e.getAttribute('aria-label'))")
+    # Two controls of each sign, two of the band and the one drawn line.
+    assert len(names) == 2 * groups + 2 + 1, names
+    canvas.focus()
+    for name in names:
+        page.keyboard.press("Tab")
+        focused = page.locator(":focus")
+        expect(focused).to_have_attribute("aria-label", name)
+        page.evaluate(SETTLE)
+        assert focused.evaluate(IN_WINDOW), name
+
+    # Enter on a sign opens the list of its nodes and links beside the unmoved diagram;
+    # the filter reads it again and Escape returns to the sign.
+    pod1 = {"holder": "pod[1]", "family": None, "site": "hall"}
+    folded = figure.evaluate(PLATES)
+    sign = sign_button(figure, "pod[1] (6)")
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "objects", group=pod1, offset=0)
+    ) as members:
+        sign.press("Enter")
+    assert members.value.json()["total"] == 6
+    expect(listed.get_by_role("heading", name="pod[1] (6)", exact=True)).to_be_focused()
+    expect(
+        listed.get_by_role("list", name="Nodes", exact=True).get_by_role("listitem")
+    ).to_have_count(6)
+    inside = listed.get_by_role("list", name="Links inside", exact=True)
+    expect(inside.get_by_role("listitem")).to_have_count(8)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "objects", ends=[pod1, pod1], down=True)
+    ):
+        listed.get_by_role("button", name="Down links", exact=True).press("Enter")
+    expect(inside.get_by_role("listitem")).to_have_count(4)
+    assert figure.evaluate(PLATES) == folded
+    # The list also opens and folds its whole group.
+    whole = listed.get_by_role("button", name="Expand group pod[1] (6)", exact=True)
+    whole.press("Enter")
+    expect(signs).to_have_count(groups - 1)
+    whole = listed.get_by_role("button", name="Collapse group pod[1] (6)", exact=True)
+    expect(whole).to_be_focused()
+    whole.press("Enter")
+    expect(signs).to_have_count(groups)
+    assert figure.evaluate(PLATES) == folded
+    page.keyboard.press("Escape")
+    expect(listed).to_be_hidden()
+    expect(sign).to_be_focused()
+
+    # The control of a sign opens it in place and folds it back to the same drawing.
+    figure.get_by_role("button", name=f"Expand {heading}", exact=True).press("Enter")
+    collapse = figure.get_by_role("button", name=f"Collapse {heading}", exact=True)
+    expect(collapse).to_be_focused()
+    page.evaluate(SETTLE)
+    assert collapse.evaluate(IN_WINDOW)
+    expect(collapse).to_have_attribute("aria-expanded", "true")
+    expect(signs).to_have_count(groups - 1)
+    expect(nodes).to_have_count(6)
+    expect(figure.locator(".topology-frame")).to_have_count(1)
+    assert shown_links(figure) == 64
+    collapse.press("Space")
+    expect(signs).to_have_count(groups)
+    assert figure.evaluate(PLATES) == folded
+
+    # A node chosen in the list opens its group, which stays open while it is selected.
+    sign_button(figure, "pod[3] (6)").click()
+    leaf = {"kind": "node", "id": "pod[3]/leaf[2]"}
+    listed.get_by_role("button", name=f"Node: {leaf['id']}", exact=True).press("Enter")
+    expect(details.get_by_role("heading", name=leaf["id"], exact=True)).to_be_visible()
+    expect(glyph(page, "logical", "node", leaf["id"])).to_have_attribute(
+        "data-selected", ""
+    )
+    expect(signs).to_have_count(groups - 1)
+    expect(
+        figure.get_by_role("button", name="Collapse pod[3] (6)", exact=True)
+    ).to_have_count(0)
+    focus = explorer.get_by_role("region", name="Case focus", exact=True)
+    raw = copy_case_focus(page, focus)
+    assert json.loads(raw)["object"] == leaf
+    listed.get_by_role("button", name="Close list", exact=True).click()
+    expect(listed).to_be_hidden()
+    details.get_by_role("button", name="Clear object selection", exact=True).click()
+    expect(signs).to_have_count(groups)
+
+    # All nodes of the same frame and the overview again, then the isometric view, where
+    # every sign is joined to its place.
+    switch = explorer.get_by_role("group", name="Topology groups", exact=True)
+    switch.get_by_role("button", name="All nodes", exact=True).click()
+    expect(signs).to_have_count(0)
+    expect(nodes).to_have_count(PODS * 6 + PLANES * 4)
+    switch.get_by_role("button", name="Group overview", exact=True).click()
+    expect(signs).to_have_count(groups)
+    assert figure.evaluate(PLATES) == folded
+    explorer.get_by_role("button", name="Isometric", exact=True).click()
+    connectors = page.locator("figure:not([hidden]) .topology-connector")
+    expect(connectors.first).to_be_attached()
+    joined = connectors.evaluate_all("all => all.map(line => line.dataset.node)")
+    assert len(set(joined)) == groups, joined
+    assert len(cases) == 1, [request.url for request in cases]
+
+    # A restored object is the focus of the request: its group stays open once the
+    # selection is cleared, and rows are read for the same frame.
+    explorer.get_by_role("button", name="Plan", exact=True).click()
+    focus.get_by_role("button", name="Restore focus", exact=True).press("Enter")
+    focus.get_by_role("textbox", name="Focus text", exact=True).fill(raw)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "case", focus=leaf)
+    ):
+        focus.get_by_role("button", name="Apply focus", exact=True).press("Enter")
+    expect(focus.get_by_role("status")).to_have_text("Focus restored.")
+    expect(signs).to_have_count(groups - 1)
+    details.get_by_role("button", name="Clear object selection", exact=True).click()
+    expect(details.get_by_role("heading", name=leaf["id"], exact=True)).to_have_count(0)
+    expect(signs).to_have_count(groups - 1)
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "objects", group=pod1, frame_focus=leaf)
+    ):
+        sign_button(figure, "pod[1] (6)").press("Enter")
+
+
+SPOKES = 32
+
+
+def publish_star(project: Path, *, placed: bool = False) -> Path:
+    """One hub with 32 spokes and no tiers, so nothing declares rows.
+
+    A placed star puts the hub and every spoke on a site of its own.
+    """
+    project.mkdir()
+    sites: list[str] = []
+    nodes = ["  nodes: {hub: {}, spoke: {count: 32}}"]
+    if placed:
+        sites = ["physical: {site: {}, branch: {count: 32}}"]
+        nodes = [
+            "  nodes:",
+            "    hub: {location: site}",
+            "    spoke: {count: 32}",
+            *(
+                f"    spoke[{index}]: {{location: '/branch[{index}]'}}"
+                for index in range(1, SPOKES + 1)
+            ),
+        ]
+    lines = [
+        "units: {rate: Gb/s, resolution: 1}",
+        *sites,
+        "network:",
+        *nodes,
+        "  links:",
+        "    uplink: {ends: [hub, spoke], capacity: 10}",
+        "domains:",
+        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
+        "demands:",
+        "  across: {source: 'spoke[1]', destination: 'spoke[20]', rate: 1}",
+        "questions:",
+        "  reach: {type: placement, demands: across}",
+    ]
+    source = project / "star.yaml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    publication = project / "star.run.json"
+    run_jobs(
+        (ModelJob("star", source, publication, workers=1, timeout=30),),
+        inputs=(source,),
+    )
+    record = read_run(publication)
+    assert record.status == "completed" and record.model is not None
+    assert len(record.model.links) == SPOKES
+    return publication
+
+
+# The nodes without a name or a key, the keys without a row in sight, the names off the
+# canvas and the pairs of names that overlap.
+NODE_TEXTS = """figure => {
+    const canvas = figure.querySelector(".topology-canvas").getBoundingClientRect();
+    const rows = new Map([...figure.querySelectorAll(".topology-key-list [data-key]")]
+        .map(row => [row.dataset.key, row]));
+    const faults = [], texts = [];
+    for (const group of figure.querySelectorAll("[data-object-id]")) {
+        const [kind, name] = JSON.parse(group.dataset.objectId);
+        if (kind !== "node") continue;
+        const text = group.querySelector("text:not([data-label-hidden])");
+        if (!text) { faults.push([name, "no text"]); continue; }
+        const shown = text.textContent, row = rows.get(shown);
+        if (shown !== name && !(row?.getClientRects().length && row.textContent.endsWith(name)))
+            faults.push([name, shown]);
+        const box = text.getBoundingClientRect();
+        if (box.left < canvas.left || box.right > canvas.right || box.top < canvas.top ||
+            box.bottom > canvas.bottom) faults.push([name, "off canvas"]);
+        for (const [other, at] of texts) if (box.left < at.right && at.left < box.right &&
+            box.top < at.bottom && at.top < box.bottom) faults.push([name, other]);
+        texts.push([name, box]);
+    }
+    return { faults, nodes: texts.length };
+}"""
+
+
+# The rows of the key list out of reach: past the window or the list once scrolled to, or in
+# a scrolled list that does not say that more of it follows.
+FAR_ROWS = """figure => {
+    const list = figure.querySelector(".topology-key-list"), far = [];
+    if (list.hidden) return far;
+    list.scrollIntoView({ block: "nearest" });
+    list.scrollTop = 0;
+    const scrolled = list.scrollHeight > list.clientHeight + 1;
+    if (scrolled !== list.hasAttribute("data-more") || scrolled !== (list.tabIndex === 0))
+        far.push("no sign of more");
+    for (const row of list.children) {
+        list.scrollTop = row.offsetTop - list.offsetTop;
+        const box = row.getBoundingClientRect(), frame = list.getBoundingClientRect();
+        if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 ||
+            box.bottom > window.innerHeight) far.push(row.textContent);
+    }
+    list.scrollTop = 0;
+    return far;
+}"""
+
+
+def star_names(page: Page, *, placed: bool) -> None:
+    """A selected hub leaves every neighbor its name, or a key with a row in reach.
+
+    A star without sites has only the plan and no choice of a view.
+    """
+    explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    picker = page.get_by_role("combobox", name="Topology objects", exact=True)
+    picker.select_option(value='["node","hub"]')
+    expect(glyph(page, "logical", "node", "hub")).to_have_attribute("data-selected", "")
+    isometric = explorer.get_by_role("button", name="Isometric", exact=True)
+    plan = explorer.get_by_role("button", name="Plan", exact=True)
+    if not placed:
+        expect(isometric).to_have_count(0)
+
+    def check(layer: str) -> None:
+        page.evaluate(SETTLE)
+        shown = explorer.locator(f'figure[data-layer="{layer}"]:not([hidden])')
+        shown.scroll_into_view_if_needed()
+        texts = shown.evaluate(NODE_TEXTS)
+        where = (placed, width, layer)
+        assert texts == {"faults": [], "nodes": SPOKES + 1}, (where, texts)
+        assert shown.evaluate(FAR_ROWS) == [], where
+
+    for width, height in ((1440, 900), (1024, 768)):
+        page.set_viewport_size({"width": width, "height": height})
+        if placed:
+            isometric.click()
+            check("isometric")
+            plan.click()
+        check("logical")
+
+
 def scoped_loads(page: Page) -> None:
     """Choose the seventeenth scope, read one wire there and keep frame and demand."""
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
@@ -3177,6 +3625,21 @@ def main() -> None:
         print("PASS Tab passes band controls out of sight", flush=True)
         print("PASS declared tiers keep names, frame members and labels", flush=True)
         print("PASS band controls keep selection, camera and focus", flush=True)
+
+        pods = publish_group_overview(root / "group-overview-project")
+        with workspace(browser, entrypoint, root / "group-overview", pods) as page:
+            group_overview(page)
+        print("PASS group overview with lists, folding and selection", flush=True)
+
+        star = publish_star(root / "star-project")
+        with workspace(browser, entrypoint, root / "star", star) as page:
+            star_names(page, placed=False)
+        print("PASS plan of a star without sites names every neighbor", flush=True)
+
+        placed_star = publish_star(root / "placed-star-project", placed=True)
+        with workspace(browser, entrypoint, root / "placed-star", placed_star) as page:
+            star_names(page, placed=True)
+        print("PASS both views of a placed star name every neighbor", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(
