@@ -892,13 +892,21 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // A wire label prefers free space, a place that meets no frame.
   const frameContact = box => framed.some(area => meets(box, area));
   // Lines the ink meets: a highlighted one, the own included, rules the place out; counting stops past the limit.
+  // Places tried one after another mostly fail at the same few highlighted lines, so the last eight are looked at first.
+  const barriers = [];
   function crossings(ink, label, limit) {
+    if (barriers.some(({ a, b }) => segmentMeets(a, b, ink))) return { count: 0, highlighted: true };
     const met = new Set(), reach = grow(ink, widest / 2);
-    for (const { line, a, b } of segments.near(reach)) {
+    for (const item of segments.near(reach)) {
+      const { line, a, b } = item;
       if (!line.highlighted && (met.has(line) || line.id === label.id) || !segmentMeets(a, b, reach)) continue;
       const half = byAxis && !line.highlighted ? 0 : (line.stroke ?? wireStroke) / 2, gap = segmentBox(a, b, ink);
       if (gap && gap >= half) continue;
-      if (line.highlighted) return { count: 0, highlighted: true };
+      if (line.highlighted) {
+        barriers.unshift(item);
+        barriers.length = Math.min(barriers.length, 8);
+        return { count: 0, highlighted: true };
+      }
       met.add(line);
       if (met.size > limit) break;
     }
@@ -1009,9 +1017,8 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // The number of foreign lines across a place, or null where the label may not stand there: the place fits, no
   // highlighted line and at most `limit` others cross it, and `ink` is owned by `margin` (П4).
   function counted(spot, label, limit, ink = spot.ink, margin = ownMargin) {
-    if (!fits(spot, label)) return null;
     const { count, highlighted } = crossings(spot.ink, label, limit);
-    return count > limit || highlighted || !owned(ink, label, margin) ? null : count;
+    return count > limit || highlighted || !fits(spot, label) || !owned(ink, label, margin) ? null : count;
   }
   function bests(spots, label, limit, n) {
     const clean = [];
@@ -1028,7 +1035,9 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     }
     return clean.length ? clean : fallback ? [fallback] : [];
   }
+  const taken = [];
   function commit(spot) {
+    taken.push([spot.box, spot.leader]);
     placed.add({ box: spot.box }, spot.box);
     const path = spot.leader ?? [];
     for (let i = 1; i < path.length; i++) placed.add({ a: path[i - 1], b: path[i] }, bounds([path[i - 1], path[i]]));
@@ -1081,13 +1090,14 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // (−π, π]; null when p is within r.
   const wrap = angle => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
   function shade(p, { a, b, r }, base) {
-    if (pointSegment(p, a, b) <= r) return null;
+    const distance = pointSegment(p, a, b);
+    if (distance <= r) return null;
     const ends = [a, b].map(q => [wrap(Math.atan2(q[1] - p[1], q[0] - p[0]) - base), Math.asin(r / Math.hypot(q[0] - p[0], q[1] - p[1]))]);
     const [ta, wa] = ends[0], tb = ta + wrap(ends[1][0] - ta), wb = ends[1][1];
     const low = Math.min(ta - wa, tb - wb), high = Math.max(ta + wa, tb + wb);
     const parts = low < -Math.PI ? [[low + 2 * Math.PI, Math.PI], [-Math.PI, high]]
       : high > Math.PI ? [[low, Math.PI], [-Math.PI, high - 2 * Math.PI]] : [[low, high]];
-    return { parts, item: { a, b, r } };
+    return { parts, distance, item: { a, b, r } };
   }
   // How far the ray from p along the unit direction d goes before it comes within r of the segment a–b, for p
   // farther than r from it: the first meeting with the circles at its ends or the lines at r beside it.
@@ -1108,6 +1118,45 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     return first;
   }
 
+  // The 16 points of a route nearest a pass, 2 px apart, where a leader through it may start.
+  function startsOf(route, { mid }) {
+    const starts = [];
+    for (let k = 1; k < route.length; k++) {
+      const a = route[k - 1], b = route[k], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let s = 0; s <= length; s += 2) starts.push({ point: [a[0] + (b[0] - a[0]) * s / length, a[1] + (b[1] - a[1]) * s / length], k, s, length });
+    }
+    const distance = ({ point }) => Math.hypot(point[0] - mid[0], point[1] - mid[1]);
+    return starts.filter(item => distance(item) <= reach).sort((p, q) => distance(p) - distance(q)).slice(0, 16);
+  }
+
+  // Whether no text of that size can stand beyond a pass on that side, whatever else is chosen: every start lies in a
+  // pocket between two highlighted lines that close ahead. A leader runs no farther back than its start or the pass
+  // area and crosses neither line, nor can it slip out where their ends are no farther apart than it keeps from each.
+  // A text at its end keeps between the lines over its whole length, so they must leave its height at its far side.
+  function pocketed(label, { gate, side }) {
+    const starts = startsOf(label.route, gate).map(({ point }) => point);
+    const area = grow(bounds(gate.centres), passSide), { half, rise } = halfOf(label);
+    const nearest = side > 0 ? area.left : -area.right, back = Math.min(nearest, ...starts.map(p => side * p[0]));
+    gate.lit ??= segments.near(area).filter(({ line }) => line.highlighted);
+    const above = [], below = [];
+    for (const { line, a, b } of gate.lit) {
+      const [p, q] = side * a[0] < side * b[0] ? [a, b] : [b, a], from = side * p[0], to = side * q[0];
+      if (line.id === label.id || from > back || to <= back) continue;
+      const clear = (line.stroke ?? wireStroke) / 2 + leaderHalf;
+      const wall = { end: q, to, clear, y: x => p[1] + (q[1] - p[1]) * (x - from) / (to - from) };
+      // No leader starts nearer the line than it keeps from it.
+      const free = starts.filter(point => pointSegment(point, a, b) > clear);
+      if (free.every(([x, y]) => side * x < to && y > wall.y(side * x))) above.push(wall);
+      else if (free.every(([x, y]) => side * x < to && y < wall.y(side * x))) below.push(wall);
+    }
+    const far = nearest + 2 + 2 * half;
+    return above.some(top => below.some(low => {
+      const tip = Math.min(top.to, low.to), room = x => low.y(x) - top.y(x);
+      return Math.hypot(top.end[0] - low.end[0], top.end[1] - low.end[1]) <= Math.min(top.clear, low.clear) &&
+        Math.max(room(Math.min(far, tip)), room(tip)) < 2 * rise;
+    }));
+  }
+
   // Pass points of a label at a pass (П6): points of the pass area that a straight piece from a point of the route
   // reaches clear of everything that blocks a leader, the route's own other parts included. The area lies between
   // the two centres, within 12 px of the line through them, clear of every disc with its gap. From each of the 16
@@ -1118,7 +1167,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   function passPoints(label, gate) {
     const sight = sightOf(label), index = passes().indexOf(gate);
     if (sight.points.has(index)) return sight.points.get(index);
-    const [c0, c1] = gate.centres, [nx, ny] = gate.normal, side = 12;
+    const [c0, c1] = gate.centres, [nx, ny] = gate.normal, side = passSide;
     const corners = [[c0, 1], [c1, 1], [c1, -1], [c0, -1]].map(([c, s]) => [c[0] + nx * side * s, c[1] + ny * side * s]);
     gate.discs ??= obstacles.filter(item => item.disc && overlapsBox(grow(bounds([item.disc]), item.disc[2] + leaderGap + spare),
       bounds(corners)));
@@ -1126,14 +1175,9 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     const across = g => Math.abs((g[0] - c0[0]) * nx + (g[1] - c0[1]) * ny), at = g => (g[0] - c0[0]) * along[0] + (g[1] - c0[1]) * along[1];
     const inArea = g => across(g) <= side && at(g) >= 0 && at(g) <= span &&
       gate.discs.every(({ disc }) => Math.hypot(g[0] - disc[0], g[1] - disc[1]) >= disc[2] + leaderGap + spare);
-    const { route } = label, starts = [];
-    for (let k = 1; k < route.length; k++) {
-      const a = route[k - 1], b = route[k], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      for (let s = 0; s <= length; s += 2) starts.push({ point: [a[0] + (b[0] - a[0]) * s / length, a[1] + (b[1] - a[1]) * s / length], k, s, length });
-    }
-    const distance = item => Math.hypot(item.point[0] - gate.mid[0], item.point[1] - gate.mid[1]);
     const result = [];
-    for (const start of starts.filter(item => distance(item) <= reach).sort((p, q) => distance(p) - distance(q)).slice(0, 16)) {
+    const { route } = label;
+    for (const start of startsOf(route, gate)) {
       const { point: p, k, s, length } = start, a = route[k - 1], b = route[k], u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
       const mine = route.slice(1).map((q, j) => ({ a: route[j], b: q, r: spare })).filter((_, j) => j !== k - 1);
       if (s > 1) mine.push({ a, b: [p[0] - u[0], p[1] - u[1]], r: spare });
@@ -1150,9 +1194,11 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
         shades.push(found);
       }
       if (inside) continue;
+      // The nearest first, as they end most rays.
+      shades.sort((q, w) => q.distance - w.distance);
       const turns = corners.map(c => wrap(Math.atan2(c[1] - p[1], c[0] - p[0]) - base));
-      const within = across(p) <= side && at(p) >= 0 && at(p) <= span;
-      const [from, to] = within ? [-Math.PI, Math.PI] : [Math.min(...turns), Math.max(...turns)];
+      const aside = (p[0] - c0[0]) * nx + (p[1] - c0[1]) * ny;
+      const [from, to] = Math.abs(aside) <= side && at(p) >= 0 && at(p) <= span ? [-Math.PI, Math.PI] : [Math.min(...turns), Math.max(...turns)];
       const edges = [from, to, ...shades.flatMap(({ parts }) => parts.flat()).filter(t => t > from && t < to)].sort((x, y) => x - y);
       for (let i = 1; i < edges.length; i++) {
         const width = edges[i] - edges[i - 1];
@@ -1161,9 +1207,23 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
         for (let j = 0; j < rays; j++) {
           const t = edges[i - 1] + width * (j + .5) / rays;
           const direction = [Math.cos(base + t), Math.sin(base + t)];
-          const free = Math.min(reach + 2 * side, ...shades.filter(({ parts }) => parts.some(([lo, hi]) => lo < t && t < hi))
-            .map(({ item }) => rayHit(p, direction, item)));
-          for (let step = 1; step < free; step++) {
+          // Only the steps between the edges of the area can lie in it.
+          let begin = 1, end = Infinity;
+          const within = (value, turn, low, high) => {
+            if (Math.abs(turn) < 1e-9) return;
+            const s = (low - value) / turn, u = (high - value) / turn;
+            begin = Math.max(begin, Math.floor(Math.min(s, u)));
+            end = Math.min(end, Math.ceil(Math.max(s, u)) + 1);
+          };
+          within(aside, direction[0] * nx + direction[1] * ny, -side, side);
+          within(at(p), direction[0] * along[0] + direction[1] * along[1], 0, span);
+          if (begin >= end) continue;
+          let free = Math.min(reach + 2 * side, end);
+          for (const { parts, item } of shades) {
+            if (free <= begin) break;
+            if (parts.some(([lo, hi]) => lo < t && t < hi)) free = Math.min(free, rayHit(p, direction, item));
+          }
+          for (let step = begin; step < free; step++) {
             const g = [p[0] + direction[0] * step, p[1] + direction[1] * step];
             if (inArea(g)) result.push({ g, anchor: p });
           }
@@ -1192,7 +1252,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // x extents of everything there are blocked; the place starts just past g or just past what blocks it, and after a
   // place that fails for another reason it moves on by 4 px. `mates` are texts and pieces chosen with it, not yet
   // placed; `pool` is what stands near g, taken once for the stack.
-  const reach = 72;
+  const reach = 72, passSide = 12;
   const clashes = (box, pieces, mates) => mates.some(mate => box && (overlapsBox(box, mate.box) ||
     mate.pieces.some(([a, b]) => segmentMeets(a, b, box))) || pieces.some(([a, b]) => segmentMeets(a, b, mate.box) ||
     mate.pieces.some(([c, d]) => segmentsCross(a, b, c, d))));
@@ -1265,7 +1325,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
     let floor = -Infinity;
     for (const entry of entries) {
       entry.place = null;
-      if (!entry.anchor || piece(entry.anchor, entry.g, entry.label) === null) continue;
+      if (entry.shut || !entry.anchor || piece(entry.anchor, entry.g, entry.label) === null) continue;
       const { rise } = halfOf(entry.label);
       entry.place = scan(Math.max(floor + rise, entry.g[1] - reach), entry.g[1] + reach, 1, y => attempt(entry, y, mates));
       if (!entry.place) continue;
@@ -1293,14 +1353,14 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
   // a fixed order, each clear of the own places and of the stacks before it. A choice is better when it places more
   // labels, then more full names. The full names are chosen first; the labels then left without a place gain their
   // keys, with the names still open to change, so a key may also take a place a name held. The choice is
-  // improved one label at a time (see below); what the best choice placed is committed. Returns a Map label →
-  // { spot, key, variant }.
-  function joint(labels, keyOf = null) {
+  // improved one label at a time (see below). Returns what the best choice places as a Map label → { spot, key, variant }.
+  function choose(labels, keyOf) {
     const options = new Map();
     const passOptions = new Map();
     function variants(label, variant, key) {
       const spots = bests(candidates(variant), variant, 1, 3);
-      return [...spots.map(spot => ({ variant, key, column: null, spot })), ...passOptions.get(label).map(option => ({ ...option, variant, key }))];
+      return [...spots.map(spot => ({ variant, key, column: null, spot })), ...passOptions.get(label)
+        .map(option => ({ ...option, variant, key, shut: pocketed(variant, option) }))];
     }
     for (const label of labels) {
       const list = [];
@@ -1379,6 +1439,15 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       return { count: shown.length, names: shown.filter(([, key]) => !key).length, fixed, stacks, placed: new Set(shown.map(([label]) => label)) };
     }
     const better = (p, q) => p.count - q.count || p.names - q.names;
+    const open = list => list.some(option => !option.shut);
+    // The keys of the labels the best choice leaves without a place, asked for once, in the order of the labels.
+    let keyed = null, joined = !keyOf;
+    const keysOf = state => keyed ??= labels.filter(label => !state.placed.has(label)).map(label => [label, variants(label, keyOf(label), true)]);
+    // Whether no choice can be better than this one: each label with an open option stands, by its name where that has
+    // one, and no key still to join has an open option. Every further step would only return here.
+    const settled = state => state.count === labels.filter(label => open(options.get(label))).length &&
+      state.names === labels.filter(label => open(options.get(label).filter(option => !option.key))).length &&
+      (joined || !keysOf(state).some(([, keys]) => open(keys)));
     // One label at a time takes the first other option that makes the choice better. When none does, a move that is
     // as good and leads to a choice not met before is taken: first a label left without a place takes another option,
     // else a placed label moves to another place it keeps, so the others may then make room. At most two moves per
@@ -1392,7 +1461,7 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       state = evaluate();
       if (!best || better(state, best.state) > 0) best = { state, choice: new Map(choice) };
       const order = [...choice.keys()].sort((p, q) => options.get(q).length - options.get(p).length);
-      for (let round = 0, flat = 0; round < 2 * labels.length && flat < 4 && (state.count < choice.size || state.names < names); round++) {
+      for (let round = 0, flat = 0; round < 2 * labels.length && flat < 4 && (state.count < choice.size || state.names < names) && !settled(best.state); round++) {
         let move = null;
         for (const label of order) {
           const current = choice.get(label);
@@ -1428,27 +1497,59 @@ export function rowPlacer({ width, height, obstacles, lines, frames, fills, wind
       // The keys of the labels left without a place join, with every name still open to change: each such label
       // gains its key variants after its names, and one without a name option starts on its key. The best choice so
       // far stays the one to beat.
-      for (const label of labels.filter(label => !state.placed.has(label))) {
-        const keyed = variants(label, keyOf(label), true);
-        options.set(label, [...options.get(label), ...keyed]);
-        if (!choice.has(label) && keyed.length) choice.set(label, options.get(label).length - keyed.length);
+      for (const [label, keys] of keysOf(state)) {
+        options.set(label, [...options.get(label), ...keys]);
+        if (!choice.has(label) && keys.length) choice.set(label, options.get(label).length - keys.length);
       }
+      joined = true;
       // No choice of the names alone placed more of them than the best one so far.
       improve(state.names);
     }
-    // What the evaluation placed is placed: own places first, then the stacks in their order.
-    const placedLabels = new Map();
+    // What the evaluation placed, own places first, then the stacks in their order.
+    const chosen = new Map();
     for (const { label, index, spot } of state.fixed) {
       const { variant, key } = options.get(label)[index];
-      placedLabels.set(label, { spot: commit(spot), key, variant });
+      chosen.set(label, { spot, key, variant });
     }
     for (const { members } of state.stacks) {
       for (const member of members) {
-        if (member.place) placedLabels.set(member.owner, { spot: commit({ ...member.place, leader: [member.anchor, member.g, member.place.end] }),
+        if (member.place) chosen.set(member.owner, { spot: { ...member.place, leader: [member.anchor, member.g, member.place.end] },
           key: member.key, variant: member.label });
       }
     }
-    return placedLabels;
+    return chosen;
+  }
+
+  // Places wire labels chosen together, or as `repeat.record` has them when it answers the same question: the canvas,
+  // all the labels may meet, what is placed so far, the labels, and each key asked for with its number and its ink.
+  // The record is text, so it holds no label or element of the paint that made it; the caller lets it go.
+  // `keyOf(label, order)` is the key a label gets when `order` others have asked for one before it.
+  function joint(labels, keyOf = null, repeat = null) {
+    if (!labels.length) return new Map();
+    const asked = new Map();
+    const ask = label => {
+      asked.set(label, keyOf(label, asked.size));
+      return asked.get(label);
+    };
+    const said = () => JSON.stringify([...asked].map(([label, { text, ink }]) => [labels.indexOf(label), text, ink]));
+    const inputs = repeat && JSON.stringify([width, height, obstacles, lines, frames, fills, window, byAxis, taken, Boolean(keyOf),
+      labels.map(({ id, owner, kind, text, ink, route, drawn, required, lane, slots }) => [id, owner, kind, text, ink, route, drawn, required, lane, slots])]);
+    let chosen = null;
+    if (repeat?.record?.inputs === inputs) {
+      for (const [index] of JSON.parse(repeat.record.asked)) ask(labels[index]);
+      if (said() === repeat.record.asked) {
+        chosen = new Map(JSON.parse(repeat.record.placed).map(([index, key, spot]) =>
+          [labels[index], { spot, key, variant: key ? asked.get(labels[index]) : labels[index] }]));
+      }
+    }
+    if (!chosen) {
+      if (repeat) repeat.record = null;
+      asked.clear();
+      chosen = choose(labels, keyOf && ask);
+      if (repeat) repeat.record = { inputs, asked: said(), placed: JSON.stringify([...chosen].map(([label, { spot, key }]) => [labels.indexOf(label), key, spot])) };
+    }
+    for (const { spot } of chosen.values()) commit(spot);
+    return chosen;
   }
 
   return {

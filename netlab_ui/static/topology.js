@@ -2353,12 +2353,12 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       // A required wire's name and key are variants of one label, chosen together; a key is asked for with the next
       // free number and measured in the face of its label.
       const wires = mandatory.filter(label => label.kind === "wire");
-      let asked = keys.length;
-      const keyOf = label => {
-        const text = String(++asked);
+      const keyOf = (label, order) => {
+        const text = String(keys.length + 1 + order);
         return { ...label, text, key: true, ink: label.inkOf(text), parts: undefined };
       };
-      const joined = placer.joint(wires, keyOf);
+      if (wires.length) releaseLater(surface.repeat);
+      const joined = placer.joint(wires, keyOf, surface.repeat);
       for (const label of wires) {
         const result = joined.get(label);
         if (!result) missed++;
@@ -2562,7 +2562,8 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
       viewport, keyList, empty);
     panels.append(figure);
     const surface = { id, figure, canvas, viewport, keyList, ruler, wireRuler, widths: new Map(), scene, connectors, tools, empty,
-      key, keyItems, groups: [], glyphs: [], rows: null, signs: null, loose: null, sized: null, expanded: new Set() };
+      key, keyItems, groups: [], glyphs: [], rows: null, signs: null, loose: null, sized: null, expanded: new Set(),
+      repeat: { record: null, turn: 0 } };
     let drag;
 
     function adjust(action, x = 0, y = 0, signalIntent = true) {
@@ -2672,7 +2673,22 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     return surface;
   }
 
+  // A canvas is often painted again with the same data within one frame, as when its size is first observed. The wire
+  // labels chosen last are kept for that, and let go after the first frame without such a paint. A hidden page has no
+  // frames, so there they go with the task that chose them.
+  function releaseLater(repeat) {
+    const turn = ++repeat.turn;
+    const release = () => { if (repeat.turn === turn) repeat.record = null; };
+    if (document.hidden) setTimeout(release);
+    else requestAnimationFrame(() => setTimeout(release));
+  }
+  function releaseAll() {
+    for (const { repeat } of surfaces.values()) repeat.record = null;
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); }, { signal });
+
   function clearSurface(surface, keepScroll = false) {
+    surface.repeat.record = null;
     surface.keep = keepScroll && surface.signs ? [surface.viewport.scrollLeft, surface.viewport.scrollTop] : null;
     // A band opened on this frame stays open when the rows are laid out again, and its focused control is focused
     // again once drawn.
@@ -2906,7 +2922,10 @@ export function mountTopology(root, { signal, planLayers, onSelect, onView, onCa
     }
   });
   narrow.addEventListener("change", display, { signal });
-  signal.addEventListener("abort", () => resize.disconnect(), { once: true });
+  signal.addEventListener("abort", () => {
+    resize.disconnect();
+    releaseAll();
+  }, { once: true });
 
   return {
     render(next, { reset = false } = {}) { applyFrame(settled(next, { reset }), { reset }); },

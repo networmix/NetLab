@@ -2400,6 +2400,62 @@ def band_tab_order(page: Page) -> None:
     assert composition(page, figure) == opened
 
 
+# Wire labels placed together, asked again with one record kept between the paints: a
+# record that answers stays the same object. Names wider than the canvas leave keys.
+REPEATED_LABELS = """async () => {
+    const { rowPlacer } = await import("/static/topology-rows.js");
+    const ends = [40, 80, 120].map(y => [[60, y], [240, y]]);
+    const paint = (repeat, { keys = [7, 5], shift = 0, number = 1 } = {}) => {
+        const wires = ends.map((points, i) => ({ id: `w${i}`, points, stroke: 4,
+            highlighted: false }));
+        const discs = ends.flat().map((point, i) => ({ disc: [...point, 6], node: true,
+            owner: `n${i}` }));
+        const placer = rowPlacer({ width: 300, height: 160 + shift, obstacles: discs,
+            lines: wires, frames: [], fills: [] });
+        const ink = half => ({ left: -half, right: half, top: -7, bottom: 6 });
+        const labels = wires.map(({ id, points }, i) => ({ kind: "wire", id, owner: id,
+            text: id, route: points, drawn: true, required: true,
+            ink: ink(i ? 200 : 20) }));
+        const placed = placer.joint(labels, (label, order) => ({ ...label, key: true,
+            text: String(number + order), ink: ink(keys[order]) }), repeat);
+        const own = [...placed].every(([label, { key, variant }]) =>
+            labels.includes(label) && (key ? variant.id === label.id : variant === label));
+        return { own, places: JSON.stringify([...placed].map(([label, found]) =>
+            [label.id, found.key, found.variant.text, found.variant.ink, found.spot])) };
+    };
+    const repeat = { record: null }, first = paint(repeat), kept = repeat.record;
+    const again = [paint(repeat), paint(repeat)];
+    const result = {
+        kinds: JSON.parse(first.places).map(([id, key]) => [id, key]),
+        own: [first, ...again].every(({ own }) => own),
+        repeated: repeat.record === kept &&
+            again.every(({ places }) => places === first.places),
+        text: Object.values(kept).every(value => typeof value === "string"),
+        searched: {},
+    };
+    // Each change alone asks for a new choice, the one an empty record gives.
+    const changes = { "key sizes of the same sum": { keys: [5, 7] },
+        "first number": { number: 2 }, "canvas": { shift: 1 } };
+    for (const [name, change] of Object.entries(changes)) {
+        const held = { record: kept }, alone = paint({ record: null }, change);
+        result.searched[name] = paint(held, change).places === alone.places &&
+            held.record !== kept;
+    }
+    repeat.record = null;
+    result.searched["a record let go"] = paint(repeat).places === first.places &&
+        repeat.record !== kept;
+    return result;
+}"""
+
+
+def repeated_labels(page: Page) -> None:
+    """Wire labels chosen in one paint serve the next while their data stays the same."""
+    found = page.evaluate(REPEATED_LABELS)
+    assert found["kinds"] == [["w0", False], ["w1", True], ["w2", True]], found
+    assert found["own"] and found["repeated"] and found["text"], found
+    assert len(found["searched"]) == 4 and all(found["searched"].values()), found
+
+
 def declared_rows_names(page: Page) -> None:
     """Names stay reachable, frames keep their members and labels return on a new show.
 
@@ -3787,10 +3843,12 @@ def main() -> None:
             band_tab_order(page)
             declared_rows_names(page)
             band_actions(page)
+            repeated_labels(page)
         print("PASS declared tiers as rows with bands opened by pointer", flush=True)
         print("PASS Tab passes band controls out of sight", flush=True)
         print("PASS declared tiers keep names, frame members and labels", flush=True)
         print("PASS band controls keep selection, camera and focus", flush=True)
+        print("PASS wire labels are chosen again only for other data", flush=True)
 
         pods = publish_group_overview(root / "group-overview-project")
         with workspace(browser, entrypoint, root / "group-overview", pods) as page:
