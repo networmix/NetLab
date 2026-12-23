@@ -778,6 +778,48 @@ study: {vars: {seed: [1, 2]}}
         )
 
 
+def test_same_model_groups_and_summary(tmp_path, capsys):
+    from netlab.views import summary_text
+
+    source = tmp_path / "pairs.yaml"
+    text = (
+        (EXAMPLES / "capacity.yaml")
+        .read_text()
+        .replace(
+            "cap: [8, 10, 16]",
+            "design: {A: {cap: 8}, B: {cap: 16}, C: {cap: 8}, D: {cap: 17}}",
+        )
+        .replace("baseline: {cap: 8}", "baseline: {design: A}")
+    )
+    source.write_text(text)
+    result = _invoke(capsys, "run", source, "--output-dir", tmp_path)
+    # B and D deliver the same amount, but their models are different.
+    groups = [["pairs-1", "pairs-3"]]
+    assert _invoke(capsys, "check", source)["same_model_rows"] == groups
+    assert (
+        result["comparison"]["same_model_rows"]
+        == result["summary"]["same_model_rows"]
+        == groups
+    )
+    assert "Same model: pairs-1, pairs-3" in summary_text(result["summary"])
+    plan = read_plan(
+        result["plan"]["path"],
+        inputs=[source],
+        expected_sha256=result["plan"]["sha256"],
+    )
+    assert (
+        compare(plan, {row.row: read_run(row.output) for row in plan.rows})[
+            "same_model_rows"
+        ]
+        == groups
+    )
+    source.write_text(text.split("  metrics:")[0])
+    assert (
+        _invoke(capsys, "run", source, "--output-dir", tmp_path)["same_model_rows"]
+        == groups
+    )
+
+
 def test_axis_typo_before_start_validation(tmp_path):
     text = (EXAMPLES / "capacity.yaml").read_text().replace("cap:", "cpa:")
     with pytest.raises(Refused, match=r"\$cpa") as caught:

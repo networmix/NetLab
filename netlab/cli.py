@@ -382,7 +382,7 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         lines.append(reply.text)
         if reply.data:
             rows.extend(reply.data["rows"])
-            if "plan" in reply.data:
+            if "plan" in reply.data or "same_model_rows" in reply.data:
                 studies.append({k: v for k, v in reply.data.items() if k != "rows"})
         if reply.code == 130:
             break
@@ -450,7 +450,7 @@ def _run_files(
         return _problem(1, "publication", str(error), data=committed())
 
     from .plan import write_plan
-    from .study import _compare
+    from .study import _compare, _model_digest, _same_model_rows
     from .views import comparison_view, plan_view
 
     issues = []
@@ -465,6 +465,7 @@ def _run_files(
         data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
     comparison = None
     projections = {}
+    digests = {}
     if (
         plan is not None
         and "axis" in plan.report
@@ -487,6 +488,8 @@ def _run_files(
             diagnostics, summary, view = projections[job.row]
         else:
             run = batch[job.row]
+            if job._study is not None:
+                digests.setdefault(job._study["path"], {})[job.row] = _model_digest(run)
             diagnostics, summary, view = _present_row(job, run, machine=_machine)
             failed |= run.status != "completed"
             if (
@@ -513,6 +516,15 @@ def _run_files(
         if _machine:
             rendered.append({**view, "summary": summary, "output": str(job.output)})
         lines.append(f"{summary_text(summary)}\n  {job.output}")
+    if digests:
+        from ._view_summary import _same_model_lines
+
+        for group in digests.values():
+            if matches := _same_model_rows(group):
+                data.setdefault("same_model_rows", []).extend(
+                    matches["same_model_rows"]
+                )
+        lines.extend(_same_model_lines(data))
     if plan is not None:
         lines.append(f"Plan {data['plan']['path']} {data['plan']['sha256']}")
         if comparison is not None and not issues:
@@ -525,9 +537,12 @@ def _run_files(
 
 
 def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
-    from netlab_model import Refused
+    from netlab_model import Refused, write_model
 
+    from ._view_summary import _same_model_lines
     from .pipeline import InputError, preview
+    from .run_record import _digest
+    from .study import _same_model_rows
     from .study_file import _label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
@@ -535,13 +550,21 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     source: Path = args.source
     grants = (source, *args.input)
     rows = []
+    traces = {}
+    digests = {}
     lines = []
     try:
         file = read_study_file(
             source, output_dir=Path(), inputs=grants, max_rows=args.max_rows
         )
         for job in file.jobs:
-            model = preview(job, build_timeout=args.deadline, inputs=grants)
+            model = preview(
+                job, build_timeout=args.deadline, inputs=grants, _traces=traces
+            )
+            if trace := traces.pop(job.row, None):
+                digests[job.row] = trace[1][-1][1]
+            elif job.coordinates:
+                digests[job.row] = _digest(write_model(model, compact=True).encode())
             file.report_for(model)
             questions = questions_view(model)
             rows.append(
@@ -566,9 +589,9 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
-    return _Reply(
-        data=rows[0] if len(rows) == 1 else {"rows": rows}, text="\n".join(lines)
-    )
+    data = rows[0] if len(rows) == 1 else {"rows": rows, **_same_model_rows(digests)}
+    lines.extend(_same_model_lines(data))
+    return _Reply(data=data, text="\n".join(lines))
 
 
 def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:

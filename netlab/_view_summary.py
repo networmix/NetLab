@@ -20,6 +20,7 @@ from .views import (
     _exact,
     _fields,
     _integer,
+    _items,
     _loss_view,
     _number,
     _paired_amount,
@@ -815,6 +816,7 @@ def comparison_summary(
         "baseline": _coordinate(baseline[1]),
         "variants": [_coordinate(variant) for _, variant in groups],
         "pairs_per_variant": len(groups[baseline]),
+        **_items(result, "same_model_rows"),
         "metrics": metrics,
         "claims": claims,
         "descriptive": all("post_hoc" in claim for claim in claims.values()),
@@ -832,6 +834,13 @@ def _table(rows: Sequence[Sequence[str]]) -> list[str]:
             cell.ljust(width) for cell, width in zip(row, widths, strict=True)
         ).rstrip()
         for row in rows
+    ]
+
+
+def _same_model_lines(summary: Mapping) -> list[str]:
+    return [
+        f"Same model: {', '.join(group)}"
+        for group in summary.get("same_model_rows", ())
     ]
 
 
@@ -862,6 +871,7 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         lines.extend(f"  {claim['text']}" for claim in summary["claims"].values())
     else:
         lines.append("  descriptive: no claims were declared")
+    lines.extend(_same_model_lines(summary))
     return lines
 
 

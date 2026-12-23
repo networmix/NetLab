@@ -2239,6 +2239,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
         )
     return {
         **_plan_header(report),
+        **_items(result, "same_model_rows"),
         "selectors": _items(
             report,
             "placement",

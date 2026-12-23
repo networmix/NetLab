@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from .jobs import _OutputCheck
     from .results import Issue
     from .results import Place as IssuePlace
+    from .study import _Trace
 
 _MISSING = object()
 
@@ -500,7 +501,9 @@ def _build_document(
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
     authored_places = _place_index(places)
     if preview_model:
-        return model, None, None, authored_places, {}
+        from .study import _trace_from_steps
+
+        return model, None, None, authored_places, {"trace": _trace_from_steps(build)}
     assert start_digest is not None and packages is not None
     for index, (entry, trace) in enumerate(zip(recipe, build, strict=True)):
         parameters = entry[trace["name"]]
@@ -943,16 +946,18 @@ def _preview_job(
         save_model,
     )
 
+    trace = None
     places = {}
     names: dict[str, str] = {}
     try:
         if build is not None:
-            model, failed, _, places, _ = _build_document(
+            model, failed, _, places, evidence = _build_document(
                 job, *build.arguments, preview_model=True, source_override=source
             )
             if failed is not None:
-                return None, failed
+                return None, failed, None
             assert isinstance(model, Model)
+            trace = cast("_Trace", evidence["trace"])
             if job.max_rows is not None:
                 # Steps build with the default limit. The run rebuilds with the job's.
                 model = build_model(model_document(model), **_row_limit(job.max_rows))
@@ -976,15 +981,15 @@ def _preview_job(
         question_order(model, job.names)
         if archive is not None:
             save_model(model, archive)
-            return None, None
+            return None, None, trace
     except _AccessError as error:
-        return None, _error(job, _located(error.path, "input-access", str(error)))
+        return None, _error(job, _located(error.path, "input-access", str(error))), None
     except Refused as error:
         record = _error(job, error)
         record["issues"] = _located_issues(record["issues"], names)
         _restore_places(record["issues"], places)
-        return None, record
-    return model, None
+        return None, record, None
+    return model, None, trace
 
 
 def preview(
@@ -995,6 +1000,7 @@ def preview(
     inputs: _Grant | None = None,
     input_max_bytes: int | None = None,
     source: bytes | None = None,
+    _traces: dict[str, _Trace] | None = None,
 ) -> Model:
     """Check one job and return its effective model without solving or publishing.
 
@@ -1039,7 +1045,7 @@ def preview(
     prepared = replace(prepared, _inputs=binding)
     model_overlay = None if recipe_overlay else source
     if limit is None:
-        model, failed = _preview_job(prepared, build, model_overlay)
+        model, failed, trace = _preview_job(prepared, build, model_overlay)
     else:
         from .tasks import TaskQueue
 
@@ -1050,7 +1056,7 @@ def preview(
                     _preview_job, prepared, build, model_overlay, archive, timeout=limit
                 )
                 try:
-                    model, failed = future.result()
+                    model, failed, trace = future.result()
                 except TimeoutError:
                     issue: Issue = {
                         "rule": "timeout",
@@ -1064,4 +1070,6 @@ def preview(
             raise RuntimeError(failed["issues"][0]["message"])
         raise InputError(failed["issues"])
     assert model is not None
+    if _traces is not None and trace is not None:
+        _traces[job.row] = trace
     return model

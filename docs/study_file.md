@@ -48,6 +48,14 @@ Use `read_plan(path, inputs=paths, expected_sha256=digest)` with the study
 and its dependencies to check the plan and the captured study revision.
 With no grants or digest, `read_plan(path)` inspects only the saved structure.
 
+Rows can intentionally produce identical models. When they do, the summary
+prints a `Same model` line for each group of row names in plan order. In JSON,
+`data.comparison.same_model_rows` and `data.summary.same_model_rows` list
+the groups, for example `[["capacity-1", "capacity-3"]]`. For `check` or
+a run without a comparison, look in `data.same_model_rows`. The field is
+omitted when there are no matches. Equality uses the SHA-256 of the compact
+model document. Equal metric values alone do not establish model equality.
+
 ## Declarations and steps
 
 Write the starting model at the root. The optional `recipe` is a nonempty

@@ -160,7 +160,8 @@ Use `netlab run docs/examples/study/capacity.yaml` to run a sweep and save
 questions from the completed models. Its plan records the selected names,
 the source digest, coordinates and settings. The command prints the plan's
 SHA-256 for reopening it. A baseline requests a comparison. Declare
-`shared_through` for a generated pair and name the last common step.
+`shared_through` for a generated pair and name the last common step. The [study summary](study_file.md) names
+rows with identical models in each `Same model` line.
 The comparison is descriptive unless the file declares claims.
 
 This recipe starts from the supplied placement model in `tests/data/models`.

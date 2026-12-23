@@ -1161,13 +1161,31 @@ def _shared_build_pairs(
 _Trace = tuple[str, tuple[tuple[str, str], ...]]
 
 
+def _trace_from_steps(steps: Sequence[Mapping]) -> _Trace:
+    return steps[0]["input_digest"], tuple(
+        (step["name"], step["output_digest"]) for step in steps
+    )
+
+
 def _build_trace(record: Run) -> _Trace | None:
     if record.status == "completed" and (build := _published(record).get("build")):
-        steps = build["steps"]
-        return steps[0]["input_digest"], tuple(
-            (step["name"], step["output_digest"]) for step in steps
-        )
+        return _trace_from_steps(build["steps"])
     return None
+
+
+def _model_digest(record: Run) -> str | None:
+    if record.status == "completed":
+        return _published(record)["provenance"]["model"]["sha256"]
+    return None
+
+
+def _same_model_rows(digests: Mapping[str, str | None]) -> dict[str, list[list[str]]]:
+    groups: dict[str, list[str]] = {}
+    for name, digest in digests.items():
+        if digest is not None:
+            groups.setdefault(digest, []).append(name)
+    repeated = [rows for rows in groups.values() if len(rows) > 1]
+    return {"same_model_rows": repeated} if repeated else {}
 
 
 def _check_shared_evidence(
@@ -1205,7 +1223,7 @@ def _check_shared_evidence(
 
 @dataclass(frozen=True)
 class _FileReadings:
-    completed: bool
+    model_digest: str | None
     coordinates: Mapping[str, Coordinate]
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
@@ -1256,7 +1274,7 @@ def _read_comparison_row(
         # plan order. Omit the traceback and any objects retained by it.
         return name, ValueError(str(error))
     return name, _FileReadings(
-        record.status == "completed",
+        _model_digest(record),
         record.coordinates,
         _build_trace(record),
         _reading_units(checks),
@@ -1436,9 +1454,8 @@ def _compare(
             checks[row.row] = _check_run(
                 record, report, selected, formal=study is not None
             )
-        unavailable = {
-            name for name, record in records.items() if record.status != "completed"
-        }
+        digests = {name: _model_digest(records[name]) for name in keys}
+        unavailable = {name for name, digest in digests.items() if digest is None}
         built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
         traces = {
             name: _build_trace(records[name]) for pair in built_pairs for name in pair
@@ -1477,9 +1494,8 @@ def _compare(
             cancel,
             project,
         )
-        unavailable = {
-            name for name, result in observed.items() if not result.completed
-        }
+        digests = {name: observed[name].model_digest for name in keys}
+        unavailable = {name for name, digest in digests.items() if digest is None}
         built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
         _check_shared_evidence(
             {name: result.trace for name, result in observed.items()},
@@ -1536,5 +1552,6 @@ def _compare(
         "rows": values,
         "pairs": tuple(pairs),
         "claims": results,
+        **_same_model_rows(digests),
         **({"projections": projections} if project is not None else {}),
     }
