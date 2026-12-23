@@ -55,6 +55,8 @@ class Reading:
                 "no-measured-draws": "No weighted draws have the required measurements.",
                 "loss-unavailable": "Loss over the measured window is unavailable.",
                 "equipment-prices-unavailable": "This run has no published equipment prices.",
+                "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
+                "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
             }
             return {
                 "status": "unavailable",
