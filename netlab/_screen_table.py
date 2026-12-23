@@ -12,16 +12,33 @@ from io import StringIO
 from statistics import median
 from typing import Any
 
-from ._screen_data import DISPLAY, METRICS, Object, Reading
+from ._screen_data import (
+    DISPLAY,
+    METRICS,
+    Object,
+    Reading,
+    demand_address,
+    demand_units,
+)
 from ._screen_study import (
     OPERATORS,
     ScreenConflict,
     ScreenStudy,
     _key,
+    screen_title,
+    variant_label,
 )
 from .results import Run
 
 LoadRun = Callable[[str], Run]
+_SUMMARY_LABELS = {
+    "count": "count",
+    "max": "max",
+    "mean": "mean",
+    "weighted_mean": "mean",
+    "mean_per_run": "mean per run",
+    "median": "median",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +64,7 @@ class Column:
             kind=self.kind,
             unit=next(iter(units.values())) if len(units) == 1 else None,
             aggregate=self.aggregate,
+            summary_label=_SUMMARY_LABELS.get(self.aggregate),
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -71,8 +89,9 @@ _DIMENSIONS = (
     Column("variant", "Variant"),
     Column("seed", "Seed"),
     Column("kind", "Failure"),
-    Column("failed", "Failed", groupable=False),
+    Column("failed", "Error", groupable=False),
     Column("case", "Case", groupable=False),
+    Column("affected", "Affected elements", groupable=False),
 )
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _METRICS = tuple(
@@ -84,14 +103,14 @@ _COLUMNS = {
         *_DIMENSIONS,
         _WEIGHT,
         *_METRICS,
-        Column("lost", "Lost, mean", "metric", "weighted_mean"),
-        Column("path", "No path, mean", "metric", "weighted_mean"),
+        Column("lost", "Lost", "metric", "weighted_mean"),
+        Column("path", "No path", "metric", "weighted_mean"),
     ),
     "runs": (
         *_DIMENSIONS[:2],
         _WEIGHT,
         Column("offered", "Offered", "metric", "mean"),
-        Column("area", "Delivered, mean", "metric", "mean", "percent"),
+        Column("area", "Delivered", "metric", "mean", "percent"),
         Column("loss", "Loss", "metric", "weighted_mean"),
         Column("capex", "CAPEX", "metric", "mean"),
         Column("nodes", "Nodes", "metric", "mean"),
@@ -126,6 +145,7 @@ _COLUMNS = {
         _DIMENSIONS[0],
         _DIMENSIONS[1],
         Column("item", "Part"),
+        Column("link_kind", "Link kind"),
         Column("capex", "Cost", "metric", "median"),
         Column("power", "Power", "metric", "median"),
     ),
@@ -295,9 +315,22 @@ def _special_filters(filters: Sequence[Object]) -> bool:
     return any(
         "any" in item
         and _special_filters(item["any"])
-        or item.get("key") == "failure_kinds"
+        or item.get("key") in {"kind", "failure_kinds"}
         for item in filters
     )
+
+
+def _affected(causes: Sequence[Object]) -> list[str]:
+    addresses = set()
+    for cause in causes:
+        element = cause["element"]
+        if isinstance(element, str):
+            addresses.add(element)
+        else:
+            addresses.update(
+                value for value in element.values() if isinstance(value, str)
+            )
+    return sorted(addresses)
 
 
 def _base_rows(
@@ -324,8 +357,10 @@ def _base_rows(
             weight=Reading(observation.weight),
         )
         base.update(row.coordinates)
+        base["_has_loads"] = observation.has_loads
         base["variant"] = variant
         base["failed"] = observation.failure
+        base["affected"] = _affected(observation.causes)
         base["kind"] = (
             " + ".join(sorted({cause["failure"] for cause in observation.causes}))
             or "No failure"
@@ -342,15 +377,20 @@ def _base_rows(
             yield base
             continue
         if observation.cause_weights is None:
-            yield {**base, "failure_kinds": None}
+            yield {**base, "kind": "Cause not recorded", "failure_kinds": None}
+            continue
+        if not observation.cause_weights:
+            yield {**base, "failure_kinds": []}
             continue
         for indices, weight in observation.cause_weights:
-            kinds = sorted({observation.causes[index]["failure"] for index in indices})
+            causes = [observation.causes[index] for index in indices]
+            kinds = sorted({cause["failure"] for cause in causes})
             yield {
                 **base,
                 "id": _key([row_id, indices]),
                 "failure_kinds": kinds,
                 "kind": " + ".join(kinds) or "No failure",
+                "affected": _affected(causes),
                 "weight": Reading(weight),
             }
 
@@ -368,68 +408,71 @@ def _record_case(load: LoadRun, ref: Mapping[str, Any]) -> tuple[Run, Object, Ob
     return run, answer, study["cases"][ref["case_index"]]
 
 
-def _expand(
-    sources: Iterable[Object],
-    table: str,
-    load: LoadRun,
-    *,
-    replay_loads: bool = False,
+def _demand_rows(
+    bases: Iterable[Object], study: ScreenStudy, load: LoadRun | None
 ) -> Iterable[Object]:
-    for base in sources:
-        run, answer, case = _record_case(load, base["case_ref"])
-        unit, quantum = answer["rate_unit"], Fraction(answer["q"])
-        if table == "demands":
-            endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
-                lambda: (set(), set())
-            )
-            for leaf in case.get("rows", ()):
-                left, right = endpoints[leaf["demand"]]
-                left.update(leaf["sources"])
-                right.update(leaf["destinations"])
-            for demand in case.get("demands", ()):
-                name = demand["demand"]
-                offered = demand["offered_units"] * quantum
-                delivered = demand["delivered_units"] * quantum
-                yield {
-                    **base,
-                    "id": _key([base["id"], name]),
-                    "demand": name,
-                    "from": ", ".join(sorted(endpoints[name][0])),
-                    "to": ", ".join(sorted(endpoints[name][1])),
-                    "hit": base["weight"]
-                    if offered > delivered
-                    else Reading(Fraction()),
-                    "most": Reading(offered - delivered, unit),
-                    "seen": Reading(Fraction(1)),
-                    "offered": Reading(offered, unit),
-                    "delivered": Reading(delivered, unit),
-                    "loss": Reading(offered - delivered, unit),
-                }
+    published = {row.row: row.demand_readings for row in study.rows}
+    for base in bases:
+        ref = base["case_ref"]
+        saved = published[base["row"]]
+        if saved is not None:
+            unit, quantity, demands = saved[
+                demand_address(ref["question"], ref["study_index"], ref["case_index"])
+            ]
         else:
-            from ._screen_loads import case_loads, load_readings
+            if load is None:
+                raise ValueError("The demands table needs checked records")
+            _, answer, case = _record_case(load, ref)
+            unit, quantity, demands = (
+                answer["rate_unit"],
+                answer["q"],
+                demand_units(case),
+            )
+        quantum = Fraction(quantity)
+        for name, sender, receiver, offer, delivery in demands:
+            offered, delivered = offer * quantum, delivery * quantum
+            yield {
+                **base,
+                "id": _key([base["id"], name]),
+                "demand": name,
+                "from": sender,
+                "to": receiver,
+                "hit": base["weight"] if offered > delivered else Reading(Fraction()),
+                "most": Reading(offered - delivered, unit),
+                "seen": Reading(Fraction(1)),
+                "offered": Reading(offered, unit),
+                "delivered": Reading(delivered, unit),
+                "loss": Reading(offered - delivered, unit),
+            }
 
-            if replay_loads and "case_index" in base["case_ref"]:
-                ref = base["case_ref"]
-                measured = case_loads(
-                    run, answer, ref["study_index"], ref["case_index"]
-                )
-                case = {"selected_loads": measured.get("scopes", ())}
-            for reading in load_readings(case):
-                key = _key(
-                    [
-                        base["id"],
-                        reading["scope"],
-                        reading["link"],
-                        reading["from"],
-                        reading["to"],
-                    ]
-                )
-                yield {
-                    **base,
-                    **reading,
-                    "id": key,
-                    "load": Reading(Fraction(reading["load"]), unit),
-                }
+
+def _load_rows(
+    sources: Iterable[Object], load: LoadRun, *, replay: bool
+) -> Iterable[Object]:
+    from ._screen_loads import case_loads, load_readings
+
+    for base in sources:
+        ref = base["case_ref"]
+        run, answer, case = _record_case(load, ref)
+        if replay:
+            measured = case_loads(run, answer, ref["study_index"], ref["case_index"])
+            case = {"selected_loads": measured.get("scopes", ())}
+        for reading in load_readings(case):
+            key = _key(
+                [
+                    base["id"],
+                    reading["scope"],
+                    reading["link"],
+                    reading["from"],
+                    reading["to"],
+                ]
+            )
+            yield {
+                **base,
+                **reading,
+                "id": key,
+                "load": Reading(Fraction(reading["load"]), answer["rate_unit"]),
+            }
 
 
 def _run_rows(
@@ -450,16 +493,24 @@ def _run_rows(
     for name, group in by_run.items():
         first = group[0]
         healthy = next((row for row in group if row["healthy"]), first)
-        area = _summary(
-            group, (Column("delivery", "Delivery", "metric", "weighted_mean"),), 1
-        )["delivery"]
+        totals = _summary(
+            group,
+            (
+                _WEIGHT,
+                Column("delivery", "Delivery", "metric", "weighted_mean"),
+                Column("loss", "Loss", "metric", "weighted_mean"),
+            ),
+            1,
+        )
         result.append(
             {
                 **first,
                 "id": name,
                 "case_ref": healthy["case_ref"],
                 "offered": healthy["offered"],
-                "area": area,
+                "weight": totals["weight"],
+                "area": totals["delivery"],
+                "loss": totals["loss"],
                 "capex": readings.get(
                     name, Reading(None, reason="equipment-prices-unavailable")
                 ),
@@ -535,10 +586,14 @@ def _summary(
 
 
 def _wire(row: Mapping[str, Any]) -> Object:
-    return {
+    result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
+        if key != "_has_loads"
     }
+    if "variant" in row:
+        result["variant_label"] = variant_label(row["variant"])
+    return result
 
 
 def _aggregate(
@@ -549,7 +604,8 @@ def _aggregate(
     value: str | None,
     sources: list[Object],
     query: Object,
-) -> tuple[list[Object], Sequence[Column]]:
+    post: Sequence[Object],
+) -> tuple[list[Object], Sequence[Column], list[Object]]:
     dimensions = {
         column.key
         for column in columns
@@ -571,13 +627,16 @@ def _aggregate(
         "from",
         "to",
         "item",
+        "link_kind",
     }
     groups_of_runs: dict[tuple[str, ...], set[str]] = defaultdict(set)
+    runs_by_pivot: dict[tuple[str, ...], set[str]] = defaultdict(set)
     rollup = [key for key in group_by if key in run_dimensions]
-    if pivot in run_dimensions:
-        rollup.append(pivot)
     for row in sources:
-        groups_of_runs[tuple(_key(row.get(key)) for key in rollup)].add(row["row"])
+        key = tuple(_key(row.get(key)) for key in rollup)
+        groups_of_runs[key].add(row["row"])
+        if pivot in run_dimensions:
+            runs_by_pivot[(*key, _key(row.get(pivot)))].add(row["row"])
 
     def prefix(key: str, group: list[Object]) -> Object:
         values = {field: group[0].get(field) for field in group_by}
@@ -596,17 +655,26 @@ def _aggregate(
             },
         }
 
-    def run_count(group: list[Object]) -> int:
-        return len(groups_of_runs[tuple(_key(group[0].get(key)) for key in rollup)])
+    def run_count(group: list[Object], *, category: str | None = None) -> int:
+        key = tuple(_key(group[0].get(key)) for key in rollup)
+        if category is not None and pivot in run_dimensions:
+            return len(runs_by_pivot[(*key, category)])
+        return len(groups_of_runs[key])
 
+    matched, kept = [], []
+    for key, group in groups.items():
+        row = prefix(key, group)
+        if post or pivot is None:
+            row.update(_summary(group, columns, run_count(group)))
+        if all(_predicate(row, expression) for expression in post):
+            matched.extend(group)
+            kept.append((key, group, row))
     if pivot is None:
-        return [
-            {
-                **prefix(key, group),
-                **_summary(group, columns, run_count(group)),
-            }
-            for key, group in groups.items()
-        ], tuple(c for c in columns if c.kind == "metric" or c.key in group_by)
+        return (
+            [row for _, _, row in kept],
+            tuple(c for c in columns if c.kind == "metric" or c.key in group_by),
+            matched,
+        )
     categories = {_key(row.get(pivot)): row.get(pivot) for row in rows}
     metric = next(
         (col for col in columns if col.kind == "metric" and col.key == value), None
@@ -616,28 +684,28 @@ def _aggregate(
     pivot_columns = [
         Column(
             f"{metric.key}:{key}",
-            f"{metric.label} · {category}",
+            f"{metric.label} · {variant_label(category)}",
             "metric",
             metric.aggregate,
-            DISPLAY.get(metric.key, "number"),
+            metric.display or DISPLAY.get(metric.key, "number"),
             pivot={"key": pivot, "value": category},
         )
         for key, category in categories.items()
     ]
     result = []
-    for key, group in groups.items():
+    for key, group, _ in kept:
         by_pivot: dict[str, list[Object]] = defaultdict(list)
         for row in group:
             by_pivot[_key(row.get(pivot))].append(row)
         values = {
             f"{metric.key}:{category}": _summary(
-                category_rows, (metric,), run_count(category_rows)
+                category_rows, (metric,), run_count(category_rows, category=category)
             )[metric.key]
             for category, category_rows in by_pivot.items()
         }
         result.append({**prefix(key, group), **values})
 
-    return result, (*[c for c in columns if c.key in group_by], *pivot_columns)
+    return result, (*[c for c in columns if c.key in group_by], *pivot_columns), matched
 
 
 def _csv(rows: list[Object], columns: Sequence[Column]) -> str:
@@ -671,7 +739,7 @@ def table_view(
     study: ScreenStudy,
     *,
     selection: Object,
-    table: str = "cases",
+    table: str | None = None,
     snapshot: str | None = None,
     filters: Sequence[Object] = (),
     sort: Sequence[Object] = (),
@@ -687,15 +755,27 @@ def table_view(
     """Filter, reduce and then page a table of observations in one snapshot."""
     study.verify(snapshot)
     snapshot = study.snapshot
+    axis = study.axis(selection.get("axis"))
+    timed = any(
+        observation.ref.timed for _, _, _, observation in study.select(selection, axis)
+    )
+    if table is None:
+        table = "runs" if timed else "cases"
     if table not in _COLUMNS or type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("Choose a known table and page size from 1 to 500")
     if format not in {"json", "csv"}:
         raise ValueError("Use JSON or CSV table format")
-    axis = study.axis(selection.get("axis"))
     columns = _COLUMNS[table]
     if axis is not None and axis != "variant":
-        columns = (Column(axis, axis.replace("_", " ").capitalize()), *columns)
-    bases = list(_base_rows(study, selection, table, split=_special_filters(filters)))
+        columns = tuple(
+            Column("variant", axis.replace("_", " ").capitalize())
+            if column.key == "variant"
+            else column
+            for column in columns
+        )
+    split = "kind" in group_by or pivot == "kind" or _special_filters(filters)
+    bases = list(_base_rows(study, selection, table, split=split))
+    published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
             raise ValueError(
@@ -705,10 +785,21 @@ def table_view(
         if not bases:
             raise ScreenConflict("The selected case changed")
     selected_runs = len({row["row"] for row in bases})
-    if table in {"demands", "link_loads"}:
-        if load is None:
-            raise ValueError(f"The {table} table needs checked records")
-        sources = _expand(bases, table, load, replay_loads=load_ref is not None)
+    if table == "demands":
+        sources = _demand_rows(bases, study, load)
+    elif table == "link_loads":
+        expanded = (
+            bases
+            if load_ref is not None
+            else [row for row in bases if row["_has_loads"]]
+        )
+        if load is None and expanded:
+            raise ValueError("The link loads table needs checked records")
+        sources = (
+            _load_rows(expanded, load, replay=load_ref is not None)
+            if load is not None
+            else iter(())
+        )
     elif table == "cost":
         from ._screen_cost import cost_rows
 
@@ -718,18 +809,25 @@ def table_view(
     else:
         sources = iter(bases)
     raw_rows = list(sources)
+    if not any(row.get("failed") for row in raw_rows):
+        columns = tuple(column for column in columns if column.key != "failed")
     available_columns = [column.view(raw_rows) for column in columns]
     filters = _parse_filters(filters, available_columns)
     metric_columns = {column.key for column in columns if column.kind == "metric"}
-    post = [item for item in filters if group_by and item.get("key") in metric_columns]
+    post = [
+        item
+        for item in filters
+        if (group_by or pivot is not None) and item.get("key") in metric_columns
+    ]
     pre = [item for item in filters if item not in post]
     rows = [
         row
         for row in raw_rows
         if all(_predicate(row, expression) for expression in pre)
     ]
-    available, matched = len(raw_rows), len(rows)
-    summary = _summary(rows, columns, selected_runs)
+    available = len(raw_rows)
+    source_columns = columns
+    matched = rows
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
     if load_ref is not None:
         query["load_ref"] = load_ref
@@ -737,13 +835,9 @@ def table_view(
         (column.key for column in columns if column.kind == "metric"), None
     )
     if group_by or pivot is not None:
-        rows, columns = _aggregate(rows, columns, group_by, pivot, value, bases, query)
-    if pivot is None:
-        rows = [
-            row
-            for row in rows
-            if all(_predicate(row, expression) for expression in post)
-        ]
+        rows, columns, matched = _aggregate(
+            rows, columns, group_by, pivot, value, bases, query, post
+        )
     rows.sort(key=lambda row: row["id"])
     keys = {column.key for column in columns}
     for item in reversed(sort):
@@ -781,39 +875,52 @@ def table_view(
             raise ScreenConflict("This cursor belongs to another table selection")
         offset = int(number)
     stop = offset + limit
-    status = "partial" if len(study.rows) != len(study.expected) else "ready"
-    timed = any(
-        observation.ref.timed
-        for _, _, _, observation in study.select(
-            selection, study.axis(selection.get("axis"))
-        )
+    status = (
+        "partial"
+        if len(study.rows) != len(study.expected)
+        or any(row.status != "completed" for row in study.rows)
+        else "ready"
+    )
+    has_demands = load is not None or any(
+        row.demand_readings is not None for row in study.rows
     )
     tables = [
         dict(
             key=key,
             label=label,
             available=enabled,
-            **({} if enabled else {"reason": "readings-unavailable"}),
+            **(
+                {}
+                if enabled
+                else {
+                    "reason": "readings-unavailable",
+                    "message": f"{label} are unavailable for the selected cases.",
+                }
+            ),
         )
         for key, label in _TABLES.items()
         for enabled in (
-            key == table
-            and available > 0
-            or (
+            (available > 0)
+            if key == table and key in {"demands", "link_loads"}
+            else (
                 not timed
                 if key == "cases"
                 else bool(study.rows)
                 if key == "runs"
                 else any(row.cost is not None for row in study.rows)
                 if key == "cost"
-                else load is not None
+                else (has_demands and not timed)
+                if key == "demands"
+                else load is not None and published_loads
             ),
         )
     ]
     return dict(
         status=status,
-        title=study.report.get("title") or selection.get("question") or "Study",
+        title=screen_title(study.report, selection.get("question"), study.expected),
         snapshot=snapshot,
+        source=study.source,
+        progress=study.progress,
         selection=selection,
         group_by=list(group_by),
         pivot=pivot,
@@ -823,11 +930,16 @@ def table_view(
         tables=tables,
         available_columns=available_columns,
         filters=filters,
-        matched=matched,
+        matched=len(matched),
+        **(
+            {"message": "No link loads were recorded for the selected cases."}
+            if table == "link_loads" and not available
+            else {}
+        ),
         available=available,
         columns=[column.view(rows) for column in columns],
         rows=[_wire(row) for row in rows[offset:stop]],
-        summary=_wire(summary),
+        summary=_wire(_summary(matched, source_columns, selected_runs)),
         total=len(rows),
         next=f"{tag}:{stop}" if stop < len(rows) else None,
     )

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
+from json import dumps
+from pathlib import Path
 from typing import Any
 
 from .metrics.model import _case_paths, _published
@@ -84,6 +87,7 @@ class Observation:
     cause_weights: tuple[tuple[tuple[int, ...], Fraction], ...] | None
     basis: str = "case"
     failure: str | None = None
+    has_loads: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +102,53 @@ class ScreenRow:
     observations: tuple[Observation, ...]
     cost: Object | None = None
     nodes: int | None = None
+    source: Object | None = None
+    plan_readings: Object = field(default_factory=dict)
+    demand_readings: Object | None = None
+
+
+def study_source_fact(run: Run) -> Object | None:
+    for fact in run.input_files:
+        if fact.get("kind") == "study":
+            return {"path": fact["path"], "sha256": fact["sha256"]}
+    return None
+
+
+def shared_source(facts: Sequence[Object | None]) -> Object | None:
+    """Return provenance when the records refer to one checked study revision."""
+    first = facts[0] if facts else None
+    return first if first is not None and all(fact == first for fact in facts) else None
+
+
+def source_view(fact: Object | None) -> Object | None:
+    if fact is None:
+        return None
+    return {"id": None, "name": Path(fact["path"]).name, "sha256": fact["sha256"]}
+
+
+def demand_address(question: str, study: int, case: int) -> str:
+    return dumps((question, study, case), ensure_ascii=False, separators=(",", ":"))
+
+
+def demand_units(case: Object) -> list:
+    endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
+        lambda: (set(), set())
+    )
+    for leaf in case.get("rows", ()):
+        left, right = endpoints[leaf["demand"]]
+        left.update(leaf["sources"])
+        right.update(leaf["destinations"])
+    return [
+        [
+            name,
+            ", ".join(sorted(endpoints[name][0])),
+            ", ".join(sorted(endpoints[name][1])),
+            demand["offered_units"],
+            demand["delivered_units"],
+        ]
+        for demand in case.get("demands", ())
+        for name in (demand["demand"],)
+    ]
 
 
 def _p99(case: Object, references: Sequence[int | None] | None) -> Reading:
@@ -148,6 +199,7 @@ def _static(
             reason="no-feasible-scale" if case["scale"] is None else None,
         )
     cause_weights = case.get("cause_weights")
+    loads = case.get("selected_loads", case.get("scopes", ()))
     return Observation(
         ref,
         study["name"],
@@ -163,6 +215,8 @@ def _static(
             (tuple(row["causes"]), Fraction(row["weight"])) for row in cause_weights
         ),
         failure=case.get("failed", {}).get("message"),
+        has_loads=isinstance(loads, list)
+        and any(scope.get("loads") for scope in loads),
     )
 
 
@@ -180,7 +234,7 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
             "incomplete-horizon" if amount is None else None,
         )
     }
-    causes = tuple(case["causes"])
+    causes = time_causes(row)
     groups = ((tuple(range(len(causes))), weight),) if weight else ()
     control = context.get("control", False)
     return Observation(
@@ -190,21 +244,36 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
         kind,
         weight,
         observed,
-        control or not causes,
+        not causes,
         causes,
         groups,
         "control" if control else "run",
     )
 
 
-def summarize(run: Run) -> ScreenRow:
+def time_causes(row: Object) -> tuple[Object, ...]:
+    """Include checked authored outages alongside the sampled causes of this run."""
+    causes = list(row["case"]["causes"])
+    causes.extend(
+        event["cause"]["cause"]
+        for event in row["events"]
+        if event["kind"] == "outage_start" and "cause" in event
+    )
+    return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
+
+
+def summarize(
+    run: Run, *, report: Mapping[str, Any] | None = None, keep_demands: bool = True
+) -> ScreenRow:
     """Extract screen readings and retain only their published case addresses."""
+    from ._screen_claims import plan_readings
     from ._screen_cost import summarize_cost
     from .views import issues_view
 
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
+    demands = {} if keep_demands else None
     issues = issues_view(run.issues)
     for question in doc["questions"]:
         outcome = run.get(question["name"])
@@ -223,6 +292,12 @@ def summarize(run: Run) -> ScreenRow:
                     if timed
                     else _static(answer, observation, ref, study)
                 )
+                if demands is not None and not timed:
+                    demands[demand_address(ref.question, index, i)] = [
+                        answer["rate_unit"],
+                        answer["q"],
+                        demand_units(study["cases"][i]),
+                    ]
     return ScreenRow(
         doc["row"],
         doc["coordinates"],
@@ -236,6 +311,9 @@ def summarize(run: Run) -> ScreenRow:
         None
         if run.model is None
         else int(run.model.nodes.column("is_leaf").values.sum()),
+        study_source_fact(run),
+        plan_readings(run, report or {}),
+        demands,
     )
 
 
@@ -250,6 +328,9 @@ def pack_summary(row: ScreenRow) -> Object:
         warnings=list(row.warnings),
         questions=list(row.questions),
         nodes=row.nodes,
+        source=row.source,
+        plan_readings=row.plan_readings,
+        demand_readings=row.demand_readings,
         observations=[
             dict(
                 ref=[
@@ -275,6 +356,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 causes=list(entry.causes),
                 basis=entry.basis,
                 failure=entry.failure,
+                has_loads=entry.has_loads,
                 cause_weights=None
                 if entry.cause_weights is None
                 else [(index, str(weight)) for index, weight in entry.cause_weights],
@@ -328,6 +410,7 @@ def unpack_summary(row: Object) -> ScreenRow:
                 ),
                 item["basis"],
                 item["failure"],
+                item.get("has_loads", False),
             )
             for item in row["observations"]
         ),
@@ -347,4 +430,7 @@ def unpack_summary(row: Object) -> ScreenRow:
             ],
         },
         row["nodes"],
+        row.get("source"),
+        row.get("plan_readings", {}),
+        row.get("demand_readings"),
     )
