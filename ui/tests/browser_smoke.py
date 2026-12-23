@@ -232,6 +232,16 @@ def find_object(graph: Locator, query: str, label: str) -> None:
     graph.get_by_role("button", name=label, exact=True).click()
 
 
+def duct_links(scope: Locator, text: str) -> None:
+    """Two links of the shared example run through one duct."""
+    through = scope.get_by_role("region", name="Links through the object", exact=True)
+    expect(through.get_by_role("heading")).to_have_text("Links through duct")
+    expect(through).to_contain_text(text)
+    expect(through.get_by_role("listitem")).to_contain_text(
+        ["a (DC1 ↔ PoP1)", "b (DC1 ↔ PoP2)"]
+    )
+
+
 def source_beside_views(page: Page) -> None:
     """An unsaved source and its selection stay while the panel beside it changes."""
     panel = project_panel(page)
@@ -340,6 +350,13 @@ def source_beside_views(page: Page) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
     panel_tab(page, "Network preview").click()
     unchanged(version)
+    # The card of a duct lists the links through it, and each leads to its own.
+    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
+    search.fill("duct")
+    search.press("Enter")
+    duct_links(graph, "2 links · capacity 200 Gb/s")
+    graph.get_by_role("button", name="a (DC1 ↔ PoP1)", exact=True).click()
+    expect(selected.get_by_role("heading")).to_have_text("Link a · DC1 ↔ PoP1")
     assert not dialogs, dialogs
     page.remove_listener("dialog", refuse_dialog)
     # Undo the edit so the next example opens without a question.
@@ -1792,6 +1809,23 @@ def demo_study(page: Page) -> None:
         expect(summary.get_by_role("rowheader", name=re.compile(name))).to_be_visible(
             timeout=JOB_WAIT
         )
+    # The duct that failed says which links it took down.
+    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
+    settled(page)
+    cases = page.get_by_role("table", name="Cases", exact=True).get_by_role("row")
+    failed = cases.filter(has_text="shared").filter(has_text="duct-down")
+    failed.get_by_role("link").click()
+    settled(page)
+    find = page.get_by_role("textbox", name="Find a link, node or demand", exact=True)
+    find.fill("duct")
+    find.press("Enter")
+    details = page.get_by_role("region", name="Details", exact=True)
+    details.get_by_role("button", name="Physical: duct", exact=True).click()
+    duct_links(details, "2 links, 2 down · capacity 200 Gb/s")
+    fits(page)
+    path = page.get_by_role("navigation", name="Path", exact=True)
+    path.get_by_role("link").first.click()
+    settled(page)
     # Its records come from three models, so the way back is the list of files.
     page.get_by_role("banner").get_by_role("link", name="Files", exact=True).click()
     files = project_files(page)

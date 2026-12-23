@@ -174,6 +174,9 @@ def test_objects_of_an_interval_have_its_state(tmp_path):
         for interval in range(3)
     ]
     assert found == [0, 1, 0]
+    page = {"block": "objects", "through": {"kind": "node", "id": "A"}}
+    passing = _shown(run, "timed", interval=1, page=page)["objects"]
+    assert passing["through"]["text"] == "1 link, 1 down"
 
 
 def test_a_change_of_state_without_a_change_of_rate_starts_an_interval(tmp_path):

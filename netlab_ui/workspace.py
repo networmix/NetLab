@@ -49,7 +49,7 @@ _AUXILIARY = frozenset(_AUXILIARY_ROLES)
 # Request field names of each view call. NetLab checks the values.
 _DRAFT = frozenset({"id", "text", "revision"})
 _PAGE = frozenset({"offset", "limit"})
-_OBJECT_OPTIONS = _PAGE | {"query", "sites", "route"}
+_OBJECT_OPTIONS = _PAGE | {"query", "sites", "route", "through"}
 _FACT_OPTIONS = _PAGE | {"focus"}
 _SECTION = frozenset({"section"})
 

@@ -339,7 +339,8 @@ def record_case_view(
         if key not in {"block", "limit", "cursor"}
     }
     if options and (
-        block != "objects" or options.keys() - {"sites", "route", "down", "query"}
+        block != "objects"
+        or options.keys() - {"sites", "route", "through", "down", "query"}
     ):
         raise ValueError("Choose a known case page filter")
     common = dict(
@@ -388,6 +389,7 @@ def record_case_view(
                 rows=[{**row, "text": row.get("text") or []} for row in rows],
                 total=found["total"],
                 next=f"{tag}:{stop}" if rows and stop < found["total"] else None,
+                **({"through": found["through"]} if "through" in found else {}),
             ),
         }
 

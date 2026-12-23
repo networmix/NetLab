@@ -271,6 +271,11 @@ class Topology:
                     pending.append(address)
         return tuple(addresses)
 
+    def wires_on(self, address: str) -> tuple[WireID, ...]:
+        """Find the wires that name an element as their carrier."""
+        rows = self._carrier_rows.get(address, ())
+        return tuple(self._wire_order[row] for row in rows)
+
     def wires_over(self, address: str) -> tuple[WireID, ...]:
         """Find wires routed over an element, its contents or routes using them.
 

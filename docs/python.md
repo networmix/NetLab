@@ -627,7 +627,14 @@ over = explorer.objects(question, offset, route=0)
 a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
 between = explorer.objects(question, offset, sites=[a, b])
 inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
+passing = explorer.objects(question, offset, through=a)
+print(passing["through"])  # {"text": "2 links, 1 down", "capacity": 200.0, "unit": "Gb/s"}
 ```
+
+`through` keeps the links that pass a node, a place or an element of a route. A
+link passes a place if one of its nodes stands there or an element of its route
+ends there. `capacity` adds up what the links carry each way. Of a link in
+circuits only the circuits that pass count.
 
 For a run in time, `sites_at(question, study, run, instant)` returns the same
 view with its map. The events up to that instant say what is down or drained,

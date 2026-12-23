@@ -1,7 +1,7 @@
 // The network of the draft being edited: its map, what changed since the last accepted draft, and the way
 // from an object to its text.
 import { element, exactText, redraw } from "./dom.js";
-import { createDrawing, describePick, drawingKey, openedAfter, placeOf, undrawnText } from "./network-drawing.js";
+import { createDrawing, describePick, drawingKey, openedAfter, passingText, placeOf, undrawnText } from "./network-drawing.js";
 
 const countLabels = { nodes: "Nodes", wires: "Links", demands: "Demands", physical: "Physical objects" };
 const objectLabels = { nodes: "Node", wires: "Link", demands: "Demand", physical: "Physical object" };
@@ -9,6 +9,7 @@ const objects = Object.keys(objectLabels);
 const kinds = { node: "Node", wire: "Link", physical: "Physical", demand: "Demand" };
 const tables = { node: "nodes", wire: "wires", physical: "physical", demand: "demands" };
 const pageSize = 32;
+const firstLinks = 5;
 const refKey = ({ kind, id }) => JSON.stringify([kind, id]);
 // The address of a generated link repeats its ends in escaped form. Its last segment is enough beside them.
 const linkName = address => address.includes("%") ? address.slice(address.lastIndexOf("/") + 1) : address;
@@ -123,12 +124,13 @@ export function createPreview({ button, signal, reveal }) {
   const legend = element("div", { class: "case-key" }, key, element("div", { class: "case-tools" }, find, layers));
   const results = element("section", { class: "project-objects", "aria-label": "Topology objects", hidden: "" });
   const selection = element("section", { class: "project-object", "aria-label": "Selected topology object", hidden: "" });
+  const through = element("section", { class: "project-objects", "aria-label": "Links through the object", hidden: "" });
   const totals = element("dl", { class: "project-preview-counts", "aria-label": "Network totals" });
   const coverage = element("p", { class: "project-muted project-coverage", hidden: "" });
   const comparison = element("div", { class: "project-delta", role: "region", "aria-label": "Preview changes" });
   const questions = element("ul", {});
   // What belongs to the accepted draft only; the network itself stays while the next draft is checked.
-  const content = element("div", { class: "project-preview-facts", hidden: "" }, legend, said, results, selection, totals, coverage, comparison,
+  const content = element("div", { class: "project-preview-facts", hidden: "" }, legend, said, results, selection, through, totals, coverage, comparison,
     element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions));
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" },
     element("div", { class: "project-preview-heading" }, heading, status), figure, content);
@@ -139,6 +141,8 @@ export function createPreview({ button, signal, reveal }) {
   let view, drawnFor, fresh = true, layered = false;
   // The filter picked on the drawing or typed, its objects, and the object chosen from them.
   let picked, page, selected, place;
+  // The node or physical object whose links are listed, and the page of these links.
+  let passed, links;
   // The places a person opened, or undefined for those the network opens by itself.
   let opened;
   // One read per purpose: a newer read, a later choice or the end of the binding stops the older one.
@@ -173,6 +177,48 @@ export function createPreview({ button, signal, reveal }) {
     return closed ? { city } : { sites: place };
   }
 
+  // Links pass a node, a place or an element of a route: the selected one, or the one picked on the drawing.
+  function passable() {
+    if (selected) return ["node", "physical"].includes(selected.kind) ? selected : undefined;
+    return picked?.sites?.length === 1 ? picked.sites[0] : undefined;
+  }
+
+  function listLinks() {
+    const next = passable();
+    if (equal(next, passed)) return;
+    stop("links");
+    passed = next;
+    links = undefined;
+    drawThrough();
+    if (passed) moreLinks(0);
+  }
+
+  async function moreLinks(offset) {
+    const reading = start("links");
+    try {
+      const next = await binding.read("/preview/objects", { through: passed, offset, limit: offset ? pageSize : firstLinks }, reading);
+      links = { ...next, items: [...links?.items ?? [], ...next.items] };
+      drawThrough();
+    } catch (error) {
+      if (!reading.aborted) drawThrough(`Unable to list the links. ${error.message}`);
+    }
+  }
+
+  function drawThrough(message = "") {
+    through.hidden = !links && !message;
+    if (through.hidden) return through.replaceChildren();
+    const rest = links ? links.total - links.items.length : 0;
+    const next = rest ? button(`${rest.toLocaleString("en-US")} more`, () => { next.disabled = true; moreLinks(links.items.length); }) : "";
+    if (rest) next.dataset.focus = "more-links";
+    redraw(through, element("h4", {}, `Links through ${passed.id}`),
+      element("p", { class: "project-muted", role: "status" }, message || passingText(links.through)),
+      links?.items.length ? element("ul", { class: "object-results-list", "aria-label": "Links" }, ...links.items.map(({ ref, label }) => {
+        const control = element("button", { class: "object-link", type: "button", "data-focus": refKey(ref) }, label);
+        control.addEventListener("click", () => select(ref));
+        return element("li", {}, control);
+      })) : "", next);
+  }
+
   function draw() {
     if (!view) return;
     drawing.show(view, { picked: marked(), layered }, fresh);
@@ -186,6 +232,7 @@ export function createPreview({ button, signal, reveal }) {
 
   // The network with the places a person opened and the ends of the selected demand.
   async function refresh() {
+    listLinks();
     const asked = { ...(opened ? { opened } : {}), ...(selected?.kind === "demand" ? { demand: selected.id } : {}) };
     const wanted = JSON.stringify(asked);
     stop("map");
@@ -420,7 +467,7 @@ export function createPreview({ button, signal, reveal }) {
     reply = next;
     difference = delta;
     view = reply.sites;
-    drawnFor = undefined;
+    drawnFor = passed = links = undefined;
     page = undefined;
     carry();
     status.textContent = "";

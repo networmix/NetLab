@@ -393,6 +393,11 @@ export function openedAfter(view, ref, opens, from) {
     ? [...others, { kind: "city", id: site.city }] : others;
 }
 
+// How many links pass an object, and what they carry.
+export function passingText({ text, capacity, unit }) {
+  return capacity ? `${text} · capacity ${quantityText({ exact: null, approx: capacity, unit }, "number", true)}` : text;
+}
+
 // What a shared route carries, in the words of the answer.
 export function routeText(view, index) {
   const { links, capacity } = view.map.routes[index];

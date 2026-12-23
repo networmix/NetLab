@@ -14,6 +14,9 @@
   time shows its loss by interval, the network in the chosen interval and the
   static case with the same failure, if the record has one. A network without
   coordinates is drawn in rows. A link to the screen restores what it shows.
+- **Links through an object**. The case and the editor list the links that pass a
+  chosen node, building, duct or route, with their number and capacity.
+  `objects(..., through=ref)` gives the same page in Python.
 - **Map of a draft**. The editor draws the network of a draft as the case screen
   does, with layers and the inside of cities and sites. A draft with an error
   keeps the last valid network, marked. `netlab.views.preview_sites` opens

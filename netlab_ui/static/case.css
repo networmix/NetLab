@@ -9,7 +9,7 @@
 .case-link, .case-demand { padding: 0; border: 0; background: none; color: var(--accent); text-align: start; }
 .case-link:hover, .case-demand:hover { text-decoration: underline; }
 .case-demand { color: var(--ink); overflow-wrap: anywhere; }
-.case-demand[aria-pressed="true"] { font-weight: 600; }
+.case-demand[aria-pressed="true"], .case-link[aria-pressed="true"] { font-weight: 600; }
 
 /* The drawing keeps its place while it loads, so nothing below it moves. */
 .case-figure, .net-drawing { position: relative; block-size: 560px; }
