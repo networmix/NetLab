@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from ._view_graph import Graph
-    from .topology import Physical, WireID, _WireTable
+    from .topology import WireID, _WireTable
 
 MAX_ROUTES = 4000
 _MAX_CONFLICTS = 32
@@ -27,6 +27,8 @@ _OUTLINE_KM = 150
 _FRAME_KM = 10
 # A round Earth and rounded numbers make up about 1%; a wrong unit is far more.
 _TOLERANCE = 1.02
+# Ends closer than this, a meter, are at one place.
+_CLOSE_KM = 0.001
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,10 +57,6 @@ def _leads(ends: np.ndarray) -> bool:
     return len(ends) == 2 and bool((abs(ends[0] - ends[1]) > 1e-9).any())
 
 
-def _length_km(value: float, unit: str) -> float:
-    return value / 1000 if unit == "m" else value
-
-
 class Geography:
     """The places of one model, stated, inherited or estimated from lengths."""
 
@@ -69,42 +67,60 @@ class Geography:
         self.assumed = 0
         self.conflicts: list[dict] = []
         self._ends: set[str] = set()
-        self._chains: dict[str, list[str]] = {}
+        self._unfolded: dict[str, list[str]] = {}
         if self._attributes.located:
             self._read_elements()
 
     # Lengths
 
     def carrier(self, address: str) -> str:
-        """The element whose course an element follows: the outermost that holds it."""
-        holder = self._physical[address].holder
-        while holder is not None and self._physical[holder].ends is not None:
-            address, holder = holder, self._physical[holder].holder
+        """The element whose course an element follows.
+
+        That is the nearest one with segments among it and the elements that
+        hold it, or the outermost of them.
+        """
+        while not self._physical[address].segments:
+            holder = self._physical[address].holder
+            if holder is None or self._physical[holder].ends is None:
+                break
+            address = holder
         return address
 
     def _pieces(self, address: str) -> list[str]:
-        """Unfold a chain into the elements that it consists of."""
-        if address in self._chains:
-            return self._chains[address]
+        """Unfold a chain into the carriers that it consists of."""
+        if address in self._unfolded:
+            return self._unfolded[address]
         pieces, pending = [], [address]
         while pending:
-            current = pending.pop()
+            current = self.carrier(pending.pop())
             segments = self._physical[current].segments
             if segments:
                 pending.extend(reversed(segments))
             else:
                 pieces.append(current)
-        self._chains[address] = pieces
+        self._unfolded[address] = pieces
         return pieces
 
-    def _measured(self, missing: Iterable[str]) -> dict[str, float]:
+    def _own_lengths(self) -> dict[str, float]:
+        """Read the length of each element that states one, itself or by its delay."""
+        own, unknown = {}, []
+        for address, item in self._physical.items():
+            if item.ends is None:
+                continue
+            if item.length is None:
+                unknown.append(address)
+            else:
+                own[address] = float(item.length.amount)
+        return own | self._delayed(unknown)
+
+    def _delayed(self, elements: Iterable[str]) -> dict[str, float]:
         """Read lengths from stated delays where the medium has a coefficient."""
         from netlab_model import State
 
         table = cast("_WireTable", self._base.wires).model.physical
         delays, rates = table.column("delay"), table.column("delay_per_length")
         found = {}
-        for address in missing:
+        for address in elements:
             (row,) = table.rows((address,))
             if delays.state[row] != State.STATED:
                 continue
@@ -119,47 +135,73 @@ class Geography:
                 at = self._physical[at].holder
         return found
 
-    def _read_elements(self) -> None:
-        physical, places = self._physical, self._attributes.places
-        chains: list[tuple[str, Physical]] = []
-        lengths: dict[str, float | None] = {}
-        unit = "km"
-        for address, item in physical.items():
-            if item.ends is None or (
-                item.holder is not None and self.carrier(address) != address
-            ):
-                continue
-            if item.length is not None:
-                unit = str(item.length.unit)
-            if item.segments:
-                chains.append((address, item))
-            else:
-                length = item.length
-                lengths[address] = None if length is None else float(length.amount)
-        lengths.update(
-            self._measured(a for a, value in lengths.items() if value is None)
-        )
+    def _share_rest(
+        self,
+        chains: Iterable[str],
+        own: Mapping[str, float],
+        lengths: dict[str, float | None],
+        unit_km: float,
+    ) -> None:
+        """Give the pieces without a length what the others leave of their chain.
 
-        for address, item in chains:
+        A chain that states its length goes first, and one inside another goes
+        before it. Without a length, the chain is as long as the way between
+        its ends.
+        """
+        straight = {
+            address: None if address in own else self._straight(address)
+            for address in chains
+        }
+
+        def order(address: str) -> tuple[bool, bool, int]:
+            pieces = len(self._pieces(address))
+            return address not in own, straight[address] is None, pieces
+
+        for address in sorted(straight, key=order):
             pieces = self._pieces(address)
             open_ = [piece for piece in pieces if lengths[piece] is None]
-            if not open_:
-                continue
             measured = [
                 length for piece in pieces if (length := lengths[piece]) is not None
             ]
-            ends = [places[end] for end in cast("tuple[str, str]", item.ends)]
-            total = 0.0
-            if item.length is not None:
-                total = float(item.length.amount)
-            elif ends[0] is not None and ends[1] is not None:
-                straight = distance_km(ends[0][:2], ends[1][:2])
-                total = straight * (1000 if unit == "m" else 1)
-            rest = (total - sum(measured)) / len(open_)
-            if rest <= 0:
-                rest = sum(measured) / len(measured) if measured else 1.0
+            if not open_:
+                continue
+            if address in own:
+                rest = max(own[address] - sum(measured), 0.0) / len(open_)
+            else:
+                # A route is longer than the straight way, which can leave nothing.
+                rest = (straight[address] or 0.0) / unit_km - sum(measured)
+                if rest > 0:
+                    rest /= len(open_)
+                elif measured:
+                    rest = sum(measured) / len(measured)
+                else:
+                    continue
             lengths.update(dict.fromkeys(open_, rest))
             self.assumed += len(open_)
+
+    def _read_elements(self) -> None:
+        physical, places = self._physical, self._attributes.places
+        units = cast("_WireTable", self._base.wires).model.units
+        unit_km = 0.001 if getattr(units.length, "value", "km") == "m" else 1.0
+        own = self._own_lengths()
+        chains: list[str] = []
+        lengths: dict[str, float | None] = {}
+        for address, item in physical.items():
+            if item.ends is None:
+                continue
+            carrier = self.carrier(address)
+            if physical[carrier].segments:
+                if carrier == address:
+                    chains.append(address)
+            elif lengths.get(carrier) is None:
+                lengths[carrier] = own.get(carrier, own.get(address))
+        for address in chains:
+            pieces = [lengths[piece] for piece in self._pieces(address)]
+            if address not in own and None not in pieces:
+                own[address] = sum(cast("list[float]", pieces))
+        self._find_conflicts(own, unit_km)
+        self._share_rest(chains, own, lengths, unit_km)
+
         known = [length for length in lengths.values() if length is not None]
         usual = sum(known) / len(known) if known else 1.0
         edges = []
@@ -176,20 +218,21 @@ class Geography:
             if (location := places[end]) is not None
         }
         self._estimates = estimate(located, edges)
-        self._find_conflicts(
-            [(address, physical[address]) for address in lengths] + chains
-        )
 
-    def _find_conflicts(self, elements: Iterable[tuple[str, Physical]]) -> None:
+    def _straight(self, address: str) -> float | None:
+        """The distance between the ends of an element, if both state coordinates."""
+        ends = cast("tuple[str, str]", self._physical[address].ends)
+        a, b = (self._attributes.places[end] for end in ends)
+        return None if a is None or b is None else distance_km(a[:2], b[:2])
+
+    def _find_conflicts(self, lengths: Mapping[str, float], unit_km: float) -> None:
         """List elements shorter than the distance between their known ends."""
-        places = self._attributes.places
-        for address, item in elements:
-            a, b = (places[end] for end in cast("tuple[str, str]", item.ends))
-            if a is None or b is None or a[:2] == b[:2] or item.length is None:
+        for address, amount in lengths.items():
+            holder = self._physical[address].holder
+            if holder is not None and lengths.get(holder) == amount:
                 continue
-            length = _length_km(float(item.length.amount), str(item.length.unit))
-            straight = distance_km(a[:2], b[:2])
-            if straight > length * _TOLERANCE:
+            length, straight = amount * unit_km, self._straight(address)
+            if straight is not None and straight > length * _TOLERANCE + _CLOSE_KM:
                 self.conflicts.append(
                     {
                         "ref": ref_json(("physical", address)),
@@ -231,11 +274,17 @@ class Geography:
             return Position((location[0], location[1]), "stated")
         return None if node is None or node.site is None else self.place(node.site)
 
-    def counts(self, sites: Iterable[str]) -> dict[str, int]:
+    def counts(self, sites: Iterable[tuple[str, str]]) -> dict[str, int]:
         """Count the ends of elements and the sites by what their place rests on."""
         counts = {"stated": 0, "inherited": 0, "estimated": 0, "unplaced": 0}
-        places = self._attributes.places
-        for address in self._ends.union(sites):
+        places, named = self._attributes.places, set(self._ends)
+        for kind, address in sites:
+            if kind == "physical":
+                named.add(address)
+            else:
+                stands = self.node(address)
+                counts["unplaced" if stands is None else stands.source] += 1
+        for address in named:
             location = places[address]
             if location is not None:
                 source = "stated" if location[2] is None else "inherited"
@@ -283,7 +332,7 @@ class NetworkMap:
         geography: Geography,
         wires: Mapping[WireID, tuple[Point, Point]],
         cities: np.ndarray,
-        sites: Iterable[str],
+        sites: Iterable[tuple[str, str]],
         graph: Graph,
     ) -> None:
         self.geography = geography
@@ -465,6 +514,6 @@ class NetworkMap:
         if conflicts := self.geography.conflicts:
             text.append(
                 f"{len(conflicts)} elements are shorter than the distance between "
-                "their ends; check the unit of length"
+                "their ends; check the units of length and delay"
             )
         return text

@@ -268,8 +268,9 @@ from the lengths of the elements that lead to it: on a route from A to B it
 stands at its share of the length. The estimate serves the map alone and
 changes no model or result. A dashed mark is an estimated site. The lines under
 the map count the points with coordinates, estimated and without a place. They
-also name elements shorter than the distance between their ends, which often
-means a wrong `units.length`.
+also name elements shorter than the distance between their ends, by their
+length or their delay, which often means a wrong unit. A point between places on
+opposite sides of the globe has no estimate, because every way is as short.
 
 A line follows the route of its links, and a part that several links share is
 one line. Its width shows their capacity. A red line or cross marks what

@@ -6,6 +6,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from ._geography import one_name
 from ._map import labels, vectors
 from ._view_cases import link_name
 from ._view_graph import cause_target, ref_json
@@ -108,7 +109,7 @@ class SiteMap:
         for site, place in self._place.items():
             if place is not None:
                 latitude, longitude = place.point
-                key = round(latitude, 6), round(longitude, 6)
+                key = one_name((round(latitude, 6), round(longitude, 6)))
                 cities.setdefault(key, []).append(site)
         self._cities = list(cities.values())
         self._city = {
@@ -125,8 +126,7 @@ class SiteMap:
             if a in self._city and b in self._city and self._city[a] != self._city[b]
             for key in keys
         }
-        named = [site[1] for site in self._nodes if site[0] == "physical"]
-        self._map = NetworkMap(geography, wires, stands, named, graph)
+        self._map = NetworkMap(geography, wires, stands, self._nodes, graph)
         names = [self._city_name(sites) for sites in self._cities]
         self._city_views = [
             {"name": name, "label": label, "x": x, "y": y}

@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 EARTH_KM = 6371.0088
 # The shortest element in the estimate, in the unit of its lengths.
 _SHORT = 1e-6
+# Two unit vectors closer than this, some millimeters, count as one direction.
+_NO_ARC = 1e-9
 
 Point = tuple[float, float]
 Vector = tuple[float, float, float]
@@ -37,17 +39,32 @@ def distance_km(a: Point, b: Point) -> float:
     return 2 * EARTH_KM * asin(min(chord / 2, 1.0))
 
 
+def one_name(point: Point) -> Point:
+    """Write a place in one way: both sides of the date line, or any side of a pole."""
+    latitude, longitude = point
+    if abs(latitude) == 90:
+        return latitude, 0.0
+    return latitude, 180.0 if longitude == -180 else longitude
+
+
+def _opposite(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Whether points lie across the globe, so that no arc between them is shorter."""
+    import numpy as np
+
+    return np.linalg.norm(a + b, axis=-1) < _NO_ARC
+
+
 def along(a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
     """The unit vectors at a share of the way from a to b on the great circle."""
     import numpy as np
 
-    angle = np.arccos(np.clip((a * b).sum(axis=-1), -1, 1))
-    whole = np.sin(angle)
-    # Ends that all but coincide have no arc between them.
-    near = whole < 1e-9
-    whole = np.where(near, 1, whole)
-    first = np.where(near, 1, np.sin((1 - share) * angle) / whole)
-    second = np.where(near, 0, np.sin(share * angle) / whole)
+    whole = np.linalg.norm(np.cross(a, b), axis=-1)
+    angle = np.arctan2(whole, (a * b).sum(axis=-1))
+    # Ends that all but coincide, or lie across the globe, have no arc between them.
+    none = whole < _NO_ARC
+    whole = np.where(none, 1, whole)
+    first = np.where(none, 1, np.sin((1 - share) * angle) / whole)
+    second = np.where(none, 0, np.sin(share * angle) / whole)
     return first[..., None] * a + second[..., None] * b
 
 
@@ -177,13 +194,16 @@ def _forks(
         places[free] = splu(matrix[free][:, free].tocsc()).solve(pull)
         size = np.linalg.norm(places[free], axis=1)
         # Known points opposite each other on the globe cancel out.
-        size[size < 1e-9] = np.nan
+        size[size < _NO_ARC] = np.nan
         places[free] /= size[:, None]
     return places
 
 
 def _fill(places: np.ndarray, stretches: Sequence[_Stretch]) -> None:
-    """Place what lies along each stretch at its share of the way."""
+    """Place what lies along each stretch at its share of the way.
+
+    A stretch between opposite points has no such way and loses its mark.
+    """
     import numpy as np
 
     long = [item for item in stretches if item.inside]
@@ -193,6 +213,8 @@ def _fill(places: np.ndarray, stretches: Sequence[_Stretch]) -> None:
     vertex = np.array([number for number, _ in inside])
     passed = np.array([length for _, length in inside])
     ends = np.array([(item.a, item.b) for item in long])
+    for number in np.flatnonzero(_opposite(*places[ends.T])):
+        long[number].fixed = False
     whole = np.array([item.length if item.fixed else np.inf for item in long])
     item = np.repeat(np.arange(len(long)), [len(item.inside) for item in long])
     start, end = places[ends[item, 0]], places[ends[item, 1]]
@@ -230,15 +252,16 @@ def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
     A point on a path between two known points stands at its share of the
     length, along the great circle. Paths that meet at a fork share one place
     for it. A point that no such path passes keeps the place it hangs from,
-    and a point that no known one leads to is left out.
+    and so does one between known points on opposite sides of the globe. A
+    point that no known one leads to is left out.
     """
     import numpy as np
 
     vertices: dict[Point, int] = {}
     # Known points at one place are one point: a loop between them has no direction.
     for place in known.values():
-        vertices.setdefault(place, len(vertices))
-    numbers = {name: vertices[place] for name, place in known.items()}
+        vertices.setdefault(one_name(place), len(vertices))
+    numbers = {name: vertices[one_name(place)] for name, place in known.items()}
     links: list[list[tuple[int, int]]] = [[] for _ in vertices]
     lengths: list[float] = []
     for a, b, length in edges:

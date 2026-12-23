@@ -1,11 +1,18 @@
 """Places estimated from lengths and known coordinates, checked by numbers."""
 
-from math import atan, degrees, radians, tan
+from math import atan, degrees, pi, radians, tan
 
 import numpy as np
 import pytest
 
-from netlab._geography import along, distance_km, estimate, point, vector
+from netlab._geography import (
+    EARTH_KM,
+    along,
+    distance_km,
+    estimate,
+    point,
+    vector,
+)
 
 DENVER, CHICAGO = (39.74, -104.99), (41.88, -87.63)
 LONDON, NEW_YORK = (51.5, -0.12), (40.7, -74.0)
@@ -60,6 +67,20 @@ def test_the_date_line_is_no_edge():
         {"a": (0.0, 170.0), "b": (0.0, -170.0)}, [("a", "x", 1), ("x", "b", 3)]
     ).get("x")
     assert found.point == (pytest.approx(0, abs=1e-9), pytest.approx(175))
+
+
+@pytest.mark.parametrize("share", [0.25, 0.75])
+def test_all_but_opposite_ends_still_have_an_arc(share):
+    # The arc is 10 cm short of half the globe and runs over the pole.
+    gap = degrees(1e-4 / EARTH_KM)
+    found = estimate(
+        {"a": (0.0, 0.0), "b": (gap, 180.0)},
+        [("a", "x", share), ("x", "b", 1 - share)],
+    ).get("x")
+    assert found.fixed
+    assert distance_km((0.0, 0.0), found.point) == pytest.approx(
+        share * EARTH_KM * pi, rel=1e-6
+    )
 
 
 def test_one_known_end_gives_no_direction():

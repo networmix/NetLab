@@ -511,7 +511,8 @@ equal-area plane in km to the east and south of its center:
   around them, `estimated` from lengths, or `unplaced`. A site has the same
   `source`, and its `city` is a position in `cities`.
 - `conflicts` lists elements shorter than the distance between their ends, with
-  `length_km` and `distance_km`. `assumed_lengths` counts elements that state no
+  `length_km` and `distance_km`. An element without a length has the one that
+  follows from its `delay` and `delay_per_length`. `assumed_lengths` counts elements that state no
   length and share what is left of their chain equally.
 
 With the map, `breaks` of a case says where each failed thing stands, and

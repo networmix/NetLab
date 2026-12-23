@@ -176,7 +176,7 @@ def test_a_place_says_what_it_rests_on(model_from):
     assert places["x/hut"].point == pytest.approx((0, 2))
     assert places["t"].point == pytest.approx((0, 4))
     assert geography.place("far") is None
-    counts = geography.counts(["a/room", "far"])
+    counts = geography.counts([("physical", "a/room"), ("physical", "far")])
     assert counts == {"stated": 2, "inherited": 1, "estimated": 2, "unplaced": 2}
 
 
@@ -215,6 +215,204 @@ def test_a_route_shorter_than_its_distance_is_a_conflict(model_from):
     assert conflict["length_km"] == pytest.approx(0.9)
     assert conflict["distance_km"] == pytest.approx(distance_km((0, 0), (0, 8)))
     assert conflict["text"].startswith("whole: length 0.9 km, but its ends are 889.")
+
+
+# a and b are 8 degrees apart; the elements between them follow.
+BETWEEN = """\
+units: {{rate: Gb/s, length: {unit}, time: ms}}
+physical:
+  a: {{attrs: {{lat: 0, lon: 0}}}}
+  b: {{attrs: {{lat: 0, lon: 8}}}}
+  x: {{}}
+  y: {{}}
+{elements}
+network: {{nodes: {{n: {{location: /a}}, m: {{location: /x}}, r: {{location: /b}}}}}}
+"""
+
+
+@pytest.fixture
+def between(model_from):
+    def read(*elements, unit="km"):
+        rows = "\n".join(f"  {row}" for row in elements)
+        return model_from(BETWEEN.format(unit=unit, elements=rows))
+
+    return read
+
+
+def _places(model):
+    geography = Geography(Graph(topology(model)))
+    return geography, {name: geography.place(name) for name in "xy"}
+
+
+def _sources(view):
+    return {site["name"]: site["source"] for site in view["sites"]}
+
+
+@pytest.mark.parametrize(
+    "duct",
+    [
+        "length: 600, physical: {f: {}}",
+        # Only what lies in the duct says how long both are.
+        "physical: {f: {length: 600}}",
+    ],
+)
+def test_a_chain_leads_through_an_element_inside_another(between, duct):
+    model = between(
+        f"duct: {{ends: [a, x], {duct}}}",
+        "xb: {ends: [x, b], length: 1800}",
+        "whole: {ends: [a, b], segments: [duct/f, xb]}",
+    )
+    geography, places = _places(model)
+    assert places["x"].point == pytest.approx((0, 2))
+    assert not geography.conflicts
+    view = preview_topology_view(model)["sites"]
+    assert _sources(view) == {"a": "stated", "x": "estimated", "b": "stated"}
+
+
+def test_an_element_with_segments_keeps_its_own_course_inside_another(between):
+    geography, _ = _places(
+        between(
+            "duct: {ends: [a, x], physical: {f: {segments: [/ay, /yx]}}}",
+            "ay: {ends: [a, y], length: 200}",
+            "yx: {ends: [y, x], length: 400}",
+            "xb: {ends: [x, b], length: 1800}",
+            "whole: {ends: [a, b], segments: [duct/f, xb]}",
+        )
+    )
+    steps = [("ay", "a", "y"), ("yx", "y", "x"), ("xb", "x", "b")]
+    assert geography.course("whole") == steps
+    assert geography.course("duct/f") == steps[:2]
+
+
+def test_what_a_chain_leaves_over_can_be_nothing(between):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 1000}",
+            "xb: {ends: [x, b]}",
+            "whole: {ends: [a, b], segments: [ax, xb], length: 1000}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8))
+
+
+@pytest.mark.parametrize("inner", ["length: 600", "delay: 6, delay_per_length: 0.01"])
+# The model lists elements by name, so the names give either order.
+@pytest.mark.parametrize("outer", ["ab", "whole"])
+def test_a_chain_inside_a_chain_shares_what_it_has_left_first(between, inner, outer):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 300}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"ay: {{ends: [a, y], segments: [ax, xy], {inner}}}",
+            f"{outer}: {{ends: [a, b], segments: [ay, yb], length: 1200}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+def test_a_chain_without_a_length_waits_for_the_one_around_it(between):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            "ay: {ends: [a, y], segments: [ax, xy]}",
+            "whole: {ends: [a, b], segments: [ay, yb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8 / 3))
+    assert places["y"].point == pytest.approx((0, 16 / 3))
+
+
+@pytest.mark.parametrize("unit", ["km", "m"])
+@pytest.mark.parametrize(
+    "elements",
+    [
+        ["ab: {ends: [a, b], delay: 2, delay_per_length: 2}"],
+        [
+            "ax: {ends: [a, x], delay: 1, delay_per_length: 2}",
+            "xb: {ends: [x, b], delay: 1, delay_per_length: 2}",
+            "ab: {ends: [a, b], segments: [ax, xb]}",
+        ],
+    ],
+)
+def test_a_length_from_a_delay_can_be_a_conflict(between, elements, unit):
+    geography, _ = _places(between(*elements, unit=unit))
+    (conflict,) = geography.conflicts
+    assert conflict["name"] == "ab"
+    assert conflict["length_km"] == pytest.approx(1 if unit == "km" else 0.001)
+    assert conflict["distance_km"] == pytest.approx(889.56, abs=0.01)
+
+
+def test_one_wrong_length_is_one_conflict(between):
+    inside = "{f: {}, g: {length: 2}}"
+    geography, _ = _places(
+        between(f"ab: {{ends: [a, b], length: 1, physical: {inside}}}")
+    )
+    assert [row["name"] for row in geography.conflicts] == ["ab", "ab/g"]
+
+
+# Edges of the globe
+
+
+def _view_between(model_from, first, second):
+    text = f"""\
+units: {{length: km}}
+physical:
+  a: {{attrs: {{lat: {first[0]}, lon: {first[1]}}}}}
+  b: {{attrs: {{lat: {second[0]}, lon: {second[1]}}}}}
+  x: {{}}
+  ax: {{ends: [a, x], length: 5000}}
+  xb: {{ends: [x, b], length: 15000}}
+network:
+  nodes: {{a: {{location: /a}}, x: {{location: /x}}, b: {{location: /b}}}}
+"""
+    return preview_topology_view(model_from(text))["sites"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [((0, 180), (0, -180)), ((90, 10), (90, -70))]
+)
+def test_a_place_has_one_position_however_it_is_written(model_from, first, second):
+    view = _view_between(model_from, first, second)
+    # A loop from a place to itself has no direction.
+    assert _sources(view) == {"a": "stated", "b": "stated", "x": "unplaced"}
+    assert len(view["cities"]) == 1
+    assert not view["map"]["conflicts"]["total"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [((0, 0), (0, 180)), ((37.1, 20.3), (-37.1, -159.7))]
+)
+def test_opposite_places_have_no_way_between_them(model_from, first, second):
+    view = _view_between(model_from, first, second)
+    assert _sources(view) == {"a": "stated", "b": "stated", "x": "unplaced"}
+    assert view["map"]["points"] == {
+        "stated": 2,
+        "inherited": 0,
+        "estimated": 0,
+        "unplaced": 1,
+    }
+
+
+def test_sites_without_a_physical_place_are_counted(model_from):
+    text = """\
+network:
+  nodes:
+    a: {attrs: {lat: 10, lon: 1}}
+    b: {attrs: {lat: 20, lon: 2}}
+    c: {}
+"""
+    drawn = preview_topology_view(model_from(text))["sites"]["map"]
+    assert drawn["points"] == {
+        "stated": 2,
+        "inherited": 0,
+        "estimated": 0,
+        "unplaced": 1,
+    }
+    assert drawn["text"] == ["Points: 2 with coordinates, 1 without a place"]
 
 
 # Routes and failures of a run
