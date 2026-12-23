@@ -1,7 +1,9 @@
 """Split the tests into parts of similar length and check that all of them passed.
 
 files 2/3             print the test files of the second of three parts
-check SUITE RESULT... compare the results with the output of pytest --collect-only -q
+check PYTHON SUITE RESULT...
+                      compare the results of one Python version, such as 3.12,
+                      with the output of pytest --collect-only -q
 times RESULT...       write the seconds of each test file to dev/suite_times.json
 
 A RESULT is a file written by pytest --junitxml.
@@ -60,9 +62,16 @@ class Case(NamedTuple):
     seconds: float
 
 
-def read_results(path: Path) -> list[Case]:
+class Result(NamedTuple):
+    python: str | None  # the version that ran the tests
+    cases: list[Case]
+
+
+def read_result(path: Path) -> Result:
+    root = ElementTree.parse(path).getroot()
+    python = root.find("testsuite/properties/property[@name='python']")
     cases = []
-    for case in ElementTree.parse(path).getroot().iter("testcase"):
+    for case in root.iter("testcase"):
         outcomes = [
             child.tag for child in case if child.tag in ("failure", "error", "skipped")
         ]
@@ -73,21 +82,28 @@ def read_results(path: Path) -> list[Case]:
                 float(case.get("time", 0)),
             )
         )
-    return cases
+    return Result(None if python is None else python.get("value"), cases)
 
 
-def find_gaps(suite: Iterable[str], results: Mapping[str, Iterable[Case]]) -> list[str]:
-    """Say which tests of the suite did not pass, or not in exactly one result."""
+def find_gaps(
+    python: str, suite: Iterable[str], results: Mapping[str, Result]
+) -> list[str]:
+    """Say what keeps the results from showing that the suite passed on this Python.
+
+    Each test must have passed in exactly one result.
+    """
     expected = Counter(map(junit_name, suite))
     if not expected:
         return ["the suite is empty"]
     problems = []
     places = defaultdict(list)
-    for result, cases in results.items():
-        for case in cases:
-            places[case.name].append(result)
+    for name, result in results.items():
+        if result.python != python:
+            problems.append(f"Python {result.python}, expected {python}: {name}")
+        for case in result.cases:
+            places[case.name].append(name)
             if case.outcome != "passed":
-                problems.append(f"{case.outcome}: {case.name} ({result})")
+                problems.append(f"{case.outcome}: {case.name} ({name})")
     for name in expected.keys() | places.keys():
         if len(places[name]) != expected[name]:
             problems.append(
@@ -112,6 +128,7 @@ def main() -> None:
     files = commands.add_parser("files")
     files.add_argument("part", type=part_number, metavar="NUMBER/COUNT")
     check = commands.add_parser("check")
+    check.add_argument("python")
     check.add_argument("suite", type=Path)
     check.add_argument("results", type=Path, nargs="+")
     times = commands.add_parser("times")
@@ -125,10 +142,10 @@ def main() -> None:
 
     if missing := [str(path) for path in args.results if not path.is_file()]:
         sys.exit(f"no results: {', '.join(missing)}")
-    results = {str(path): read_results(path) for path in args.results}
+    results = {str(path): read_result(path) for path in args.results}
     if args.command == "check":
         suite = [line for line in args.suite.read_text().splitlines() if "::" in line]
-        if problems := find_gaps(suite, results):
+        if problems := find_gaps(args.python, suite, results):
             sys.exit("\n".join(problems))
         print(
             f"{len(suite)} tests, each passed in exactly one of {len(results)} results"
@@ -140,8 +157,8 @@ def main() -> None:
         module = junit_name(file) + "."
         spent = [
             case.seconds
-            for cases in results.values()
-            for case in cases
+            for result in results.values()
+            for case in result.cases
             if case.name.startswith(module)
         ]
         if spent:

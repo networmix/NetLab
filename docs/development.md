@@ -53,9 +53,9 @@ failed job does not stop the others:
 
 The last job, "All checks", passes only if every other job succeeded. For each
 Python version it also compares the results with the list of all collected
-tests: each test must have passed in exactly one job. A skipped test or an
-expected failure does not count. The job prints the coverage of the three
-parts together.
+tests: each test must have passed in exactly one job, on that version. A
+skipped test or an expected failure does not count. The job prints the
+coverage of the three parts together.
 
 `make test PART=2/3` runs the second part. The parts are made of whole test
 files: [suite_parts.py](../dev/suite_parts.py) takes the files from the longest

@@ -242,7 +242,7 @@ jobs:
           status=0
           for version in $PYTHONS; do
             echo "Python $version"
-            python dev/suite_parts.py check "ran/suite-$version/suite.txt" \
+            python dev/suite_parts.py check "$version" "ran/suite-$version/suite.txt" \
               "ran/results-$version"-{part-1,part-2,part-3,ui}/junit.xml || status=1
           done
           exit "$status"
@@ -263,3 +263,6 @@ jobs:
         run: |
           echo "$RESULTS"
           [[ "$RESULTS" == "success success success success success" ]]
+      - name: Refuse a cancelled run
+        if: cancelled()
+        run: exit 1

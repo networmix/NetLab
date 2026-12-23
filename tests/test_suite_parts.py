@@ -1,6 +1,7 @@
 """The parts of the suite cover it, and a gap is reported."""
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -38,12 +39,16 @@ SUITE = [
 def results(tmp_path):
     """Write a results file for each name and read all of them back."""
 
-    def read(**files):
+    def read(python="3.12", **files):
         read = {}
         for name, cases in files.items():
             path = tmp_path / f"{name}.xml"
-            path.write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
-            read[name] = suite_parts.read_results(path)
+            path.write_text(
+                "<testsuites><testsuite><properties>"
+                f'<property name="python" value="{python}"/></properties>'
+                f"{cases}</testsuite></testsuites>"
+            )
+            read[name] = suite_parts.read_result(path)
         return read
 
     return read
@@ -58,7 +63,7 @@ Y = _case("tests.test_b", "test_y")
 
 
 def test_a_suite_that_passed_in_separate_results_has_no_gaps(results):
-    assert suite_parts.find_gaps(SUITE, results(one=X, two=Y)) == []
+    assert suite_parts.find_gaps("3.12", SUITE, results(one=X, two=Y)) == []
 
 
 @pytest.mark.parametrize(
@@ -80,15 +85,24 @@ def test_a_suite_that_passed_in_separate_results_has_no_gaps(results):
     ],
 )
 def test_a_test_that_did_not_run_once_is_reported(results, files, problem):
-    assert suite_parts.find_gaps(SUITE, results(**files)) == [problem]
+    assert suite_parts.find_gaps("3.12", SUITE, results(**files)) == [problem]
+
+
+def test_a_result_of_another_python_is_reported(results):
+    read = results(one=X) | results(python="3.13", two=Y)
+
+    assert suite_parts.find_gaps("3.12", SUITE, read) == [
+        "Python 3.13, expected 3.12: two"
+    ]
 
 
 def test_an_empty_suite_is_reported():
-    assert suite_parts.find_gaps([], {}) == ["the suite is empty"]
+    assert suite_parts.find_gaps("3.12", [], {}) == ["the suite is empty"]
 
 
 def test_only_a_passed_test_counts(tmp_path, monkeypatch):
-    """The outcomes come from pytest itself, so the check follows its spelling."""
+    """The results come from pytest itself, so the check follows its spelling."""
+    shutil.copy(suite_parts.CHECKOUT / "conftest.py", tmp_path)
     (tmp_path / "test_outcomes.py").write_text(
         """
 import pytest
@@ -117,8 +131,9 @@ def test_is_not_run(): pass
     )
     suite = [line for line in collected.stdout.splitlines() if "::" in line]
 
+    result = suite_parts.read_result(tmp_path / "junit.xml")
     problems = suite_parts.find_gaps(
-        suite, {"r": suite_parts.read_results(tmp_path / "junit.xml")}
+        "{}.{}".format(*sys.version_info), suite, {"r": result}
     )
 
     assert len(suite) == 6
