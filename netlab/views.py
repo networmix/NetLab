@@ -2313,7 +2313,7 @@ def _claim_view(claim: Mapping, variant: Any) -> dict:
 
 
 def _measurement_view(metric: str, reading: Mapping) -> dict:
-    result = _items(reading, "status", "reason", "reasons")
+    result = _items(reading, "status", "reason", "reasons", "post_hoc")
     if "value" not in reading:
         return result
     value = reading["value"]

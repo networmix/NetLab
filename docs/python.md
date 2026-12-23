@@ -182,7 +182,7 @@ publish a refusal with issues and leave independent rows eligible to run.
 to get a [declared study](study_plan.md) in `batch.study`.
 
 Job options use the same typed selections. Set `price_equipment=True`
-for CAPEX and watts. Set `max_rows` to change the
+to keep CAPEX and watts in the record. Set `max_rows` to change the
 [row limit](cli.md#raise-the-row-limit) of the row's model builds.
 An unsupported publication flag refuses the row. A supported flag can
 still refuse one question. For example, jobs can

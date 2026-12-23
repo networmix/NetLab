@@ -164,7 +164,7 @@ equipment in its loaded model. The exact CAPEX and operating power are
 rational strings in `provenance.equipment_totals.capex` and
 `provenance.equipment_totals.power`. The latter is in watts. A pricing
 refusal refuses the row. When pricing is not requested, the record has no
-pricing fields.
+pricing fields, and `equipment_totals` prices the recorded model when read.
 
 A row submitted with `ModelJob.max_rows` keeps it in `settings.max_rows`.
 Opening a record builds its effective model under that limit, or under

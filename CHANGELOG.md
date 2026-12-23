@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows without claims is descriptive and accepts the same records. Claims and study plans keep their exact checks.
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
 
 ## [0.8.0] - 2026-12-23

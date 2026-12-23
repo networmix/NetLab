@@ -456,11 +456,12 @@ def _measurement(
         assert isinstance(index, int)
         question = next(q for q in payload["questions"] if q["name"] == outcome.name)
         stretch, reason = _placement_latency(
-            question["observation"], record._answers[outcome.name], index
+            question["observation"],
+            record._answers[outcome.name],
+            index,
+            record.outputs or (),
         )
         return {**stretch, "reference": STRETCH_REFERENCE}, reason
-    if metric == "cost_power" and record._record is None:
-        raise ValueError("Live preview has no priced equipment totals")
     curve, healthy, area, draws = availability()
     assert curve is not None
     if metric == "bac":
@@ -562,29 +563,38 @@ def _measurements(
                 )
             if isinstance(index, TimeStudy):
                 values[metric] = _time_measurement(index)
-                continue
-            reference = (
-                cases(kind)[0] if metric in ("alpha_star", "delivered") else None
-            )
-            value, reason = _measurement(
-                record,
-                report,
-                metric,
-                probabilities,
-                outcome,
-                index,
-                reference,
-                availability,
-            )
+            else:
+                reference = (
+                    cases(kind)[0] if metric in ("alpha_star", "delivered") else None
+                )
+                value, reason = _measurement(
+                    record,
+                    report,
+                    metric,
+                    probabilities,
+                    outcome,
+                    index,
+                    reference,
+                    availability,
+                )
+                values[metric] = {
+                    "status": "established",
+                    "value": value,
+                    **({"reason": reason} if reason else {}),
+                }
         except (ValueError, OverflowError) as error:
             values[metric] = {"status": "not established", "reason": str(error)}
-        else:
-            values[metric] = {
-                "status": "established",
-                "value": value,
-                **({"reason": reason} if reason else {}),
-            }
+        if "value" in values[metric] and _chosen_after(record, metric):
+            values[metric]["post_hoc"] = True
     return values
+
+
+def _chosen_after(record: Run, metric: str) -> bool:
+    """Whether a published run was made without naming this metric's version."""
+    if record._record is None:
+        return False
+    declared = record._record["provenance"]["metrics"]
+    return declared.get(metric) != _VERSIONS[metric]
 
 
 def _check_unanswered_study(model: Model, question: str, study: str) -> None:
@@ -641,53 +651,64 @@ def _holds_loads(
     return True
 
 
-def _check_reading_settings(
-    record: Run, report: StudyReport, selected: StudyReadings, *, formal: bool
+def _check_declared_readings(
+    record: Run, report: StudyReport, selected: StudyReadings
 ) -> None:
+    """Require the exact settings and metric versions named before the run."""
     payload = _published(record)
     label = f"Record {record.row!r}"
     settings = payload["settings"]
-    outputs = dict(selected["outputs"] or {})
-    priced = selected["price_equipment"]
-    time = selected.get("time_outputs")
-    actual_outputs = settings.get("outputs", {})
-    actual_priced = settings.get("price_equipment", False)
-    available = record.time_outputs
-    recorded = payload["provenance"]["metrics"]
-    versions = selected["metrics"]
-    if formal:
-        enough = (
-            actual_outputs == outputs
-            and actual_priced is priced
-            and _same_typed(_time_settings(available), _time_settings(time))
+    if (
+        settings.get("outputs", {}) != dict(selected["outputs"] or {})
+        or settings.get("price_equipment", False) is not selected["price_equipment"]
+        or not _same_typed(
+            _time_settings(record.time_outputs),
+            _time_settings(selected.get("time_outputs")),
         )
-        matching = _same_typed(recorded, versions)
-    else:
-        enough = outputs.keys() <= actual_outputs.keys() and (
-            not priced or actual_priced
-        )
-        if time is not None and (time.delivery or time.tables_at or time.loads):
-            if available is None:
-                enough = False
-            else:
-                enough = (
-                    enough
-                    and (not time.delivery or available.delivery)
-                    and {Fraction(instant) for instant in time.tables_at}
-                    <= {Fraction(instant) for instant in available.tables_at}
-                    and (time.loads is False or available.loads is not False)
-                )
-        matching = all(
-            recorded.get(metric) == version
-            for metric, version in versions.items()
-            if metric != "paired"
-        )
-    if not enough:
+    ):
         raise ValueError(f"{label} was not run with the report's readings")
-    if not matching:
-        raise ValueError(
-            f"{label} was run for metrics {recorded}, the report asks for {versions}"
+    recorded, versions = payload["provenance"]["metrics"], selected["metrics"]
+    if not _same_typed(recorded, versions):
+        hint = (
+            ". Claims need their metrics named before the run, with the options "
+            "from readings(report). Without claims the comparison is descriptive"
+            if report.get("claims")
+            else ""
         )
+        raise ValueError(
+            f"{label} was run for metrics {recorded}, "
+            f"the report asks for {versions}{hint}"
+        )
+
+
+def _check_requested_outputs(record: Run, report: StudyReport) -> None:
+    """Name the engine readings the report asks for that the record does not hold."""
+    held = record.outputs or {}
+    wanted = _normalize_static_outputs(report.get("outputs"), publish=True)
+    missing = [f"outputs {name}" for name in wanted if name not in held]
+    time = _normalize_time_outputs(report.get("time_outputs"))
+    if time is not None:
+        found = record.time_outputs
+        if time.delivery and not (found and found.delivery):
+            missing.append("time output delivery")
+        instants = {Fraction(at) for at in found.tables_at} if found else set()
+        missing.extend(
+            f"forwarding table at {at}"
+            for at in time.tables_at
+            if Fraction(at) not in instants
+        )
+        if time.loads is not False and not (found and found.loads is not False):
+            missing.append("time output loads")
+    if missing:
+        raise _not_kept(record, missing)
+
+
+def _not_kept(record: Run, missing: Sequence[str]) -> ValueError:
+    return ValueError(
+        f"Record {record.row!r} was not run with the report's readings: it has no "
+        f"{', '.join(missing)}. The solver keeps these only on request. "
+        "Run the row again with the options from readings(report)"
+    )
 
 
 def _check_run(
@@ -700,14 +721,17 @@ def _check_run(
         return {}
     published = record._record is not None
     if published:
-        _check_reading_settings(record, report, selected, formal=formal)
+        if formal:
+            _check_declared_readings(record, report, selected)
+        else:
+            _check_requested_outputs(record, report)
     label = f"Record {record.row!r}"
     time = selected.get("time_outputs")
     if time is not None and time.loads is not False:
         with _located(label):
             enough = _holds_loads(record, report, time.loads)
         if not enough:
-            raise ValueError(f"{label} was not run with the report's readings")
+            raise _not_kept(record, ["loads of every requested link"])
     targets = {}
     for kind, field in _STUDY.items():
         question = report.get(kind)
@@ -1111,7 +1135,12 @@ def compare(
     *,
     report: StudyReport | None = None,
 ) -> dict[str, Any]:
-    """Compare the planned rows without launching or rewriting any job."""
+    """Compare the planned rows without launching or rewriting any job.
+
+    A ``StudyPlan`` or a report with claims requires records that were run for
+    exactly the report's readings and metric versions. A report without claims
+    on ordinary rows is descriptive and reads any metric the records can give.
+    """
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
@@ -1151,6 +1180,7 @@ def compare(
             f"Record names do not match the plan (missing {keys.keys() - records.keys()}, extra {records.keys() - keys.keys()})"
         )
     records = {name: records[name] for name in keys}
+    formal = study is not None or bool(report.get("claims"))
     checks = {}
     for row in plan:
         record = records[row.row]
@@ -1164,7 +1194,7 @@ def compare(
                 receipt=receipts[row.row],
                 evidence=study._row_evidence(row.row),
             )
-        checks[row.row] = _check_run(record, report, selected, formal=True)
+        checks[row.row] = _check_run(record, report, selected, formal=formal)
     unavailable = {
         name for name, record in records.items() if record.status != "completed"
     }
