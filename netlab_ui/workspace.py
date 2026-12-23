@@ -797,8 +797,16 @@ class Workspace:
 
     def _screen_view(self, action: str, body: object) -> dict:
         options = {
-            "case": {"snapshot", "demand", "map", "opened", "page", "loads"},
-            "study": {"snapshot", "axis", "metric", "limits", "limit", "focus"},
+            "case": {
+                "snapshot",
+                "demand",
+                "map",
+                "opened",
+                "page",
+                "loads",
+                "failure_group",
+            },
+            "study": {"snapshot", "axis", "metric", "limits", "limit", "focus", "page"},
             "table": {
                 "table",
                 "snapshot",
@@ -1052,7 +1060,31 @@ class Workspace:
             if row["revision"] == revision
         )
         artifact, digest = state.artifacts[revision]
+        context = None
+        group = request.get("failure_group")
+        if isinstance(group, str):
+            ref = request["ref"]
+            entry = next(
+                (
+                    item
+                    for item in summary["observations"]
+                    for _, question, index, position, timed in (item["ref"],)
+                    if (question, index, position)
+                    == (
+                        ref.get("question"),
+                        ref.get("study_index"),
+                        ref.get("run_index" if timed else "case_index"),
+                    )
+                ),
+                None,
+            )
+            if entry is not None:
+                context = dict(
+                    group=summary["failure_groups"].get(group),
+                    keys=entry.get("group_keys", ()),
+                )
         options = {
+            "group_context": context,
             **request,
             "snapshot": state.snapshot,
             "title": screen_title(

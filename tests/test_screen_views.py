@@ -625,3 +625,131 @@ def test_demand_table_reads_summary_before_pagination(checked):
             )["rows"]
         )
     )
+
+
+def test_failure_groups_preserve_exact_draws_and_model_actions(tmp_path):
+    from netlab_model import build_model
+
+    from netlab._screen_groups import FailureGroups
+
+    source = tmp_path / "groups.yaml"
+    source.write_text("""
+units: {rate: Gb/s, resolution: 1, length: km}
+physical:
+  west: {}
+  middle: {}
+  east: {}
+  first: {ends: [west, middle], length: 2}
+  second: {ends: [middle, east], length: 3}
+  path: {ends: [west, east], segments: [first, second]}
+  other: {ends: [west, east], length: 7}
+  unused-a: {}
+  unused-b: {}
+network:
+  nodes: {a: {location: west}, b: {location: east}}
+  links:
+    main: {ends: [a, b], capacity: 6, via: path}
+    spare: {ends: [a, b], capacity: 6, via: {path: 1, other: 2}}
+domains:
+  both-links: {links: '**', failure: {}}
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: a, destination: b, rate: 12}}
+failures:
+  cut: {physical: [first, second, other], any: 2}
+questions: {placed: {type: placement, demands: d, failures: [cut]}}
+""")
+    job = ModelJob("tiny", source, tmp_path / "groups.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "completed", run.issues
+    study = ScreenStudy.from_runs([run], report={"bw_levels": [0.95]})
+    answer = study_view(study, selection={"question": "placed", "study": "cut"})
+    assert answer["participants"]["weight"]["exact"] == "1/1"
+    one, two = answer["participants"]["rows"]
+    assert (one["member_count"], one["length"]["exact"], one["label"]) == (
+        2,
+        "5/1",
+        "east – west",
+    )
+    for entry, past, alone, together in (
+        (one, "1/1", "1/3", "2/3"),
+        (two, "2/3", "0/1", "2/3"),
+    ):
+        for query, exact in (
+            ("table_query", past),
+            ("alone_query", alone),
+            ("with_others_query", together),
+            ("exposed_query", past),
+        ):
+            table = table_view(study, **entry[query])
+            weight = table["summary"]["weight"].get("exact", "0/1")
+            assert weight == exact
+            assert all(row["failure_group"] == entry["key"] for row in table["rows"])
+
+    grouped = table_view(
+        study, selection=answer["selection"], group_by=["failure_group"]
+    )
+    assert grouped["summary"]["weight"]["exact"] == "1/1"
+    assert {
+        row["failure_group"]: row["weight"].get("exact")
+        for row in grouped["rows"]
+        if row["failure_group"] is not None
+    } == {one["key"]: "1/1", two["key"]: "2/3"}
+
+    query = one["members_query"]
+    first = study_view(study, **{**query, "page": {**query["page"], "limit": 1}})
+    first = first["failure_members"]
+    second = study_view(
+        study, **{**query, "page": {**query["page"], "cursor": first["next"]}}
+    )
+    assert first["rows"][0]["cause"]["element"] == {"physical": "first"}
+    assert second["failure_members"]["rows"][0]["cause"]["element"] == {
+        "physical": "second"
+    }
+    case = case_screen_view(
+        study, load=lambda _: run, map=False, **one["worst"]["case_query"]
+    )
+    assert case["failure_group"]["key"] == one["key"]
+    assert case["failure_group"]["failed_members"] == [
+        {"kind": "physical", "id": "first"},
+        {"kind": "physical", "id": "second"},
+    ]
+
+    groups = FailureGroups(run.model)
+
+    def physical(name):
+        return {"failure": "probe", "effect": "down", "element": {"physical": name}}
+
+    one, two = (groups.add(physical(name), expand=False) for name in ("first", "other"))
+    assert one != two
+    node = groups.add(
+        {"failure": "probe", "effect": "down", "element": {"node": "a"}}, expand=False
+    )
+    wire_only = groups.add(
+        {"failure": "probe", "effect": "down", "element": {"domain": "both-links"}},
+        expand=False,
+    )
+    assert groups.groups[node]["wires"] == groups.groups[wire_only]["wires"]
+    assert node != wire_only
+
+    smaller = yaml.safe_load(source.read_text())
+    del smaller["network"]["links"]["main"]
+    circuits = FailureGroups(build_model(smaller))
+    small_loss, large_loss = (
+        circuits.add(physical(name), expand=False) for name in ("first", "other")
+    )
+    assert circuits.groups[small_loss]["wires"] == circuits.groups[large_loss]["wires"]
+    assert small_loss != large_loss
+    assert circuits.add(physical("unused-a"), expand=False) != circuits.add(
+        physical("unused-b"), expand=False
+    )
+    drop = groups.add(
+        {"failure": "probe", "effect": "drop", "element": {"link": "main"}},
+        expand=False,
+    )
+    down = groups.add(
+        {"failure": "probe", "effect": "down", "element": {"link": "main"}},
+        expand=False,
+    )
+    assert drop != down

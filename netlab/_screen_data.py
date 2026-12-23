@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ._screen_groups import FailureGroups, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
@@ -95,6 +96,7 @@ class Observation:
     basis: str = "case"
     failure: str | None = None
     has_loads: bool = False
+    group_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +114,7 @@ class ScreenRow:
     source: Object | None = None
     plan_readings: Object = field(default_factory=dict)
     demand_readings: Object | None = None
+    failure_groups: Object = field(default_factory=dict)
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -284,6 +287,7 @@ def summarize(
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
+    failure_groups = FailureGroups(run.model)
     demands = {} if keep_demands else None
     issues = issues_view(run.issues)
     for question in doc["questions"]:
@@ -298,11 +302,33 @@ def summarize(
             timed = "runs" in study
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
-                observations.append(
+                entry = (
                     _timed(ref, study)
                     if timed
                     else _static(answer, observation, ref, study)
                 )
+                if entry.causes:
+                    expand = failure_groups.expands(entry.study)
+                    sampled = (
+                        {
+                            object_key(cause)
+                            for cause in study["runs"][i]["case"]["causes"]
+                        }
+                        if timed and expand
+                        else None
+                    )
+                    entry = replace(
+                        entry,
+                        group_keys=tuple(
+                            failure_groups.add(
+                                cause,
+                                expand=expand
+                                and (sampled is None or object_key(cause) in sampled),
+                            )
+                            for cause in entry.causes
+                        ),
+                    )
+                observations.append(entry)
                 if demands is not None and not timed:
                     demands[demand_address(ref.question, index, i)] = [
                         answer["rate_unit"],
@@ -325,6 +351,7 @@ def summarize(
         screen_source_fact(run),
         plan_readings(run, report or {}),
         demands,
+        failure_groups.groups,
     )
 
 
@@ -342,6 +369,7 @@ def pack_summary(row: ScreenRow) -> Object:
         source=row.source,
         plan_readings=row.plan_readings,
         demand_readings=row.demand_readings,
+        failure_groups=row.failure_groups,
         observations=[
             dict(
                 ref=[
@@ -368,6 +396,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 basis=entry.basis,
                 failure=entry.failure,
                 has_loads=entry.has_loads,
+                **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
                 cause_weights=None
                 if entry.cause_weights is None
                 else [(index, str(weight)) for index, weight in entry.cause_weights],
@@ -422,6 +451,7 @@ def unpack_summary(row: Object) -> ScreenRow:
                 item["basis"],
                 item["failure"],
                 item.get("has_loads", False),
+                tuple(item.get("group_keys", ())),
             )
             for item in row["observations"]
         ),
@@ -444,4 +474,5 @@ def unpack_summary(row: Object) -> ScreenRow:
         row.get("source"),
         row.get("plan_readings", {}),
         row.get("demand_readings"),
+        row.get("failure_groups", {}),
     )

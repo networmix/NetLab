@@ -16,6 +16,7 @@ from ._screen_data import (
     source_view,
     time_causes,
 )
+from ._screen_groups import caption, object_key
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
@@ -291,6 +292,34 @@ def _unavailable_map(message: str | None) -> Object:
     return dict(status="unavailable", message=message)
 
 
+def _failure_overlay(
+    key: str, group: Object | None, causes: Sequence[Object], keys: Sequence[str]
+) -> Object:
+    if group is None or key not in keys:
+        raise ScreenConflict("The selected failure group does not apply to this case")
+    members = group["members"]
+    failed = {
+        object_key(cause)
+        for cause, cause_group in zip(causes, keys, strict=True)
+        if cause_group == key
+    }
+    return dict(
+        key=key,
+        label=caption(group),
+        members=[
+            member["ref"]
+            for _, member in sorted(members.items())
+            if member["ref"] is not None
+        ],
+        failed_members=[
+            members[item]["ref"]
+            for item in sorted(failed)
+            if members[item]["ref"] is not None
+        ],
+        wires=group["wires"],
+    )
+
+
 def record_case_view(
     run: Run,
     explorer: RunExplorer,
@@ -304,6 +333,8 @@ def record_case_view(
     opened: Sequence[Object] | None = None,
     page: Object | None = None,
     loads: bool = False,
+    failure_group: str | None = None,
+    group_context: Object | None = None,
 ) -> Object:
     """Use the already checked run and explorer for both the facts and the map."""
     if (
@@ -331,7 +362,7 @@ def record_case_view(
     window = {} if page is None else page
     block = window.get("block", "cases")
     # The reference names the record, so other records do not move its pages.
-    context = _key([ref, demand])
+    context = _key([ref, demand, failure_group])
     if block not in {"cases", "losses", "objects"}:
         raise ValueError("Choose cases, losses or objects")
     options = {
@@ -355,6 +386,18 @@ def record_case_view(
         ref=ref,
         timed=timed,
     )
+    if failure_group is not None:
+        if not isinstance(failure_group, str):
+            raise ValueError("Choose a failure group key")
+        causes = (
+            time_causes(study["runs"][position])
+            if timed
+            else study["cases"][position]["causes"]
+        )
+        saved = group_context or {}
+        common["failure_group"] = _failure_overlay(
+            failure_group, saved.get("group"), causes, saved.get("keys", ())
+        )
     offset = (
         None
         if timed
