@@ -1995,17 +1995,6 @@ class RunExplorer:
 
         return focus_context(self, self._run, selection, find_time=find_time)
 
-    def cases(self, question: str, *, offset: int = 0, limit: int = 32) -> dict:
-        """Return one page in the question's original case order."""
-        _check_page(offset, limit)
-        cases = self._outcome(question).cases
-        _select(cases, offset, "Case offset")
-        return {
-            "offset": offset,
-            "total": len(cases),
-            "items": _case_items(cases, offset, limit, preview=True),
-        }
-
     def case_rows(
         self,
         question: str,

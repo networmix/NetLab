@@ -74,7 +74,7 @@ def test_case_pages_keep_global_positions_and_small_payloads(records):
     assert question["case_count"] == 79
     assert question["cases_paged"] is True
     assert len(question["cases"]) == 32
-    last = explorer.cases("replication", offset=78)
+    last = explorer.case_rows("replication", order="case", offset=78)
     assert (last["offset"], last["total"]) == (78, 79)
     (item,) = last["items"]
     assert item["ref"]["offset"] == 78
@@ -85,7 +85,7 @@ def test_case_pages_keep_global_positions_and_small_payloads(records):
     assert explorer.case("replication", 78)["ref"] == item["ref"]
     for options in ({"offset": True}, {"offset": -1}, {"offset": 79}, {"limit": 65}):
         with pytest.raises(ValueError):
-            explorer.cases("replication", **options)
+            explorer.case_rows("replication", order="case", **options)
 
 
 def test_dense_graph_focus_search_and_related_pages(records):
@@ -153,7 +153,7 @@ def test_cause_byte_budget_keeps_selection_and_facts_continuation(records, monke
     # One cause fits with or without the object it names, two do not.
     monkeypatch.setattr(views, "_CAUSE_PREVIEW_BYTES", 160)
     explorer = RunExplorer(records["many"])
-    (item,) = explorer.cases("replication", offset=78)["items"]
+    (item,) = explorer.case_rows("replication", order="case", offset=78)["items"]
     assert item["ref"]["offset"] == 78
     assert item["causes_omitted"] == 1
     detail = explorer.case("replication", 78)

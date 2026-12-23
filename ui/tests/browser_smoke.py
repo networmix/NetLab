@@ -231,6 +231,14 @@ def fact(scope: Locator, term: str) -> Locator:
     return scope.locator(f"dt:text-is({label}) + dd")
 
 
+def open_healthy(page: Page) -> None:
+    """Leave the case that a question opens on, its greatest loss."""
+    healthy = page.get_by_role("radio", name="Case 0 · No failure", exact=True)
+    expect(healthy).not_to_be_checked()
+    healthy.press("Space")
+    expect(healthy).to_be_checked()
+
+
 def demand_detail(page: Page, name: str, offered: int, delivered: int) -> None:
     details = page.get_by_role("complementary", name="Case details").locator("section")
     demand = details.filter(has=page.get_by_role("heading", name=name, exact=True))
@@ -3171,6 +3179,7 @@ def group_overview(page: Page) -> None:
     nodes = figure.locator("circle.topology-node")
     heading = "pod[2] (6)"
     groups = PODS + PLANES
+    open_healthy(page)
     expect(signs).to_have_count(groups)
     expect(nodes).to_have_count(0)
     # Four links join every pod and plane, so one band stands for the eight lines, which
@@ -4155,9 +4164,10 @@ def paged_disclosure_priority(page: Page) -> None:
     next_page = rail.get_by_role("button", name="Next cases", exact=True)
     order = rail.get_by_role("combobox", name="Order", exact=True)
     options = rail.get_by_role("radio")
-    # The cut is the only case with a loss, so it leads the first list.
+    # No case loses traffic, and the healthy one has no weight, so the cut leads.
     expect(options.first).to_have_accessible_name("Case 1 · duct")
-    expect(options.first).to_have_accessible_description(re.compile(r"\(lost "))
+    expect(options.first).to_have_accessible_description(re.compile("80 Gb/s"))
+    expect(options.first).to_be_checked()
     with page.expect_response(
         lambda reply: inspection_reply(reply, "cases", order="case")
     ):
@@ -4260,6 +4270,7 @@ def greatest_loss_first(page: Page) -> None:
 
 def paged_duct_marker(page: Page, publication: Path) -> None:
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    open_healthy(page)
     demand_detail(page, "sync", 80, 80)
     cut = explorer.get_by_role("radio", name="Case 1 · duct", exact=True)
     with page.expect_response(
@@ -4332,6 +4343,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     question = evidence.get_by_role("combobox", name="Question", exact=True)
     selected_option(question, "replication")
     cases = evidence.get_by_role("group", name="Case", exact=True)
+    open_healthy(page)
     demand_detail(page, "replication", 80, 80)
     with page.expect_response(
         lambda reply: inspection_reply(reply, "case", case_index=1)

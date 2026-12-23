@@ -239,7 +239,7 @@ shows a link's traffic and loss over time. To record them, select
 
 **Case** lists every case with its answer and its weight in the study.
 For a placement, **Order** starts with the greatest loss, so the first case
-is the worst one of the summary. Choose **Case number** for the order of the
+is the worst one of the summary, and the question opens on it. Choose **Case number** for the order of the
 record. The number is the one that `netlab inspect --case` takes. A list with
 several failure studies names the study of each case.
 

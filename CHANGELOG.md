@@ -11,7 +11,7 @@
 - **Model documents**: Run records and recipe trace digests use compact JSON.
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
 - **Local workspace**: [**Results**](ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
-- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. `RunExplorer.case_rows` gives the same pages in Python.
+- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
 - **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down and which demands lost traffic, on a map if the sites have coordinates. `RunExplorer.sites` gives the same view in Python.
 - **Local workspace**: **Refresh files** in **Project files** lists the open folder again, and opening a file shows at once what is being opened and for how long.
 - **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.

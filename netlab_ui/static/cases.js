@@ -1144,9 +1144,11 @@ export function mount(root, context) {
     rail.setAttribute("aria-busy", "true");
     casePageError = null;
     const { signal } = operation;
+    const current = () => !signal.aborted && casePageRequest === operation && row === opening && outcome === question;
+    const read = () => readCases(opening, question.name, options, signal);
     try {
-      const page = await readCases(opening, question.name, options, signal);
-      if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
+      const page = await (child ? whileWanted(current, read) : read());
+      if (!current()) return;
       const chosen = options.case_index == null ? page.items[0]
         : page.items.find(item => item.ref.offset === options.case_index);
       if (!chosen) throw new Error("The requested case was not returned.");
@@ -1156,9 +1158,10 @@ export function mount(root, context) {
       if (chosen.ref.offset === currentOffset) drawRail(question, chosen);
       chooseCase(chosen, true);
     } catch (error) {
-      if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
+      if (!current()) return;
       casePageError = error;
       drawRail(question, selectedCase);
+      if (!selectedCase) result.replaceChildren(caseError(question.name, "Choose a case to open its evidence."));
     } finally {
       finishCasePage(operation);
       // A cancelled move leaves the list that was there; without one the first page is still wanted.
@@ -1523,6 +1526,8 @@ export function mount(root, context) {
     const requested = selection.case;
     // The row holds the first cases of a question, and every case of a short one.
     const known = [...(casePage?.items ?? []), ...outcome.cases];
+    // Without a choice the first case of the list opens: the greatest loss of a placement.
+    const first = !requested && (outcome.case_count ?? outcome.cases.length) > 1;
     let wanted;
     if (requested?.row === rowId && requested.ref?.question === outcome.name) {
       selected = known.find(item => canonical(item.ref) === canonical(requested.ref)) ??
@@ -1535,10 +1540,12 @@ export function mount(root, context) {
       selected = !outcome.cases_paged && correspondingCase(outcome.cases, requested);
       wanted = selected?.ref?.offset;
       if (!selected) notice = "The selected case has no unique match in this variant. Choose a case.";
-    } else if (!requested) {
+    } else if (!requested && !first) {
       selected = outcome.cases[0];
     }
-    if (priorOutcome !== outcome && outcome.cases.length) {
+    if (first) {
+      loadCasePage({}, true);
+    } else if (priorOutcome !== outcome && outcome.cases.length) {
       const held = wanted >= 0 && wanted < (outcome.case_count ?? outcome.cases.length);
       if (held && !selected) loadCasePage({ case_index: wanted }, true);
       else listCases(held ? { case_index: wanted } : {});
@@ -1562,7 +1569,7 @@ export function mount(root, context) {
     clearCase();
     const missing = missingSimulation({ questions: [outcome] });
     const text = missing ?? outcome.reason ?? notice ?? (outcome.time_studies.length
-      ? "This question records a time study." : "Choose a case to open its evidence.");
+      ? "This question records a time study." : first ? "Opening the first case…" : "Choose a case to open its evidence.");
     result.replaceChildren(caseError(outcome.name, text,
       missing ? outcome.issues.filter(issue => issue.rule !== "missing-sim") : outcome.issues));
     const time = outcome.shown_run;

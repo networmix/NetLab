@@ -466,7 +466,7 @@ from netlab.views import RunExplorer
 
 explorer = RunExplorer(read_run("records/shared.run.json"))
 question = "duct-cut"
-cases = explorer.cases(question, offset=1)
+cases = explorer.case_rows(question)  # the greatest loss first
 offset = cases["items"][0]["ref"]["offset"]
 wires = explorer.objects(question, offset, kind="wire", query="DC1")
 wire = next(
@@ -478,7 +478,7 @@ case = explorer.case(question, offset, focus=wire)
 ```
 
 `row()` returns the checked row view and marks questions with paged case lists.
-`cases()` and `objects()` return a page with `offset`, `total` and `items`.
+`case_rows()` and `objects()` return a page with `offset`, `total` and `items`.
 Case offsets are zero-based in the question's full case list.
 `case_rows()` returns a page of cases with their answers. A placement starts
 with the greatest loss, as `summary_view` judges it, and `order="case"` gives
