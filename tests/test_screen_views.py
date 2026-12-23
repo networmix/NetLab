@@ -443,3 +443,37 @@ def test_demand_table_reads_summary_before_pagination(checked):
         ][0]["loss"]["exact"]
         == "10/1"
     )
+    packed = study.rows[0]
+    changed = {
+        key: (
+            unit,
+            quantum,
+            [
+                *demands,
+                *(
+                    [[r'more "d"', sender, receiver, offer + 3, delivered]]
+                    if offer
+                    else []
+                ),
+            ],
+        )
+        for key, (unit, quantum, demands) in packed.demand_readings.items()
+        for _, sender, receiver, offer, delivered in demands
+    }
+    expanded = ScreenStudy.from_rows([replace(packed, demand_readings=changed)])
+    request = dict(selection=selection, table="demands", limit=2)
+    compact = table_view(expanded, **request)
+    generic = table_view(
+        expanded, **request, filters=[{"key": "weight", "text": ">=0"}]
+    )
+    assert compact["next"] and generic["next"]
+    for key in ("total", "matched", "available", "columns", "summary", "rows"):
+        assert compact[key] == generic[key], key
+    assert (
+        table_view(expanded, **request, cursor=compact["next"])["rows"]
+        == (
+            table_view(
+                expanded, **request, cursor=generic["next"], filters=generic["filters"]
+            )["rows"]
+        )
+    )
