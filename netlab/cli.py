@@ -686,6 +686,57 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(data=data, text=summary_text(data["summary"]))
 
 
+def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from ._screen_data import summarize
+    from ._screen_study import ScreenStudy
+    from .plan import read_plan
+    from .run_record import read_run
+    from .views import study_view, table_view
+
+    request = json.loads(args.request.read_bytes())
+    if not isinstance(request, dict):
+        raise ValueError("A screen request is a JSON object")
+    report, expected = {}, None
+    if args.plan is not None:
+        plan = read_plan(args.plan)
+        report = {
+            key: plan.report[key]
+            for key in (
+                "axis",
+                "baseline",
+                "placement",
+                "failure_study",
+                "bw_levels",
+                "metrics",
+            )
+            if key in plan.report
+        }
+        expected = tuple(job.row for job in plan.rows)
+        report["title"] = args.plan.parent.name
+    rows = []
+    records = {}
+    for path in args.runs:
+        summary = summarize(read_run(path))
+        rows.append(summary)
+        records[summary.revision] = path
+    study = ScreenStudy.from_rows(rows, expected=expected, report=report)
+    if args.screen == "study":
+        answer = study_view(study, **request)
+    else:
+        retained = None
+
+        def load(revision: str) -> Run:
+            nonlocal retained
+            if retained is None or retained.content_sha256 != revision:
+                retained = read_run(records[revision])
+            return retained
+
+        answer = table_view(study, load=load, **request)
+    if isinstance(answer, str):
+        return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
+    return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
+
+
 def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
     if machine:
         args.parser.error("--json is only supported with --help for this command")
@@ -818,6 +869,14 @@ def _parser() -> _Parser:
         "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
     )
     inputs(comparison)
+
+    screens = command(
+        "screens", _cmd_screens, "Read study or table data from checked records"
+    )
+    screens.add_argument("screen", choices=("study", "table"))
+    screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
+    screens.add_argument("--request", type=Path, required=True, metavar="JSON")
+    screens.add_argument("--plan", type=Path, metavar="PLAN")
 
     ui = command("ui", _cmd_ui, "Open a local NetLab workspace")
     ui.add_argument(

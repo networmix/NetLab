@@ -24,6 +24,7 @@ from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_wor
 from .errors import WorkspaceError
 
 MAX_VIEW_BYTES = 4 * 1024 * 1024
+MAX_STUDY_BYTES = 32 * 1024 * 1024
 MAX_ROW_SUMMARY = MAX_VIEW_BYTES // 64
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
@@ -307,11 +308,33 @@ def _render(operation: str, values: tuple) -> dict:
         artifact, staging = values
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
-        result = views.plan_view(read_plan(target))
+        plan = read_plan(target)
+        result = views.plan_view(plan)
+        report = plan.report
+        screen = {
+            "report": {
+                key: report[key]
+                for key in (
+                    "axis",
+                    "baseline",
+                    "placement",
+                    "failure_study",
+                    "bw_levels",
+                    "metrics",
+                )
+                if key in report
+            },
+            "records": [
+                (job.row, str(path), plan.receipts.get(job.row), job.coordinates)
+                for job, path in zip(plan.rows, plan.publications, strict=True)
+            ],
+        }
         artifact.check()
-        return {"summary": result, "revision": revision}
+        return {"summary": result, "revision": revision, "screen": screen}
     if operation == "compare":
         return _compare(*values)
+    if operation in {"screen_summary", "screen_view"}:
+        return _screen(operation, values)
     if operation == "source":
         return _source(*values)
     if operation == "revision":
@@ -331,10 +354,65 @@ def _render(operation: str, values: tuple) -> dict:
     raise WorkspaceError("Unknown inspection operation.")
 
 
+def _screen(operation: str, values: tuple) -> dict:
+    from netlab._screen_data import pack_summary, summarize, unpack_summary
+    from netlab._screen_study import ScreenConflict, ScreenStudy
+    from netlab.views import study_view, table_view
+
+    staging, *args = values
+
+    def checked(
+        artifact: Artifact, revision: str | None, receipt: str | None = None
+    ) -> Any:
+        target = staging / "screen.run.json"
+        try:
+            file_sha256 = _snapshot(artifact, target)
+            if revision is not None and file_sha256 != revision:
+                raise ScreenConflict("Records changed")
+            run = _read_run(target)
+            if receipt is not None and run.content_sha256 != receipt:
+                raise ScreenConflict("The record does not match the plan receipt")
+            artifact.check()
+            return run, file_sha256
+        finally:
+            target.unlink(missing_ok=True)
+
+    try:
+        if operation == "screen_summary":
+            run, file_sha256 = checked(*args)
+            return {**pack_summary(summarize(run)), "_file_sha256": file_sha256}
+        action, request, rows, expected, report, running, artifacts = args
+        study = ScreenStudy.from_rows(
+            tuple(map(unpack_summary, rows)),
+            expected=expected,
+            report=report,
+            running=running,
+        )
+        current = None
+
+        def load(revision: str) -> Any:
+            nonlocal current
+            if revision not in artifacts:
+                raise ScreenConflict("Records changed")
+            if current is None or current.content_sha256 != revision:
+                current = None
+                current, _ = checked(*artifacts[revision], receipt=revision)
+            return current
+
+        if action == "study":
+            return study_view(study, **request)
+        view = table_view(study, load=load, **request)
+        return {"csv": view} if isinstance(view, str) else view
+    except ScreenConflict as error:
+        raise WorkspaceError(str(error), code="conflict", status=409) from error
+    except TypeError as error:
+        raise WorkspaceError("Invalid screen selection.") from error
+
+
 def _send_result(
     send: Connection,
     render: Callable[[], dict],
-    limit: int = MAX_VIEW_BYTES,
+    limit: int | None = MAX_VIEW_BYTES,
     *,
     memory: int = PROCESS_MEMORY,
 ) -> bool:
@@ -368,7 +446,7 @@ def _send_result(
     except Exception:
         failure = ["The checked view could not be prepared.", "failed", [], 500]
     else:
-        if len(encoded) <= limit:
+        if limit is None or len(encoded) <= limit:
             send.send_bytes(encoded)
             return True
         failure = [
@@ -379,7 +457,7 @@ def _send_result(
         ]
 
     encoded = _encode({"error": failure})
-    if len(encoded) > limit:
+    if limit is not None and len(encoded) > limit:
         encoded = _encode(
             {
                 "error": [
@@ -402,16 +480,36 @@ def _artifact_error(
     return error if artifact is None else error.for_file(artifact)
 
 
+def _inspection_limit(operation: str, values: tuple) -> int | None:
+    if operation == "screen_summary":
+        return None
+    if operation == "screen_view":
+        action, request, *_ = values
+        if action == "study":
+            return MAX_STUDY_BYTES
+        if request.get("format") == "csv":
+            return None
+    return MAX_VIEW_BYTES
+
+
 def _inspect(
     send: Connection, operation: str, values: tuple, memory: int, staging: str
 ) -> None:
     with send:
         enter_worker(memory)
+        limit = _inspection_limit(operation, values)
         # All scratch created by the SDK is under the directory owned by the UI.
         tempfile.tempdir = staging
         if operation in {"source", "input", "plan", "compare"}:
             values = (values[0], Path(staging), *values[1:])
-        _send_result(send, lambda: _render(operation, values), memory=memory)
+        if operation in {"screen_summary", "screen_view"}:
+            values = (Path(staging), *values)
+        _send_result(
+            send,
+            lambda: _render(operation, values),
+            limit=limit,
+            memory=memory,
+        )
 
 
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
@@ -521,6 +619,7 @@ def _receive_reply(
     deadline: float,
     seconds: float,
     command: tuple[Connection, bytes] | None = None,
+    limit: int | None = MAX_VIEW_BYTES,
 ) -> dict:
     frame: bytes | None = None
     finished = Event()
@@ -531,7 +630,7 @@ def _receive_reply(
             if command is not None:
                 send, payload = command
                 send.send_bytes(payload)
-            frame = receive.recv_bytes(MAX_VIEW_BYTES)
+            frame = receive.recv_bytes(limit)
         except (EOFError, OSError):
             pass
         finally:
@@ -769,6 +868,7 @@ def inspect(
                     memory=memory,
                     deadline=monotonic() + seconds,
                     seconds=seconds,
+                    limit=_inspection_limit(operation, values),
                 )
             finally:
                 process.join(0.1)

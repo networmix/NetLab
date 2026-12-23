@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import PurePosixPath
 from typing import Any, Protocol, cast
 
-from ._inspection import MAX_VIEW_BYTES
+from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -45,6 +45,8 @@ _JSON_TYPE = re.compile(
     r'application/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?', re.I
 )
 _POST_ROUTES = {
+    "/api/v1/screens/study": "screen_study",
+    "/api/v1/screens/table": "screen_table",
     "/api/v1/case": "case_view",
     "/api/v1/cases": "cases_view",
     "/api/v1/objects": "objects_view",
@@ -230,22 +232,34 @@ class Handler(BaseHTTPRequestHandler):
         *,
         allow: str | None = None,
         style_nonce: str = "",
+        filename: str | None = None,
     ) -> None:
         self._headers(status, mime, len(body), style_nonce=style_nonce)
         if allow is not None:
             self.send_header("Allow", allow)
+        if filename is not None:
+            self.send_header(
+                "Content-Disposition", f'attachment; filename="{filename}"'
+            )
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
         self.wfile.flush()
 
-    def _json(self, status: int, obj: JsonObject, *, allow: str | None = None) -> None:
+    def _json(
+        self,
+        status: int,
+        obj: JsonObject,
+        *,
+        allow: str | None = None,
+        limit: int = MAX_VIEW_BYTES,
+    ) -> None:
         payload = _json_bytes(obj)
-        if len(payload) > MAX_VIEW_BYTES:
+        if len(payload) > limit:
             self._error(
                 413,
                 "too_large",
-                f"The view is {len(payload)} bytes. Its display limit is {MAX_VIEW_BYTES} bytes.",
+                f"The view is {len(payload)} bytes. Its display limit is {limit} bytes.",
             )
             return
         self._send(status, "application/json; charset=utf-8", payload, allow=allow)
@@ -385,6 +399,19 @@ class Handler(BaseHTTPRequestHandler):
                         body, inspection=inspections[0] if inspections else None
                     ),
                 )
+            elif action == "screen_table":
+                result = workspace.screen_table(body)
+                if "csv" in result:
+                    self._send(
+                        200,
+                        "text/csv; charset=utf-8",
+                        result["csv"].encode("utf-8"),
+                        filename=f"{body.get('table', 'cases')}.csv",
+                    )
+                else:
+                    self._json(200, result)
+            elif action == "screen_study":
+                self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:

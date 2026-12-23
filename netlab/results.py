@@ -581,6 +581,8 @@ class Case:
 
     @property
     def has_loads(self) -> bool:
+        if self._live is None and "selected_loads" in self._case:
+            return isinstance(self._case["selected_loads"], list)
         return self.kind == "placement" and self._has_loads
 
     @property
@@ -894,13 +896,17 @@ class Case:
 
     @property
     def loads(self) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
-        self._check("loads", "placement")
-        if not self._has_loads:
-            raise self._error("loads", "not requested")
+        self._check("loads", "placement", "max_scale")
+        selected = self._case.get("selected_loads") if self._live is None else None
+        if isinstance(selected, dict):
+            raise self._error("loads", selected["unavailable"])
+        if not self.has_loads:
+            reason = "not requested" if self.kind == "placement" else "not retained"
+            raise self._error("loads", reason)
         if self._live is not None:
             return _live_loads(self._live, self.index, self._unit)
         loads = {}
-        for row in self._case["scopes"]:
+        for row in self._case["scopes"] if selected is None else selected:
             scope = row["scope"]
             directions = {}
             for link, values in row["loads"].items():

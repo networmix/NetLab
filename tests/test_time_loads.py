@@ -365,7 +365,7 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
         for item in record["questions"]
     }
     assert forms == {
-        "static": "netlab-answers/2",
+        "static": "netlab-answers/6",
         "timed": "netlab-answers/4",
         "whole": "netlab-answers/2",
     }
