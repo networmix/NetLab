@@ -50,6 +50,8 @@ export function mount(outlet, context) {
     let { snapshot } = next;
     if (growing || shown.facts !== JSON.stringify([snapshot, ref, demand])) {
       if (!same(facts?.ref, ref)) empty(ref);
+      // The first map may still hold the reader. Mark the choice in the rows already here.
+      else if (!shown.map && snapshot === state.snapshot) drawLosses(demand);
       let answer;
       try {
         answer = await context.request("case", { snapshot, ref, demand, map: false, page: { block: "cases", limit: casesListed } }, signal);
@@ -172,11 +174,11 @@ export function mount(outlet, context) {
     redraw(where, chooser("Case", "case", options, now, value =>
       context.change({ ref: JSON.parse(value), opened: undefined, picked: undefined, loads: undefined, failure_group: undefined })),
     element("a", { href: context.link("tables", cases.table_query) }, `All ${quantityText({ exact: `${cases.total}/1`, approx: cases.total })}`));
-    drawLosses();
+    drawLosses(state.demand);
     drawTime();
   }
 
-  function drawLosses() {
+  function drawLosses(selected) {
     const { losses: page } = facts, timed = facts.timed;
     const unit = unitText(pages.find(row => !absent(row.lost))?.lost.unit);
     const columns = [{ key: "demand", label: "Demand", note: unit, kind: "dimension" }, ...(timed
@@ -186,7 +188,7 @@ export function mount(outlet, context) {
         { key: "reason", label: "Cause", kind: "dimension" }])];
     const table = dataTable({
       label: page.text, columns, className: "case-rows",
-      rows: pages.map(row => ({ ...row, id: row.demand, current: row.demand === state.demand })),
+      rows: pages.map(row => ({ ...row, id: row.demand, current: row.demand === selected })),
       cell(row, column) {
         if (column.key !== "demand") return {};
         const control = element("button", { type: "button", class: "case-demand", "aria-pressed": String(row.current), title: `${row.demand}: ${names(row.from)} → ${names(row.to)}`,
@@ -204,7 +206,7 @@ export function mount(outlet, context) {
       if (!added || key !== shown.facts) return;
       pages = [...pages, ...added.losses.rows];
       facts = { ...facts, losses: added.losses };
-      drawLosses();
+      drawLosses(state.demand);
       if (!added.losses.next) losses.querySelector(".screen-scroll").focus({ preventScroll: true });
     });
     redraw(losses, element("h2", {}, page.text), pages.length ? table : "", page.next ? element("p", {}, more) : "");

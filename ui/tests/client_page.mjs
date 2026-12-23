@@ -13,7 +13,7 @@ function detach(node) {
   node.parentNode = null;
 }
 
-const simple = /^([a-z][\w-]*)?((?:[#.][\w-]+|\[[\w-]+(?:="[^"]*")?\]|:checked)*)$/i;
+const simple = /^([a-z][\w-]*)?((?:[#.][\w-]+|\[[\w-]+(?:=(?:"[^"]*"|[\w-]+))?\]|:checked)*)$/i;
 
 class PageElement extends EventTarget {
   constructor(tag) {
@@ -89,7 +89,7 @@ class PageElement extends EventTarget {
         if (item === ":checked") return this.checked;
         if (item[0] === ".") return this.classList.contains(item.slice(1));
         const [name, value] = item.slice(1, -1).split("=");
-        return value === undefined ? this.hasAttribute(name) : this.getAttribute(name) === value.slice(1, -1);
+        return value === undefined ? this.hasAttribute(name) : this.getAttribute(name) === value.replace(/^"|"$/g, "");
       });
     });
   }
@@ -100,6 +100,8 @@ class PageElement extends EventTarget {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
 
   focus() { document.activeElement = this; }
+  get ownerDocument() { return document; }
+  scrollTo(left, top) { this.scrollLeft = left; this.scrollTop = top; }
   scrollIntoView() {}
 }
 

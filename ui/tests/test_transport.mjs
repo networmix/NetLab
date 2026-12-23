@@ -71,3 +71,33 @@ test("switching sources cancels a late-arriving Preview that took the reader", a
   assert.deepEqual(cancellations[0], cancellations[1]);
   previewReply.resolve(Response.json({}));
 });
+
+test("switching records drops the abandoned Case reads and leaves other operations alone", async t => {
+  const held = Promise.withResolvers();
+  const sent = [];
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    const { ref, map } = JSON.parse(options.body);
+    const id = ref?.record_revision;
+    sent.push(id ?? url.pathname);
+    if (!id) return Response.json({ error: { code: "busy" } }, { status: 409 });
+    if (map) return held.promise;
+    return Response.json({ id });
+  });
+  const transport = createTransport("test-token");
+  const read = (record, map, signal) =>
+    transport.request("/screens/case", { ref: { record_revision: record }, map }, { signal });
+  const first = read("old", true);
+  const visit = new AbortController();
+  const waiting = read("old", false, visit.signal);
+  visit.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  await assert.rejects(transport.request("/jobs", {}), { status: 409, code: "busy" });
+  const next = read("new", false);
+  assert.deepEqual(sent, ["old", "/api/v1/jobs"]);
+  held.resolve(Response.json({}));
+  await first;
+  assert.deepEqual(await next, { id: "new" });
+  assert.deepEqual(sent, ["old", "/api/v1/jobs", "new"]);
+});
