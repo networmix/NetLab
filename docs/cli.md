@@ -47,7 +47,7 @@ exits with code 1. Both files are under `build/cli/records`.
 ## Raise the row limit
 
 NetLab-Model refuses to build a table above its default
-[row limit](https://github.com/networmix/NetLab-Model/blob/v0.3.3/docs/limits.md#rows-per-build).
+[row limit](https://github.com/networmix/NetLab-Model/blob/v0.4.0/docs/limits.md#rows-per-build).
 This stops a mistyped `count` before it fills
 the memory. For a model that is meant to be larger, pass `--max-rows N` to
 `run`, `build` or `check`. The refusal names this flag.

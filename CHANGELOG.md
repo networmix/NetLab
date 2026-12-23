@@ -2,20 +2,22 @@
 
 ## [Unreleased]
 
-- `run`, `check` and `build` read the same model with optional `recipe` and
-  `study` sections. Write the start at the root and use `add` for later
-  declarations. The recipe wrapper and `check --recipe` have been removed.
-  Runs and plans retain the study source and its typed coordinates.
-  Opening a plan with source grants checks the study revision.
-  Directory runs compare each study separately and check output paths
-  across all files before starting.
+## [0.9.0] - 2026-12-23
 
 ### Added
 
 - [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
+- **Model warnings** from shared link ends appear in `run`, `build` and `check`. The run record stores structured warnings from the final model, validates them on read and formats them for `inspect` and JSON clients.
+- **Run cases**: Each of `Case.leaves` gives what the flow [`offered`](docs/python.md) next to what was `delivered`.
+- **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
+- **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
+- **Tunnels**: `loss_over_time` questions run on backbones with `centralized_te` meshes. NetGraph places the tunnels as their controller, every 30 s by default. The answer gives each demand's loss, the tunnels that broke, the cycle that replaced them and when the controller reads: `controller_phase` is `worst` by default, `mean` or a time, and the answer repeats which. See [Run a backbone with tunnels](docs/time_runs.md#run-a-backbone-with-tunnels).
 
 ### Changed
 
+- **Installation**: Require `ngraph>=0.29.0,<0.30`, `netlab-model>=0.4.0,<0.5` and `netlab-topogen>=0.10.0,<0.11`. The `sim` extra requires `netlab-sim[model]>=0.3.0,<0.4`. If NetLab-Sim is already installed, update it with `python -m pip install -U 'netlab[sim]'`. An earlier NetLab-Sim cannot run time questions with this release.
+- **Saved files**: **BREAKING** NetLab opens run records `netlab-run/5` and `netlab-run/6` and plans `netlab-plan/2`. Records and plans of NetLab 0.8 are refused. Run their models again.
+- **Recipe files**: **BREAKING** `run`, `check` and `build` read the same model file with optional `recipe` and `study` sections. Move the content of a recipe's `model` section to the root of the file, and use `add` for later declarations. `check --recipe` has been removed. The record of `metro.recipe.yaml` is now `metro.recipe.run.json`. Runs and plans retain the study source and its typed coordinates. Opening a plan with source grants checks the study revision. Directory runs compare each study separately and check output paths across all files before starting.
 - **Study files**. Each variable assigned on an axis must be read.
   Summaries identify rows with identical models in `same_model_rows`.
   Use `shared_through: start` when the first step can differ and
@@ -26,11 +28,9 @@
   with `add` identify earlier declarations and explain external file scope.
   Warnings and solve refusals for an added record name its file and line.
   Only studies measuring `bac` can set `bw_levels`.
-
 - **Study comparisons**. `run` and `build` use the file's metrics, baseline and
   claims. With `--jobs`, comparison workers check each saved record once and
   return the readings and row summary together. `compare` reuses the pinned plan.
-
 - **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.
 - **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.
 - **Study plans**: `netlab-plan/2` binds each row to model digests before solving. Run records retain the effective model after preparation.
@@ -38,21 +38,13 @@
 - **Model documents**: Run records and recipe trace digests use compact JSON.
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
 - **Local workspace**: [**Results**](ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
-- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
+- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. **BREAKING** `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
 - **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down, which demands lost traffic and why, and how much was lost on the way to each city. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
 - **Local workspace**: **Refresh files** in **Project files** lists the open folder again, and opening a file shows at once what is being opened and for how long.
 - **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.
 - **Claims**: **BREAKING** Only a `StudyPlan` declares a claim before the run. `compare(jobs, records, report=...)` still computes its claims, marks each with `post_hoc: True`, and gives a tested claim the conclusion `descriptive`. Use `run_jobs(jobs, report=report)` and `compare(batch.study, batch)` for a conclusion.
 - **Command line**: **BREAKING** `run`, `build`, `inspect` and `compare` print a [summary](docs/cli.md#read-verdicts) in place of verdict lines and indented JSON. A placement line adds the healthy delivery, the worst case with its loss, BW@90 and BAC. `compare` prints medians by variant and the declared claims. `inspect` and `compare` print the full data only with `--json`, where `data` gains `summary`. Decimal scales replace fractions. The case number in a line is the one `inspect --case` takes.
 - **Command line**: Progress goes to stderr with the row number, coordinates, stage and time. Errors on stderr always name the row and the file. A closed pipe, as in `netlab inspect RECORD | head`, ends the output without a traceback.
-
-### Added
-
-- **Model warnings** from shared link ends appear in `run`, `build` and `check`. The run record stores structured warnings from the final model, validates them on read and formats them for `inspect` and JSON clients.
-- **Run cases**: Each of `Case.leaves` gives what the flow [`offered`](docs/python.md) next to what was `delivered`.
-- **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
-- **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
-- **Tunnels**: `loss_over_time` questions run on backbones with `centralized_te` meshes. NetGraph places the tunnels as their controller, every 30 s by default. The answer gives each demand's loss, the tunnels that broke, the cycle that replaced them and when the controller reads: `controller_phase` is `worst` by default, `mean` or a time, and the answer repeats which. See [Run a backbone with tunnels](docs/time_runs.md#run-a-backbone-with-tunnels).
 
 ### Fixed
 
