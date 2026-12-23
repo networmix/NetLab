@@ -776,8 +776,8 @@ def test_a_shared_stretch_is_one_route(shared):
 
 
 def test_marks_cover_the_stretch_of_a_failed_element(shared):
-    graph = shared._graph
     view = shared.sites("q", 0, with_map=True)
+    graph = shared._graph
     names = [site["name"] for site in view["sites"]]
 
     def marked(*refs, wires=None):
