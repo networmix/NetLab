@@ -5,7 +5,7 @@ on: [push, pull_request]
 
 env:
   NETLAB_CHECK_EVERY_BUILD: "1"
-  CI_PIP_REQUIREMENT: pip==26.3.1
+  NETLAB_TEST_VENV: venv
 
 jobs:
   # Compile the pinned sources once per Python. The other jobs install the result.
@@ -22,16 +22,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Build the NetLab distribution
-        run: |
-          python -m venv venv
-          venv/bin/python -m pip install --upgrade "$CI_PIP_REQUIREMENT" build
-          venv/bin/python -m build --outdir "$RUNNER_TEMP/packages/dist" .
-      - name: Build or download the wheel of every dependency
-        run: |
-          wheel=("$RUNNER_TEMP/packages/dist"/netlab-*.whl)
-          venv/bin/python -m pip wheel --wheel-dir "$RUNNER_TEMP/packages/wheels" \
-            -r dev/requirements-ci.txt "${wheel[0]}[dev,sim]"
+      - name: Build the archives and the wheel of every dependency
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" packages
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.python-version }}
@@ -115,69 +107,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Verify the installed NetLab wheel
-        run: |
-          packages="$RUNNER_TEMP/packages"
-          wheel=("$packages/dist"/netlab-*.whl)
-          python="$RUNNER_TEMP/netlab-wheel/bin/python"
-          verify="$GITHUB_WORKSPACE/dev/check_distributions.py"
-          python -m venv "$RUNNER_TEMP/netlab-wheel"
-          cd "$RUNNER_TEMP"
-          "$python" -m pip install --upgrade "$CI_PIP_REQUIREMENT"
-          "$python" -m pip install --no-index --find-links "$packages/wheels" "${wheel[0]}"
-          "$python" -m pip check
-          "$python" -I "$verify" default "$packages/dist"
-          "$python" -m pip install --no-index --find-links "$packages/wheels" "${wheel[0]}[sim]"
-          "$python" -m pip check
-          "$python" -I "$verify" sim "$packages/dist"
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" wheel
       - name: Verify live metrics with the installed wheel and its bytecode
         if: ${{ !cancelled() }}
         timeout-minutes: 2
-        run: |
-          unset PYTHONPATH PYTHONHOME PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE
-          cd "$(mktemp -d "$RUNNER_TEMP/netlab-metrics.XXXXXX")"
-          ln -s "$GITHUB_WORKSPACE/dev" dev
-          ln -s "$GITHUB_WORKSPACE/venv" venv
-          venv/bin/python - <<'PY'
-          import sys
-          from importlib.util import MAGIC_NUMBER, find_spec
-          from pathlib import Path
-
-          assert sys.pycache_prefix is None and not sys.dont_write_bytecode
-          spec = find_spec("netlab")
-          assert spec is not None and spec.origin is not None and spec.cached is not None
-          origin = Path(spec.origin).resolve()
-          assert origin.is_relative_to(Path(sys.prefix).resolve()), origin
-          assert Path(spec.cached).read_bytes()[:4] == MAGIC_NUMBER, spec.cached
-          PY
-          venv/bin/python -m dev.verify_metrics --output build/live-metrics
-          venv/bin/python - <<'PY'
-          import json
-          from pathlib import Path
-
-          from netlab import read_run
-
-          output = Path("build/live-metrics")
-          report = json.loads((output / "verification.json").read_text())
-          assert report["subsets"] == {"cuts": 16, "weight": 136, "area": 5 / 32}
-          assert report["scale"] == {"scale": "3/8"}
-          assert report["seeds"]["paired"]["n"] == 5
-          records = sorted(output.glob("*.run.json"))
-          assert len(records) == 23, len(records)
-          for path in records:
-              run = read_run(path)
-              assert path.name == f"{run.row}.run.json", path
-              assert run.status == "completed" and run.reuse_key, (path, run.reuse_refusal)
-          PY
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" metrics
       - name: Test installed NetLab UI
         if: ${{ !cancelled() }}
         timeout-minutes: 30
-        run: |
-          cd "$RUNNER_TEMP"
-          "$GITHUB_WORKSPACE/venv/bin/python" -I -u -m pytest --import-mode=importlib \
-            -c "$GITHUB_WORKSPACE/pyproject.toml" -o addopts= -v \
-            -o timeout=120 -o timeout_method=thread \
-            --junitxml="$RUNNER_TEMP/results/junit.xml" \
-            "$GITHUB_WORKSPACE/ui/tests"
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" ui
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -203,21 +141,7 @@ jobs:
           path: ${{ runner.temp }}/packages
       - name: Smoke-test installed NetLab UI with Chromium
         timeout-minutes: 10
-        run: |
-          packages="$RUNNER_TEMP/packages"
-          wheel=("$packages/dist"/netlab-*.whl)
-          browser="$RUNNER_TEMP/netlab-browser"
-          python -m venv "$browser"
-          "$browser/bin/python" -m pip install --upgrade "$CI_PIP_REQUIREMENT"
-          cd "$RUNNER_TEMP"
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/netlab-chromium"
-          "$browser/bin/python" -m pip install --no-index \
-            --find-links "$packages/wheels" "${wheel[0]}[sim]"
-          "$browser/bin/python" -m pip install playwright==1.55.0
-          "$browser/bin/python" -m pip check
-          "$browser/bin/python" -m playwright install --with-deps chromium
-          cp "$GITHUB_WORKSPACE/ui/tests/browser_smoke.py" .
-          "$browser/bin/python" -I browser_smoke.py
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" browser
 
   # One verdict for the run: every job succeeded and every test passed. It also
   # runs after a cancellation, so that a cancelled run is never green.

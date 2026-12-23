@@ -1,6 +1,6 @@
 # NetLab Development Makefile
 
-.PHONY: help venv clean-venv dev install check check-ci lint format test qt build clean check-dist info hooks check-python
+.PHONY: help venv clean-venv dev install check check-ci lint format test qt build clean check-dist check-installed info hooks check-python
 
 .DEFAULT_GOAL := help
 
@@ -42,6 +42,7 @@ help:
 	@echo "  make build         - Build distribution packages"
 	@echo "  make clean         - Clean build artifacts and cache files"
 	@echo "  make check-dist    - Check distribution packages with twine"
+	@echo "  make check-installed - Build, install and check the wheel as CI does"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make info          - Show project information"
@@ -149,6 +150,10 @@ check-dist:
 		echo "❌ twine not installed. Install dev dependencies with: make dev"; \
 		exit 1; \
 	fi
+
+check-installed:
+	@echo "🔍 Checking the installed package..."
+	@PYTHON="$(PYTHON)" bash dev/check_installed.sh build/installed
 
 info:
 	@echo "📋 NetLab Project Information"

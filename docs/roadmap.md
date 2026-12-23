@@ -86,9 +86,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   normalisation of each claim) are supplied in a report that a study plan can retain separately from the model.
   A language section for them would let a document
   carry its study; it needs a NetLab-Model language decision first.
-- **Publishing trigger and assets**: document the published-GitHub-release trigger and its required wheel, source
-  distribution and `SHA256SUMS`, matching `.github/workflows/publish.yml`; the workflow already enforces the three
-  assets, and maintainers need the preparation instructions before their next release.
 - **Dense fabrics with every node shown**. For a complete bipartite graph without declared tiers, check straight links between neighbouring columns that keep the node order, so that opening all nodes of a dense fabric does not draw false connections.
 - **Memory limit for concurrent jobs**. A user wants the largest `--jobs` that does not make the machine swap. Only
   `--jobs` and the number of ready rows or records limit the workers (`_execute_jobs` in `netlab/jobs.py`,
