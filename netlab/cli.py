@@ -700,14 +700,16 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     from ._screen_data import summarize
+    from ._screen_request import check_request
     from ._screen_study import ScreenConflict, ScreenStudy, plan_screen_report
     from .plan import read_plan
     from .run_record import read_run
     from .views import case_screen_view, study_view, table_view
 
-    request = json.loads(args.request.read_bytes())
-    if not isinstance(request, dict):
-        raise ValueError("A screen request is a JSON object")
+    try:
+        request = check_request(args.screen, json.loads(args.request.read_bytes()))
+    except ValueError as error:
+        raise ValueError(f"{args.request}: {error}") from error
     report, expected, receipts = {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)

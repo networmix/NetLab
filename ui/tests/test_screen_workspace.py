@@ -16,6 +16,7 @@ from netlab.cli import main
 from netlab_ui import _inspection, _screen_cache, server
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
+from tests.test_screen_request import WRONG
 from tests.test_screen_views import STATIC, publish_study
 from ui.tests.test_workspace import _finished
 
@@ -140,6 +141,24 @@ def test_a_case_waits_while_its_record_is_read_again(tmp_path):
         with pytest.raises(WorkspaceError, match="Records changed") as refused:
             workspace.screen_case(gone)
         assert refused.value.code == "conflict"
+    finally:
+        workspace.close()
+
+
+def test_the_workspace_names_the_wrong_field_as_the_command_does(tmp_path):
+    _, record, _ = publish_study(tmp_path)
+    workspace = open_workspace(record)
+    try:
+        ready(workspace)
+        ref = workspace.screen_table({"selection": {}})["rows"][0]["case_ref"]
+        for screen, request, message in [
+            *WRONG,
+            ("case", {"ref": {**ref, "case_index": 9}}, "ref.case_index: the study"),
+        ]:
+            with pytest.raises(WorkspaceError) as refused:
+                getattr(workspace, f"screen_{screen}")(request)
+            assert message in refused.value.message
+            assert (refused.value.code, refused.value.status) == ("invalid", 400)
     finally:
         workspace.close()
 

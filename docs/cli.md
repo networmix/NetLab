@@ -350,7 +350,8 @@ d 5/1 Gb/s no path
 ```
 
 To find a field, save an answer and read it. Study and table answers also list
-what the next request can ask for.
+what the next request can ask for. A request with a missing, unknown or wrongly
+typed field is refused with exit code 2 and a message that names the field.
 
 | Screen | Request | Where to look in the answer |
 | --- | --- | --- |

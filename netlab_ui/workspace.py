@@ -803,42 +803,13 @@ class Workspace:
             self._screen_rows[artifact] = row
 
     def _screen_view(self, action: str, body: object) -> dict:
-        options = {
-            "case": {
-                "snapshot",
-                "demand",
-                "map",
-                "opened",
-                "page",
-                "loads",
-                "failure_group",
-            },
-            "study": {"snapshot", "axis", "metric", "limits", "limit", "focus", "page"},
-            "table": {
-                "table",
-                "snapshot",
-                "filters",
-                "sort",
-                "group_by",
-                "pivot",
-                "value",
-                "cursor",
-                "limit",
-                "format",
-                "load_ref",
-            },
-        }
-        request = _body(
-            body,
-            {"ref"} if action == "case" else {"selection"},
-            options[action],
-        )
-        field = "ref" if action == "case" else "selection"
-        if not isinstance(request[field], dict):
-            raise WorkspaceError("Choose a screen selection object.")
-        revision = None
-        if action == "case":
-            revision = _text(request["ref"].get("record_revision"), limit=128)
+        from netlab._screen_request import check_request
+
+        try:
+            request = check_request(action, body)
+        except ValueError as error:
+            raise WorkspaceError(str(error)) from error
+        revision = request["ref"]["record_revision"] if action == "case" else None
         while True:
             with self._changed, self._progress:
                 project = self._project
