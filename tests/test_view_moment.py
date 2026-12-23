@@ -168,3 +168,17 @@ def test_a_demand_to_several_places_loses_at_the_one_cut_off(tmp_path):
     }
     assert lost["B"] > 0
     assert lost["C"] == 0
+
+
+def test_the_map_names_the_node_under_maintenance(tmp_path):
+    model = yaml.safe_load((_MODELS / "gated_upgrade.yaml").read_text())
+    run = _publish(tmp_path, model)
+    said = [
+        _shown(run, "timed", interval=index)["map"]["text"][1] for index in range(4)
+    ]
+    assert said == [
+        "6 links, drained: B",
+        "6 links, drained: C",
+        "6 links, drained: E",
+        "6 links",
+    ]

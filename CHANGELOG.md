@@ -17,9 +17,10 @@
   the file's own metrics, and keep the previous answer beside the source.
 - **Case screen**. One failure at a time: how much traffic was lost and by which
   demands, then the network with what failed. Open a city in place, search for a
-  link, node or demand, show link loads, and keep a demand selected from case to
-  case. A run in time shows its loss by interval and the static case with the
-  same failure, if the record has one. A network without coordinates is drawn in
+  link, node or demand, and keep a demand selected from case to case. Each line
+  has the color of its fullest link, recorded or recomputed on request. A run in
+  time shows its loss by interval, the network in the chosen interval and the
+  static case with the same failure, if the record has one. A network without coordinates is drawn in
   rows. A link to the screen restores what it shows.
 - [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
 

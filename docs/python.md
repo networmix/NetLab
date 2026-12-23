@@ -619,6 +619,19 @@ between = explorer.objects(question, offset, sites=[a, b])
 inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
 ```
 
+For a run in time, `sites_at(question, study, run, instant)` returns the same
+view with its map. The events up to that instant say what is down or drained,
+and the recorded delivery says what arrived. The largest loss within the run
+scales the losses. `objects_at` takes the same address and pages the objects
+with the state that they have then:
+
+```python
+from fractions import Fraction
+
+then = explorer.sites_at("timed", 0, 0, Fraction(3, 2))
+down = explorer.objects_at("timed", 0, 0, Fraction(3, 2), down=True)
+```
+
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
 with `navigation`. A case gets the full mode only if its readings without
 load rows also fit in 768 KiB. Without `focus`, a neighborhood centers on

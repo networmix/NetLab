@@ -38,6 +38,7 @@ _NONE: Rates = (Fraction(0), Fraction(0))
 
 _MAX_SITES = 1000
 _MAX_LINES = 1000
+_MAX_NAMED = 3
 _MAX_OBJECTS = 8
 _MAX_LOSSES = 32
 _MAX_BREAKS = 64
@@ -76,6 +77,13 @@ def _wire_state(state: CaseState | None, key: WireID) -> str:
 
 def _delivers(case: Case) -> bool:
     return case.failure is None and case.kind in ("placement", "replay")
+
+
+def _drained_text(nodes: Sequence[str]) -> str:
+    """Name the first nodes that maintenance keeps traffic away from."""
+    more = len(nodes) - _MAX_NAMED
+    names = ", ".join(nodes[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+    return f"drained: {names}"
 
 
 def _short_names(names: Sequence[str]) -> list[str]:
@@ -356,11 +364,14 @@ class SiteMap:
         lines = _keep(pairs, _MAX_LINES, reached, leaving)
         inside = [self._inside[site] for site in drawn if site in self._inside]
         wires = [key for keys in (*between.values(), *inside) for key in keys]
+        links = self._wires_text(wires, state)
+        if state is not None and state.nodes_drained:
+            links += f", {_drained_text(tuple(state.nodes_drained))}"
         apart = len(self._nodes) - len(drawn)
         return {
             "text": [
                 *answer,
-                self._wires_text(wires, state),
+                links,
                 f"{_count(len(drawn), 'site')} and "
                 f"{_count(len(between), 'connection')} between them",
                 *(
@@ -626,6 +637,10 @@ class SiteMap:
         place = self._place[site]
         received = self._received_view(rates, unit, "site")
         text = [_count(len(nodes), "node") + (f", {len(down)} down" if down else "")]
+        drains = () if state is None else state.nodes_drained
+        drained = [address for address in nodes if address in drains]
+        if drained:
+            text[0] += f", {_drained_text(drained)}"
         if inside:
             text.append(f"{self._wires_text(inside, state)}, inside the site")
         text += received["text"]

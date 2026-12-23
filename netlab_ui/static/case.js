@@ -223,7 +223,8 @@ export function mount(outlet, context) {
     redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated, ...loads),
       element("div", { class: "case-tools" }, find, mapped ? layers : "")),
     element("p", { class: "screen-note" }, view.text[1], ...(facts.healthy ? [] : [" · ", all]), hidden.length ? ` · ${hidden.join(" · ")}` : "",
-      " · ", rows ? element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads") : steps ? "" : reason === "loads-unpublished" ? measure : message));
+      ...(rows ? [" · ", element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads")]
+        : steps ? [] : [" · ", reason === "loads-unpublished" ? measure : message])));
   }
 
   function drawDetails() {
