@@ -5,6 +5,12 @@ import { chooser, element, redraw, svgElement } from "./dom.js";
 import { createDrawing, routeText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
+// A connection has the load of its fullest link and direction.
+const withLoads = (view, { lines = [] }) => {
+  const said = new Map(lines.filter(({ utilization }) => !absent(utilization)).map(({ line, load, capacity, utilization }) =>
+    [line, `fullest link: ${quantityText(load)} of ${quantityText(capacity, "number", true)} (${quantityText(utilization, "percent")})`]));
+  return { ...view, lines: view.lines.map((line, i) => said.has(i) ? { ...line, text: [...line.text, said.get(i)] } : line) };
+};
 const names = ends => ends.map(end => end.name).join(", ");
 const casesListed = 500;
 const objectsListed = 50;
@@ -36,9 +42,9 @@ export function mount(outlet, context) {
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
     state = next;
-    const { snapshot, ref, demand, opened, picked } = next;
+    const { snapshot, ref, demand, opened, picked, loads: measure } = next;
     const asked = { snapshot, ref, demand };
-    const key = JSON.stringify(asked), mapKey = JSON.stringify([asked, opened]);
+    const key = JSON.stringify(asked), mapKey = JSON.stringify([asked, opened, measure]);
     const another = !same(facts?.ref, ref);
     if (shown.facts !== key) {
       if (another) empty();
@@ -50,11 +56,11 @@ export function mount(outlet, context) {
     describe();
     if (shown.map !== mapKey) {
       if (!view) waiting.textContent = "Drawing the network…";
-      const { map, loads } = await context.request("case", { ...asked, map: true, opened }, signal);
+      const { map, loads } = await context.request("case", { ...asked, map: true, opened, loads: measure }, signal);
       const fresh = record !== ref.record_revision;
       record = ref.record_revision;
       waiting.textContent = map.status === "unavailable" ? map.message : "";
-      view = map.status === "unavailable" ? undefined : map;
+      view = map.status === "unavailable" ? undefined : withLoads(map, loads);
       facts = { ...facts, loads };
       shown.map = mapKey;
       figure.toggleAttribute("data-empty", !view);
@@ -123,7 +129,7 @@ export function mount(outlet, context) {
     const path = [variant, seed == null ? undefined : `seed ${seed}`].filter(part => part != null).join(" · ");
     context.crumbs({ text: title, href: context.link("study", { selection: { question: ref.question } }) }, ...(path ? [path] : []),
       facts.label);
-    const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined }),
+    const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
     redraw(statement, element("h2", {}, said.text),
       element("p", { class: "screen-note" }, said.details.join(" · "), ...others));
@@ -131,7 +137,7 @@ export function mount(outlet, context) {
     const now = JSON.stringify(ref);
     if (!options.some(([value]) => value === now)) options.unshift([now, facts.label]);
     redraw(where, chooser("Case", "case", options, now, value =>
-      context.change({ ref: JSON.parse(value), opened: undefined, picked: undefined })),
+      context.change({ ref: JSON.parse(value), opened: undefined, picked: undefined, loads: undefined })),
     element("a", { href: context.link("tables", cases.table_query) }, `All ${quantityText({ exact: `${cases.total}/1`, approx: cases.total })}`));
     drawLosses();
     drawTime();
@@ -199,11 +205,17 @@ export function mount(outlet, context) {
     const failing = view.insets.filter(({ parts, bundles }) => [...parts, ...bundles].some(item => item.state !== "up")).length;
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       view.omitted.sites || view.omitted.lines ? `not drawn: ${view.omitted.sites} sites, ${view.omitted.lines} connections` : ""].filter(Boolean);
-    const { source, message, table_query: rows } = facts.loads;
+    const { source, reason, message, table_query: rows } = facts.loads;
+    const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");
+    measure.addEventListener("click", () => {
+      measure.disabled = true;
+      measure.textContent = "Recomputing link loads…";
+      context.change({ loads: true }, { replace: true });
+    });
     redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated),
       element("div", { class: "case-tools" }, find, mapped ? layers : "")),
     element("p", { class: "screen-note" }, view.text[1], ...(facts.healthy ? [] : [" · ", all]), hidden.length ? ` · ${hidden.join(" · ")}` : "",
-      " · ", rows ? element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads") : message));
+      " · ", rows ? element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads") : reason === "loads-unpublished" ? measure : message));
   }
 
   function drawDetails() {
