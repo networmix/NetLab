@@ -11,6 +11,7 @@ from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from threading import Lock, get_ident
 from time import monotonic
+from traceback import format_exc
 from types import TracebackType
 from typing import Any, Callable, TypeVar
 
@@ -24,7 +25,9 @@ def _respond(
     try:
         channel.send((True, function(*args, **kwargs)))
     except BaseException as error:
-        channel.send((False, error))
+        from pebble.common.types import RemoteException
+
+        channel.send((False, RemoteException(error, format_exc())))
 
 
 def _serve(channel: Connection, initializer: Callable | None, initargs: tuple) -> None:

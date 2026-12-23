@@ -114,3 +114,14 @@ def test_dead_worker_does_not_wait_for_its_helper(tmp_path):
     while not finished.exists() and time.monotonic() < end:
         time.sleep(0.05)
     assert finished.exists()
+
+
+def _fail_in_worker() -> None:
+    raise ValueError("worker failed")
+
+
+def test_worker_traceback_is_preserved_as_cause():
+    with TaskQueue() as queue:
+        with pytest.raises(ValueError, match="worker failed") as caught:
+            queue.submit(_fail_in_worker).result(timeout=5)
+    assert "in _fail_in_worker" in str(caught.value.__cause__)
