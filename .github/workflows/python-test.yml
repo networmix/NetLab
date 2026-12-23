@@ -5,16 +5,17 @@ on: [push, pull_request]
 
 env:
   NETLAB_CHECK_EVERY_BUILD: "1"
+  CI_PIP_REQUIREMENT: pip==26.3.1
 
 jobs:
-  test:
+  # Compile the pinned sources once per Python. The other jobs install the result.
+  build:
+    name: Build (${{ matrix.python-version }})
     runs-on: ubuntu-24.04
-    env:
-      CI_PIP_REQUIREMENT: pip==26.3.1
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
-
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python ${{ matrix.python-version }}
@@ -25,30 +26,111 @@ jobs:
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade "$CI_PIP_REQUIREMENT" build
-          venv/bin/python -m build --outdir "$RUNNER_TEMP/netlab-dist" .
+          venv/bin/python -m build --outdir "$RUNNER_TEMP/packages/dist" .
+      - name: Build or download the wheel of every dependency
+        run: |
+          wheel=("$RUNNER_TEMP/packages/dist"/netlab-*.whl)
+          venv/bin/python -m pip wheel --wheel-dir "$RUNNER_TEMP/packages/wheels" \
+            -r dev/requirements-ci.txt "${wheel[0]}[dev,sim]"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+  # A failed build of one Python does not stop the jobs of the others.
+  static:
+    name: Lint and types (${{ matrix.python-version }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-environment
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: List the whole suite
+        run: |
+          mkdir "$RUNNER_TEMP/suite"
+          venv/bin/python -m pytest --collect-only -q --no-cov tests ui/tests \
+            > "$RUNNER_TEMP/suite/suite.txt" || { cat "$RUNNER_TEMP/suite/suite.txt"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suite-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/suite
+          if-no-files-found: error
+          overwrite: true
+      - name: Lint and type-check both packages
+        if: ${{ !cancelled() }}
+        run: make lint
+
+  test:
+    name: Tests ${{ matrix.part }} (${{ matrix.python-version }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-environment
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Test NetLab, part ${{ matrix.part }} of 3
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/results/coverage-data
+          PYTEST_ADDOPTS: --junitxml=${{ runner.temp }}/results/junit.xml --cov-report=
+        run: |
+          mkdir "$RUNNER_TEMP/results"
+          make test PART=${{ matrix.part }}/3
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.python-version }}-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          overwrite: true
+
+  installed:
+    name: Installed package (${{ matrix.python-version }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-environment
+        with:
+          python-version: ${{ matrix.python-version }}
       - name: Verify the installed NetLab wheel
         run: |
-          dist="$RUNNER_TEMP/netlab-dist"
-          wheel=("$dist"/netlab-*.whl)
-          python="$GITHUB_WORKSPACE/venv/bin/python"
-          pins="$GITHUB_WORKSPACE/dev/requirements-ci.txt"
+          packages="$RUNNER_TEMP/packages"
+          wheel=("$packages/dist"/netlab-*.whl)
+          python="$RUNNER_TEMP/netlab-wheel/bin/python"
           verify="$GITHUB_WORKSPACE/dev/check_distributions.py"
+          python -m venv "$RUNNER_TEMP/netlab-wheel"
           cd "$RUNNER_TEMP"
-          "$python" -m pip install -c "$pins" "${wheel[0]}"
+          "$python" -m pip install --upgrade "$CI_PIP_REQUIREMENT"
+          "$python" -m pip install --no-index --find-links "$packages/wheels" "${wheel[0]}"
           "$python" -m pip check
-          "$python" -I "$verify" default "$dist"
-          "$python" -m pip install -c "$pins" "${wheel[0]}[sim]"
+          "$python" -I "$verify" default "$packages/dist"
+          "$python" -m pip install --no-index --find-links "$packages/wheels" "${wheel[0]}[sim]"
           "$python" -m pip check
-          "$python" -I "$verify" sim "$dist"
-      - name: Install test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcairo2
-          wheel=("$RUNNER_TEMP/netlab-dist"/netlab-*.whl)
-          venv/bin/python -m pip install -r dev/requirements-ci.txt "${wheel[0]}[dev,sim]"
-          venv/bin/python -m pip check
-          venv/bin/python -I -c 'import netlab_sim.frontend'
+          "$python" -I "$verify" sim "$packages/dist"
       - name: Verify live metrics with the installed wheel and its bytecode
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           unset PYTHONPATH PYTHONHOME PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE
@@ -86,30 +168,101 @@ jobs:
               assert path.name == f"{run.row}.run.json", path
               assert run.status == "completed" and run.reuse_key, (path, run.reuse_refusal)
           PY
-      - name: Lint and type-check both packages, test NetLab
-        run: make check-ci
       - name: Test installed NetLab UI
+        if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: |
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/venv/bin/python" -I -u -m pytest --import-mode=importlib \
             -c "$GITHUB_WORKSPACE/pyproject.toml" -o addopts= -v \
             -o timeout=120 -o timeout_method=thread \
+            --junitxml="$RUNNER_TEMP/results/junit.xml" \
             "$GITHUB_WORKSPACE/ui/tests"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.python-version }}-ui
+          path: ${{ runner.temp }}/results
+          overwrite: true
+
+  browser:
+    name: Chromium
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download the built packages
+        uses: actions/download-artifact@v4
+        with:
+          name: packages-3.12
+          path: ${{ runner.temp }}/packages
       - name: Smoke-test installed NetLab UI with Chromium
-        if: matrix.python-version == '3.12'
         timeout-minutes: 10
         run: |
-          dist="$RUNNER_TEMP/netlab-dist"
-          wheel=("$dist"/netlab-*.whl)
+          packages="$RUNNER_TEMP/packages"
+          wheel=("$packages/dist"/netlab-*.whl)
           browser="$RUNNER_TEMP/netlab-browser"
           python -m venv "$browser"
           "$browser/bin/python" -m pip install --upgrade "$CI_PIP_REQUIREMENT"
           cd "$RUNNER_TEMP"
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/netlab-chromium"
-          "$browser/bin/python" -m pip install -c "$GITHUB_WORKSPACE/dev/requirements-ci.txt" \
-            "${wheel[0]}[sim]" playwright==1.55.0
+          "$browser/bin/python" -m pip install --no-index \
+            --find-links "$packages/wheels" "${wheel[0]}[sim]"
+          "$browser/bin/python" -m pip install playwright==1.55.0
           "$browser/bin/python" -m pip check
           "$browser/bin/python" -m playwright install --with-deps chromium
           cp "$GITHUB_WORKSPACE/ui/tests/browser_smoke.py" .
           "$browser/bin/python" -I browser_smoke.py
+
+  # One verdict for the run: every job succeeded and every test passed. It also
+  # runs after a cancellation, so that a cancelled run is never green.
+  complete:
+    name: All checks
+    needs: [build, static, test, installed, browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONS: 3.11 3.12 3.13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{suite,results}-*"
+          path: ran
+      - name: Check that every test passed in exactly one job
+        run: |
+          status=0
+          for version in $PYTHONS; do
+            echo "Python $version"
+            python dev/suite_parts.py check "$version" "ran/suite-$version/suite.txt" \
+              "ran/results-$version"-{part-1,part-2,part-3,ui}/junit.xml || status=1
+          done
+          exit "$status"
+      - name: Report the coverage of all parts
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install coverage
+          for version in $PYTHONS; do
+            export COVERAGE_FILE="$RUNNER_TEMP/coverage-$version"
+            echo "Python $version"
+            python -m coverage combine --keep "ran/results-$version"-part-{1,2,3}/coverage-data
+            python -m coverage report --show-missing
+          done
+      - name: Require every job to succeed
+        if: always()
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ "$RESULTS" == "success success success success success" ]]
+      - name: Refuse a cancelled run
+        if: cancelled()
+        run: exit 1

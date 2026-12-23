@@ -372,7 +372,12 @@ def record_case_view(
     if answer is None:
         raise ValueError("This question has no checked readings")
     studies = answer["result"]["studies"]
+    if index >= len(studies):
+        raise ValueError(f"ref.study_index: {question} has no study {index}")
     study = studies[index]
+    kind = "run" if timed else "case"
+    if position >= len(study.get(f"{kind}s", ())):
+        raise ValueError(f"ref.{kind}_index: the study has no {kind} {position}")
     if page is not None and not isinstance(page, dict):
         raise ValueError("Choose a case page object")
     window = {} if page is None else page

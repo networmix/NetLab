@@ -1,0 +1,29 @@
+name: Test environment
+description: Install the packages that the build job made for this Python into ./venv
+
+inputs:
+  python-version:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Download the built packages
+      uses: actions/download-artifact@v4
+      with:
+        name: packages-${{ inputs.python-version }}
+        path: ${{ runner.temp }}/packages
+    - name: Install test dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libcairo2
+        python -m venv venv
+        venv/bin/python -m pip install --upgrade "$CI_PIP_REQUIREMENT"
+        venv/bin/python -m pip install --no-index "$RUNNER_TEMP"/packages/wheels/*.whl
+        venv/bin/python -m pip check
+        venv/bin/python -I -c 'import netlab_sim.frontend'
