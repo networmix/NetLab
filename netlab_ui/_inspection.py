@@ -301,15 +301,18 @@ def _screen(operation: str, values: tuple) -> dict:
             settings = digest(
                 json.dumps(report, sort_keys=True, ensure_ascii=True).encode()
             )
-            cached = read_summary(artifact, settings, revision, receipt)
+            file_sha256 = artifact.read() if revision is None else revision
+            cached = read_summary(file_sha256, settings, receipt)
             if cached is not None:
+                if revision is not None and artifact.read() != revision:
+                    raise ScreenConflict("Records changed")
                 return cached
-            run, file_sha256 = checked(artifact, revision, receipt)
+            run, file_sha256 = checked(artifact, file_sha256, receipt)
             packed = {
                 **pack_summary(summarize(run, report=report)),
                 "_file_sha256": file_sha256,
             }
-            write_summary(artifact, settings, _encode(packed, ascii_only=False))
+            write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
             return packed
         action, request, rows, expected, report, running, artifacts = args
         study = ScreenStudy.from_rows(

@@ -8,6 +8,7 @@ import yaml
 from ngraph import Outputs
 
 from netlab import ModelJob, _case_facts, read_run, run_jobs, views
+from netlab._screen_study import ScreenStudy
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.views import facts
@@ -62,7 +63,7 @@ def records(tmp_path_factory):
             "failover",
             _MODELS / "failover.yaml",
             directory / "failover.json",
-            names=("flow_cut", "under_cut"),
+            names=("flow_cut", "under_cut", "margin_m3"),
             workers=1,
         ),
     )
@@ -273,7 +274,8 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
         question["observation"]["document"]
     )
     _publish(job, record)
-    outcome = read_run(job.output)["static"]
+    run = read_run(job.output)
+    outcome = run["static"]
     assert facts(outcome, 1, section="causes")["items"] == [
         {
             "failure": "cut",
@@ -296,6 +298,80 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
         views.case_view(outcome, 1, include_topology=True, scope=scope),
     ):
         assert view["loads"]["status"] == "refused"
+
+    study = ScreenStudy.from_runs([run])
+    selection = {"question": "static", "study": "cut"}
+    result = views.study_view(study, selection=selection)
+    assert result["status"] == "partial"
+    (series,) = result["distribution"]["series"]
+    assert series["unmeasured_share"]["exact"] == "1/1"
+    assert series["past"]["share"]["reason"] == "no-measured-draws"
+    assert (
+        series["past"]["unmeasured_weight"]["exact"] == series["total_weight"]["exact"]
+    )
+    assert not series["points"]
+
+    cases = views.table_view(study, selection=selection)
+    assert (
+        cases["status"] == "partial"
+        and cases["summary"]["lost"]["status"] == "unavailable"
+    )
+    assert cases["missing"] == [
+        {
+            "row": run.row,
+            "reason": "solver-refused",
+            "message": "No stable forwarding",
+            "cases": 1,
+        }
+    ]
+    healthy, failed = sorted(cases["rows"], key=lambda row: row["case"])
+    assert healthy["lost"]["exact"] == "0/1"
+    assert failed["lost"]["reason"] == "solver-refused"
+    case = views.case_screen_view(
+        study, ref=failed["case_ref"], load=lambda _: run, map=False
+    )
+    assert case["statement"]["text"] == "No stable forwarding"
+    assert case["statement"]["lost"]["reason"] == "solver-refused"
+    assert case["losses"]["status"] == "unavailable"
+    assert case["losses"]["text"] == "Demand loss measurements are unavailable."
+    assert case["losses"]["rows"] == [] and case["losses"]["total"] == 0
+    demands = views.table_view(study, selection=selection, table="demands")
+    assert demands["status"] == "partial"
+    assert demands["summary"]["loss"]["status"] == "unavailable"
+    assert all(row["case_ref"] != failed["case_ref"] for row in demands["rows"])
+
+
+@pytest.mark.parametrize("question", ("flow_cut", "margin_m3"))
+def test_capacity_questions_without_placement_do_not_report_zero_loss(
+    records, question
+):
+    run = records["failover"]
+    selection = {"question": question}
+    study = ScreenStudy.from_runs([run])
+    table = views.table_view(study, selection=selection)
+    assert table["rows"]
+    assert all(
+        row["lost"]["reason"] == "placement-unavailable" for row in table["rows"]
+    )
+    assert table["summary"]["lost"]["status"] == "unavailable"
+    if question == "margin_m3":
+        assert any("exact" in row["scale"] for row in table["rows"])
+    for row in table["rows"]:
+        case = views.case_screen_view(
+            study, ref=row["case_ref"], load=lambda _: run, map=False
+        )
+        assert case["statement"]["lost"]["reason"] == "placement-unavailable"
+        assert case["losses"]["status"] == "unavailable"
+        assert case["losses"]["text"] == "Demand loss measurements are unavailable."
+    distribution = views.study_view(study, selection=selection, metric="loss")[
+        "distribution"
+    ]
+    assert distribution["series"]
+    assert all(not series["points"] for series in distribution["series"])
+    assert all(
+        series["past"]["share"]["status"] == "unavailable"
+        for series in distribution["series"]
+    )
 
 
 @pytest.mark.parametrize(

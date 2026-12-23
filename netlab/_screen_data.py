@@ -44,7 +44,11 @@ class Reading:
                 "no-offered-traffic": "No traffic was offered.",
                 "incomplete-horizon": "The run does not cover the full horizon.",
                 "no-feasible-scale": "The search found no feasible scale.",
+                "placement-unavailable": "This case has no measured placement.",
+                "solver-refused": "The solver did not return a measurement for this case.",
                 "no-weight": "The selection has no weighted draws.",
+                "no-measured-draws": "No weighted draws have the required measurements.",
+                "loss-unavailable": "Loss over the measured window is unavailable.",
                 "equipment-prices-unavailable": "This run has no published equipment prices.",
             }
             return {

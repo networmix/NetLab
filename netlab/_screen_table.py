@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -368,14 +368,22 @@ def _base_rows(
             " + ".join(sorted({cause["failure"] for cause in observation.causes}))
             or "No failure"
         )
-        base["lost"] = observation.readings.get("loss", Reading(None))
-        base["path"] = observation.readings.get("path", Reading(None))
-        base["offered"] = observation.readings.get("offered_rate", Reading(None))
+        unavailable = Reading(
+            None,
+            reason="solver-refused"
+            if observation.failure
+            else None
+            if ref.timed or "loss" in observation.readings
+            else "placement-unavailable",
+        )
+        base["lost"] = observation.readings.get("loss", unavailable)
+        base["path"] = observation.readings.get("path", unavailable)
+        base["offered"] = observation.readings.get("offered_rate", unavailable)
         base["nodes"] = (
             Reading(Fraction(row.nodes)) if row.nodes is not None else Reading(None)
         )
         for key in METRICS:
-            base[key] = observation.readings.get(key, Reading(None))
+            base[key] = observation.readings.get(key, unavailable)
         if not split:
             yield base
             continue
@@ -631,13 +639,16 @@ def _summary(
             values_by_run = []
             for group in by_run.values():
                 weight = sum(row["weight"].value for row in group)
-                values_by_run.append(
-                    sum(row[column.key].value * row["weight"].value for row in group)
-                    / weight
-                    if weight
-                    else Fraction()
-                )
-            value = sum(values_by_run) / run_count if run_count else None
+                if weight:
+                    values_by_run.append(
+                        sum(
+                            row[column.key].value * row["weight"].value for row in group
+                        )
+                        / weight
+                    )
+            value = (
+                sum(values_by_run) / run_count if values_by_run and run_count else None
+            )
         else:
             value = median(values)
         output[column.key] = Reading(value, unit)
@@ -767,16 +778,55 @@ def _aggregate(
     return result, (*[c for c in columns if c.key in group_by], *pivot_columns), matched
 
 
-def _csv(rows: list[Object], columns: Sequence[Column]) -> str:
+def _csv_number(value: Fraction | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        mantissa, marker, exponent = repr(float(value)).partition("e")
+    except OverflowError:
+        return None
+    return f"{mantissa}e{int(exponent)}" if marker else mantissa.removesuffix(".0")
+
+
+def _csv(
+    rows: list[Object],
+    columns: Sequence[Column],
+    source_rows: list[Object],
+    value_key: str | None,
+) -> str:
+    from .views import _unit_text
+
     file = StringIO(newline="")
     writer = csv.writer(file)
-    writer.writerow([column.key for column in columns])
+
+    def units_in(entries: list[Object], key: str) -> set[Unit]:
+        return {
+            reading.unit
+            for row in entries
+            if isinstance(reading := row.get(key), Reading)
+            and reading.value is not None
+        }
+
+    headings = []
+    for column in columns:
+        source_key = (value_key or column.key) if column.pivot else column.key
+        units = units_in(rows, column.key) or units_in(source_rows, source_key)
+        unit = next(iter(units)) if len(units) == 1 else None
+        suffix = (
+            " (mixed units)"
+            if len(units) > 1
+            else f" ({_unit_text(unit)})"
+            if unit is not None
+            else ""
+        )
+        headings.append(column.key + suffix)
+    writer.writerow(headings)
     for row in rows:
         values = []
         for column in columns:
             value = row.get(column.key)
             if isinstance(value, Reading):
-                value = None if value.value is None else value.view()["exact"]
+                value = _csv_number(value.value)
             if isinstance(value, (list, dict)):
                 value = _key(value)
             values.append(value)
@@ -792,6 +842,52 @@ def _sort_value(value: object) -> tuple[bool, Any]:
     if isinstance(value, str):
         return False, ("text", value)
     return value is None, ("other", _key(value))
+
+
+def _missing_readings(
+    study: ScreenStudy, selection: Object, axis: str | None, bases: list[Object]
+) -> list[Object]:
+    missing: list[Object] = []
+    for name, row, _, _, _ in study.selected_rows(selection, axis):
+        if row is None:
+            missing.append(
+                dict(
+                    row=name,
+                    reason="record-pending" if study.running else "record-unavailable",
+                    message=(
+                        "The record has not been published yet."
+                        if study.running
+                        else "Published record is unavailable."
+                    ),
+                )
+            )
+        elif row.status != "completed":
+            missing.append(
+                dict(
+                    row=row.row,
+                    reason="record-refused"
+                    if row.status == "refused"
+                    else "record-incomplete",
+                    message=next(
+                        (
+                            issue["message"]
+                            for issue in row.issues
+                            if issue.get("message")
+                        ),
+                        "The record lacks a completed result.",
+                    ),
+                )
+            )
+    failures = {
+        (row["row"], _key(row["case_ref"])): row["failed"]
+        for row in bases
+        if row["failed"]
+    }
+    counts = Counter((row, message) for (row, _), message in failures.items())
+    return missing + [
+        dict(row=row, reason="solver-refused", message=message, cases=count)
+        for (row, message), count in counts.items()
+    ]
 
 
 def table_view(
@@ -848,9 +944,12 @@ def table_view(
         bases = [row for row in bases if row["case_ref"] == load_ref]
         if not bases:
             raise ScreenConflict("The selected case changed")
-    selected_runs = len({row["row"] for row in bases})
+    missing = _missing_readings(
+        study, selection, axis, bases if table != "cost" else []
+    )
     demand_cases = None
     if table == "demands":
+        bases = [row for row in bases if row["loss"].value is not None]
         cases = _demand_cases(bases, study, load)
         if format == "json" and not (filters or sort or group_by or pivot is not None):
             demand_cases = list(cases)
@@ -878,6 +977,10 @@ def table_view(
         sources = _run_rows(bases, study, selection)
     else:
         sources = iter(bases)
+    measured_bases = (
+        [row for row in bases if row["weight"].value] if table == "demands" else bases
+    )
+    selected_runs = len({row["row"] for row in measured_bases})
     raw_rows = list(sources)
     if not any(row.get("failed") for row in raw_rows):
         columns = tuple(column for column in columns if column.key != "failed")
@@ -910,7 +1013,7 @@ def table_view(
     )
     if group_by or pivot is not None:
         rows, columns, matched = _aggregate(
-            rows, columns, group_by, pivot, value, bases, query, post
+            rows, columns, group_by, pivot, value, measured_bases, query, post
         )
     rows.sort(key=lambda row: row["id"])
     keys = {column.key for column in columns}
@@ -921,7 +1024,7 @@ def table_view(
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
     if format == "csv":
-        return _csv(rows, columns)
+        return _csv(rows, columns, raw_rows, value)
     tag = sha256(
         _key(
             [
@@ -954,14 +1057,7 @@ def table_view(
     else:
         page = _demand_page(demand_cases, offset, limit)
         total = matched_count = available
-    status = (
-        "partial"
-        if any(
-            row is None or row.status != "completed"
-            for row, _, _, _ in study.selected_rows(selection, axis)
-        )
-        else "ready"
-    )
+    status = "partial" if missing else "ready"
     has_demands = load is not None or any(
         row.demand_readings is not None for row in study.rows
     )
@@ -1012,6 +1108,7 @@ def table_view(
         available_columns=available_columns,
         filters=filters,
         matched=matched_count,
+        missing=missing,
         **(
             {"message": "No link loads were recorded for the selected cases."}
             if table == "link_loads" and not available

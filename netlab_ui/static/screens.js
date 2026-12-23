@@ -11,6 +11,7 @@
 //   context.more(path, body)            a request outside update; a failure is shown and gives undefined
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 //   context.again(milliseconds)         repeats update with the same state, for an answer that is still growing
+// The link of a finished answer names its snapshot, so it keeps its meaning when the study runs again.
 // Every answer names its file in source: { id, name, sha256 }, or null for records without one. The shell offers
 // to edit that file. An update that throws leaves the screen as it was and shows the reason with a way to go on.
 import { element, issueDetails } from "./dom.js";
@@ -18,13 +19,15 @@ import { readLink, writeLink } from "./link.js";
 
 export const sessionEnded = "This page belongs to a session that has ended. Open the URL printed by netlab ui.";
 
-// What went wrong and one way to go on. open repeats the state, or drops the snapshot that no longer exists.
+// What went wrong and one way to go on: the same state again, or the current records. A state that points into
+// a record that is gone leads to the current study instead. open takes the state and, if it changes, the screen.
 function failure(error, state, open) {
   // Another server now has this address, or its key was replaced: asking again cannot help.
   if (error.status === 403) return [element("p", {}, sessionEnded)];
-  const stale = error.status === 409 && state.snapshot !== undefined;
+  const stale = error.code === "conflict";
+  const current = () => state.ref || state.load_ref ? open({}, "study") : open({ ...state, snapshot: undefined });
   const next = element("button", { class: "action", type: "button" }, stale ? "Show current records" : "Try again");
-  next.addEventListener("click", () => open(stale ? { ...state, snapshot: undefined } : state));
+  next.addEventListener("click", () => stale ? current() : open(state));
   return [
     element("p", {}, stale ? "The records changed after this link was made."
       : error.unanswered ? "NetLab does not answer. Check that netlab ui is still running."
@@ -32,12 +35,18 @@ function failure(error, state, open) {
     issueDetails(error.issues), next];
 }
 
-// While rows are still being added every answer has a new snapshot, so a link made from it would soon be refused.
-// Such links name no snapshot and open the current records.
+// Links lead to the records of the answer that they are in. While rows are still being added every answer has a new
+// snapshot, so a link made from it would soon be refused. Such links name no snapshot and open the current records.
 function linker() {
   let growing = false;
-  const settle = (screen, state) => writeLink(screen, growing ? { ...state, snapshot: undefined } : state);
-  return { link: settle, seen(answer) { growing = Boolean(answer.progress?.running); } };
+  let snapshot;
+  return {
+    link: (screen, state) => writeLink(screen, { ...state, snapshot: growing ? undefined : state?.snapshot ?? snapshot }),
+    seen(answer) {
+      growing = answer.progress.running;
+      snapshot = answer.snapshot;
+    },
+  };
 }
 
 // A screen inside another page. It keeps its own state, stays on the records it first showed, and opens its links
@@ -82,7 +91,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
       const answer = await transport.request(`/screens/${path}`, body, { signal });
       if (!signal.aborted) {
         links.seen(answer);
-        if (!answer.progress?.running) state = { ...state, snapshot: answer.snapshot };
+        if (!answer.progress.running) state = { ...state, snapshot: answer.snapshot };
         onAnswer(answer);
       }
       return answer;
@@ -154,6 +163,10 @@ export function openScreens(root, transport, screens) {
         const answer = await transport.request(`/screens/${path}`, body, { signal });
         if (!signal.aborted) {
           links.seen(answer);
+          const target = readLink(window.location.hash);
+          if (!answer.progress.running && target?.screen === id && target.state.snapshot === undefined) {
+            window.history.replaceState(null, "", writeLink(id, { ...target.state, snapshot: answer.snapshot }));
+          }
           const file = answer.source?.id;
           edit.textContent = file ? "Edit study" : "Files";
           edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
@@ -200,9 +213,9 @@ export function openScreens(root, transport, screens) {
   }
 
   function explain(error, { screen, state }) {
-    notice.replaceChildren(...failure(error, state, next => {
+    notice.replaceChildren(...failure(error, state, (next, other = screen) => {
       main.focus({ preventScroll: true });
-      open(screen, next, { replace: true });
+      open(other, next, { replace: true });
     }));
   }
 

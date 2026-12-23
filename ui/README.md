@@ -74,9 +74,9 @@ observations after an edit, select **Timeline delivery** when you run the batch.
 
 The address of each screen holds its question, filters, case and chosen
 objects. **Copy link** copies it. Use it in another tab of the same browser
-while the session runs. A link to a table or a case also names the exact
-records. If one of them changes, the page says that the records changed and
-offers **Show current records**.
+while the session runs. Once every row has finished, a link also names the exact
+records. It keeps its answer after the next run. If its records are gone or
+have changed, the page says so and offers **Show current records**.
 
 To give the answer to another person, send the run file. For automation, read the
 same case from the command line. The record's `content_sha256` identifies it.
@@ -245,6 +245,16 @@ SHA-256 under **Details**. The records stay beside the plan in its folder.
 The workspace creates runs and plans in a fresh output folder inside
 the project and requires each output name to be unused. If the
 filesystem cannot create the output atomically, publication fails.
+
+Screen summaries are stored under `~/Library/Caches/netlab` on macOS and
+under `$XDG_CACHE_HOME/netlab` or `~/.cache/netlab` on Linux. NetLab reads
+the run record directly when its cached summary is unavailable. At
+startup it removes summaries that have gone unused for 30 days.
+
+**Tables** exports CSV with decimal numbers and units in the column
+headings. For example, an exact value of `1/2` appears as `0.5` in CSV.
+Use the command's `--json` output for exact fractions. Names are exported
+verbatim, including names that start with `=`, `+`, `-` or `@`.
 
 The workspace bounds reply sizes, model expansion, worker
 resources and operation time. It runs one batch and admits one costly

@@ -83,13 +83,23 @@ def _volumes(case: Object, quantum: Fraction) -> tuple[Fraction, Fraction]:
 
 def _static_losses(
     answer: Object, cases: Sequence[Object], index: int, demand: str | None
-) -> tuple[Object, list[Object], int]:
+) -> tuple[Object, list[Object], int | None]:
     case = cases[index]
     if "demands" not in case:
-        reason = case.get("failed", {}).get(
-            "message", "This case has no measured placement."
+        failure = case.get("failed")
+        unavailable = Reading(
+            None, reason="solver-refused" if failure else "placement-unavailable"
+        ).view()
+        return (
+            dict(
+                text=failure["message"] if failure else unavailable["message"],
+                details=[],
+                status="unavailable",
+                lost=unavailable,
+            ),
+            [],
+            None,
         )
-        return dict(text=reason, details=[], status="unavailable"), [], 0
     quantum = Fraction(answer["q"])
     unit = answer["rate_unit"]
     healthy = {
@@ -390,7 +400,8 @@ def record_case_view(
             timeline["static"] = _static_line(run, question, index, position, shown)
         rate, time = chosen.rate_unit, chosen.time_unit
         unit = rate[:-2] if time == "s" and rate.endswith("/s") else (rate, time)
-        by_demand = chosen.lost_by_demand
+        lost = chosen.lost
+        by_demand = chosen.lost_by_demand if lost is not None else {}
         loss_rows = [
             dict(demand=name, lost=_quantity(value.amount, unit))
             for name, value in sorted(
@@ -399,7 +410,6 @@ def record_case_view(
             )
             if value.amount or name == demand
         ]
-        lost = chosen.lost
         if lost is None:
             text = "Loss over the measured window is unavailable."
         elif not lost.amount:
@@ -409,9 +419,13 @@ def record_case_view(
         statement = dict(
             text=text,
             details=[],
-            lost=Reading(None if lost is None else lost.amount, unit).view(),
+            lost=Reading(None, reason="loss-unavailable").view()
+            if lost is None
+            else _quantity(lost.amount, unit),
         )
-        total_demands = len(by_demand)
+        if lost is None:
+            statement["status"] = "unavailable"
+        total_demands = None if lost is None else len(by_demand)
         case_data = [
             (
                 not time_causes(row._row),
@@ -526,11 +540,16 @@ def record_case_view(
     for row in losses_page["rows"]:
         row.update(ends.get(row["demand"], {"from": [], "to": []}))
     count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
-    losses_page["text"] = (
-        f"{count_losing} of {total_demands} demands lose traffic"
-        if count_losing
-        else "No demand loses traffic"
-    )
+    if total_demands is None:
+        losses_page.update(
+            status="unavailable", text="Demand loss measurements are unavailable."
+        )
+    else:
+        losses_page["text"] = (
+            f"{count_losing} of {total_demands} demands lose traffic"
+            if count_losing
+            else "No demand loses traffic"
+        )
     response = {
         **common,
         "label": labels[position],

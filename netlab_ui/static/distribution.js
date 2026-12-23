@@ -59,11 +59,13 @@ export function limitText(value, display) {
 // onLimit receives the exact limit, or null when the person removes it.
 export function distributionChart({ distribution, series, limit, onLimit }) {
   const { display, curve, label } = distribution;
-  const domain = curveDomain(series, display, limit);
+  const observed = series.filter(item => item.points.length);
+  if (!observed.length) return element("p", { class: "screen-note" }, "No draw has this reading.");
+  const domain = curveDomain(observed, display, limit);
   if (!domain) return element("p", { class: "screen-note" }, "No draw has this reading.");
   const { low, high, tick, step } = domain;
   const x = value => frame.left + (value - low) / (high - low) * (width - frame.left - frame.right);
-  const floor = Math.min(...series.map(item => shareAt(item, curve, high)));
+  const floor = Math.min(...observed.map(item => shareAt(item, curve, high)));
   const bottom = Math.min(0.9, Math.floor(floor * 10) / 10);
   const y = share => frame.top + (1 - share) / (1 - bottom) * (height - frame.top - frame.bottom);
   const show = value => `${limitText(value, display)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
@@ -91,7 +93,7 @@ export function distributionChart({ distribution, series, limit, onLimit }) {
     return `${line}H${x(high)}`;
   }
   const order = item => ["other", "baseline", "selected"].indexOf(item.tone) + (item.thin ? 0 : 0.5);
-  for (const item of [...series].filter(item => item.total_weight.approx).sort((a, b) => order(a) - order(b))) {
+  for (const item of observed.sort((a, b) => order(a) - order(b))) {
     shapes.push(svgElement("path", { class: "curve-line", "data-tone": item.tone, "data-thin": item.thin ? "" : null, d: path(item) }));
   }
 
@@ -108,7 +110,7 @@ export function distributionChart({ distribution, series, limit, onLimit }) {
     marker.replaceChildren();
     if (value === undefined) return;
     marker.append(svgElement("path", { d: `M${x(value)},${frame.top}V${height - frame.bottom}` }));
-    for (const item of series) {
+    for (const item of observed) {
       if (item.thin || item.tone === "other") continue;
       marker.append(svgElement("circle", { "data-tone": item.tone, cx: x(value), cy: y(shareAt(item, curve, value)), r: 5 }));
     }

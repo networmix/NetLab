@@ -226,13 +226,13 @@ class ScreenStudy:
                 for key, values in choices.items()
             ):
                 continue
-            yield row, coordinates, variant, seed
+            yield name, row, coordinates, variant, seed
 
     def select(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
     ):
         question = selection.get("question")
-        for row, _, variant, seed in self.selected_rows(
+        for _, row, _, variant, seed in self.selected_rows(
             selection, axis, baseline=baseline
         ):
             if row is None:
@@ -339,16 +339,17 @@ def _jump(
 
 
 def _count(observations: list[Observation], limits: Sequence[Limit]) -> Object:
-    weights: Counter[bool | None] = Counter()
+    weights: dict[bool | None, Fraction] = defaultdict(Fraction)
     for row in observations:
         weights[_judgment(row, limits)] += row.weight
-    total = sum(weights.values())
+    total = sum(weights.values(), Fraction())
+    judged = total - weights[None]
     return {
         "within": _quantity(weights[True]),
         "past": _quantity(weights[False]),
         "unmeasured": _quantity(weights[None]),
-        "within_share": _share(weights[True], total),
-        "past_share": _share(weights[False], total),
+        "within_share": _judged_share(weights[True], judged, total),
+        "past_share": _judged_share(weights[False], judged, total),
     }
 
 
@@ -356,6 +357,12 @@ def _share(part: Fraction, total: Fraction | int) -> Object:
     return (
         _quantity(part / total) if total else Reading(None, reason="no-weight").view()
     )
+
+
+def _judged_share(part: Fraction, judged: Fraction, total: Fraction) -> Object:
+    if total and not judged:
+        return Reading(None, reason="no-measured-draws").view()
+    return _share(part, total)
 
 
 def _within(
@@ -399,7 +406,9 @@ def _series(
             )
         )
         remaining -= weight
-    bad = sum((row.weight for row in observations if _past(row, limits)), Fraction())
+    judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
+    for row in observations:
+        judgments[_past(row, limits)] += row.weight
     return dict(
         weight_kind=kind,
         total_weight=_quantity(total),
@@ -408,8 +417,9 @@ def _series(
         unmeasured_share=_share(total - measured, total),
         points=result,
         past=dict(
-            weight=_quantity(bad),
-            share=_share(bad, total),
+            weight=_quantity(judgments[True]),
+            unmeasured_weight=_quantity(judgments[None]),
+            share=_judged_share(judgments[True], total - judgments[None], total),
             table_query=_jump(
                 snapshot, selection, observations, _past_filters(observations, limits)
             ),
@@ -743,7 +753,7 @@ def study_view(
     metadata = {}
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
-    for row, coordinates, variant, _ in selected_rows:
+    for _, row, coordinates, variant, _ in selected_rows:
         key = _key(variant)
         variants.setdefault(
             key,
@@ -905,11 +915,12 @@ def study_view(
     pooled = "all seeds together" if seed_count > 1 else None
     status = (
         "partial"
-        if any(row is None for row, _, _, _ in selected_rows)
+        if any(row is None for _, row, _, _, _ in selected_rows)
         or (
             observations
             and any(variant["status"] != "completed" for variant in variants.values())
         )
+        or (distributed and any(row.weight and row.failure for row in observations))
         else "ready"
         if observations
         else "unavailable"

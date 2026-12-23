@@ -214,7 +214,8 @@ export function mount(outlet, context) {
       ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
     const zero = { exact: "0/1", approx: 0, unit: null };
     const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
-      ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ?? (total(item) ? zero : undefined)])) }));
+      ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
+        (absent(total(item)?.share) ? undefined : zero)])) }));
     const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
       footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
       cell(row, column, index) {
@@ -238,7 +239,8 @@ export function mount(outlet, context) {
       distribution.limit != null || ["delivery", "loss"].includes(distribution.metric) ? ""
         : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
       element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
-      rows.length ? table : element("p", {}, "None."));
+      rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
+        ? "No measured draws match." : "The readings for this breakdown are unavailable."));
   }
 
   function involved({ state, answer }) {
