@@ -465,17 +465,14 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
 def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .plan import read_plan
     from .study import compare
-    from .views import comparison_view, summary_text, summary_view
+    from .views import comparison_report, summary_text
 
     plan = read_plan(
         args.plan, inputs=tuple(args.input), expected_sha256=args.plan_sha256
     )
     result = compare(plan, args.runs, processes=args.jobs)
-    summary = summary_view(result, rows=plan.rows, report=plan.report)
-    return _Reply(
-        data={**comparison_view(result, plan=plan), "summary": summary},
-        text=summary_text(summary),
-    )
+    data = comparison_report(result, plan=plan)
+    return _Reply(data=data, text=summary_text(data["summary"]))
 
 
 def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:

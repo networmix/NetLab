@@ -7,6 +7,7 @@ import os
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_hex
 from typing import BinaryIO
@@ -15,10 +16,9 @@ from .errors import WorkspaceError
 
 Relative = tuple[str, ...]
 MAX_SOURCE = 2 * 1024 * 1024
-MAX_ARTIFACT = 32 * 1024 * 1024
-MAX_VIEW_RECORD = 64 * 1024 * 1024
 MAX_ENTRIES = 2_000
 MAX_DEPTH = 8
+FileStamp = tuple[int, int, int, int, int]
 
 
 def digest(data: bytes) -> str:
@@ -49,19 +49,15 @@ def file_kind(name: str) -> str | None:
     return None
 
 
-class SnapshotWriteError(WorkspaceError):
-    """The workspace could not stage its own copy."""
-
-
-def _unavailable(kind: type[WorkspaceError] = WorkspaceError) -> WorkspaceError:
-    return kind(
+def _unavailable() -> WorkspaceError:
+    return WorkspaceError(
         "The selected file or folder is unavailable.", code="not_found", status=404
     )
 
 
-def _too_large() -> WorkspaceError:
+def _too_large(name: str, size: int, limit: int) -> WorkspaceError:
     return WorkspaceError(
-        "The selected file exceeds the workspace size limit.",
+        f"{name}: {size} bytes exceeds the {limit}-byte text limit.",
         code="too_large",
         status=413,
     )
@@ -96,7 +92,7 @@ def _regular(mode: os.stat_result) -> bool:
 
 @contextmanager
 def _open_at(
-    directory: int, name: str, limit: int, *, verify_name: bool = False
+    directory: int, name: str, limit: int | None, *, verify_name: bool = False
 ) -> Iterator[BinaryIO]:
     if not simple_name(name):
         raise _unavailable()
@@ -112,8 +108,8 @@ def _open_at(
             info.st_ino,
         ):
             raise _unavailable()
-        if info.st_size > limit:
-            raise _too_large()
+        if limit is not None and info.st_size > limit:
+            raise _too_large(name, info.st_size, limit)
         yield file
         after = os.fstat(file.fileno())
         if _version(after) != _version(info):
@@ -138,12 +134,50 @@ def _read_at(directory: int, name: str, limit: int) -> bytes:
     with _open_at(directory, name, limit) as file:
         content = file.read(limit + 1)
     if len(content) > limit:
-        raise _too_large()
+        raise _too_large(name, len(content), limit)
     return content
 
 
 def _version(info: os.stat_result) -> tuple[int, int, int]:
     return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _stamp(info: os.stat_result) -> FileStamp:
+    return info.st_dev, info.st_ino, *_version(info)
+
+
+@dataclass(frozen=True)
+class Artifact:
+    root: Path
+    identity: tuple[int, int]
+    relative: Relative
+    parent: tuple[int, int]
+    stamp: FileStamp
+
+    @property
+    def path(self) -> Path:
+        return self.root.joinpath(*self.relative)
+
+    def read(self, snapshot: BinaryIO | None = None) -> str:
+        files = ProjectFiles(self.root)
+        try:
+            if files.identity != self.identity:
+                raise _unavailable()
+            return files.run_revision(
+                self.relative, parent=self.parent, snapshot=snapshot, stamp=self.stamp
+            )
+        finally:
+            files.close()
+
+    def check(self) -> None:
+        files = ProjectFiles(self.root)
+        try:
+            if files.identity != self.identity or files.artifact(self.relative) != self:
+                raise WorkspaceError(
+                    f"The source {self.path} changed.", code="conflict", status=409
+                )
+        finally:
+            files.close()
 
 
 class ProjectFiles:
@@ -226,12 +260,30 @@ class ProjectFiles:
     def duplicate(self) -> ProjectFiles:
         return ProjectFiles(self.path, directory=self._fd)
 
+    def artifact(self, relative: Relative) -> Artifact:
+        with _walk(self._fd, relative[:-1]) as folder:
+            name = relative[-1]
+            if not simple_name(name):
+                raise _unavailable()
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if not _regular(info):
+                raise _unavailable()
+            parent = os.fstat(folder)
+        return Artifact(
+            self.path,
+            self.identity,
+            relative,
+            (parent.st_dev, parent.st_ino),
+            _stamp(info),
+        )
+
     def run_revision(
         self,
         relative: Relative,
         *,
         parent: tuple[int, int],
         snapshot: BinaryIO | None = None,
+        stamp: FileStamp | None = None,
     ) -> str:
         sha256 = hashlib.sha256()
         with _walk(self._fd, relative[:-1]) as folder:
@@ -240,18 +292,25 @@ class ProjectFiles:
                 raise WorkspaceError(
                     "The publication folder changed.", code="conflict", status=409
                 )
-            remaining = MAX_VIEW_RECORD
-            with _open_at(folder, relative[-1], remaining, verify_name=True) as file:
-                while data := file.read(min(1024 * 1024, remaining + 1)):
-                    remaining -= len(data)
-                    if remaining < 0:
-                        raise _too_large()
+            with _open_at(folder, relative[-1], None, verify_name=True) as file:
+                if stamp is not None and _stamp(os.fstat(file.fileno())) != stamp:
+                    raise WorkspaceError(
+                        f"The source {self.path.joinpath(*relative)} changed.",
+                        code="conflict",
+                        status=409,
+                    )
+                while data := file.read(1024 * 1024):
                     sha256.update(data)
                     if snapshot is not None:
                         try:
                             snapshot.write(data)
                         except OSError as error:
-                            raise _unavailable(SnapshotWriteError) from error
+                            path = self.path.joinpath(*relative)
+                            raise WorkspaceError(
+                                f"Could not stage {path}: {error}",
+                                code="snapshot_failed",
+                                status=503,
+                            ) from error
         # Recheck the authorized directory name after reading through the anchor.
         current = ProjectFiles(self.path)
         try:

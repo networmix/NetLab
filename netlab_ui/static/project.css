@@ -473,3 +473,9 @@
   .project-source-host .model-editor-input { flex: 1 1 auto; min-height: 0; }
   .project-source-host .model-editor-input .cm-editor { height: 100%; max-height: none; }
 }
+
+.project-run-summary {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

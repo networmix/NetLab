@@ -236,6 +236,10 @@ export function mount(root, context) {
   const newModelHint = element("p", { class: "project-muted", hidden: true },
     "Launch NetLab with a writable project folder to create a model.");
   const problem = element("div", { class: "project-error", role: "alert", hidden: true });
+  let openingRead;
+  const cancelOpening = button("Cancel opening", () => openingRead?.abort());
+  cancelOpening.hidden = true;
+  context.footer.append(cancelOpening);
   const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
     locationDetails, newModel, newModelHint, batchColumn, files,
     field("Examples", examples), openExample, problem);
@@ -575,7 +579,7 @@ export function mount(root, context) {
     problem.hidden = true;
     const isCurrent = () => !context.signal.aborted && batchSources.get(file.id) === item;
     try {
-      const loaded = await context.request("/source", { id: file.id });
+      const loaded = await context.request("/input", { id: file.id });
       if (isCurrent()) item.revision = loaded.revision;
     } catch (error) {
       if (isCurrent()) {
@@ -759,7 +763,9 @@ export function mount(root, context) {
         element("td", {}, statusMark(row.status)),
         element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
           : element("span", { class: "project-muted" }, row.questions ? "No recorded questions" : "Summary unavailable")),
-        element("td", {}, provenanceDetails(row)));
+        element("td", {}, row.text ? element("pre", { class: "project-run-summary" }, row.text) : "",
+          row.questions ? "" : element("p", { class: "project-muted" }, row.reason ?? ""),
+          provenanceDetails(row)));
     });
     const table = element("table", { class: "data-table project-results-table", "aria-labelledby": "project-results-heading" },
       element("thead", {}, element("tr", {}, ...["Run", "Coordinates", "Status", "Questions", "Provenance"]
@@ -987,6 +993,20 @@ export function mount(root, context) {
     }
   }
 
+  async function readOpening(path, body) {
+    const current = new AbortController();
+    openingRead = current;
+    cancelOpening.hidden = false;
+    context.status("Opening…");
+    try {
+      return await context.request(path, body, { signal: current.signal });
+    } finally {
+      if (openingRead === current) openingRead = undefined;
+      cancelOpening.hidden = true;
+      context.status(current.signal.aborted ? "Opening cancelled." : "");
+    }
+  }
+
   async function openSource(file, control) {
     if (inputsLocked() || !editor.leave()) return;
     const target = await context.open(async () => {
@@ -994,13 +1014,13 @@ export function mount(root, context) {
       followDemo = false;
       problem.hidden = true;
       try {
-        const source = await context.request("/source", { id: file.id });
+        const source = await readOpening("/source", { id: file.id });
         const opening = editor.open(source);
         fileDisclosure.open = false;
         await opening;
         return editor;
       } catch (error) {
-        report(error);
+        if (error.name !== "AbortError") report(error);
         return control;
       }
     });
@@ -1018,7 +1038,9 @@ export function mount(root, context) {
       if (!example) followDemo = false;
       problem.hidden = true;
       try {
-        const data = await context.request("/open", body);
+        const data = record || file?.kind === "plan"
+          ? await readOpening("/open", body)
+          : await context.request("/open", body);
         if (example) followDemo = !menu;
         if (record) {
           editor.discardDraftEvidence();
@@ -1052,6 +1074,7 @@ export function mount(root, context) {
         return undefined;
       } catch (error) {
         if (context.signal.aborted) return undefined;
+        if (error.name === "AbortError") return control;
         if (menu) menu.showOpenFailure(error);
         else report(error);
         return control;

@@ -120,6 +120,9 @@ class JobEvent:
     stage: _Stage | None
     status: str | None
     content_sha256: str | None = field(default=None, compare=False, hash=False)
+    file_sha256: str | None = field(default=None, compare=False, hash=False)
+    file_size: int | None = field(default=None, compare=False, hash=False)
+    projection: dict | None = field(default=None, compare=False, hash=False, repr=False)
 
 
 def _plain(value: Any) -> Any:
@@ -1252,6 +1255,7 @@ def _seal_job(
 @dataclass(frozen=True, slots=True)
 class _SealedJob:
     record: _JobRecord
+    projection: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1260,13 +1264,16 @@ class _InvalidPublication:
 
 
 def _finish_worker_record(
-    job: ModelJob, record: _JobRecord, checked: _CheckedModel | None = None
+    job: ModelJob,
+    record: _JobRecord,
+    checked: _CheckedModel | None = None,
+    project_run: Callable[[Run], dict] | None = None,
 ) -> _SealedJob | _InvalidPublication:
     try:
-        _seal_job(job, record, checked=checked)
+        run = _seal_job(job, record, checked=checked)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    return _SealedJob(record)
+    return _SealedJob(record, None if project_run is None else project_run(run))
 
 
 def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
@@ -1286,6 +1293,7 @@ def _solve_and_seal(
     places: dict | None,
     expected: dict | None,
     source_files: list[dict] | None,
+    project_run: Callable[[Run], dict] | None = None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _restore_places
 
@@ -1313,7 +1321,9 @@ def _solve_and_seal(
         _with_prepared_model(record, expected)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    return _finish_worker_record(job, record, checked)
+    if project_run is None:
+        return _finish_worker_record(job, record, checked)
+    return _finish_worker_record(job, record, checked, project_run)
 
 
 def _publish(
@@ -1322,6 +1332,8 @@ def _publish(
     *,
     before_replace: Callable[[], None] | None = None,
     target: _AtomicTarget | None = None,
+    project_run: Callable[[Run], dict] | None = None,
+    publication: bool = False,
 ) -> Run | _PublishedRow:
     from hashlib import file_digest
 
@@ -1415,10 +1427,20 @@ def _publish(
             expected_digest=bytes_digest.removeprefix("sha256:"),
         ) as file:
             file.write(data)
-    return (
-        run
-        if run is not None
-        else _PublishedRow(job.output.absolute(), job.row, record["status"], digest)
+    if run is not None and not publication:
+        return run
+    if isinstance(result, _SealedJob):
+        projection = result.projection
+    else:
+        projection = None if run is None or project_run is None else project_run(run)
+    return _PublishedRow(
+        job.output.absolute(),
+        job.row,
+        record["status"],
+        digest,
+        bytes_digest.removeprefix("sha256:"),
+        len(data),
+        projection,
     )
 
 
@@ -1552,6 +1574,7 @@ def _execute_jobs(
     check_cancelled: Callable[[], None],
     watch_starts: bool,
     poll_cancel: bool,
+    project_run: Callable[[Run], dict] | None,
 ) -> None:
     from pebble import ProcessExpired
 
@@ -1625,7 +1648,15 @@ def _execute_jobs(
             else:
                 function, arguments, limit = (
                     _solve_and_seal,
-                    (job, _run_job, info, places, expected, source_files),
+                    (
+                        job,
+                        _run_job,
+                        info,
+                        places,
+                        expected,
+                        source_files,
+                        *((project_run,) if project_run is not None else ()),
+                    ),
                     job.timeout,
                 )
             clock = None
@@ -1859,7 +1890,9 @@ def _execute_jobs(
                 # Finalize on the slot just released by this row, ahead of queued work.
                 start_stage(
                     _finish_worker_record,
-                    (job, reason),
+                    (job, reason, None, project_run)
+                    if project_run is not None
+                    else (job, reason),
                     None,
                     replace(stage, sealing=True),
                 )
@@ -1884,6 +1917,7 @@ def _run_jobs(
     build_timeout: float | None,
     report: StudyReport | None,
     on_event: Callable[[JobEvent], None] | None,
+    project_run: Callable[[Run], dict] | None,
     cancel: Event | None,
     targets: Mapping[str, _AtomicTarget],
 ) -> Batch:
@@ -1925,19 +1959,30 @@ def _run_jobs(
                 job.row,
                 record.record if isinstance(record, _SealedJob) else record,
             )
-        run = _publish(job, record, before_replace=check_cancelled, target=target)
-        digest = run.content_sha256
-        records[job.row] = (
-            run
-            if isinstance(run, _PublishedRow)
-            else _PublishedRow(
-                job.output.absolute(), job.row, run.status, cast(str, digest)
+        run = _publish(
+            job,
+            record,
+            before_replace=check_cancelled,
+            target=target,
+            publication=True,
+            project_run=project_run,
+        )
+        assert isinstance(run, _PublishedRow)
+        records[job.row] = run
+        if preparation is not None:
+            receipts[job.row] = run.content_sha256
+        emit(
+            JobEvent(
+                "published",
+                job.row,
+                None,
+                run.status,
+                run.content_sha256,
+                run.file_sha256,
+                run.file_size,
+                run.projection,
             )
         )
-        assert digest is not None
-        if preparation is not None:
-            receipts[job.row] = digest
-        emit(JobEvent("published", job.row, None, run.status, digest))
 
     try:
         for job in jobs:
@@ -1960,6 +2005,7 @@ def _run_jobs(
                 emit=emit,
                 check_cancelled=check_cancelled,
                 watch_starts=on_event is not None,
+                project_run=project_run,
                 poll_cancel=cancel is not None,
             )
     except _BatchCancelled:
@@ -1992,6 +2038,7 @@ def run_jobs(
     steps: Mapping[str, Step] | None = None,
     build_timeout: float | None = None,
     on_event: Callable[[JobEvent], None] | None = None,
+    project_run: Callable[[Run], dict] | None = None,
     cancel: Event | None = None,
     report: StudyReport | None = None,
     inputs: Collection[Path] | Mapping[Path, str] | None = None,
@@ -2009,6 +2056,9 @@ def run_jobs(
     to the caller's selected (device, inode). input_max_bytes bounds each
     authorized source read. With overwrite=False every destination must be
     absent, and publication fails if another writer occupies it before commit.
+    A picklable project_run callable can extract a small projection from the
+    checked Run. The published event carries that projection and the exact
+    file digest after commit.
     """
     from .pipeline import _prepare_jobs, _validate_steps
 
@@ -2017,6 +2067,8 @@ def run_jobs(
     limit = _limit(build_timeout, "Build timeout")
     if on_event is not None and not callable(on_event):
         raise ValueError("on_event must be callable or None")
+    if project_run is not None and not callable(project_run):
+        raise ValueError("project_run must be callable or None")
     if cancel is not None and not isinstance(cancel, Event):
         raise ValueError("cancel must be a threading.Event or None")
     _validate_steps(steps)
@@ -2076,6 +2128,7 @@ def run_jobs(
         build_timeout=limit,
         report=report,
         on_event=on_event,
+        project_run=project_run,
         cancel=cancel,
         targets=targets,
     )

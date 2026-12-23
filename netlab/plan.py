@@ -137,6 +137,23 @@ class StudyPlan:
         """Detached sealed publication digests by row name."""
         return self._study_plan_document["receipts"].copy()
 
+    @property
+    def publications(self) -> tuple[Path, ...]:
+        """The planned publication paths, in row order."""
+        return tuple(job._inputs.base / job.output for job in self._jobs if job._inputs)
+
+    @property
+    def source_paths(self) -> tuple[Path, ...]:
+        """The declared original files, before granting access to them."""
+        return tuple(
+            dict.fromkeys(
+                binding.base / path
+                for job in self._jobs
+                if (binding := job._inputs) is not None
+                for path in _declared_sources(job, binding.files)
+            )
+        )
+
     def _require_representable(self) -> None:
         if self._unrepresentable:
             detail = "; ".join(self._unrepresentable)
