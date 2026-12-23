@@ -82,6 +82,7 @@
 .study-involved .action { margin-block-start: 10px; }
 
 .curve { display: block; inline-size: 100%; block-size: auto; touch-action: none; cursor: ew-resize; }
+.curve:focus-visible { outline-offset: -2px; }
 .curve text { font-size: 12px; fill: var(--muted); }
 .curve-grid { stroke: #e3e7e9; }
 .curve-line { fill: none; stroke: var(--series); stroke-width: 2; }

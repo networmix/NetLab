@@ -633,7 +633,7 @@ export function createTransport(token) {
   const pendingOperations = [];
   let reading;
 
-  function send(path, { body, signal, accept, inspection }) {
+  async function send(path, { body, signal, accept, inspection }) {
     const url = new URL(`/api/v1${path}`, window.location.origin);
     if (!path.startsWith("/") || !url.pathname.startsWith("/api/v1/")) {
       throw new TypeError("Expected a workspace API path");
@@ -642,16 +642,20 @@ export function createTransport(token) {
     const headers = { Accept: accept, Authorization: `Bearer ${token}` };
     if (writes) headers["Content-Type"] = "application/json";
     if (inspection) headers["X-NetLab-Inspection"] = inspection;
-    return fetch(url, {
-      method: writes ? "POST" : "GET",
-      mode: "same-origin",
-      redirect: "error",
-      cache: "no-store",
-      headers,
-      body,
-      ...(writes ? { referrerPolicy: "same-origin" } : {}),
-      signal,
-    });
+    try {
+      return await fetch(url, {
+        method: writes ? "POST" : "GET",
+        mode: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        headers,
+        body,
+        ...(writes ? { referrerPolicy: "same-origin" } : {}),
+        signal,
+      });
+    } catch (error) {
+      throw Object.assign(error, { unanswered: error.name !== "AbortError" });
+    }
   }
 
   async function responseError(response) {

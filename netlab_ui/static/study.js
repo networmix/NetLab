@@ -55,7 +55,7 @@ export function mount(outlet, context) {
         answer.choices.findIndex(item => ["question", "study", "state"].every(key => same(item[key], answer.selection[key]))),
         index => {
           const { label, ...selection } = answer.choices[index];
-          context.change({ selection, metric: undefined, limits: undefined, focus: undefined, variant: undefined });
+          context.change({ selection, metric: undefined, limits: undefined, limit: undefined, focus: undefined, variant: undefined });
         }));
     }
     const filtered = state.selection?.coordinates ?? {};
@@ -90,19 +90,18 @@ export function mount(outlet, context) {
 
   function summary(view) {
     const { state, answer, variants, base, selected, tone } = view;
-    const metricOf = metric => metric.distribution ?? metric.key;
-    const shown = answer.distribution?.metric ?? state.metric;
+    const shown = answer.distribution?.metric ?? state.metric ?? answer.metrics[0]?.key;
     const columns = [{ key: "variant", label: answer.axis_label ?? "Variant", kind: "dimension" }];
-    function add(column, metric, value) {
-      const control = element("button", { type: "button", "data-focus": `metric:${column.key}`,
-        "aria-pressed": String(metric === (state.metric ?? shown)) },
-      element("span", {}, column.label), column.note ? element("small", {}, column.note) : "");
-      control.addEventListener("click", () => context.change({ metric, focus: undefined }));
-      columns.push({ kind: "metric", ...column, control, value, current: metric === (state.metric ?? shown) });
+    function add(column, choice, current, value) {
+      const control = element("button", { type: "button", "data-focus": `metric:${column.key}`, "aria-pressed": String(current) },
+        element("span", {}, column.label), column.note ? element("small", {}, column.note) : "");
+      control.addEventListener("click", () => context.change({ limit: undefined, ...choice, focus: undefined }));
+      columns.push({ kind: "metric", ...column, control, value, current });
     }
     for (const metric of answer.metrics) {
       add({ key: metric.key, label: metric.label, note: [metric.note, unitText(metric.unit)].filter(Boolean).join(", "),
-        display: metric.display }, metricOf(metric), item => item.values[metric.key] ?? {});
+        display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
+      item => item.values[metric.key] ?? {});
     }
     const kinds = [...new Set(variants.flatMap(item => item.within.map(entry => entry.weight_kind)))];
     for (const kind of kinds) {
@@ -110,7 +109,7 @@ export function mount(outlet, context) {
       const within = item => item.within.find(entry => entry.weight_kind === kind);
       const reading = found => ({ value: found?.share, table_query: found?.table_query });
       answer.limits.forEach((limit, index) => add({ key: `limit:${index}:${kind}`, label: limit.label, note, display: "percent" },
-        limit.metric, item => reading(within(item)?.limits[index])));
+        { metric: limit.metric, limit: index }, answer.distribution?.limit === index, item => reading(within(item)?.limits[index])));
       if (answer.limits.length > 1) {
         columns.push({ key: `joint:${kind}`, label: "Within every limit", note, kind: "metric", display: "percent",
           value: item => reading(within(item)?.joint) });
@@ -147,14 +146,16 @@ export function mount(outlet, context) {
     } });
   }
 
-  function curves({ state, answer, variants, tone }) {
+  function curves({ answer, variants, tone }) {
     const { distribution, limits } = answer;
-    const limit = limits.find(item => item.metric === distribution.metric);
-    const others = limits.filter(item => item !== limit);
-    const setLimit = exact => context.change({ limits: [
-      ...others.map(({ metric, op, exact, unit }) => ({ metric, op, exact, unit })),
-      ...exact ? [{ metric: distribution.metric, op: distribution.curve === "above" ? "le" : "ge", exact, unit: distribution.unit }] : [],
-    ], focus: undefined }, { replace: true });
+    const limit = limits[distribution.limit];
+    function setLimit(exact) {
+      const next = limits.map(({ metric, op, exact, unit }) => ({ metric, op, exact, unit }));
+      const at = limit ? distribution.limit : next.length;
+      next.splice(at, limit ? 1 : 0, ...exact
+        ? [{ metric: distribution.metric, op: distribution.curve === "above" ? "le" : "ge", exact, unit: distribution.unit }] : []);
+      context.change({ limits: next, limit: exact ? at : undefined, focus: undefined }, { replace: true });
+    }
     const kinds = [...new Set(distribution.series.map(item => item.weight_kind))];
     const seeds = new Set(distribution.series.filter(item => item.seed != null).map(item => JSON.stringify(item.seed)));
     const value = limit?.approx;
@@ -238,7 +239,7 @@ export function mount(outlet, context) {
     const rows = (all ? participants.rows : participants.rows.slice(0, firstRows)).map(row => ({ ...row, id: row.key, worst_value: row.worst?.value }));
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
-      { key: "past", label: answer.limits.some(item => item.metric === answer.distribution.metric) ? "Past the limit" : "With loss", kind: "metric", display },
+      { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
       { key: "alone", label: "Alone", kind: "metric", display },
       { key: "with_others", label: "With others", kind: "metric", display },
       { key: "past_share", label: "Of all its failures", kind: "metric", display: "percent" },

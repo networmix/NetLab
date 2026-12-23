@@ -121,7 +121,8 @@ export function openScreens(root, transport, screens) {
     });
     notice.replaceChildren(
       element("p", {}, stale ? "The records changed after this link was made."
-        : error.status ? error.message : "NetLab does not answer. Check that netlab ui is still running."),
+        : error.unanswered ? "NetLab does not answer. Check that netlab ui is still running."
+          : error.status ? error.message : `This screen could not show the answer: ${error.message}`),
       issueDetails(error.issues), next);
   }
 
