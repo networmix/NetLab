@@ -1771,8 +1771,9 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         assert last["provenance"]["row"] == "inline-4"
         documents = [item["provenance"]["document_sha256"] for item in (first, last)]
         assert documents[0] != documents[1]
-        objects = workspace.preview_objects({**draft, "row": 3, "kind": "node"})
-        assert {item["ref"]["id"] for item in objects["items"]} == {"A", "B"}
+        objects = workspace.preview_objects({**draft, "row": 3, "query": "a"})
+        refs = [item["ref"] for item in objects["items"]]
+        assert [ref["id"] for ref in refs if ref["kind"] == "node"] == ["A"]
         with pytest.raises(WorkspaceError, match="no such row"):
             workspace.preview({**draft, "row": 4})
 
