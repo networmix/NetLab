@@ -24,7 +24,15 @@ export function mountTopology() {
 }
 EVIDENCE = [
     [path, {}]
-    for path in ("/rows/r1", "/cases", "/case", "/sites", "/objects", "/facts")
+    for path in (
+        "/rows/r1",
+        "/run-summary",
+        "/cases",
+        "/case",
+        "/sites",
+        "/objects",
+        "/facts",
+    )
     + ("/time", "/focus", "/preview/objects", "/preview/facts")
 ] + [["/preview", {"focus": {"kind": "node", "id": "A"}}]]
 STATE = [

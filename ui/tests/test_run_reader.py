@@ -134,8 +134,9 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     explorer.focus_context.assert_called_once_with(
         {"case_question": False}, find_time=True
     )
+    answer = {"summary": {"text": ["checked"]}}
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
-        {"value": {"row": "checked", "summary": {"text": ["checked"]}}},
+        {"value": {"row": "checked", "questions_total": 1, **answer}},
         {"value": {"total": 19901}},
         {"value": {"ref": {"offset": 19900}}},
         {"value": {"total": 2}},

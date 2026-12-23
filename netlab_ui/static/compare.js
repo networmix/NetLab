@@ -215,7 +215,12 @@ function planStructure(plan) {
   return element("section", { class: "compare-plan-structure" },
     element("h2", {}, "Opened plan"),
     element("p", { class: "value" }, plan.name),
-    definitionList([["Verification", plan.status], ...(summary ? [
+    definitionList([
+      ["Plan status", plan.status],
+      ["Files consistent with this plan", plan.files_consistent ? "Confirmed" : "Unconfirmed"],
+      ["Independent SHA-256", plan.independent_sha256_matched === true ? "Matched"
+        : plan.independent_sha256_matched === false ? "Mismatch" : "Unchecked"],
+      ...(summary ? [
       ["Declared axis", summary.axis], ["Declared baseline", coordinate(summary.baseline)],
       ["Planned rows", valueNode(summary.rows)], ["Declared metrics", valueNode(summary.metrics)],
     ] : [])]),
@@ -235,6 +240,14 @@ export function mount(root, context) {
   let digest;
   let submit;
   let cancel;
+  let planCard;
+
+  function renderPlan() {
+    const plan = project?.plan;
+    const selected = plan && plan.plan_id === planSelect.value;
+    planCard.replaceChildren(...(selected ? [planStructure(plan)] : []));
+    planCard.hidden = !selected;
+  }
 
   function clearResult() {
     request?.abort();
@@ -267,17 +280,20 @@ export function mount(root, context) {
       result.replaceChildren(element("p", { role: "status" }, "Comparison cancelled."));
       context.status("Comparison cancelled.");
     }, { signal });
+    planCard = element("div", { class: "compare-plan-card" });
     planSelect.addEventListener("change", () => {
       clearResult();
       digest.value = "";
+      renderPlan();
     }, { signal });
+    renderPlan();
     controls.replaceChildren(element("form", { class: "compare-form" },
       element("div", { class: "compare-plan" },
         element("label", { class: "field-label" }, "Study plan", planSelect),
         element("details", {}, element("summary", {}, "Verify a plan received from elsewhere"),
           element("label", { class: "field-label" }, "Independent plan SHA-256", digest))),
       element("div", { class: "compare-submit" }, submit, cancel),
-      plan?.summary ? planStructure(plan) : ""));
+      planCard));
   }
 
   controls.addEventListener("submit", async event => {
@@ -292,6 +308,7 @@ export function mount(root, context) {
     request = current;
     submit.disabled = planSelect.disabled = digest.disabled = true;
     cancel.hidden = false;
+    planCard.hidden = true;
     context.status("Checking the study…");
     result.append(element("p", { role: "status" }, "Checking the plan, records and original inputs…"));
     try {
@@ -309,16 +326,19 @@ export function mount(root, context) {
       context.status("Comparison failed", { error: true });
     } finally {
       if (request === current) {
-        request = null;
-        submit.disabled = planSelect.disabled = digest.disabled = false;
-        cancel.hidden = true;
+        const previous = project;
         if (!signal.aborted && !current.signal.aborted) {
-          const previous = project;
           const updated = await context.request("/project", undefined, { signal }).catch(() => null);
-          if (!request && updated && project === previous && updated.location === previous.location) {
+          if (request === current && updated && project === previous && updated.location === previous.location) {
             project = updated;
             context.setProject(updated, { preserveSelection: true });
           }
+        }
+        if (request === current) {
+          request = null;
+          submit.disabled = planSelect.disabled = digest.disabled = false;
+          cancel.hidden = true;
+          renderPlan();
         }
       }
     }

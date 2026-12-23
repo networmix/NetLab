@@ -57,15 +57,20 @@ def test_a_row_without_room_for_its_summary_still_opens(records, monkeypatch):
     run = read_run(records / "failover.run.json")
     whole = _inspection.record_row(run)
     assert whole["summary"] == json.loads(json.dumps(summary_view(run)))
-    size = len(_inspection._encode({"value": whole}))
+    # An opening adds its receipt to the row in the same frame.
+    size = len(_inspection._encode(whole)) + 512
     monkeypatch.setattr(_inspection, "MAX_ROW_SUMMARY", size)
     assert _inspection.record_row(run) == whole
     monkeypatch.setattr(_inspection, "MAX_ROW_SUMMARY", size - 1)
     short = _inspection.record_row(run)
     assert short["summary"] == {
-        "reason": "The summary exceeds the project response limit."
+        "reason": "The summary is too long for this list. Open the run to read it."
     }
     assert {**short, "summary": None} == {**whole, "summary": None}
+    size = len(_inspection._encode(short)) + 512
+    monkeypatch.setattr(_inspection, "MAX_ROW_SUMMARY", size - 1)
+    kept = ("row", "status", "content_sha256", "questions_total")
+    assert _inspection.record_row(run) == {name: whole[name] for name in kept}
 
 
 def test_the_first_listed_case_is_the_worst_of_the_summary(records):

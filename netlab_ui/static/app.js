@@ -18,15 +18,16 @@ const emptySelection = Object.freeze({
 const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Reads whose refusal means the shown project may be out of date. Refused commands keep their own diagnostics.
-const reads = /^\/(?:project|source|input|cases?|sites|objects|facts|time|rows\/[\w-]+)$/;
+const reads = /^\/(?:project|source|input|run-summary|cases?|sites|objects|facts|time|rows\/[\w-]+)$/;
 // Reads of a checked record or of the exact accepted draft. What they return does not depend on later actions, so
 // only the reader ends them, through its signal.
-const evidencePath = /^\/(?:cases?|sites|objects|facts|time|focus|preview\/(?:objects|facts)|rows\/[\w-]+)$/;
+const evidencePath = /^\/(?:run-summary|cases?|sites|objects|facts|time|focus|preview\/(?:objects|facts)|rows\/[\w-]+)$/;
 const readsEvidence = (path, body) => evidencePath.test(path) || path === "/preview" && Boolean(body.focus);
 const superseded = () => Object.assign(new Error("A later action replaced this request."), { superseded: true });
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
-  ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/sites", true], ["/facts", true],
+  ["/source", true], ["/input", true], ["/run-summary", true], ["/case", true], ["/cases", true], ["/sites", true],
+  ["/facts", true],
   ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
   ["/preview/objects", true], ["/preview/facts", true],
   ["/files", false], ["/open", false], ["/save", false], ["/jobs", false],
@@ -639,13 +640,13 @@ export function createWorkspace(root, views, transport) {
 export function createTransport(token) {
   const readerSlotPaths = new Set([
     "/case", "/cases", "/sites", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
-    "/open", "/source", "/compare", "/save",
+    "/open", "/source", "/compare", "/save", "/run-summary",
   ]);
   const cancellablePaths = new Set(["/open", "/source", "/compare"]);
   const pendingOperations = [];
-  let readerSlotBusy = false;
+  let reading;
 
-  function send(path, { body, signal, accept }) {
+  function send(path, { body, signal, accept, inspection }) {
     const url = new URL(`/api/v1${path}`, window.location.origin);
     if (!path.startsWith("/") || !url.pathname.startsWith("/api/v1/")) {
       throw new TypeError("Expected a workspace API path");
@@ -653,6 +654,7 @@ export function createTransport(token) {
     const writes = body !== undefined;
     const headers = { Accept: accept, Authorization: `Bearer ${token}` };
     if (writes) headers["Content-Type"] = "application/json";
+    if (inspection) headers["X-NetLab-Inspection"] = inspection;
     return fetch(url, {
       method: writes ? "POST" : "GET",
       mode: "same-origin",
@@ -674,51 +676,83 @@ export function createTransport(token) {
     );
   }
 
-  async function requestNow(path, body, signal) {
-    const response = await send(path, { body, signal, accept: "application/json" });
+  async function requestNow(path, body, signal, inspection) {
+    const response = await send(path, { body, signal, inspection, accept: "application/json" });
     if (!response.ok) throw await responseError(response);
     return response.json();
   }
 
-  async function drainReaderSlot() {
-    if (readerSlotBusy) return;
-    readerSlotBusy = true;
-    while (pendingOperations.length) {
-      const operation = pendingOperations.shift();
-      try {
-        // The workspace can still hold its reader slot after a client disconnects.
-        // Let the dispatched request finish even if its view has moved on.
-        operation.onDispatch?.();
-        operation.resolve(await requestNow(operation.path, operation.payload));
-      } catch (error) {
-        operation.reject(error);
-      } finally {
-        operation.detach();
-      }
+  function cancelPreview(id) {
+    return requestNow("/inspection/cancel", JSON.stringify({ id, running_only: true }));
+  }
+
+  async function dispatch(operation, previousPreview) {
+    try {
+      operation.signal?.throwIfAborted();
+      operation.dispatched = true;
+      operation.onDispatch?.();
+      const read = () => requestNow(operation.path, operation.payload, undefined, operation.inspection);
+      const result = await read().catch(async error => {
+        // A request still on its way to the host may enter the reader after cancellation.
+        if (!previousPreview || error.code !== "busy") throw error;
+        await cancelPreview(previousPreview);
+        operation.signal?.throwIfAborted();
+        return read();
+      });
+      operation.resolve(result);
+    } catch (error) {
+      operation.reject(error);
+    } finally {
+      operation.detach();
     }
-    readerSlotBusy = false;
+  }
+
+  async function drainReaderSlot() {
+    if (reading) return;
+    while (pendingOperations.length) {
+      reading = pendingOperations.shift();
+      reading.reply = dispatch(reading);
+      await reading.reply;
+      while (reading.opening) {
+        const opening = reading.opening;
+        await opening;
+        if (reading.opening === opening) break;
+      }
+      reading = undefined;
+    }
   }
 
   async function request(path, body, { signal, onDispatch, finishDispatched = false } = {}) {
     signal?.throwIfAborted();
-    const id = signal && cancellablePaths.has(path) && !body?.example ? crypto.randomUUID() : null;
-    const payload = JSON.stringify(id ? { ...body, operation: id } : body);
+    const preview = path === "/preview";
+    const id = signal && (preview || cancellablePaths.has(path)) && !body?.example ? crypto.randomUUID() : null;
+    const payload = JSON.stringify(id && !preview ? { ...body, operation: id } : body);
     if (!readerSlotPaths.has(path) && !rowPath.test(path)) {
       onDispatch?.();
       return requestNow(path, payload, signal);
     }
     return new Promise((resolve, reject) => {
-      const operation = { path, payload, onDispatch, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) };
+      const operation = { path, payload, signal, onDispatch, resolve, reject,
+        inspection: preview ? id : null, detach: () => signal?.removeEventListener("abort", abort) };
       function abort() {
         const index = pendingOperations.indexOf(operation);
         if (index !== -1) pendingOperations.splice(index, 1);
-        else if (id) requestNow("/inspection/cancel", JSON.stringify({ id })).catch(() => {});
-        else if (finishDispatched) return;
+        if (operation.dispatched && id) {
+          if (preview) operation.cancellation = cancelPreview(id).catch(() => operation.reply);
+          else requestNow("/inspection/cancel", JSON.stringify({ id })).catch(() => {});
+        } else if (operation.dispatched && finishDispatched) return;
         reject(signal.reason);
       }
       signal?.addEventListener("abort", abort, { once: true });
-      pendingOperations.push(operation);
-      drainReaderSlot();
+      if ((path === "/open" || path === "/source") && reading?.cancellation) {
+        // Opening a different file can proceed as soon as the server releases the reader.
+        // Keep later inspections ordered with both in-flight requests.
+        const { inspection, opening, cancellation } = reading;
+        reading.opening = (opening ?? cancellation).then(() => dispatch(operation, inspection));
+      } else {
+        pendingOperations.push(operation);
+        drainReaderSlot();
+      }
     });
   }
 

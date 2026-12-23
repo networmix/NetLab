@@ -618,6 +618,8 @@ export function mount(root, context) {
   function renderBatch() {
     batch.hidden = batchSources.size === 0;
     batchQuestionDraws.clear();
+    const expanded = new Map(Array.from(batchRows.children, fieldset => [fieldset.dataset.sourceId,
+      new Set(Array.from(fieldset.querySelectorAll("details[open]"), disclosure => disclosure.firstElementChild.textContent))]));
     const ready = Array.from(batchSources.values()).filter(row => !pendingSource(row));
     batchRows.replaceChildren(...ready.map(row => {
       const name = element("input", { type: "text" });
@@ -654,7 +656,7 @@ export function mount(root, context) {
       }
       batchQuestionDraws.set(row.id, drawQuestions);
       drawQuestions();
-      return element("fieldset", { class: "project-batch-row" },
+      const fieldset = element("fieldset", { class: "project-batch-row", "data-source-id": row.id },
         element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
         element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
         questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
@@ -667,6 +669,13 @@ export function mount(root, context) {
           element("small", { class: "project-muted" },
             "Timeline link loads keep every link direction over each time run, so a large network gives a larger record.")),
         coordinatesEditor(row, updateRun));
+      const open = expanded.get(row.id);
+      if (open) {
+        for (const disclosure of fieldset.querySelectorAll("details")) {
+          disclosure.open ||= open.has(disclosure.firstElementChild.textContent);
+        }
+      }
+      return fieldset;
     }));
     updateRun();
   }
@@ -769,7 +778,9 @@ export function mount(root, context) {
           ...(row.summary?.text?.slice(1) ?? []).map(line => element("p", { class: "project-muted" }, line)),
           row.summary?.reason && !row.summary.questions ? element("p", { class: "project-muted" }, row.summary.reason) : ""),
         element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
-          : element("span", { class: "project-muted" }, row.questions ? "No recorded questions" : "Summary unavailable")),
+          : element("span", { class: "project-muted" }, row.questions_total > 0
+            ? `${row.questions_total} recorded questions`
+            : row.questions_total === 0 || row.questions ? "No recorded questions" : "Listing unavailable")),
         element("td", {}, row.questions ? "" : element("p", { class: "project-muted" }, row.reason ?? ""),
           provenanceDetails(row)));
     });
@@ -824,9 +835,26 @@ export function mount(root, context) {
     followDemo = false;
     inspected.hidden = false;
     const title = element("h3", { tabindex: "-1" }, row.name);
-    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "");
+    const summary = details("Run summary");
+    const summaryBody = element("div", {});
+    summary.append(summaryBody);
+    summary.addEventListener("toggle", loadSummary, { signal: operation.signal });
+    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "", summary);
     showResults(title);
     load();
+
+    async function loadSummary() {
+      if (!summary.open || summaryBody.hasChildNodes()) return;
+      summaryBody.replaceChildren(element("p", { role: "status" }, "Loading run summary…"));
+      try {
+        const { text } = await context.request("/run-summary", { row_id: row.id }, { signal: operation.signal });
+        if (operation.signal.aborted) return;
+        summaryBody.replaceChildren(element("pre", { class: "project-run-summary" }, text));
+      } catch (error) {
+        if (operation.signal.aborted) return;
+        summaryBody.replaceChildren(element("div", { role: "alert" }, ...errorMessage(error)));
+      }
+    }
 
     async function load() {
       try {
@@ -838,7 +866,7 @@ export function mount(root, context) {
         evidence.open = previousEvidence?.open ?? false;
         inspectedRecord = detail;
         showRecordNotice(relationship, detail, context.draftEvidence);
-        inspected.replaceChildren(title, relationship, evidence);
+        inspected.replaceChildren(title, relationship, evidence, summary);
         if (!detail.questions.length) {
           inspected.append(element("p", { class: "project-muted" }, detail.reason ?? "No questions to open."));
           return;
@@ -862,7 +890,7 @@ export function mount(root, context) {
         const stale = error.code === "conflict" || error.code === "not_found";
         inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
           stale ? button("Go to Files", () => { fileDisclosure.open = true; fileSummary.focus(); })
-            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "");
+            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "", summary);
       }
     }
   }

@@ -104,15 +104,23 @@ def _read_run(path: Path) -> Any:
 
 
 def record_row(run: Any) -> dict:
-    """The row of one run in the project: its header and its short answer."""
+    """The row of one run in the project: its header and its short answer.
+
+    What does not fit in a row is left out: the answer first, then the header.
+    """
     views = import_module("netlab.views")
-    row = views.run_view(run)
-    whole = {**row, "summary": views.summary_view(run)}
-    if len(_encode({"value": whole})) <= MAX_ROW_SUMMARY:
-        return whole
+    listing = {**views.run_view(run), "questions_total": len(run)}
+    left_out = "The summary is too long for this list. Open the run to read it."
+    for summary in (views.summary_view(run), {"reason": left_out}):
+        row = {**listing, "summary": summary}
+        # The receipt of an opening takes a part of the same frame.
+        if len(_encode(row)) <= MAX_ROW_SUMMARY - 512:
+            return row
     return {
-        **row,
-        "summary": {"reason": "The summary exceeds the project response limit."},
+        "row": run.row[:512],
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "questions_total": len(run),
     }
 
 
@@ -177,7 +185,8 @@ def _compare(artifact: Artifact, staging: Path, expected: str | None) -> dict:
     revision = _snapshot(artifact, plan_path)
     if expected is not None and revision != expected:
         raise WorkspaceError(
-            f"{artifact.path}: plan SHA-256 does not match the independently supplied digest."
+            f"{artifact.path}: plan SHA-256 does not match the expected digest.",
+            code="plan_digest_mismatch",
         )
     structure = read_plan(plan_path)
     files = ProjectFiles(artifact.root)
@@ -365,6 +374,9 @@ def _inspect(
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
     if operation == "row":
         return explorer.row()
+    if operation == "run_summary":
+        views = import_module("netlab.views")
+        return {"text": views.summary_text(views.summary_view(run))}
     if operation == "focus":
         mode, value = selection
         if mode not in ("restore", "find_time"):
@@ -568,7 +580,11 @@ class RunReader:
                 raise
 
     def view(self, operation: str, *selection: Any) -> dict:
-        if operation not in _EXPLORER_OPERATIONS and operation not in ("time", "focus"):
+        if operation not in _EXPLORER_OPERATIONS and operation not in (
+            "time",
+            "focus",
+            "run_summary",
+        ):
             raise WorkspaceError("Unknown run view.")
         payload = _encode([operation, selection], ascii_only=operation != "focus")
         if len(payload) > _MAX_COMMAND_BYTES:
