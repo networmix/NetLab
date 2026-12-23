@@ -254,7 +254,7 @@ export function mount(outlet, context) {
   function drawDetails() {
     const picked = state.picked ?? followed();
     if (!picked || !view) return details.replaceChildren();
-    const { title, text, parts } = state.picked ? describePick(view, picked) : describeGroup(picked);
+    const { title, address, text, parts } = state.picked ? describePick(view, picked) : describeGroup(picked);
     const close = element("button", { class: "action", type: "button", "data-focus": "close" }, "Close");
     close.addEventListener("click", () => context.change(state.picked ? { picked: undefined } : { failure_group: undefined }, { replace: true }));
     // The rows of a page and the button for the rest.
@@ -273,7 +273,7 @@ export function mount(outlet, context) {
       return [element("ul", {}, ...page.rows.map(objectRow)), page.next ? more : ""];
     };
     const over = passing(picked);
-    redraw(details, element("h2", {}, title), close, ...text.map(part => element("p", { class: "screen-note" }, part)),
+    redraw(details, element("h2", { title: address }, title), close, ...text.map(part => element("p", { class: "screen-note" }, part)),
       parts.length ? element("ul", {}, ...parts.map(link)) : "",
       objects ? element("p", {}, objects.total ? `${objects.total} ${objects.total === 1 ? "object" : "objects"}` : "Nothing found") : "",
       ...listed("objects", objects, filterOf(picked), page => { objects = page; }),
@@ -285,10 +285,10 @@ export function mount(outlet, context) {
 
   // The whole stretch is on the drawing; here is what of it failed. A case stands for all draws with one outcome,
   // so not all of these failed at once.
-  function describeGroup({ label, note, failed_members: failed }) {
+  function describeGroup({ label, address, note, failed_members: failed }) {
     const named = failed.slice(0, failedNamed).map(({ id }) => [id].flat().join(" · "));
     const rest = failed.length - named.length;
-    return { title: label, parts: [], text: note
+    return { title: label, address, parts: [], text: note
       ? [note, `failed in the draws of this case: ${named.join(", ")}${rest ? ` and ${rest} more` : ""}`] : [] };
   }
 

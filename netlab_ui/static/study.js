@@ -322,7 +322,7 @@ export function mount(outlet, context) {
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
         if (column.key === "label") {
           const open = row.key === state.group;
-          const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}` }, row.label);
+          const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}`, title: row.address }, row.label);
           control.addEventListener("click", () => context.change({ group: open ? undefined : row.key }, { replace: true }));
           return { control, note: row.note ?? undefined };
         }
@@ -350,7 +350,7 @@ export function mount(outlet, context) {
     });
     const size = whole ? whole.note : "Reading the whole group…";
     return [size ? element("p", {}, size) : "", element("ul", { "aria-label": `Failed elements of ${row.label}` }, ...members.rows.map(item =>
-      element("li", {}, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
+      element("li", { title: item.address }, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
     members.next ? more : ""];
   }
 

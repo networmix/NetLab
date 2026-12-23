@@ -2029,6 +2029,11 @@ def grouped_failures(page: Page) -> None:
     elements = involved.get_by_role("list", name="Failed elements of Denver – Topeka")
     expect(elements.get_by_role("listitem")).to_have_count(3)
     expect(elements).to_contain_text("e2 · 300 km")
+    # The full address is there on hover: of each element, and of a group of one.
+    second = elements.get_by_role("listitem").filter(has_text="e2")
+    expect(second).to_have_attribute("title", re.compile(r"\be2$"))
+    single = involved.get_by_role("button", name="Omaha – Topeka", exact=True)
+    expect(single).to_have_attribute("title", re.compile(r"\bk1$"))
     # The elements are there before the whole group is read. Leaving gives up the reading.
     expect(involved).to_contain_text("Reading the whole group…")
     banner = page.get_by_role("banner")
