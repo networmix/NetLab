@@ -17,8 +17,10 @@ See the [Python guide](../docs/python.md#run-a-netlab-model-model-in-python).
 ## Worker processes
 
 `netlab.tasks.TaskQueue` runs Python callables in a bounded pool of spawned
-processes using [Pebble](https://pebble.readthedocs.io/en/stable/). The pool
-replaces a worker that times out or crashes. Other tasks can continue.
+processes. Each dispatcher thread talks to one worker through a private pipe.
+It assigns one task at a time and starts the timeout when the worker
+acknowledges receipt. If a worker dies, even during receipt, only that task
+fails with Pebble's `ProcessExpired`. The next call starts a fresh worker.
 See [job events and cancellation](../docs/python.md#follow-and-cancel-a-batch).
 
 ## Model jobs
@@ -99,7 +101,9 @@ the written document of the final model. Unchanged fields retain authored
 places, and a refused step retains its own locations. Before starting
 the solve the parent fixes the effective model's digests, the ordered trace and
 actual input facts for a declared study. Publication adds receipts. The
-run record retains the prepared model, including on solve failure. See the [recipe example](../docs/python.md#compose-recipe-steps)
+run record retains the prepared model on an ordinary solve failure. If a
+worker dies during solve or sealing, the parent drops the unverified model
+and publishes a failed row. See the [recipe example](../docs/python.md#compose-recipe-steps)
 and [study plan](../docs/study_plan.md).
 
 ## Run records

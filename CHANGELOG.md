@@ -50,6 +50,9 @@
 
 ### Fixed
 
+- A worker can die while receiving a task without blocking the batch.
+  If several workers die together, only their current rows fail.
+
 - **Study verification**: Comparison checks directly named model sources. Local plan reruns refuse previously refused rows and rows whose effective models cannot be recovered from their sources.
 - **Batch publication**: Timeout records are sealed without waiting for an unrelated solve. Refusals during study model preparation record their duration.
 
