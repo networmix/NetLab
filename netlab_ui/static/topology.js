@@ -1,4 +1,4 @@
-import { createInspection, keyRef, objectKey, refKey } from "./topology-objects.js";
+import { createInspection, keyRef, linkName, objectKey, refKey } from "./topology-objects.js";
 export { keyRef, lineName, linkName, objectKey, refKey } from "./topology-objects.js";
 import { element, svgElement } from "./dom.js";
 import { compose, endOf, groupBand, heldNodes, isGroup, lineText, memberText, overviewLimit, relatedCount, selectionNeighbours, signMarks } from "./topology-groups.js";
