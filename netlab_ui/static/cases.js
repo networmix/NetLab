@@ -3,6 +3,7 @@ import { caseFacts } from "./case-facts.js";
 import { element, exactText, issueDetails } from "./dom.js";
 import { missingSimulation, mountFocus, timeText } from "./focus.js";
 import { recordKey } from "./project-evidence.js";
+import { createSiteMap } from "./sites.js";
 import {
   failedLinks, keyRef, lineName, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
 } from "./topology.js";
@@ -274,6 +275,18 @@ function objectCaption(item, counts) {
   };
 }
 
+// Repeats a background read that another action overtook, for as long as its result is wanted.
+async function whileWanted(wanted, read) {
+  while (wanted()) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!error.superseded) throw error;
+    }
+  }
+  return undefined;
+}
+
 export function mount(root, context) {
   const { rail, content, result, diagrams, inspector } = createCaseLayout(root);
   const focusPanel = element("section", { class: "case-focus", "aria-label": "Case focus", hidden: "" });
@@ -296,6 +309,20 @@ export function mount(root, context) {
       selectObject(refKey(ref), trigger);
     },
   });
+  const siteMap = createSiteMap({
+    signal: context.signal,
+    read: ({ question, offset }, signal) => {
+      const opening = row;
+      return whileWanted(() => !signal.aborted && row === opening, () => context.request("/sites", {
+        row_id: rowId, question, case_index: offset,
+      }, { signal, opening }));
+    },
+    onSelect: (ref, trigger) => {
+      cancelCasePage();
+      selectObject(refKey(ref), trigger);
+    },
+  });
+  diagrams.prepend(siteMap.root);
   const legend = element("p", { class: "topology-legend case-muted" });
   diagrams.append(legend);
   let project;
@@ -982,6 +1009,7 @@ export function mount(root, context) {
     objectRequest?.abort();
     causeRequest?.abort();
     factsLifetime?.abort();
+    siteMap.clear();
     objectBrowser = null;
     objectScope = "all";
     caseRequest = undefined;
@@ -1092,21 +1120,16 @@ export function mount(root, context) {
     caseListRequest = operation;
     const question = outcome, opening = row;
     const current = () => !operation.signal.aborted && row === opening && outcome === question;
-    while (current()) {
-      try {
-        const page = await readCases(opening, question.name, options, operation.signal);
-        if (!current()) return;
-        casePage = page;
-        casePageError = null;
-      } catch (error) {
-        if (!current()) return;
-        // Another action overtook this read, and the list is still wanted.
-        if (error.superseded) continue;
-        casePageError = error;
-      }
-      drawRail(question, selectedCase);
-      return;
+    try {
+      const page = await whileWanted(current, () => readCases(opening, question.name, options, operation.signal));
+      if (!current()) return;
+      casePage = page;
+      casePageError = null;
+    } catch (error) {
+      if (!current()) return;
+      casePageError = error;
     }
+    drawRail(question, selectedCase);
   }
 
   async function loadCasePage(options, child = false) {
@@ -1332,6 +1355,7 @@ export function mount(root, context) {
       diagrams.hidden = false;
       inspector.hidden = false;
       scene.render(sceneFrame, { reset });
+      siteMap.show({ row: rowId, ...payload.ref }, bounded);
       readCauses();
       drawingReady = true;
       const initializeObjects = bounded && !objectBrowser;
@@ -1457,6 +1481,7 @@ export function mount(root, context) {
       objectBrowser.global = link.search.global;
     }
     diagrams.hidden = inspector.hidden = false;
+    siteMap.show({ row: opening.id, ...payload.ref }, neighborhood(payload));
     publishCase({ question, case: { row: opening.id, ...item }, time: null,
       object: object ? refKey(object) : null, caseLink: null });
     readCauses();

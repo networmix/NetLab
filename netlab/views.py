@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from ._view_cases import CaseRows
     from ._view_groups import Groups
+    from ._view_sites import SiteMap
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
@@ -1964,6 +1965,7 @@ class RunExplorer:
         self._graph: Graph | None = None
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
+        self._sites: SiteMap | None = None
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -2083,6 +2085,25 @@ class RunExplorer:
             offset=offset,
             limit=limit,
         )
+
+    def sites(self, question: str, case_index: int) -> dict:
+        """Return the whole network by site, with what a case took down and lost.
+
+        A site is the physical place of its nodes. A node without one stands
+        with its holder. ``layout`` is ``map`` when a site has coordinates.
+        Wires between two sites are one line. ``losses`` lists the demands
+        that lose traffic, the greatest loss first.
+        """
+        from ._view_sites import SiteMap
+
+        outcome = self._outcome(question)
+        case = _select(outcome.cases, case_index, "Case offset")
+        graph, overlay = self._topology(case)
+        if self._sites is None:
+            self._sites = SiteMap(graph)
+        state = graph.state(overlay)
+        assert state is not None
+        return self._sites.view(case, case_index, state)
 
     def facts(
         self,

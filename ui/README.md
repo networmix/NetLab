@@ -248,6 +248,15 @@ In **Project**, a paged question has **Open full case explorer**.
 When switching runs, select the case yourself if either cause preview
 is incomplete. Automatic matching requires the full causes on both runs.
 
+**Network by site** draws the whole network with one mark for each site and
+one line for all links between two sites. It opens by itself for a network
+too large to draw in full. If the model gives sites `lat` and `lon`, they
+stand on a map; otherwise they stand in a ring. The colors show what the
+case took down, and a circle shows how much the demands that end at a site
+lost. The list below names those demands, the greatest loss first, and a
+click draws one on the map. Select a site or a line for its nodes or for
+the ends of its links, and choose one to open it in the topology below.
+
 Large topologies open around a selected object. Use **Find topology
 objects** and **Object type** to search by address or wire endpoint.
 For example, select **Links**, search for `leaf[1]`, and choose **Find**.

@@ -489,6 +489,14 @@ the record's order. Here `offset` counts rows in that order, and
 returned object reference for `focus`. A wire reference includes the
 link address and both endpoints.
 
+`sites(question, offset)` returns the whole network by site for one case. A
+site is the physical place of its nodes, and a node without one stands with
+its holder. `sites` gives each `location`, `state` and the `delivery` of the
+demands that end there. A row of `lines` joins two positions in `sites` and
+names its links by their ends. `losses` lists up to 32 demands that lose
+traffic, the greatest loss first, and is `None` without a delivery.
+`omitted` counts sites and lines beyond 1000 of each.
+
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
 with `navigation`. A case gets the full mode only if its readings without
 load rows also fit in 768 KiB. Without `focus`, a neighborhood centers on

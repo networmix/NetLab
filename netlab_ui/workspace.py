@@ -774,6 +774,9 @@ class Workspace:
             _options(request, _ROW_OPTIONS),
         )
 
+    def sites_view(self, body: object) -> dict:
+        return self._view_case(body, "sites", frozenset())
+
     def objects_view(self, body: object) -> dict:
         return self._view_case(body, "objects", _OBJECT_OPTIONS)
 

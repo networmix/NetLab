@@ -138,8 +138,11 @@ def _total(rates: Mapping) -> Fraction:
 
 def _delivery(case: Case) -> dict:
     """What one case offered, delivered and lost over all its demands."""
-    offered, delivered = _total(case.offered), _total(case.delivered)
-    lost, unit = offered - delivered, case.rate_unit
+    return delivery_view(_total(case.offered), _total(case.delivered), case.rate_unit)
+
+
+def delivery_view(offered: Fraction, delivered: Fraction, unit: str) -> dict:
+    lost = offered - delivered
     return {
         "offered": _exact(offered, unit),
         "delivered": _exact(delivered, unit),
@@ -158,6 +161,13 @@ def _delivered_text(reading: Mapping) -> str:
     )
     of = f" of {offered}" if _amount(reading["lost"]) else ""
     return f"{shown}{of} {reading['delivered']['unit']}"
+
+
+def delivery_text(reading: Mapping) -> str:
+    text = f"delivered {_delivered_text(reading)}"
+    if _amount(reading["lost"]):
+        text += f" (lost {_percent(_amount(reading['lost_share']))})"
+    return text
 
 
 def _verdict_text(study: StaticStudy) -> str:
@@ -858,11 +868,7 @@ def answer_lines(case: Case) -> list[str]:
             f"{_brief(pair.flow.amount)} {pair.flow.unit}"
             for pair in case.pairs
         ]
-    reading = _delivery(case)
-    text = f"delivered {_delivered_text(reading)}"
-    if _amount(reading["lost"]):
-        text += f" (lost {_percent(_amount(reading['lost_share']))})"
-    return [text]
+    return [delivery_text(_delivery(case))]
 
 
 def case_lines(outcome: Outcome, offset: int) -> list[str]:

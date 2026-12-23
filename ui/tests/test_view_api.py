@@ -229,6 +229,7 @@ def test_case_rows_and_evidence_equal_the_sdk(project, client):
     same("/case", {"focus": None, "scope": None, "resolve_delay": False}, 1)
     same("/cases", {"offset": 1, "limit": 1})
     same("/cases", {"order": "case", "case_index": 1})
+    same("/sites", {}, 1)
     # Ends in the logical layer: two group keys, or a node and a group key.
     pair = same("/objects", {"ends": [_POD1, _PLANE1]}, 1)
     assert pair["total"] == 2
