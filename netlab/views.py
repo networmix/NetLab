@@ -2325,6 +2325,7 @@ def _claim_view(claim: Mapping, variant: Any) -> dict:
         "equivalence_margin",
         "status",
         "conclusion",
+        "post_hoc",
         "reason",
         "n",
         "estimate",

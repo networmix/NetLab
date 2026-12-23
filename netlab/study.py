@@ -669,15 +669,8 @@ def _check_declared_readings(
         raise ValueError(f"{label} was not run with the report's readings")
     recorded, versions = payload["provenance"]["metrics"], selected["metrics"]
     if not _same_typed(recorded, versions):
-        hint = (
-            ". Claims need their metrics named before the run, with the options "
-            "from readings(report). Without claims the comparison is descriptive"
-            if report.get("claims")
-            else ""
-        )
         raise ValueError(
-            f"{label} was run for metrics {recorded}, "
-            f"the report asks for {versions}{hint}"
+            f"{label} was run for metrics {recorded}, the report asks for {versions}"
         )
 
 
@@ -942,6 +935,23 @@ def measure(record: Run, *, report: StudyReport) -> dict[str, dict[str, Any]]:
     return _measurements(record, targets, report, tuple(levels.values()))
 
 
+def _scalar_value(
+    result: dict, metric: str, levels: dict[str, float]
+) -> Fraction | float | None:
+    """A scalar reading's amount from one row. A cost or power can be unbounded."""
+    kind, _, part = metric.partition(".")
+    value = result[kind].get("value")
+    if value is None:
+        return None
+    if kind == "delivered":
+        value = value["amount"]
+    elif kind == "bac" and part in levels:
+        value = value["bandwidth_shares"][levels[part]]
+    elif part:
+        value = value[part]
+    return value.amount if isinstance(value, Quantity) else value
+
+
 def _scalar(
     result: dict,
     metric: str,
@@ -954,18 +964,10 @@ def _scalar(
 
     kind, _, part = metric.partition(".")
     reading = result[kind]
-    value = reading.get("value")
     label = f"row {row!r} {dict(coordinates)!r}"
-    if value is None:
+    if reading.get("value") is None:
         return Unavailable(f"{label}: {reading['reason']}")
-    if kind == "delivered":
-        value = value["amount"]
-    elif kind == "bac" and part in levels:
-        value = value["bandwidth_shares"][levels[part]]
-    elif part:
-        value = value[part]
-    if isinstance(value, Quantity):
-        value = value.amount
+    value = _scalar_value(result, metric, levels)
     if isinstance(value, Fraction):
         return value
     # A reading that says why some of its values are missing or unbounded
@@ -1137,9 +1139,10 @@ def compare(
 ) -> dict[str, Any]:
     """Compare the planned rows without launching or rewriting any job.
 
-    A ``StudyPlan`` or a report with claims requires records that were run for
-    exactly the report's readings and metric versions. A report without claims
-    on ordinary rows is descriptive and reads any metric the records can give.
+    Only a ``StudyPlan`` keeps the report that was declared before the run. It
+    requires records that were run for exactly its readings and metric versions.
+    A comparison of ordinary rows is descriptive. It reads any metric the
+    records can give, and marks each claim ``post_hoc`` in place of a conclusion.
     """
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
@@ -1180,7 +1183,6 @@ def compare(
             f"Record names do not match the plan (missing {keys.keys() - records.keys()}, extra {records.keys() - keys.keys()})"
         )
     records = {name: records[name] for name in keys}
-    formal = study is not None or bool(report.get("claims"))
     checks = {}
     for row in plan:
         record = records[row.row]
@@ -1194,7 +1196,7 @@ def compare(
                 receipt=receipts[row.row],
                 evidence=study._row_evidence(row.row),
             )
-        checks[row.row] = _check_run(record, report, selected, formal=formal)
+        checks[row.row] = _check_run(record, report, selected, formal=study is not None)
     unavailable = {
         name for name, record in records.items() if record.status != "completed"
     }
@@ -1234,4 +1236,8 @@ def compare(
         )
         for name, result in results.items():
             result["effect_unit"] = claim_units[name]
+            if study is None:
+                result["post_hoc"] = True
+                if result["status"] == "tested":
+                    result["conclusion"] = "descriptive"
     return {"rows": values, "pairs": tuple(pairs), "claims": results}

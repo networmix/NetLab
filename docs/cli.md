@@ -190,8 +190,9 @@ print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 Add `--save-model FILE` to keep the built model as a `.json` or `.yaml`
 file that `netlab run` and NetLab-Model's `read_model` open. It takes a
 single recipe. The file holds the checked effective model of the record. The
-command refuses a file that is the recipe, one of its inputs or a run record,
-and writes nothing if the build fails.
+command never replaces a file. If FILE exists, it exits with code 2 before the
+build. If FILE appears during the build, it keeps that file and exits with
+code 1. It writes nothing if the build fails.
 
 The available steps are `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
@@ -237,7 +238,9 @@ original input grants, every planned record and the independently saved
 `--plan-sha256`. Standalone `inspect` needs just one published run.
 `compare` prints the median of each metric by variant and a line for each
 declared claim, with its interval when one is established. A median over
-fewer rows than planned shows the count, as in `0.97 (4 of 5)`.
+fewer rows than planned shows the count, as in `0.97 (4 of 5)`. A row with no
+reliable delivery has an unbounded cost and power per unit of it, and counts
+in the median as the greatest value.
 With `--json`, `data` is Python `comparison_view`: the rows, each pair's
 readings by metric with `delta` and `usable`, and the claims. Its `summary`
 holds the printed numbers.

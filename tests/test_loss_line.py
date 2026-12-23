@@ -201,3 +201,50 @@ def test_rounding_is_visible():
         (Fraction(1, 10**400), "1e-400"),
     ):
         assert _number(value) == text
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "covers", "loses", "stable", "complete", "words"),
+    [
+        ("timed_loads", {}, True, True, True, True, ", stable from"),
+        (
+            "timed_loads",
+            {f"{ASKED}/horizon": 40},
+            True,
+            True,
+            False,
+            True,
+            "no stable interval",
+        ),
+        (
+            "timed_loads",
+            {f"{ASKED}/failures": None},
+            True,
+            False,
+            True,
+            True,
+            "no loss",
+        ),
+    ],
+)
+def test_each_statement_of_the_line_has_a_field(
+    name, changes, covers, loses, stable, complete, words
+):
+    (question,) = summary_view(answered(name, changes))["questions"]
+    shown = question["shown"]
+    assert (shown["covers_time"], shown["loses_traffic"]) == (covers, loses)
+    assert (shown["stable"], shown["complete"]) == (stable, complete)
+    assert words in question["text"][0]
+
+
+def test_the_line_of_several_runs_states_its_role_and_causes():
+    (question,) = summary_view(answered("timed_loads", TWO_FAILURES))["questions"]
+    shown, text = question["shown"], question["text"][0]
+    assert shown["role"] == "worst" and "(worst: case " in text
+    assert shown["causes"][0] in text
+    refused = answered("gated_upgrade", MISSING)
+    (question,) = summary_view(refused)["questions"]
+    shown = question["shown"]
+    assert (shown["covers_time"], shown["complete"]) == (False, False)
+    assert shown["role"] == "first_incomplete"
+    assert question["text"][0].startswith("no answer: nothing covered")

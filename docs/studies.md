@@ -9,11 +9,12 @@ and returns the reading options to pass to every job.
 Save each example as a Python script and run it so the spawned workers
 can import it.
 
-Name every claim and its metrics before running the rows. Records keep the
+Name every claim and its metrics before running the rows, by passing the
+report to `run_jobs`. Its [study plan](study_plan.md) keeps what was declared,
+and you can save it, reopen it and pass it to another client. Records keep the
 metric versions they ran for. A metric chosen later can still be read from any
-record that holds its data, and `compare` without claims describes the rows.
-For a comparison you can reopen and pass to another
-client, submit a declared [study plan](study_plan.md).
+record that holds its data. Without a plan, `compare` describes the rows and
+marks claims `post_hoc`.
 
 ```python
 from pathlib import Path
@@ -61,10 +62,11 @@ if __name__ == "__main__":
             )
             for capacity in (5, 10)
         ]
-        batch = run_jobs(rows)
+        batch = run_jobs(rows, report=report)
         reopened = read_run(rows[0].output)
-        check_row(batch.plan[0], reopened)
-        result = compare(batch.plan, batch, report=report)
+        check_row(rows[0], reopened)
+        assert batch.study is not None
+        result = compare(batch.study, batch)
         print(result["claims"]["more"]["estimate"])  # 2.0
 ```
 
@@ -234,7 +236,12 @@ guide](cli.md#build-and-run-generated-models).
 
 Use `compare(batch.plan, batch, report=report)` when you supplied the
 ordinary jobs independently and already trust the producer of the
-records. The check binds the records to those jobs. A record with a
+records. Such a comparison is descriptive: it computes the claims of the
+report, but nothing shows that they were declared before the run. Each claim
+has `post_hoc: True`, and a tested claim has the conclusion `descriptive`. To
+draw a conclusion, pass the report to `run_jobs` and compare its
+[study plan](study_plan.md), as `compare(batch.study, batch)`.
+The check binds the records to those jobs. A record with a
 resealed answer can still pass job membership. For handed-off evidence
 or a declared study, use the [study plan](study_plan.md) with its report
 and publication receipts. Reopening it for comparison requires the
@@ -310,8 +317,12 @@ quantities in `value` and uses `None` for missing components. Its
 `reasons` mapping explains each missing component.
 
 `summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a
-comparison to the median of each metric by variant and the declared claims.
-`summary_text` prints it as `netlab compare` does.
+comparison to the median of each metric by variant and the claims.
+`summary_text` prints it as `netlab compare` does. An unbounded cost or power
+rate counts in the median as greater than every number, so the median of 10,
+20 and unbounded is 20. When the median itself is unbounded, its `status`
+says so. Rounding never moves a printed limit or share to the other side of
+no effect: a value too close to 1 to print is written as `>1` or `<1`.
 
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
@@ -328,11 +339,10 @@ units and equal exact horizons. For example, a 2 Gb/s outage on
 units. You can measure either run on its own. Comparing these windows
 as a time claim raises an error naming the claim, rows and windows.
 A row without an answer contributes no unit or metric value.
-Comparison with claims, or against a study plan, requires exact declared
-settings and metric versions, including the order and types of capture offsets
-and paired version `"3"` for claims. A comparison of ordinary rows without
-claims is descriptive. It reads each row as `measure` does and marks the
-values of metrics chosen after the run with `post_hoc`.
+Comparison against a study plan requires exact declared settings and metric
+versions, including the order and types of capture offsets and paired version
+`"3"` for claims. A comparison of ordinary rows reads each row as `measure`
+does and marks the values of metrics chosen after the run with `post_hoc`.
 A record with paired version `"2"` retains that version.
 Without enough complete pairs there is no p-value.
 Equivalence needs a positive `equivalence_margin`, not just a failure to

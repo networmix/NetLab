@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from math import inf
-from statistics import median
 
 from .bandwidth import nonnegative
 
@@ -41,6 +41,16 @@ class CostPowerRates:
     power_per_reliable_delivery: float | None
 
 
+def middle_value(values: Sequence[Fraction | float]) -> Fraction | float:
+    """The median. An unbounded value keeps its order and the mean cannot overflow."""
+    ordered = sorted(values)
+    low, high = ordered[(len(ordered) - 1) // 2], ordered[len(ordered) // 2]
+    if low == high or high == inf:
+        return high
+    mean = (Fraction(low) + Fraction(high)) / 2
+    return float(mean) if isinstance(low, float) or isinstance(high, float) else mean
+
+
 def cost_power_rates(seeds: Iterable[CostPowerObservation]) -> CostPowerRates:
     """Median rates, using each seed's own healthy and reliable delivery."""
 
@@ -72,7 +82,9 @@ def cost_power_rates(seeds: Iterable[CostPowerObservation]) -> CostPowerRates:
 
     def middle(values: tuple[float | None, ...]) -> float | None:
         present = [v for v in values if v is not None]
-        return median(present) if present and len(present) == len(values) else None
+        if not present or len(present) < len(values):
+            return None
+        return float(middle_value(present))
 
     return (
         CostPowerRates(*(middle(column) for column in zip(*per_seed, strict=True)))

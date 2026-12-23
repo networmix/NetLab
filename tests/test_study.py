@@ -28,6 +28,7 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.metrics.model import placement_bandwidth, scale_worst_case
 from netlab.run_record import _seal_record
+from netlab.study import _check_run
 from tests.record_samples import answer_of, cases_of, with_wheel_identities
 
 if TYPE_CHECKING:
@@ -661,12 +662,18 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
     assert without_report.status == "completed", without_report.issues
     with pytest.raises(ValueError, match="other metric versions"):
         netlab.compare(rows, {**records, "11": without_report}, report=report)
+    # A plan asks each record for the readings it declared. Ordinary rows that
+    # hold the data are compared, and their claims are post hoc.
+    selected = netlab.readings(report)
     with pytest.raises(
         ValueError, match=r"'11' was run for metrics \{\}, the report asks for .*paired"
     ):
-        netlab.compare(
-            [rows[0], unplanned], {**records, "11": without_report}, report=report
-        )
+        _check_run(without_report, report, selected, formal=True)
+    late = netlab.compare(
+        [rows[0], unplanned], {**records, "11": without_report}, report=report
+    )
+    assert late["claims"]["more"]["estimate"] == 1.25
+    assert late["claims"]["more"]["post_hoc"] is True
     for flags in ({"residual": True}, {"reference_cost": False}):
         changed_job = replace(variant, outputs=Outputs(**{**variant.outputs, **flags}))
         changed = run_jobs([changed_job])["11"]
@@ -676,9 +683,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
         with pytest.raises(
             ValueError, match="'11' was not run with the report's readings"
         ):
-            netlab.compare(
-                [rows[0], changed_job], {**records, "11": changed}, report=report
-            )
+            _check_run(changed, report, selected, formal=True)
         # A record that is also not its planned row is named for that first.
         moved = replace(changed_job, coordinates={"bd-cap": 11.0})
         with pytest.raises(ValueError, match="'11'.*planned row identity"):
@@ -1271,8 +1276,8 @@ def test_metrics_chosen_after_the_run_compare_without_claims(tmp_path):
         "family": ["more"],
         "significance": 0.05,
     }
-    with pytest.raises(ValueError, match="Claims need their metrics named before"):
-        netlab.compare(jobs, records, report=claimed)
+    late = netlab.compare(jobs, records, report=claimed)["claims"]["more"]
+    assert (late["estimate"], late["post_hoc"]) == (2, True)
     # The records still have to be the planned rows.
     with pytest.raises(ValueError, match="another model than its planned row"):
         netlab.compare(
@@ -1767,8 +1772,8 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
             (1, f"v{seed}", 50 + seed / 2),
         ]
     ]
-    records = run_jobs(rows, processes=2)
-    result = netlab.compare(rows, records, report=report)
+    records = run_jobs(rows, processes=2, report=report)
+    result = netlab.compare(records.study, records)
     assert result["pairs"] == tuple((f"b{i}", f"v{i}") for i in range(1, 6))
     assert result["rows"]["v1"]["delivered"]["value"]["amount"] == Fraction(101, 2)
     comparison = result["claims"]
@@ -1784,7 +1789,9 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
         rows, records, report={**report, "family": "per_metric"}
     )["claims"]
     assert by_metric["difference"]["p_adj"] == pytest.approx(3 * diff["p"])
-    assert by_metric["difference"]["conclusion"] == "difference shown"
+    # Another family than the declared one gives numbers, not a conclusion.
+    assert by_metric["difference"]["conclusion"] == "descriptive"
+    assert by_metric["difference"]["post_hoc"] and "post_hoc" not in diff
     assert comparison["par"]["p"] < 0.05 < comparison["narrow"]["p"]
     assert comparison["narrow"]["p"] == pytest.approx(0.11509982054)
 

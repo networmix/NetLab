@@ -7,8 +7,9 @@ either one shows the same answer.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from decimal import Context, Decimal
 from fractions import Fraction
-from statistics import median
+from math import inf
 from typing import TYPE_CHECKING, Any
 
 from .views import (
@@ -22,6 +23,7 @@ from .views import (
     _loss_view,
     _number,
     _paired_amount,
+    _reading,
     _telling_run,
     _time_ref,
     json_value,
@@ -34,31 +36,52 @@ if TYPE_CHECKING:
     from .study import StudyReport
 
 _LEVEL = 0.9
+_SEARCH_LIMITS = ("up_to", "offer_range")
 _PHASES = {"healthy": "healthy", "failure": "failures"}
 
 
 # Numbers in text
 
 
-def _brief(value: Fraction | float, digits: int = 6) -> str:
+def _rounded(value: Fraction, digits: int) -> str:
     """Round to some significant digits, but never inside the whole part."""
-    whole = len(str(abs(int(value)))) if abs(value) >= 1 else 0
-    if whole > 15:
-        return f"{float(value):.{digits}g}"
-    if not whole:
-        return f"{float(value):.{digits}g}"
-    text = f"{float(value):.{max(digits - whole, 0)}f}"
-    return text.rstrip("0").rstrip(".") if "." in text else text
+    whole = len(str(abs(value.numerator) // value.denominator))
+    context = Context(prec=max(digits, whole) if whole < 16 else digits)
+    number = context.divide(Decimal(value.numerator), Decimal(value.denominator))
+    number = number.normalize(context)
+    return f"{number:{'f' if -5 < number.adjusted() < 16 else 'e'}}"
+
+
+def _brief(value: Fraction | float, digits: int = 6) -> str:
+    return _rounded(Fraction(value), digits)
+
+
+def _apart(
+    value: Fraction | float, reference: Fraction | float, digits: int
+) -> tuple[str, str]:
+    """Round a value and a reference, with enough digits to show their distance.
+
+    A value too close to the reference is written as above or below it.
+    """
+    exact, mark = Fraction(value), Fraction(reference)
+    if exact == mark:
+        return _rounded(exact, digits), _rounded(mark, digits)
+    for count in range(digits, 16):
+        text = _rounded(exact, count)
+        if abs(Fraction(text) - exact) <= abs(mark - exact) / 20:
+            return text, _rounded(mark, count)
+    shown = _rounded(mark, digits)
+    return f"{'<' if exact < mark else '>'}{shown}", shown
 
 
 def _share(value: Fraction | float, places: int = 3, scale: int = 1) -> str:
     """Round a share, with more places if it would read as all or nothing."""
-    exact = Fraction(value)
+    exact = Fraction(value) * scale
     for count in range(places, 16):
-        text = f"{float(exact * scale):.{count}f}"
-        if exact in (0, 1) or Fraction(text) not in (0, scale):
+        text = f"{Decimal(round(exact * 10**count)).scaleb(-count):.{count}f}"
+        if exact in (0, scale) or Fraction(text) not in (0, scale):
             return text
-    return f"{float(exact * scale):.3g}"
+    return ">0" if exact < Fraction(scale, 2) else f"<{scale}"
 
 
 def _percent(value: Fraction) -> str:
@@ -130,9 +153,11 @@ def _amount(value: Mapping) -> Fraction:
 
 
 def _delivered_text(reading: Mapping) -> str:
-    offered, delivered = _amount(reading["offered"]), _amount(reading["delivered"])
-    of = f" of {_brief(offered)}" if offered != delivered else ""
-    return f"{_brief(delivered)}{of} {reading['delivered']['unit']}"
+    shown, offered = _apart(
+        _amount(reading["delivered"]), _amount(reading["offered"]), 6
+    )
+    of = f" of {offered}" if _amount(reading["lost"]) else ""
+    return f"{shown}{of} {reading['delivered']['unit']}"
 
 
 def _verdict_text(study: StaticStudy) -> str:
@@ -176,10 +201,14 @@ def _placement_study(
         **_fields(study, "name", "state"),
         "iterations": _integer(study.iterations),
         "judged_case_count": len(judged),
+        "verdict": None,
         "violated": None,
         "worst_delay": None,
         "healthy": None,
         "worst": None,
+        "complete": None,
+        "loses_traffic": None,
+        "excuses_traffic": None,
         "unanswered_case_count": sum(case.failure is not None for case in judged),
         "bandwidth_shares": [],
         "area": None,
@@ -188,14 +217,19 @@ def _placement_study(
     if outcome.verdict is not None:
         text = _verdict_text(study)
         broken = study.violated_cases
+        view["verdict"] = "violated" if broken else "held"
         view["violated"] = {
+            "healthy_reference": bool(broken) and broken[0].index == 0,
             "case_count": len(broken),
             "weight": _exact(Fraction(sum(case.weight for case in broken))),
         }
         case, delay = study.worst_delay_case, study.worst_delay
         if len(judged) > 1 and case is not None and delay is not None:
+            causes, omitted = _cause_preview(case.causes)
             view["worst_delay"] = {
                 "ref": _case_ref(case, offsets[id(case)]),
+                "causes": causes,
+                "causes_omitted": omitted,
                 **_fields(delay, "key", "limit", "within", "offered"),
             }
             text += _delay_text(case, offsets[id(case)], delay)
@@ -204,7 +238,8 @@ def _placement_study(
         view["healthy"] = healthy = _delivery(reference)
         parts.append(f"healthy {_delivered_text(healthy)}")
     else:
-        parts.append(f"no healthy delivery: {reference.failure.message}")
+        view["healthy_reason"] = reason = reference.failure.message
+        parts.append(f"no healthy delivery: {reason}")
     if study.name is None:
         return view, " · ".join(parts)
 
@@ -222,17 +257,21 @@ def _placement_study(
             "causes": causes,
             "causes_omitted": omitted,
         }
-        if _amount(worst["lost"]):
-            known = "worst" if len(answered) == len(weighted) else "worst answered"
+        # The worst case is known only when every case that counts has an answer.
+        view["complete"] = complete = len(answered) == len(weighted)
+        view["loses_traffic"] = loses = _amount(worst["lost"]) > 0
+        view["excuses_traffic"] = excuses = any(
+            _total(case.excused) for case in answered
+        )
+        if loses:
+            known = "worst" if complete else "worst answered"
             lost = _percent(_amount(worst["lost_share"]))
-            parts.append(
-                f"{known} {_brief(_amount(worst['delivered']))} "
-                f"(lost {lost}), case {offset}"
-            )
+            shown, _ = _apart(_amount(worst["delivered"]), _amount(worst["offered"]), 6)
+            parts.append(f"{known} {shown} (lost {lost}), case {offset}")
         else:
-            answer = "" if len(answered) == len(weighted) else "answered "
+            answer = "" if complete else "answered "
             line = f"no {answer}case loses traffic"
-            if any(_total(case.excused) for case in answered):
+            if excuses:
                 line += " (that of failed sites is excused)"
             parts.append(line)
     try:
@@ -269,26 +308,39 @@ def _placement(outcome: Outcome) -> dict:
 # Maximum scale and flow
 
 
+def _fit(worst: Case | None) -> str:
+    """What the search established: which multiples of the offer fit."""
+    if worst is None:
+        return "every_multiple"
+    if worst.scale is None:
+        return "none"
+    return "at_least" if worst.stop_reason in _SEARCH_LIMITS else "largest"
+
+
 def _scale_text(worst: Case | None) -> str:
+    fit = _fit(worst)
     if worst is None:
         return "every multiple fits"
-    scale, stop = worst.scale, worst.stop_reason
-    if scale is None:
-        limit = f" ({stop})" if stop in ("up_to", "offer_range") else ""
+    limit = f" ({worst.stop_reason})" if worst.stop_reason in _SEARCH_LIMITS else ""
+    if fit == "none":
         return f"no scale fits{limit}"
-    if stop in ("up_to", "offer_range"):
-        return f"scale at least {_number(scale)} ({stop})"
-    return f"scale {_number(scale)}"
+    assert worst.scale is not None
+    least = "at least " if fit == "at_least" else ""
+    return f"scale {least}{_number(worst.scale)}{limit}"
 
 
-def _scale_view(case: Case | None, offsets: Mapping[int, int]) -> dict | None:
-    if case is None:
-        return None
-    return {
-        "ref": _case_ref(case, offsets[id(case)]),
-        "factor": json_value(case.scale),
-        **_fields(case, "bound", "stop_reason"),
-    }
+def _scale_view(case: Case | None, offsets: Mapping[int, int]) -> dict:
+    view: dict = {"fit": _fit(case), "worst": None}
+    if case is not None:
+        causes, omitted = _cause_preview(case.causes)
+        view["worst"] = {
+            "ref": _case_ref(case, offsets[id(case)]),
+            "factor": json_value(case.scale),
+            **_fields(case, "bound", "stop_reason"),
+            "causes": causes,
+            "causes_omitted": omitted,
+        }
+    return view
 
 
 def _scale(outcome: Outcome) -> dict:
@@ -314,11 +366,11 @@ def _scale(outcome: Outcome) -> dict:
             for study in studies
         )
     return {
-        "worst": _scale_view(worst, offsets),
+        **_scale_view(worst, offsets),
         "studies": [
             {
                 **_fields(study, "name", "state"),
-                "worst": _scale_view(study.worst_scale_case, offsets),
+                **_scale_view(study.worst_scale_case, offsets),
             }
             for study in studies
         ],
@@ -345,17 +397,22 @@ def _flow(outcome: Outcome) -> dict:
             flow = _least_flow(reference)
             parts.append(f"healthy {_brief(flow.amount)} {flow.unit}")
         elif reference.failure is not None:
-            parts.append(f"no healthy flow: {reference.failure.message}")
+            view["healthy_reason"] = reason = reference.failure.message
+            parts.append(f"no healthy flow: {reason}")
         answered = [
             case
             for case in judged
             if case.weight > 0 and case.failure is None and case.pairs
         ]
+        view["complete"] = complete = not any(
+            case.failure for case in judged if case.weight > 0
+        )
         if study.name is not None and answered:
             case = min(answered, key=lambda case: _least_flow(case).amount)
             flow, offset = _least_flow(case), offsets[id(case)]
             view["worst"] = {"ref": _case_ref(case, offset), "flow": json_value(flow)}
-            parts.append(f"worst {_brief(flow.amount)}, case {offset}")
+            known = "worst" if complete else "worst answered"
+            parts.append(f"{known} {_brief(flow.amount)}, case {offset}")
         line = " · ".join(parts) or "no pairs"
         if count > 1:
             line = f"least of {count} pairs: {line}"
@@ -369,20 +426,32 @@ def _flow(outcome: Outcome) -> dict:
 # Loss over time
 
 
+def _loss_state(run: TimeRun) -> dict[str, bool]:
+    """What one time run established about its loss."""
+    covered = run.lost is not None and run.covered[1].amount > 0
+    return {
+        "covers_time": covered,
+        "loses_traffic": covered and run.lost is not None and run.lost.amount > 0,
+        "stable": run.convergence is not None,
+    }
+
+
 def loss_text(run: TimeRun) -> str:
     """State the loss of one time run and what it covers."""
+    state = _loss_state(run)
     end, time = run.covered[1].amount, run.time_unit
-    if run.lost is None or not end:
+    if run.lost is None or not state["covers_time"]:
         return f"nothing covered, {run.status}"
-    lost = run.lost.amount
-    text = f"lost {_number(lost)} {run.rate_unit}·{time}" if lost else "no loss"
+    loses = state["loses_traffic"]
+    lost = f"lost {_number(run.lost.amount)} {run.rate_unit}·{time}"
+    text = lost if loses else "no loss"
     if not run.complete:
         horizon = _number(run.horizon.amount)
         return f"{text} by {_number(end)} of {horizon} {time}, then {run.status}"
     if run.convergence is None:
         return f"{text} by {_number(end)} {time}, no stable interval"
     stable = f", stable from {_number(run.convergence.amount)} {time}"
-    return text + (stable if lost else "")
+    return text + (stable if loses else "")
 
 
 def _time_causes(run: TimeRun) -> list[str]:
@@ -429,19 +498,19 @@ def _time(outcome: Outcome) -> dict:
     runs = [run for study in studies for run in study.runs if run.weight]
     run = _telling_run(runs)
     if run is None:
-        return {"shown": None, "text": ["no answer: 0 draws"]}
+        return {"shown": None, "run_count": 0, "text": ["no answer: 0 draws"]}
     stopped = [run for run in runs if not run.complete]
-    line = loss_text(run)
+    line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
+    role = "first_incomplete" if stopped else "worst"
     if len(runs) > 1 and line != "no loss":
         label = (
             f"{len(stopped)} of {len(runs)} runs incomplete, first"
-            if stopped
+            if role == "first_incomplete"
             else "worst"
         )
         draw = "" if run.occurrence is None else f" draw {run.occurrence}"
         if len(studies) > 1:
             draw += _study_label(run.study, (run.task,) if run.task else ())
-        names = _time_causes(run)
         more = f" and {len(names) - 3} more" if len(names) > 3 else ""
         causes = ", ".join(names[:3]) + more or "no failure"
         line += f" ({label}: case {run.index}{draw}, {causes})"
@@ -455,10 +524,19 @@ def _time(outcome: Outcome) -> dict:
     return {
         "shown": {
             "ref": _time_ref(outcome, run, *places[id(run)]),
+            "role": role,
+            **state,
             **_fields(run, "status", "complete", "covered", "horizon"),
             **_fields(run, "lost", "convergence"),
+            "causes": names,
         },
         "loss": None if run.loads.status == "not_requested" else _loss_view(run),
+        "loss_limit": (
+            None
+            if run.loads.limit is None
+            else _fields(run.loads.limit, "reason", "value", "unit")
+        ),
+        "draw_seeds": [_integer(seed) for seed in outcome.failure_seeds],
         "run_count": len(runs),
         "incomplete_run_count": len(stopped),
         "text": [line, *loss_places(run)],
@@ -551,8 +629,9 @@ def _medians(
     readings: Mapping[str, dict],
     levels: dict[str, float],
 ) -> dict:
+    from .metrics.cost_rates import middle_value
     from .metrics.paired import Unavailable
-    from .study import _scalar
+    from .study import _scalar, _scalar_value
 
     kind = metric.partition(".")[0]
     rows = [job.row for jobs in groups.values() for job in jobs]
@@ -570,48 +649,95 @@ def _medians(
         view["reason"] = f"rows use different units: {names}"
         return view
     for (_, variant), jobs in groups.items():
-        values = [
-            _scalar(readings[job.row], metric, levels, job.row, job.coordinates)
-            for job in jobs
-        ]
-        known: list[Any] = [
-            value for value in values if not isinstance(value, Unavailable)
-        ]
-        middle = median(known) if known else None
-        item = {
+        known: list[Fraction | float] = []
+        missing: list[str] = []
+        unbounded: list[str] = []
+        for job in jobs:
+            value = _scalar_value(readings[job.row], metric, levels)
+            if value is not None:
+                known.append(value)
+            if value is None or value == inf:
+                # The paired reading says why the row has no finite number.
+                gap = _scalar(
+                    readings[job.row], metric, levels, job.row, job.coordinates
+                )
+                assert isinstance(gap, Unavailable)
+                (missing if value is None else unbounded).append(gap.reason)
+        item: dict = {
             "variant": _coordinate(variant),
-            "median": None if middle is None else _paired_amount(middle, unit),
+            "median": None,
             "count": len(known),
+            "unbounded_count": len(unbounded),
             "planned": len(jobs),
-            "text": "none" if middle is None else _value_text(metric, middle),
+            "text": "none",
+            "notes": [],
         }
-        if len(known) < len(jobs):
+        if known:
+            middle = middle_value(known)
+            if middle == inf:
+                item["median"] = _reading("unbounded", reason=unbounded[0])
+                item["text"] = "unbounded"
+            else:
+                item["median"] = _paired_amount(middle, unit)
+                item["text"] = _value_text(metric, middle)
+        if missing:
             item["text"] += f" ({len(known)} of {len(jobs)})"
-            item["reason"] = next(
-                value.reason for value in values if isinstance(value, Unavailable)
+            item["notes"].append(
+                f"{len(known)} of {len(jobs)} rows have a value. {missing[0]}"
+            )
+        if unbounded:
+            count = len(unbounded)
+            item["notes"].append(
+                f"{count} of {len(jobs)} rows {'is' if count == 1 else 'are'} "
+                f"unbounded. {unbounded[0]}"
             )
         view["variants"].append(item)
     return view
 
 
+def _effect_text(
+    value: Fraction | float, center: int, side: float | None, *, sign: bool = False
+) -> str:
+    """Round an effect or a limit without moving it to the other side of no effect.
+
+    ``side`` is the sign of a tested effect whose interval excludes no effect.
+    A float limit can still equal the center, and the text then says which side.
+    """
+    if side and (Fraction(value) - center) * (1 if side > 0 else -1) <= 0:
+        return f"{'>' if side > 0 else '<'}{center}"
+    text, _ = _apart(value, center, 4)
+    return f"+{text}" if sign and value >= 0 and text[0] != ">" else text
+
+
 def _claim_text(name: str, claim: Mapping, label: str) -> str:
-    variant, estimate = claim["variant"]["value"], claim.get("estimate")
-    text = f"{name}: {variant} {label}"
+    text = f"{name}: {claim['variant']['value']} {label}"
+    estimate, alpha = claim.get("estimate"), claim["significance"]
+    if "exact_estimate" in claim:
+        estimate = _amount(claim["exact_estimate"])
     if estimate is not None:
         ratio = claim["normalization"] != "difference"
-        shown = f"×{_brief(estimate, 4)}" if ratio else f"{estimate:+.4g}"
-        text += f" {shown}"
+        # An equivalence p-value says nothing about which side of no effect.
+        p = None if claim.get("equivalence_margin") is not None else claim.get("p")
+        side = claim.get("t_stat") if p is not None and p < alpha else None
+        center = int(ratio)
+        shown = _effect_text(estimate, center, side, sign=not ratio)
+        text += f" {'×' if ratio else ''}{shown}"
         low, high = claim.get("ci_low"), claim.get("ci_high")
         if low is not None and high is not None:
-            level = _brief(100 * (1 - claim["significance"]), 4)
-            text += f", {level}% interval {_brief(low, 4)} to {_brief(high, 4)}"
+            level, _ = _apart(100 * (1 - Fraction(str(alpha))), 100, 4)
+            text += (
+                f", {level}% interval {_effect_text(low, center, side)} "
+                f"to {_effect_text(high, center, side)}"
+            )
     text += (
         f", {claim['n']} pair{'' if claim['n'] == 1 else 's'}: {claim['conclusion']}"
     )
     if claim.get("p_adj") is not None:
-        text += f", adjusted p {claim['p_adj']:.2g}"
+        text += f", adjusted p {_apart(claim['p_adj'], alpha, 2)[0]}"
     if claim.get("reason"):
         text += f" ({claim['reason']})"
+    if claim.get("post_hoc"):
+        text += " (post hoc: no study plan declared it before the run)"
     return text
 
 
@@ -648,6 +774,7 @@ def comparison_summary(
         "pairs_per_variant": len(groups[baseline]),
         "metrics": metrics,
         "claims": claims,
+        "descriptive": all("post_hoc" in claim for claim in claims.values()),
     }
 
 
@@ -682,10 +809,9 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         if "reason" in item:
             lines.append(f"  {item['label']}: no median, {item['reason']}")
         lines.extend(
-            f"  {item['label']}, {cell['variant']['value']}: "
-            f"{cell['count']} of {cell['planned']} rows have a value. {cell['reason']}"
+            f"  {item['label']}, {cell['variant']['value']}: {note}"
             for cell in item["variants"]
-            if "reason" in cell
+            for note in cell["notes"]
         )
     if late := [item["label"] for item in summary["metrics"] if item["post_hoc"]]:
         lines.append(f"  chosen after the run: {'; '.join(late)}")
