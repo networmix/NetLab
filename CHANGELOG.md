@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Loss that was not recorded**. A time run whose load series says `"loss": null`
+  opens with its places of loss unknown. Before, reading them raised a `TypeError`.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added
