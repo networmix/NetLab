@@ -103,9 +103,7 @@ export function mount(outlet, context) {
 
     const pivoted = columns.filter(item => item.pivot);
     const weightPivot = ["weight", "hit"].includes(answer.value);
-    const basis = (row, column) => weightPivot
-      ? column.pivot.key === "weight_kind" ? column.pivot.value : row.weight_kind
-      : undefined;
+    const basis = (row, column) => weightPivot ? row.weight_kinds?.[column.key] : undefined;
     const longest = new Map();
     for (const row of rows) {
       for (const column of pivoted) {

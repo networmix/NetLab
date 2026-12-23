@@ -16,7 +16,14 @@ from ._screen_data import (
     source_view,
     time_causes,
 )
-from ._screen_groups import FailureGroups, caption, member_length, object_key, size_note
+from ._screen_groups import (
+    FailureGroups,
+    caption,
+    cause_address,
+    member_length,
+    object_key,
+    size_note,
+)
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
@@ -308,6 +315,9 @@ def _failure_overlay(
     return dict(
         key=key,
         label=caption({**group, "members": members}),
+        address=cause_address(next(iter(members.values()))["cause"])
+        if len(members) == 1
+        else None,
         member_count=len(members),
         length=None if length is None else _quantity(length, "km"),
         note=size_note([len(members)], length) if len(members) > 1 else None,

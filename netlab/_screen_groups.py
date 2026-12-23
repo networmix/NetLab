@@ -9,6 +9,7 @@ from functools import cached_property
 from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -28,7 +29,7 @@ def object_key(value: object) -> str:
     return dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
-def cause_label(cause: Object) -> str:
+def cause_address(cause: Object) -> str:
     address = cause["element"]
     if isinstance(address, dict):
         pieces = [value for value in address.values() if isinstance(value, str)]
@@ -37,7 +38,28 @@ def cause_label(cause: Object) -> str:
         element = " · ".join(pieces)
     else:
         element = str(address)
-    return f"{cause['failure']} · {element}" if element else cause["failure"]
+    return element
+
+
+def cause_label(cause: Object) -> str:
+    return unquote(cause_address(cause)) or "Unnamed element"
+
+
+def member_label(member: Object) -> str:
+    return member.get("label") or cause_label(member["cause"])
+
+
+def _place_labels(addresses: Sequence[str]) -> dict[str, str]:
+    from ._map import labels
+
+    return dict(zip(addresses, labels([unquote(a) for a in addresses]), strict=True))
+
+
+def _pair_label(a: str, b: str, names: dict[str, str]) -> str:
+    shown = (names[a], names[b])
+    if a != b and shown[0] == shown[1]:
+        shown = unquote(a), unquote(b)
+    return " – ".join(sorted(shown))
 
 
 def combination_groups(row: Observation, indices: tuple[int, ...]) -> dict[str, Object]:
@@ -95,7 +117,7 @@ def caption(group: Object) -> str:
     if len(members) == 1:
         (member,) = members.values()
         if member.get("direct", True) or not group["places"]:
-            return cause_label(member["cause"])
+            return member_label(member)
     names = group["places"]
     if not names:
         return next(iter(members.values()))["cause"]["failure"]
@@ -208,7 +230,7 @@ class FailureGroups:
     def _pair(self, row: int) -> tuple[tuple[str, str], tuple[str, str]]:
         left, right = (self._places(node) for node in self.directions.rows(row))
         for a, b in zip(left, right, strict=False):
-            if a != b:
+            if a[1] != b[1]:
                 return (a, b) if a < b else (b, a)
         a, b = left[-1], right[-1]
         return (a, b) if a <= b else (b, a)
@@ -217,8 +239,6 @@ class FailureGroups:
         self, nodes: tuple[str, ...], affected: dict[int, tuple[Fraction, Fraction]]
     ) -> list[str]:
         from netlab_model._link_directions import pair
-
-        from ._map import labels
 
         if self.model is None:
             return []
@@ -240,11 +260,11 @@ class FailureGroups:
             ends, (left, right) = self._wire_labels[row]
             capacities[ends] += loss[0] * left + loss[1] * right
         if not capacities:
-            return list(nodes)
+            return list(_place_labels(nodes).values())
         names = sorted({place[1] for ends in capacities for place in ends})
-        shown = dict(zip(names, labels(names), strict=True))
+        shown = _place_labels(names)
         return [
-            " – ".join(sorted((shown[a[1]], shown[b[1]])))
+            _pair_label(a[1], b[1], shown)
             for a, b in sorted(capacities, key=lambda ends: (-capacities[ends], ends))
         ]
 
@@ -348,6 +368,8 @@ class FailureGroups:
         model = self.model
         if section == "links":
             member["ref"] = {"kind": "wire", "id": list(self._wire(row))}
+            (_, a), (_, b) = self._pair(row)
+            member["label"] = _pair_label(a, b, _place_labels([a, b]))
         elif section in {"nodes", "physical"}:
             member["ref"] = {
                 "kind": "node" if section == "nodes" else section,

@@ -485,6 +485,65 @@ def test_study_weights_use_full_selected_weight_and_keep_units_separate(tmp_path
     }
     assert grouped["summary"]["weight"]["reason"] == "mixed-weight-kinds"
 
+    renamed = ScreenStudy.from_rows(
+        [
+            replace(
+                row,
+                coordinates={
+                    "seed": row.coordinates["seed"],
+                    "weight_kind": "draws" if row.coordinates["seed"] == 3 else "exact",
+                    "row": "user row",
+                    "id": "user ID",
+                    "case_ref": "user case",
+                    "_has_loads": "user loads",
+                    "_failure_groups": "user groups",
+                    "coordinates": "user coordinate",
+                },
+            )
+            for row in study.rows
+        ],
+        report={"axis": "weight_kind"},
+    )
+    cells = study_view(renamed, selection=selection)["failure_kinds"]
+    for cell in cells:
+        page = table_view(renamed, **cell["table_query"])
+        assert page["summary"]["weight"] == cell["weight"]
+        for item in page["rows"]:
+            assert item["weight_kind"] == cell["weight_kind"]
+            assert item["coordinates"]["weight_kind"] == item["variant"]
+            assert item["coordinates"]["coordinates"] == "user coordinate"
+            assert item["row"] != "user row"
+            assert item["id"] != "user ID"
+            assert item["case_ref"]["question"] == "placed"
+    grouped = table_view(
+        renamed,
+        selection=selection,
+        group_by=["seed"],
+        sort=[{"key": "weight", "order": "desc"}],
+    )
+    assert [row["weight_kind"] for row in grouped["rows"]] == [
+        "chance",
+        "chance",
+        "occurrences",
+    ]
+    pivoted = table_view(
+        renamed,
+        selection=selection,
+        group_by=["kind"],
+        pivot="variant",
+        value="weight",
+    )
+    keys = {
+        col["pivot"]["value"]: col["key"]
+        for col in pivoted["columns"]
+        if "pivot" in col
+    }
+    cut = next(row for row in pivoted["rows"] if row["kind"] == "cable")
+    assert cut["weight_kinds"] == {
+        keys["exact"]: "chance",
+        keys["draws"]: "occurrences",
+    }
+
 
 def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     doc = yaml.safe_load(STATIC)
@@ -668,7 +727,13 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert failure["kinds"] == ["cut"]
     assert failure["weight"]["exact"] == "1/1"
     (participant,) = answer["participants"]["rows"]
-    assert participant["label"] == "cut · wire"
+    assert participant["label"] == "A – B"
+    assert participant["address"] == "wire"
+    (member,) = study_view(study, **participant["members_query"])["failure_members"][
+        "rows"
+    ]
+    assert member["label"] == participant["label"]
+    assert member["address"] == participant["address"]
     (listed,) = table_view(study, **failure["table_query"])["rows"]
     assert participant["worst"]["case_ref"] == listed["case_ref"]
     case = case_screen_view(
