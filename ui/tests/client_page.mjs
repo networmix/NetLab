@@ -55,6 +55,7 @@ class PageElement extends EventTarget {
 
   get children() { return this.childNodes.filter(node => node instanceof PageElement); }
   get childElementCount() { return this.children.length; }
+  get firstElementChild() { return this.children[0] ?? null; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
   get firstChild() { return this.childNodes[0] ?? null; }
   get parentElement() { return this.parentNode; }
@@ -79,7 +80,9 @@ class PageElement extends EventTarget {
 
   matches(selector) {
     return selector.split(",").some(part => {
-      const [, tag, rest] = part.trim().match(simple) ?? [];
+      const above = part.lastIndexOf(" > ");
+      if (above >= 0 && !this.parentNode?.matches(part.slice(0, above))) return false;
+      const [, tag, rest] = part.slice(above >= 0 ? above + 3 : 0).trim().match(simple) ?? [];
       if (rest === undefined) throw new Error(`This page does not read the selector ${selector}`);
       return (!tag || tag === this.localName) && (rest.match(/[#.:][\w-]+|\[[^\]]+\]/g) ?? []).every(item => {
         if (item[0] === "#") return this.id === item.slice(1);
@@ -115,7 +118,7 @@ setMaxListeners(0);
 globalThis.Element = PageElement;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.window = Object.assign(new EventTarget(), {
-  location: { hash: "" }, sessionStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }),
+  location: { hash: "" }, sessionStorage: { getItem: () => null }, matchMedia: () => ({ matches: false, addEventListener() {} }),
 });
 globalThis.document = {
   documentElement: page, body, activeElement: body,

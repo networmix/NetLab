@@ -172,3 +172,12 @@ def test_the_site_map_never_shows_one_case_beside_another(client):
 
 def test_a_drawing_shown_in_full_stands_above_the_closed_site_map(played):
     assert played["case"]["leads"] is False
+
+
+def test_the_status_line_names_the_file_until_it_is_open(client):
+    play, _ = client
+    shown = play("client_opening.mjs", [])
+    for kind in ("model", "run"):
+        name = f"Opening late.{kind}…"
+        assert shown[kind] == [name, f"{name} 1 s", "Opening cancelled."]
+    assert shown["opened"] == ""

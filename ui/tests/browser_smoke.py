@@ -4064,7 +4064,7 @@ units: {rate: Gb/s}
 physical:
   west: {attrs: {lat: 47.6, lon: -122.3}}
   mid: {attrs: {lat: 41.9, lon: -87.6}}
-  east: {attrs: {lat: 40.7, lon: -74.0}}
+  east: {attrs: {lat: 25.8, lon: -80.2}}
   depot: {}
 network:
   nodes:
@@ -4136,11 +4136,9 @@ def study_answers(page: Page, publication: Path) -> None:
     panel.get_by_role("button", name=re.compile(rf"^Open case {worst} of ")).click()
     case = page.get_by_role("region", name="Case explorer", exact=True)
     rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
-    expect(
-        rail.get_by_role("spinbutton", name="Case offset", exact=True)
-    ).to_have_value(str(worst))
     # The list opens on the greatest loss, which is the chosen case.
     first = rail.get_by_role("radio").first
+    expect(first).to_have_accessible_name(f"Case {worst} · wm")
     expect(first).to_be_checked()
     expect(first).to_have_accessible_description(re.compile(r"\(lost 86%\)"))
 

@@ -1058,18 +1058,18 @@ export function mount(root, context) {
     const current = new AbortController();
     openingRead = current;
     cancelOpening.hidden = false;
-    context.status("Opening…");
     try {
       return await context.request(path, body, { signal: current.signal });
     } finally {
       if (openingRead === current) openingRead = undefined;
       cancelOpening.hidden = true;
-      context.status(current.signal.aborted ? "Opening cancelled." : "");
+      if (current.signal.aborted) context.status("Opening cancelled.");
     }
   }
 
   async function openSource(file, control) {
     if (inputsLocked() || !editor.leave()) return;
+    const opened = context.progress(`Opening ${file.name}…`);
     const target = await context.open(async () => {
       editor.setMoving(true, true);
       followDemo = false;
@@ -1085,6 +1085,7 @@ export function mount(root, context) {
         return control;
       }
     });
+    opened();
     if (!context.signal.aborted) target?.focus();
   }
 
