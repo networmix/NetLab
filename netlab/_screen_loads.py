@@ -202,12 +202,14 @@ def load_readings(case: Object) -> Iterator[Object]:
 def _request(record: Run, name: str) -> Request:
     from netlab_model import Answer, MissingInput, ask
 
+    from .metrics.model import _published
+
     model = record.model
     if model is None:
         raise ValueError("Record has no checked effective model")
-    answers = {}
+    answers: dict[str, Answer] = {}
 
-    def prepare(question):
+    def prepare(question: str) -> Request:
         while True:
             try:
                 return ask(model, question, answers=answers, results=record.results)
@@ -216,21 +218,20 @@ def _request(record: Run, name: str) -> Request:
                     prior = record.get(needed)
                     if (
                         prior is None
-                        or prior._inner is None
+                        or (published := prior._inner) is None
                         or prior.type != "max_scale"
                         or needed in answers
                     ):
                         raise ValueError(
                             "The recorded scale dependency is unavailable"
                         ) from error
-                    published = prior._inner
                     scale = published["result"]["scale"]
                     if scale is None:
                         raise ValueError(
                             "The recorded scale dependency has no feasible scale"
                         ) from error
                     request = prepare(needed)
-                    provenance = record._record["provenance"]["model"]
+                    provenance = _published(record)["provenance"]["model"]
                     answers[needed] = Answer(
                         needed,
                         published["rate_unit"],

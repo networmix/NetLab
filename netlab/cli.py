@@ -716,8 +716,12 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     records = {}
     for path in args.runs:
         run = read_run(path)
-        if receipts is not None and receipts.get(run.row) != run.content_sha256:
-            raise ScreenConflict(f"{path}: the record does not match the plan receipt")
+        if receipts is not None:
+            receipt = receipts.get(run.row) if run.row is not None else None
+            if receipt != run.content_sha256:
+                raise ScreenConflict(
+                    f"{path}: the record does not match the plan receipt"
+                )
         summary = summarize(run, report=report)
         rows.append(summary)
         records[summary.revision] = path
