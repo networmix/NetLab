@@ -145,7 +145,7 @@ class _Course:
                 else:
                     moves |= off
         return [
-            item._replace(length=item.length + moves.get(number, 0))
+            _Measure(item.path, item.length + moves.get(number, 0), item.chain)
             for number, item in zip(numbers, now, strict=True)
             if ties.of(number) not in refused
         ]
