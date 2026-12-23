@@ -1132,6 +1132,7 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
                 "kind": "step",
                 "path": str(geography),
                 "sha256": evidence["inputs"][1]["sha256"],
+                "written_path": geography.name,
                 "step": 0,
                 "parameter": "file",
             },

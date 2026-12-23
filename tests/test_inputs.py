@@ -190,6 +190,7 @@ def test_missing_recipe_file_parameter_retains_its_binding_and_step(tmp_path):
         "step": 0,
         "parameter": "file",
         "path": str(missing),
+        "written_path": "absent.yaml",
         "sha256": None,
     }
 
@@ -324,4 +325,5 @@ def test_malformed_step_entry_is_refused_without_stopping_a_neighbor(
         "step": 0,
         "parameter": "file",
         "sha256": "sha256:" + sha256(MODEL).hexdigest(),
+        **({"written_path": "geography.yaml"} if from_file else {}),
     }

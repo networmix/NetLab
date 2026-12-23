@@ -697,6 +697,7 @@ def test_inline_model_refusals_keep_recipe_locations(tmp_path):
             "step": 0,
             "parameter": "file",
             "path": str(folder / "metro.map"),
+            "written_path": "metro.map",
             "sha256": "sha256:" + hashlib.sha256(GEOGRAPHY.encode()).hexdigest(),
         },
     ]

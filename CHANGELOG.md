@@ -5,10 +5,13 @@
 ### Fixed
 
 - Study, Tables and Case check declared studies and sealed inputs by content
-  across all opened records, before filtering or grouping. Inputs selected by
-  different coordinates can be combined. A plan with matching receipts can
-  include rows retained from an earlier study or from a separate job. At one coordinate point, publications
-  can answer distinct questions about the same effective model. Opening the
+  across all opened records, before filtering or grouping. Recipe file facts
+  retain the path written in the study after variable substitution. Changed
+  inputs at the same written or resolved path conflict. Older records with
+  different paths and digests need a plan with matching receipts. New plans
+  use `netlab-plan/3` and saved `netlab-plan/2` plans remain readable.
+  At one coordinate point, publications can answer distinct questions about
+  the same effective model. Opening the
   same publication twice counts it once. Reread the run records to regenerate
   summaries from 0.10.0.
 - A row named like an axis value keeps its own variant in Study, Tables and Case.

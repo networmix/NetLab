@@ -131,6 +131,7 @@ def test_effective_plan_keeps_ordered_builder_inputs_and_detaches_them(tmp_path)
                 "step": step,
                 "parameter": "data",
                 "path": str(data),
+                "written_path": "rate.txt",
                 "sha256": "sha256:" + sha256(b"7\n").hexdigest(),
             }
             for step in (0, 1)
