@@ -12,6 +12,7 @@
 .screen-crumbs li::before { content: "/"; margin-inline: 0 12px; color: var(--muted); }
 .screen-crumbs li + li::before { margin-inline-start: 12px; }
 .screen-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 760px) { .screen-actions { grid-column: 1 / -1; } }
 :is(.screen, .screen-crumbs) a { text-decoration: none; }
 :is(.screen, .screen-crumbs) a:hover { text-decoration: underline; }
 
