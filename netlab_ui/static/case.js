@@ -18,6 +18,7 @@ const names = ends => ends.map(end => end.name).join(", ");
 const casesListed = 500;
 const objectsListed = 50;
 const firstLinks = 5;
+const failedNamed = 3;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Two sites of one city go by their own names, others by those on the map.
 const route = ({ from, to }) => {
@@ -45,7 +46,7 @@ export function mount(outlet, context) {
 
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
-    const { ref, demand, opened, picked, loads: measure } = next;
+    const { ref, demand, opened, picked, loads: measure, failure_group: group } = next;
     let { snapshot } = next;
     if (growing || shown.facts !== JSON.stringify([snapshot, ref, demand])) {
       if (!same(facts?.ref, ref)) empty(ref);
@@ -80,13 +81,13 @@ export function mount(outlet, context) {
     const asked = { snapshot, ref, demand }, mapKey = JSON.stringify([ref, demand, opened, measure]);
     for (const part of [statement, time, losses, where]) part.hidden = false;
     describe();
-    if (shown.map !== mapKey) {
+    if (shown.map !== mapKey || group && view && view.group?.key !== group) {
       if (!view) waiting.textContent = "Drawing the network…";
-      const { map, loads } = await context.request("case", { ...asked, map: true, opened, loads: measure }, signal);
+      const { map, loads, failure_group: failed } = await context.request("case", { ...asked, map: true, opened, loads: measure, failure_group: group }, signal);
       const fresh = record !== ref.record_revision;
       record = ref.record_revision;
       waiting.textContent = map.status === "unavailable" ? map.message : "";
-      view = map.status === "unavailable" ? undefined : withLoads(map, loads);
+      view = map.status === "unavailable" ? undefined : { ...withLoads(map, loads), group: failed };
       facts = { ...facts, loads };
       shown.map = mapKey;
       figure.toggleAttribute("data-empty", !view);
@@ -104,13 +105,16 @@ export function mount(outlet, context) {
       return page;
     };
     objects = await list("objects", filterOf(picked), objectsListed, objects);
-    links = await list("links", passing(picked), firstLinks, links);
+    links = await list("links", passing(picked ?? followed()), firstLinks, links);
     drawDetails();
     shown.state = { ...next, snapshot: undefined };
   }
 
   let record;
-  const choice = () => ({ picked: filterOf(state.picked) ?? state.picked, layered: Boolean(state.layers) });
+  const choice = () => ({ picked: filterOf(state.picked) ?? state.picked, marks: followed() && view.group.marks, layered: Boolean(state.layers) });
+
+  // The group of failures that led to this case is followed until something else is picked.
+  const followed = () => !state.picked && state.failure_group && view?.group || undefined;
 
   // The facts and the drawing of one case would pass for those of the next. The intervals of one run share its facts.
   function empty(ref) {
@@ -134,7 +138,8 @@ export function mount(outlet, context) {
 
   // Links pass a node, a place or an element of a route: the one chosen in the list, or the site picked on the drawing.
   function passing(picked) {
-    const through = picked?.object ?? (picked?.sites?.length === 1 ? picked.sites[0] : undefined);
+    const [member] = picked?.members ?? [];
+    const through = member?.kind === "wire" ? undefined : member ?? picked?.object ?? (picked?.sites?.length === 1 ? picked.sites[0] : undefined);
     return through && { through };
   }
 
@@ -145,7 +150,7 @@ export function mount(outlet, context) {
     picking = true;
     const place = inside && picked && !same(picked, state.picked) ? placeOf(view, picked) : undefined;
     const opens = place && !view.insets.some(inset => same(inset.ref, place));
-    context.change({ picked: same(picked, state.picked) ? undefined : picked, ...(opens ? { opened: openedAfter(view, place, true) } : {}) }, { replace: true });
+    context.change({ picked: same(picked, state.picked) ? undefined : picked, ...(picked ? {} : { failure_group: undefined }), ...(opens ? { opened: openedAfter(view, place, true) } : {}) }, { replace: true });
   }
 
   function open(ref, opens, from) {
@@ -157,7 +162,7 @@ export function mount(outlet, context) {
     const path = [variant, seed == null ? undefined : `seed ${seed}`].filter(part => part != null).join(" · ");
     context.crumbs({ text: title, href: context.link("study", { selection: { question: ref.question } }) }, ...(path ? [path] : []),
       facts.label);
-    const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined }),
+    const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined, failure_group: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
     redraw(statement, element("h2", {}, said.text),
       element("p", { class: "screen-note" }, said.details.join(" · "), ...others));
@@ -165,7 +170,7 @@ export function mount(outlet, context) {
     const now = JSON.stringify(ref);
     if (!options.some(([value]) => value === now)) options.unshift([now, facts.label]);
     redraw(where, chooser("Case", "case", options, now, value =>
-      context.change({ ref: JSON.parse(value), opened: undefined, picked: undefined, loads: undefined })),
+      context.change({ ref: JSON.parse(value), opened: undefined, picked: undefined, loads: undefined, failure_group: undefined })),
     element("a", { href: context.link("tables", cases.table_query) }, `All ${quantityText({ exact: `${cases.total}/1`, approx: cases.total })}`));
     drawLosses();
     drawTime();
@@ -247,11 +252,11 @@ export function mount(outlet, context) {
   }
 
   function drawDetails() {
-    const { picked } = state;
+    const picked = state.picked ?? followed();
     if (!picked || !view) return details.replaceChildren();
-    const { title, text, parts } = describePick(view, picked);
+    const { title, text, parts } = state.picked ? describePick(view, picked) : describeGroup(picked);
     const close = element("button", { class: "action", type: "button", "data-focus": "close" }, "Close");
-    close.addEventListener("click", () => context.change({ picked: undefined }, { replace: true }));
+    close.addEventListener("click", () => context.change(state.picked ? { picked: undefined } : { failure_group: undefined }, { replace: true }));
     // The rows of a page and the button for the rest.
     const listed = (name, page, filter, keep) => {
       if (!page?.rows.length) return [];
@@ -272,10 +277,19 @@ export function mount(outlet, context) {
       parts.length ? element("ul", {}, ...parts.map(link)) : "",
       objects ? element("p", {}, objects.total ? `${objects.total} ${objects.total === 1 ? "object" : "objects"}` : "Nothing found") : "",
       ...listed("objects", objects, filterOf(picked), page => { objects = page; }),
-      links ? element("section", { "aria-label": "Links through the object" }, element("h3", {}, `Links through ${over.through.id}`),
+      links ? element("section", { "aria-label": "Links through the object" }, element("h3", {}, `Links through ${state.picked ? over.through.id : title}`),
         element("p", { class: "screen-note" }, passingText(links.through)), ...listed("links", links, over, page => { links = page; })) : "");
     if (picking) details.scrollIntoView({ block: "nearest" });
     picking = false;
+  }
+
+  // The whole stretch is on the drawing; here is what of it failed. A case stands for all draws with one outcome,
+  // so not all of these failed at once.
+  function describeGroup({ label, members, failed_members: failed }) {
+    const named = failed.slice(0, failedNamed).map(({ id }) => [id].flat().join(" · "));
+    const rest = failed.length - named.length;
+    return { title: label, parts: [], text: members.length > 1
+      ? [`${members.length} elements`, `failed in the draws of this case: ${named.join(", ")}${rest ? ` and ${rest} more` : ""}`] : [] };
   }
 
   function link({ name, text, picked }) {
@@ -288,7 +302,7 @@ export function mount(outlet, context) {
   // or a physical object lists the links through it.
   function objectRow({ ref, label, text }) {
     if (ref.kind !== "demand") {
-      const chosen = same(ref, state.picked.object);
+      const chosen = same(ref, state.picked?.object);
       const name = ref.kind === "wire" ? label : element("button", { class: "case-link", type: "button", "aria-pressed": String(chosen), "data-focus": `object:${ref.kind}:${ref.id}` }, label);
       if (ref.kind !== "wire") name.addEventListener("click", () => context.change({ picked: { ...state.picked, object: chosen ? undefined : ref } }, { replace: true }));
       return element("li", { "data-state": text.length ? "reduced" : "up" }, name, text.length ? element("span", {}, ` · ${text.join(" · ")}`) : "");

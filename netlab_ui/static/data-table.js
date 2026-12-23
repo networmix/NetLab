@@ -9,8 +9,9 @@ function cellText(value, column) {
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
-// cell(row, column, index) may add { href, bar, tone, note, current, control } to the text of a cell:
-// a link to follow, the length of a bar from 0 to 1 and its tone, a second line, the selected cell, or a control in its place.
+// cell(row, column, index) may add { text, href, bar, tone, note, current, control } to the text of a cell:
+// words for the value, a link to follow, the length of a bar from 0 to 1 and its tone, a second line, the selected cell, or a control in its place.
+// A row { inside } is one cell across the table, for what the row above it holds.
 export function dataTable({ label, columns, rows, sort, onSort, filters, onFilter, cell, className = "", footer }) {
   function heading(column) {
     const order = sort?.key === column.key ? sort.order : undefined;
@@ -47,7 +48,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
   function body(row, column, index) {
     const value = row[column.key];
     const extra = cell?.(row, column, index) ?? {};
-    const text = cellText(value, column);
+    const text = extra.text ?? cellText(value, column);
     const reason = column.kind === "metric" && absent(value) ? value?.reason : undefined;
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
@@ -65,7 +66,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     }, ...content);
   }
 
-  const line = row => element("tr", { "aria-current": row.current ? "true" : null },
+  const line = row => row.inside ? element("tr", { class: "screen-inside" }, element("td", { colspan: columns.length }, ...row.inside)) : element("tr", { "aria-current": row.current ? "true" : null },
     ...columns.map((column, position) => body(row, column, position)));
   const table = element("table", { class: `screen-table ${className}`.trim() },
     element("caption", { class: "visually-hidden" }, label),

@@ -76,6 +76,7 @@ circle.net-hit { stroke: none; }
 [data-load="4"] { --load: #02302c; }
 .net-route[data-load] .net-course, .net-line[data-load]:not([data-state="down"]) .net-wire { stroke: var(--load); }
 .net-route:is(:hover, [data-picked]) .net-course { stroke: var(--select); }
+.net-mark { fill: none; stroke: var(--select); stroke-opacity: .3; stroke-linecap: round; pointer-events: none; }
 .net-edge { fill: none; stroke: var(--lost); }
 .case-loads span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .case-key .case-loads { flex-wrap: wrap; gap: 4px 10px; }

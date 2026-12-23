@@ -119,11 +119,12 @@ export function mount(outlet, context) {
       cell(row, column) {
         if (row.id === "summary") return { note: absent(row[column.key]) ? undefined : column.summary_label };
         const value = row[column.key];
+        if (column.key === "failure_group" && row.failure_group_label) return { text: row.failure_group_label };
         const extra = pivoted.length && column.pivot && !absent(value) && longest ? { bar: Math.max(0, value.approx) / longest } : {};
         if (row.table_query && column.kind === "metric" && !absent(value)) {
           extra.href = context.link("tables", { ...row.table_query, filters: [...row.table_query.filters, ...column.filters ?? []].map(asSent) });
         } else if (row.case_ref && column.key === lead) {
-          extra.href = context.link("case", { snapshot: answer.snapshot, ref: row.case_ref, demand: row.demand });
+          extra.href = context.link("case", { snapshot: answer.snapshot, ref: row.case_ref, demand: row.demand, failure_group: row.failure_group });
         }
         return extra;
       },

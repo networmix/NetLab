@@ -1479,6 +1479,49 @@ study:
   vars: {draws: [20, 1000000000, 30]}
 """
 
+# Two cuts at once among six pieces of three routes: 15 equal pairs. The pieces of one route
+# take down the same link, so three pieces, two pieces and one piece make three groups.
+GROUPED_STUDY = """\
+units: {rate: Gb/s, length: km}
+physical:
+  Denver: {attrs: {lat: 39.7, lon: -105.0}}
+  Omaha: {attrs: {lat: 41.3, lon: -95.9}}
+  Topeka: {attrs: {lat: 39.0, lon: -95.7}}
+  east1: {}
+  east2: {}
+  north1: {}
+  e1: {ends: [Denver, east1], length: 300}
+  e2: {ends: [east1, east2], length: 300}
+  e3: {ends: [east2, Topeka], length: 300}
+  n1: {ends: [Denver, north1], length: 400}
+  n2: {ends: [north1, Omaha], length: 450}
+  k1: {ends: [Topeka, Omaha], length: 270}
+  east: {ends: [Denver, Topeka], segments: [e1, e2, e3]}
+  north: {ends: [Denver, Omaha], segments: [n1, n2]}
+network:
+  nodes: {d: {location: /Denver}, o: {location: /Omaha}, t: {location: /Topeka}}
+  links:
+    dt: {ends: [d, t], capacity: $cap, via: east}
+    do: {ends: [d, o], capacity: $cap, via: north}
+    to: {ends: [t, o], capacity: 4, via: k1}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths, admission: controlled}
+demands:
+  east: {source: d, destination: t, rate: 8}
+  north: {source: d, destination: o, rate: 3}
+failures:
+  cut: {physical: [e1, e2, e3, n1, n2, k1], any: 2}
+questions:
+  placed: {type: placement, demands: '*', failures: cut}
+study:
+  vars: {cap: [10, 40]}
+  metrics: [delivered, bac]
+  bw_levels: [0.9]
+  baseline: {cap: 10}
+"""
+
 
 def run_study(page: Page, name: str, rows: int) -> None:
     """Run every row of a study file from the editor and open its answer."""
@@ -1861,6 +1904,54 @@ def running_study(page: Page) -> None:
         expect(search).to_have_value("b")
 
 
+def grouped_failures(page: Page) -> None:
+    """From a group of failures to its cases, to one of them on the map, and back."""
+    run_study(page, "grouped.yaml", rows=2)
+    involved = page.get_by_role("table", name="Failures involved", exact=True)
+    groups = involved.locator("tbody").get_by_role("row")
+    expect(groups).to_have_count(3)
+    # Of 15 pairs, 12 cut a piece of the east route: 3 of them two pieces of it, once each.
+    expect(groups.nth(0)).to_have_text(
+        re.compile(
+            r"Denver – Topeka.*3 elements · 900 km.*80.*20.*60.*100%.*of 80", re.DOTALL
+        )
+    )
+    expect(groups.nth(1)).to_contain_text("Denver – Omaha")
+    expect(groups.nth(2)).to_contain_text("k1")
+    unfold = groups.nth(0).get_by_role("button", name="Denver – Topeka", exact=True)
+    unfold.click()
+    expect(unfold).to_have_attribute("aria-expanded", "true")
+    elements = involved.get_by_role("list", name="Elements of Denver – Topeka")
+    expect(elements.get_by_role("listitem")).to_have_count(3)
+    expect(elements).to_contain_text("e2 · 300 km")
+
+    count = page.get_by_role("main").get_by_role("status").first
+    for number, rows in ((0, 12), (1, 3), (2, 9)):
+        groups.nth(0).get_by_role("cell").nth(number).get_by_role("link").click()
+        expect(count).to_have_text(re.compile(f"^{rows} rows from {rows} of "))
+        page.go_back()
+        expect(elements).to_be_visible()
+
+    groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
+    details = page.get_by_role("region", name="Details", exact=True)
+    expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
+    expect(details).to_contain_text("3 elements")
+    links = details.get_by_role("region", name="Links through the object", exact=True)
+    expect(links).to_contain_text("1 link, 1 down")
+    stretch = page.locator(".net-route[data-picked]")
+    expect(stretch).to_have_count(1)
+    # Another object is looked at and left, and the group is shown again until it is closed.
+    search = page.get_by_role("textbox", name="Find a link, node or demand")
+    search.fill("k1")
+    search.press("Enter")
+    expect(stretch).to_have_count(0)
+    details.get_by_role("button", name="Close", exact=True).click()
+    expect(stretch).to_have_count(1)
+    fits(page)
+    page.go_back()
+    expect(elements).to_be_visible()
+
+
 def outage_study(page: Page) -> None:
     """Each variant of a time question loses traffic over the horizon, a case in time."""
     summary = page.get_by_role("table", name="Variants", exact=True)
@@ -1979,6 +2070,12 @@ def main() -> None:
         with workspace(browser, entrypoint, root / "held-run", held) as page:
             running_study(page)
         print("PASS tables and a case opened during a run follow it", flush=True)
+        grouped = root / "grouped"
+        grouped.mkdir()
+        (grouped / "grouped.yaml").write_text(GROUPED_STUDY, encoding="utf-8")
+        with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
+            grouped_failures(page)
+        print("PASS groups of failures, their cases and their stretch", flush=True)
 
         with workspace(browser, entrypoint, root / "demo") as page:
             # Another browser has no key of this session, even with the same link.

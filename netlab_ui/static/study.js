@@ -14,22 +14,34 @@ const weights = {
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
 const firstRows = 8;
+const membersListed = 50;
+// The rows behind the numbers of a group of failures.
+const queries = { past: "table_query", alone: "alone_query", with_others: "with_others_query", past_share: "exposed_query" };
 
 export function mount(outlet, context) {
   const tables = element("a", { class: "action" }, "Tables");
   let everyParticipant;
+  // The elements of the group of failures that is unfolded, and the answer they belong to.
+  let members;
 
   async function update(state, signal) {
-    const { variant, ...choice } = state;
+    const { variant, group, ...choice } = state;
     const answer = await context.request("study", { selection: {}, ...choice }, signal);
     if (answer.open_case) {
       context.go("case", { snapshot: answer.snapshot, ref: answer.open_case }, { replace: true });
       return;
     }
     context.crumbs(answer.title);
+    const unfolded = answer.participants.rows?.find(row => row.key === group);
+    const of = unfolded && JSON.stringify([answer.snapshot, unfolded.members_query]);
+    if (members?.of !== of) {
+      members = unfolded && { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
+    }
     tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
     draw(state, answer);
   }
+
+  const listed = ({ members_query: query }, cursor) => ({ ...query, page: { ...query.page, limit: membersListed, cursor } });
 
   function draw(state, answer) {
     const { variants, distribution, participants } = answer;
@@ -248,8 +260,10 @@ export function mount(outlet, context) {
     }
     const kind = weights[answer.distribution.series[0].weight_kind];
     const display = kind?.display ?? "number";
-    const all = same(everyParticipant, participants.focus);
-    const rows = (all ? participants.rows : participants.rows.slice(0, firstRows)).map(row => ({ ...row, id: row.key, worst_value: row.worst?.value }));
+    const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
+    const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
+    const rows = shown.flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
+      ...(row.key === state.group && members ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
       { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
@@ -269,11 +283,36 @@ export function mount(outlet, context) {
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
         `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
-        if (column.key === "past_share") return { note: `of ${quantityText(row.exposed, display)}` };
+        if (column.key === "label" && row.member_count > 1) {
+          const open = row.key === state.group;
+          const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}` }, row.label);
+          control.addEventListener("click", () => context.change({ group: open ? undefined : row.key }, { replace: true }));
+          return { control, note: [`${row.member_count} elements`, absent(row.length) ? "" : quantityText(row.length, "number", true)].filter(Boolean).join(" · ") };
+        }
+        const query = row[queries[column.key]];
+        if (query) {
+          return { href: context.link("tables", query), note: column.key === "past_share" ? `of ${quantityText(row.exposed, display)}` : undefined };
+        }
         if (column.key !== "case" || !row.worst) return {};
-        return { control: element("a", { href: context.link("case", { snapshot: answer.snapshot, ref: row.worst.case_ref }) }, row.worst.label) };
+        return { control: element("a", { href: context.link("case", row.worst.case_query) }, row.worst.label) };
       } }) : element("p", {}, "No failure takes part."),
-      participants.rows.length > rows.length ? more : "");
+      participants.rows.length > shown.length ? more : "");
+  }
+
+  // The elements of a group, a page at a time.
+  function elements(state, answer, row) {
+    const more = element("button", { class: "action", type: "button", "data-focus": "members" }, `${members.total - members.rows.length} more`);
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const { of, rows } = members;
+      const added = await context.more("study", listed(row, members.next));
+      if (!added || members?.of !== of) return;
+      members = { of, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
+      draw(state, answer);
+    });
+    return [element("ul", { "aria-label": `Elements of ${row.label}` }, ...members.rows.map(item =>
+      element("li", {}, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
+    members.next ? more : ""];
   }
 
   function composition(view) {

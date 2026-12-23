@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+    Set,
+)
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
 from itertools import chain
 from json.encoder import encode_basestring_ascii
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ._view_attributes import Attributes
 from ._view_groups import Groups
@@ -489,6 +497,36 @@ class Graph:
                 found.setdefault(node.holder, []).append(address)
         return found
 
+    def _reach(self, ref: Ref) -> tuple[Collection[str], Collection[str]]:
+        """The nodes at an object, and the physical objects that lead over it."""
+        kind, address = ref
+        if kind == "node":
+            held = _spread(cast(str, address), lambda name: self._held.get(name, ()))
+            return held, ()
+        if kind != "physical":
+            raise ValueError("Links pass a node or a physical object")
+        physical = self.base.physical
+
+        def reached(name: str) -> Iterable[str]:
+            item = physical[name]
+            return (*item.children, *item.segment_of, *self._ending.get(name, ()))
+
+        met = _spread(cast(str, address), reached)
+        return [node for name in met for node in physical[name].nodes], met
+
+    def marks(
+        self, view: Mapping[str, Any], refs: Sequence[Ref], wires: Set[WireKey]
+    ) -> dict[str, list]:
+        """Where some objects with one effect on the network stand in a view of sites.
+
+        ``wires`` are the links that they take down or reduce. ``routes``,
+        ``sites`` and ``lines`` are positions in the view, and ``insets`` has
+        the positions of the bundles of each inset. A route is marked when one
+        of the objects lies on it, a line when it has one of the links.
+        """
+        nodes = () if refs[0][0] == "wire" else self._reach(refs[0])[0]
+        return self.sites.marks(view, refs, wires, nodes)
+
     def through(self, ref: Ref) -> dict[WireKey, Fraction]:
         """The wires that pass a node or a physical object, with the share that does.
 
@@ -496,22 +534,8 @@ class Graph:
         its route ends there. Of a wire in circuits only those routed over an
         element pass it. The wires are in model order.
         """
-        kind, address = ref
         base = self.base
-        if kind == "node":
-            nodes = _spread(cast(str, address), lambda name: self._held.get(name, ()))
-            met: Collection[str] = ()
-        elif kind == "physical":
-
-            def reached(name: str) -> Iterable[str]:
-                item = base.physical[name]
-                ending = self._ending.get(name, ())
-                return (*item.children, *item.segment_of, *ending)
-
-            met = _spread(cast(str, address), reached)
-            nodes = [node for name in met for node in base.physical[name].nodes]
-        else:
-            raise ValueError("Links pass a node or a physical object")
+        nodes, met = self._reach(ref)
         shares = {key: Fraction(1) for name in nodes for key in base.nodes[name].wires}
         for key in {key for name in met for key in base.wires_on(name)} - shares.keys():
             carriers = base.wire_summary(key).carriers
