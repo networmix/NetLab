@@ -321,8 +321,9 @@ comparison to the median of each metric by variant and the claims.
 `summary_text` prints it as `netlab compare` does. An unbounded cost or power
 rate counts in the median as greater than every number, so the median of 10,
 20 and unbounded is 20. When the median itself is unbounded, its `status`
-says so. Rounding never moves a printed limit or share to the other side of
-no effect: a value too close to 1 to print is written as `>1` or `<1`.
+says so. Numbers that you compare, such as the medians in one row or an effect
+and its limits, get as many digits as it takes to keep their order. A tested
+limit that a float cannot tell from no effect is written as `>1` or `<1`.
 
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
