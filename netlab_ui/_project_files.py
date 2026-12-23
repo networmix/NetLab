@@ -219,13 +219,15 @@ class ProjectFiles:
             return kind
         raise _unavailable()
 
-    def entries(self, relative: Relative) -> list[tuple[str, str]]:
+    def entries(self, relative: Relative) -> tuple[list[tuple[str, str]], bool]:
         found = []
+        depth_limited = False
         with _walk(self._fd, relative) as folder, os.scandir(folder) as entries:
             for index, entry in enumerate(entries):
                 if index == MAX_ENTRIES:
                     raise WorkspaceError(
-                        "This folder has too many entries. Open a file directly.",
+                        f"{self.path.joinpath(*relative)} exceeds the "
+                        f"{MAX_ENTRIES}-entry folder limit. Open a file directly.",
                         code="too_large",
                         status=413,
                     )
@@ -235,11 +237,16 @@ class ProjectFiles:
                     info = entry.stat(follow_symlinks=False)
                 except FileNotFoundError:
                     continue
-                if stat.S_ISDIR(info.st_mode) and len(relative) < MAX_DEPTH:
-                    found.append((entry.name, "folder"))
+                if stat.S_ISDIR(info.st_mode):
+                    if len(relative) < MAX_DEPTH:
+                        found.append((entry.name, "folder"))
+                    else:
+                        depth_limited = True
                 elif _regular(info) and (kind := file_kind(entry.name)) is not None:
                     found.append((entry.name, kind))
-        return sorted(found, key=lambda item: (item[1] != "folder", item[0]))
+        return sorted(
+            found, key=lambda item: (item[1] != "folder", item[0])
+        ), depth_limited
 
     def read(
         self,

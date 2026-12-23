@@ -4,12 +4,15 @@ import importlib
 import io
 import json
 import re
+import signal
 import sys
 import threading
 from contextlib import nullcontext
 from importlib.resources import files
 from pathlib import Path
+from selectors import EVENT_READ, DefaultSelector
 from socket import socket
+from subprocess import PIPE, Popen
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -642,6 +645,58 @@ def test_cold_record_check_reports_progress_without_the_path(
         main(["ui", "--no-browser", str(record)])
     assert failure.value.code == 1
     assert capsys.readouterr() == ("", "netlab ui: The record could not be opened.\n")
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_signal_during_cold_record_check_removes_its_snapshot(
+    tmp_path, monkeypatch, signum
+):
+    record = tmp_path / "study.run.json"
+    record.write_text("{}")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    script = tmp_path / "launch_record.py"
+    script.write_text(
+        """\
+import sys
+from pathlib import Path
+
+from netlab_ui import _inspection, _launch
+
+
+def hold_record(commands, replies, argument, memory):
+    artifact, target, _ = argument
+    with target.open("xb") as stream:
+        artifact.read(stream)
+    print("staged", flush=True)
+    commands.poll(10)
+
+
+if __name__ == "__main__":
+    _inspection._read_record = hold_record
+    raise SystemExit(_launch.launch(Path(sys.argv[1]), no_browser=True))
+"""
+    )
+    process = Popen(
+        [sys.executable, str(script), str(record)], stdout=PIPE, stderr=PIPE
+    )
+    assert process.stdout is not None
+    try:
+        with DefaultSelector() as selector:
+            selector.register(process.stdout, EVENT_READ)
+            assert selector.select(10)
+            assert process.stdout.readline() == b"staged\n"
+        (snapshot,) = scratch.glob("netlab-view-*/*.run.json")
+        assert snapshot.read_bytes() == record.read_bytes()
+        process.send_signal(signum)
+        _, stderr = process.communicate(timeout=10)
+        assert process.returncode == 128 + signum, stderr.decode()
+        assert not list(scratch.iterdir())
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
 
 
 def test_focus_route_keeps_strict_nested_selection_and_actual_body_limit(service):

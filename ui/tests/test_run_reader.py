@@ -12,6 +12,7 @@ import pytest
 
 from netlab_ui import _inspection as inspection
 from netlab_ui import server
+from netlab_ui._project_files import ProjectFiles
 from netlab_ui.errors import WorkspaceError
 
 _PRIOR_THRESHOLDS = (701, 11, 13)
@@ -85,6 +86,130 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
     receive.close.assert_called_once()
     with pytest.raises(WorkspaceError, match="closing"):
         reader.view("row")
+
+
+@pytest.mark.parametrize(
+    ("selection", "seconds"), [({}, 15), ({"resolve_delay": True}, 90)]
+)
+def test_retained_view_timeout_names_record_and_deadline(
+    monkeypatch, selection, seconds
+):
+    context = Mock()
+    receive = Mock()
+    context.Pipe.side_effect = [(MagicMock(), Mock()), (receive, MagicMock())]
+    context.Process.return_value = Mock(pid=None)
+    monkeypatch.setattr(inspection, "get_context", lambda _: context)
+    monkeypatch.setattr(inspection, "stop_worker", Mock())
+    source = Path("study.run.json")
+    receive.recv_bytes.return_value = b'{"value": {}}'
+    reader = inspection.RunReader(closing=Event())
+    try:
+        reader.open(Path("staged.run.json"), source=source)
+        monkeypatch.setattr(inspection, "monotonic", Mock(side_effect=[0, seconds + 1]))
+        with pytest.raises(WorkspaceError) as error:
+            reader.view("case", "placed", 0, selection)
+        assert (error.value.code, error.value.status) == ("timeout", 503)
+        assert str(source) in error.value.message
+        assert f"{seconds} s deadline" in error.value.message
+        assert "memory" not in error.value.message
+    finally:
+        reader.close()
+
+
+def test_model_preview_deadline_names_the_opened_model(tmp_path, monkeypatch):
+    model = tmp_path / "large.yaml"
+    model.write_text("network: {}\n")
+    context = Mock()
+    context.Pipe.return_value = (MagicMock(), MagicMock())
+    monkeypatch.setattr(inspection, "get_context", lambda _: context)
+    monkeypatch.setattr(inspection, "stop_worker", Mock())
+    monkeypatch.setattr(
+        inspection,
+        "_receive_reply",
+        lambda *args, **kwargs: {
+            "error": ["Preview exceeded its 10 s limit", "invalid", [], 400]
+        },
+    )
+    project = ProjectFiles(tmp_path)
+    try:
+        artifact = project.artifact((model.name,))
+        with pytest.raises(WorkspaceError) as error:
+            inspection.inspect("source", artifact, "model")
+        assert str(model) in error.value.message
+        assert "Preview exceeded its 10 s limit" in error.value.message
+    finally:
+        project.close()
+
+
+def test_worker_without_a_reply_names_the_record(monkeypatch):
+    context = Mock()
+    receive = Mock()
+    receive.recv_bytes.side_effect = EOFError
+    context.Pipe.side_effect = [(MagicMock(), Mock()), (receive, MagicMock())]
+    context.Process.return_value = Mock(pid=None)
+    monkeypatch.setattr(inspection, "get_context", lambda _: context)
+    monkeypatch.setattr(inspection, "stop_worker", Mock())
+    reader = inspection.RunReader(closing=Event())
+    try:
+        with pytest.raises(WorkspaceError) as error:
+            reader.open(Path("staged.run.json"), source=Path("study.run.json"))
+        assert (error.value.code, error.value.status) == ("failed", 500)
+        assert "study.run.json" in error.value.message
+        assert "worker exited without a complete reply" in error.value.message
+        assert "staged.run.json" not in error.value.message
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize(
+    ("reader", "name"),
+    [("read_run", "study.run.json"), ("read_plan", "study.plan.json")],
+)
+def test_json_parser_recursion_error_names_the_document(
+    tmp_path, monkeypatch, reader, name
+):
+    import netlab
+
+    source = tmp_path / name
+    source.write_text("{}")
+    monkeypatch.setattr(json, "loads", Mock(side_effect=RecursionError))
+    with pytest.raises(ValueError) as error:
+        getattr(netlab, reader)(source)
+    assert str(source) in str(error.value)
+    assert "nested too deeply" in str(error.value)
+
+
+def test_compare_diagnostic_names_the_original_record(tmp_path, monkeypatch):
+    import netlab
+
+    plan = tmp_path / "plan.json"
+    record = tmp_path / "study.run.json"
+    plan.write_text("{}")
+    record.write_text("{}")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setattr(
+        netlab,
+        "read_plan",
+        lambda *args, **kwargs: SimpleNamespace(
+            source_paths=(), publications=(record,)
+        ),
+    )
+    monkeypatch.setattr(
+        netlab,
+        "compare",
+        lambda plan, records, *, processes: netlab.read_run(records[0]),
+    )
+    monkeypatch.setattr(json, "loads", Mock(side_effect=RecursionError))
+    project = ProjectFiles(tmp_path)
+    try:
+        with pytest.raises(ValueError) as error:
+            inspection._compare(project.artifact((plan.name,)), staging, None)
+        assert str(record) in str(error.value)
+        assert "nested too deeply" in str(error.value)
+        assert str(staging) not in str(error.value)
+    finally:
+        project.close()
 
 
 def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
@@ -180,8 +305,10 @@ def test_incomplete_worker_reply_still_times_out(monkeypatch):
             closing=lambda: False,
             memory=inspection.PROCESS_MEMORY,
             deadline=monotonic() + 0.05,
+            seconds=0.05,
         )
     assert error.value.code == "timeout"
+    assert "0.05 s deadline" in error.value.message
     stop.assert_called_once_with(process)
     receive.recv_bytes.assert_called_once_with(inspection.MAX_VIEW_BYTES)
 
@@ -256,6 +383,9 @@ def test_stalled_frame_reaps_real_child_and_next_open_succeeds(monkeypatch):
             with pytest.raises(WorkspaceError) as error:
                 reader.open(Path("stall.run.json"), source=Path("study.run.json"))
             assert error.value.code == "timeout"
+            assert "study.run.json" in error.value.message
+            assert "60 s deadline" in error.value.message
+            assert "memory" not in error.value.message
             assert confirmed.poll() and confirmed.recv_bytes() == b"partial"
             assert reader._session is None
             assert stopped and all(

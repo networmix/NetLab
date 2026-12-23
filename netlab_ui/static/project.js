@@ -237,12 +237,14 @@ export function mount(root, context) {
   const newModelHint = element("p", { class: "project-muted", hidden: true },
     "Launch NetLab with a writable project folder to create a model.");
   const problem = element("div", { class: "project-error", role: "alert", hidden: true });
+  const folderDepthNotice = element("p", { class: "project-muted", hidden: true });
   let openingRead;
   const cancelOpening = button("Cancel opening", () => openingRead?.abort());
   cancelOpening.hidden = true;
   context.footer.append(cancelOpening);
   const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
     locationDetails, element("div", { class: "project-actions" }, newModel, refreshList), newModelHint, batchColumn, files,
+    folderDepthNotice,
     field("Examples", examples), openExample, problem);
   const fileDisclosure = details("Project files", sidebar);
   fileDisclosure.className = "project-files-disclosure";
@@ -515,6 +517,9 @@ export function mount(root, context) {
     newModelHint.hidden = capability || !project || project.can_create_model == null;
     location.set(project?.location);
     locationDetails.hidden = !project?.location;
+    folderDepthNotice.hidden = !project?.folder_depth_limited;
+    folderDepthNotice.textContent = project?.folder_depth_limited
+      ? `Subfolders beyond the ${project.limits.folder_depth}-level browsing limit are omitted.` : "";
     batchColumn.hidden = !listed.some(file => file.kind === "model" || file.kind === "recipe");
     refreshOptions(examples, "Choose an example",
       new Map((project?.examples ?? []).map(example => [example.id, example.name])));
@@ -999,7 +1004,8 @@ export function mount(root, context) {
       stopWatching();
       job = undefined;
     }
-    const nextFiles = JSON.stringify([data.location, data.files, data.inventory, data.can_create_model, data.examples]);
+    const nextFiles = JSON.stringify([data.location, data.files, data.inventory, data.can_create_model, data.examples,
+      data.folder_depth_limited, data.limits?.folder_depth]);
     const filesChanged = nextFiles !== fileStamp;
     if (filesChanged) {
       fileStamp = nextFiles;

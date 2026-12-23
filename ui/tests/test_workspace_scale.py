@@ -92,7 +92,7 @@ def test_preview_reply_limit_includes_locations_and_provenance(tmp_path, monkeyp
         limit = size - 1
         assert len(dumps(expected["topology"]).encode()) < limit
 
-        def inspect(operation, *values, closing, cancel=None):
+        def inspect(operation, *values, closing, cancel=None, source=None):
             send = Mock()
             _inspection._send_result(
                 send, lambda: _inspection._render(operation, values), limit
@@ -168,6 +168,7 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
         with pytest.raises(WorkspaceError, match="The run record changed") as error:
             workspace.case_view(selector)
         assert error.value.code == "conflict"
+        assert str(saved_run) in error.value.message
         assert reader.closed
         with pytest.raises(WorkspaceError, match="The run record changed"):
             workspace.case_view(selector)
