@@ -570,9 +570,9 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     expect(main.get_by_role("heading", level=2).first).to_have_text(
         "No traffic is lost"
     )
-    # A record of a plain model names no study source, so the way back is the files.
-    page.get_by_role("banner").get_by_role("link", name="Files", exact=True).click()
-    project_files(page).get_by_role("button", name=source.name, exact=True).click()
+    # The one file of these records opens from their answer.
+    page.get_by_role("banner").get_by_role("link", name="Edit study").click()
+    expect(panel.get_by_role("heading", name=source.name, exact=True)).to_be_visible()
     expect(editor).to_contain_text("rate: 7")
 
     record = read_run(publication)
@@ -2194,6 +2194,13 @@ def demo_study(page: Page) -> None:
         expect(summary.get_by_role("rowheader", name=re.compile(name))).to_be_visible(
             timeout=JOB_WAIT
         )
+    # Its records come from three models, so the way back is the list of files.
+    page.get_by_role("banner").get_by_role("link", name="Files", exact=True).click()
+    files = project_files(page)
+    for name in VARIANTS:
+        expect(
+            files.get_by_role("button", name=f"{name}.yaml", exact=True)
+        ).to_be_visible()
 
 
 def main() -> None:
