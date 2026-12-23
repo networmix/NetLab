@@ -263,17 +263,11 @@ def _loss_places(run: TimeRun) -> Iterator[str]:
         yield "{count} more not shown: {volume}".format_map(loss["rest"])
 
 
-def _tunnel_text(tunnel: Mapping[str, Any]) -> str:
-    path = ", ".join(link["link"] for link in tunnel["links"])
-    return f"{tunnel['mesh']} {tunnel['head']} to {tunnel['tail']} over {path}"
-
-
 def _tunnel_lines(run: TimeRun) -> Iterator[str]:
     """Tell what each demand lost and what happened to the tunnels, cycle by cycle."""
-    from .views import _number
+    from .views import _number, controller_text, tunnel_text
 
-    clock = run.controller
-    if clock is None:
+    if run.controller is None:
         return
     unit = run.time_unit
     lost = sorted(run.lost_by_demand.items(), key=lambda row: -row[1].amount)
@@ -283,18 +277,13 @@ def _tunnel_lines(run: TimeRun) -> Iterator[str]:
     if rest := lost[_ROWS:]:
         volume = _number(sum((volume for _, volume in rest), Fraction(0)))
         yield f"{len(rest)} more demands: lost {volume} {run.rate_unit}·{unit}"
-    period, phase = clock["period"].amount, clock["phase"].amount
-    wait = ", the longest wait after a failure at 0" if phase == period else ""
-    yield (
-        f"controller: reads every {_number(period)} {unit}, "
-        f"first at {_number(phase)} {unit}{wait}"
-    )
+    yield f"controller: {controller_text(run.controller)}"
     steps: dict[tuple[str, str], list[str]] = {}
     for event in run.events:
         at = f"{_number(event['instant'].amount)} {unit}: "
         if event["kind"] == "tunnel_down":
             tunnels = steps.setdefault((at, _element_text(event["cause"])), [])
-            tunnels.append(_tunnel_text(event["element"]["tunnel"]))
+            tunnels.append(tunnel_text(event["element"]["tunnel"]))
         elif event["kind"] == "tunnels_installed":
             text = (
                 f"cycle {event['cycle']} of {event['element']['domain']}, read at "

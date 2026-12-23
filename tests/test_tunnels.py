@@ -2,7 +2,9 @@
 
 import json
 import random
+import re
 from fractions import Fraction
+from pathlib import Path
 
 import netlab_model as nm
 import pytest
@@ -28,6 +30,13 @@ def answer(model, **options):
     result = run(model, names="timed", workers=1, **options)
     assert result["timed"].status == "answered", result["timed"].issues
     return result, result["timed"].time_studies[0].runs[-1]
+
+
+WORST = "phase worst: a failure at 0 waits a whole period for a read, the longest wait"
+MEAN = (
+    "phase mean: a failure at 0 waits half a period for a read, the average wait; "
+    "the loss at that wait can differ from the average loss"
+)
 
 
 def lost(timed):
@@ -63,15 +72,64 @@ def test_what_each_class_loses(failure, volumes):
 
 
 @pytest.mark.parametrize(
-    ("phase", "gold"), [(20, 20 * 1070), (15000, 20 * 16050), (30000, 20 * 31050)]
+    ("written", "read", "text"),
+    [
+        ("worst", 30000, WORST),
+        ("mean", 15000, MEAN),
+        (20, 20, "phase given"),
+        # The IGP does not know of the failure at 19. The next read finds it.
+        (19, 30019, "phase given"),
+        (15000, 15000, "phase given"),
+        (30000, 30000, "phase given"),
+    ],
 )
-def test_an_earlier_read_shortens_the_loss(phase, gold):
-    result, timed = answer(backbone({"links": "P1-E1"}, controller_phase=phase))
-    assert lost(timed)[1] == gold
-    line = f"controller: reads every 30000 ms, first at {phase} ms"
-    if phase == 30000:
-        line += ", the longest wait after a failure at 0"
-    assert line in list(_tunnel_lines(timed))
+def test_the_phase_sets_the_loss_and_the_answer_says_who_chose_it(written, read, text):
+    result, timed = answer(backbone({"links": "P1-E1"}, controller_phase=written))
+    assert lost(timed)[1] == 20 * (read + 1050)
+    first = read % 30000 or 30000
+    text = f"reads every 30000 ms, first at {first} ms ({text})"
+    assert f"controller: {text}" in list(_tunnel_lines(timed))
+    clock = timeline_view(result["timed"], 0, 1)["controller"]
+    assert clock["text"] == text
+    assert clock["mode"] == (written if isinstance(written, str) else "given")
+
+
+@pytest.mark.parametrize(("word", "wait"), [("worst", 10000), ("mean", 5000)])
+def test_a_word_for_the_phase_follows_the_period(word, wait):
+    document = yaml.safe_load((MODELS / "backbone_tunnels.yaml").read_text())
+    document["domains"]["wan"]["controller_period"] = 10000
+    document["questions"]["timed"]["controller_phase"] = word
+    _, timed = answer(nm.build_model(document))
+    assert lost(timed)[1] == 20 * (wait + 1050)
+    assert timed.controller["mode"] == word
+
+
+def test_the_documented_average_over_phases(tmp_path, monkeypatch, capsys):
+    text = (Path(__file__).parents[1] / "docs/time_runs.md").read_text("utf-8")
+    text = text[text.index("**The phase.**") :]
+    document = yaml.safe_load((MODELS / "backbone_tunnels.yaml").read_text())
+    document["vars"] = {"phase": "worst"}
+    document["questions"]["timed"]["controller_phase"] = "$phase"
+    (tmp_path / "backbone.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.chdir(tmp_path)
+    (code,), (output, *_) = (
+        re.findall(rf"```{kind}\n(.*?)```", text, re.DOTALL)
+        for kind in ("python", "text")
+    )
+    exec(code, {})
+    assert capsys.readouterr().out == output
+
+
+def test_the_phase_text_holds_for_a_failure_that_is_not_at_zero():
+    document = yaml.safe_load((MODELS / "backbone_tunnels.yaml").read_text())
+    question = document["questions"]["timed"]
+    del question["failures"]
+    question["outages"] = [{"failures": "cut", "start": 10000}]
+    _, timed = answer(nm.build_model(document))
+    # The read at 30000 is 20000 after the failure, not the whole period.
+    assert lost(timed)[1] == 20 * 21050
+    (line,) = [text for text in _tunnel_lines(timed) if "controller" in text]
+    assert line.endswith(f"({WORST})") and "a failure at 0 waits" in line
 
 
 def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
@@ -82,11 +140,10 @@ def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
         "timed: lost 621800 Gb/s·ms, stable from 31050 ms",
         "  gold: lost 621000 Gb/s·ms",
         "  x1: lost 800 Gb/s·ms",
-        "  controller: reads every 30000 ms, first at 30000 ms, "
-        "the longest wait after a failure at 0",
+        f"  controller: reads every 30000 ms, first at 30000 ms ({WORST})",
         "  0 ms: link P1-E1 broke "
         "wan/bulk E1 to R over P1-E1, R-P1; "
-        "wan/gold E1 to R over P1-E1, R-P1; "
+        "wan/gold E1 to R over P1-E1, R-P1, weight 2; "
         "wan/gold R to E1 over R-P1, P1-E1",
         "  31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3",
         "  out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0",
@@ -100,6 +157,7 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
         "period": Quantity(30000, "ms"),
         "delay": Quantity(1000, "ms"),
         "phase": Quantity(30000, "ms"),
+        "mode": "worst",
     }
     view = json.loads(json.dumps(timeline_view(result["timed"], 0, 1)))
     assert view["controller"]["phase"]["exact"] == "30000/1"
@@ -109,6 +167,9 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
         "wan/gold",
         "wan/gold",
     ]
+    assert down[0]["text"] == {"tunnel": "wan/bulk E1 to R over P1-E1, R-P1"}
+    assert len(cycle["text"]["removed"]) == 4
+    assert cycle["text"]["added"][-1] == "wan/gold R to E1 over R-P2, P2-E1, weight 2"
     assert (cycle["kind"], cycle["cycle"]) == ("tunnels_installed", 1)
     assert cycle["read"]["exact"] == "30000/1"
     gold = cycle["added"][-1]

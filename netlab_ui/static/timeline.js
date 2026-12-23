@@ -36,11 +36,6 @@ function taskText(task) {
   return `${maintenance} · ${name} ${evidenceText(target)}`;
 }
 
-function tunnelText({ mesh, head, tail, links, weight }) {
-  const path = links.map(({ link }) => link).join(", ");
-  return `${mesh} · ${head} to ${tail} over ${path}${weight === 1 ? "" : ` · weight ${weight}`}`;
-}
-
 const evidenceFacts = value => Object.entries(value).map(([field, item]) => [words(field), evidenceText(item)]);
 
 function facts(entries) {
@@ -102,8 +97,7 @@ function eventDetails(event) {
   if (event.position != null) entries.push(["Position", String(event.position)]);
   if (event.element != null) {
     const task = event.element.task;
-    const { tunnel } = event.element;
-    entries.push(tunnel != null ? ["Tunnel", tunnelText(tunnel)]
+    entries.push(event.text?.tunnel != null ? ["Tunnel", event.text.tunnel]
       : task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
   }
   if (event.cause && typeof event.cause === "object" && !Array.isArray(event.cause)) {
@@ -117,7 +111,7 @@ function eventDetails(event) {
   }
   if (event.cycle != null) entries.push(["Cycle", String(event.cycle)], ["Read at", exactText(event.read)]);
   for (const field of ["removed", "added"]) {
-    if (event[field] != null) entries.push([words(field), event[field].map(tunnelText).join("; ") || "None"]);
+    if (event.text?.[field] != null) entries.push([words(field), event.text[field].join("; ") || "None"]);
   }
   for (const [effect, group] of Object.entries(event.change ?? {})) {
     if (effect === "drained" && group && typeof group === "object") {
@@ -320,11 +314,7 @@ function timelineView(view, study, signal, { confirmed, link, place, runName, re
     ...(view.convergence == null ? [] : [["Certified stable from", instantText(view.convergence)]]),
     [words(view.weight_kind), exactText(view.weight)],
   ];
-  if (view.controller != null) {
-    const { period, phase } = view.controller;
-    const worst = period.exact === phase.exact ? ", the longest wait after a failure at 0" : "";
-    overview.push(["Controller", `Reads every ${exactText(period)}, first at ${exactText(phase)}${worst}`]);
-  }
+  if (view.controller != null) overview.push(["Controller", view.controller.text]);
   if (view.complete === false) overview.push(["Coverage", "Partial window"]);
   if (ref.control) overview.push(["Realization", "Control"]);
   if (ref.occurrence != null) overview.push(["Occurrence", String(ref.occurrence)]);

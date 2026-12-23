@@ -1233,17 +1233,18 @@ class TimeRun:
         return {name: Quantity(volume, unit) for name, volume in volumes.items()}
 
     @property
-    def controller(self) -> Mapping[str, Quantity] | None:
+    def controller(self) -> Mapping[str, Quantity | str] | None:
         """The clock of the controller of tunnels, or None for a run without meshes.
 
         ``period`` is the time between its reads, ``phase`` the first read after
-        zero and ``delay`` the time until routers have the answer.
+        zero and ``delay`` the time until routers have the answer. ``mode`` says how
+        the question chose the phase: ``worst``, ``mean`` or ``given`` for a number.
         """
         clock = self._row["run"].get("controller")
         if clock is None:
             return None
         return {
-            name: Quantity(Fraction(value), self.time_unit)
+            name: value if name == "mode" else Quantity(Fraction(value), self.time_unit)
             for name, value in clock.items()
         }
 

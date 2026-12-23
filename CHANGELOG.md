@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Tunnels**: `loss_over_time` questions run on backbones with `centralized_te` meshes. NetGraph places the tunnels as their controller, every 30 s by default. The answer gives each demand's loss, the tunnels that broke, the cycle that replaced them and the phase of the controller, which is the worst case by default. See [Run a backbone with tunnels](docs/time_runs.md#run-a-backbone-with-tunnels).
+- **Tunnels**: `loss_over_time` questions run on backbones with `centralized_te` meshes. NetGraph places the tunnels as their controller, every 30 s by default. The answer gives each demand's loss, the tunnels that broke, the cycle that replaced them and when the controller reads: `controller_phase` is `worst` by default, `mean` or a time, and the answer repeats which. See [Run a backbone with tunnels](docs/time_runs.md#run-a-backbone-with-tunnels).
 
 ### Changed
 

@@ -101,6 +101,43 @@ def json_value(value: object) -> Any:
     raise ValueError(f"Unsupported JSON view value: {type(value).__name__}")
 
 
+_PHASES = {
+    "worst": "phase worst: a failure at 0 waits a whole period for a read, the longest wait",
+    "mean": "phase mean: a failure at 0 waits half a period for a read, the average wait; "
+    "the loss at that wait can differ from the average loss",
+    "given": "phase given",
+}
+
+
+def controller_text(clock: Mapping[str, Quantity | str]) -> str:
+    """Tell when the controller of ``TimeRun.controller`` reads and who chose it."""
+    period, phase = (cast(Quantity, clock[name]) for name in ("period", "phase"))
+    return (
+        f"reads every {_number(period.amount)} {period.unit}, "
+        f"first at {_number(phase.amount)} {phase.unit} "
+        f"({_PHASES[cast(str, clock['mode'])]})"
+    )
+
+
+def tunnel_text(tunnel: Mapping[str, Any]) -> str:
+    """Name a tunnel of a time event by its mesh, ends, path and weight."""
+    path = ", ".join(link["link"] for link in tunnel["links"])
+    weight = "" if tunnel["weight"] == 1 else f", weight {tunnel['weight']}"
+    return f"{tunnel['mesh']} {tunnel['head']} to {tunnel['tail']} over {path}{weight}"
+
+
+def _tunnel_texts(event: Mapping[str, Any]) -> dict:
+    """The tunnels of an event as text, beside the records they come from."""
+    texts = {
+        name: [tunnel_text(tunnel) for tunnel in event[name]]
+        for name in ("removed", "added")
+        if name in event
+    }
+    if tunnel := (event.get("element") or {}).get("tunnel"):
+        texts["tunnel"] = tunnel_text(tunnel)
+    return {"text": texts} if texts else {}
+
+
 def _coordinate(value: Any) -> dict:
     if value is not None and type(value) not in (str, bool, int, float):
         raise ValueError(f"Unsupported coordinate: {type(value).__name__}")
@@ -1136,7 +1173,9 @@ def timeline_view(
             "lost",
             "convergence",
         ),
-        "controller": json_value(run.controller),
+        "controller": None
+        if run.controller is None
+        else {**json_value(run.controller), "text": controller_text(run.controller)},
         "delivery": _reading("not_requested")
         if delivery is None
         else {
@@ -1188,6 +1227,7 @@ def timeline_view(
                     "removed",
                     "added",
                 ),
+                **_tunnel_texts(event),
                 **(
                     {"reason": _time_reason(event["reason"], rate_unit)}
                     if "reason" in event
