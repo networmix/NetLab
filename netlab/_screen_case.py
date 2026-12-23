@@ -7,7 +7,14 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
 
-from ._screen_data import CaseRef, Object, Reading
+from ._screen_data import (
+    CaseRef,
+    Object,
+    Reading,
+    source_view,
+    study_source_fact,
+    time_causes,
+)
 from ._screen_study import ScreenConflict, _key, _quantity
 from .results import Case, Quantity, Run, TimeRun
 from .views import RunExplorer, _number
@@ -255,6 +262,7 @@ def record_case_view(
     common = dict(
         status="ready",
         snapshot=snapshot,
+        source=source_view(study_source_fact(run)),
         title=title,
         variant=variant,
         seed=run.coordinates.get("seed"),
@@ -317,7 +325,7 @@ def record_case_view(
         total_demands = len(by_demand)
         case_data = [
             (
-                row.control or not row.causes,
+                not time_causes(row._row),
                 row.weight_kind,
                 Fraction(row.weight),
                 row.lost,

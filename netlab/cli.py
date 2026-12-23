@@ -686,7 +686,7 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     from ._screen_data import summarize
-    from ._screen_study import ScreenStudy
+    from ._screen_study import ScreenConflict, ScreenStudy, plan_screen_report
     from .plan import read_plan
     from .run_record import read_run
     from .views import case_screen_view, study_view, table_view
@@ -694,27 +694,19 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     request = json.loads(args.request.read_bytes())
     if not isinstance(request, dict):
         raise ValueError("A screen request is a JSON object")
-    report, expected = {}, None
+    report, expected, receipts = {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
-        report = {
-            key: plan.report[key]
-            for key in (
-                "axis",
-                "baseline",
-                "placement",
-                "failure_study",
-                "bw_levels",
-                "metrics",
-            )
-            if key in plan.report
-        }
+        report = plan_screen_report(plan, args.plan.resolve().parent.name)
         expected = tuple(job.row for job in plan.rows)
-        report["title"] = args.plan.parent.name
+        receipts = plan.receipts
     rows = []
     records = {}
     for path in args.runs:
-        summary = summarize(read_run(path))
+        run = read_run(path)
+        if receipts is not None and receipts.get(run.row) != run.content_sha256:
+            raise ScreenConflict(f"{path}: the record does not match the plan receipt")
+        summary = summarize(run, report=report)
         rows.append(summary)
         records[summary.revision] = path
     study = ScreenStudy.from_rows(rows, expected=expected, report=report)
@@ -727,6 +719,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
             nonlocal retained
             if retained is None or retained.content_sha256 != revision:
                 retained = read_run(records[revision])
+                if retained.content_sha256 != revision:
+                    raise ScreenConflict("The selected record changed")
             return retained
 
         view = case_screen_view if args.screen == "case" else table_view

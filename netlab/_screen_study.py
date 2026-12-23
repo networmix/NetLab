@@ -10,7 +10,7 @@ from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from statistics import median
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._screen_data import (
     DISPLAY,
@@ -21,9 +21,14 @@ from ._screen_data import (
     Reading,
     ScreenRow,
     Unit,
+    shared_source,
+    source_view,
     summarize,
 )
 from .results import Run
+
+if TYPE_CHECKING:
+    from .plan import StudyPlan
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
 OPPOSITE = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}
@@ -49,14 +54,53 @@ def screen_snapshot(
     return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
 
 
-def screen_title(report: Mapping[str, Any], question: str | None) -> str:
-    return report.get("title") or question or "Study"
+def screen_report(report: Mapping[str, Any]) -> Object:
+    return {
+        key: report[key]
+        for key in (
+            "metrics",
+            "axis",
+            "baseline",
+            "placement",
+            "failure_study",
+            "bw_levels",
+            "max_scale",
+            "max_scale_study",
+            "reliable_bw_level",
+            "loss_over_time",
+            "time_study",
+            "claims",
+            "family",
+            "significance",
+        )
+        if key in report
+    }
+
+
+def plan_screen_report(plan: StudyPlan, title: str) -> Object:
+    return {
+        **screen_report(plan.report),
+        "title": title,
+        "coordinates": {job.row: job.coordinates for job in plan.rows},
+    }
+
+
+def screen_title(
+    report: Mapping[str, Any], question: str | None, rows: Sequence[str]
+) -> str:
+    return report.get("title") or (rows[0] if len(rows) == 1 else question or "Study")
 
 
 def screen_variant(row: str, coordinates: Mapping[str, Any], axis: str | None) -> Any:
     if axis is not None:
         return coordinates.get(axis)
     return {key: value for key, value in coordinates.items() if key != "seed"} or row
+
+
+def variant_label(variant: Any) -> str:
+    if isinstance(variant, dict):
+        return " · ".join(f"{key} {value}" for key, value in variant.items())
+    return str(variant)
 
 
 class ScreenConflict(ValueError):
@@ -108,7 +152,7 @@ class ScreenStudy:
     ) -> ScreenStudy:
         """Prepare data for a study from checked run records in plan order."""
         return cls.from_rows(
-            tuple(map(summarize, runs)),
+            tuple(summarize(run, report=report) for run in runs),
             expected=expected,
             report=report,
             running=running,
@@ -127,6 +171,10 @@ class ScreenStudy:
             "total": len(self.expected),
             "running": self.running,
         }
+
+    @property
+    def source(self) -> Object | None:
+        return source_view(shared_source([row.source for row in self.rows]))
 
     @property
     def axes(self) -> list[Object]:
@@ -413,6 +461,7 @@ def _attribution(
     groups: Counter[tuple[str, ...]] = Counter()
     unknown = Fraction()
     participant: dict[str, Object] = {}
+    exposed: Counter[str] = Counter()
     worst: dict[str, tuple[Reading, CaseRef]] = {}
     total = sum((row.weight for row in rows), Fraction())
     filters = _past_filters(rows, limits)
@@ -429,10 +478,13 @@ def _attribution(
             kinds = _kinds(causes)
             if past:
                 groups[kinds] += weight
-            if focus is None or list(kinds) != focus["kinds"]:
+            if focus is None:
                 continue
             for cause in causes:
                 key = _key(cause)
+                exposed[key] += weight
+                if list(kinds) != focus["kinds"] or not past:
+                    continue
                 part = participant.setdefault(
                     key,
                     {
@@ -441,31 +493,29 @@ def _attribution(
                         "label": _cause_label(cause),
                         "alone": Fraction(),
                         "with_others": Fraction(),
-                        "exposed": Fraction(),
                         "past": Fraction(),
                     },
                 )
                 part["alone" if len(indices) == 1 else "with_others"] += weight
-                part["exposed"] += weight
-                if past:
-                    part["past"] += weight
-                    reading = row.readings.get(metric)
-                    if reading is None or reading.value is None:
-                        continue
-                    previous = worst.get(key)
-                    if previous is None or (
-                        lt if metric in {"delivery", "scale"} else gt
-                    )(reading.value, previous[0].value):
-                        worst[key] = reading, row.ref
+                part["past"] += weight
+                reading = row.readings.get(metric)
+                if reading is None or reading.value is None:
+                    continue
+                previous = worst.get(key)
+                if previous is None or (lt if metric in {"delivery", "scale"} else gt)(
+                    reading.value, previous[0].value
+                ):
+                    worst[key] = reading, row.ref
     part_rows = []
     for key, row in participant.items():
-        fields = ("alone", "with_others", "exposed", "past")
+        fields = ("alone", "with_others", "past")
         reading, ref = worst.get(key, (None, None))
         part_rows.append(
             {
                 **row,
                 **{name: _quantity(row[name]) for name in fields},
-                "past_share": _share(row["past"], row["exposed"]),
+                "exposed": _quantity(exposed[key]),
+                "past_share": _share(row["past"], exposed[key]),
                 "worst": {
                     "label": METRICS[metric],
                     "value": reading.view(),
@@ -527,7 +577,7 @@ def _attribution(
             focused = dict(
                 cell(kinds, groups[kinds]),
                 focus=focus,
-                rows=[row for row in part_rows if Fraction(row["past"]["exact"])],
+                rows=part_rows,
             )
             focused["status"] = "ready"
     return cells, focused, unknown
@@ -579,6 +629,7 @@ def study_view(
     limit: int | None = None,
 ) -> Object:
     """Project exact weighted step curves and links to their underlying cases."""
+    from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view
 
     study.verify(snapshot)
@@ -618,14 +669,14 @@ def study_view(
 
     selected = list(study.select(selection, axis, baseline=True))
     observations = [row for _, _, _, row in selected if row.basis != "control"]
-    open_case = next(
-        (
-            row.ref.view()
-            for _, _, _, row in selected
-            if row.healthy and row.study is None
-        ),
-        None,
-    )
+    open_case = None
+    if len(study.expected) == 1 and len(study.rows) == 1 and selected:
+        question = selected[0][3].ref.question
+        siblings = [
+            row for row in study.rows[0].observations if row.ref.question == question
+        ]
+        if len(siblings) == 1 and siblings[0].healthy and siblings[0].study is None:
+            open_case = siblings[0].ref.view()
     timed = bool(observations and all(row.ref.timed for row in observations))
     available = {key for row in observations for key in row.readings}
     if metric is None:
@@ -634,7 +685,7 @@ def study_view(
             "delivery",
         )
     metric = {"area": "delivery"}.get(metric, metric)
-    if metric not in (*METRICS, "capex", "power"):
+    if metric not in (*METRICS, "capex", "power", "alpha_star"):
         raise ValueError("Unknown screen metric")
     distributed = metric in METRICS
     if limits is None:
@@ -695,11 +746,7 @@ def study_view(
             key,
             dict(
                 key=variant,
-                label=variant
-                if isinstance(variant, str)
-                else " · ".join(map(str, variant.values()))
-                if isinstance(variant, dict)
-                else str(variant),
+                label=variant_label(variant),
                 baseline=study.is_baseline(variant),
                 coordinates={
                     key: value
@@ -716,11 +763,14 @@ def study_view(
         variants[key]["issues"].extend(row.issues)
 
     per_variant: dict[tuple[str, str], list[Observation]] = defaultdict(list)
-    for _, variant, seed, row in selected:
+    per_run: dict[str, list[Observation]] = defaultdict(list)
+    for run, variant, seed, row in selected:
         if row.basis == "control":
             continue
         tag = _key(variant)
         per_variant[tag, row.weight_kind].append(row)
+        if axis is not None and "baseline" in study.report:
+            per_run[run.row].append(row)
         for group, coordinate in (
             (("variant", None), ("seed", seed))
             if seed is not None
@@ -878,6 +928,10 @@ def study_view(
                 note=(
                     "mean, median of seeds"
                     if key == "delivery" and pooled
+                    else "mean of runs"
+                    if key == "loss" and timed
+                    else "mean of draws"
+                    if key in {"loss", "p99"}
                     else _METRIC_NOTES[key]
                 ),
             )
@@ -894,6 +948,13 @@ def study_view(
     )
     if "cost_power" in study.report.get("metrics", ()):
         cost_selection["cost_normalization"] = "healthy_delivery"
+    readings = {
+        name: {
+            "area" if key == "delivery" else key: entry["value"]
+            for key, entry in _variant_values(study.snapshot, {}, rows).items()
+        }
+        for name, rows in per_run.items()
+    }
     cost = cost_view(study, cost_selection)
     if cost["status"] == "ready":
         for key, label in (("capex", "CAPEX"), ("power", "Power")):
@@ -903,6 +964,8 @@ def study_view(
                 else cost_view(study, {**cost_selection, "cost_metric": key})
             )
             by_key = {_key(item["variant"]): item for item in priced["variants"]}
+            for item in priced["runs"]:
+                readings.setdefault(item["row"], {})[key] = item["total"]
             unit = next((item["total"]["unit"] for item in by_key.values()), None)
             metrics.append(
                 dict(
@@ -922,10 +985,24 @@ def study_view(
                         bounds=item["bounds"],
                         table_query=item["bounds"][0]["table_query"],
                     )
+    claims = apply_plan_claims(study, variants, selection, axis, readings)
+    apply_value_ratios(study, variants, axis, readings)
+    if any("alpha_star" in item["values"] for item in variants.values()):
+        metrics.append(
+            dict(
+                key="alpha_star",
+                label="α*",
+                unit=None,
+                distribution=None,
+                display="ratio",
+                note="median of seeds" if pooled else "",
+            )
+        )
     return dict(
         status=status,
         snapshot=study.snapshot,
-        title=screen_title(study.report, selection.get("question")),
+        source=study.source,
+        title=screen_title(study.report, selection.get("question"), study.expected),
         selection=selection,
         choices=list(choices.values()),
         open_case=open_case,
@@ -952,4 +1029,5 @@ def study_view(
         failure_kinds=groups,
         participants=participants,
         cost=cost,
+        claims=claims,
     )

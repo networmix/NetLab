@@ -258,26 +258,15 @@ def _render(operation: str, values: tuple) -> dict:
     views = import_module("netlab.views")
     if operation == "plan":
         from netlab import read_plan
+        from netlab._screen_study import plan_screen_report
 
         artifact, staging = values
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
         result = views.plan_view(plan)
-        report = plan.report
         screen = {
-            "report": {
-                key: report[key]
-                for key in (
-                    "axis",
-                    "baseline",
-                    "placement",
-                    "failure_study",
-                    "bw_levels",
-                    "metrics",
-                )
-                if key in report
-            },
+            "report": plan_screen_report(plan, artifact.path.parent.name),
             "records": [
                 (job.row, str(path), plan.receipts.get(job.row), job.coordinates)
                 for job, path in zip(plan.rows, plan.publications, strict=True)
@@ -324,8 +313,12 @@ def _screen(operation: str, values: tuple) -> dict:
 
     try:
         if operation == "screen_summary":
-            run, file_sha256 = checked(*args)
-            return {**pack_summary(summarize(run)), "_file_sha256": file_sha256}
+            artifact, revision, receipt, report = args
+            run, file_sha256 = checked(artifact, revision, receipt)
+            return {
+                **pack_summary(summarize(run, report=report)),
+                "_file_sha256": file_sha256,
+            }
         action, request, rows, expected, report, running, artifacts = args
         study = ScreenStudy.from_rows(
             tuple(map(unpack_summary, rows)),

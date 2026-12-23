@@ -32,6 +32,16 @@ def summarize_cost(run: Run) -> Object | None:
         "optics": "Optics",
         "physical": "Physical",
     }
+    links = run.model.links
+    kinds = defaultdict(set)
+    declared = links.effective("attrs.kind").value.decode(range(len(links)))
+    for address, kind in zip(links.addresses, declared, strict=True):
+        kinds[address].add(kind if isinstance(kind, str) and kind else None)
+    by_address = {
+        address: next(iter(values))
+        for address, values in kinds.items()
+        if len(values) == 1
+    }
     return {
         "totals": {"capex": Fraction(priced.capex), "power": Fraction(priced.power)},
         "parts": [
@@ -40,6 +50,9 @@ def summarize_cost(run: Run) -> Object | None:
                 "label": labels[part.kind]
                 if part.address is None
                 else f"{labels[part.kind]} · {part.address}",
+                "link_kind": by_address.get(part.address)
+                if part.kind == "optics"
+                else None,
                 "capex": Fraction(part.capex),
                 "power": Fraction(part.power),
             }
@@ -48,11 +61,30 @@ def summarize_cost(run: Run) -> Object | None:
     }
 
 
-def _cost_runs(study: ScreenStudy, selection: Object) -> Iterator[Object]:
+def _coalesce_optics(parts: list[Object]) -> list[Object]:
+    grouped = {}
+    for part in parts:
+        kind = part.get("link_kind")
+        key = ("optics", "kind", kind) if kind is not None else tuple(part["item"])
+        if key in grouped:
+            for metric in ("capex", "power"):
+                grouped[key][metric] += part[metric]
+        elif kind is not None:
+            grouped[key] = {**part, "item": list(key), "label": f"Optics · {kind}"}
+        else:
+            grouped[key] = part
+    return list(grouped.values())
+
+
+def _cost_runs(
+    study: ScreenStudy, selection: Object, *, group_optics: bool = False
+) -> Iterator[Object]:
     axis = study.axis(selection.get("axis"))
     rows = {
         row.row: (row, variant, seed)
-        for row, variant, seed, _ in study.select(selection, axis)
+        for row, variant, seed, _ in study.select(
+            selection, axis, baseline=group_optics
+        )
     }
     question = study.report.get("placement") or selection.get("question")
     default = (
@@ -93,9 +125,12 @@ def _cost_runs(study: ScreenStudy, selection: Object) -> Iterator[Object]:
             if not divisor.value:
                 return Reading(None, reason="healthy-delivery-unavailable")
             return Reading(
-                value / divisor.value, (name or "cost", unit) if unit else name
+                value / divisor.value, f"{name or 'cost'} per {unit}" if unit else name
             )
 
+        parts = row.cost["parts"]
+        if group_optics:
+            parts = _coalesce_optics(parts)
         yield dict(
             id=row.row,
             row=row.row,
@@ -106,7 +141,7 @@ def _cost_runs(study: ScreenStudy, selection: Object) -> Iterator[Object]:
                     **part,
                     **{key: amount(part[key], key) for key in ("capex", "power")},
                 }
-                for part in row.cost["parts"]
+                for part in parts
             ],
             totals={
                 key: amount(value, key) for key, value in row.cost["totals"].items()
@@ -114,7 +149,9 @@ def _cost_runs(study: ScreenStudy, selection: Object) -> Iterator[Object]:
             table_query={
                 "table": "cost",
                 "snapshot": study.snapshot,
-                "selection": selection,
+                "selection": {**selection, "variants": [variant], "coordinates": {}}
+                if group_optics and study.is_baseline(variant)
+                else selection,
                 "filters": [{"key": "row", "op": "eq", "value": row.row}],
             },
         )
@@ -138,7 +175,7 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
     metric = selection.get("cost_metric", "capex")
     if metric not in {"capex", "power"}:
         raise ValueError("Choose cost or power")
-    runs = list(_cost_runs(study, selection))
+    runs = list(_cost_runs(study, selection, group_optics=True))
     variants: dict[str, list[Object]] = defaultdict(list)
     for run in runs:
         if run["totals"][metric].value is not None:
@@ -166,6 +203,7 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
         metric=metric,
         runs=[
             dict(
+                row=run["row"],
                 variant=run["variant"],
                 seed=run["seed"],
                 total=run["totals"][metric].view(),

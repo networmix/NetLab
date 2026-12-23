@@ -2488,12 +2488,13 @@ def case_screen_view(
     if row is None:
         raise ScreenConflict("The selected record changed")
     run = load(row.revision)
-    return record_case_view(
+    result = record_case_view(
         run,
         RunExplorer(run),
         ref=ref,
         snapshot=study.snapshot,
-        title=screen_title(study.report, ref["question"]),
+        title=screen_title(study.report, ref["question"], study.expected),
         variant=study.variant(row, study.axis(None)),
         **options,
     )
+    return {**result, "progress": study.progress}
