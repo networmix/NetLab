@@ -7,6 +7,7 @@ import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -936,19 +937,39 @@ def _row_limit(max_rows: int | None) -> _RowLimit:
     return {} if max_rows is None else {"max_rows": max_rows}
 
 
-def _checked_model(provenance: dict, max_rows: int | None = None) -> Model:
+@dataclass(frozen=True, slots=True)
+class _CheckedModel:
+    document: str
+    max_rows: int | None
+    model: Model
+
+
+def _checked_model(
+    provenance: dict,
+    max_rows: int | None = None,
+    *,
+    checked: _CheckedModel | None = None,
+    name: str = "<published model>",
+) -> Model:
     from netlab_model import build_model, read_document, view_digest
 
     data = provenance["model"]
-    if not isinstance(data, dict) or not isinstance(data.get("document"), str):
+    if not isinstance(data, dict) or not isinstance(text := data.get("document"), str):
         raise ValueError("provenance.model.document must be text")
     with _located("provenance.model.document"):
-        document = data["document"].encode("utf-8")
+        document = text.encode("utf-8")
         if _digest(document) != data.get("sha256"):
             raise ValueError("does not match provenance.model.sha256")
-        model = build_model(
-            read_document(document, name="<published model>"), **_row_limit(max_rows)
-        )
+        if (
+            checked is not None
+            and checked.document == text
+            and checked.max_rows == max_rows
+        ):
+            model = checked.model
+        else:
+            model = build_model(
+                read_document(document, name=name), **_row_limit(max_rows)
+            )
     if view_digest(model) != data.get("view_digest"):
         raise ValueError("provenance.model.view_digest does not match the model")
     return model
@@ -1390,6 +1411,8 @@ def _check_answers(
 
 def _check_record(
     record: dict,
+    *,
+    checked: _CheckedModel | None = None,
 ) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
     from netlab_model import question_order
 
@@ -1440,7 +1463,7 @@ def _check_record(
             raise ValueError("build.status must be completed for a completed run")
         final_step = _check_build(build)
     model = (
-        _checked_model(provenance, record["settings"].get("max_rows"))
+        _checked_model(provenance, record["settings"].get("max_rows"), checked=checked)
         if "model" in provenance
         else None
     )
@@ -1607,14 +1630,16 @@ def _content_digest(record: dict) -> str:
     ).hexdigest()
 
 
-def _seal_record(record: dict) -> Run:
+def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
     """Check new producer evidence, seal it and transfer ownership to the Run."""
     from .results import _from_record
 
     try:
         with _located(f"Record {record.get('row')!r}"):
             _set_form(record)
-            model, complete, timed, outputs, time_outputs = _check_record(record)
+            model, complete, timed, outputs, time_outputs = _check_record(
+                record, checked=checked
+            )
             record["reuse_key"] = _reuse_key(record, complete, timed)
             record["content_sha256"] = _content_digest(record)
             return _from_record(record, model, outputs, time_outputs)
@@ -1655,13 +1680,42 @@ def _json_float(text: str) -> float:
     return value
 
 
-def read_run(path: str | Path) -> Run:
-    """Open and verify a run using only its published evidence."""
+def _read_record(path: str | Path) -> dict:
     with _located(str(path)):
-        record = json.loads(
+        return json.loads(
             Path(path).read_text(encoding="utf-8"),
             object_pairs_hook=_json_object,
             parse_float=_json_float,
             parse_constant=_json_float,
         )
+
+
+def _read_published(path: Path, row: str, receipt: str) -> Run:
+    """Open a row already checked by the worker for this batch."""
+    from .results import _from_record
+
+    record = _read_record(path)
+    with _located(str(path)):
+        if (
+            not isinstance(record, dict)
+            or record.get("row") != row
+            or record.get("content_sha256") != receipt
+            or _content_digest(record) != receipt
+        ):
+            raise ValueError("run does not match its publication receipt")
+        outputs, time_outputs = _check_settings(record)
+        time_outputs = _check_load_selection(record, time_outputs)
+        provenance = record.get("provenance", {})
+        model = (
+            _checked_model(provenance, record["settings"].get("max_rows"))
+            if "model" in provenance
+            else None
+        )
+        return _from_record(record, model, outputs, time_outputs)
+
+
+def read_run(path: str | Path) -> Run:
+    """Open and verify a run using only its published evidence."""
+    record = _read_record(path)
+    with _located(str(path)):
         return _decode_record(record)

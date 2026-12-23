@@ -668,7 +668,11 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
             [rows[0], unplanned], {**records, "11": without_report}, report=report
         )
     for flags in ({"residual": True}, {"reference_cost": False}):
-        changed_job = replace(variant, outputs=Outputs(**{**variant.outputs, **flags}))
+        changed_job = replace(
+            variant,
+            output=tmp_path / "changed-settings.json",
+            outputs=Outputs(**{**variant.outputs, **flags}),
+        )
         changed = run_jobs([changed_job])["11"]
         assert changed.status == "completed", changed.issues
         with pytest.raises(ValueError, match="'11' was run with other settings"):

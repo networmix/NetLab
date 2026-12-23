@@ -203,6 +203,11 @@ no reuse key.
 
 ## Choose how to publish
 
+A batch keeps each published path, its status and receipt. Indexing the batch
+opens that row. If the file was removed or replaced, opening the row raises
+an error. Keep a `Run` returned by indexing if you need it after replacing
+the output file.
+
 `run_jobs` and `write_plan` take a keyword-only boolean `overwrite`.
 The default, `True`, atomically replaces an existing eligible
 destination. Pass `overwrite=False` to publish only to unused names.

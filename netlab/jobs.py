@@ -41,6 +41,8 @@ from .run_record import (
     PublicationError,
     _check_build_inputs,
     _check_build_steps,
+    _checked_model,
+    _CheckedModel,
     _content_digest,
     _digest,
     _row_limit,
@@ -403,7 +405,10 @@ def _table_inputs(
 
 
 def _run_job(
-    job: ModelJob, *, remember_model: Callable[[str, str], None] | None = None
+    job: ModelJob,
+    *,
+    checked: _CheckedModel | None = None,
+    source_files: list[dict] | None = None,
 ) -> _JobRecord:
     from .inputs import _AccessError, _located
 
@@ -415,7 +420,11 @@ def _run_job(
 
         from .results import _normalize_static_outputs, _written_loads
 
-        model, document, source_files = _prepare_model(job)
+        if checked is None:
+            model, document, source_files = _prepare_model(job)
+        else:
+            model, document = checked.model, checked.document
+            assert source_files is not None
         names = _source_names(model.sources, source_files)
         document_digest = _digest(document.encode("utf-8"))
         if job.build_steps:
@@ -429,8 +438,6 @@ def _run_job(
                     ),
                 )
         digest = view_digest(model)
-        if remember_model is not None:
-            remember_model(document, digest)
         provenance.update(
             model={
                 "document": document,
@@ -1178,7 +1185,9 @@ def _prebuilt(job: ModelJob) -> dict:
     }
 
 
-def _seal_job(job: ModelJob, record: _JobRecord) -> Run:
+def _seal_job(
+    job: ModelJob, record: _JobRecord, *, checked: _CheckedModel | None = None
+) -> Run:
     if job.build_steps and "model" in record.get("provenance", {}):
         record["build"] = _prebuilt(job)
     if record["status"] == "completed":
@@ -1209,7 +1218,7 @@ def _seal_job(job: ModelJob, record: _JobRecord) -> Run:
             record["reuse_refusal"] = "; ".join(reasons)
         packages = {**build_packages, **packages}
         record["provenance"] = {**record["provenance"], "packages": packages}
-    return _seal_record(record)
+    return _seal_record(record, checked=checked)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1223,10 +1232,10 @@ class _InvalidPublication:
 
 
 def _finish_worker_record(
-    job: ModelJob, record: _JobRecord
+    job: ModelJob, record: _JobRecord, checked: _CheckedModel | None = None
 ) -> _SealedJob | _InvalidPublication:
     try:
-        _seal_job(job, record)
+        _seal_job(job, record, checked=checked)
     except PublicationError as error:
         return _InvalidPublication(str(error))
     return _SealedJob(record)
@@ -1248,11 +1257,19 @@ def _solve_and_seal(
     info: dict | None,
     places: dict | None,
     expected: dict | None,
+    source_files: list[dict] | None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _restore_places
 
     start = perf_counter()
-    record = solve(job)
+    checked = None
+    if expected is not None and source_files is not None:
+        name = str(job.model) if isinstance(job.model, Path) else "<records#1>"
+        model = _checked_model({"model": expected}, job.max_rows, name=name)
+        checked = _CheckedModel(expected["document"], job.max_rows, model)
+        record = solve(job, checked=checked, source_files=source_files)
+    else:
+        record = solve(job)
     record["duration"] = perf_counter() - start
     if info is not None:
         record["build"] = {**info, "status": "completed"}
@@ -1268,7 +1285,7 @@ def _solve_and_seal(
         _with_prepared_model(record, expected)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    return _finish_worker_record(job, record)
+    return _finish_worker_record(job, record, checked)
 
 
 def _publish(
@@ -1308,22 +1325,47 @@ def _publish(
                     reported = provenance["input_files"] + record.get("build", {}).get(
                         "input_files", []
                     )
-                    if any(fact not in frozen for fact in reported):
+                    sources = [
+                        {
+                            "path": str(path),
+                            "kind": "library" if field == "libraries" else field,
+                            **({"input": int(index[0])} if field == "results" else {}),
+                        }
+                        for path, (field, *index) in _source_paths(job)
+                        if field != "build_input_files"
+                    ]
+                    actual_sources = [
+                        {key: value for key, value in fact.items() if key != "sha256"}
+                        for fact in provenance["input_files"]
+                    ]
+                    if sources != actual_sources or any(
+                        fact not in frozen for fact in reported
+                    ):
                         raise PublicationError(
                             f"Worker result for row {job.row!r} has different input files"
                         )
                 expected = provenance["packages"]
+                build_packages = record.get("build", {}).get("packages", {})
+                if any(
+                    expected.get(name) != identity
+                    for name, identity in build_packages.items()
+                ):
+                    raise PublicationError(
+                        f"Worker result for row {job.row!r} used different build package identities"
+                    )
                 problems = recheck_run_packages(expected)
                 if problems:
                     raise PublicationError("; ".join(problems))
 
     data = (json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    bytes_digest = _digest(data)
     if target is None:
 
         def check() -> None:
             with temporary.open("rb") as stream:
-                if "sha256:" + file_digest(stream, "sha256").hexdigest() != _digest(
-                    data
+                if (
+                    "sha256:" + file_digest(stream, "sha256").hexdigest()
+                    != bytes_digest
                 ):
                     raise PublicationError(f"Temporary output changed: {job.output}")
             verify()
@@ -1334,7 +1376,11 @@ def _publish(
             with temporary.open("wb") as stream:
                 stream.write(data)
     else:
-        with target.open(validate=verify, before_replace=before_replace) as file:
+        with target.open(
+            validate=verify,
+            before_replace=before_replace,
+            expected_digest=bytes_digest.removeprefix("sha256:"),
+        ) as file:
             file.write(data)
     return (
         run
@@ -1400,12 +1446,15 @@ def _timed(
         return start, _WorkerTimeout(error)
 
 
-def _prepare_study_model(job: ModelJob) -> dict | _SealedJob | _InvalidPublication:
+def _prepare_study_model(
+    job: ModelJob,
+) -> tuple[dict, list[dict] | None] | _SealedJob | _InvalidPublication:
     from netlab_model import view_digest
 
     try:
-        model, document, _ = _prepare_model(job)
-        digest = _digest(document.encode())
+        model, document, files = _prepare_model(job)
+        data = document.encode()
+        digest = _digest(data)
         if job.build_steps and job.build_steps[-1]["output_digest"] != digest:
             step = job.build_steps[-1]["name"]
             return _finish_worker_record(
@@ -1418,11 +1467,17 @@ def _prepare_study_model(job: ModelJob) -> dict | _SealedJob | _InvalidPublicati
                     ),
                 ),
             )
-        return {
+        same_source = (
+            isinstance(job.model, Path)
+            and len(model.sources) == 1
+            and model.sources[0].data == data
+        )
+        evidence = {
             "document": document,
             "sha256": digest,
             "view_digest": view_digest(model),
         }
+        return evidence, files if same_source else None
     except Exception as error:
         return _finish_worker_record(job, _error(job, error))
 
@@ -1469,6 +1524,7 @@ def _execute_jobs(
             info: dict | None = None,
             places: dict | None = None,
             expected: dict | None = None,
+            source_files: list[dict] | None = None,
         ) -> None:
             nonlocal clock_index
             check_cancelled()
@@ -1485,7 +1541,7 @@ def _execute_jobs(
             else:
                 function, arguments, limit = (
                     _solve_and_seal,
-                    (job, _run_job, info, places, expected),
+                    (job, _run_job, info, places, expected, source_files),
                     job.timeout,
                 )
             clock = None
@@ -1558,10 +1614,11 @@ def _execute_jobs(
             if reason is None and isinstance(value, _WorkerTimeout):
                 reason = _error(job, value.error)
 
-            if stage.preparing and reason is None and isinstance(value, dict):
+            if stage.preparing and reason is None and isinstance(value, tuple):
                 assert preparation is not None
-                _remember_model(preparation, job.row, value)
-                submit(job, expected=value)
+                expected, source_files = value
+                _remember_model(preparation, job.row, expected)
+                submit(job, expected=expected, source_files=source_files)
                 continue
 
             if building:
@@ -1587,7 +1644,7 @@ def _execute_jobs(
                             )
                         plan[job.row] = replace(
                             job,
-                            model=document,
+                            model={},
                             recipe=(),
                             build_steps=tuple(
                                 deepcopy(
@@ -1616,6 +1673,7 @@ def _execute_jobs(
                             {**metadata, **evidence},
                             places,
                             expected,
+                            [] if job.time_seed is None else None,
                         )
                         continue
                     metadata.update(evidence)
@@ -1751,7 +1809,10 @@ def _run_jobs(
         if preparation is not None
         else None
     )
-    return Batch(records, effective, study=study)
+    generated = frozenset(
+        job.row for job in jobs if job.row in builds and plan[job.row].build_steps
+    )
+    return Batch(records, effective, study=study, generated=generated)
 
 
 def run_jobs(

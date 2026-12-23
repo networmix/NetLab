@@ -6,7 +6,7 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cached_property
 from math import isfinite
@@ -1720,12 +1720,9 @@ class _PublishedRow:
     content_sha256: str
 
     def open(self) -> Run:
-        from .run_record import read_run
+        from .run_record import _read_published
 
-        run = read_run(self.path)
-        if run.row != self.row or run.content_sha256 != self.content_sha256:
-            raise ValueError(f"{self.path}: run does not match its publication receipt")
-        return run
+        return _read_published(self.path, self.row, self.content_sha256)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -1735,6 +1732,7 @@ class Batch(Mapping[str, Run]):
     _runs: Mapping[str, Run | _PublishedRow] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)
     study: StudyPlan | None
+    _generated: frozenset[str] = field(repr=False)
 
     def __init__(
         self,
@@ -1742,6 +1740,7 @@ class Batch(Mapping[str, Run]):
         plan: tuple[ModelJob, ...],
         *,
         study: StudyPlan | None = None,
+        generated: frozenset[str] = frozenset(),
     ) -> None:
         order = tuple(job.row for job in plan)
         if (
@@ -1755,10 +1754,19 @@ class Batch(Mapping[str, Run]):
         )
         object.__setattr__(self, "_plan", deepcopy(plan))
         object.__setattr__(self, "study", study)
+        object.__setattr__(self, "_generated", generated)
 
     @property
     def plan(self) -> tuple[ModelJob, ...]:
-        return deepcopy(self._plan)
+        from netlab_model import model_document
+
+        rows = deepcopy(self._plan)
+        return tuple(
+            replace(job, model=model_document(model))
+            if job.row in self._generated and (model := self[job.row].model) is not None
+            else job
+            for job in rows
+        )
 
     def __getitem__(self, name: str) -> Run:
         run = self._runs[name]

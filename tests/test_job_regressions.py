@@ -301,8 +301,8 @@ def test_parent_rejects_a_completed_result_arriving_after_the_limit(
     assert read_run(job.output).duration == record.duration
 
 
-def _damaged_solve(job):
-    record = _run_job(job)
+def _damaged_solve(job, **kwargs):
+    record = _run_job(job, **kwargs)
     record["questions"][0]["duration"] = float("inf")
     return record
 

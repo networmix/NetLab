@@ -48,7 +48,7 @@ def _step_timeout(model):
     raise TimeoutError("step operation timed out")
 
 
-def _hold(job):
+def _hold(job, **kwargs):
     # A finite guard allows a broken scheduler to exit without an orphaned test.
     Event().wait(10)
     job.output.with_suffix(".escaped").touch()

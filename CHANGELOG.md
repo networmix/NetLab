@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.
+
 - **Study plans**: `netlab-plan/2` binds each row to model digests before solving. Run records retain the effective model after preparation.
 
 - **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.
