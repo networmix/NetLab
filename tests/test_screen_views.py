@@ -91,6 +91,11 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert result["cases"]["rows"][0]["label"] == "No failure"
     assert result["cases"]["largest"] == case["case_ref"]
     assert "map" not in result and "loads" not in result
+    healthy = case_screen_view(
+        study, ref=result["cases"]["rows"][0]["ref"], load=lambda _: run, map=False
+    )
+    assert healthy["statement"]["text"] == "No traffic is lost"
+    assert healthy["losses"]["text"] == "No demand loses traffic"
     reopened = table_view(study, **result["cases"]["table_query"])
     assert case["case_ref"] in [row["case_ref"] for row in reopened["rows"]]
     no_threshold = study_view(study, selection=selection, limits=[])
@@ -137,6 +142,28 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         table_view(
             study, selection=selection, cursor=page["next"], sort=[{"key": "lost"}]
         )
+
+
+def test_case_sentence_rounds_without_changing_loss_amounts():
+    from netlab._screen_case import _static_losses
+
+    offered = 462154 * 32
+    lost = 849277
+    healthy = {"demand": "d", "offered_units": offered, "delivered_units": offered}
+    affected = {
+        **healthy,
+        "delivered_units": offered - lost,
+        "lost_capacity_units": lost,
+    }
+    statement, _, _ = _static_losses(
+        {"q": "1/32", "rate_unit": "Gb/s"},
+        [{"demands": [healthy]}, {"demands": [affected]}],
+        1,
+        None,
+    )
+    assert statement["text"] == "26\u202f540 of 462\u202f154 Gb/s lost (6%)"
+    assert statement["details"] == ["Not enough capacity 26\u202f540"]
+    assert statement["lost"]["exact"] == "849277/32"
 
 
 def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
@@ -423,6 +450,8 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
         study, ref=participant["worst"]["case_ref"], load=lambda _: run, map=False
     )
     assert not case["healthy"] and case["statement"]["lost"]["exact"] == "4/1"
+    assert case["statement"]["text"] == "4 Gb lost over the measured window"
+    assert case["losses"]["rows"][0]["lost"]["unit"] == "Gb"
     assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
     assert case["timed"] and case["timeline"] is None
     assert (
@@ -442,4 +471,38 @@ def test_demand_table_reads_summary_before_pagination(checked):
             "rows"
         ][0]["loss"]["exact"]
         == "10/1"
+    )
+    packed = study.rows[0]
+    changed = {
+        key: (
+            unit,
+            quantum,
+            [
+                *demands,
+                *(
+                    [[r'more "d"', sender, receiver, offer + 3, delivered]]
+                    if offer
+                    else []
+                ),
+            ],
+        )
+        for key, (unit, quantum, demands) in packed.demand_readings.items()
+        for _, sender, receiver, offer, delivered in demands
+    }
+    expanded = ScreenStudy.from_rows([replace(packed, demand_readings=changed)])
+    request = dict(selection=selection, table="demands", limit=2)
+    compact = table_view(expanded, **request)
+    generic = table_view(
+        expanded, **request, filters=[{"key": "weight", "text": ">=0"}]
+    )
+    assert compact["next"] and generic["next"]
+    for key in ("total", "matched", "available", "columns", "summary", "rows"):
+        assert compact[key] == generic[key], key
+    assert (
+        table_view(expanded, **request, cursor=compact["next"])["rows"]
+        == (
+            table_view(
+                expanded, **request, cursor=generic["next"], filters=generic["filters"]
+            )["rows"]
+        )
     )
