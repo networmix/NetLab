@@ -14,12 +14,14 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs, write_plan
+from netlab.artifacts import fingerprint
 from netlab.cli import main
 from netlab.metrics.model import placement_bandwidth
 from netlab.views import summary_text, summary_view
 from tests.record_samples import answer_text
 
 MODELS = Path(__file__).parent / "data/models"
+RECIPE = "model: start.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
 
 
 def _question(summary, name):
@@ -227,3 +229,67 @@ main()
     assert result.returncode == 0
     assert "Traceback" not in result.stderr and "Error" not in result.stderr
     assert read_run(tmp_path / "failover.run.json").status == "completed"
+
+
+@pytest.fixture
+def recipe(tmp_path):
+    (tmp_path / "start.yaml").write_bytes(
+        (MODELS / "placement_diamond.yaml").read_bytes()
+    )
+    (tmp_path / "metro.yaml").write_text("physical: {A: {attrs.kind: metro}}\n")
+    path = tmp_path / "metro.recipe.yaml"
+    path.write_text(RECIPE)
+    return path
+
+
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_build_saves_the_built_model(recipe, tmp_path, suffix):
+    saved = tmp_path / f"built.{suffix}"
+    out = tmp_path / "out"
+    main(["build", str(recipe), "--output-dir", str(out), "--save-model", str(saved)])
+    record = read_run(out / "metro.run.json")
+    model = nm.read_model(saved)
+    assert "A" in nm.model_document(model)["physical"]
+    assert fingerprint(nm.model_document(model)) == fingerprint(
+        nm.model_document(record.model)
+    )
+    again = netlab.run(model, names="healthy")
+    assert answer_text(again, "healthy") == answer_text(record, "healthy")
+
+
+@pytest.mark.parametrize(
+    ("target", "message", "code"),
+    [
+        ("metro.recipe.yaml", "would replace an input", 2),
+        ("out/metro.run.json", "would replace an input or a record", 2),
+        ("built.txt", "writes .json, .yaml or .yml", 2),
+        ("start.yaml", "would replace an input", 1),
+        ("metro.yaml", "would replace an input", 1),
+    ],
+)
+def test_save_model_never_replaces_an_input(
+    recipe, tmp_path, capsys, target, message, code
+):
+    path = tmp_path / target
+    before = path.read_bytes() if path.exists() else None
+    argv = ["build", str(recipe), "--output-dir", str(tmp_path / "out")]
+    with pytest.raises(SystemExit) as failure:
+        main([*argv, "--save-model", str(path)])
+    assert failure.value.code == code
+    assert message in capsys.readouterr().err
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_save_model_needs_one_recipe_and_a_built_model(recipe, tmp_path, capsys):
+    saved = str(tmp_path / "built.yaml")
+    argv = ["--output-dir", str(tmp_path / "out"), "--save-model", saved]
+    with pytest.raises(SystemExit) as usage:
+        main(["build", str(tmp_path), *argv])
+    assert usage.value.code == 2
+    assert "--save-model requires a single recipe file" in capsys.readouterr().err
+    (tmp_path / "metro.yaml").write_text("physical: [\n")
+    with pytest.raises(SystemExit) as refused:
+        main(["build", str(recipe), *argv])
+    assert refused.value.code == 1
+    assert "the recipe built no model" in capsys.readouterr().err
+    assert not Path(saved).exists()

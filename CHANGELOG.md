@@ -11,6 +11,7 @@
 
 ### Added
 
+- **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML.
 - **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
 
 ## [0.8.0] - 2026-12-23

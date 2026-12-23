@@ -8,7 +8,7 @@ import logging
 import math
 import os
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
@@ -206,6 +206,36 @@ def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
     return show
 
 
+def _check_model_file(target: Path, taken: Iterable[Path]) -> None:
+    """Refuse a file for the built model that a command input or record uses."""
+    if target.suffix not in (".json", ".yaml", ".yml"):
+        raise ValueError(f"{target}: --save-model writes .json, .yaml or .yml")
+    # A file system can ignore case, so equal files can have different names.
+    if any(
+        target.resolve() == path.resolve()
+        or (target.exists() and path.exists() and target.samefile(path))
+        for path in taken
+    ):
+        raise ValueError(f"{target}: --save-model would replace an input or a record")
+
+
+def _save_model(target: Path, run: Run) -> None:
+    from netlab_model import model_document, write_model
+
+    from .artifacts import write_text_atomic
+
+    if run.model is None:
+        raise ValueError(f"{target}: not written, the recipe built no model")
+    files = (run.build or {}).get("input_files", ())
+    _check_model_file(target, [Path(item["path"]) for item in files])
+    text = (
+        json.dumps(model_document(run.model), ensure_ascii=False, allow_nan=False)
+        if target.suffix == ".json"
+        else write_model(run.model)
+    )
+    write_text_atomic(target, text)
+
+
 def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .jobs import ModelJob, run_jobs
     from .pipeline import InputError, preview
@@ -222,6 +252,9 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error("--seeds requires a single model file, not a directory")
     if any(seed < 0 for seed in seeds) or len(set(seeds)) != len(seeds):
         args.parser.error("--seeds requires distinct non-negative integers")
+    saved: Path | None = args.save_model if build else None
+    if saved is not None and directory:
+        args.parser.error("--save-model requires a single recipe file")
     paths = _model_inputs(source, build=build, directory=directory)
     jobs = []
     for path in paths:
@@ -242,6 +275,8 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
                     time_outputs=TimeSelection(loads=True) if loads else None,
                 )
             )
+    if saved is not None:
+        _check_model_file(saved, [*paths, *args.input, *(job.output for job in jobs)])
     if seeds:
         try:
             preview(jobs[0])
@@ -305,6 +340,12 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         for issue in _row_diagnostics(job, batch[job.row], include_windows=True)
     ]
     failed = bool(issues) or any(row.status != "completed" for row in batch.values())
+    if saved is not None:
+        try:
+            _save_model(saved, batch[jobs[0].row])
+        except (OSError, ValueError) as error:
+            issues.append(_Diagnostic({"rule": "save-model", "message": str(error)}))
+            failed = True
     summaries = {job.row: summary_view(batch[job.row]) for job in jobs}
     return _Reply(
         int(failed),
@@ -526,6 +567,13 @@ def _parser() -> _Parser:
         help="Record link loads over time and print where traffic was lost",
     )
     inputs(build)
+    build.add_argument(
+        "--save-model",
+        type=Path,
+        metavar="FILE",
+        help="Also write the built model to this .json, .yaml or .yml file",
+    )
+
     check = command("check", _cmd_check, "Validate a model or recipe without solving")
     check.add_argument("source", type=Path, metavar="FILE")
     check.add_argument("--recipe", action="store_true")

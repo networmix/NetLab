@@ -187,6 +187,12 @@ delivery = healthy.delivered["d"]
 print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 ```
 
+Add `--save-model FILE` to keep the built model as a `.json` or `.yaml`
+file that `netlab run` and NetLab-Model's `read_model` open. It takes a
+single recipe. The file holds the checked effective model of the record. The
+command refuses a file that is the recipe, one of its inputs or a run record,
+and writes nothing if the build fails.
+
 The available steps are `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
 For trusted custom Python steps, see [Compose recipe steps](python.md#compose-recipe-steps).
