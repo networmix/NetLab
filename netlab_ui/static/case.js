@@ -269,12 +269,12 @@ export function mount(outlet, context) {
   // The measured intervals of a run in time: a bar for each, as high as what was lost in it.
   function drawTime() {
     if (!facts.timeline) return time.replaceChildren();
-    const { intervals, unit } = facts.timeline;
+    const { intervals, unit, static: still } = facts.timeline;
     const end = intervals.at(-1).stop.approx, start = intervals[0].start.approx;
     const most = Math.max(...intervals.map(item => item.lost.approx));
     const chosen = state.ref.interval ?? facts.timeline.interval;
     const row = element("div", { class: "case-intervals", role: "group", "aria-label": "Time" }, ...intervals.map((item, i) => {
-      const text = `${quantityText(item.start)}–${quantityText(item.stop)} ${unit}, ${quantityText(item.lost, "number", true)} lost`;
+      const text = `${item.period}, ${quantityText(item.lost, "number", true)} lost`;
       const bar = element("button", { type: "button", "aria-pressed": String(i === chosen), "aria-label": text, title: text, "data-focus": `interval:${i}` },
         ...(item.lost.approx ? [element("span", {})] : []));
       bar.style.flexGrow = (item.stop.approx - item.start.approx) / (end - start);
@@ -285,8 +285,9 @@ export function mount(outlet, context) {
     const now = intervals[chosen];
     redraw(time, element("h2", {}, "Traffic lost over time"), row, element("p", { class: "screen-note case-ends" },
       element("span", {}, quantityText(intervals[0].start)), element("span", {},
-        now ? `${quantityText(now.start)}–${quantityText(now.stop)} ${unit}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
-      element("span", {}, `${quantityText(intervals.at(-1).stop)} ${unit}`)));
+        now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
+      element("span", {}, `${quantityText(intervals.at(-1).stop)} ${unit}`)),
+      element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref }) }, still.label), `: ${still.text}`] : [])));
   }
 
   return { update, actions: [where] };

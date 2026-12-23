@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
 
+from ._case_time import static_case
 from ._screen_data import CaseRef, Object, Reading
 from ._screen_study import ScreenConflict, _key, _quantity
 from .results import Case, Quantity, Run, TimeRun
@@ -129,6 +130,41 @@ def _static_losses(
     return statement, [item[-1] for item in sorted(losses)], len(case["demands"])
 
 
+def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
+    """Write the bounds of an interval exactly, as fractions if decimals cannot."""
+    first, last = (
+        str(value) if (text := _number(value)).startswith("about ") else text
+        for value in (start, stop)
+    )
+    return f"[{first}, {last}) {unit}"
+
+
+def _static_line(
+    run: Run, question: str, index: int, position: int, interval: Object
+) -> Object | None:
+    """Say what the static case with the failure of this interval loses."""
+    start, stop = (Fraction(interval[name]["exact"]) for name in ("start", "stop"))
+    found = static_case(run, question, index, position, start, stop)
+    if found is None:
+        return None
+    name, offset, period = found
+    answer = run[name]._inner
+    assert answer is not None and run.content_sha256 is not None
+    study = 0
+    studies = answer["result"]["studies"]
+    while offset >= len(studies[study]["cases"]):
+        offset -= len(studies[study]["cases"])
+        study += 1
+    cases = studies[study]["cases"]
+    statement, _, _ = _static_losses(answer, cases, offset, None)
+    return dict(
+        label=f"{name} · Case {offset}",
+        text=f"{statement['text']}, with the same failure as on "
+        f"{_period_text(*period, interval['start']['unit'])}",
+        ref=CaseRef(run.content_sha256, name, study, offset, False).view(),
+    )
+
+
 def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
     delivery = run.delivery
     if not delivery:
@@ -157,6 +193,7 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
             dict(
                 start=_quantity(start, run.time_unit),
                 stop=_quantity(stop, run.time_unit),
+                period=_period_text(start, stop, run.time_unit),
                 offered=_quantity(offered, run.rate_unit),
                 delivered=_quantity(delivered, run.rate_unit),
                 lost=_quantity(offered - delivered, run.rate_unit),
@@ -296,6 +333,9 @@ def record_case_view(
         runs = outcome.time_studies[index].runs
         chosen = runs[position]
         timeline = _time_intervals(chosen, ref.get("interval"))
+        if timeline is not None:
+            shown = timeline["intervals"][timeline["interval"]]
+            timeline["static"] = _static_line(run, question, index, position, shown)
         unit = (chosen.rate_unit, chosen.time_unit)
         by_demand = chosen.lost_by_demand
         loss_rows = [

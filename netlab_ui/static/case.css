@@ -45,6 +45,7 @@
 .case-intervals span { inline-size: 100%; min-block-size: 1px; background: var(--lost); }
 .case-intervals button[aria-pressed="true"] { background: var(--select-light); box-shadow: inset 0 -2px var(--select); }
 .case-ends { display: flex; justify-content: space-between; }
+.case-static { min-block-size: 1lh; }
 
 .net-canvas { display: block; inline-size: 100%; block-size: 100%; touch-action: none; cursor: grab; }
 .net-tools { position: absolute; inset-block-start: 10px; inset-inline-end: 10px; display: flex; gap: 4px; }
