@@ -1686,11 +1686,11 @@ def study_screen(page: Page) -> str:
 
     # Both links of the double cut fail with another one in each of its draws.
     cell = kinds.get_by_role(
-        "button", name=re.compile(r"^links ab or bc.*, 9: 16\.67%$")
+        "button", name=re.compile(r"^links ab and bc.*, 9: 16\.67%$")
     )
     # The kind is named by what it fails, and the rule is there on hover.
     expect(
-        kinds.get_by_role("rowheader", name=re.compile("^links ab or bc"))
+        kinds.get_by_role("rowheader", name=re.compile("^links ab and bc"))
     ).to_have_attribute("title", "works/modes/[1]/failures/[0]")
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
@@ -1767,7 +1767,7 @@ def case_screen(page: Page, link: str) -> None:
     settled(page)
     kinds = page.get_by_role("region", name="Failure kinds", exact=True)
     cell = kinds.get_by_role(
-        "button", name=re.compile(r"^links ab or bc.*, 6: 16\.67%$")
+        "button", name=re.compile(r"^links ab and bc.*, 6: 16\.67%$")
     )
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
