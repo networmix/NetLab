@@ -43,6 +43,22 @@ def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
     return Reading(Fraction(value), unit).view()
 
 
+def screen_snapshot(
+    expected: Sequence[str], revisions: Sequence[str], report: Mapping[str, Any]
+) -> str:
+    return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
+
+
+def screen_title(report: Mapping[str, Any], question: str | None) -> str:
+    return report.get("title") or question or "Study"
+
+
+def screen_variant(row: str, coordinates: Mapping[str, Any], axis: str | None) -> Any:
+    if axis is not None:
+        return coordinates.get(axis)
+    return {key: value for key, value in coordinates.items() if key != "seed"} or row
+
+
 class ScreenConflict(ValueError):
     """The client chose rows from a superseded study snapshot."""
 
@@ -78,9 +94,7 @@ class ScreenStudy:
             raise ValueError("Snapshot requires distinct planned row addresses")
         ordered = tuple(ready[name] for name in order if name in ready)
         report = {} if report is None else dict(report)
-        revision = sha256(
-            _key([order, [row.revision for row in ordered], report]).encode()
-        ).hexdigest()
+        revision = screen_snapshot(order, [row.revision for row in ordered], report)
         return cls(ordered, order, report, revision, running)
 
     @classmethod
@@ -133,11 +147,7 @@ class ScreenStudy:
         return axis if axis is not None else self.report.get("axis")
 
     def variant(self, row: ScreenRow, axis: str | None) -> Any:
-        if axis is not None:
-            return row.coordinates.get(axis)
-        return {
-            key: value for key, value in row.coordinates.items() if key != "seed"
-        } or row.row
+        return screen_variant(row.row, row.coordinates, axis)
 
     def is_baseline(self, variant: Any) -> bool:
         return "baseline" in self.report and variant == self.report["baseline"]
@@ -915,7 +925,7 @@ def study_view(
     return dict(
         status=status,
         snapshot=study.snapshot,
-        title=study.report.get("title") or selection.get("question") or "Study",
+        title=screen_title(study.report, selection.get("question")),
         selection=selection,
         choices=list(choices.values()),
         open_case=open_case,

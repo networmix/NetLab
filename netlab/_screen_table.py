@@ -372,9 +372,11 @@ def _expand(
     sources: Iterable[Object],
     table: str,
     load: LoadRun,
+    *,
+    replay_loads: bool = False,
 ) -> Iterable[Object]:
     for base in sources:
-        _, answer, case = _record_case(load, base["case_ref"])
+        run, answer, case = _record_case(load, base["case_ref"])
         unit, quantum = answer["rate_unit"], Fraction(answer["q"])
         if table == "demands":
             endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
@@ -404,8 +406,14 @@ def _expand(
                     "loss": Reading(offered - delivered, unit),
                 }
         else:
-            from ._screen_loads import load_readings
+            from ._screen_loads import case_loads, load_readings
 
+            if replay_loads and "case_index" in base["case_ref"]:
+                ref = base["case_ref"]
+                measured = case_loads(
+                    run, answer, ref["study_index"], ref["case_index"]
+                )
+                case = {"selected_loads": measured.get("scopes", ())}
             for reading in load_readings(case):
                 key = _key(
                     [
@@ -673,6 +681,7 @@ def table_view(
     cursor: str | None = None,
     limit: int = 50,
     format: str = "json",
+    load_ref: Object | None = None,
     load: LoadRun | None = None,
 ) -> Object | str:
     """Filter, reduce and then page a table of observations in one snapshot."""
@@ -687,11 +696,19 @@ def table_view(
     if axis is not None and axis != "variant":
         columns = (Column(axis, axis.replace("_", " ").capitalize()), *columns)
     bases = list(_base_rows(study, selection, table, split=_special_filters(filters)))
+    if load_ref is not None:
+        if table != "link_loads" or not isinstance(load_ref, dict):
+            raise ValueError(
+                "A load reference needs a selected case and the link loads table"
+            )
+        bases = [row for row in bases if row["case_ref"] == load_ref]
+        if not bases:
+            raise ScreenConflict("The selected case changed")
     selected_runs = len({row["row"] for row in bases})
     if table in {"demands", "link_loads"}:
         if load is None:
             raise ValueError(f"The {table} table needs checked records")
-        sources = _expand(bases, table, load)
+        sources = _expand(bases, table, load, replay_loads=load_ref is not None)
     elif table == "cost":
         from ._screen_cost import cost_rows
 
@@ -714,6 +731,8 @@ def table_view(
     available, matched = len(raw_rows), len(rows)
     summary = _summary(rows, columns, selected_runs)
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
+    if load_ref is not None:
+        query["load_ref"] = load_ref
     value = value or next(
         (column.key for column in columns if column.kind == "metric"), None
     )
@@ -737,7 +756,17 @@ def table_view(
         return _csv(rows, columns)
     tag = sha256(
         _key(
-            [snapshot, table, selection, filters, sort, group_by, pivot, value]
+            [
+                snapshot,
+                table,
+                selection,
+                filters,
+                sort,
+                group_by,
+                pivot,
+                value,
+                load_ref,
+            ]
         ).encode()
     ).hexdigest()
     offset = 0
