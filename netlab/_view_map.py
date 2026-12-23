@@ -122,14 +122,17 @@ class Geography:
             current = pending[-1]
             segments = self._physical[current].segments or ()
             parts = [self.carrier(segment) for segment in segments]
-            missing = [part for part in parts if part not in unfolded]
+            missing = [
+                part
+                for part in parts
+                if part not in unfolded and self._physical[part].segments
+            ]
             if missing:
                 pending += missing
                 continue
             pending.pop()
-            unfolded[current] = self._end_to_end([unfolded[part] for part in parts])
-            if not parts:
-                unfolded[current] = [current]
+            within = [unfolded.get(part) or [part] for part in parts]
+            unfolded[current] = self._end_to_end(within) if parts else [current]
         return unfolded[address]
 
     def _end_to_end(self, parts: Sequence[list[str]]) -> list[str]:
