@@ -67,6 +67,10 @@
 
 .study-progress { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-block-end: 14px; }
 .study-progress summary { cursor: pointer; }
+.study-claims { margin: 10px 0 0; padding: 0; list-style: none; }
+.study-details { margin-block-start: 22px; }
+.study-details summary { cursor: pointer; }
+.study-details code { overflow-wrap: anywhere; }
 .study-swatch { display: inline-block; inline-size: 18px; margin-inline-end: 8px; border-block-start: 3px solid var(--series); vertical-align: middle; }
 .study-variant { padding: 0; border: 0; background: none; font-weight: inherit; text-align: start; }
 .study-variant:hover { text-decoration: underline; }
@@ -91,3 +95,20 @@
 .curve-limit path { stroke: #666; stroke-width: 1.5; stroke-dasharray: 6 4; }
 .curve-limit circle { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
 @media (max-width: 900px) { .study-pair { grid-template-columns: minmax(0, 1fr); } }
+@media print {
+  body:has(.screen-main), .screen-main, .screen-scroll, .screen-scroll:has(> .tables-rows) {
+    display: block;
+    block-size: auto;
+    max-block-size: none;
+    overflow: visible;
+  }
+  .screen-actions, .screen-filters { display: none; }
+  .tables-rows thead { position: static; }
+  .tables-rows :is(td, th) { white-space: normal; }
+  .screen-table { font-size: 9pt; }
+  .screen-table :is(th, td) { padding: 4px 6px; }
+  /* Every page repeats the headings, whose buttons would stay blank; the totals close the table once. */
+  .screen-table thead button { display: contents; }
+  .screen-table tfoot { display: table-row-group; }
+  .screen :is(tr, .curve) { break-inside: avoid; }
+}
