@@ -15,9 +15,9 @@ _MODELS = Path(__file__).parent / "data/models"
 _AT_ONCE = {"detection_time": 0, "fib_update_time": 0}
 
 
-def _publish(folder, model, **outputs):
+def _publish(folder, model, *, delivery=True, **outputs):
     path = folder / "moment.run.json"
-    outputs = TimeSelection(delivery=True, **outputs)
+    outputs = TimeSelection(delivery=delivery, **outputs)
     job = ModelJob("moment", model, path, workers=1, time_outputs=outputs)
     result = run_jobs((job,))[job.row]
     assert result.status == "completed", result.issues
@@ -111,16 +111,49 @@ def test_the_map_follows_the_events_between_intervals(tmp_path):
     run = _publish(tmp_path, model)
     seen = []
     for interval in range(3):
-        answer = _shown(run, "timed", interval=interval)
+        answer = _shown(run, "timed", interval=interval, loads=True)
         (state,) = _states(answer["map"]).values()
         lost = answer["map"]["losses"]["delivery"]["lost"]["exact"]
         assert lost == answer["timeline"]["intervals"][interval]["lost"]["exact"]
         seen.append((answer["timeline"]["intervals"][interval]["period"], state))
         assert answer["map"]["losses"]["scale"]["exact"] == "2/1"
+        assert answer["loads"]["source"] == "unavailable"
         assert (
             answer["loads"]["message"] == "Link loads were not recorded for this run."
         )
     assert seen == [("[0, 1) s", "up"), ("[1, 3) s", "down"), ("[3, 4) s", "up")]
+
+
+def test_missing_delivery_leaves_the_recorded_total_and_explains_the_missing_map(
+    tmp_path,
+):
+    model = yaml.safe_load((_MODELS / "timed_outage.yaml").read_text())
+    run = _publish(tmp_path, model, delivery=False)
+    view = _shown(run, "timed")
+    assert view["statement"]["lost"]["exact"] == "4/1"
+    assert view["timeline"] is None
+    message = "Delivery over time was not recorded for this run."
+    assert view["timeline_message"] == message
+    assert view["map"] == {"status": "unavailable", "message": message}
+    assert view["loads"] == {"source": "unavailable", "message": message}
+
+
+def test_the_map_marks_unknown_forwarding_when_loss_continues_after_repair(tmp_path):
+    model = yaml.safe_load((_MODELS / "timed_outage.yaml").read_text())
+    model["network"]["nodes"]["A"]["fib_update_time"] = 0.5
+    run = _publish(tmp_path, model)
+    timeline = _shown(run, "timed")["timeline"]
+    recovered = [
+        _shown(run, "timed", interval=index)
+        for index, row in enumerate(timeline["intervals"])
+        if Fraction(row["start"]["exact"]) >= 3 and Fraction(row["lost"]["exact"]) > 0
+    ]
+    assert recovered
+    for view in recovered:
+        assert set(_states(view["map"]).values()) == {"up"}
+        assert (
+            "Forwarding updates by router were not recorded" in view["map"]["text"][1]
+        )
 
 
 def test_objects_of_an_interval_have_its_state(tmp_path):

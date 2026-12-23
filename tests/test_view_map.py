@@ -478,6 +478,24 @@ def test_lengths_count_as_equal_by_all_that_they_differ(between, name, last, x, 
     assert places["y"].point == pytest.approx((0, y))
 
 
+@pytest.mark.parametrize("name", ["J", "L", "N"])
+@pytest.mark.parametrize(("last", "y"), [("500.000001", 4), ("500.0000010001", 16 / 3)])
+def test_lengths_a_billionth_of_the_longest_apart_are_equal(between, name, last, y):
+    # The longest length is 1000 km, so a millionth of a km is just near enough.
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            "ab: {ends: [a, b], segments: [ax, xy, yb], length: 1000}",
+            "K: {ends: [a, y], segments: [ax, xy], length: 500}",
+            f"{name}: {{ends: [a, y], segments: [ax, xy], length: 500.0000005}}",
+            f"M: {{ends: [a, y], segments: [ax, xy], length: {last}}}",
+        )
+    )
+    assert places["y"].point == pytest.approx((0, y))
+
+
 @pytest.mark.parametrize("wrong", [1000, 3400])
 def test_a_length_that_is_left_out_says_nothing_of_the_usual_one(between, wrong):
     _, places = _places(

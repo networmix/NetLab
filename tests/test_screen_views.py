@@ -281,14 +281,27 @@ def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
     assert participant["with_others"]["exact"] == "3/10"
     assert participant["exposed"]["exact"] == "1/2"
     assert participant["past_share"]["exact"] == "3/5"
-    table = table_view(study, selection=selection, group_by=["kind"])
-    assert {row["kind"]: row["weight"]["exact"] for row in table["rows"]} == {
+    expected_weights = {
         "No failure": "0/1",
         "F": "1/10",
         "G": "1/5",
         "F + G": "3/10",
         "H": "2/5",
     }
+    for grouping in ([], ["kind"]):
+        table = table_view(study, selection=selection, group_by=grouping)
+        assert table["total"] == len(expected_weights)
+        assert {
+            row["kind"]: row["weight"]["exact"] for row in table["rows"]
+        } == expected_weights
+    regular = table_view(study, selection=selection)["rows"]
+    assert len({row["id"] for row in regular}) == len(regular)
+    alternatives = {row["kind"]: row for row in regular}
+    assert alternatives["F"]["case_ref"] == alternatives["H"]["case_ref"]
+    filtered = table_view(
+        study, selection=selection, filters=[{"key": "kind", "text": "= H"}]
+    )
+    assert filtered["rows"] == [alternatives["H"]]
     runs = table_view(study, selection=selection, table="runs")
     assert runs["rows"][0]["weight"]["exact"] == "1/1"
     assert runs["rows"][0]["loss"]["exact"] == "4/1"
@@ -407,11 +420,40 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         ]
         == area["ratio"]
     )
-    (single,) = study_view(study, selection={"seeds": [1]})["claims"]
+    filtered = study_view(study, selection={"seeds": [1]})
+    assert [row["rows"] for row in filtered["variants"]] == [
+        {"ready": 1, "total": 1},
+        {"ready": 1, "total": 1},
+    ]
+    (single,) = filtered["claims"]
     assert single["status"] == "not established"
     assert single["pairs"] == {"used": 1, "total": 2, "missing": 1}
     assert single["ratio"]["approx"] == pytest.approx(7 / 5)
     assert "interval" not in single
+    old1, new1, old2, new2 = study.rows
+    absent = ScreenStudy.from_rows(
+        [old1, new1, old2],
+        expected=[row.row for row in study.rows],
+        report={
+            **report,
+            "coordinates": {row.row: row.coordinates for row in study.rows},
+        },
+    )
+    candidate = study_view(absent, selection={})["variants"][1]
+    assert (candidate["status"], candidate["rows"]) == (
+        "partial",
+        {"ready": 1, "total": 2},
+    )
+    refused = replace(new2, status="refused", observations=())
+    with_refusal = ScreenStudy.from_rows([old1, new1, old2, refused], report=report)
+    limited = study_view(with_refusal, selection={"coordinates": {"seed": [1]}})
+    assert limited["status"] == "ready"
+    assert (limited["variants"][1]["status"], limited["variants"][1]["rows"]) == (
+        "completed",
+        {"ready": 1, "total": 1},
+    )
+    assert table_view(with_refusal, selection=limited["selection"])["status"] == "ready"
+    assert table_view(absent, selection={})["status"] == "partial"
 
 
 def test_single_case_redirect_and_authored_timed_outage(tmp_path):

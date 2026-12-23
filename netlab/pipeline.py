@@ -35,6 +35,7 @@ from .jobs import (
     _JobRecord,
     _limit,
     _located_issues,
+    _model_warnings,
     _normalize_job,
     _plain,
     _prepare_model,
@@ -51,13 +52,13 @@ from .run_record import _digest, _file_inputs, _row_limit, _same_typed
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
     from netlab_topogen import Step
-    from netlab_topogen._add import Origins
     from netlab_topogen._recipe import _StepRecord
 
     from .jobs import _OutputCheck
     from .results import Issue
     from .results import Place as IssuePlace
     from .study import _Trace
+    from .study_file import _StudyOrigins
 
 _MISSING = object()
 
@@ -232,7 +233,7 @@ class _RecipePrefix:
     model: Model
     steps: tuple[_StepRecord, ...]
     places: tuple[Place, ...]
-    origins: Origins | None
+    origins: _StudyOrigins | None
     names: dict[str, str]
     model_inputs: tuple[dict, ...]
 
@@ -353,7 +354,7 @@ def _build_document(
     limit = _row_limit(job.max_rows)
     binding = job._inputs
     report = None
-    origins: Origins | None = None
+    origins: _StudyOrigins | None = None
     start_digest: str | None = None
 
     def prepare_start() -> Model:
@@ -440,18 +441,14 @@ def _build_document(
                     {"name": step["name"], "duration": 0.0} for step in prefix
                 )
                 resume = None
-            from netlab_topogen._add import Origins
-
-            if "add" in steps and recipe_document is not None:
+            if "add" in steps:
                 from .study_file import _StudyOrigins
 
-                if isinstance(origins, _StudyOrigins):
+                if origins is None:
+                    origins = _StudyOrigins(start_model[0], recipe_document)
+                else:
                     # Another file may have supplied this common prefix.
                     origins.doc = recipe_document
-                elif origins is None:
-                    origins = _StudyOrigins(start_model[0], recipe_document)
-            elif origins is None and "add" in steps:
-                origins = Origins(start_model[0])
             staged_recipe = prepare_recipe(staging)
             model, build = _run_steps(
                 staged_recipe[len(prefix) :],
@@ -508,6 +505,12 @@ def _build_document(
             _locate(recipe_document, job, record["issues"])
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
     authored_places = _place_index(places)
+    if origins is not None:
+        for path, declared in origins.declared(model):
+            source = names.get(declared.source, declared.source)
+            authored_places[repr(_plain(path))] = _plain(
+                replace(declared, source=source)
+            )
     if preview_model:
         from .study import _trace_from_steps
 
@@ -944,7 +947,7 @@ def _preview_job(
     build: _Build | None,
     source: bytes | None,
     archive: Path | None = None,
-):
+) -> tuple[Model | None, _JobRecord | None, _Trace | None, list[dict]]:
     from netlab_model import (
         Model,
         Refused,
@@ -963,7 +966,7 @@ def _preview_job(
                 job, *build.arguments, preview_model=True, source_override=source
             )
             if failed is not None:
-                return None, failed, None
+                return None, failed, None, []
             assert isinstance(model, Model)
             trace = cast("_Trace", evidence["trace"])
             if job.max_rows is not None:
@@ -987,17 +990,28 @@ def _preview_job(
             names = _source_names(model.sources, files)
         _table_inputs(model, job)
         question_order(model, job.names)
+        warnings = _model_warnings(model, names)
+        placed: list[Issue] = [
+            {"rule": warning["code"], "message": "", "places": [warning["place"]]}
+            for warning in warnings
+        ]
+        _restore_places(placed, places)
+        if job._document is not None:
+            from .study_file import _locate
+
+            _locate(job._document, job, placed)
         if archive is not None:
             save_model(model, archive)
-            return None, None, trace
+            return None, None, trace, warnings
     except _AccessError as error:
-        return None, _error(job, _located(error.path, "input-access", str(error))), None
+        failed = _error(job, _located(error.path, "input-access", str(error)))
+        return None, failed, None, []
     except Refused as error:
         record = _error(job, error)
         record["issues"] = _located_issues(record["issues"], names)
         _restore_places(record["issues"], places)
-        return None, record, None
-    return model, None, trace
+        return None, record, None, []
+    return model, None, trace, warnings
 
 
 def preview(
@@ -1009,6 +1023,7 @@ def preview(
     input_max_bytes: int | None = None,
     source: bytes | None = None,
     _traces: dict[str, _Trace] | None = None,
+    _warnings: list[dict] | None = None,
 ) -> Model:
     """Check one job and return its effective model without solving or publishing.
 
@@ -1053,7 +1068,7 @@ def preview(
     prepared = replace(prepared, _inputs=binding)
     model_overlay = None if recipe_overlay else source
     if limit is None:
-        model, failed, trace = _preview_job(prepared, build, model_overlay)
+        model, failed, trace, warnings = _preview_job(prepared, build, model_overlay)
     else:
         from .tasks import TaskQueue
 
@@ -1064,7 +1079,7 @@ def preview(
                     _preview_job, prepared, build, model_overlay, archive, timeout=limit
                 )
                 try:
-                    model, failed, trace = future.result()
+                    model, failed, trace, warnings = future.result()
                 except TimeoutError:
                     issue: Issue = {
                         "rule": "timeout",
@@ -1080,4 +1095,6 @@ def preview(
     assert model is not None
     if _traces is not None and trace is not None:
         _traces[job.row] = trace
+    if _warnings is not None:
+        _warnings.extend(warnings)
     return model

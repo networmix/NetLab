@@ -2,13 +2,13 @@
 
 from dataclasses import replace
 from hashlib import sha256
-from json import loads
+from json import dumps, loads
 from pathlib import Path
 
 import pytest
 import yaml
 
-from netlab import ModelJob, readings, run_jobs, write_plan
+from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
 from netlab.cli import main
 from netlab_ui import _inspection
 from netlab_ui._project_files import ProjectFiles
@@ -131,14 +131,16 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
     stage.mkdir()
     sidecar = record.with_name(record.name + ".screen-summary")
 
-    def summary(report=None):
+    def summary(
+        report=None, *, source=record, receipt=run.content_sha256, artifact=None
+    ):
         result = _inspection._screen(
             "screen_summary",
             (
                 stage,
-                project.artifact((record.name,)),
+                artifact or project.artifact(source.relative_to(tmp_path).parts),
                 None,
-                run.content_sha256,
+                receipt,
                 report or {},
             ),
         )
@@ -148,15 +150,51 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         cold = summary()
         assert sidecar.is_file() and len(reads) == 1
         assert summary() == cold and len(reads) == 1
-        sidecar.write_bytes(b"damaged")
+        original_sidecar = sidecar.read_bytes()
+        header, payload = original_sidecar.split(b"\n", 1)
+        changed = loads(payload)
+        changed["observations"][0]["readings"]["delivery"][0] = "123456789"
+        sidecar.write_bytes(header + b"\n" + dumps(changed).encode())
         assert summary() == cold and len(reads) == 2
+        assert sidecar.read_bytes() == original_sidecar
+        sidecar.write_bytes(b"damaged")
+        assert summary() == cold and len(reads) == 3
         record.write_bytes(record.read_bytes() + b"\n")
         rewritten = summary()
-        assert rewritten["revision"] == cold["revision"] and len(reads) == 3
+        assert rewritten["revision"] == cold["revision"] and len(reads) == 4
         assert rewritten["_file_sha256"] != cold["_file_sha256"]
         report = {"bw_levels": [0.8]}
-        assert summary(report) == rewritten and len(reads) == 4
-        assert summary(report) == rewritten and len(reads) == 4
+        assert summary(report) == rewritten and len(reads) == 5
+        assert summary(report) == rewritten and len(reads) == 5
+
+        other_dir = tmp_path / "other"
+        other_dir.mkdir()
+        model = yaml.safe_load(STATIC)
+        model.pop("study")
+        model["demands"]["d"]["rate"] = 91
+        other = other_dir / "other.run.json"
+        run_jobs([ModelJob("other", model, other, workers=1)])
+        foreign = summary(source=other, receipt=None)
+        assert foreign["observations"] != rewritten["observations"]
+        foreign_sidecar = other.with_name(other.name + ".screen-summary")
+        sidecar.write_bytes(foreign_sidecar.read_bytes())
+        assert summary(receipt=None) == rewritten and len(reads) == 7
+
+        # A readable run in a directory that rejects writes still supplies the answer.
+        sidecar.unlink()
+        tmp_path.chmod(0o555)
+        try:
+            assert summary() == rewritten and len(reads) == 8
+            assert not sidecar.exists()
+        finally:
+            tmp_path.chmod(0o755)
+        assert summary() == rewritten and sidecar.is_file() and len(reads) == 9
+
+        artifact = project.artifact((record.name,))
+        record.unlink()
+        with pytest.raises((WorkspaceError, FileNotFoundError)):
+            summary(artifact=artifact)
+        assert sidecar.is_file() and len(reads) == 9
     finally:
         project.close()
 
@@ -215,6 +253,8 @@ def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, c
         # The workspace has the file of the plan, so it can name its digest as well.
         plan = sha256(plan_path.read_bytes()).hexdigest()
         assert screen.pop("plan") == {"sha256": plan}
+        bound = read_plan(plan_path, inputs=(source,), expected_sha256=plan)
+        assert bound.receipts == batch.study.receipts
         assert screen == cli
         assert screen["progress"]["ready"] == 2
     finally:

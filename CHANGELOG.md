@@ -34,6 +34,7 @@
   stops the run and preserves published rows.
   Repeated numeric coordinates such as `[8, 8.0]` are refused. Conflicts
   with `add` identify earlier declarations and explain external file scope.
+  Warnings and solve refusals for an added record name its file and line.
   Only studies measuring `bac` can set `bw_levels`.
 
 - **Study comparisons**. `run` and `build` use the file's metrics, baseline and
@@ -55,7 +56,7 @@
 
 ### Added
 
-- **Model warnings** from shared link ends appear in `run` and `build`. The run record stores structured warnings from the final model, validates them on read and formats them for `inspect` and JSON clients.
+- **Model warnings** from shared link ends appear in `run`, `build` and `check`. The run record stores structured warnings from the final model, validates them on read and formats them for `inspect` and JSON clients.
 - **Run cases**: Each of `Case.leaves` gives what the flow [`offered`](docs/python.md) next to what was `delivered`.
 - **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
 - **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.

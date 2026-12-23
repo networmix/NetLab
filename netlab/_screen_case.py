@@ -588,6 +588,12 @@ def record_case_view(
         map_view = explorer.sites_at(
             question, index, position, start, demand=demand, opened=opened
         )
+        shown = timeline["intervals"][timeline["interval"]]
+        if Fraction(shown["lost"]["exact"]) > 0 and any(
+            event["kind"] == "outage_end" and event["instant"].amount <= start
+            for event in chosen.events
+        ):
+            map_view["text"][1] += " · Forwarding updates by router were not recorded"
         if chosen.loads.status == "observed":
             readings = _interval_readings(chosen, start, stop)
             response["loads"] = {
