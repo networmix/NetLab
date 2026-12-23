@@ -1,5 +1,6 @@
 """Process timeouts and worker recovery with engine-free callables."""
 
+import os
 import time
 from pathlib import Path
 
@@ -14,8 +15,6 @@ def _late_write(path: Path) -> None:
 
 
 def _crash() -> None:
-    import os
-
     os._exit(3)
 
 
@@ -64,8 +63,6 @@ def test_interrupted_normal_join_stops_and_rejoins(monkeypatch):
 
 
 def _exit_on_receive():
-    import os
-
     os._exit(17)
 
 
@@ -85,3 +82,35 @@ def test_workers_lost_while_receiving_only_fail_assigned_tasks():
                 with pytest.raises(ProcessExpired):
                     future.result(timeout=10)
             assert [f.result(timeout=10) for f in healthy] == [1, 2, 4, 8, 16]
+
+
+def _leave_helper(release: Path, finished: Path) -> None:
+    if os.fork() == 0:
+        try:
+            end = time.monotonic() + 15
+            while not release.exists() and time.monotonic() < end:
+                time.sleep(0.05)
+            finished.touch()
+        finally:
+            os._exit(0)
+    os._exit(9)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires fork")
+def test_dead_worker_does_not_wait_for_its_helper(tmp_path):
+    from pebble import ProcessExpired
+
+    release, finished = tmp_path / "release", tmp_path / "finished"
+    with TaskQueue() as queue:
+        try:
+            lost = queue.submit(_leave_helper, release, finished)
+            with pytest.raises(ProcessExpired):
+                lost.result(timeout=5)
+            assert queue.submit(pow, 2, 5).result(timeout=5) == 32
+            assert not finished.exists()
+        finally:
+            release.touch()
+    end = time.monotonic() + 5
+    while not finished.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert finished.exists()

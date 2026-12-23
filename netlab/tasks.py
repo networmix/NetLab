@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import math
 import multiprocessing
+import os
 import signal
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from threading import Lock, get_ident
+from time import monotonic
 from types import TracebackType
 from typing import Any, Callable, TypeVar
 
@@ -27,6 +29,9 @@ def _respond(
 
 def _serve(channel: Connection, initializer: Callable | None, initargs: tuple) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if hasattr(os, "register_at_fork"):
+        # A fork during a task must not keep a partial reply open in recv().
+        os.register_at_fork(after_in_child=channel.close)
     with channel:
         if initializer is not None:
             initializer(*initargs)
@@ -37,6 +42,26 @@ def _serve(channel: Connection, initializer: Callable | None, initargs: tuple) -
                 return
             _respond(channel, *request)
             del request
+
+
+def _wait_for_message(
+    process: BaseProcess, channel: Connection, timeout: float | None = None
+) -> None:
+    # A helper can inherit both the pipe and the process sentinel. Neither
+    # closing is a reliable indication that the worker itself has exited.
+    deadline = None if timeout is None else monotonic() + timeout
+    while True:
+        wait = 0.2
+        if deadline is not None:
+            wait = min(wait, max(0.0, deadline - monotonic()))
+        if channel.poll(wait):
+            return
+        if not process.is_alive():
+            if channel.poll():
+                return
+            raise EOFError("Worker exited before replying")
+        if deadline is not None and monotonic() >= deadline:
+            raise TimeoutError("Task timeout", timeout)
 
 
 class TaskQueue:
@@ -109,9 +134,9 @@ class TaskQueue:
         process, channel = self._worker()
         try:
             channel.send((function, args, kwargs))
+            _wait_for_message(process, channel)
             channel.recv_bytes()
-            if timeout is not None and not channel.poll(timeout):
-                raise TimeoutError("Task timeout", timeout)
+            _wait_for_message(process, channel, timeout)
             success, result = channel.recv()
         except BaseException as error:
             with self._lock:
