@@ -340,24 +340,30 @@ class NetworkMap:
             for name, share in shares.items():
                 followers.setdefault(name, {})[key] = share
 
-        over: dict[object, list[object]] = {}
+        # Most pieces follow one another under the same names, so each list of
+        # names is made once and stands for all its pieces.
+        over: dict[object, tuple] = {}
+        longer: dict[tuple[tuple, object], tuple] = {}
         for name in followers:
             for piece, _, _ in courses[name]:
-                over.setdefault(piece, []).append(name)
+                names = over.get(piece, ())
+                found = longer.get((names, name))
+                if found is None:
+                    found = longer[names, name] = (*names, name)
+                over[piece] = found
         routes: dict[tuple, Route] = {}
-        drawn = set()
         for name in followers:
-            before = None
+            before, line = None, []
             for piece, start, end in courses[name]:
-                if piece in drawn:
-                    before = None
-                    continue
-                drawn.add(piece)
-                route = routes.setdefault(tuple(over[piece]), Route())
-                if route is not before:
-                    route.lines.append([start])
-                route.lines[-1].append(end)
-                before = route
+                # A drawn piece leaves the table, so it is not drawn again.
+                shared = over.pop(piece, None)
+                if shared is not before:
+                    before = shared
+                    if shared is not None:
+                        line = [start]
+                        routes.setdefault(shared, Route()).lines.append(line)
+                if shared is not None:
+                    line.append(end)
         for shared_by, route in routes.items():
             for name in shared_by:
                 for key, share in followers[name].items():

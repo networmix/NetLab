@@ -186,15 +186,17 @@ def _fill(places: np.ndarray, stretches: Sequence[_Stretch]) -> None:
     """Place what lies along each stretch at its share of the way."""
     import numpy as np
 
-    inside = [
-        (vertex, item.a, item.b, passed / item.length if item.fixed else 0.0)
-        for item in stretches
-        for vertex, passed in item.inside
-    ]
-    if inside:
-        vertex, a, b, share = np.array(inside).T
-        start, end = places[a.astype(int)], places[b.astype(int)]
-        places[vertex.astype(int)] = along(start, end, share)
+    long = [item for item in stretches if item.inside]
+    if not long:
+        return
+    inside = [step for item in long for step in item.inside]
+    vertex = np.array([number for number, _ in inside])
+    passed = np.array([length for _, length in inside])
+    ends = np.array([(item.a, item.b) for item in long])
+    whole = np.array([item.length if item.fixed else np.inf for item in long])
+    item = np.repeat(np.arange(len(long)), [len(item.inside) for item in long])
+    start, end = places[ends[item, 0]], places[ends[item, 1]]
+    places[vertex] = along(start, end, passed / whole[item])
 
 
 class Estimates:
@@ -240,15 +242,20 @@ def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
     links: list[list[tuple[int, int]]] = [[] for _ in vertices]
     lengths: list[float] = []
     for a, b, length in edges:
-        for name in (a, b):
-            if name not in numbers:
-                numbers[name] = len(links)
+        first, second = numbers.get(a), numbers.get(b)
+        if first is None:
+            first = numbers[a] = len(links)
+            links.append([])
+        if second is None:
+            second = first if a == b else len(links)
+            if a != b:
+                numbers[b] = second
                 links.append([])
-        first, second = numbers[a], numbers[b]
         if first != second:
-            links[first].append((len(lengths), second))
-            links[second].append((len(lengths), first))
-            lengths.append(max(length, _SHORT))
+            number = len(lengths)
+            links[first].append((number, second))
+            links[second].append((number, first))
+            lengths.append(length if length > _SHORT else _SHORT)
 
     stretches = _stretches(links, lengths, len(vertices))
     _mark_fixed(stretches, len(vertices), len(links))
