@@ -803,10 +803,10 @@ class Workspace:
             self._screen_rows[artifact] = row
 
     def _screen_view(self, action: str, body: object) -> dict:
-        from netlab._screen_request import check_request
+        from netlab.views import check_screen_request
 
         try:
-            request = check_request(action, body)
+            request = check_screen_request(action, body)
         except ValueError as error:
             raise WorkspaceError(str(error)) from error
         revision = request["ref"]["record_revision"] if action == "case" else None
@@ -894,16 +894,18 @@ class Workspace:
         return reply
 
     def _screen_failure_page(self, request: dict, state: _ScreenState) -> dict:
-        from netlab._screen_data import unpack_summary
-        from netlab._screen_study import ScreenConflict, ScreenStudy, study_view
+        from netlab.views import ScreenConflict, ScreenStudy, study_view
 
         page = request["page"]
         if not isinstance(page, dict):
             raise WorkspaceError("Choose a failure group to page.")
         group = _text(page.get("group"))
-        rows = [unpack_summary(row, group=group) for row in state.summaries.values()]
-        study = ScreenStudy.from_rows(
-            rows, expected=state.expected, report=state.report, running=state.running
+        study = ScreenStudy.from_summaries(
+            state.summaries.values(),
+            expected=state.expected,
+            report=state.report,
+            running=state.running,
+            failure_group=group,
         )
         try:
             return study_view(
@@ -922,21 +924,25 @@ class Workspace:
         def load(row: dict) -> dict:
             revision = row["revision"]
             artifact, file_sha256 = state.artifacts[revision]
-            contexts = {}
-            for entry in row["observations"]:
-                question = entry["ref"][1]
-                contexts.setdefault((question, entry["study"]), set()).update(
-                    entry.get("group_keys", ())
-                )
+            summary = {
+                "failure_groups": row["failure_groups"],
+                "failure_wires": row["failure_wires"],
+                "observations": [
+                    {
+                        key: entry[key]
+                        for key in ("ref", "study", "group_keys")
+                        if key in entry
+                    }
+                    for entry in row["observations"]
+                ],
+            }
             with self._screen_slots:
                 return inspect(
                     "screen_composition",
                     artifact,
                     file_sha256,
                     revision,
-                    row["failure_groups"],
-                    row["failure_wires"],
-                    contexts,
+                    summary,
                     closing=self._closing,
                     seconds=SCREEN_SECONDS,
                 )
@@ -976,7 +982,7 @@ class Workspace:
     def _collect_screen(
         self, project: ProjectFiles, job: _Job | None, screen_plan: dict | None
     ) -> _ScreenState:
-        from netlab._screen_study import screen_report, screen_snapshot
+        from netlab.views import screen_report, screen_snapshot
 
         report: dict = {}
         entries = []
@@ -1109,57 +1115,23 @@ class Workspace:
     def _screen_case(
         self, project: ProjectFiles, request: dict, state: _ScreenState
     ) -> dict:
-        from netlab._screen_data import unpack_failure_group
-        from netlab._screen_study import screen_title, screen_variant
+        from netlab.views import prepare_case_screen
 
         revision = _text(request["ref"].get("record_revision"), limit=128)
         if revision not in state.artifacts:
             raise WorkspaceError("Records changed", code="conflict", status=409)
-        name, summary = next(
-            (name, row)
-            for name, row in state.summaries.items()
-            if row["revision"] == revision
+        summary = next(
+            row for row in state.summaries.values() if row["revision"] == revision
         )
         artifact, digest = state.artifacts[revision]
-        context = None
-        group = request.get("failure_group")
-        if isinstance(group, str):
-            ref = request["ref"]
-            entry = next(
-                (
-                    item
-                    for item in summary["observations"]
-                    for _, question, index, position, timed in (item["ref"],)
-                    if (question, index, position)
-                    == (
-                        ref.get("question"),
-                        ref.get("study_index"),
-                        ref.get("run_index" if timed else "case_index"),
-                    )
-                ),
-                None,
-            )
-            if entry is not None:
-                saved = summary["failure_groups"].get(group)
-                context = dict(
-                    group=(
-                        unpack_failure_group(saved, summary["failure_wires"])
-                        if saved is not None
-                        else None
-                    ),
-                    keys=entry.get("group_keys", ()),
-                )
-        options = {
-            "group_context": context,
-            **request,
-            "snapshot": state.snapshot,
-            "title": screen_title(
-                state.report, _text(request["ref"].get("question")), state.expected
-            ),
-            "variant": screen_variant(
-                name, summary["coordinates"], state.report.get("axis")
-            ),
-        }
+        _text(request["ref"].get("question"))
+        options = prepare_case_screen(
+            summary,
+            request,
+            snapshot=state.snapshot,
+            expected=state.expected,
+            report=state.report,
+        )
         with self._run_reader(
             project, artifact.relative, artifact.parent, digest
         ) as session:
@@ -1742,7 +1714,7 @@ class Workspace:
         submitted_settings: dict[str, frozenset[str]] | None,
         study: ModelJob | None = None,
     ) -> dict:
-        from netlab._screen_study import screen_report
+        from netlab.views import screen_report
 
         if not 0 < len(jobs) <= MAX_ROWS:
             raise WorkspaceError("The batch exceeds the workspace row limit.")
@@ -1766,10 +1738,9 @@ class Workspace:
                 for j in jobs
             },
             str(folder.path),
-            screen_report={
-                **screen_report(report or {}),
-                "coordinates": {job.row: job.coordinates for job in jobs},
-            },
+            screen_report=screen_report(
+                report or {}, coordinates={job.row: job.coordinates for job in jobs}
+            ),
         )
         self._rows.clear()
         if self._screen_current is not None:

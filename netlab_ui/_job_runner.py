@@ -54,7 +54,7 @@ def _execute(
 
         if study is not None:
             # The checked digests bind the file to the bytes that named these rows.
-            rows = study_rows(study, inputs)
+            rows, _ = study_rows(study, inputs)
             jobs = tuple(
                 replace(
                     row,

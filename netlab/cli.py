@@ -699,37 +699,53 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
-    from ._screen_data import summarize
-    from ._screen_request import check_request
-    from ._screen_study import ScreenConflict, ScreenStudy, plan_screen_report
     from .plan import read_plan
     from .run_record import read_run
-    from .views import case_screen_view, study_view, table_view
+    from .views import (
+        ScreenConflict,
+        ScreenStudy,
+        case_screen_view,
+        check_screen_request,
+        screen_report,
+        study_view,
+        table_view,
+    )
 
     try:
-        request = check_request(args.screen, json.loads(args.request.read_bytes()))
+        request = check_screen_request(
+            args.screen, json.loads(args.request.read_bytes())
+        )
     except ValueError as error:
         raise ValueError(f"{args.request}: {error}") from error
     report, expected, receipts = {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
-        report = plan_screen_report(plan, args.plan.resolve().parent.name)
+        report = screen_report(
+            plan.report,
+            title=args.plan.resolve().parent.name,
+            coordinates={job.row: job.coordinates for job in plan.rows},
+        )
         expected = tuple(job.row for job in plan.rows)
         receipts = plan.receipts
-    rows = []
     records = {}
-    for path in args.runs:
-        run = read_run(path)
-        if receipts is not None:
-            receipt = receipts.get(run.row) if run.row is not None else None
-            if receipt != run.content_sha256:
-                raise ScreenConflict(
-                    f"{path}: the record does not match the plan receipt"
-                )
-        summary = summarize(run, report=report)
-        rows.append(summary)
-        records[summary.revision] = path
-    study = ScreenStudy.from_rows(rows, expected=expected, report=report)
+
+    def runs() -> Iterator[Run]:
+        for path in args.runs:
+            run = read_run(path)
+            revision = run.content_sha256
+            if receipts is not None:
+                receipt = receipts.get(run.row) if run.row is not None else None
+                if receipt != revision:
+                    raise ScreenConflict(
+                        f"{path}: the record does not match the plan receipt"
+                    )
+            if revision is not None:
+                records[revision] = path
+            yield run
+
+    study = ScreenStudy.from_runs(
+        runs(), expected=expected, report=report, keep_records=False
+    )
     retained = None
 
     def load(revision: str) -> Run:

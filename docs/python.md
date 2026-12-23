@@ -7,6 +7,44 @@ Read answers by question name. Run the examples
 from the NetLab source tree with the [development environment](development.md)
 active. Save each example as a Python script.
 
+## Read Study, Tables and Case
+
+The screen functions in `netlab.views` read checked publications, using the
+same requests and results as [`netlab screens`](cli.md#export-the-study-tables-and-cases).
+
+```python
+from netlab import read_run
+from netlab.views import ScreenStudy, check_screen_request, study_view
+
+run = read_run("capacity-small.run.json")
+study = ScreenStudy.from_runs([run])
+request = check_screen_request("study", {"selection": {"question": "placed"}})
+answer = study_view(study, **request)
+```
+
+Pass a table query from Study to `table_view` and a case query to
+`case_screen_view`. Both accept a loader that opens a run by its record
+revision. Study also takes its failure member and composition queries.
+`ScreenConflict` signals that the requested study snapshot or record has
+changed.
+
+To transfer screen readings between processes, use `screen_summary(run)`
+and pass the resulting JSON data to `ScreenStudy.from_summaries`. Treat
+the summary format as version-specific. `screen_report` selects screen
+settings and can attach a plan title and row coordinates. Use
+`screen_snapshot` to identify a study from the expected row names, the
+ready revisions in plan order and those settings.
+
+A server can cache `failure_population_view(run, summary)` and pass the
+cached data through `study_view`'s `populations` callback, keyed by record
+revision. When one process holds the open record, send it the options
+returned by `prepare_case_screen` and read each request through the same
+`RunExplorer.case_screen`.
+
+`prepare_study_input` takes a job naming a source file, its permitted input
+digests and recipe steps. It returns the expanded jobs together with their
+coordinate labels and report settings for a draft preview or batch controller.
+
 ## Run a NetLab-Model model in Python
 
 Load a model with NetLab-Model's `read_model` or construct one with

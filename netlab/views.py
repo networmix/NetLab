@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Context, Decimal, Inexact
 from fractions import Fraction
 from itertools import chain, islice, pairwise
 from json import JSONEncoder
 from math import inf, isfinite
+from pathlib import Path
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from ._screen_study import (
+    ScreenConflict as ScreenConflict,
+)
+from ._screen_study import (
+    ScreenStudy as ScreenStudy,
+)
+from ._screen_study import (
+    screen_report as screen_report,
+)
+from ._screen_study import (
+    screen_snapshot as screen_snapshot,
+)
 from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
@@ -28,8 +41,8 @@ from .results import Quantity
 
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
+    from netlab_topogen import Step
 
-    from ._screen_study import ScreenStudy
     from ._view_cases import CaseRows
     from ._view_groups import Groups
     from ._view_moment import Moment, Moments
@@ -2088,6 +2101,12 @@ class RunExplorer:
         self._failure_group: tuple[tuple[str, str | None, str], dict] | None = None
         self._moments: tuple[tuple, Moments] | None = None
 
+    def case_screen(self, prepared: Mapping[str, Any]) -> dict:
+        """Read Case using options returned by prepare_case_screen."""
+        from ._screen_case import record_case_view
+
+        return record_case_view(self._run, self, **prepared)
+
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
             raise ValueError("Unknown checked question")
@@ -2725,6 +2744,89 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
     return {**result, "value": value}
 
 
+def prepare_study_input(
+    job: ModelJob,
+    *,
+    inputs: Mapping[Path, str],
+    steps: Mapping[str, Step],
+    source: bytes | None = None,
+) -> tuple[tuple[ModelJob, ...] | None, dict]:
+    """Expand a draft study and return the jobs and their display metadata.
+
+    Pass the permitted input digests and recipe steps. A plain model returns
+    None for the jobs and rows because it does not declare its own batch.
+    """
+    from .plan import _report_record
+    from .study_file import coordinates_label, read_study_file
+
+    if not isinstance(job.model, Path):
+        raise ValueError("Choose a study input file")
+    study = read_study_file(
+        job.model,
+        output_dir=job.output.parent,
+        steps=steps,
+        inputs=inputs,
+        source=source,
+    )
+    jobs = tuple(
+        replace(row, libraries=job.libraries, results=job.results) for row in study.jobs
+    )
+    if isinstance(jobs[0].model, Path):
+        return None, dict(rows=None, report={})
+    return jobs, dict(
+        rows=[
+            dict(
+                name=row.row,
+                coordinates=row.coordinates,
+                label=coordinates_label(row.coordinates),
+            )
+            for row in jobs
+        ],
+        report=_report_record(cast("StudyReport", study.settings)),
+    )
+
+
+def check_screen_request(screen: str, request: object) -> dict:
+    """Validate a JSON request for the Study, Tables or Case screen."""
+    from ._screen_request import check_request
+
+    return check_request(screen, request)
+
+
+def screen_summary(
+    run: Run, *, report: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Summarize a checked record for reuse by screen views.
+
+    The returned data can round-trip through JSON. Rebuild a study with
+    ScreenStudy.from_summaries.
+    """
+    from ._screen_data import pack_summary, summarize
+
+    return pack_summary(summarize(run, report=report))
+
+
+def failure_population_view(run: Run, summary: Mapping[str, Any]) -> dict:
+    """Read declared failure populations for the groups in a record's summary.
+
+    Use the checked Run for that summary. The result can be cached and
+    supplied by the populations loader when a study pages group composition.
+    """
+    from ._screen_data import unpack_failure_group
+    from ._screen_groups import failure_populations
+
+    contexts: dict[tuple[str, str | None], set[str]] = {}
+    for entry in summary["observations"]:
+        key = entry["ref"][1], entry["study"]
+        contexts.setdefault(key, set()).update(entry.get("group_keys", ()))
+    wires = summary["failure_wires"]
+    groups = {
+        key: unpack_failure_group(group, wires)
+        for key, group in summary["failure_groups"].items()
+    }
+    return failure_populations(run.model, groups, contexts)
+
+
 def study_view(study: ScreenStudy, **selection: Any) -> dict:
     """Read distributions and their drill-downs from checked study rows."""
     from ._screen_study import study_view as read
@@ -2739,19 +2841,91 @@ def table_view(study: ScreenStudy, **selection: Any) -> dict | str:
     return read(study, **selection)
 
 
+def _case_screen_options(
+    request: Mapping[str, Any],
+    *,
+    snapshot: str,
+    expected: Sequence[str],
+    report: Mapping[str, Any],
+    row: str,
+    coordinates: Mapping[str, Any],
+    group_context: dict | None,
+) -> dict:
+    from ._screen_study import screen_title, screen_variant
+
+    return {
+        **request,
+        "snapshot": snapshot,
+        "title": screen_title(report, request["ref"]["question"], expected),
+        "variant": screen_variant(row, coordinates, report.get("axis")),
+        "group_context": group_context,
+    }
+
+
+def prepare_case_screen(
+    summary: Mapping[str, Any],
+    request: Mapping[str, Any],
+    *,
+    snapshot: str,
+    expected: Sequence[str],
+    report: Mapping[str, Any],
+) -> dict:
+    """Prepare a compact Case request for a reader that keeps the record open.
+
+    Pass a summary for the requested record and a validated Case request.
+    The returned options are JSON data for RunExplorer.case_screen.
+    """
+    from ._screen_data import unpack_failure_group
+
+    ref = request["ref"]
+    context = None
+    if isinstance(group := request.get("failure_group"), str):
+        entry = next(
+            (
+                item
+                for item in summary["observations"]
+                for revision, question, index, position, timed in (item["ref"],)
+                if (revision, question, index, position)
+                == (
+                    ref.get("record_revision"),
+                    ref.get("question"),
+                    ref.get("study_index"),
+                    ref.get("run_index" if timed else "case_index"),
+                )
+            ),
+            None,
+        )
+        if entry is not None:
+            saved = summary["failure_groups"].get(group)
+            context = dict(
+                group=(
+                    unpack_failure_group(saved, summary["failure_wires"])
+                    if saved is not None
+                    else None
+                ),
+                keys=entry.get("group_keys", ()),
+            )
+    return _case_screen_options(
+        request,
+        snapshot=snapshot,
+        expected=expected,
+        report=report,
+        row=summary["row"],
+        coordinates=summary["coordinates"],
+        group_context=context,
+    )
+
+
 def case_screen_view(
     study: ScreenStudy,
     *,
     ref: dict,
-    load: Any,
+    load: Callable[[str], Run],
     snapshot: str | None = None,
     failure_group: str | None = None,
     **options: Any,
 ) -> dict:
     """Read one case from a checked study snapshot."""
-    from ._screen_case import record_case_view
-    from ._screen_study import ScreenConflict, screen_title
-
     study.verify(snapshot)
     row = next(
         (row for row in study.rows if row.revision == ref.get("record_revision")), None
@@ -2772,16 +2946,14 @@ def case_screen_view(
             context = dict(
                 group=row.failure_groups.get(failure_group), keys=observation.group_keys
             )
-    run = load(row.revision)
-    result = record_case_view(
-        run,
-        RunExplorer(run),
-        ref=ref,
+    prepared = _case_screen_options(
+        dict(ref=ref, failure_group=failure_group, **options),
         snapshot=study.snapshot,
-        title=screen_title(study.report, ref["question"], study.expected),
-        variant=study.variant(row, study.axis(None)),
-        failure_group=failure_group,
+        expected=study.expected,
+        report=study.report,
+        row=row.row,
+        coordinates=row.coordinates,
         group_context=context,
-        **options,
     )
+    result = RunExplorer(load(row.revision)).case_screen(prepared)
     return {**result, "progress": study.progress}

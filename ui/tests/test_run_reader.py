@@ -167,8 +167,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
 
     run = SimpleNamespace(row="checked", status="completed", content_sha256="ab")
     explorer = Mock()
-    case = Mock(return_value={"label": "a"})
-    monkeypatch.setattr("netlab._screen_case.record_case_view", case)
+    explorer.case_screen.return_value = {"label": "a"}
     opened = Mock(return_value=run)
     constructor = Mock(return_value=explorer)
     steps.attach_mock(opened, "read_run")
@@ -193,8 +192,8 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         call.RunExplorer(run),
     ]
     assert len(steps.gc.mock_calls) == 4
-    assert case.call_args_list == [
-        call(run, explorer, ref={"case_index": index}) for index in (19900, 0)
+    assert explorer.case_screen.call_args_list == [
+        call({"ref": {"case_index": index}}) for index in (19900, 0)
     ]
     summary = {"row": "checked", "status": "completed", "content_sha256": "ab"}
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [

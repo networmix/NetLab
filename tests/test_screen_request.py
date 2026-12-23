@@ -4,10 +4,18 @@ import json
 
 import pytest
 
-from netlab._screen_request import check_request
-from netlab._screen_study import ScreenStudy
 from netlab.cli import main
-from netlab.views import case_screen_view, study_view, table_view
+from netlab.views import (
+    RunExplorer,
+    ScreenStudy,
+    case_screen_view,
+    check_screen_request,
+    failure_population_view,
+    prepare_case_screen,
+    screen_summary,
+    study_view,
+    table_view,
+)
 from tests.test_screen_views import publish_study
 
 REF = {"record_revision": "r", "question": "q", "study_index": 0, "case_index": 0}
@@ -126,11 +134,11 @@ def test_requests_that_an_answer_offers_pass(published):
         elif isinstance(value, dict):
             for key, item in value.items():
                 if key == "table_query":
-                    table_view(study, **check_request("table", item))
+                    table_view(study, **check_screen_request("table", item))
                 elif key in ("members_query", "composition_query"):
-                    study_view(study, **check_request("study", item))
+                    study_view(study, **check_screen_request("study", item))
                 elif key == "case_query":
-                    check_request("case", item)
+                    check_screen_request("case", item)
                     case_screen_view(study, load=lambda _: run, **item)
                 else:
                     offered(item)
@@ -147,13 +155,47 @@ def test_requests_that_an_answer_offers_pass(published):
     # The parts that an answer repeats can be sent back as they are.
     query = {key: answer[key] for key in ("snapshot", "selection", "limits")}
     query["focus"] = answer["participants"]["focus"]
-    assert study_view(study, **check_request("study", query))["limits"]
+    assert study_view(study, **check_screen_request("study", query))["limits"]
     table = table_view(
         study, selection={}, filters=[{"any": [{"key": "loss", "text": ">0"}]}]
     )
     query = {key: table[key] for key in ("selection", "filters", "sort", "group_by")}
-    again = table_view(study, **check_request("table", {**query, "pivot": None}))
+    again = table_view(study, **check_screen_request("table", {**query, "pivot": None}))
     assert again["rows"] == table["rows"]
     (row,) = table["rows"]
-    check_request("case", {"ref": row["case_ref"], "demand": None, "page": None})
-    check_request("case", {"ref": {**RUN, "interval": 2}})
+    check_screen_request("case", {"ref": row["case_ref"], "demand": None, "page": None})
+    check_screen_request("case", {"ref": {**RUN, "interval": 2}})
+
+
+def test_screen_summary_can_cross_the_worker_boundary(published):
+    _, run = published
+    summary = json.loads(json.dumps(screen_summary(run)))
+    study = ScreenStudy.from_summaries([summary])
+    direct = ScreenStudy.from_runs([run])
+    selection = {"question": "placed"}
+    answer = study_view(study, selection=selection)
+    assert answer == study_view(direct, selection=selection)
+    row = answer["participants"]["rows"][0]
+    table_query = row["table_query"]
+    assert table_view(study, **table_query) == table_view(direct, **table_query)
+
+    request = row["worst"]["case_query"]
+    options = prepare_case_screen(
+        summary,
+        request,
+        snapshot=study.snapshot,
+        expected=study.expected,
+        report=study.report,
+    )
+    case = RunExplorer(run).case_screen(json.loads(json.dumps(options)))
+    assert {**case, "progress": study.progress} == case_screen_view(
+        direct, load=lambda _: run, **request
+    )
+
+    population = failure_population_view(run, summary)
+    for name in ("members_query", "composition_query"):
+        page = row[name]
+        narrow = ScreenStudy.from_summaries([summary], failure_group=row["key"])
+        assert study_view(
+            narrow, populations=lambda _: {summary["revision"]: population}, **page
+        ) == study_view(direct, **page)

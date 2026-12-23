@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from statistics import median
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ._screen_data import (
     DISPLAY,
@@ -24,6 +24,7 @@ from ._screen_data import (
     shared_source,
     source_view,
     summarize,
+    unpack_summary,
 )
 from ._screen_groups import (
     attribution_weights,
@@ -39,9 +40,6 @@ from ._screen_groups import (
     size_note,
 )
 from .results import Run
-
-if TYPE_CHECKING:
-    from .plan import StudyPlan
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
 OPPOSITE = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}
@@ -64,11 +62,18 @@ def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
 def screen_snapshot(
     expected: Sequence[str], revisions: Sequence[str], report: Mapping[str, Any]
 ) -> str:
+    """Identify a screen snapshot from planned rows and ready record revisions."""
     return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
 
 
-def screen_report(report: Mapping[str, Any]) -> Object:
-    return {
+def screen_report(
+    report: Mapping[str, Any],
+    *,
+    title: str | None = None,
+    coordinates: Mapping[str, Mapping[str, Any]] | None = None,
+) -> Object:
+    """Select the study settings used by the screens and attach plan labels."""
+    settings = {
         key: report[key]
         for key in (
             "metrics",
@@ -88,14 +93,11 @@ def screen_report(report: Mapping[str, Any]) -> Object:
         )
         if key in report
     }
-
-
-def plan_screen_report(plan: StudyPlan, title: str) -> Object:
-    return {
-        **screen_report(plan.report),
-        "title": title,
-        "coordinates": {job.row: job.coordinates for job in plan.rows},
-    }
+    if title is not None:
+        settings["title"] = title
+    if coordinates is not None:
+        settings["coordinates"] = coordinates
+    return settings
 
 
 def screen_title(
@@ -156,25 +158,51 @@ class ScreenStudy:
         return cls(ordered, order, report, revision, running)
 
     @classmethod
-    def from_runs(
+    def from_summaries(
         cls,
-        runs: Sequence[Run],
+        summaries: Iterable[Object],
         *,
         expected: Sequence[str] | None = None,
         report: Mapping[str, Any] | None = None,
         running: bool = False,
+        failure_group: str | None = None,
     ) -> ScreenStudy:
-        """Prepare data for a study from checked run records in plan order."""
-        study = cls.from_rows(
-            tuple(summarize(run, report=report) for run in runs),
+        """Read summaries returned by screen_summary, including after a JSON round trip.
+
+        Set failure_group for a study request that only pages that group's members
+        or composition. Such a study omits readings and other groups.
+        """
+        return cls.from_rows(
+            tuple(unpack_summary(row, group=failure_group) for row in summaries),
             expected=expected,
             report=report,
             running=running,
         )
-        return replace(
-            study,
-            _records={run.content_sha256: run for run in runs if run.content_sha256},
-        )
+
+    @classmethod
+    def from_runs(
+        cls,
+        runs: Iterable[Run],
+        *,
+        expected: Sequence[str] | None = None,
+        report: Mapping[str, Any] | None = None,
+        running: bool = False,
+        keep_records: bool = True,
+    ) -> ScreenStudy:
+        """Prepare data for a study from checked run records in plan order.
+
+        With keep_records=False, stream the records into summaries and provide a
+        loader to views that need the original record.
+        """
+        records = {}
+        rows = []
+        for run in runs:
+            row = summarize(run, report=report)
+            rows.append(row)
+            if keep_records and run.content_sha256:
+                records[run.content_sha256] = run
+        study = cls.from_rows(rows, expected=expected, report=report, running=running)
+        return replace(study, _records=records)
 
     def verify(self, snapshot: str | None) -> None:
         if snapshot is not None and snapshot != self.snapshot:

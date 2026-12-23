@@ -7,7 +7,7 @@ import json
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from functools import partial
 from importlib import import_module
 from multiprocessing import get_context
@@ -161,26 +161,19 @@ def _source(artifact: Artifact, staging: Path) -> dict:
     }
 
 
-def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple | None:
+def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
     """Expand a file that declares its own rows, with the caller's auxiliary files."""
     netlab = import_module("netlab")
-    file = import_module("netlab.study_file").read_study_file(
-        job.model,
-        output_dir=job.output.parent,
-        steps=local_steps(netlab),
-        inputs=inputs,
-        source=text,
+    from netlab.views import prepare_study_input
+
+    return prepare_study_input(
+        job, inputs=inputs, steps=local_steps(netlab), source=text
     )
-    rows = tuple(
-        replace(row, libraries=job.libraries, results=job.results) for row in file.jobs
-    )
-    # A plain model has one row, read from the file itself.
-    return None if isinstance(rows[0].model, Path) else rows
 
 
 def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
-    rows = study_rows(job, inputs, text)
+    rows, prepared = study_rows(job, inputs, text)
     if rows is not None and row >= len(rows):
         raise WorkspaceError("The study has no such row.")
     netlab = import_module("netlab")
@@ -191,15 +184,11 @@ def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, d
         steps=local_steps(netlab),
         build_timeout=10,
     )
-    return model, _rows_view(rows)
-
-
-def _rows_view(rows: tuple | None) -> dict:
-    if rows is None:
-        return {"rows": None}
-    label = import_module("netlab.study_file").coordinates_label
-    return {
-        "rows": [{"name": row.row, "label": label(row.coordinates)} for row in rows]
+    declared = prepared["rows"]
+    return model, {
+        "rows": [{"name": row["name"], "label": row["label"]} for row in declared]
+        if declared is not None
+        else None
     }
 
 
@@ -219,13 +208,15 @@ def _declares_study(text: bytes, name: str) -> bool:
 
 def _render(operation: str, values: tuple) -> dict:
     if operation == "study_rows":
-        rows = study_rows(*values)
-        settings = rows[0]._study["settings"] if rows else {}
+        _, prepared = study_rows(*values)
+        rows = prepared["rows"]
         return {
-            "rows": [{"name": row.row, "coordinates": row.coordinates} for row in rows]
+            "rows": [
+                {"name": row["name"], "coordinates": row["coordinates"]} for row in rows
+            ]
             if rows is not None
             else None,
-            "report": settings,
+            "report": prepared["report"],
         }
     if operation in ("validate", "preview", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
@@ -246,14 +237,18 @@ def _render(operation: str, values: tuple) -> dict:
 
     if operation == "plan":
         from netlab import read_plan
-        from netlab._screen_study import plan_screen_report
+        from netlab.views import screen_report
 
         artifact, staging = values
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
         screen = {
-            "report": plan_screen_report(plan, artifact.path.parent.name),
+            "report": screen_report(
+                plan.report,
+                title=artifact.path.parent.name,
+                coordinates={job.row: job.coordinates for job in plan.rows},
+            ),
             "records": [
                 (job.row, str(path), plan.receipts.get(job.row), job.coordinates)
                 for job, path in zip(plan.rows, plan.publications, strict=True)
@@ -283,9 +278,14 @@ def _render(operation: str, values: tuple) -> dict:
 
 
 def _screen(operation: str, values: tuple) -> dict:
-    from netlab._screen_data import pack_summary, summarize, unpack_summary
-    from netlab._screen_study import ScreenConflict, ScreenStudy
-    from netlab.views import study_view, table_view
+    from netlab.views import (
+        ScreenConflict,
+        ScreenStudy,
+        failure_population_view,
+        screen_summary,
+        study_view,
+        table_view,
+    )
 
     staging, *args = values
 
@@ -307,23 +307,16 @@ def _screen(operation: str, values: tuple) -> dict:
 
     try:
         if operation == "screen_composition":
-            from netlab._screen_data import unpack_failure_group
-            from netlab._screen_groups import failure_populations
-
             from ._screen_cache import read_composition, write_composition
 
-            artifact, revision, receipt, groups, wires, entries = args
+            artifact, revision, receipt, summary = args
             cached = read_composition(revision, receipt)
             if cached is not None:
                 artifact.check()
                 return cached
             with _record_allocations():
                 run, file_sha256 = checked(artifact, revision, receipt)
-                facts = {
-                    key: unpack_failure_group(group, wires)
-                    for key, group in groups.items()
-                }
-                result = failure_populations(run.model, facts, entries)
+                result = failure_population_view(run, summary)
             write_composition(
                 file_sha256,
                 _encode(
@@ -348,14 +341,14 @@ def _screen(operation: str, values: tuple) -> dict:
             with _record_allocations():
                 run, file_sha256 = checked(artifact, file_sha256, receipt)
                 packed = {
-                    **pack_summary(summarize(run, report=report)),
+                    **screen_summary(run, report=report),
                     "_file_sha256": file_sha256,
                 }
             write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
             return packed
         action, request, rows, expected, report, running, artifacts = args
-        study = ScreenStudy.from_rows(
-            tuple(map(unpack_summary, rows)),
+        study = ScreenStudy.from_summaries(
+            rows,
             expected=expected,
             report=report,
             running=running,
@@ -484,12 +477,11 @@ def _inspect(
         )
 
 
-def _case_view(run: Any, explorer: Any, options: dict) -> dict:
-    from netlab._screen_case import record_case_view
-    from netlab._screen_study import ScreenConflict
+def _case_view(explorer: Any, options: dict) -> dict:
+    from netlab.views import ScreenConflict
 
     try:
-        return record_case_view(run, explorer, **options)
+        return explorer.case_screen(options)
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
 
@@ -542,7 +534,7 @@ def _read_record(
                 return
             _send_result(
                 send,
-                partial(_case_view, run, explorer, options),
+                partial(_case_view, explorer, options),
                 memory=memory,
             )
 
