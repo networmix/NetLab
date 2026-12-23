@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from netlab import read_run
+from netlab.views import summary_view
 
 if TYPE_CHECKING:
     from netlab.results import Run
@@ -30,6 +31,19 @@ def cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
 def units(case: dict, kind: str = "delivered") -> list[int]:
     """A placement case's units of one kind per demand: delivered, offered or excused."""
     return [demand[f"{kind}_units"] for demand in case["demands"]]
+
+
+def answer_text(run: Run, name: str) -> list[str]:
+    """The lines a run's summary gives for one question."""
+    (question,) = [
+        item for item in summary_view(run)["questions"] if item["name"] == name
+    ]
+    return question["text"]
+
+
+def verdicts(run: Run, name: str) -> list[str]:
+    """Only the verdict of each line, without the delivery after it."""
+    return [text.split(" · ")[0] for text in answer_text(run, name)]
 
 
 def reusable(path: Path, key: str | None) -> Run | None:

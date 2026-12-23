@@ -61,6 +61,16 @@ netlab --json compare study/plan.json study/shared.run.json \
   --input plans/rerouted.yaml
 ```
 
+Without `--json`, the command prints the median of each metric by variant and
+the claims. Python prints the same lines:
+
+```python
+from netlab.views import summary_text, summary_view
+
+result = compare(plan, runs)
+print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
+```
+
 In the [local workspace](../ui/README.md#open-your-files-and-resume-a-study),
 use the plan receipt shown when the study is published. A new session
 asks for that same independently saved digest.

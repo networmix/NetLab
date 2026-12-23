@@ -1,8 +1,8 @@
 # Read NetLab metrics
 
 [Model studies](docs/studies.md) compare checked published runs.
-Name the questions, failure populations, readings and claims before running
-the rows. The same record can provide measurements as well as a verdict, such
+Name claims and their metrics before running the rows. Other
+metrics can be [read later](docs/studies.md#read-one-row) and are marked as such. The same record can provide measurements as well as a verdict, such
 as whether an explicit placement bound held.
 
 ## Samples and the healthy reference
@@ -151,11 +151,10 @@ approximations. If the question has several studies, such as
 `cut` and `partial`, name one with `study`. A name shared across
 maintenance states is ambiguous and raises `ValueError`.
 
-`equipment_totals(record)` reads the exact CAPEX and power of a priced,
-completed row and raises `ValueError` when totals are absent. A completed
-run must first match the study report's readings, including
-`price_equipment=True` for `cost_power`. If a matching run lacks priced
-equipment totals, `cost_power` is `not established`.
+`equipment_totals(record)` reads the exact CAPEX and power of a completed row.
+A row run with `price_equipment=True` keeps them in its record. Any other row
+is priced from its recorded model. It raises `ValueError` when a component's
+price is missing.
 
 A placement question with `max_loss`, `max_utilization` or `max_delay` gets
 the module's verdict and every violating case. `max_loss` counts offered minus delivered
@@ -230,9 +229,9 @@ the healthy network, and the healthy case is the worst by the tie rule. The
 factor is the largest fitting multiple of the question's `resolution`
 within the offer range and any `up_to` limit.
 
-`netlab run` and `netlab build` print the verdict of each answered placement
-question with bounds and each maximum scale. See
-[model commands](README.md#run-and-build-models-from-the-command-line).
+`netlab run`, `netlab build` and `netlab inspect` print the verdict, the
+worst case and the availability of each placement question, and each maximum
+scale. See [model commands](README.md#run-and-build-models-from-the-command-line).
 
 ## Equipment and comparison
 

@@ -19,7 +19,7 @@ netlab --json run plans --output-dir records
 netlab --json inspect records/shared.run.json --question /duct-cut --case 1
 ```
 
-`--json` writes one `netlab-cli/1` object to stdout with `command`, `ok`, `data` and `issues`. Read diagnostics on stderr and check exit status. Exit 2 indicates a usage, validation or artifact error. Exit 1 from run or build indicates an execution or publication failure, an unsuccessful row or incomplete answers. Exit 130 indicates interruption. Inspect a published refusal for its reason and source location. Correct an authorized input or prerequisite and publish a new run before using it as evidence.
+`--json` writes one `netlab-cli/1` object to stdout with `command`, `ok`, `data` and `issues`. Start with `summary` in each row of `run` and in the `data` of `inspect` and `compare`: it gives the healthy delivery, the worst case, BAC and loss with exact numbers. Read progress and diagnostics on stderr and check exit status. Exit 2 indicates a usage, validation or artifact error. Exit 1 from run or build indicates an execution or publication failure, an unsuccessful row or incomplete answers. Exit 130 indicates interruption. Inspect a published refusal for its reason and source location. Correct an authorized input or prerequisite and publish a new run before using it as evidence.
 
 A violated bound is a completed answer. Inspect its actual case and compare the same question after a change. Case offsets are zero-based positions in the checked outcome. For this example, the cut of `duct` takes down links `a` and `b` in the shared and upgraded designs, leaving 0 Gb/s of the 80 Gb/s offer. The bypass leaves link `b` up and delivers all 80 Gb/s. All three deliver 80 Gb/s when healthy and when only `a` is down.
 

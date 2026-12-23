@@ -34,7 +34,6 @@ import yaml
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.cli import _answer_line, _show_jobs
 from netlab.metrics.model import (
     equipment_totals,
     max_scale_factor,
@@ -43,7 +42,13 @@ from netlab.metrics.model import (
 )
 from netlab.results import Case, Delay, Quantity, Run
 from netlab.run_record import _seal_record
-from tests.record_samples import answer_of, with_wheel_identities
+from netlab.views import summary_text, summary_view
+from tests.record_samples import (
+    answer_of,
+    answer_text,
+    verdicts,
+    with_wheel_identities,
+)
 from tests.test_study import _diamond, _record_file, _wire
 
 MODEL = Path(__file__).parent / "data/models/delay_bound.yaml"
@@ -386,9 +391,12 @@ def test_a_case_offering_nothing_holds_and_sets_no_worst(small, small_jobs):
     assert healthy.share == 1 and failed.share is None
     assert record["fast"].verdict == "held"
     assert _worst(record, "fast") == (up, healthy)
-    assert _answer_line(record, "fast") == (
+    assert answer_text(record, "fast") == [
         "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms)"
-    )
+        " · healthy 100 Gb/s"
+        " · no case loses traffic (that of failed sites is excused)"
+        " · BW@90 0.000 · BAC 0.500"
+    ]
     assert _seal_record(with_wheel_identities(_wire(small_jobs[1].output))).reuse_key
 
 
@@ -402,9 +410,8 @@ def test_delay_view_converts_a_finer_quantum_to_rates(small):
     assert [delay.within.amount for _, delay in cases] == WITHIN
     assert [delay.offered.amount for _, delay in cases] == [80] * 8
     assert cases[5][1].share == Fraction(1, 2)
-    assert _answer_line(record, "ny-chi-10ms").endswith(
-        "; 0 of 80 Gb/s for ny-chi within 10 ms)"
-    )
+    (verdict,) = verdicts(record, "ny-chi-10ms")
+    assert verdict.endswith("; 0 of 80 Gb/s for ny-chi within 10 ms)")
 
 
 def test_typed_delay_quantities_convert_counts_once(tmp_path):
@@ -568,19 +575,18 @@ def test_the_worst_case_is_the_first_least_share(groups):
         50,
         100,
     )
-    # The verdict line names the same case and group in each study.
-    assert _answer_line(groups, "groups") == "; ".join(
-        [
-            "violated in 2 of 2 cases (worst: case 0, no failure; 50 of 100 Gb/s "
-            "for gold within 10 ms) under cle-once during upgrade of cle",
-            "violated in 2 of 2 cases (worst: case 1, physical NYC-PIT down; "
-            "0 of 100 Gb/s for gold within 10 ms) under pit-once during upgrade of cle",
-            "violated in 1 of 2 cases (worst: case 1, physical NYC-CLE down; "
-            "0 of 100 Gb/s for gold within 10 ms) under cle-once during upgrade of pit",
-            "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s "
-            "for gold within 10 ms) under pit-once during upgrade of pit",
-        ]
-    )
+    # Each study's line names the same case and group, by the case's position
+    # in the whole answer.
+    assert verdicts(groups, "groups") == [
+        "under cle-once during upgrade of cle: violated in 2 of 2 cases "
+        "(worst: case 0, no failure; 50 of 100 Gb/s for gold within 10 ms)",
+        "under pit-once during upgrade of cle: violated in 2 of 2 cases (worst: "
+        "case 3, physical NYC-PIT down; 0 of 100 Gb/s for gold within 10 ms)",
+        "under cle-once during upgrade of pit: violated in 1 of 2 cases (worst: "
+        "case 5, physical NYC-CLE down; 0 of 100 Gb/s for gold within 10 ms)",
+        "under pit-once during upgrade of pit: held in 2 of 2 cases "
+        "(worst: case 6, no failure; 100 of 100 Gb/s for gold within 10 ms)",
+    ]
 
 
 def test_study_name_alone_cannot_choose_a_maintenance_state(groups):
@@ -797,7 +803,7 @@ def kinds(tmp_path_factory):
     return job
 
 
-def test_each_answer_is_checked_once_at_open(kinds, groups_job, capsys):
+def test_each_answer_is_checked_once_at_open(kinds, groups_job):
     visits = Mock(wraps=nm.build_answers)
     with patch.object(nm, "build_answers", visits):
         row = read_run(kinds.output)
@@ -805,17 +811,16 @@ def test_each_answer_is_checked_once_at_open(kinds, groups_job, capsys):
         assert visits.call_count == 2
         worst = scale_worst_case(row, "scale")
         assert worst.scale == max_scale_factor(row, "scale")
-        assert _answer_line(row, "scale") is not None
+        assert answer_text(row, "scale")[0].startswith("scale ")
         assert row["flow"].cases[0].pairs
-        _show_jobs([kinds], {kinds.row: row}, identify_rows=False)
+        assert summary_text(summary_view(row))
         assert visits.call_count == 2
         groups = read_run(groups_job.output)
         assert visits.call_count == 3
         assert _delays(groups, "groups")
         assert groups["groups"].cases[0].delay_within
-        assert _answer_line(groups, "groups") is not None
+        assert answer_text(groups, "groups")
         assert visits.call_count == 3
-    assert capsys.readouterr().out.startswith(f"{kinds.output}\nscale: ")
 
 
 def test_open_checks_answers_a_reading_does_not_use(delay_wire, kinds, tmp_path):
@@ -909,24 +914,15 @@ def test_a_refused_question_reads_as_none_beside_answered_ones(partial, capsys):
     for name in ("refused", "scaled"):
         assert not record[name].cases
         assert placement_bandwidth(record, name, probabilities=()) is None
-        assert _answer_line(record, name) is None
+        assert not answer_text(record, name)[0].startswith("healthy")
     assert _delays(record, "refused") is None
     assert max_scale_factor(record, "most") is None
-    assert _answer_line(record, "most") is None
+    assert answer_text(record, "most")[0].startswith("refused: ")
+    assert answer_text(record, "scaled") == ["not answered: Missing inputs: most"]
     # Both the direct route and the two detours deliver all three units.
     assert placement_bandwidth(record, "loss", probabilities=()).area == Fraction(1)
     assert record["flow"].cases[0].pairs
-    assert _answer_line(record, "loss") is not None
-    with pytest.raises(SystemExit) as exited:
-        _show_jobs([job], {"partial": record}, identify_rows=False)
-    assert exited.value.code == 1
-    out, err = capsys.readouterr()
-    assert [line.split(":")[0] for line in out.splitlines()[1:]] == ["loss"]
-    assert [line.split(":")[0] for line in err.splitlines()] == [
-        "most",
-        "refused",
-        "scaled",
-    ]
+    assert "healthy " in answer_text(record, "loss")[0]
 
 
 _ISSUES = [{"rule": "engine-refused", "message": "m", "elements": []}]
@@ -943,7 +939,7 @@ def test_a_model_without_questions_has_nothing_to_read(tmp_path):
     assert record.names == () and tuple(record) == ()
     assert _seal_record(with_wheel_identities(_wire(job.output))).reuse_key is None
     assert equipment_totals(record) is not None
-    _show_jobs([job], {"empty": record}, identify_rows=False)
+    assert summary_text(summary_view(record)) == "empty"
     for field in ("questions", "requested_questions"):
         with pytest.raises(ValueError, match=field):
             _record_file(tmp_path / "damaged.json", {**_wire(job.output), field: {}})
@@ -1097,14 +1093,13 @@ def test_the_record_checks_a_lone_reference_before_its_verdict(
     record, delay_wire, tmp_path
 ):
     # The zero-draw study prints no worst case. Its reference still has evidence.
-    assert _answer_line(record, "no_draws") == "held in the healthy reference (0 draws)"
+    assert verdicts(record, "no_draws") == ["held in the healthy reference (0 draws)"]
     changed = deepcopy(delay_wire)
     _cases(changed, "no_draws")[0]["delay_within"][0]["within"] = 79
     _refused(tmp_path, changed, "no_draws", re.escape(_UNSEALED))
 
 
-def test_a_record_checks_questions_without_verdict_lines(kinds, tmp_path, capsys):
-    # Unbounded placement and max-flow have no verdict lines of their own.
+def test_a_record_checks_questions_without_a_verdict(kinds, tmp_path):
     diamond = ModelJob(
         "diamond", DIAMOND, tmp_path / "diamond.json", names=("cut",), workers=1
     )
@@ -1112,10 +1107,7 @@ def test_a_record_checks_questions_without_verdict_lines(kinds, tmp_path, capsys
         "flow", kinds.model, tmp_path / "flow.json", names=("flow",), workers=1
     )
     jobs = (diamond, flow_job)
-    batch = run_jobs(jobs)
-    for job in jobs:
-        _show_jobs([job], batch, identify_rows=False)
-        assert capsys.readouterr() == (f"{job.output}\n", "")
+    run_jobs(jobs)
     unbounded, flow = (_wire(job.output) for job in jobs)
     _cases(unbounded, "cut")[0]["demands"][0]["delivered_units"] = 9
     _cases(flow, "flow")[0]["pairs"][0]["result"]["delivered_units"] = None
@@ -1124,26 +1116,24 @@ def test_a_record_checks_questions_without_verdict_lines(kinds, tmp_path, capsys
 
 
 def test_verdict_line_names_the_worst_delay_case(record):
-    assert _answer_line(record, "ny-chi-10ms") == (
+    assert verdicts(record, "ny-chi-10ms") == [
         "violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, "
         "physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi "
         "within 10 ms)"
-    )
-    assert _answer_line(record, "drawn") == (
+    ]
+    assert verdicts(record, "drawn") == [
         "violated in 2 of 16 draws (worst: case 1, physical NYC-CLE down; "
         "40 of 80 Gb/s for ny-chi within 10 ms)"
-    )
-    assert _answer_line(record, "two_sets") == (
-        "violated in 1 of 2 cases (worst: case 1, physical NYC-CLE down; "
-        "40 of 80 Gb/s within 10 ms) under cle-once; "
-        "held in 2 of 2 cases (worst: case 0, no failure; "
-        "80 of 80 Gb/s within 10 ms) under pit-once"
-    )
+    ]
+    assert verdicts(record, "two_sets") == [
+        "under cle-once: violated in 1 of 2 cases (worst: case 1, "
+        "physical NYC-CLE down; 40 of 80 Gb/s within 10 ms)",
+        "under pit-once: held in 2 of 2 cases (worst: case 2, no failure; "
+        "80 of 80 Gb/s within 10 ms)",
+    ]
     # One judged case: the verdict alone, as for a maximum scale.
-    assert _answer_line(record, "no_draws") == (
-        "held in the healthy reference (0 draws)"
-    )
-    assert _answer_line(record, "loss_only") == "held in 8 of 8 cases"
+    assert verdicts(record, "no_draws") == ["held in the healthy reference (0 draws)"]
+    assert verdicts(record, "loss_only") == ["held in 8 of 8 cases"]
 
 
 def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):

@@ -28,6 +28,7 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.metrics.model import placement_bandwidth, scale_worst_case
 from netlab.run_record import _seal_record
+from netlab.study import _check_run
 from tests.record_samples import answer_of, cases_of, with_wheel_identities
 
 if TYPE_CHECKING:
@@ -661,12 +662,18 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
     assert without_report.status == "completed", without_report.issues
     with pytest.raises(ValueError, match="other metric versions"):
         netlab.compare(rows, {**records, "11": without_report}, report=report)
+    # A plan asks each record for the readings it declared. Ordinary rows that
+    # hold the data are compared, and their claims are post hoc.
+    selected = netlab.readings(report)
     with pytest.raises(
         ValueError, match=r"'11' was run for metrics \{\}, the report asks for .*paired"
     ):
-        netlab.compare(
-            [rows[0], unplanned], {**records, "11": without_report}, report=report
-        )
+        _check_run(without_report, report, selected, formal=True)
+    late = netlab.compare(
+        [rows[0], unplanned], {**records, "11": without_report}, report=report
+    )
+    assert late["claims"]["more"]["estimate"] == 1.25
+    assert late["claims"]["more"]["post_hoc"] is True
     for flags in ({"residual": True}, {"reference_cost": False}):
         changed_job = replace(
             variant,
@@ -680,9 +687,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
         with pytest.raises(
             ValueError, match="'11' was not run with the report's readings"
         ):
-            netlab.compare(
-                [rows[0], changed_job], {**records, "11": changed}, report=report
-            )
+            _check_run(changed, report, selected, formal=True)
         # A record that is also not its planned row is named for that first.
         moved = replace(changed_job, coordinates={"bd-cap": 11.0})
         with pytest.raises(ValueError, match="'11'.*planned row identity"):
@@ -1189,17 +1194,101 @@ def test_measure_reads_one_row(tmp_path):
         ([record], report, "published Run"),
         (
             record,
-            {**report, "metrics": [*report["metrics"], "latency_stretch"]},
-            "Record '5' was not run with the report's readings",
-        ),
-        (
-            extra_record,
-            report,
-            r"Record '5' was run for metrics .*alpha_star.*asks for",
+            {**report, "outputs": Outputs(edge_flows=True)},
+            "Record '5' was not run with the report's readings: it has no "
+            "outputs edge_flows.*Run the row again with the options from readings",
         ),
     ):
         with pytest.raises(ValueError, match=error):
             netlab.measure(result, report=other)
+    # A metric or a version that the run did not name is read and marked.
+    values = netlab.measure(record, report=report)
+    assert netlab.measure(extra_record, report=report) == {
+        **values,
+        "alpha_star": {**values["alpha_star"], "post_hoc": True},
+    }
+    # Path costs exist only on request. The other metrics stay readable.
+    wider = {**report, "metrics": [*report["metrics"], "latency_stretch"]}
+    late = netlab.measure(record, report=wider)
+    assert {metric: late[metric] for metric in values} == values
+    assert late["latency_stretch"]["status"] == "not established"
+    assert "cost_distribution, reference_cost" in late["latency_stretch"]["reason"]
+    assert "readings(report)" in late["latency_stretch"]["reason"]
+
+
+def test_an_ordinary_record_gives_every_metric_its_answers_hold(tmp_path):
+    report = {
+        "metrics": ["delivered", "alpha_star", "bac", "cost_power"],
+        "placement": "placed",
+        "max_scale": "most",
+        "failure_study": "mix",
+        "bw_levels": [0.5],
+        "reliable_bw_level": 0.99,
+    }
+    document = _priced_parallel_paths(30)
+    document["questions"]["most"] = {
+        "type": "max_scale",
+        "resolution": 0.01,
+        "demands": "d",
+    }
+    declared = ModelJob(
+        "declared", document, tmp_path / "a.json", workers=1, **netlab.readings(report)
+    )
+    ordinary = ModelJob("ordinary", document, tmp_path / "b.json", workers=1)
+    records = run_jobs([declared, ordinary])
+    expected = netlab.measure(records["declared"], report=report)
+    assert all(value["status"] == "established" for value in expected.values())
+    late = netlab.measure(read_run(ordinary.output), report=report)
+    assert late == {name: {**v, "post_hoc": True} for name, v in expected.items()}
+    live = netlab.run(nm.build_model(document), workers=1)
+    assert netlab.measure(live, report=report) == expected
+
+
+def test_metrics_chosen_after_the_run_compare_without_claims(tmp_path):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "capacity",
+        "baseline": 5,
+    }
+    jobs = [
+        ModelJob(
+            str(capacity),
+            _scaled_link(capacity),
+            tmp_path / f"{capacity}.json",
+            coordinates={"capacity": capacity},
+            workers=1,
+        )
+        for capacity in (5, 10)
+    ]
+    records = run_jobs(jobs)
+    result = netlab.compare(jobs, records, report=report)
+    assert result["claims"] == {}
+    assert result["rows"] == {
+        name: {
+            "delivered": {
+                "status": "established",
+                "value": {"amount": int(name), "rate_unit": "Gb/s"},
+                "post_hoc": True,
+            }
+        }
+        for name in ("5", "10")
+    }
+    claimed = {
+        **report,
+        "claims": {
+            "more": {"variant": 10, "metric": "delivered", "normalization": "ratio"}
+        },
+        "family": ["more"],
+        "significance": 0.05,
+    }
+    late = netlab.compare(jobs, records, report=claimed)["claims"]["more"]
+    assert (late["estimate"], late["post_hoc"]) == (2, True)
+    # The records still have to be the planned rows.
+    with pytest.raises(ValueError, match="another model than its planned row"):
+        netlab.compare(
+            [replace(jobs[0], model=_scaled_link(6)), jobs[1]], records, report=report
+        )
 
 
 def test_one_damaged_field_stays_in_its_metric(tmp_path):
@@ -1234,18 +1323,11 @@ def test_one_damaged_field_stays_in_its_metric(tmp_path):
             f"number: {value!r}"
         )
 
-    # Missing prices are valid evidence and affect only cost_power.
+    # Without the worker's totals, the prices come from the recorded model.
     wire = _wire(job.output)
     missing = deepcopy(wire)
     del missing["provenance"]["equipment_totals"]
-    reading = netlab.measure(_seal_record(missing), report=report)
-    assert reading == {
-        **values,
-        "cost_power": {
-            "status": "not established",
-            "reason": "Row 'row' has no priced equipment totals",
-        },
-    }
+    assert netlab.measure(_seal_record(missing), report=report) == values
 
     # An invalid stated price breaks the envelope even after recomputing its seal.
     whole = "provenance.equipment_totals must give capex and power"
@@ -1696,8 +1778,8 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
             (1, f"v{seed}", 50 + seed / 2),
         ]
     ]
-    records = run_jobs(rows, processes=2)
-    result = netlab.compare(rows, records, report=report)
+    records = run_jobs(rows, processes=2, report=report)
+    result = netlab.compare(records.study, records)
     assert result["pairs"] == tuple((f"b{i}", f"v{i}") for i in range(1, 6))
     assert result["rows"]["v1"]["delivered"]["value"]["amount"] == Fraction(101, 2)
     comparison = result["claims"]
@@ -1713,7 +1795,9 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
         rows, records, report={**report, "family": "per_metric"}
     )["claims"]
     assert by_metric["difference"]["p_adj"] == pytest.approx(3 * diff["p"])
-    assert by_metric["difference"]["conclusion"] == "difference shown"
+    # Another family than the declared one gives numbers, not a conclusion.
+    assert by_metric["difference"]["conclusion"] == "descriptive"
+    assert by_metric["difference"]["post_hoc"] and "post_hoc" not in diff
     assert comparison["par"]["p"] < 0.05 < comparison["narrow"]["p"]
     assert comparison["narrow"]["p"] == pytest.approx(0.11509982054)
 
@@ -2548,7 +2632,10 @@ def test_log_ratio_interval_out_of_range_serializes_after_reopening(tmp_path, ca
     captured = capsys.readouterr()
     assert captured.err == ""
     reply = json.loads(captured.out)
+    summary = reply["data"].pop("summary")
     assert reply["ok"] and reply["data"] == projected
+    # A claim with one finite limit prints no interval.
+    assert "interval" not in summary["claims"]["gain"]["text"].split(" (")[0]
 
 
 @pytest.mark.parametrize("field", ["build_steps", "recipe"])

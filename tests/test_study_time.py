@@ -60,8 +60,9 @@ def test_time_reading_is_a_compatible_subset_with_exact_capture_instants(tmp_pat
     absent = {**REPORT, "time_outputs": TimeSelection(tables_at=(Fraction(3, 4),))}
     with pytest.raises(ValueError, match="report's readings"):
         netlab.measure(reopened, report=absent)
-    with pytest.raises(ValueError, match="run for metrics"):
-        netlab.measure(records[undeclared.row], report=REPORT)
+    # The answer holds the same times whether or not they were asked for before.
+    late = netlab.measure(records[undeclared.row], report=REPORT)
+    assert late == {"time_metrics": {**expected["time_metrics"], "post_hoc": True}}
     netlab.check_row(job, reopened)
     altered = replace(
         job, time_outputs=TimeSelection(delivery=True, tables_at=(0, 0.5))

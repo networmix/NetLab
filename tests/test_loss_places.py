@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from netlab import TimeSelection
-from netlab.cli import _loss_places
+from netlab._view_summary import loss_places
 from netlab.results import TimeRun
 from netlab.views import _loss_periods, _loss_view
 from tests.test_loss_line import answered, frontend
@@ -61,7 +61,7 @@ LOOP = {
     ],
 )
 def test_places_are_ordered_by_volume(name, changes, expected):
-    assert list(_loss_places(last_run(name, changes))) == expected
+    assert list(loss_places(last_run(name, changes))) == expected
 
 
 def test_the_view_lists_the_rest_on_request():
@@ -111,7 +111,7 @@ def test_unknown_places_are_not_zero():
         (short, "places unknown: they add up to 240 Gb/s·ms"),
     ):
         run = TimeRun(timed._row | {"loads": [changed]}, timed._loads)
-        assert list(_loss_places(run)) == [text]
+        assert list(loss_places(run)) == [text]
         assert (run.loads.loss is None) == (changed is older)
         status = "unknown" if changed is older else "observed"
         assert _loss_view(run)["status"] == status
@@ -122,6 +122,6 @@ def test_exceeded_size_limit_is_named(monkeypatch):
     monkeypatch.setattr(frontend, "_LOAD_SIZE_LIMIT", 460)
     timed = last_run("timed_loads", {})
     assert timed.loads.loss is None
-    assert list(_loss_places(timed)) == [
+    assert list(loss_places(timed)) == [
         "places unknown: load series exceeded 460 bytes and were not recorded"
     ]
