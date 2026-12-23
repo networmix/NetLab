@@ -134,7 +134,7 @@ def test_model_preview_deadline_names_the_opened_model(tmp_path, monkeypatch):
     try:
         artifact = project.artifact((model.name,))
         with pytest.raises(WorkspaceError) as error:
-            inspection.inspect("source", artifact, "model")
+            inspection.inspect("source", artifact)
         assert str(model) in error.value.message
         assert "Preview exceeded its 10 s limit" in error.value.message
     finally:

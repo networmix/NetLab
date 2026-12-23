@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from importlib import import_module
 from multiprocessing import get_context
@@ -12,12 +13,15 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ._inspection import _run_listing, local_steps
+from ._inspection import _run_listing, local_steps, study_rows
 from ._project_files import ProjectFiles
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
+
+if TYPE_CHECKING:
+    from netlab import ModelJob
 
 MAX_BATCH_SECONDS = 180
 
@@ -33,6 +37,7 @@ def _execute(
     output_parent: tuple[int, int],
     submitted_settings: dict[str, frozenset[str]] | None,
     selection: dict,
+    study: ModelJob | None,
 ) -> None:
     directory = None
     try:
@@ -49,9 +54,19 @@ def _execute(
             cancel.set()
         Thread(target=relay, daemon=True).start()
 
-        if report is not None and submitted_settings is not None:
-            from dataclasses import replace
-
+        if study is not None:
+            # The checked digests bind the file to the bytes that named these rows.
+            rows = study_rows(study, inputs)
+            jobs = tuple(
+                replace(
+                    row,
+                    output=job.output,
+                    workers=study.workers,
+                    timeout=study.timeout,
+                )
+                for row, job in zip(rows or (), jobs, strict=True)
+            )
+        elif report is not None and submitted_settings is not None:
             settings = netlab.readings(report)
             jobs = tuple(
                 replace(
@@ -142,6 +157,7 @@ def run_batch(
     submitted_settings: dict[str, frozenset[str]] | None,
     selection: dict,
     cancel: Event,
+    study: ModelJob | None = None,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
@@ -161,6 +177,7 @@ def run_batch(
             output_parent,
             submitted_settings,
             selection,
+            study,
         ),
     )
     deadline = monotonic() + MAX_BATCH_SECONDS

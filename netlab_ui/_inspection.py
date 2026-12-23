@@ -6,7 +6,7 @@ import gc
 import json
 import tempfile
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from importlib import import_module
 from multiprocessing import get_context
@@ -19,7 +19,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
-from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest
+from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kind
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
@@ -120,7 +120,7 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
         ) from error
 
 
-def _source(artifact: Artifact, staging: Path, kind: str) -> dict:
+def _source(artifact: Artifact, staging: Path) -> dict:
     size = artifact.stamp[2]
     revision = None
     if size <= MAX_SOURCE:
@@ -132,31 +132,27 @@ def _source(artifact: Artifact, staging: Path, kind: str) -> dict:
             raise WorkspaceError(
                 f"{artifact.path}: the source is not valid UTF-8."
             ) from error
-        editable = {"sha256": revision, "text": contents}
+        editable = {
+            "sha256": revision,
+            "text": contents,
+            "study": _declares_study(contents.encode(), artifact.path.name),
+        }
         if len(_encode({"value": editable})) <= MAX_VIEW_BYTES:
             return editable
 
-    from netlab import ModelJob, preview
+    from netlab import ModelJob
 
     if revision is None:
         revision = artifact.read()
-    sdk = import_module("netlab")
     views = import_module("netlab.views")
-    recipe = kind == "recipe"
-    job = ModelJob(
-        "preview",
-        {} if recipe else artifact.path,
-        staging / "preview.run.json",
-        recipe=artifact.path if recipe else (),
-    )
-    model = preview(
-        job, inputs={artifact.path: revision}, steps=local_steps(sdk), build_timeout=10
-    )
+    job = ModelJob("preview", artifact.path, artifact.path)
+    model, rows = _draft(job, {artifact.path: revision}, None, 0)
     artifact.check()
     return {
         "sha256": revision,
         "size": size,
         "text": None,
+        "study": rows["rows"] is not None,
         "questions": views.questions_view(model),
     }
 
@@ -228,29 +224,79 @@ def _compare(artifact: Artifact, staging: Path, expected: str | None) -> dict:
     }
 
 
-def _render(operation: str, values: tuple) -> dict:
-    if operation == "validate_new":
-        from netlab_model import build_model, read_document
+def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple | None:
+    """Expand a file that declares its own rows, with the caller's auxiliary files."""
+    netlab = import_module("netlab")
+    file = import_module("netlab.study_file").read_study_file(
+        job.model,
+        output_dir=job.output.parent,
+        steps=local_steps(netlab),
+        inputs=inputs,
+        source=text,
+    )
+    rows = tuple(
+        replace(row, libraries=job.libraries, results=job.results) for row in file.jobs
+    )
+    # A plain model has one row, read from the file itself.
+    return None if isinstance(rows[0].model, Path) else rows
 
-        text, source = values
-        build_model(read_document(text, name=source))
-        return {}
+
+def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, dict]:
+    """Build one row of a file and list the rows it declares."""
+    rows = study_rows(job, inputs, text)
+    if rows is not None and row >= len(rows):
+        raise WorkspaceError("The study has no such row.")
+    netlab = import_module("netlab")
+    model = netlab.preview(
+        job if rows is None else rows[row],
+        source=text if rows is None else None,
+        inputs=inputs,
+        steps=local_steps(netlab),
+        build_timeout=10,
+    )
+    return model, _rows_view(rows)
+
+
+def _rows_view(rows: tuple | None) -> dict:
+    if rows is None:
+        return {"rows": None}
+    label = import_module("netlab.study_file").coordinates_label
+    return {
+        "rows": [{"name": row.row, "label": label(row.coordinates)} for row in rows]
+    }
+
+
+def _declares_study(text: bytes, name: str) -> bool:
+    """Tell a file that runs as a whole from a model with settings of its own."""
+    from netlab_model import Refused, read_document
+
+    try:
+        root = read_document(text, name=name).data()
+    except Refused:
+        # The file still opens for repair, and its preview reports the refusal.
+        return False
+    return isinstance(root, dict) and (
+        "study" in root or ("recipe" in root and file_kind(name) != "recipe")
+    )
+
+
+def _render(operation: str, values: tuple) -> dict:
+    if operation == "study_rows":
+        return _rows_view(study_rows(*values))
     if operation in ("validate", "preview", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
-        netlab = import_module("netlab")
-        model = netlab.preview(
-            job,
-            source=text,
-            inputs=inputs,
-            steps=local_steps(netlab),
-            build_timeout=10,
-        )
+        options = dict(extra[-1]) if extra else {}
+        row = options.pop("row", 0)
+        model, rows = _draft(job, inputs, text, row)
         if operation == "validate":
-            return {}
+            return {"study": _declares_study(text, job.model.name)}
         if operation == "preview":
-            provenance, options = extra
-            return _preview_view(model, provenance, options)
-        (options,) = extra
+            declared = rows["rows"]
+            shown = None if declared is None else declared[row]["name"]
+            return {
+                **_preview_view(model, {**extra[0], "row": shown}, options),
+                **rows,
+            }
         page = getattr(import_module("netlab.views"), _PREVIEW_PAGES[operation])
         return page(model, **options)
 
@@ -270,6 +316,15 @@ def _render(operation: str, values: tuple) -> dict:
         return _source(*values)
     if operation == "revision":
         return {"sha256": values[0].read()}
+    if operation == "input":
+        artifact, staging = values
+        target = staging / artifact.path.name
+        sha256 = _snapshot(artifact, target)
+        small = artifact.stamp[2] <= MAX_SOURCE
+        return {
+            "sha256": sha256,
+            "study": small and _declares_study(target.read_bytes(), target.name),
+        }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}
 
@@ -354,7 +409,7 @@ def _inspect(
         enter_worker(memory)
         # All scratch created by the SDK is under the directory owned by the UI.
         tempfile.tempdir = staging
-        if operation in {"source", "plan", "compare"}:
+        if operation in {"source", "input", "plan", "compare"}:
             values = (values[0], Path(staging), *values[1:])
         _send_result(send, lambda: _render(operation, values), memory=memory)
 
@@ -696,8 +751,6 @@ def inspect(
         return closing is not None and closing.is_set()
 
     artifact = values[0] if values and isinstance(values[0], Artifact) else None
-    if operation == "validate_new":
-        source = Path(values[1])
     try:
         _check_closing(stopping)
         context = get_context("spawn")
@@ -734,6 +787,7 @@ def inspect(
 
 def local_steps(netlab: Any) -> dict:
     allowed = {
+        "add",
         "geography",
         "sites",
         "site_links",

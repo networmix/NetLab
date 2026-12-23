@@ -170,7 +170,8 @@ export function mount(outlet, context) {
     });
     const unit = distribution.display === "percent" ? "%" : distribution.display === "ratio" ? "×" : unitText(distribution.unit);
     return element("section", { "aria-label": distribution.label },
-      element("div", { class: "study-head" }, element("h2", {}, distribution.label),
+      element("div", { class: "study-head" },
+        element("h2", {}, [distribution.label, unitText(distribution.unit)].filter(Boolean).join(", ")),
         element("label", {}, "Limit ", field, ` ${unit}`), error),
       element("p", { class: "screen-note" }, [
         distribution.curve === "above" ? "Share above each value." : "Share at or above each value.",
@@ -224,6 +225,8 @@ export function mount(outlet, context) {
         return { control, bar: cell.share.approx / longest, tone: tone(item), current };
       } });
     return element("section", { "aria-label": "Failure kinds" }, element("h2", {}, distribution.past.label),
+      distribution.past.metric === distribution.metric ? ""
+        : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
       element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
       rows.length ? table : element("p", {}, "None."));
   }

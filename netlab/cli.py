@@ -556,7 +556,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .pipeline import InputError, preview
     from .run_record import _digest
     from .study import _same_model_rows
-    from .study_file import _FilePairs, _label, read_study_file
+    from .study_file import _FilePairs, coordinates_label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
 
@@ -598,7 +598,9 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
                     ),
                 }
             )
-            lines.append(f"Checked {source} {_label(job.coordinates)}".rstrip())
+            lines.append(
+                f"Checked {source} {coordinates_label(job.coordinates)}".rstrip()
+            )
             lines.extend(f"{q['name']}: {q['type']}" for q in questions)
     except Refused as error:
         return _file_error(error, source)

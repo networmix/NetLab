@@ -12,6 +12,9 @@
 
 ### Added
 
+- **Studies in the workspace**. The editor previews, saves and runs a file with
+  `study` or `recipe` sections. Choose the previewed row, run every row with
+  the file's own metrics, and keep the previous answer beside the source.
 - [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
 
 ### Changed

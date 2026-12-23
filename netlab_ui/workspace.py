@@ -33,6 +33,8 @@ from ._project_files import (
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
+    from netlab import ModelJob
+
     from ._inspection import RunReader
 
 MAX_FILES = 4_096
@@ -878,9 +880,7 @@ class Workspace:
                 entry = self._entry(request["id"], "model", "recipe")
                 project = self._project
                 artifact = self._artifact(project, entry.relative)
-            result = inspect(
-                "source", artifact, entry.kind, closing=self._closing, cancel=stop
-            )
+            result = inspect("source", artifact, closing=self._closing, cancel=stop)
             with self._changed:
                 self._check_artifact(project, artifact)
                 sha256 = result["sha256"]
@@ -899,17 +899,22 @@ class Workspace:
         return keyed_digest(self._revision_key, message, "sha256").hex()
 
     def input_revision(self, body: object) -> dict:
-        request = _body(body, {"id"})
+        request = _body(body, {"id"}, frozenset({"study"}))
+        asked = request.get("study", False)
+        if type(asked) is not bool:
+            raise WorkspaceError("The study field must be true or false.")
         with self._changed:
             entry = self._entry(request["id"], "model", "input", "recipe")
             project = self._project
             artifact = self._artifact(project, entry.relative)
-        result = inspect("revision", artifact, closing=self._closing)
+        operation = "input" if asked else "revision"
+        result = inspect(operation, artifact, closing=self._closing)
         with self._changed:
             self._check_artifact(project, artifact)
             return {
                 "id": request["id"],
                 "revision": self._revision(entry.relative, result["sha256"]),
+                **({"study": result["study"]} if asked else {}),
             }
 
     def _selected_entries(self, values: object, *kinds: str) -> list[_Entry]:
@@ -1000,12 +1005,10 @@ class Workspace:
             auxiliary = self._auxiliary(request)
         steps, libraries, results = auxiliary
         primary = project.path.joinpath(*entry.relative)
-        recipe = entry.kind == "recipe"
         job = ModelJob(
             "preview",
-            {} if recipe else primary,
             primary,
-            recipe=primary if recipe else (),
+            primary,
             libraries=tuple(
                 project.path.joinpath(*item.relative) for item, _ in libraries
             ),
@@ -1036,7 +1039,10 @@ class Workspace:
         """Read a draft with the same checked bindings for the preview and its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
-        values: tuple = (_options(request, required | options),)
+        choices = _options(request, required | options)
+        if "row" in choices:
+            _index(choices["row"])
+        values: tuple = (choices,)
         with self._reading(inspection) as stop:
             with self._changed:
                 project = self._project
@@ -1100,16 +1106,20 @@ class Workspace:
 
     def preview(self, body: object, *, inspection: object = None) -> dict:
         return self._inspect_draft(
-            body, "preview", frozenset({"focus"}), inspection=inspection
+            body, "preview", frozenset({"focus", "row"}), inspection=inspection
         )
 
     def preview_objects(self, body: object) -> dict:
-        return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS)
+        return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS | {"row"})
 
     def preview_facts(self, body: object) -> dict:
-        return self._inspect_draft(body, "preview_facts", _FACT_OPTIONS, _SECTION)
+        return self._inspect_draft(
+            body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION
+        )
 
     def save(self, body: object) -> dict:
+        from netlab import ModelJob
+
         creating = isinstance(body, dict) and "name" in body
         request = _body(
             body,
@@ -1142,8 +1152,9 @@ class Workspace:
                         status=409,
                     )
                 entry = _Entry((*self._folder, name), "model")
-                job = None
-                inputs = {}
+                primary = project.path.joinpath(*entry.relative)
+                job = ModelJob("preview", primary, primary)
+                inputs = (primary,)
                 revision = None
             else:
                 entry = self._entry(request["id"], "model", "recipe")
@@ -1159,17 +1170,14 @@ class Workspace:
             raise _busy()
         try:
             self._close_run_reader()
-            if job is None:
-                inspect("validate_new", data, name, closing=self._closing)
-            else:
-                inspect(
-                    "validate",
-                    data,
-                    job,
-                    inputs,
-                    source=Path(name),
-                    closing=self._closing,
-                )
+            study = inspect(
+                "validate",
+                data,
+                job,
+                inputs,
+                source=Path(name),
+                closing=self._closing,
+            )["study"]
             with self._changed:
                 self._require_idle()
                 if self._project is not project:
@@ -1206,7 +1214,8 @@ class Workspace:
                     self._visible.sort(
                         key=lambda file: (file["kind"] != "folder", file["name"])
                     )
-                return self._source_view(item["id"], entry, data, digest(data))
+                view = self._source_view(item["id"], entry, data, digest(data))
+                return {**view, "study": study}
         finally:
             self._reader.release()
 
@@ -1260,9 +1269,54 @@ class Workspace:
         finally:
             self._reader.release()
 
+    def _start_study(self, body: object) -> dict:
+        """Run every row a study file declares, with the readings it selects."""
+        from netlab import ModelJob
+
+        request = _body(
+            body,
+            {"id", "revision"},
+            _AUXILIARY | frozenset({"timeout", "build_timeout"}),
+        )
+        timeout = _solve_deadline(request.get("timeout", SOLVE_SECONDS))
+        build_timeout = _deadline(
+            request.get("build_timeout", BUILD_SECONDS), BUILD_SECONDS
+        )
+        with self._changed:
+            self._require_idle()
+            entry = self._entry(request["id"], "model", "recipe")
+            study, inputs, _ = self._editor_job(request, entry, self._project)
+            rows = inspect(
+                "study_rows",
+                study,
+                inputs,
+                source=study.output,
+                closing=self._closing,
+            )["rows"]
+            if rows is None:
+                raise WorkspaceError("This file declares no study or recipe.")
+            if len(rows) > MAX_ROWS:
+                raise WorkspaceError(
+                    f"The study has {len(rows)} rows. The workspace runs at most "
+                    f"{MAX_ROWS}. Use netlab run {entry.relative[-1]}."
+                )
+            study = replace(study, workers=1, timeout=timeout)
+            jobs = tuple(
+                ModelJob(row["name"], study.model, study.output) for row in rows
+            )
+            result = self._launch(
+                jobs, inputs, None, build_timeout, {}, None, study=study
+            )
+            session, self._run_session = self._run_session, None
+        if session is not None:
+            session.reader.close()
+        return result
+
     def start(self, body: object) -> dict:
         from netlab import ModelJob
 
+        if isinstance(body, dict) and "study" in body:
+            return self._start_study(_body(body, {"study"})["study"])
         request = _body(body, {"rows"}, frozenset({"report"}))
         submitted = _items(request["rows"], MAX_ROWS)
         if not submitted:
@@ -1358,6 +1412,7 @@ class Workspace:
         build_timeout: float,
         selection: dict,
         submitted_settings: dict[str, frozenset[str]] | None,
+        study: ModelJob | None = None,
     ) -> dict:
         if not 0 < len(jobs) <= MAX_ROWS:
             raise WorkspaceError("The batch exceeds the workspace row limit.")
@@ -1403,6 +1458,7 @@ class Workspace:
                 selection,
                 submitted_settings,
                 folder,
+                study,
             ),
             daemon=True,
         )
@@ -1443,6 +1499,7 @@ class Workspace:
         selection: dict,
         submitted_settings: dict[str, frozenset[str]] | None,
         folder: ProjectFiles,
+        study: ModelJob | None,
     ) -> None:
         plan = initial_selection = None
         status, reason = "failed", "The local batch stopped before completion."
@@ -1463,6 +1520,7 @@ class Workspace:
                 output_parent=output_parent,
                 submitted_settings=submitted_settings,
                 selection=selection,
+                study=study,
                 cancel=job.stop,
             ) as updates:
                 for kind, data in updates:

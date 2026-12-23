@@ -73,6 +73,7 @@
 .study-pair { display: grid; grid-template-columns: minmax(0, 640px) minmax(320px, 1fr); gap: 36px; margin-block-start: 24px; align-items: start; }
 .study-pair > :only-child { grid-column: 1 / -1; }
 .study-pair h2 { line-height: 30px; }
+.study-pair .study-apart { margin-block-end: 4px; padding-inline-start: 10px; border-inline-start: 3px solid #c98a1b; }
 .study-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
 .study-kinds { margin-block-start: 8px; table-layout: fixed; }
 .study-kinds tr > :first-child { inline-size: 26%; }

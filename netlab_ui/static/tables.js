@@ -2,7 +2,7 @@
 // is the request, and the request is the link, so a number of the study opens here with its filters set.
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw } from "./dom.js";
-import { absent, quantityText } from "./quantity.js";
+import { absent, quantityText, unitText } from "./quantity.js";
 
 const page = 100;
 const asked = ["snapshot", "table", "selection", "filters", "sort", "group_by", "pivot", "value"];
@@ -76,7 +76,10 @@ export function mount(outlet, context) {
     const longest = Math.max(...rows.flatMap(row => pivoted.map(item => absent(row[item.key]) ? 0 : row[item.key].approx ?? 0)), 0);
     const lead = columns.find(item => item.key === "case")?.key ?? columns.find(item => item.kind === "dimension")?.key;
     const table = dataTable({
-      label: tables.find(item => item.key === answer.table).label, columns, rows, className: "tables-rows",
+      label: tables.find(item => item.key === answer.table).label, rows, className: "tables-rows",
+      // A single row holds its own value. How values are combined matters for groups and for the total.
+      columns: columns.map(item => (grouped || answer.pivot) && item.summary_label
+        ? { ...item, note: [item.summary_label, unitText(item.unit)].filter(Boolean).join(", ") } : item),
       sort: answer.sort[0], onSort: sort => context.change({ sort: [sort] }, { replace: true }),
       filters: Object.fromEntries([...own].map(([key, filter]) => [key, filter.text])),
       onFilter(key, text) {
@@ -85,7 +88,7 @@ export function mount(outlet, context) {
       },
       footer: !grouped && answer.summary && rows.length ? { ...answer.summary, id: "summary", [columns[0].key]: "All" } : undefined,
       cell(row, column) {
-        if (row.id === "summary") return {};
+        if (row.id === "summary") return { note: absent(row[column.key]) ? undefined : column.summary_label };
         const value = row[column.key];
         const extra = pivoted.length && column.pivot && !absent(value) && longest ? { bar: Math.max(0, value.approx) / longest } : {};
         if (row.table_query && column.kind === "metric" && !absent(value)) {
