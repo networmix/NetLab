@@ -358,7 +358,8 @@ class FailureGroups:
         model = self.model
         effect, (_, section, target) = picked
         physical = (
-            target if section == "physical" and isinstance(target, int) and not expand
+            target
+            if section == "physical" and isinstance(target, int) and not expand
             else None
         )
         family = self._physical_class(physical) if physical is not None else None
@@ -395,7 +396,10 @@ class FailureGroups:
                     else (left, _ONE)
                 )
         action = tuple(sorted(model.nodes.addresses[node] for node in nodes)), affected
-        if physical is not None and (family := self._physical_class(physical)) is not None:
+        if (
+            physical is not None
+            and (family := self._physical_class(physical)) is not None
+        ):
             self._physical_actions[effect, family] = action
         return action
 
