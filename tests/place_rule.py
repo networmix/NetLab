@@ -194,7 +194,9 @@ class Rule:
         known = self._settled()
         if len(known) == len(self.lines):
             return known
-        usual = self._usual(known, [(paths[at], said[at]) for at in chains])
+        usual = self._usual(
+            known, [(paths[at], said[at]) for at in chains if at in self.met]
+        )
         return self._nearest(usual) | known
 
     def _meet(self, measures, chains):
@@ -214,8 +216,7 @@ class Rule:
         levels = {at: level(at) for at in measures}
         for depth in sorted(set(levels.values())):
             now = {at: measures[at] for at in measures if levels[at] == depth}
-            for at in self._contradictory(now):
-                del now[at]
+            now = self._agreed(now)
             for at in [at for at in now if not self._possible([now[at]])]:
                 del now[at]
             for group in self._tied(now):
@@ -235,33 +236,38 @@ class Rule:
             ]
         ).reshape(-1, len(self.lines) + 1)
 
-    def _contradictory(self, now):
-        """The measures that some smallest contradiction needs.
+    def _agreed(self, now):
+        """The measures that need no contradiction, moved so that they agree.
 
-        The combinations of rows fall apart into independent blocks, and the
-        projection onto them shows the blocks. One row says that nothing is one.
+        The combinations of rows that leave no element fall apart into independent
+        blocks, and the projection onto them shows the blocks. What it leaves of the
+        lengths is how far each is from the nearest that agree.
         """
         if not now:
-            return []
-        impossible = [[0.0] * len(self.lines) + [1.0]]
-        rows = np.vstack([self._rows(now.values()), impossible])
+            return now
+        # What several of them say alike counts once.
+        said = list(dict.fromkeys(now.values()))
+        before = self._rows([*self.met.values(), *said])
+        size = max(length for _, length in [*self.met.values(), *now.values()])
+        size = max(size, SHORTEST)
+        before, rows = before[: len(self.met)], before[len(self.met) :]
+        rows, lengths = rows[:, :-1], rows[:, -1]
         if self.met:
             # What is met holds, so only what it leaves open counts.
-            both = self._rows([*self.met.values(), *now.values()])
-            before = both[: len(self.met)]
-            rows = np.vstack([both[len(self.met) :], impossible])
-            _, sizes, across = np.linalg.svd(before)
-            rows = rows @ across[(sizes > 1e-9).sum() :].T
-        zero = np.abs(rows).max(axis=1, initial=0) < 1e-9
-        rows[zero] = 0
-        turned, sizes, _ = np.linalg.svd(rows, full_matrices=False)
-        turned = turned[:, sizes > 1e-9]
-        ties = np.abs(turned @ turned.T) > 1e-9
-        tied = np.zeros(len(rows), dtype=bool)
-        tied[-1] = True
-        while (more := ties[tied].any(axis=0) | tied).sum() > tied.sum():
-            tied = more
-        return [at for at, one in zip(now, tied, strict=False) if one]
+            back = np.linalg.pinv(before[:, :-1], rcond=1e-10)
+            lengths = lengths - rows @ back @ before[:, -1]
+            rows = rows - rows @ back @ before[:, :-1]
+        loops = np.eye(len(rows)) - rows @ np.linalg.pinv(rows, rcond=1e-9)
+        off, ties = loops @ lengths, np.abs(loops) > 1e-9
+        kept = {}
+        for at, (path, length) in now.items():
+            index = said.index((path, length))
+            tied = np.arange(len(rows)) == index
+            while (more := ties[tied].any(axis=0) | tied).sum() > tied.sum():
+                tied = more
+            if max(off[tied].max(), 0) - min(off[tied].min(), 0) <= 1e-9:
+                kept[at] = path, length - off[index] * size
+        return kept
 
     def _possible(self, measures):
         """Whether lengths of zero or more agree with these and all that is met."""

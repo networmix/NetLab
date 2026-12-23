@@ -319,7 +319,7 @@ class Geography:
                     pair.append(end)
             joints[address] = pair[0], pair[1]
 
-        def usual(found: Mapping[str, float]) -> float:
+        def usual(found: Mapping[str, float], met: Sequence[Chain]) -> float:
             """The mean length on the ways between known places."""
             marks = leading(located, joints.values())
             aside = {at for at, mark in zip(joints, marks, strict=True) if not mark}
@@ -328,7 +328,7 @@ class Geography:
                 return sum(known) / len(known)
             totals = [
                 (float(chain.known.length), len(chain.elements))
-                for chain in chains
+                for chain in met
                 if chain.known and not aside.issuperset(chain.elements)
             ]
             count = sum(count for _, count in totals)
