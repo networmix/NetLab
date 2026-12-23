@@ -303,16 +303,16 @@ verifies the file's exact bytes. If the file changes on disk, even if
 only its JSON formatting changes, the viewer invalidates the selection.
 Reopen the record to view the new revision.
 
-The saved-run viewer admits files up to 64 MiB, with up to 60 seconds
-for initial verification, 15 seconds for ordinary inspection and
-90 seconds when explicitly resolving delay. It inspects one run at a
-time, with a 4 MiB reply ceiling and a 3 GiB worker memory budget.
-Model complexity can reach a limit even for a small file. Project
-sources have a 2 MiB limit. Drafts and batches started here build models under
-NetLab-Model's default [row limit](../docs/cli.md#raise-the-row-limit).
-The page has no setting for it. A saved run opens with its own limit. Plans and each run file used in comparison
-have a 32 MiB limit, with a 128 MiB total for the plan and run files in
-a comparison. Build and solve use their own deadlines.
+The saved-run viewer allows up to 60 seconds for initial verification,
+15 seconds for ordinary inspection and 90 seconds when explicitly resolving
+delay. It inspects one run at a time in a worker with a 3 GiB memory budget.
+Each view has a 4 MiB reply ceiling. Model and recipe sources up to 2 MiB
+can open in the text editor. Larger ones open with a read-only overview.
+Use **Cancel opening** during a file read.
+
+Drafts and batches build models under NetLab-Model's default
+[row limit](../docs/cli.md#raise-the-row-limit). A saved run opens with
+its own row limit. Build and solve use their own deadlines.
 
 ## Open your files and resume a study
 
@@ -331,14 +331,15 @@ workspace recognizes these case-sensitive filenames and suffixes.
 Use a name such as `row.run.json` for a run record. `row.json` opens as
 a model source. Select the file revisions for preview, save, run and comparison.
 Opening just a plan shows its report and planned rows. Open
-the containing project to select the original files for comparison.
+the project folder containing the plan and all its original files to compare.
 The workspace creates runs and plans in a fresh output folder inside
 the project and requires each output name to be unused. If the
 filesystem cannot create the output atomically, publication fails.
-The workspace shows a publication error if it cannot verify that a
-new run matches what the job committed.
+A batch displays summaries made from the verified publications. When a
+row's summary exceeds its display budget, the row shows the reason and
+other rows continue. Opening a published record checks its identity again.
 
-The workspace bounds input and output sizes, model expansion, worker
+The workspace bounds reply sizes, model expansion, worker
 resources and operation time. It runs one batch and admits one costly
 inspection at a time. Solves use one worker with one solver thread.
 The application allows up to 60 seconds per solve and one shared
@@ -364,12 +365,11 @@ and you keep your text, **Save** is unavailable until you choose
 its reason with **Refresh**.
 
 To resume a study, launch with the original project directory, navigate
-to the folder containing the plan and records, then open **Compare**.
-In **Comparison setup**, choose the plan, every planned run record, and
-the original source and dependency files, including those for any
-refused row. Paste the SHA-256 you saved separately into
-**Independent plan SHA-256**, then select
-**Compare selected files**. Expand **Comparison setup** again to see or
-edit the selections after a successful comparison. If the digest is
-missing or comparison fails, open a run on its own in **Project**.
+to the folder holding the plan, then open **Compare**. Choose the plan
+and select **Compare study**. The plan identifies the records and original
+inputs. For a plan received from elsewhere, expand **Verify a plan
+received from elsewhere** and enter its independently retained SHA-256.
+Compare uses the same checks and summary as the CLI. Its worker group
+has a 12 GiB memory budget and a five-minute deadline. Use
+**Cancel comparison** to stop the check.
 The [study plan guide](../docs/study_plan.md) explains what comparison verifies.

@@ -634,8 +634,9 @@ export function createWorkspace(root, views, transport) {
 export function createTransport(token) {
   const readerSlotPaths = new Set([
     "/case", "/cases", "/sites", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
-    "/open", "/compare", "/save",
+    "/open", "/source", "/compare", "/save",
   ]);
+  const cancellablePaths = new Set(["/open", "/source", "/compare"]);
   const pendingOperations = [];
   let readerSlotBusy = false;
 
@@ -695,7 +696,8 @@ export function createTransport(token) {
 
   async function request(path, body, { signal, onDispatch, finishDispatched = false } = {}) {
     signal?.throwIfAborted();
-    const payload = JSON.stringify(body);
+    const id = signal && cancellablePaths.has(path) && !body?.example ? crypto.randomUUID() : null;
+    const payload = JSON.stringify(id ? { ...body, operation: id } : body);
     if (!readerSlotPaths.has(path) && !rowPath.test(path)) {
       onDispatch?.();
       return requestNow(path, payload, signal);
@@ -705,6 +707,7 @@ export function createTransport(token) {
       function abort() {
         const index = pendingOperations.indexOf(operation);
         if (index !== -1) pendingOperations.splice(index, 1);
+        else if (id) requestNow("/inspection/cancel", JSON.stringify({ id })).catch(() => {});
         else if (finishDispatched) return;
         reject(signal.reason);
       }

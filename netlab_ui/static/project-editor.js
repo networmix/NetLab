@@ -42,7 +42,8 @@ export function createEditor(context, {
   const errorBox = element("p", { class: "project-error", role: "alert", hidden: "" });
   const inputs = element("div", { class: "project-source-inputs" });
   const host = element("div", { class: "project-source-host" });
-  const sourcePanel = element("div", { class: "project-source-panel" }, nameField, host, inputs);
+  const readOnlyDetails = element("div", { class: "project-source-information", hidden: true });
+  const sourcePanel = element("div", { class: "project-source-panel" }, nameField, host, inputs, readOnlyDetails);
   const previewButton = button("Preview", () => {
     context.command();
     schedule({ immediate: true, explicit: true });
@@ -129,6 +130,7 @@ export function createEditor(context, {
 
   function update() {
     const editing = Boolean(source);
+    const readOnly = source?.text === null;
     const newFile = editing && !source.id;
     const prefix = context.project.new_model_prefix;
     root.hidden = !editing && !batchVisible;
@@ -138,22 +140,24 @@ export function createEditor(context, {
     fileState.dataset.unsaved = String(unsaved);
     const fileLabel = unsaved ? "Unsaved" : source?.id ? "Saved" : "New file";
     if (fileState.textContent !== fileLabel) fileState.textContent = fileLabel;
-    modeGroup.hidden = !editing;
-    compactToggle.hidden = !editing || mode !== "split" || !compact.matches;
+    modeGroup.hidden = !editing || readOnly;
+    compactToggle.hidden = !editing || readOnly || mode !== "split" || !compact.matches;
     compactToggle.textContent = compactPanel === "source" ? `Show ${context.view.toLowerCase()}` : "Show source";
     modeGroup.dataset.mode = mode;
     for (const [id, control] of modes) control.setAttribute("aria-pressed", String(mode === id));
     panels.dataset.mode = mode;
     panels.dataset.compactPanel = compactPanel;
     panels.hidden = !editing;
-    sourcePanel.hidden = !editing || !textVisible();
-    preview.root.hidden = !editing || !networkVisible();
+    sourcePanel.hidden = !editing || !readOnly && !textVisible();
+    host.hidden = readOnly;
+    readOnlyDetails.hidden = !readOnly;
+    preview.root.hidden = !editing || readOnly || !networkVisible();
     nameField.hidden = Boolean(source?.id);
     name.readOnly = saving || moving;
-    editor?.setView({ mode, visible: editing && textVisible(), readOnly: saving || moving });
-    previewButton.hidden = !source?.id;
+    editor?.setView({ mode, visible: editing && !readOnly && textVisible(), readOnly: saving || moving });
+    previewButton.hidden = !source?.id || readOnly;
     previewButton.disabled = !loaded || saving || moving || inputPending;
-    save.hidden = !editing;
+    save.hidden = !editing || readOnly;
     save.disabled = !loaded || saving || moving || blocked || inputPending || conflict || context.foreign || (newFile && (!name.value || !prefix));
     reopen.hidden = !source?.id || !conflict;
     reopen.disabled = saving || moving || inputPending;
@@ -440,6 +444,18 @@ export function createEditor(context, {
       mode = next.id ? "split" : "model";
       modeChosen = false;
       compactPanel = "source";
+    }
+    if (next.text === null) {
+      mode = "model";
+      phase = "accepted";
+      message = `Opened read-only · ${next.size.toLocaleString()} bytes`;
+      readOnlyDetails.replaceChildren(element("h3", {}, "Questions"),
+        next.questions?.length ? element("ul", {}, ...next.questions.map(question =>
+          element("li", {}, `${question.name} · ${question.type}`)))
+          : element("p", {}, "No questions in this source."));
+      onPreview(next, next.questions ?? [], auxiliaryPayload({ inputs: new Map(), libraries: new Map(), results: new Map() }));
+      update();
+      return;
     }
     phase = "loading";
     message = "Opening source…";

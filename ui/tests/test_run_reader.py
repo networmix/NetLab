@@ -161,48 +161,6 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     receive.recv_bytes.assert_not_called()
 
 
-@pytest.fixture
-def compared(monkeypatch, steps):
-    import netlab
-    import netlab.views as views
-
-    steps.read_run.side_effect = lambda path: SimpleNamespace(row=path.name)
-    for name in ("read_plan", "read_run", "compare"):
-        monkeypatch.setattr(netlab, name, getattr(steps, name))
-    for name in ("comparison_view", "plan_view"):
-        monkeypatch.setattr(views, name, getattr(steps, name))
-    return steps
-
-
-def _compare(paths):
-    return inspection._render("compare", (Path("plan.json"), paths, {}, None))
-
-
-def test_compare_relaxes_thresholds_only_for_each_record_read(compared):
-    paths = [Path("a"), Path("b"), Path("c")]
-    _compare(paths)
-    plan, *reads, compare, comparison_view, plan_view = compared.mock_calls
-    assert reads == [step for path in paths for step in _relaxed_read(path)]
-    assert [plan[0], compare[0], comparison_view[0], plan_view[0]] == [
-        "read_plan",
-        "compare",
-        "comparison_view",
-        "plan_view",
-    ]
-
-
-def test_compare_restores_thresholds_when_a_middle_read_fails(compared):
-    paths = [Path("a"), Path("b"), Path("c")]
-    failure = ValueError("The record is damaged.")
-    compared.read_run.side_effect = [SimpleNamespace(row="a"), failure]
-    with pytest.raises(ValueError) as error:
-        _compare(paths)
-    assert error.value is failure
-    assert compared.mock_calls[1:] == [
-        step for path in paths[:2] for step in _relaxed_read(path)
-    ]
-
-
 def test_incomplete_worker_reply_still_times_out(monkeypatch):
     ended = Event()
     receive, process = Mock(), Mock(pid=None)
@@ -233,7 +191,7 @@ def test_reply_limit_accounts_for_http_unicode_encoding():
     payload = send.send_bytes.call_args.args[0]
     assert len(payload) <= 128
     assert json.loads(payload)["error"] == [
-        "This view exceeds the response size limit.",
+        "The view is 165 bytes. Its display limit is 128 bytes.",
         "too_large",
         [],
         413,

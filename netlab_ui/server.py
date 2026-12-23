@@ -15,6 +15,7 @@ from importlib.resources import files
 from pathlib import PurePosixPath
 from typing import Any, Protocol, cast
 
+from ._inspection import MAX_VIEW_BYTES
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -53,6 +54,7 @@ _POST_ROUTES = {
     "/api/v1/focus": "focus_view",
     "/api/v1/files": "refresh_files",
     "/api/v1/open": "open_file",
+    "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
@@ -239,9 +241,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def _json(self, status: int, obj: JsonObject, *, allow: str | None = None) -> None:
-        self._send(
-            status, "application/json; charset=utf-8", _json_bytes(obj), allow=allow
-        )
+        payload = _json_bytes(obj)
+        if len(payload) > MAX_VIEW_BYTES:
+            self._error(
+                413,
+                "too_large",
+                f"The view is {len(payload)} bytes. Its display limit is {MAX_VIEW_BYTES} bytes.",
+            )
+            return
+        self._send(status, "application/json; charset=utf-8", payload, allow=allow)
 
     def _error(
         self,

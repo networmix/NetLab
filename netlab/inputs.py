@@ -23,6 +23,13 @@ if TYPE_CHECKING:
 _Fact = dict[str, str | int | None]
 _Location = tuple[tuple[int, int], Path, tuple[str, ...]]
 _Grant = Collection[Path] | Mapping[Path, str]
+_staging_root: str | None = None
+
+
+def _init_input_staging(directory: str) -> None:
+    """Keep staged copies under the directory owned by this worker pool's caller."""
+    global _staging_root
+    _staging_root = directory
 
 
 class _AccessError(ValueError):
@@ -133,6 +140,29 @@ class _Inputs:
         if absolute not in self.allowed:
             raise _AccessError(path, "path is not authorized")
         return absolute
+
+    def version_path(self, path: Path) -> Path:
+        absolute = self.require(path)
+        if ".." in absolute.parts:
+            # Unrestricted reads allow symlinks in the parent directory.
+            return absolute.parent.resolve() / absolute.name
+        return absolute
+
+    def version_identity(self, absolute: Path) -> tuple[int, int] | None:
+        """Find the current regular file without reading its contents."""
+        try:
+            if self.allowed is None:
+                info = absolute.stat()
+            else:
+                with _parent(absolute) as (directory, _, tail):
+                    if len(tail) != 1:
+                        return None
+                    info = os.stat(tail[0], dir_fd=directory, follow_symlinks=False)
+        except (OSError, _AccessError):
+            # Missing or inaccessible files still have a path version. The
+            # authorized read reports the underlying refusal if required.
+            return None
+        return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
 
     @property
     def files(self) -> tuple[_Fact, ...]:
@@ -271,6 +301,45 @@ class _Inputs:
                 checked.add(location)
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceVersion:
+    path: Path
+    row: str
+    digest: str
+
+
+class _SourceVersions:
+    def __init__(self) -> None:
+        self._paths: dict[Path, _SourceVersion] = {}
+        self._identities: dict[tuple[int, int], _SourceVersion] = {}
+
+    def retain(
+        self, binding: _Inputs, path: Path, row: str, digest: str
+    ) -> _SourceVersion | None:
+        absolute = binding.version_path(path)
+        identity = binding.version_identity(absolute)
+        prior_path = self._paths.get(absolute)
+        prior_file = None if identity is None else self._identities.get(identity)
+        conflict = next(
+            (
+                version
+                for version in (prior_path, prior_file)
+                if version is not None and version.digest != digest
+            ),
+            None,
+        )
+        first = (
+            conflict
+            or prior_path
+            or prior_file
+            or _SourceVersion(absolute, row, digest)
+        )
+        self._paths.setdefault(absolute, first)
+        if identity is not None:
+            self._identities.setdefault(identity, first)
+        return conflict
+
+
 @contextmanager
 def _staged(
     binding: _Inputs | None,
@@ -284,7 +353,7 @@ def _staged(
     if binding is None or not paths:
         yield {}
         return
-    with TemporaryDirectory(prefix="netlab-input-") as directory:
+    with TemporaryDirectory(prefix="netlab-input-", dir=_staging_root) as directory:
         copies = {}
         for index, path in enumerate(paths):
             copy = Path(directory) / f"{index}.yaml"
@@ -384,15 +453,21 @@ def _read_model_files(
 
 
 def _read_results_file(
-    path: Path, binding: _Inputs | None, max_rows: int | None = None
+    path: Path,
+    binding: _Inputs | None,
+    max_rows: int | None = None,
+    *,
+    cache: dict[tuple[Path, bool], bytes] | None = None,
 ) -> tuple[Results, list[dict]]:
     from netlab_model import Refused, read_results
 
     limit = _row_limit(max_rows)
     if binding is not None and (
-        binding.allowed is not None or binding.max_bytes is not None
+        binding.allowed is not None
+        or binding.max_bytes is not None
+        or cache is not None
     ):
-        with _staged(binding, (path,)) as copies:
+        with _staged(binding, (path,), cache=cache) as copies:
             try:
                 table = read_results(copies[path], **limit)
             except Refused as error:

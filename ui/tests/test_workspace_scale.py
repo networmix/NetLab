@@ -8,7 +8,7 @@ import pytest
 
 from netlab import read_run, run_jobs, write_plan
 from netlab.views import case_view, run_view
-from netlab_ui import _inspection, _project_files
+from netlab_ui import _inspection
 from netlab_ui import workspace as service
 from netlab_ui.errors import WorkspaceError
 from netlab_ui.examples import make_example
@@ -128,10 +128,13 @@ def readers(monkeypatch):
             self.closed = False
             self.before_reply = None
 
-        def open(self, staged_path, *, source):
-            self.run = read_run(staged_path)
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            revision = artifact.read()
+            if expected is not None and revision != expected:
+                raise service._changed_run()
+            self.run = read_run(artifact.path)
             opened.append(self)
-            return run_view(self.run)
+            return {**run_view(self.run), "_file_sha256": revision}
 
         def view(self, operation, question, index, options):
             assert operation == "case"
@@ -187,37 +190,19 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
     assert all(reader.closed for reader in readers)
 
 
-def test_larger_byte_limit_applies_only_to_run_viewer(saved_run, readers, monkeypatch):
-    size = saved_run.stat().st_size
-    monkeypatch.setattr(service, "MAX_ARTIFACT", size - 1)
-    monkeypatch.setattr(_project_files, "MAX_VIEW_RECORD", size)
-    plan = saved_run.with_name("plan.json")
-    plan.write_bytes(b" " * size)
-    second = saved_run.with_name("other.run.json")
-    second.write_bytes(saved_run.read_bytes())
+def test_record_over_old_admission_limit_opens_in_worker(saved_run):
+    with saved_run.open("ab") as file:
+        block = b" " * (1024 * 1024)
+        for _ in range(65):
+            file.write(block)
     workspace = service.open_workspace(saved_run.parent)
     try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        first_open = workspace.open_file({"id": files[saved_run.name]})
-        assert len(readers) == 1
-
-        workspace.open_file({"id": files[second.name]})
-        first, current = readers
-        assert first.closed and not current.closed
-        with pytest.raises(WorkspaceError) as error:
-            workspace.open_file({"id": files[plan.name]})
-        assert error.value.status == 413
-        assert current.closed
-
-        with saved_run.open("ab") as file:
-            file.write(b"\n")
-        with pytest.raises(WorkspaceError) as error:
-            workspace.row_view(first_open["selection"]["row_id"])
-        assert error.value.code == "conflict"
-        with pytest.raises(WorkspaceError) as error:
-            workspace.open_file({"id": files[saved_run.name]})
-        assert error.value.status == 413
-        assert len(readers) == 2
+        (entry,) = [
+            item for item in workspace.project_view()["files"] if item["kind"] == "run"
+        ]
+        project = workspace.open_file({"id": entry["id"]})
+        selected = project["selection"]["row_id"]
+        assert workspace.row_view(selected)["id"] == selected
     finally:
         workspace.close()
 
@@ -363,8 +348,8 @@ def test_failed_cold_open_rechecks_compared_record(tmp_path, monkeypatch):
         def __init__(self, *, closing):
             pass
 
-        def open(self, staged_path, *, source):
-            assert staged_path.read_bytes() == original
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            assert artifact.path.read_bytes() == original
             assert source == record
             if replace_record:
                 record.write_bytes(original + b"\n")
@@ -380,8 +365,6 @@ def test_failed_cold_open_rechecks_compared_record(tmp_path, monkeypatch):
         workspace.compare(
             {
                 "plan_id": files["plan.json"],
-                "record_ids": [files[job.output.name] for job in example.jobs],
-                "input_ids": [files[path.name] for path in example.inputs],
                 "expected_sha256": pin,
             }
         )
@@ -489,11 +472,11 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
         def __init__(self, *, closing):
             pass
 
-        def open(self, staged_path, *, source):
-            run = read_run(staged_path)
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            run = read_run(artifact.path)
             begun.set()
             assert release.wait(5)
-            return run_view(run)
+            return {**run_view(run), "_file_sha256": artifact.read()}
 
         def close(self):
             assert workspace.project_view()["job"] is not None

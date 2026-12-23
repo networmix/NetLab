@@ -193,16 +193,23 @@ def test_file_revision_detects_external_edit(tmp_path):
         workspace.close()
 
 
-def test_oversized_source_is_refused(tmp_path):
-    path = tmp_path / "model.yaml"
-    with path.open("wb") as file:
-        file.truncate(2 * 1024 * 1024 + 1)
+def test_large_source_opens_read_only(tmp_path):
+    make_example("shared", tmp_path)
+    path = tmp_path / "shared.yaml"
+    with path.open("ab") as file:
+        file.write(("# " + "x" * 100 + "\n").encode() * 21_000)
+    assert path.stat().st_size > 2 * 1024 * 1024
     workspace = open_workspace(path)
     try:
         (entry,) = workspace.project_view()["files"]
-        with pytest.raises(WorkspaceError) as error:
-            workspace.source({"id": entry["id"]})
-        assert (error.value.code, error.value.status) == ("too_large", 413)
+        opened = workspace.source({"id": entry["id"]})
+        assert opened["text"] is None
+        assert opened["size"] == path.stat().st_size
+        assert opened["questions"]
+        assert (
+            workspace.input_revision({"id": entry["id"]})["revision"]
+            == opened["revision"]
+        )
     finally:
         workspace.close()
 
@@ -978,9 +985,10 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
 
         inspect = service.inspect
 
-        def substitute_after_grant(*args, **kwargs):
-            geography.write_bytes(original.replace(b"length: 100", b"length: 120"))
-            return inspect(*args, **kwargs)
+        def substitute_after_grant(operation, *args, **kwargs):
+            if operation == "preview":
+                geography.write_bytes(original.replace(b"length: 100", b"length: 120"))
+            return inspect(operation, *args, **kwargs)
 
         with monkeypatch.context() as change:
             change.setattr(service, "inspect", substitute_after_grant)
@@ -1053,7 +1061,9 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
         workspace.close()
 
 
-def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypatch):
+def test_fresh_demo_reopens_plan_with_automatic_files_and_optional_pin(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     workspace = open_workspace(None)
     try:
@@ -1088,8 +1098,6 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
         compared = workspace.compare(
             {
                 "plan_id": plan["plan_id"],
-                "record_ids": plan["record_ids"],
-                "input_ids": plan["input_ids"],
             }
         )
         assert [r["row"] for r in compared["rows"]] == [
@@ -1098,14 +1106,14 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
             "rerouted",
         ]
         published = workspace.open_file({"id": plan["plan_id"]})["plan"]
-        with pytest.raises(WorkspaceError):
-            workspace.compare(
-                {
-                    "plan_id": plan["plan_id"],
-                    "record_ids": plan["record_ids"][:-1],
-                    "input_ids": plan["input_ids"],
-                }
-            )
+        missing = plan_path.parent / "3.run.json"
+        moved = missing.with_suffix(".missing")
+        missing.rename(moved)
+        try:
+            with pytest.raises(WorkspaceError, match=r"3\.run\.json"):
+                workspace.compare({"plan_id": plan["plan_id"]})
+        finally:
+            moved.rename(missing)
         retained = workspace.project_view()["plan"]
         assert retained["summary"] == published["summary"]
         assert retained["sha256"] == pin
@@ -1116,8 +1124,6 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
             workspace.compare(
                 {
                     "plan_id": plan["plan_id"],
-                    "record_ids": plan["record_ids"],
-                    "input_ids": plan["input_ids"],
                 }
             )
         changed = workspace.project_view()["plan"]
@@ -1146,6 +1152,8 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
             ]
             assert project["plan"]["status"] == "unverified"
             assert "sha256" not in project["plan"]
+            with pytest.raises(WorkspaceError, match="Open the project folder"):
+                isolated.compare({"plan_id": project["plan"]["plan_id"]})
         finally:
             isolated.close()
     finally:
@@ -1164,10 +1172,6 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
             "plan_id": next(
                 item["id"] for item in view["files"] if item["kind"] == "plan"
             ),
-            "record_ids": [item["id"] for item in record_files],
-            "input_ids": [
-                item["id"] for item in view["inventory"] if item["kind"] == "model"
-            ],
         }
         selected_plan = reopened.open_file({"id": request["plan_id"]})["plan"]
         assert selected_plan["status"] == "unverified"
@@ -1178,21 +1182,23 @@ def test_fresh_demo_reopens_and_requires_independent_plan_pin(tmp_path, monkeypa
             "rows": ["shared", "upgraded", "rerouted"],
             "metrics": ["delivered", "bac"],
         }
-        with pytest.raises(WorkspaceError, match="saved separately"):
-            reopened.compare(request)
+        assert reopened.compare(request) == compared
         pinned = {**request, "expected_sha256": pin}
         assert reopened.compare(pinned) == compared
         verified = reopened.project_view()["plan"]
         assert verified["status"] == "verified"
         assert verified["summary"] == selected_plan["summary"]
         assert "sha256" not in verified
-        with pytest.raises(WorkspaceError):
-            reopened.compare({"plan_id": request["plan_id"]})
+        with pytest.raises(WorkspaceError, match="SHA-256"):
+            reopened.compare({**request, "expected_sha256": "0" * 64})
         stale = reopened.project_view()["plan"]
         assert stale["status"] == "unverified"
         assert stale["summary"] == verified["summary"]
         assert reopened.compare(pinned) == compared
-        first_input = reopened.source({"id": request["input_ids"][0]})
+        model_id = next(
+            item["id"] for item in view["inventory"] if item["kind"] == "model"
+        )
+        first_input = reopened.source({"id": model_id})
         reopened.save({key: first_input[key] for key in ("id", "text", "revision")})
         saved = reopened.project_view()["plan"]
         assert saved["status"] == "unverified"
@@ -1247,8 +1253,6 @@ def test_recheck_updates_plan_summary_for_new_pinned_bytes(tmp_path):
         assert opened["baseline"]["value"] == "shared"
         request = {
             "plan_id": plan_id,
-            "record_ids": [files[job.output.name] for job in example.jobs],
-            "input_ids": [files[path.name] for path in example.inputs],
             "expected_sha256": pin,
         }
         assert workspace.compare(request)["baseline"] == opened["baseline"]
@@ -1303,8 +1307,6 @@ def test_reopening_replaced_run_invalidates_verified_plan(tmp_path):
         summary = workspace.open_file({"id": plan_id})["plan"]["summary"]
         request = {
             "plan_id": plan_id,
-            "record_ids": [files[row.output.name] for row in example.jobs],
-            "input_ids": [files[path.name] for path in example.inputs],
             "expected_sha256": pin,
         }
         workspace.compare(request)
@@ -1353,9 +1355,7 @@ def test_project_view_rechecks_verified_files(tmp_path, monkeypatch, filename, c
         assert finished["status"] == "completed", finished["reason"]
         view = workspace.project_view()
         published = view["plan"]
-        request = {
-            key: published[key] for key in ("plan_id", "record_ids", "input_ids")
-        }
+        request = {"plan_id": published["plan_id"]}
         workspace.compare(request)
         verified = workspace.project_view()["plan"]
         assert (verified["status"], verified["reason"]) == ("verified", None)
@@ -1401,8 +1401,6 @@ def test_reopening_externally_edited_source_invalidates_verified_plan(tmp_path):
         plan_id = files[plan_path.name]
         request = {
             "plan_id": plan_id,
-            "record_ids": [files[job.output.name] for job in example.jobs],
-            "input_ids": [files[path.name] for path in example.inputs],
             "expected_sha256": pin,
         }
         source_id = {"id": files[original.name]}
@@ -1463,8 +1461,6 @@ def test_reading_changed_recipe_auxiliary_invalidates_verified_plan(tmp_path):
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
         request = {
             "plan_id": files[plan_path.name],
-            "record_ids": [files[job.output.name] for job in jobs],
-            "input_ids": [files[path.name] for path in example.inputs],
             "expected_sha256": pin,
         }
         auxiliary_id = {"id": files[auxiliary.name]}
@@ -1536,9 +1532,7 @@ def test_timed_report_preserves_fractional_capture_and_delivery(tmp_path):
         assert finished["status"] == "completed", finished["reason"]
         project = workspace.project_view()
         plan = project["plan"]
-        verified = workspace.compare(
-            {key: plan[key] for key in ("plan_id", "record_ids", "input_ids")}
-        )
+        verified = workspace.compare({"plan_id": plan["plan_id"]})
         assert [
             row["readings"]["time_metrics"]["value"]["worst_loss"]["exact"]
             for row in verified["rows"]
@@ -1807,7 +1801,9 @@ def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
         workspace.close()
 
 
-def test_substituted_same_row_is_a_visible_publication_failure(tmp_path, monkeypatch):
+def test_batch_uses_producer_projection_and_rejects_replaced_record_on_open(
+    tmp_path, monkeypatch
+):
     make_example("shared", tmp_path)
     replacement = tmp_path / "replacement.run.json"
     netlab.run_jobs(
@@ -1827,12 +1823,18 @@ def test_substituted_same_row_is_a_visible_publication_failure(tmp_path, monkeyp
     run_jobs = netlab.run_jobs
 
     def replace_before_display(jobs, *, on_event, **kwargs):
-        (job,) = jobs
+        job, _ = jobs
 
         def substitute(event):
             if event.kind == "published":
-                assert event.content_sha256 != replacement_run.content_sha256
-                job.output.write_bytes(replacement.read_bytes())
+                if event.row == job.row:
+                    assert event.content_sha256 != replacement_run.content_sha256
+                    job.output.write_bytes(replacement.read_bytes())
+                else:
+                    event = replace(
+                        event,
+                        projection={"error": "The per-row display limit was exceeded."},
+                    )
             on_event(event)
 
         return run_jobs(jobs, on_event=substitute, **kwargs)
@@ -1864,13 +1866,21 @@ def test_substituted_same_row_is_a_visible_publication_failure(tmp_path, monkeyp
             "name": "shared",
             "questions": ["/duct-cut"],
         }
-        finished = _finished(workspace, workspace.start({"rows": [request]}))
-        assert finished["status"] == "failed"
-        assert "does not match the producer" in finished["reason"]
-        assert workspace.project_view()["rows"] == []
-        assert workspace.project_view()["selection"] is None
-        (row,) = finished["rows"]
-        assert row["state"] != "published"
+        requests = [request, {**request, "name": "large-summary"}]
+        finished = _finished(workspace, workspace.start({"rows": requests}))
+        assert finished["status"] == "completed", finished["reason"]
+        row, oversized = workspace.project_view()["rows"]
+        assert row["content_sha256"] != replacement_run.content_sha256
+        assert row["questions"] and row["summary"]["text"]
+        assert "questions" not in oversized
+        assert (
+            f"2.run.json ({(Path(finished['location']) / '2.run.json').stat().st_size} bytes): "
+            "The per-row display limit was exceeded."
+        ) in oversized["reason"]
+        assert workspace.row_view(oversized["id"])["row"] == "large-summary"
+        with pytest.raises(WorkspaceError, match="The run record changed") as error:
+            workspace.row_view(row["id"])
+        assert error.value.opening_lost
     finally:
         workspace.close()
 
@@ -2107,29 +2117,24 @@ def test_run_reads_preserve_diagnostics_and_identify_opening_loss(
         assert workspace.row_view(row_id)["record_revision"] == row["record_revision"]
 
         workspace._close_run_reader()
-        open_file = Path.open
+        from netlab_ui._inspection import RunReader
 
-        class UnwritableSnapshot:
-            def write(self, data):
-                raise OSError("the workspace scratch is full")
-
-        @contextmanager
-        def fail_snapshot(path, mode="r", *args, **kwargs):
-            if mode == "xb":
-                yield UnwritableSnapshot()
-            else:
-                with open_file(path, mode, *args, **kwargs) as file:
-                    yield file
+        def fail_snapshot(self, *args, **kwargs):
+            raise WorkspaceError(
+                "Could not stage the record: the workspace scratch is full",
+                code="snapshot_failed",
+                status=503,
+            )
 
         with monkeypatch.context() as patches:
-            patches.setattr(Path, "open", fail_snapshot)
+            patches.setattr(RunReader, "open", fail_snapshot)
             with pytest.raises(
-                WorkspaceError, match="selected file or folder is unavailable"
+                WorkspaceError, match="the workspace scratch is full"
             ) as error:
                 workspace.row_view(row_id)
             assert (error.value.status, error.value.code, error.value.opening_lost) == (
-                404,
-                "not_found",
+                503,
+                "snapshot_failed",
                 False,
             )
             with pytest.raises(WorkspaceError) as error:

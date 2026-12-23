@@ -222,189 +222,104 @@ function planStructure(plan) {
     plan.reason ? element("p", { class: "compare-reason" }, plan.reason) : "");
 }
 
-function fileChoices(title, name, files, selected) {
-  return element("fieldset", {},
-    element("legend", { class: "field-label" }, title),
-    files.length ? "" : element("p", {}, "No eligible files in the project."),
-    element("div", { class: "compare-file-list" }, ...files.map(file => {
-      const field = element("input", { type: "checkbox", name, value: file.id });
-      field.checked = selected.has(file.id);
-      return element("label", {}, field, element("span", {}, file.name));
-    })));
-}
-
 export function mount(root, context) {
   const { signal } = context;
   root.classList.add("compare-view");
-  const inspection = element("div");
   const controls = element("div", { class: "compare-controls" });
   const result = element("div", { class: "compare-result", role: "region", "aria-label": "Comparison result" });
   root.replaceChildren(element("h1", {}, "Compare designs"), controls, result);
 
-  let project = null;
+  let project;
   let request;
   let planSelect;
   let digest;
-  let receipt;
   let submit;
-  let setup;
+  let cancel;
 
   function clearResult() {
     request?.abort();
     request = null;
-    submit?.removeAttribute("aria-disabled");
     result.replaceChildren();
     context.status("");
   }
 
-  function showReceipt() {
-    const plan = project.plan;
-    const known = plan?.plan_id === planSelect.value && plan.sha256;
-    receipt.hidden = !known;
-    if (known && receipt.querySelector("input")?.value === known) return;
-    receipt.replaceChildren();
-    if (known) {
-      const code = element("input", {
-        type: "text", readonly: "", value: plan.sha256, class: "value", spellcheck: "false",
-      });
-      receipt.append(element("label", {}, "Plan SHA-256 receipt", code),
-        element("p", {}, "Copy this digest and keep it separately from the plan. Paste it when reopening the study."));
-    }
-  }
-
-  function showPlan() {
-    const plan = project?.plan;
-    inspection.replaceChildren(...(plan ? [planStructure(plan)] : []));
-  }
-
-  async function refreshVerification(current) {
-    const previous = project;
-    const updated = await context.request("/project", undefined, { signal: current.signal });
-    if (project !== previous || updated.location !== previous.location) return;
-    // Keep this form and its result while the shell publishes the new project snapshot.
-    project = updated;
-    context.setProject(updated, { preserveSelection: true });
-    showPlan();
-    showReceipt();
-  }
-
   function refresh() {
     if (project === context.project && controls.hasChildNodes()) return;
-    clearResult();
-    const previous = controls.querySelector("form");
-    const sameProject = project?.location === context.project?.location;
-    const choices = sameProject && previous ? new FormData(previous) : null;
-    const priorPlan = choices?.get("plan_id");
+    const previous = project?.location === context.project?.location ? planSelect?.value : undefined;
     project = context.project;
-    const plan = project?.plan;
-    showPlan();
-    const files = project?.inventory ?? [];
-    const plans = files.filter(file => file.kind === "plan");
-    const records = files.filter(file => file.kind === "run");
-    const inputs = files.filter(file => ["model", "recipe", "input"].includes(file.kind));
-    if (plan?.summary && !records.length && !plan.sha256) {
-      controls.replaceChildren(inspection, element("div", { class: "compare-file-access" },
-        element("h2", {}, "Open the enclosing project folder"),
-        element("p", {}, "Launch ", element("code", {}, "netlab ui"),
-          " with the enclosing project folder as its argument to authorize the run records and original inputs. Then choose the files in Compare.")));
-      return;
-    }
+    clearResult();
+    const plans = (project?.inventory ?? []).filter(file => file.kind === "plan");
     if (!plans.length) {
-      controls.replaceChildren(inspection, element("div", { class: "empty-state" },
-        element("h2", {}, "No study plan is available"),
-        element("p", {}, "Open a project that contains an independent plan, records and original inputs.")));
+      controls.replaceChildren(element("p", {}, "Open a study plan from Project files."));
       return;
     }
-    const published = plan?.sha256 ? plan : null;
-    const initialPlan = priorPlan ?? plan?.plan_id ?? "";
+    const plan = project.plan;
     planSelect = element("select", { name: "plan_id", required: "" },
-      element("option", { value: "" }, "Choose a plan"),
       ...plans.map(file => element("option", { value: file.id }, file.name)));
-    planSelect.value = plans.some(file => file.id === initialPlan) ? initialPlan : "";
-    digest = element("input", {
-      name: "expected_sha256", type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "none",
-    });
-    if (priorPlan && priorPlan === planSelect.value) digest.value = choices.get("expected_sha256");
-    receipt = element("div", { class: "compare-receipt" });
-    showReceipt();
-    const usePublished = !choices && published?.plan_id === planSelect.value;
-    const selected = name => new Set(choices?.getAll(name) ?? (usePublished ? published[name] : []));
-    submit = element("button", { class: "action action--primary", type: "submit" }, "Compare selected files");
-    submit.disabled = !records.length;
-    const fields = element("div", { class: "compare-fields" },
-      project.inventory_truncated ? element("p", { class: "compare-inventory-note" },
-        "The file list is limited. Visit the folder of any missing file in Project.") : "",
+    const chosen = previous ?? plan?.plan_id;
+    if (plans.some(file => file.id === chosen)) planSelect.value = chosen;
+    digest = element("input", { type: "text", autocomplete: "off", spellcheck: "false",
+      autocapitalize: "none", pattern: "[0-9a-f]{64}" });
+    submit = element("button", { class: "action action--primary", type: "submit" }, "Compare study");
+    cancel = element("button", { class: "action", type: "button", hidden: true }, "Cancel comparison");
+    cancel.addEventListener("click", () => {
+      request?.abort();
+      result.replaceChildren(element("p", { role: "status" }, "Comparison cancelled."));
+      context.status("Comparison cancelled.");
+    }, { signal });
+    planSelect.addEventListener("change", () => {
+      clearResult();
+      digest.value = "";
+    }, { signal });
+    controls.replaceChildren(element("form", { class: "compare-form" },
       element("div", { class: "compare-plan" },
         element("label", { class: "field-label" }, "Study plan", planSelect),
-        element("label", { class: "field-label" }, "Independent plan SHA-256", digest),
-        element("p", {}, "For a reopened plan, enter the digest saved at publication."),
-        receipt),
-      fileChoices("Run records", "record_ids", records, selected("record_ids")),
-      fileChoices("Original inputs", "input_ids", inputs, selected("input_ids")));
-    setup = element("details", { class: "compare-setup", open: "" },
-      element("summary", {}, "Comparison setup"), inspection, fields);
-    controls.replaceChildren(element("form", { class: "compare-form" }, setup,
-      element("div", { class: "compare-submit" }, submit)));
+        element("details", {}, element("summary", {}, "Verify a plan received from elsewhere"),
+          element("label", { class: "field-label" }, "Independent plan SHA-256", digest))),
+      element("div", { class: "compare-submit" }, submit, cancel),
+      plan?.summary ? planStructure(plan) : ""));
   }
 
-  controls.addEventListener("input", clearResult, { signal });
-  controls.addEventListener("invalid", () => { setup.open = true; }, { capture: true, signal });
-  controls.addEventListener("change", event => {
-    if (event.target !== planSelect) return;
-    clearResult();
-    digest.value = "";
-    showReceipt();
-  }, { signal });
   controls.addEventListener("submit", async event => {
     event.preventDefault();
     if (request) return;
     clearResult();
-    const data = new FormData(event.target);
-    const body = {
-      plan_id: data.get("plan_id"),
-      record_ids: data.getAll("record_ids"),
-      input_ids: data.getAll("input_ids"),
-    };
+    const body = { plan_id: planSelect.value };
     if (digest.value) body.expected_sha256 = digest.value;
-    if (!body.record_ids.length) {
-      result.append(element("p", { role: "alert" }, "Choose the records for the planned rows."));
-      setup.open = true;
-      return;
-    }
     const planName = planSelect.selectedOptions[0].textContent;
     context.command();
     const current = new AbortController();
     request = current;
-    submit.setAttribute("aria-disabled", "true");
+    submit.disabled = planSelect.disabled = digest.disabled = true;
+    cancel.hidden = false;
     context.status("Checking the study…");
     result.append(element("p", { role: "status" }, "Checking the plan, records and original inputs…"));
-    let failure;
     try {
       const comparison = await context.request("/compare", body, { signal: current.signal });
-      result.replaceChildren(comparisonView(comparison, planName, body.record_ids.length, body.input_ids.length));
-      if (setup.contains(root.ownerDocument.activeElement)) setup.firstElementChild.focus({ preventScroll: true });
-      setup.open = false;
+      if (request !== current || signal.aborted || current.signal.aborted) return;
+      result.replaceChildren(
+        element("pre", { class: "compare-summary", "aria-label": "Study summary" }, comparison.text),
+        comparisonView(comparison, planName, comparison.record_count, comparison.input_count));
       context.status("Comparison ready");
     } catch (error) {
-      failure = error;
-      if (signal.aborted || current.signal.aborted) return;
+      if (request !== current || signal.aborted || current.signal.aborted) return;
       result.replaceChildren(element("div", { role: "alert" },
         element("h2", {}, "Comparison unavailable"),
         element("p", {}, error.message), issueDetails(error.issues)));
       context.status("Comparison failed", { error: true });
     } finally {
-      // The shell already reads the project after a lost reply.
-      if (request === current && !signal.aborted && !failure?.reread) {
-        await refreshVerification(current).catch(error => {
-          if (!signal.aborted && !current.signal.aborted) {
-            result.append(element("p", { class: "compare-reason", role: "status" },
-              "Could not refresh the project’s plan status. ", error.message));
-          }
-        });
-      }
       if (request === current) {
         request = null;
-        submit.removeAttribute("aria-disabled");
+        submit.disabled = planSelect.disabled = digest.disabled = false;
+        cancel.hidden = true;
+        if (!signal.aborted && !current.signal.aborted) {
+          const previous = project;
+          const updated = await context.request("/project", undefined, { signal }).catch(() => null);
+          if (!request && updated && project === previous && updated.location === previous.location) {
+            project = updated;
+            context.setProject(updated, { preserveSelection: true });
+          }
+        }
       }
     }
   }, { signal });

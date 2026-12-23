@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
+from functools import partial
 from importlib import import_module
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic
 from typing import Any
 
-from ._inspection import MAX_ROW_SUMMARY, local_steps, record_row
-from ._project_files import MAX_ARTIFACT, MAX_SOURCE, ProjectFiles, digest
+from ._inspection import MAX_ROW_SUMMARY, _encode, local_steps, record_row
+from ._project_files import ProjectFiles
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
@@ -65,7 +64,6 @@ def _execute(
                 )
                 for job in jobs
             )
-        outputs = {job.row: job.output for job in jobs}
         publication = ProjectFiles(plan_path.parent)
         directory = publication
         if publication.identity != output_parent:
@@ -74,43 +72,17 @@ def _execute(
         def event(update: Any) -> None:
             summary = chosen = revision = None
             if update.kind == "published":
-                path = outputs[update.row]
-                try:
-                    data = publication.read(
-                        (path.name,), MAX_ARTIFACT, parent=output_parent
-                    )
-                    with TemporaryDirectory(prefix="netlab-view-") as scratch:
-                        copy = Path(scratch) / path.name
-                        copy.write_bytes(data)
-                        run = netlab.read_run(copy)
-                except (ValueError, OSError) as error:
-                    raise WorkspaceError(
-                        f"Published evidence for row {update.row!r} could not be checked."
-                    ) from error
-                if (
-                    update.content_sha256 is None
-                    or run.row != update.row
-                    or run.content_sha256 != update.content_sha256
-                ):
-                    raise WorkspaceError(
-                        f"Published evidence for row {update.row!r} does not match the producer."
-                    )
-                revision = digest(data)
-                summary = record_row(run)
-                if (
-                    len(
-                        json.dumps(
-                            summary, ensure_ascii=False, allow_nan=False
-                        ).encode()
-                    )
-                    > MAX_ROW_SUMMARY
-                ):
+                projection = update.projection or {}
+                revision = update.file_sha256
+                summary = projection.get("summary")
+                chosen = projection.get("selection")
+                if summary is None:
+                    path = next(job.output for job in jobs if job.row == update.row)
                     summary = {
                         "status": update.status,
-                        "reason": "The run summary exceeds the project response limit.",
+                        "content_sha256": update.content_sha256,
+                        "reason": f"{path} ({update.file_size} bytes): {projection.get('error', 'No checked summary is available.')}",
                     }
-                if update.row == selection.get("row"):
-                    chosen = _selection(run, selection)
             send.send(
                 (
                     "event",
@@ -132,9 +104,9 @@ def _execute(
             build_timeout=build_timeout,
             steps=local_steps(netlab),
             inputs=inputs,
-            input_max_bytes=MAX_SOURCE,
             report=report,
             on_event=event,
+            project_run=partial(_project, selection=selection),
             cancel=cancel,
             output_parent=output_parent,
             overwrite=False,
@@ -234,6 +206,22 @@ def run_batch(
                 process.join(2)
             stop_worker(process)
             process.close()
+
+
+def _project(run: Any, *, selection: dict) -> dict:
+    try:
+        summary = record_row(run)
+        chosen = _selection(run, selection) if run.row == selection.get("row") else None
+        size = len(_encode(summary))
+    except MemoryError:
+        return {"error": "The checked summary exceeded the process memory limit."}
+    except Exception as error:
+        return {"error": str(error) or type(error).__name__}
+    if size > MAX_ROW_SUMMARY:
+        return {
+            "error": f"The checked summary is {size} bytes. The per-row display limit is {MAX_ROW_SUMMARY} bytes."
+        }
+    return {"summary": summary, "selection": chosen}
 
 
 def _selection(run: Any, requested: dict) -> dict | None:

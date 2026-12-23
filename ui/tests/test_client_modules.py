@@ -28,7 +28,7 @@ BUILT_IN = set(
     Error Event EventTarget FormData Infinity Int32Array JSON Map Math Number
     Object Promise RangeError ResizeObserver Set String TextDecoderStream
     TextEncoder TypeError URL WeakMap Worker WorkerGlobalScope clearInterval
-    clearTimeout document encodeURIComponent fetch getComputedStyle globalThis
+    clearTimeout crypto document encodeURIComponent fetch getComputedStyle globalThis
     innerHeight innerWidth navigator parseFloat performance queueMicrotask
     setInterval setTimeout structuredClone window""".split()
 )

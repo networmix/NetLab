@@ -1718,6 +1718,9 @@ class _PublishedRow:
     row: str
     status: str
     content_sha256: str
+    file_sha256: str
+    file_size: int
+    projection: dict | None = None
 
     def open(self) -> Run:
         from .run_record import _read_published

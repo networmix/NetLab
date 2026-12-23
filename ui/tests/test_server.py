@@ -52,6 +52,10 @@ class Workspace:
             raise WorkspaceError("Unknown input", code="not_found", status=404)
         return {"id": "step-file", "revision": "a" * 64}
 
+    def cancel_inspection(self, body):
+        self.calls.append(("cancel_inspection", body))
+        return {}
+
     def compare(self, body):
         self.calls.append(("compare", body))
         if self.failure:
@@ -460,24 +464,33 @@ def test_read_deadline_applies_to_the_prelude(service, monkeypatch):
     assert service.workspace.calls == []
 
 
-def test_plan_comparison_passes_only_the_supplied_pin(service):
-    selection = {"plan_id": "plan", "record_ids": ["record"], "input_ids": ["model"]}
-    service.workspace.failure = WorkspaceError(
-        "An independently retained plan digest is required",
-        code="plan_trust_required",
-    )
+def test_comparison_forwards_optional_digest_and_operation(service):
+    selection = {"plan_id": "plan", "operation": "opening"}
     status, _, body = post(service, "/api/v1/compare", json.dumps(selection).encode())
-    assert status == 400
-    assert json.loads(body)["error"]["code"] == "plan_trust_required"
-    assert service.workspace.calls == [("compare", selection)]
-
-    service.workspace.failure = None
-    pinned = {**selection, "expected_sha256": "a" * 64}
-    status, _, body = post(service, "/api/v1/compare", json.dumps(pinned).encode())
-    assert status == 200 and service.workspace.calls[-1] == ("compare", pinned)
+    assert status == 200 and service.workspace.calls == [("compare", selection)]
     assert json.loads(body) == {
         "gain": {"exact": "9007199254740993/1", "approx": None, "unit": None}
     }
+
+    pinned = {**selection, "expected_sha256": "a" * 64}
+    status, _, _ = post(service, "/api/v1/compare", json.dumps(pinned).encode())
+    assert status == 200 and service.workspace.calls[-1] == ("compare", pinned)
+
+    stop = {"id": selection["operation"]}
+    path = "/api/v1/inspection/cancel"
+    assert post(service, path, json.dumps(stop).encode(), origin="null")[0] == 403
+    assert post(service, path, json.dumps(stop).encode())[0] == 200
+    assert service.workspace.calls[-1] == ("cancel_inspection", stop)
+
+
+def test_http_reply_limit_includes_the_workspace_envelope(service, monkeypatch):
+    monkeypatch.setattr(server, "MAX_VIEW_BYTES", 256)
+    monkeypatch.setattr(service.workspace, "project_view", lambda: {"name": "国" * 100})
+    status, _, body = request(service, "GET", "/api/v1/project")
+    assert status == 413
+    error = json.loads(body)["error"]
+    assert error["code"] == "too_large"
+    assert "611 bytes" in error["message"] and "256 bytes" in error["message"]
 
 
 def test_job_request_preserves_wide_and_tagged_values(service):
