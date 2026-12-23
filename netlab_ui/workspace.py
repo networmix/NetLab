@@ -821,16 +821,36 @@ class Workspace:
         field = "ref" if action == "case" else "selection"
         if not isinstance(request[field], dict):
             raise WorkspaceError("Choose a screen selection object.")
-        with self._changed, self._progress:
-            project = self._project
-            job = self._job
-            screen_plan = self._screen_plan
-            previous = self._screen_previous
-            if previous is not None and request.get("snapshot") == previous.snapshot:
-                state = previous
-            else:
-                state = self._collect_screen(project, job, screen_plan)
-            archived = state is previous
+        revision = None
+        if action == "case":
+            revision = _text(request["ref"].get("record_revision"), limit=128)
+        while True:
+            with self._changed, self._progress:
+                project = self._project
+                job = self._job
+                screen_plan = self._screen_plan
+                previous = self._screen_previous
+                if (
+                    previous is not None
+                    and request.get("snapshot") == previous.snapshot
+                ):
+                    state = previous
+                else:
+                    state = self._collect_screen(project, job, screen_plan)
+                reader = self._screen_reader
+            # The plan of a finished run changes how its records are summarized, so
+            # they are all read again. Their cases are still there.
+            if (
+                revision is None
+                or state is previous
+                or revision in state.artifacts
+                or reader is None
+                or not reader.is_alive()
+            ):
+                break
+            reader.join()
+        archived = state is previous
+        with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
             if archived:

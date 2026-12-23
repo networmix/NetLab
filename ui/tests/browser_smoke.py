@@ -1454,6 +1454,31 @@ study:
   time_outputs: {delivery: true}
 """
 
+# The second of its three rows draws failures until its deadline, so a run of this study
+# stays unfinished for as long as that deadline, with one row ready and one still to come.
+HELD_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: 6}
+    ac: {ends: [a, c], capacity: 6}
+    bc: {ends: [b, c], capacity: 6}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths}
+demands:
+  east: {source: a, destination: c, rate: 10}
+  west: {source: b, destination: c, rate: 4}
+failures:
+  one: {links: '**', any: 1}
+questions:
+  placed: {type: placement, demands: '*', failures: one, seed: 1, iterations: $draws}
+study:
+  vars: {draws: [20, 1000000000, 30]}
+"""
+
 
 def run_study(page: Page, name: str, rows: int) -> None:
     """Run every row of a study file from the editor and open its answer."""
@@ -1773,6 +1798,69 @@ def changed_record(page: Page, link: str, project: Path) -> None:
     expect(alert).to_be_empty()
 
 
+def running_study(page: Page) -> None:
+    """Tables and a case opened during a run follow it and keep what the person did."""
+    project_files(page).get_by_role(
+        "checkbox", name="Run held.yaml", exact=True
+    ).check()
+    page.keyboard.press("Escape")
+    panel_tab(page, "Run").click()
+    panel = project_panel(page)
+    panel.get_by_role("textbox", name="Solve deadline (s)", exact=True).fill("15")
+    panel.get_by_role("button", name="Run study", exact=True).click()
+    expect(panel.get_by_text("1 of 3 published", exact=True)).to_be_visible(
+        timeout=JOB_WAIT
+    )
+    panel.get_by_role("link", name="Open study", exact=True).click()
+    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
+    cases = page.get_by_role("table", name="Cases", exact=True)
+    rows = cases.locator("tbody").get_by_role("row")
+    missing = page.locator(".tables-missing summary")
+    # The first row is ready, the second takes all its time and the third waits for it.
+    expect(rows).to_have_count(4)
+    expect(missing).to_have_text("Incomplete: 2 results are missing")
+    pinned = re.compile("snapshot")
+    expect(page).not_to_have_url(pinned)
+    link = cases.locator("tbody").get_by_role("link").last.get_attribute("href")
+    assert link is not None and "snapshot" not in link
+    delivered = cases.get_by_role("textbox", name="Filter Delivery", exact=True)
+    delivered.fill("<50%")
+    delivered.press("Enter")
+    expect(rows).to_have_count(2)
+    cases.get_by_role("button", name=re.compile("^Weight")).click()
+    order = cases.get_by_role("columnheader", name=re.compile("^Weight"))
+    expect(order).to_have_attribute("aria-sort", "descending")
+    size = page.viewport_size
+    assert size is not None
+    page.set_viewport_size({"width": 480, "height": size["height"]})
+    region = page.get_by_role("region", name="Cases", exact=True)
+    region.evaluate("region => { region.scrollLeft = 90; }")
+
+    with closing(page.context.new_page()) as case:
+        case.goto(page.url.partition("#")[0] + link, wait_until="domcontentloaded")
+        losses = case.get_by_role("region", name="Demands that lose traffic")
+        demand = losses.get_by_role("button", name="a → c", exact=True)
+        demand.click()
+        expect(demand).to_have_attribute("aria-pressed", "true")
+        search = case.get_by_role("textbox", name="Find a link, node or demand")
+        search.fill("b")
+        expect(case).not_to_have_url(pinned)
+        expect(missing).to_have_text("Incomplete: 2 results are missing")
+
+        expect(rows).to_have_count(4, timeout=JOB_WAIT)
+        expect(missing).to_have_text("Incomplete: 1 result is missing")
+        expect(page).to_have_url(pinned)
+        expect(delivered).to_have_value("<50%")
+        expect(order).to_have_attribute("aria-sort", "descending")
+        assert region.evaluate("region => region.scrollLeft") == 90
+        page.set_viewport_size(size)
+
+        expect(case).to_have_url(pinned, timeout=JOB_WAIT)
+        expect(case.get_by_role("main").get_by_role("alert")).to_be_empty()
+        expect(demand).to_have_attribute("aria-pressed", "true")
+        expect(search).to_have_value("b")
+
+
 def outage_study(page: Page) -> None:
     """Each variant of a time question loses traffic over the horizon, a case in time."""
     summary = page.get_by_role("table", name="Variants", exact=True)
@@ -1885,6 +1973,12 @@ def main() -> None:
             run_study(page, "outage.yaml", rows=2)
             outage_study(page)
         print("PASS study of a time question to its interval", flush=True)
+        held = root / "held"
+        held.mkdir()
+        (held / "held.yaml").write_text(HELD_STUDY, encoding="utf-8")
+        with workspace(browser, entrypoint, root / "held-run", held) as page:
+            running_study(page)
+        print("PASS tables and a case opened during a run follow it", flush=True)
 
         with workspace(browser, entrypoint, root / "demo") as page:
             # Another browser has no key of this session, even with the same link.

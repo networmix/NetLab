@@ -123,6 +123,26 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         workspace.close()
 
 
+def test_a_case_waits_while_its_record_is_read_again(tmp_path):
+    _, record, _ = publish_study(tmp_path)
+    workspace = open_workspace(record)
+    try:
+        ready(workspace)
+        table = workspace.screen_table({"selection": {}})
+        request = {"ref": table["rows"][0]["case_ref"]}
+        original = workspace.screen_case(request)
+        # The plan of a finished run has the same effect.
+        workspace._screen_rows.clear()
+        assert workspace.screen_case(request) == original
+        gone = {"ref": {**request["ref"], "record_revision": "gone"}}
+        workspace._screen_rows.clear()
+        with pytest.raises(WorkspaceError, match="Records changed") as refused:
+            workspace.screen_case(gone)
+        assert refused.value.code == "conflict"
+    finally:
+        workspace.close()
+
+
 def test_source_keeps_provenance_without_an_editable_file(tmp_path):
     source, record, run = publish_study(tmp_path)
     workspace = open_workspace(record)

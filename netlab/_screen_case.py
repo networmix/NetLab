@@ -330,7 +330,8 @@ def record_case_view(
         raise ValueError("Choose a case page object")
     window = {} if page is None else page
     block = window.get("block", "cases")
-    context = _key([snapshot, ref, demand])
+    # The reference names the record, so other records do not move its pages.
+    context = _key([ref, demand])
     if block not in {"cases", "losses", "objects"}:
         raise ValueError("Choose cases, losses or objects")
     options = {

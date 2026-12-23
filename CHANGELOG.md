@@ -21,6 +21,9 @@
   does, with layers and the inside of cities and sites. A draft with an error
   keeps the last valid network, marked. `netlab.views.preview_sites` opens
   places and follows a demand without a case.
+- **Answers during a run**. The study, its tables and an open case follow a run
+  while its rows are computed, and keep filters, order and scroll. A link names
+  the records it was made from once the run has ended.
 
 ### Changed
 
