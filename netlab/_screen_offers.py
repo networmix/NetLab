@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from ._offers import compare_offers, load_range
+from ._offers import Load, compare_offers, load_ranges
 from ._screen_data import Object, Observation, Reading, ScreenRow
 from ._view_summary import load_text
 from .results import Quantity
@@ -47,10 +47,13 @@ def _planned(report: Mapping[str, Any]) -> Object | None:
     return choice
 
 
-def _load(entry: Observation, name: str) -> Quantity:
-    reading = entry.readings[f"{name}_rate"]
-    assert reading.value is not None and reading.unit is not None
-    return Quantity(reading.value, reading.unit)
+def _load(entry: Observation) -> Load:
+    def rate(name: str) -> Quantity:
+        reading = entry.readings[name]
+        assert reading.value is not None and reading.unit is not None
+        return Quantity(reading.value, reading.unit)
+
+    return {"offered": rate("offered_rate"), "delivered": rate("delivered_rate")}
 
 
 def _compare(pairs: Iterable[tuple[Object, Sequence[Member]]]) -> Object | None:
@@ -58,7 +61,7 @@ def _compare(pairs: Iterable[tuple[Object, Sequence[Member]]]) -> Object | None:
         (
             coordinates,
             [
-                (variant, None if entry is None else _load(entry, "offered"))
+                (variant, None if entry is None else _load(entry)["offered"])
                 for variant, entry in members
             ],
         )
@@ -121,10 +124,7 @@ def apply_offers(
                 "question": entries[0].ref.question,
                 "study": entries[0].study,
                 "state": entries[0].state,
-                **{
-                    name: load_range([_load(entry, name) for entry in entries])
-                    for name in ("offered", "delivered")
-                },
+                **load_ranges([_load(entry) for entry in entries]),
             }
             variants[key]["healthy_load"] = {**view, "text": load_text(view)}
         summary = _compare(pairs.values())

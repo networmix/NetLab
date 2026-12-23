@@ -85,15 +85,33 @@ def _positions(model: Model, sites: Mapping[Site, int]) -> dict[Site, Position |
     }
 
 
-def _places(model: Model) -> tuple[dict[int, int], list[str]]:
-    """The place of each node, by its row, and the names of the places.
+def _names(sites: Sequence[Site], cities: int) -> list[str]:
+    """Name each place: the first ones as the map names its cities, each differently.
+
+    A name that two places share gives way to the address, with the kind of the
+    place where a node and a physical place have one address.
+    """
+    from ._map import labels
+
+    addresses = [address for _, address in sites]
+    names = [*labels(addresses[:cities]), *addresses[cities:]]
+    for full in (addresses, [f"{address} ({kind})" for kind, address in sites]):
+        used = Counter(names)
+        names = [
+            other if used[name] > 1 else name
+            for name, other in zip(names, full, strict=True)
+        ]
+    return names
+
+
+def _places(model: Model) -> tuple[dict[int, int], list[Site], list[str]]:
+    """The place of each node, by its row, and the site and the name of each place.
 
     Places are those of the map: cities, and sites that stand in none.
     """
     from netlab_model import State
 
-    from ._map import labels
-    from ._view_sites import city_groups, city_name
+    from ._view_sites import city_groups, city_site
 
     nodes = model.nodes
     leaves = cast("Any", nodes.column("is_leaf")).values
@@ -118,18 +136,19 @@ def _places(model: Model) -> tuple[dict[int, int], list[str]]:
         members[site].append(row)
     positions = _positions(model, sites)
     cities = city_groups(positions)
-    shown = labels([city_name(group, positions) for group in cities])
     grouped = {site for group in cities for site in group}
-    for site in sites:
-        if site not in grouped:
-            cities.append([site])
-            shown.append(site[1])
-    return {
+    groups = [*cities, *([site] for site in sites if site not in grouped)]
+    standing = [
+        city_site(group, positions) if index < len(cities) else group[0]
+        for index, group in enumerate(groups)
+    ]
+    rows = {
         row: index
-        for index, group in enumerate(cities)
+        for index, group in enumerate(groups)
         for site in group
         for row in members[site]
-    }, shown
+    }
+    return rows, standing, _names(standing, len(cities))
 
 
 # Traffic
@@ -368,9 +387,13 @@ class _Boundaries:
         return min(found, key=order, default=None)
 
     def smaller(self, side: _Boundary) -> tuple[set[int], str]:
-        """Name a boundary by its smaller side: out of one is into the other."""
+        """Name a boundary by its smaller side: out of one is into the other.
+
+        Of two equal sides it is the one that the traffic leaves, so a boundary
+        has one name whichever side the search joined.
+        """
         places = self._groups.members(side.group)
-        if 2 * len(places) <= self._places:
+        if 2 * len(places) + (side.direction == "in") <= self._places:
             return places, side.direction
         return (
             set(range(self._places)) - places,
@@ -432,9 +455,10 @@ def _next_scale(case: Case, scale: Fraction) -> Fraction:
     )
 
 
-def _identity(places: Iterable[str], direction: str) -> str:
-    """One text for one boundary, whichever record names it."""
-    return sha256("\n".join([direction, *sorted(places)]).encode()).hexdigest()[:16]
+def _identity(places: Iterable[Site], direction: str) -> str:
+    """One text for one boundary, whichever record names it and whatever the names."""
+    sides = sorted(f"{kind} {address}" for kind, address in places)
+    return sha256("\n".join([direction, *sides]).encode()).hexdigest()[:16]
 
 
 def healthy_bottleneck(outcome: Outcome) -> tuple[Case, dict[str, Any]] | None:
@@ -470,7 +494,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         "quantum": _exact(q, unit),
         "boundary": None,
     }
-    places, names = _places(model)
+    places, sites, names = _places(model)
     if len(names) < 2:
         return {**view, "reason": "one-place"}
     addresses, down = model.nodes.addresses, set(case.down["nodes"])
@@ -488,7 +512,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
 
     asked = needed(scale, following)
     if not any(at_next for _, at_next in asked):
-        return {**view, "reason": "no-traffic-between-places"}
+        return {**view, "reason": "no-boundary-found"}
     over = boundaries.exceeded([at_next for _, at_next in asked])
     established, limit = over is not None, scale
     if over is None:
@@ -531,7 +555,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         **view,
         "status": "established" if established else "not_established",
         "boundary": {
-            "id": _identity([names[place] for place in inside], direction),
+            "id": _identity([sites[place] for place in inside], direction),
             "places": [names[place] for place in first[:_MAX_NAMED]],
             "place_count": len(first),
             "direction": direction,

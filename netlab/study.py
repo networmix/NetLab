@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from netlab_sim.frontend import Outputs as TimeOutputs
     from ngraph import Outputs
 
+    from ._offers import Load
     from .metrics.paired import Normalization, SeedValue
     from .plan import StudyPlan
     from .results import Case, Outcome, TimeSelection
@@ -117,7 +118,6 @@ _STUDY = {
     "loss_over_time": "time_study",
 }
 _TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
-_HealthyLoad: TypeAlias = dict[str, Quantity]
 _Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
 _VERSIONS = {
@@ -726,7 +726,7 @@ def _not_kept(record: Run, missing: Sequence[str]) -> ValueError:
     )
 
 
-def _healthy_load(targets: Mapping[str, _Target]) -> _HealthyLoad | None:
+def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
     """What the selected placement offers and delivers with nothing failed.
 
     The case counts even when no draw lands on it.
@@ -738,12 +738,12 @@ def _healthy_load(targets: Mapping[str, _Target]) -> _HealthyLoad | None:
     healthy = cases[0]
     if healthy.failure is not None or healthy.causes:
         return None
-    offered, delivered = (
-        Quantity(sum((rate.amount for rate in rates.values()), Fraction()), unit)
-        for unit in (healthy.rate_unit,)
-        for rates in (healthy.offered, healthy.delivered)
-    )
-    return {"offered": offered, "delivered": delivered}
+
+    def total(rates: Mapping[Any, Quantity]) -> Quantity:
+        amounts = (rate.amount for rate in rates.values())
+        return Quantity(sum(amounts, Fraction()), healthy.rate_unit)
+
+    return {"offered": total(healthy.offered), "delivered": total(healthy.delivered)}
 
 
 def _check_run(
@@ -1262,7 +1262,7 @@ class _FileReadings:
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
-    healthy_load: _HealthyLoad | None = None
+    healthy_load: Load | None = None
     projection: Any = None
 
 

@@ -398,16 +398,22 @@ def _scale_view(case: Case | None, offsets: Mapping[int, int]) -> dict:
 
 _NO_BOUNDARY = {
     "one-place": "the network stands in one place",
-    "no-traffic-between-places": "no traffic has to cross between places",
+    "no-boundary-found": "no boundary with mandatory traffic was found",
     "demands-unavailable": "the record does not give the demands",
 }
 
 
 def boundary_name(boundary: Mapping) -> str:
-    """Name a side of a boundary by its place with the most capacity across."""
-    more = boundary["place_count"] - 1
-    others = f" and {more} more place{'s' if more > 1 else ''}" if more else ""
-    return f"{boundary['places'][0]}{others}, {boundary['direction']}"
+    """Name a side of a boundary by its place with the most capacity across.
+
+    A side of two places is named by both.
+    """
+    count = boundary["place_count"]
+    if count <= 2:
+        name = " and ".join(boundary["places"])
+    else:
+        name = f"{boundary['places'][0]} and {count - 1} more places"
+    return f"{name}, {boundary['direction']}"
 
 
 def bottleneck_lines(view: Mapping) -> list[str]:
@@ -850,7 +856,7 @@ def load_text(load: Mapping) -> str:
     if offered is None or delivered is None:
         return "healthy load unavailable: the rows use different units"
     unit = offered["low"]["unit"]
-    if offered == delivered:
+    if load["delivered_in_full"]:
         return f"healthy: {_span(offered)} {unit} offered and delivered"
     return f"healthy: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
 
@@ -873,12 +879,11 @@ def load_comparison_text(view: Mapping) -> str:
     if view["status"] == "unknown":
         return missing
     example = view["examples"][0]
-    known = [item for item in example["offered"] if item["value"] is not None]
-    amounts = _in_order([Fraction(item["value"]["exact"]) for item in known], 6)
-    unit = known[0]["value"]["unit"]
+    values = [item["value"] for item in example["offered"]]
+    amounts = _in_order([Fraction(value["exact"]) for value in values], 6)
     loads = ", ".join(
-        f"{_variant_name(item['variant'])} {amount} {unit}"
-        for item, amount in zip(known, amounts, strict=True)
+        f"{_variant_name(item['variant'])} {amount} {value['unit']}"
+        for item, value, amount in zip(example["offered"], values, amounts, strict=True)
     )
     where = " ".join(f"{key}={value}" for key, value in example["coordinates"].items())
     return (
@@ -1069,7 +1074,7 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
 
 def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) -> dict:
     """What each variant's rows offer and deliver with nothing failed."""
-    from ._offers import load_range
+    from ._offers import load_ranges
 
     if "healthy_loads" not in result:
         return {}
@@ -1085,10 +1090,7 @@ def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) 
                 "variant": _coordinate(variant),
                 "count": len(loads),
                 "planned": len(jobs),
-                **{
-                    name: load_range([load[name] for load in loads])
-                    for name in ("offered", "delivered")
-                },
+                **load_ranges(loads),
             }
         )
     return {"healthy_load": variants}
@@ -1211,7 +1213,7 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
             cells.append(cell if len(units) == 1 else f"{cell} {view['low']['unit']}")
         return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
 
-    if all(item["offered"] == item["delivered"] for item in variants):
+    if all(item["delivered_in_full"] is not False for item in variants):
         return [row("healthy offered and delivered", "offered")]
     return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
 

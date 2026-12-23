@@ -306,7 +306,13 @@ def summarize(
                 and outcome.status == "answered"
                 and (held := healthy_bottleneck(outcome)) is not None
             ):
-                bottlenecks.append({"question": outcome.name, **held[1]})
+                case, view = held
+                studies = [(each.name, each.state) for each in outcome.static_studies]
+                at = studies.index((case.study, case.state))
+                ref = CaseRef(revision, outcome.name, at, case.index)
+                bottlenecks.append(
+                    {"question": outcome.name, "ref": ref.view(), **view}
+                )
         observation = question.get("observation")
         if not observation:
             continue

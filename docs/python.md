@@ -521,8 +521,9 @@ or `not_established`, with `scale`, `next_scale` and the `quantum` of the
 rounding. `boundary` gives the `places` of the side, up to 64 of its
 `place_count`, its `direction`, `capacity`, the traffic `needed` at the scale
 and `needed_next` at the next, the `limit`, the recorded `load` and the
-`corridors` with the most capacity. `boundary` is `None` when no traffic has to
-cross between places, and `reason` says why. The
+`corridors` with the most capacity. Its `id` is one for the same places and
+direction in every record. `boundary` is `None` when the search finds no
+boundary that traffic has to cross, and `reason` says why. The
 [command line guide](cli.md#what-holds-the-maximum-scale) explains the terms.
 A time question states `role`,
 `covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. On a

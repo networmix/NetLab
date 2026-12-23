@@ -14,9 +14,11 @@ import netlab
 from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab._bottleneck import _places, bottleneck
 from netlab._map import labels
+from netlab._offers import compare_offers, load_ranges
 from netlab._view_graph import Graph
 from netlab._view_sites import SiteMap, city_name
-from netlab._view_summary import _load_rows
+from netlab._view_summary import _load_rows, boundary_name, load_text
+from netlab.results import Quantity
 from netlab.topology import topology
 from netlab.views import (
     ScreenStudy,
@@ -211,9 +213,34 @@ def test_traffic_inside_one_place_needs_no_boundary():
     assert (view["reason"], view["boundary"]) == ("one-place", None)
     document["network"]["nodes"]["C"] = {}
     document["network"]["links"]["far"] = {"ends": ["A", "C"], "capacity": 5}
-    assert _bottleneck(document)["reason"] == "no-traffic-between-places"
+    assert _bottleneck(document)["reason"] == "no-boundary-found"
     assert _text(document) == [
-        "scale 1.5 · bottleneck not established: no traffic has to cross between places"
+        "scale 1.5 · bottleneck not established: "
+        "no boundary with mandatory traffic was found"
+    ]
+
+
+def test_a_search_that_misses_the_boundary_does_not_deny_its_traffic():
+    # Everything leaves {A, B} for {C, D}, but A-C and B-D have the most room, so
+    # the search joins A with C and B with D and never looks at {A, B}.
+    links = {("A", "B"): 1, ("A", "C"): 9, ("B", "D"): 9, ("C", "D"): 1}
+    links |= {("a", "A"): 2, ("b", "B"): 2}
+    demand = {
+        "source": ["a", "b"],
+        "destination": ["C", "D"],
+        "mode": "combine",
+        "rate": 4,
+    }
+    document = _document(links, {"d": demand}, resolution=0.1, routing="centralized_te")
+    document["physical"] = {name: {} for name in "ABCD"}
+    nodes = document["network"]["nodes"]
+    for name in "ABCDab":
+        nodes[name] = {"location": f"/{name.upper()}"}
+    view = _bottleneck(document)
+    assert (view["reason"], view["boundary"]) == ("no-boundary-found", None)
+    assert _text(document) == [
+        "scale 1 · bottleneck not established: "
+        "no boundary with mandatory traffic was found"
     ]
 
 
@@ -386,7 +413,7 @@ def test_places_are_those_of_the_map(change):
         for item in document["physical"].values():
             item.pop("attrs")
     model = nm.build_model(nm.read_document(yaml.safe_dump(document), name="m.yaml"))
-    places, names = _places(model)
+    places, _, names = _places(model)
     groups = defaultdict(set)
     for row, place in places.items():
         groups[place].add(model.nodes.addresses[row])
@@ -398,6 +425,38 @@ def test_places_are_those_of_the_map(change):
     shown = labels([city_name(group, sites._place) for group in sites._cities])
     assert names[: len(shown)] == shown
     assert len(names) == len(groups)
+
+
+def test_places_with_one_address_stay_apart():
+    # Node A stands nowhere, and node B stands in the physical place A.
+    views = []
+    for ends in ("AB", "BA"):
+        demand = {"source": ends[0], "destination": ends[1], "rate": 2}
+        document = _document({("A", "B"): (4, 7)}, {"d": demand})
+        document["physical"] = {"A": {}}
+        document["network"]["nodes"]["B"] = {"location": "/A"}
+        views.append(_bottleneck(document)["boundary"])
+    there, back = views
+    assert there["id"] != back["id"]
+    assert (there["places"], back["places"]) == (["A (node)"], ["A (physical)"])
+    assert there["corridors"][0]["ends"] == ["A (node)", "A (physical)"]
+    assert back["corridors"][0]["ends"] == ["A (physical)", "A (node)"]
+
+
+def test_one_boundary_has_one_identity_whichever_half_the_search_joined():
+    ids = set()
+    for joined in (("A", "B"), ("C", "D")):
+        links = {("A", "B"): 20, ("C", "D"): 20, ("A", "C"): 4, ("B", "D"): 4}
+        # A half is a group only if its own link has more room than the others.
+        links[joined] = 90
+        demands = {
+            "ac": {"source": "A", "destination": "C", "rate": 1},
+            "bd": {"source": "B", "destination": "D", "rate": 1},
+        }
+        view = _bottleneck(_document(links, demands))["boundary"]
+        assert (sorted(view["places"]), view["direction"]) == (["A", "B"], "out")
+        ids.add(view["id"])
+    assert len(ids) == 1
 
 
 _REPORT = {
@@ -476,6 +535,46 @@ def test_a_study_joins_the_rows_that_one_boundary_holds(studies):
     ]
 
 
+def test_a_study_row_links_the_healthy_case_of_its_bottleneck(tmp_path):
+    document = _document(
+        {("A", "B"): 10, ("A", "C"): 10, ("B", "C"): 10},
+        {"d": {"source": "A", "destination": "B", "rate": 4}},
+    )
+    document["failures"] = {
+        "all": {"links": "*", "any": 1},
+        "one": {"links": "A-B", "any": 1},
+    }
+    document["questions"]["most"]["failures"] = ["all", "one"]
+    source, path = tmp_path / "m.yaml", tmp_path / "m.run.json"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    run_jobs((ModelJob("m", source, path, workers=1),))
+    summary = json.loads(json.dumps(screen_summary(read_run(path))))
+    view = study_view(ScreenStudy.from_summaries([summary]), selection={})
+    (group,) = view["bottleneck"]["boundaries"]
+    ref = group["rows"][0]["ref"]
+    healthy = next(entry for entry in summary["observations"] if entry["healthy"])
+    revision, question, study, index, _ = healthy["ref"]
+    assert ref == {
+        "record_revision": revision,
+        "question": question,
+        "study_index": study,
+        "case_index": index,
+    }
+
+
+@pytest.mark.parametrize(
+    ("places", "name"),
+    [
+        (["A"], "A, out"),
+        (["A", "D"], "A and D, out"),
+        (["A", "D", "E"], "A and 2 more places, out"),
+    ],
+)
+def test_a_side_of_two_places_is_named_by_both(places, name):
+    boundary = {"places": places, "place_count": len(places), "direction": "out"}
+    assert boundary_name(boundary) == name
+
+
 def test_offers_are_compared_pair_by_pair(studies):
     answer = study_view(_study(studies), selection={})
     old, new, same = answer["variants"]
@@ -528,6 +627,54 @@ def test_a_pair_without_a_reading_leaves_the_comparison_unknown(studies):
 
     assert compared(False)["text"] == "offered loads unknown in 1 of 2 pairs"
     assert compared(True)["pairs"] == {"total": 1, "different": 0, "unknown": 0}
+
+
+def test_a_row_in_another_unit_does_not_hide_loads_that_differ():
+    def compared(*offers):
+        return compare_offers(
+            [
+                (
+                    {"seed": 1},
+                    [
+                        (
+                            f"v{index}",
+                            amount and Quantity(Fraction(amount[0]), amount[1]),
+                        )
+                        for index, amount in enumerate(offers)
+                    ],
+                )
+            ]
+        )
+
+    ten, twenty, small = (10, "Gb/s"), (20, "Gb/s"), (10, "Mb/s")
+    view = compared(ten, twenty, small)
+    assert view["status"] == "different"
+    assert view["pairs"] == {"total": 1, "different": 1, "unknown": 1}
+    assert view["text"] == (
+        "at different offered loads in 1 of 1 pair: v0 10 Gb/s, v1 20 Gb/s at seed=1; "
+        "offered loads unknown in 1 of 1 pair"
+    )
+    assert compared(ten, None, twenty)["text"] == view["text"].replace("v1", "v2")
+    assert compared(ten, small)["status"] == "unknown"
+    assert compared(ten, ten, small)["status"] == "unknown"
+    assert compared(ten, ten)["status"] == "same_total"
+
+
+def test_equal_ranges_do_not_say_that_every_row_delivers_its_offer():
+    def load(offered, delivered):
+        return {
+            "offered": Quantity(Fraction(offered), "Gb/s"),
+            "delivered": Quantity(Fraction(delivered), "Gb/s"),
+        }
+
+    short = load_ranges([load(10, 10), load(20, 12), load(30, 30)])
+    assert load_text(short) == "healthy: 10 to 30 Gb/s offered, 10 to 30 delivered"
+    assert [row[0] for row in _load_rows([short])] == [
+        "healthy offered, Gb/s",
+        "healthy delivered, Gb/s",
+    ]
+    full = load_ranges([load(10, 10), load(30, 30)])
+    assert load_text(full) == "healthy: 10 to 30 Gb/s offered and delivered"
 
 
 def test_a_claim_about_reliability_names_the_different_loads(studies):
@@ -589,14 +736,19 @@ def test_loads_in_a_table_show_a_missing_reading_and_a_shortfall():
             for side, value in (("low", low), ("high", high))
         }
 
-    short = {"offered": load(10, 20), "delivered": load(9, 20)}
-    missing = {"offered": None, "delivered": None}
+    full = {"delivered_in_full": True}
+    short = {
+        "offered": load(10, 20),
+        "delivered": load(9, 20),
+        "delivered_in_full": False,
+    }
+    missing = {"offered": None, "delivered": None, "delivered_in_full": None}
     assert _load_rows([short, missing]) == [
         ["healthy offered, Gb/s", "10 to 20", "none"],
         ["healthy delivered, Gb/s", "9 to 20", "none"],
     ]
-    mixed = {"offered": load(1, 1, "Tb/s"), "delivered": load(1, 1, "Tb/s")}
-    whole = {"offered": load(10, 10), "delivered": load(10, 10)}
+    mixed = full | dict.fromkeys(("offered", "delivered"), load(1, 1, "Tb/s"))
+    whole = full | dict.fromkeys(("offered", "delivered"), load(10, 10))
     assert _load_rows([whole, mixed]) == [
         ["healthy offered and delivered", "10 Gb/s", "1 Tb/s"]
     ]

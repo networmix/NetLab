@@ -125,14 +125,19 @@ def city_groups(places: Mapping[Site, Position | None]) -> list[list[Site]]:
     return list(cities.values())
 
 
-def city_name(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> str:
-    """Name a city by the place that states its coordinates, if there is one."""
+def city_site(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> Site:
+    """The site that stands for a city: the one that states its coordinates, if any."""
     for site in sites:
         place = places[site]
         assert place is not None
         if place.source in ("stated", "inherited"):
-            return place.inherited_from or site[1]
-    return sites[0][1]
+            inherited = place.inherited_from
+            return site if inherited is None else ("physical", inherited)
+    return sites[0]
+
+
+def city_name(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> str:
+    return city_site(sites, places)[1]
 
 
 class Received:

@@ -7,8 +7,10 @@ pair, at the same coordinates: equal medians can hide pairs that differ.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from typing import Any
+from fractions import Fraction
+from typing import Any, TypedDict
 
 from .results import Quantity
 from .views import json_value
@@ -16,16 +18,46 @@ from .views import json_value
 _EXAMPLES = 20
 """The most differing pairs that one comparison lists."""
 
+
+class Load(TypedDict):
+    """What one case offers and delivers."""
+
+    offered: Quantity
+    delivered: Quantity
+
+
 Offer = tuple[Any, Quantity | None]
 """A variant and what its healthy case offers, if the record gives it."""
 
 
-def load_range(loads: Sequence[Quantity]) -> dict[str, Any] | None:
-    """The least and the greatest of several loads; None if their units differ."""
-    if len({load.unit for load in loads}) != 1:
-        return None
-    ordered = sorted(loads, key=lambda load: load.amount)
-    return {"low": json_value(ordered[0]), "high": json_value(ordered[-1])}
+def load_ranges(loads: Sequence[Load]) -> dict[str, Any]:
+    """The least and the greatest offer and delivery of several rows.
+
+    Equal ranges can hide a row that loses traffic, so ``delivered_in_full``
+    says whether every row delivers all that it offers.
+    """
+
+    def span(amounts: Sequence[Quantity]) -> dict[str, Any] | None:
+        if len({amount.unit for amount in amounts}) != 1:
+            return None
+        ordered = sorted(amounts, key=lambda amount: amount.amount)
+        return {"low": json_value(ordered[0]), "high": json_value(ordered[-1])}
+
+    return {
+        **{name: span([load[name] for load in loads]) for name in Load.__annotations__},
+        "delivered_in_full": all(load["offered"] == load["delivered"] for load in loads)
+        if loads
+        else None,
+    }
+
+
+def differing(offers: Iterable[Quantity | None]) -> dict[str, set[Fraction]]:
+    """The amounts that differ, by unit: only one unit's amounts can be compared."""
+    amounts: dict[Any, set[Fraction]] = defaultdict(set)
+    for offer in offers:
+        if offer is not None:
+            amounts[offer.unit].add(offer.amount)
+    return {unit: values for unit, values in amounts.items() if len(values) > 1}
 
 
 def compare_offers(
@@ -40,25 +72,23 @@ def compare_offers(
         if len(offers) < 2:
             continue
         total += 1
-        known = [offer for _, offer in offers if offer is not None]
-        one_unit = len({offer.unit for offer in known}) == 1
-        if one_unit and len({offer.amount for offer in known}) > 1:
-            different += 1
-            if len(examples) < _EXAMPLES:
-                examples.append(
-                    {
-                        "coordinates": coordinates,
-                        "offered": [
-                            {
-                                "variant": variant,
-                                "value": None if offer is None else json_value(offer),
-                            }
-                            for variant, offer in offers
-                        ],
-                    }
-                )
-        elif not one_unit or len(known) < len(offers):
-            unknown += 1
+        amounts = [offer for _, offer in offers]
+        # A row that cannot be compared does not hide the others that differ.
+        unknown += None in amounts or len({item.unit for item in amounts if item}) > 1
+        if not (units := differing(amounts)):
+            continue
+        different += 1
+        if len(examples) < _EXAMPLES:
+            examples.append(
+                {
+                    "coordinates": coordinates,
+                    "offered": [
+                        {"variant": variant, "value": json_value(offer)}
+                        for variant, offer in offers
+                        if offer is not None and offer.unit in units
+                    ],
+                }
+            )
     if not total:
         return None
     view = {
