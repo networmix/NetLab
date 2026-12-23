@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import subprocess
 import sys
 from fractions import Fraction
@@ -15,7 +16,14 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs, write_plan
-from netlab._view_summary import _claim_text, _delivered_text, _share
+from netlab._view_summary import (
+    _claim_text,
+    _delivery_texts,
+    _fixed,
+    _in_order,
+    _rounded,
+    _shares,
+)
 from netlab.artifacts import fingerprint
 from netlab.cli import main
 from netlab.metrics.model import placement_bandwidth
@@ -504,7 +512,7 @@ def test_rounding_keeps_an_interval_apart_from_no_effect(tmp_path):
     _, _, result, summary = _pairs(tmp_path, report, pairs, planned=True)
     claim = summary["claims"]["gain"]
     assert claim["conclusion"] == "difference shown" and "post_hoc" not in claim
-    assert "×1.0001, 95% interval 1.000075 to 1.00012," in claim["text"]
+    assert "×1.0001, 95% interval 1.00008 to 1.00012," in claim["text"]
 
 
 @pytest.mark.parametrize(
@@ -570,12 +578,74 @@ def test_an_adjusted_p_stays_on_its_side_of_the_significance(
         (Fraction(1), "1.000"),
         (Fraction(0), "0.000"),
         (1 - Fraction(1, 10**5), "0.99999"),
-        (1 - Fraction(5, 10**18), "<1"),
-        (Fraction(1, 10**30), ">0"),
+        (1 - Fraction(5, 10**18), "0.999999999999999995"),
+        (Fraction(1, 10**30), f"0.{'0' * 29}1"),
     ],
 )
 def test_a_share_below_one_never_reads_as_one(value, shown):
-    assert _share(value) == shown
+    assert _shares([value]) == [shown]
+
+
+def _close_numbers(source, top=None):
+    """Draw a few numbers: equal, almost equal or far apart."""
+    base = Fraction(source.randint(1, 10**6), source.randint(1, 10**6))
+    base = base / (base + 1) if top else base * 10 ** source.randint(-9, 18)
+    values = [base]
+    for _ in range(source.randint(1, 3)):
+        near = 1 + Fraction(source.randint(-9, 9), 10 ** source.randint(1, 24))
+        values.append(source.choice(values) * near)
+    if top:
+        values = [min(value, Fraction(top)) for value in values]
+    return values
+
+
+def _same_order(texts, values):
+    shown = [Fraction(text) for text in texts]
+    return all(
+        (a > b) - (a < b) == (x > y) - (x < y)
+        for a, x in zip(shown, values, strict=True)
+        for b, y in zip(shown, values, strict=True)
+    )
+
+
+def test_rounded_numbers_keep_their_order_and_equality():
+    source = random.Random(1)
+    for _ in range(3000):
+        values = _close_numbers(source)
+        signed = [value - values[0] for value in values]
+        for numbers in (values, signed, [float(value) for value in values]):
+            assert _same_order(_in_order(numbers, 4), numbers)
+        assert _same_order(_in_order(values, 2, _fixed), values)
+        shares = [*_close_numbers(source, 1), Fraction(0), Fraction(1)]
+        assert _same_order(_shares(shares), shares)
+    # One digit more than the whole part, and the step to the "e" form.
+    edges = [Fraction(10) ** 16 + step for step in (-1, 0, Fraction(1, 10**9), 1)]
+    assert _same_order(_in_order(edges, 4), edges)
+    assert _rounded(Fraction(462154), 4) == "462154"
+
+
+def test_an_adjusted_p_keeps_its_order_with_the_printed_level():
+    source = random.Random(2)
+    claim = {
+        "variant": {"value": "b"},
+        "normalization": "ratio",
+        "estimate": 2.0,
+        "ci_low": 1.5,
+        "ci_high": 2.5,
+        "n": 3,
+        "conclusion": "difference shown",
+    }
+    pairs = [(0.003316758722356861, 0.003316758722356862), (0.05, 0.05)]
+    for _ in range(2000):
+        alpha = float(f"{source.uniform(1e-4, 0.5):.{source.randint(1, 17)}g}")
+        step = source.choice([0, 1e-16, 1e-9, 1e-3, 0.3]) * source.choice([-1, 1])
+        pairs.append((alpha * (1 + step), alpha))
+    for p, alpha in pairs:
+        text = _claim_text("gain", {**claim, "p_adj": p, "significance": alpha}, "BAC")
+        level = Fraction(text.partition("% interval")[0].rpartition(", ")[2])
+        shown = Fraction(text.rpartition("adjusted p ")[2])
+        assert 1 - level / 100 == Fraction(str(alpha))
+        assert _same_order([shown, 1 - level / 100], [p, alpha])
 
 
 def test_a_lost_unit_shows_in_the_delivery(tmp_path):
@@ -586,14 +656,60 @@ def test_a_lost_unit_shows_in_the_delivery(tmp_path):
     (line,) = answer_text(run, "q")
     assert line.startswith("healthy 99999999 of 100000000 Gb/s")
     assert "worst 1 (lost 99.999999%), case 1" in line
-    text = _delivered_text(
-        {
-            "offered": {"exact": "1", "unit": "Gb/s"},
-            "delivered": {"exact": f"{10**20 - 1}/{10**20}", "unit": "Gb/s"},
-            "lost": {"exact": f"1/{10**20}", "unit": "Gb/s"},
-        }
-    )
-    assert text == "<1 of 1 Gb/s"
+    # Here the offer needs the extra digits, not the delivery.
+    model = _box(0, rate=1 + 2**-20)
+    model["units"]["resolution"] = 2**-20
+    model["network"]["links"] = {"main": {"ends": ["A", "B"], "capacity": 1}}
+    del model["questions"]["q"]["failures"], model["failures"]
+    run = netlab.run(nm.build_model(model), workers=1)
+    assert answer_text(run, "q") == ["healthy 1 of 1.000001 Gb/s"]
+
+
+def test_the_deliveries_of_two_cases_keep_their_order():
+    source = random.Random(3)
+    for _ in range(1000):
+        values = (_close_numbers(source) * 4)[:4]
+        readings = [
+            {"delivered": {"exact": str(a)}, "offered": {"exact": str(b)}}
+            for a, b in (values[:2], values[2:])
+        ]
+        texts = [text for pair in _delivery_texts(readings) for text in pair]
+        assert _same_order(texts, values)
+
+
+def test_medians_that_differ_read_apart(tmp_path):
+    pairs = [(_box(50, rate=10**6), _box(50, rate=10**6 + 0.25))]
+    for _, model in pairs:
+        model["units"]["resolution"] = 0.25
+    summary = _pairs(tmp_path, {"metrics": ["delivered"]}, pairs, planned=False)[3]
+    (row,) = summary["metrics"]
+    assert [cell["text"] for cell in row["variants"]] == ["1000000", "1000000.2"]
+
+
+def test_a_line_names_the_causes_of_its_field_and_counts_the_rest():
+    links = {f"l{number}": {"ends": ["A", "B"], "capacity": 1} for number in range(10)}
+    model = {
+        "units": {"rate": "Gb/s", "resolution": 1},
+        "network": {"nodes": {"A": {}, "B": {}}, "links": links},
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {"gold": {"source": "A", "destination": "B", "rate": 1}},
+        "failures": {"outage": {"links": list(links)[:9], "any": 9}},
+        "questions": {
+            "most": {
+                "type": "max_scale",
+                "demands": "gold",
+                "failures": "outage",
+                "resolution": 1,
+            }
+        },
+    }
+    run = netlab.run(nm.build_model(model), workers=1)
+    (question,) = summary_view(run)["questions"]
+    worst, (line,) = question["worst"], question["text"]
+    assert (len(worst["causes"]), worst["causes_omitted"]) == (8, 1)
+    assert line.endswith("link l6 down, link l7 down and 1 more)")
 
 
 def test_each_statement_of_a_placement_line_has_a_field():

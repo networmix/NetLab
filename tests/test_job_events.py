@@ -4,6 +4,7 @@ import errno
 import json
 import multiprocessing
 import os
+import signal
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
@@ -20,13 +21,17 @@ from netlab import (
     ModelJob,
     PublicationError,
     compare,
+    read_plan,
     read_run,
     readings,
     run_jobs,
+    write_plan,
 )
 
 MODELS = Path(__file__).parent / "data" / "models"
 _SOLVE = jobs._run_job
+_SOLVE_AND_SEAL = jobs._solve_and_seal
+_SEAL = jobs._finish_worker_record
 
 
 def _job(root, row="a", **kwargs):
@@ -133,6 +138,92 @@ def _hold(job, **kwargs):
 
 def _hold_first(job):
     return _hold(job) if job.row == "a" else _SOLVE(job)
+
+
+def _die_in_solve(job, *args):
+    if job.row == "a":
+        os.kill(os.getpid(), signal.SIGKILL)
+    return _SOLVE_AND_SEAL(job, *args)
+
+
+def _die_sealing_timeout(job, record):
+    if job.row == "a" and record["status"] == "timeout":
+        os.kill(os.getpid(), signal.SIGKILL)
+    return _SEAL(job, record)
+
+
+@pytest.mark.parametrize("death", ["generated-solve", "timeout-seal"])
+def test_worker_death_after_model_preparation_finishes_study(
+    tmp_path, monkeypatch, death
+):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "original",
+    }
+    original = replace(
+        _job(tmp_path), coordinates={"design": "original"}, **readings(report)
+    )
+    sibling = replace(
+        _job(tmp_path, "b"), coordinates={"design": "change"}, **readings(report)
+    )
+    if death == "generated-solve":
+        original = replace(original, recipe=({"identity": {}},))
+        sibling = replace(sibling, recipe=original.recipe)
+        report["shared_through"] = "identity"
+        monkeypatch.setattr(jobs, "_solve_and_seal", _die_in_solve)
+    else:
+        original = replace(original, timeout=1.5)
+        monkeypatch.setattr(jobs, "_run_job", _hold_first)
+        monkeypatch.setattr(jobs, "_finish_worker_record", _die_sealing_timeout)
+
+    batch = run_jobs(
+        [original, sibling], report=report, steps={"identity": Step(_identity)}
+    )
+    failed = read_run(original.output)
+    assert failed.status == "failed"
+    assert failed.model is None
+    assert "ProcessExpired" in str(failed.issues)
+    assert batch["b"].status == "completed"
+    assert batch.study is not None
+    assert batch.study.receipts["a"] == failed.content_sha256
+    archive = tmp_path / "study.json"
+    digest = write_plan(archive, batch.study)
+    plan = read_plan(archive, inputs=(original.model,), expected_sha256=digest)
+    assert set(compare(plan, batch)["rows"]) == {"a", "b"}
+
+
+def test_recipe_file_without_retained_inline_start_refuses_study_replay(tmp_path):
+    import netlab_model as nm
+
+    recipe = tmp_path / "recipe.yaml"
+    recipe.write_text("recipe:\n  - identity: {}\n")
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "original",
+        "shared_through": "identity",
+    }
+    job = replace(
+        _job(tmp_path),
+        model=nm.model_document(nm.read_model(MODELS / "placement_diamond.yaml")),
+        coordinates={"design": "original"},
+        recipe=recipe,
+        **readings(report),
+    )
+    steps = {"identity": Step(_identity)}
+    sibling = replace(
+        job, row="b", output=tmp_path / "b.run.json", coordinates={"design": "change"}
+    )
+    batch = run_jobs([job, sibling], report=report, steps=steps)
+    assert batch["a"].status == "completed"
+    assert batch.study is not None
+    replay = replace(batch.study.rows[0], output=tmp_path / "replay.json")
+    refused = run_jobs([replay], steps=steps)["a"]
+    assert refused.status == "refused"
+    assert "does not retain the recipe's starting model" in str(refused.issues)
 
 
 def _timeout_outside_record(job):
