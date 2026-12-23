@@ -104,6 +104,8 @@ and [study plan](../docs/study_plan.md).
 
 ## Run records
 
+The embedded model document and recipe trace model digests use compact JSON.
+
 The published run document has a row name and optional
 `ModelJob.coordinates`, such as design and generation seed. It stores the
 effective model as written by NetLab-Model, the SHA-256 of that text and the

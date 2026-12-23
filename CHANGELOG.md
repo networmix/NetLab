@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **Model documents**: Run records and recipe trace digests use compact JSON.
+
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
 
 ## [0.8.0] - 2026-12-23

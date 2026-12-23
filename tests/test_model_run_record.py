@@ -734,7 +734,9 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
     assert (
         step["input_digest"]
         == "sha256:"
-        + hashlib.sha256(nm.write_model(nm.read_model(source)).encode()).hexdigest()
+        + hashlib.sha256(
+            nm.write_model(nm.read_model(source), compact=True).encode()
+        ).hexdigest()
     )
     (question,) = record["questions"]
     (case,) = _cases(_answer(record, question["name"]))

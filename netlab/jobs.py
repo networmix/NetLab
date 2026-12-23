@@ -361,7 +361,7 @@ def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
             if names := _source_names(model.sources, files):
                 raise _logical_refusal(error, names) from None
             raise
-    return model, write_model(model), files
+    return model, write_model(model, compact=True), files
 
 
 def _written_model(job: ModelJob) -> tuple[Model, str]:

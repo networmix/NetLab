@@ -318,7 +318,7 @@ def _build_document(
                 previous = model_document(authored)
         starting = False
         if not preview_model:
-            start_digest = _digest(write_model(authored).encode("utf-8"))
+            start_digest = _digest(write_model(authored, compact=True).encode("utf-8"))
         return authored
 
     names: dict[str, str] = {}
@@ -404,7 +404,7 @@ def _build_document(
             }
             for parameter, digest in trace["input_digests"].items()
         )
-    written = write_model(model)
+    written = write_model(model, compact=True)
     evidence = {
         "start_digest": start_digest,
         "model_digest": _digest(written.encode("utf-8")),
