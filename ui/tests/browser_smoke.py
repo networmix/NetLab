@@ -4902,7 +4902,7 @@ def main() -> None:
             entrypoint,
             root / "screens",
             studies,
-            refusals=("/api/v1/screens/table",),
+            refusals=("/api/v1/screens/table", "/api/v1/screens/table"),
         ) as page:
             run_study(page, "triangle.yaml", rows=3)
             link = study_screen(page)
