@@ -8,7 +8,8 @@
 //   context.go(screen, state)           opens it
 //   context.request(path, body, signal) a POST under /api/v1/screens
 //   context.download(path, body)        the same as a file for the person
-//   context.more(path, body)            a request outside update; a failure is shown and gives undefined
+//   context.more(path, body, signal)    a request outside update; a failure is shown and gives undefined. The next
+//                                       update ends it, unless it has a signal of its own; leaving ends it anyway
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 // While the rows of an answer are still being computed, the shell repeats update with the same state. A screen
 // then keeps what the person has done to it.
@@ -52,12 +53,17 @@ function linker() {
   };
 }
 
+// While rows are being added, the records may change between an answer and a request for a part of it. The next
+// update brings the current ones.
+const moved = (error, links) => error.code === "conflict" && links.growing();
+
 // A screen inside another page. It keeps its own state, stays on the records it first showed, and opens its links
 // in a new tab, because following them here would leave the page.
 export function embedScreen(root, transport, screen, onAnswer) {
   const notice = element("div", { class: "screen-notice", role: "alert" });
   const outlet = element("div");
   const links = linker();
+  const visit = new AbortController();
   let state = {};
   let lifetime;
   let timer;
@@ -97,9 +103,18 @@ export function embedScreen(root, transport, screen, onAnswer) {
       if (!signal.aborted) {
         links.seen(answer);
         if (!answer.progress.running) state = { ...state, snapshot: answer.snapshot };
-        onAnswer(answer);
+        if (answer.source !== undefined) onAnswer(answer);
       }
       return answer;
+    },
+    async more(path, body, signal = lifetime.signal) {
+      const ends = AbortSignal.any([signal, visit.signal]);
+      try {
+        return await transport.request(`/screens/${path}`, body, { signal: ends });
+      } catch (error) {
+        if (!ends.aborted && !moved(error, links)) notice.replaceChildren(...failure(error, state, open));
+        return undefined;
+      }
     },
     crumbs() {},
   });
@@ -108,6 +123,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
     close() {
       window.clearTimeout(timer);
       lifetime.abort();
+      visit.abort();
     },
   };
 }
@@ -125,6 +141,7 @@ export function openScreens(root, transport, screens) {
   const edit = element("a", { class: "action", href: `${window.location.pathname}#edit` }, "Files");
   const copy = element("button", { class: "action", type: "button" }, "Copy link");
   let shown;
+  let visit;
   let lifetime;
   let timer;
 
@@ -179,12 +196,12 @@ export function openScreens(root, transport, screens) {
         }
         return answer;
       },
-      async more(path, body) {
-        const { signal } = lifetime;
+      async more(path, body, signal = lifetime.signal) {
+        const ends = AbortSignal.any([signal, visit.signal]);
         try {
-          return await transport.request(`/screens/${path}`, body, { signal });
+          return await transport.request(`/screens/${path}`, body, { signal: ends });
         } catch (error) {
-          if (!signal.aborted) explain(error, readLink(window.location.hash));
+          if (!ends.aborted && !moved(error, links)) explain(error, readLink(window.location.hash));
           return undefined;
         }
       },
@@ -227,6 +244,10 @@ export function openScreens(root, transport, screens) {
     const { signal } = lifetime = new AbortController();
     const target = readLink(window.location.hash);
     const screen = target && screens.find(item => item.id === target.screen);
+    if (shown?.id !== screen?.id) {
+      visit?.abort();
+      visit = new AbortController();
+    }
     if (!screen) {
       shown = undefined;
       actions.replaceChildren(edit);
@@ -237,12 +258,12 @@ export function openScreens(root, transport, screens) {
       return;
     }
     if (shown?.id !== screen.id) {
-      const moved = shown !== undefined;
+      const another = shown !== undefined;
       outlet.replaceChildren();
       notice.replaceChildren();
       shown = { id: screen.id, ...screen.mount(outlet, context(screen.id)) };
       actions.replaceChildren(...shown.actions ?? [], copy, edit);
-      if (moved) main.focus({ preventScroll: true });
+      if (another) main.focus({ preventScroll: true });
       main.scrollTo(0, 0);
     }
     main.setAttribute("aria-busy", "true");
