@@ -119,6 +119,7 @@ class ScreenRow:
     demand_readings: Object | None = None
     failure_groups: Object = field(default_factory=dict)
     failure_kind_facts: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    identity: Object | None = None
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -127,7 +128,27 @@ def screen_source_fact(run: Run) -> Object | None:
         for fact in inputs:
             if fact["kind"] == kind:
                 return {"kind": kind, "path": fact["path"], "sha256": fact["sha256"]}
+    if run.content_sha256 is not None and (study := _published(run).get("study")):
+        return {"kind": "study", "path": study["path"], "sha256": study["sha256"]}
     return None
+
+
+def screen_record_identity(run: Run) -> Object:
+    """Extract the sealed facts needed to combine publications on the screens."""
+    record = _published(run)
+    source = screen_source_fact(run)
+    return {
+        "kind": source["kind"] if source is not None else "standalone",
+        "build_inputs": [
+            dict(fact) for fact in record.get("build", {}).get("input_files", ())
+        ],
+        "model": record.get("provenance", {}).get("model", {}).get("sha256"),
+        "questions": (
+            list(questions)
+            if (questions := record.get("requested_questions")) is not None
+            else None
+        ),
+    }
 
 
 def shared_source(facts: Sequence[Object | None]) -> Object | None:
@@ -357,6 +378,7 @@ def summarize(
         demands,
         failure_groups.groups,
         failure_kind_facts(run.model),
+        screen_record_identity(run),
     )
 
 
@@ -392,6 +414,7 @@ def pack_summary(row: ScreenRow) -> Object:
         questions=list(row.questions),
         nodes=row.nodes,
         source=row.source,
+        identity=row.identity,
         plan_readings=row.plan_readings,
         demand_readings=row.demand_readings,
         failure_groups=groups,
@@ -444,6 +467,28 @@ def pack_summary(row: ScreenRow) -> Object:
 
 def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
+    from ._screen_study import ScreenRecordConflict
+
+    identity = row.get("identity")
+    kind = identity.get("kind") if isinstance(identity, dict) else None
+    source = row.get("source")
+    kind_known = (
+        kind == "standalone"
+        if source is None
+        else isinstance(source, dict)
+        and kind in {"study", "model"}
+        and source.get("kind") == kind
+    )
+    synthetic = "identity" in row and identity is None and row["status"] == "refused"
+    if not synthetic and (
+        not isinstance(identity, dict)
+        or not kind_known
+        or not {"build_inputs", "model", "questions"} <= identity.keys()
+    ):
+        raise ScreenRecordConflict(
+            f"Summary for {row['row']!r} lacks publication provenance. "
+            "Reread the .run.json record to regenerate the summary."
+        )
     fraction = cache(Fraction)
     wires = row.get("failure_wires")
     groups = row.get("failure_groups", {})
@@ -514,4 +559,5 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         row.get("demand_readings"),
         groups,
         {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
+        identity,
     )

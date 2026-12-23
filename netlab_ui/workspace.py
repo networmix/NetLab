@@ -268,6 +268,7 @@ class _Row:
     parent: tuple[int, int]
     coordinates: dict = field(default_factory=dict)
     source: dict | None = None
+    identity: dict | None = None
 
 
 @dataclass
@@ -296,6 +297,10 @@ class _ScreenState:
     running: bool
     plan: str | None
     plan_receipts: dict[str, str | None] = field(default_factory=dict)
+
+    @property
+    def identity(self) -> tuple[str, str | None, bool]:
+        return self.snapshot, self.plan, self.running
 
     @property
     def progress(self) -> dict:
@@ -382,7 +387,6 @@ class Workspace:
         self._screen_plan: dict | None = None
         # The person opened records after the last run, so the study is of them.
         self._screen_opened = False
-        self._screen_selection = 0
         self._screen_current: _ScreenState | None = None
         self._screen_previous: _ScreenState | None = None
         self._screen_rows: dict[Artifact, dict] = {}
@@ -777,12 +781,6 @@ class Workspace:
         if key not in self._rows and len(self._rows) >= MAX_ROWS:
             raise WorkspaceError("Too many open run records.")
         opened = key not in self._job_rows()
-        if (
-            key not in self._rows
-            or self._screen_plan is not None
-            or opened != self._screen_opened
-        ):
-            self._screen_selection += 1
         self._rows[key] = _Row(
             path,
             summary["row"] or path[-1],
@@ -792,6 +790,7 @@ class Workspace:
             parent,
             summary.get("coordinates", {}),
             summary.get("source"),
+            summary.get("identity"),
         )
         self._screen_plan = None
         self._screen_opened = opened
@@ -852,6 +851,7 @@ class Workspace:
                 row=name,
                 coordinates=coordinates,
                 revision=None,
+                identity=None,
                 status="refused",
                 issues=[
                     dict(
@@ -905,7 +905,6 @@ class Workspace:
                 job = self._job
                 screen_plan = self._screen_plan
                 previous = self._screen_previous
-                selection = self._screen_selection
                 if (
                     previous is not None
                     and request.get("snapshot") == previous.snapshot
@@ -934,12 +933,15 @@ class Workspace:
                 archived and previous is not self._screen_previous
             ):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
-            if not archived and (
-                screen_plan is not self._screen_plan
-                or job is not self._job
-                or selection != self._screen_selection
-            ):
-                raise _ScreenSelectionChanged()
+            if not archived:
+                # The caller holds _changed, so selection and publication share
+                # the same lock as updates from the job and the record reader.
+                with self._progress:
+                    current = self._collect_screen(
+                        project, self._job, self._screen_plan
+                    )
+                    if state.identity != current.identity:
+                        raise _ScreenSelectionChanged()
 
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
@@ -1132,6 +1134,7 @@ class Workspace:
                         revision=receipt,
                         coordinates=summary.get("coordinates", coordinates),
                         source=summary.get("source"),
+                        identity=summary.get("identity"),
                         publication=str(artifact.path),
                     )
                 )
@@ -1174,11 +1177,17 @@ class Workspace:
                             revision=row.content_sha256,
                             coordinates=summary.get("coordinates", row.coordinates),
                             source=summary.get("source", row.source),
+                            identity=summary.get("identity", row.identity),
                             publication=str(artifact.path),
                         )
                     )
         try:
-            check_screen_records(records, plan_receipts=plan_receipts)
+            check_screen_records(
+                records,
+                plan_receipts=plan_receipts,
+                axis=report.get("axis"),
+                coordinates=report.get("coordinates"),
+            )
         except ScreenRecordConflict as error:
             raise WorkspaceError(
                 str(error), code="mixed_records", status=409
@@ -1277,8 +1286,25 @@ class Workspace:
         check_current: Callable[[], None],
         abandoned: Callable[[], bool] | None,
     ) -> dict:
-        from netlab.views import prepare_case_screen
+        from netlab.views import (
+            ScreenRecordConflict,
+            check_screen_records,
+            prepare_case_screen,
+        )
 
+        axis = request.get("axis")
+        if axis is not None and axis != state.report.get("axis"):
+            try:
+                check_screen_records(
+                    state.summaries.values(),
+                    plan_receipts=state.plan_receipts,
+                    axis=axis,
+                    coordinates=state.report.get("coordinates"),
+                )
+            except ScreenRecordConflict as error:
+                raise WorkspaceError(
+                    str(error), code="mixed_records", status=409
+                ) from error
         revision = _text(request["ref"].get("record_revision"), limit=128)
         if revision not in state.artifacts:
             raise WorkspaceError("Records changed", code="conflict", status=409)

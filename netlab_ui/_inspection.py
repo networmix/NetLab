@@ -530,6 +530,7 @@ def _read_record(
                 "content_sha256": run.content_sha256,
                 "coordinates": run.coordinates,
                 "source": views.screen_source_fact(run),
+                "identity": views.screen_record_identity(run),
             }
             return row if revision is None else {**row, "_file_sha256": revision}
 
