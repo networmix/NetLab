@@ -1672,7 +1672,13 @@ def study_screen(page: Page) -> str:
     settled(page)
 
     # Both links of the double cut fail with another one in each of its draws.
-    cell = kinds.get_by_role("button", name=re.compile(r"modes.\[1\].*, 9: 16\.67%$"))
+    cell = kinds.get_by_role(
+        "button", name=re.compile(r"^links ab or bc.*, 9: 16\.67%$")
+    )
+    # The kind is named by what it fails, and the rule is there on hover.
+    expect(
+        kinds.get_by_role("rowheader", name=re.compile("^links ab or bc"))
+    ).to_have_attribute("title", "works/modes/[1]/failures/[0]")
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
     involved = page.get_by_role("table", name="Failures involved", exact=True)
@@ -1747,17 +1753,33 @@ def case_screen(page: Page, link: str) -> None:
     page.goto(link, wait_until="domcontentloaded")
     settled(page)
     kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    cell = kinds.get_by_role("button", name=re.compile(r"modes.\[1\].*, 6: 16\.67%$"))
+    cell = kinds.get_by_role(
+        "button", name=re.compile(r"^links ab or bc.*, 6: 16\.67%$")
+    )
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
     involved = page.get_by_role("table", name="Failures involved", exact=True)
+    drawing: list[Route] = []
+
+    def hold_drawing(route: Route) -> None:
+        if (route.request.post_data_json or {}).get("map"):
+            drawing.append(route)
+        else:
+            route.fallback()
+
+    page.route("**/api/v1/screens/case", hold_drawing)
     involved.locator("tbody tr").first.get_by_role("link").last.click()
-    settled(page)
     main = page.get_by_role("main")
     statement = main.get_by_role("heading", level=2).first
+    # What is lost, and between which places, is told before the network is drawn.
     expect(statement).to_contain_text("8 of 14 Gb/s lost")
     losses = main.get_by_role("region", name="Demands that lose traffic", exact=True)
     expect(losses.get_by_role("button", name="b → c", exact=True)).to_be_visible()
+    expect(main).to_contain_text("Drawing the network…")
+    drawing.pop().continue_()
+    page.unroute("**/api/v1/screens/case", hold_drawing)
+    settled(page)
+    expect(main).not_to_contain_text("Drawing the network…")
     losses.get_by_role("button", name="a → c", exact=True).click()
     settled(page)
 
