@@ -14,7 +14,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import Any
 
-from ._inspection import _run_listing, local_steps
+from ._inspection import local_steps, record_row
 from ._project_files import ProjectFiles
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
@@ -210,7 +210,7 @@ def run_batch(
 
 def _project(run: Any, *, selection: dict) -> dict:
     try:
-        summary = _run_listing(run)
+        summary = record_row(run)
         chosen = _selection(run, selection) if run.row == selection.get("row") else None
     except MemoryError:
         return {"error": "The run listing exceeded the process memory limit."}

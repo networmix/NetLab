@@ -195,7 +195,10 @@ You can run all questions from an already saved file without first previewing it
 Open a saved record from **Project files** or from **Artifacts** in the project
 menu. Opening a record or another file asks before discarding an unsaved
 draft; changing the view does not. Canceling or failing to open the record
-leaves that draft available for editing. While a save, an open or a batch
+leaves that draft available for editing. The line at the bottom names the
+file being opened and counts the seconds. **Refresh files** in **Project
+files** lists the open folder again, for example after a run from the command
+line has written a record there. While a save, an open or a batch
 start is in progress, the view stays until it finishes. When two open runs
 have the same name, the lists add the file of each.
 
@@ -222,7 +225,11 @@ observations. Use the record digest to verify a reopened publication, for exampl
 ## Inspect a saved run
 
 Open a published record with `netlab ui records/shared.run.json`, or
-select it in an open project. In **Case explorer**, choose a question
+select it in an open project. **Results** shows the
+[summary](../docs/cli.md#read-verdicts) that `netlab inspect` prints: for a
+placement, the healthy delivery, the worst case with its loss, BW@90 and
+BAC. **Open case** opens the worst case that a line names, and **Open
+timeline** opens the time run. In **Case explorer**, choose a question
 and a case. Use the linked topology and **Case details** to follow a
 failure to its affected links and demands. For a time question, open
 its **Timeline**. It opens on the run with the greatest loss, or on the
@@ -230,15 +237,46 @@ first incomplete run. There **Link load** lists where traffic was lost and
 shows a link's traffic and loss over time. To record them, select
 **Timeline link loads (all links)** in the batch settings.
 
-For a paged question in **Project**, use **Open full case explorer**.
-Enter the zero-based **Case offset** and choose **Go to case** or press
-Enter to select that case and show its page. Offset 0 is the first case,
-and offset 19900 is the last in a question with 19,901 cases. The number
-shown within a failure study can differ from its position in the question.
-**Previous cases** and **Next cases** open the first case on the new
-page. The **Case** picker lists the cases on the visible page.
+**Case** lists every case with its answer and its weight in the study.
+For a placement, **Order** starts with the greatest loss, so the first case
+is the worst one of the summary, and the question opens on it. Choose **Case number** for the order of the
+record. The number is the one that `netlab inspect --case` takes. A list with
+several failure studies names the study of each case.
+
+A long list has pages of 32 cases. **Previous cases** and **Next cases** open
+the first case on the new page. To open a case by number, enter it in **Case
+offset** and choose **Go to case** or press Enter. Offset 0 is the first case,
+and offset 19900 is the last in a question with 19,901 cases.
+In **Project**, a paged question has **Open full case explorer**.
 When switching runs, select the case yourself if either cause preview
 is incomplete. Automatic matching requires the full causes on both runs.
+
+**Network by site** draws the whole network with one mark for each site and
+the links between them. It opens by itself above the topology for a network too
+large to draw in full, and otherwise is closed below it. The colors show what
+the case took down. A circle stands where demands go and shows how much of their
+traffic was lost on the way, on one scale for all cases of the run. The list
+below names those demands, the greatest loss first, each with its cause: no path
+or not enough capacity. A click draws one. Select a site or a line for its nodes
+or for the ends of its links, and choose one to open it in the topology below.
+The **Network** view of a model or recipe has the same drawing without a case.
+
+If a place states `attrs.lat` and `attrs.lon`, the sites stand on a map of the
+world; otherwise they stand in a ring. The outline comes with NetLab, and no
+coordinates leave your computer. A place without coordinates takes those of the
+place around it. A point between known ones, such as a junction, is estimated
+from the lengths of the elements that lead to it: on a route from A to B it
+stands at its share of the length. The estimate serves the map alone and
+changes no model or result. A dashed mark is an estimated site. The lines under
+the map count the points with coordinates, estimated and without a place. They
+also name elements shorter than the distance between their ends, by their
+length or their delay, which often means a wrong unit. A point between places on
+opposite sides of the globe has no estimate, because every way is as short.
+
+A line follows the route of its links, and a part that several links share is
+one line. Its width shows their capacity. A red line or cross marks what
+failed, and an amber line the links that lost capacity. Sites at one point are
+one mark with their number. Zoom in to see them in a ring.
 
 Large topologies open around a selected object. Use **Find topology
 objects** and **Object type** to search by address or wire endpoint.
@@ -299,8 +337,9 @@ the project folder containing the plan and all its original files to compare.
 The workspace creates runs and plans in a fresh output folder inside
 the project and requires each output name to be unused. If the
 filesystem cannot create the output atomically, publication fails.
-Results lists the verified publications. Open a row and expand Run summary
-to see its CLI summary. Each view has its own reply limit. Opening a
+Results lists the verified publications with their short answers. An answer
+too long for the list gives way to a note. Open the row and expand Run summary
+to read it as the command line prints it. Each view has its own reply limit. Opening a
 published record checks its identity again.
 
 The workspace bounds reply sizes, model expansion, worker

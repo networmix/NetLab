@@ -1,6 +1,7 @@
 import { element, exactText } from "./dom.js";
 import { sameInputs } from "./project-evidence.js";
-import { matchesObject } from "./topology-objects.js";
+import { createSiteMap } from "./sites.js";
+import { linkName, matchesObject } from "./topology-objects.js";
 import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
 
 const countLabels = { nodes: "Nodes", wires: "Links", demands: "Demands", physical: "Physical objects" };
@@ -8,7 +9,7 @@ const objectLabels = { nodes: "Node", wires: "Link", demands: "Demand", physical
 const objects = Object.keys(objectLabels);
 const exact = value => value == null ? null : [value.exact, value.unit];
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const wireName = ([name, from, to]) => `${name} · ${from} ↔ ${to}`;
+const wireName = ([name, from, to]) => `${linkName(name)} · ${from} ↔ ${to}`;
 const list = (items, display) => items.map(display).join(", ") || "None";
 
 function change(changes, object, label, before, after, format = String) {
@@ -132,6 +133,8 @@ export function createPreview({ button, signal, reveal }) {
   const questionsBar = element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions);
   const groupLists = element("div");
   changes.append(selection, leadingRoute, frameBar, groupLists, diagrams, objectDetails, totals, coverage, comparison);
+  const siteMap = createSiteMap({ signal, onSelect: openObject,
+    stand: leads => leads ? searchTools.before(siteMap.root) : diagrams.after(siteMap.root) });
   const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
@@ -511,6 +514,13 @@ export function createPreview({ button, signal, reveal }) {
     clearFound();
     show(reply, { reset: resetLayout });
     resetLayout = false;
+    siteMap.present(reply.sites, reply.navigation.mode === "neighborhood" || reply.sites.map.layout === "map");
+  }
+
+  // An object of the map, which shows the whole model, can be outside the drawn neighborhood.
+  function openObject(ref, trigger) {
+    if (index.objects.has(refKey(ref))) select(refKey(ref), { reveal: true });
+    else openNeighborhood(ref, trigger);
   }
 
   return {

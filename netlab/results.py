@@ -100,13 +100,18 @@ class Quantity:
 
 @dataclass(frozen=True, slots=True)
 class Leaf:
-    """Delivery for one expansion of a named demand."""
+    """Delivery for one expansion of a named demand.
+
+    ``offered`` is zero when all its sources or all its destinations failed,
+    because the case excuses it.
+    """
 
     demand: str
     expansion: int
     sources: tuple[str, ...]
     destinations: tuple[str, ...]
     delivered: Quantity
+    offered: Quantity
 
 
 @dataclass(frozen=True, slots=True)
@@ -748,10 +753,13 @@ class Case:
                     tuple(nodes[i] for i in row.leaf.source),
                     tuple(nodes[i] for i in row.leaf.destination),
                     self._rate(row.units["delivered"]),
+                    self._rate(row.units["offered"]),
                 )
                 for row in self._live.study.delivery(self.index)
             )
         if self._kind == "placement":
+            # A row keeps what its demand asks, before the case excuses any of it.
+            down = set(self._case["down"]["nodes"])
             return tuple(
                 Leaf(
                     row["demand"],
@@ -759,6 +767,12 @@ class Case:
                     tuple(row["sources"]),
                     tuple(row["destinations"]),
                     self._rate(row["result"]["delivered_units"]),
+                    self._rate(
+                        0
+                        if down.issuperset(row["sources"])
+                        or down.issuperset(row["destinations"])
+                        else row["reference_request_units"]
+                    ),
                 )
                 for row in self._case["rows"]
             )
@@ -773,6 +787,7 @@ class Case:
                     tuple(row["sources"]),
                     tuple(row["targets"]),
                     self._rate(row["delivered_units"]),
+                    self._rate(row["offered_units"]),
                 )
             )
             ordinals[name] += 1
