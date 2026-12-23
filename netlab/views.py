@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from ._view_cases import CaseRows
     from ._view_groups import Groups
     from ._view_moment import Moment, Moments
+    from ._view_sites import SiteMap
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
@@ -1272,8 +1273,10 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     can be incomplete and its wire delays are deferred. Wire states and the
     down and partial counts of groups and parallels are null because no case
     applies. ``sites`` is the whole network by site with its map, like
-    ``RunExplorer.sites`` without a case; it is null with a focus. Places describe authored declarations in the model's sources. A
-    shared place can affect multiple objects.
+    ``RunExplorer.sites`` without a case; it is null with a focus. Places
+    describe authored declarations in the model's sources. A shared place can
+    affect multiple objects. ``sites`` of a location are the sites of its
+    object on the map.
     """
     from .topology import topology
 
@@ -1286,9 +1289,22 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
         {
             **view,
             "sites": sites and {**sites.plain_view(), "map": sites.map_view()},
-            "locations": _preview_locations(model, view["topology"]),
+            "locations": _preview_locations(model, view["topology"], graph.sites),
         }
     )
+
+
+def preview_sites(
+    model: Model, *, demand: str | None = None, opened: Sequence[dict] | None = None
+) -> dict:
+    """Return the ``sites`` of a preview with a demand to follow and places to open.
+
+    Both options are those of ``RunExplorer.sites``.
+    """
+    from .topology import topology
+
+    sites = Graph(topology(model)).sites
+    return _bounded({**sites.plain_view(demand, opened), "map": sites.map_view()})
 
 
 def questions_view(model: Model) -> list[dict]:
@@ -1357,7 +1373,10 @@ def _frame_view(
     }
 
 
-def _preview_locations(model: Model, view: dict) -> list[dict]:
+def _preview_locations(model: Model, view: dict, sites: SiteMap) -> list[dict]:
+    def stands(ref: Ref) -> list[dict]:
+        return [ref_json(site) for site in sites.sites_of(ref)]
+
     def authored(table: Table, row: int, field: str) -> list[Place]:
         reading = table.effective_at(field, row)
         return [] if reading is None else [model.place(mark) for mark in reading[1]]
@@ -1400,6 +1419,7 @@ def _preview_locations(model: Model, view: dict) -> list[dict]:
         locations.append(
             {
                 "ref": ref_json(("node", name)),
+                "sites": stands(("node", name)),
                 "declaration": location(places, direct),
                 "fields": {},
             }
@@ -1430,6 +1450,7 @@ def _preview_locations(model: Model, view: dict) -> list[dict]:
         locations.append(
             {
                 "ref": ref_json(("wire", identity)),
+                "sites": stands(("wire", identity)),
                 "declaration": location(places, direct),
                 "fields": fields,
             }

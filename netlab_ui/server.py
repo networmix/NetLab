@@ -56,6 +56,7 @@ _POST_ROUTES = {
     "/api/v1/preview": "preview",
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
+    "/api/v1/preview/sites": "preview_sites",
     "/api/v1/save": "save",
     "/api/v1/jobs": "start",
 }
@@ -63,6 +64,7 @@ _EDITOR_ROUTES = {
     "/api/v1/preview",
     "/api/v1/preview/objects",
     "/api/v1/preview/facts",
+    "/api/v1/preview/sites",
     "/api/v1/save",
 }
 _TERMINAL = {"cancelled", "completed", "failed"}

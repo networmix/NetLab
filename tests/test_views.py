@@ -73,6 +73,7 @@ def test_preview_topology_view_of_a_prepared_model(tmp_path):
     assert view["locations"] == [
         {
             "ref": {"kind": "node", "id": name},
+            "sites": [{"kind": "node", "id": name}],
             "declaration": {"status": "unknown", "places": []},
             "fields": {},
         }

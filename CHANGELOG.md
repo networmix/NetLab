@@ -22,6 +22,10 @@
   time shows its loss by interval, the network in the chosen interval and the
   static case with the same failure, if the record has one. A network without coordinates is drawn in
   rows. A link to the screen restores what it shows.
+- **Map of a draft**. The editor draws the network of a draft as the case screen
+  does, with layers and the inside of cities and sites. A draft with an error
+  keeps the last valid network, marked. `netlab.views.preview_sites` opens
+  places and follows a demand without a case.
 - [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
 
 ### Changed
