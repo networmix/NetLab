@@ -85,7 +85,7 @@ recipe:
       $seed: $x
 study:
   vars:
-    seed: [1, true, 1.0, '1']
+    seed: [1, true, 1.5, '1']
     design:
       Small: {}
       Large: {cuts: [{links: '**'}]}
@@ -95,7 +95,7 @@ study:
     jobs = list(file.jobs)
     assert len({j.output for j in jobs}) == 8
     for i, job in enumerate(jobs):
-        seed = [1, True, 1.0, "1"][i // 2]
+        seed = [1, True, 1.5, "1"][i // 2]
         assert job.coordinates == {"seed": seed, "design": ["Small", "Large"][i % 2]}
         assert type(job.coordinates["seed"]) is type(seed)
         assert job.model == {"network": {"nodes": {"n": {"attrs.num": 7}}}}
@@ -776,6 +776,63 @@ study: {vars: {seed: [1, 2]}}
                 steps={"sample": Step(lambda model, **kwargs: model)},
             ).jobs
         )
+
+
+def test_repeated_numeric_coordinate(tmp_path):
+    with pytest.raises(Refused, match="Repeated coordinate") as exc:
+        list(study(tmp_path, "study: {vars: {cap: [8, 8.0]}}").jobs)
+    assert len(exc.value.refusals[0].places) == 2
+
+
+def test_add_rule_points_to_original_field(tmp_path):
+    file = study(
+        tmp_path,
+        """units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10}}
+recipe:
+  - add:
+      rules:
+        - {links: ab, set: {capacity: 7}}
+""",
+    )
+    with pytest.raises(InputError) as caught:
+        file.preview(next(file.jobs))
+    assert [p["line"] for p in caught.value.issues[0]["places"]] == [4, 8]
+
+
+def test_rule_conflict_with_previous_add(tmp_path):
+    file = study(
+        tmp_path,
+        """network: {nodes: {A: {}, B: {}}}
+recipe:
+  - add:
+      network:
+        links: {ab: {ends: [A, B], capacity: 10}}
+  - add:
+      rules:
+        - {links: ab, set: {capacity: 7}}
+""",
+    )
+    with pytest.raises(InputError) as caught:
+        file.preview(next(file.jobs))
+    assert [p["line"] for p in caught.value.issues[0]["places"]] == [5, 8]
+
+
+def test_external_vars_message(tmp_path):
+    part = tmp_path / "part.yaml"
+    part.write_text("network: {links: {ab: {ends: [A, B], capacity: $cap}}}")
+    text = """vars: {cap: 5}
+network: {nodes: {A: {}, B: {}}}
+recipe: [{add: {file: part.yaml}}]
+"""
+    file = study(tmp_path, text)
+    with pytest.raises(InputError, match="own `vars`") as caught:
+        file.preview(next(file.jobs))
+    assert caught.value.issues[0]["places"][0]["source"] == str(part)
+    with pytest.raises(Refused, match="own `vars`"):
+        list(study(tmp_path, text + "study: {vars: {cap: [1, 2]}}").jobs)
 
 
 def _generated(varied_start=False):

@@ -71,7 +71,9 @@ recipe:
 
 A name may be introduced only once per section. Rules append in order.
 Alternatively `- add: {file: questions.yaml}` reads the declarations from
-a file relative to the study. Its bytes count as a step input.
+a file relative to the study. Its bytes count as a step input. The file
+reads only its own `vars`. To vary which file a row uses, write
+`- add: {file: $source}` and assign paths to `source`.
 
 The start and inline `add` use the same Model grammar. Local expansion columns
 continue to bind their references. A row variable with the same name is a
@@ -99,7 +101,8 @@ study:
 ```
 
 A list axis supplies one variable and coordinate. Use distinct finite scalar
-values. A mapping supplies the variant name as its coordinate and assigns
+values. For instance, `[8, 8.0]` repeats the same number. Booleans and
+strings remain distinct from numbers. A mapping supplies the variant name as its coordinate and assigns
 the variables inside that variant. A variant may override a common value.
 Each variable assigned on an axis needs a value in every variant or a
 default in `vars`. Axes must be nonempty and cannot assign the same variable.

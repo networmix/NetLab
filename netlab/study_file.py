@@ -25,6 +25,7 @@ from netlab_model import (
     valid_name,
 )
 from netlab_topogen import Step, add
+from netlab_topogen._add import Origins
 
 from .inputs import _AccessError, _Fact, _Grant, _Inputs, _located
 from .jobs import Coordinate, ModelJob, _plain
@@ -115,7 +116,9 @@ def _axes(
             for i, item in enumerate(options):
                 here = (*path, Index(i))
                 try:
-                    key = _coordinate(item, name)
+                    kind, number = _coordinate(item, name)
+                    # Compare numeric values exactly, keeping booleans distinct.
+                    key = (int if kind is float else kind, number)
                 except ValueError as exc:
                     _fail(doc, str(exc), here)
                 if key in seen:
@@ -460,6 +463,56 @@ class StudyFile:
     def report_for(self, model: Model) -> StudyReport | None:
         """Resolve omitted question and failure names on a finished model."""
         return _resolve_report(self.document, self.settings, model)
+
+
+class _StudyOrigins(Origins):
+    """Recover earlier declarations in errors from the merged add document."""
+
+    def __init__(self, start: Model, doc: Document):
+        super().__init__(start)
+        self.doc = doc
+
+    def remember(
+        self, before: Mapping, after: Mapping, step: Place, file: object
+    ) -> None:
+        super().remember(before, after, step, file)
+        offset = len(before.get("rules", ()))
+        for i in range(offset, len(after.get("rules", ()))):
+            path = ("rules", Index(i - offset))
+            self.places["rules", Index(i)] = (
+                file.place(*path)
+                if isinstance(file, Document)
+                else replace(step, key_path=(*step.key_path, *path))
+            )
+
+    def locate(
+        self, error: Refused, step: Place, file: object, skip_rules: int
+    ) -> Refused:
+        def original(raw: Place, current: Place) -> Place:
+            path = raw.key_path
+            if raw.source != "<records#1>" or len(path) < 2:
+                return current
+            n = 3 if path[0] == "network" else 2
+            if prior := self.places.get(path[:n]):
+                if prior.source == "<recipe>":
+                    return _place(self.doc, (*prior.key_path, *path[n:]))
+                return prior
+            try:
+                return self.doc.place(*path)
+            except KeyError:
+                return current
+
+        located = super().locate(error, step, file, skip_rules)
+        issues = []
+        for raw, issue in zip(error.refusals, located.refusals, strict=True):
+            places = tuple(
+                original(a, b) for a, b in zip(raw.places, issue.places, strict=True)
+            )
+            message = issue.message
+            if isinstance(file, Document) and issue.rule == "unbound-variable":
+                message += ". An add file reads only its own `vars`"
+            issues.append(replace(issue, places=places, message=message))
+        return Refused(tuple(issues))
 
 
 def _locate(doc: Document, job: ModelJob, issues) -> None:

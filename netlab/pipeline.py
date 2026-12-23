@@ -442,7 +442,15 @@ def _build_document(
                 resume = None
             from netlab_topogen._add import Origins
 
-            if origins is None and "add" in steps:
+            if "add" in steps and recipe_document is not None:
+                from .study_file import _StudyOrigins
+
+                if isinstance(origins, _StudyOrigins):
+                    # Another file may have supplied this common prefix.
+                    origins.doc = recipe_document
+                elif origins is None:
+                    origins = _StudyOrigins(start_model[0], recipe_document)
+            elif origins is None and "add" in steps:
                 origins = Origins(start_model[0])
             staged_recipe = prepare_recipe(staging)
             model, build = _run_steps(
