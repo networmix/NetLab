@@ -5,7 +5,8 @@ from __future__ import annotations
 import gc
 import json
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from functools import partial
 from importlib import import_module
@@ -88,20 +89,22 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     return reply
 
 
-def _read_run(path: Path) -> Any:
-    """Read one record in a worker with less frequent garbage collection.
-
-    Reading allocates many objects that stay alive, so frequent collections
-    mostly rescan them. The previous thresholds return after each read.
-    """
-    from netlab import read_run
-
+@contextmanager
+def _record_allocations() -> Iterator[None]:
+    """Avoid rescanning a checked record while its objects are still in use."""
     thresholds = gc.get_threshold()
     gc.set_threshold(100_000, 50, 100)
     try:
-        return read_run(path)
+        yield
     finally:
         gc.set_threshold(*thresholds)
+
+
+def _read_run(path: Path) -> Any:
+    from netlab import read_run
+
+    with _record_allocations():
+        return read_run(path)
 
 
 def _snapshot(artifact: Artifact, target: Path) -> str:
@@ -311,11 +314,12 @@ def _screen(operation: str, values: tuple) -> dict:
                 if revision is not None and artifact.read() != revision:
                     raise ScreenConflict("Records changed")
                 return cached
-            run, file_sha256 = checked(artifact, file_sha256, receipt)
-            packed = {
-                **pack_summary(summarize(run, report=report)),
-                "_file_sha256": file_sha256,
-            }
+            with _record_allocations():
+                run, file_sha256 = checked(artifact, file_sha256, receipt)
+                packed = {
+                    **pack_summary(summarize(run, report=report)),
+                    "_file_sha256": file_sha256,
+                }
             write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
             return packed
         action, request, rows, expected, report, running, artifacts = args
