@@ -351,17 +351,14 @@ def _prepare_model(
 ) -> tuple[Model, str, list[dict]]:
     from netlab_model import Refused, build_model, write_model
 
-    from .inputs import _Inputs, _logical_refusal, _read_model_files
+    from .inputs import _logical_refusal, _read_model_files
     from .pipeline import _apply_time_seed
 
     if isinstance(job.model, Path):
-        binding = job._inputs
-        if binding is None and cache is not None:
-            binding = _Inputs.from_paths(None)
         model, files = _read_model_files(
             job.model,
             cast(tuple[Path, ...], job.libraries),
-            binding,
+            job._inputs,
             max_rows=job.max_rows,
             cache=cache,
         )

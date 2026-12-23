@@ -1192,7 +1192,7 @@ def compare(
     for row in plan:
         record = records[row.row]
         if study is None:
-            _check_row(row, record, cache=source_cache)
+            check_row(row, record)
         else:
             assert receipts is not None
             _check_row(
