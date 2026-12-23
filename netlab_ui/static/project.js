@@ -744,11 +744,13 @@ export function mount(root, context) {
     }
     const tableRows = visible.map(row => {
       const rowQuestions = row.questions ?? [];
+      const answers = new Map(row.summary?.questions?.map(answer => [answer.name, answer]));
       const items = rowQuestions.map(question => element("li", {},
         button(question.name, () => inspectRow(row, question.name)),
         element("span", { class: "project-question-status", "data-tone": tone(question.status) }, readable(question.status)),
         question.verdict ? statusMark(question.verdict) : "",
-        question.time_complete === false ? statusMark("partial", "Partial coverage") : ""));
+        question.time_complete === false ? statusMark("partial", "Partial coverage") : "",
+        answers.has(question.name) ? shortAnswer(row, answers.get(question.name)) : ""));
       return element("tr", { "data-row": row.id },
         element("th", { scope: "row" }, button(row.name, () => inspectRow(row, null))),
         element("td", {}, ...Object.entries(row.coordinates ?? {}).map(([name, coordinate]) =>
@@ -756,7 +758,10 @@ export function mount(root, context) {
             element("span", { class: "project-coordinate-name" }, name), " = ",
             element("code", {}, coordinateValue(coordinate)),
             element("span", { class: "project-coordinate-type" }, ` (${coordinate.type})`)))),
-        element("td", {}, statusMark(row.status)),
+        element("td", {}, statusMark(row.status),
+          // The first line names the run, as the row header does; a run without a full answer adds its reason.
+          ...(row.summary?.text?.slice(1) ?? []).map(line => element("p", { class: "project-muted" }, line)),
+          row.summary?.reason && !row.summary.questions ? element("p", { class: "project-muted" }, row.summary.reason) : ""),
         element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
           : element("span", { class: "project-muted" }, row.questions ? "No recorded questions" : "Summary unavailable")),
         element("td", {}, provenanceDetails(row)));
@@ -770,6 +775,27 @@ export function mount(root, context) {
       class: "scroll-x", role: "region", "aria-label": "Run results", tabindex: "0",
     }, table));
     markSelectedRun();
+  }
+
+  // The lines of the Python summary, unchanged, and a way to each case or time run they name.
+  function shortAnswer(row, answer) {
+    const { name, text, shown } = answer;
+    const links = [];
+    function link(label, target, type) {
+      if (context.hasView(type)) links.push(button(label, () => openChecked(row.id, name, target, type)));
+    }
+    const named = [answer.worst, ...(answer.studies ?? []).flatMap(study =>
+      [study.loses_traffic === false ? null : study.worst, study.worst_delay])];
+    for (const offset of new Set(named.filter(Boolean).map(({ ref }) => ref.offset))) {
+      link(`Open case ${offset}`, { case: { row: row.id, question: name, offset } }, "cases");
+    }
+    if (shown) {
+      const { study_index, run_index } = shown.ref;
+      link("Open timeline", { time: { study_index, run_index } }, "timeline");
+    }
+    for (const node of links) node.setAttribute("aria-label", `${node.textContent} of ${name}`);
+    return element("div", { class: "project-answer" }, ...text.map(line => element("p", { class: "value" }, line)),
+      links.length ? element("div", { class: "project-actions" }, ...links) : "");
   }
 
   function openChecked(row, question, target, type) {

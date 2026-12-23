@@ -97,6 +97,19 @@ def _read_run(path: Path) -> Any:
         gc.set_threshold(*thresholds)
 
 
+def record_row(run: Any) -> dict:
+    """The row of one run in the project: its header and its short answer."""
+    views = import_module("netlab.views")
+    row = views.run_view(run)
+    whole = {**row, "summary": views.summary_view(run)}
+    if len(_encode({"value": whole})) <= MAX_ROW_SUMMARY:
+        return whole
+    return {
+        **row,
+        "summary": {"reason": "The summary exceeds the project response limit."},
+    }
+
+
 def _render(operation: str, values: tuple) -> dict:
     if operation == "validate_new":
         from netlab_model import build_model, read_document
@@ -235,7 +248,7 @@ def _read_record(
             views = import_module("netlab.views")
             run = _read_run(path)
             explorer = views.RunExplorer(run)
-            return views.run_view(run)
+            return record_row(run)
 
         if not _send_result(send, open_record, MAX_ROW_SUMMARY):
             return

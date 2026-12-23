@@ -222,7 +222,11 @@ observations. Use the record digest to verify a reopened publication, for exampl
 ## Inspect a saved run
 
 Open a published record with `netlab ui records/shared.run.json`, or
-select it in an open project. In **Case explorer**, choose a question
+select it in an open project. **Results** shows the
+[summary](../docs/cli.md#read-verdicts) that `netlab inspect` prints: for a
+placement, the healthy delivery, the worst case with its loss, BW@90 and
+BAC. **Open case** opens the worst case that a line names, and **Open
+timeline** opens the time run. In **Case explorer**, choose a question
 and a case. Use the linked topology and **Case details** to follow a
 failure to its affected links and demands. For a time question, open
 its **Timeline**. It opens on the run with the greatest loss, or on the

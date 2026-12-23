@@ -107,6 +107,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     monkeypatch.setattr(netlab, "read_run", opened)
     monkeypatch.setattr(views, "RunExplorer", constructor, raising=False)
     monkeypatch.setattr(views, "run_view", lambda run: {"row": "checked"})
+    monkeypatch.setattr(views, "summary_view", lambda run: {"text": ["checked"]})
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [
@@ -130,7 +131,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         {"case_question": False}, find_time=True
     )
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
-        {"value": {"row": "checked"}},
+        {"value": {"row": "checked", "summary": {"text": ["checked"]}}},
         {"value": {"total": 19901}},
         {"value": {"ref": {"offset": 19900}}},
         {"value": {"total": 2}},

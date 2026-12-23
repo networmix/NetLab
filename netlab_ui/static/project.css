@@ -188,6 +188,9 @@
   align-items: baseline;
 }
 
+.project-view .project-answer { flex-basis: 100%; min-width: 0; }
+.project-view .project-answer p { margin: 2px 0; }
+
 .project-view .project-job-rows li {
   justify-content: space-between;
   overflow-wrap: anywhere;

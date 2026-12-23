@@ -15,7 +15,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import Any
 
-from ._inspection import MAX_ROW_SUMMARY, local_steps
+from ._inspection import MAX_ROW_SUMMARY, local_steps, record_row
 from ._project_files import MAX_ARTIFACT, MAX_SOURCE, ProjectFiles, digest
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
@@ -97,7 +97,7 @@ def _execute(
                         f"Published evidence for row {update.row!r} does not match the producer."
                     )
                 revision = digest(data)
-                summary = views.run_view(run)
+                summary = record_row(run)
                 if (
                     len(
                         json.dumps(
