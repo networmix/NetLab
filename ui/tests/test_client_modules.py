@@ -25,10 +25,11 @@ KEYWORDS = set(
 )
 BUILT_IN = set(
     """AbortController AbortSignal Array BigInt Boolean CSS CustomEvent Element
-    Error Event EventTarget FormData Infinity Int32Array JSON Map Math Number
+    Error Event EventTarget FormData Infinity Int32Array Intl JSON Map Math Number
     Object Promise RangeError ResizeObserver Set String TextDecoderStream
     TextEncoder TypeError URL WeakMap Worker WorkerGlobalScope clearInterval
-    clearTimeout crypto document encodeURIComponent fetch getComputedStyle globalThis
+    clearTimeout crypto decodeURIComponent document encodeURIComponent fetch
+    getComputedStyle globalThis
     innerHeight innerWidth navigator parseFloat performance queueMicrotask
     setInterval setTimeout structuredClone window""".split()
 )

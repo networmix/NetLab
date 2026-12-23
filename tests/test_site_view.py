@@ -299,6 +299,7 @@ def test_a_city_with_a_failure_inside_is_open_at_once(explorer):
     view = explorer.sites("q", offset, with_map=True, demand="long")
     (inset,) = view["insets"]
     assert view["insets_total"] == 1
+    assert view["unit"] == "Gb/s"
     assert (inset["ref"], inset["name"]) == ({"kind": "city", "id": 0}, "city")
     assert [part["label"] for part in inset["parts"]] == ["a", "b"]
     (bundle,) = inset["bundles"]

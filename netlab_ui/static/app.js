@@ -1,4 +1,5 @@
 import { element, issueDetails } from "./dom.js";
+import { mount as mountCase } from "./case.js";
 import { mount as mountCases } from "./cases.js";
 import { mount as mountCompare } from "./compare.js";
 import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
@@ -19,6 +20,7 @@ const views = [
 const screens = [
   { id: "study", mount: mountStudy },
   { id: "tables", mount: mountTables },
+  { id: "case", mount: mountCase },
 ];
 
 const emptySelection = Object.freeze({

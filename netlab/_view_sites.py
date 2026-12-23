@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from ._geography import Point
     from ._view_graph import CaseState, Graph, Ref
     from .results import Case
-    from .topology import WireID
+    from .topology import WireID, _WireTable
 
 _T = TypeVar("_T")
 # The object a site stands for: a physical place, or a node without one.
@@ -156,6 +156,8 @@ class SiteMap:
 
         self._rows: dict[frozenset[str], dict[Site, tuple[int | None, int | None]]] = {}
         self._capacities: dict[WireID, Fraction] = {}
+        units = cast("_WireTable", base.wires).model.units
+        self._unit = getattr(units.rate, "value", "")
         self._ends: dict[tuple[str, ...], tuple[set[Site], set[int | Site]]] = {}
         self._locate(graph)
 
@@ -332,6 +334,7 @@ class SiteMap:
                     else []
                 ),
             ],
+            "unit": self._unit,
             "cities": self._cities_view(received, unit),
             "sites": [
                 {
@@ -460,7 +463,16 @@ class SiteMap:
     def _ends_view(self, nodes: Iterable[str]) -> list[dict]:
         """List the sites of a demand's ends, or an end that has none."""
         sites = dict.fromkeys(self._site.get(node, ("node", node)) for node in nodes)
-        return [{"ref": ref_json(site), "name": site[1]} for site in sites]
+        return [
+            {
+                "ref": ref_json(site),
+                "name": site[1],
+                "label": site[1]
+                if (city := self._city.get(site)) is None
+                else self._city_views[city]["label"],
+            }
+            for site in sites
+        ]
 
     def _stand(self, nodes: tuple[str, ...]) -> tuple[set[Site], set[int | Site]]:
         """The sites of some nodes, and their cities or the sites outside a city."""

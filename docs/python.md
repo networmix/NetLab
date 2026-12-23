@@ -521,7 +521,8 @@ cases can share one scale.
 equal-area plane in km to the east and south of its center:
 
 - `routes` are the courses of the links. A part that several links share is one
-  route with their number in `links` and the sum of their `capacity`. `source`
+  route with their number in `links` and the sum of their `capacity`, in the
+  `unit` of the view. `source`
   says what its place rests on: `stated` coordinates, some place `estimated`
   from lengths or `unplaced`, or `straight` when nothing says how the links run.
   The position of a route in this list is its number in `lines` and in the
