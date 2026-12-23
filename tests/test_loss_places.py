@@ -7,7 +7,7 @@ import pytest
 from netlab import TimeSelection
 from netlab._view_summary import loss_places
 from netlab.results import TimeRun
-from netlab.views import _loss_periods, _loss_view
+from netlab.views import _loads_view, _loss_periods, _loss_view
 from tests.test_loss_line import answered, frontend
 
 
@@ -116,8 +116,24 @@ def test_unknown_places_are_not_zero():
         assert list(loss_places(run)) == [text]
         assert (run.loads.loss is None) == (changed is not short)
         status = "observed" if changed is short else "unknown"
-        assert _loss_view(run)["status"] == status
+        view = _loads_view(run, ("B-D", "B", "D"), False)
+        assert view["loss"] == _loss_view(run) and view["loss"]["status"] == status
+        # The traffic of the direction was recorded either way.
+        assert view["series"]["status"] == "observed" and view["series"]["value"]
+        assert (view["series"]["loss"] is None) == (changed is not short)
+        assert run.lost == timed.lost
     assert replace(timed, _loads=TimeRun(timed._row)._loads).loads.loss is None
+
+
+def test_a_measured_zero_is_not_unknown():
+    result = answered("timed_loads", {}, time_outputs=TimeSelection(loads=True))
+    healthy = result["timed"].time_studies[-1].runs[0]
+    assert healthy._row["loads"][0]["loss"] == []
+    assert healthy.lost is not None and healthy.lost.amount == 0
+    assert healthy.loads.loss == ()
+    view = _loads_view(healthy, ("B-D", "B", "D"), False)
+    assert view["loss"]["status"] == "observed" and view["loss"]["value"] == []
+    assert view["loss"]["complete"] and view["series"]["loss"] == []
 
 
 def test_exceeded_size_limit_is_named(monkeypatch):

@@ -156,8 +156,9 @@ network and its link loads in that part of the window.
 
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
 `None` when the places are unknown, including in records whose answers are
-`netlab-answers/3`. With a tuple of links in `loads`, the `out` and `in`
-rows cover only those links, so their sum can be below `run.lost`.
+`netlab-answers/3` or say `"loss": null`. An empty tuple is a measured zero.
+With a tuple of links in `loads`, the `out` and `in` rows cover only those
+links, so their sum can be below `run.lost`.
 
 ## Read the traffic on a link over time
 
