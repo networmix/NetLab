@@ -4925,6 +4925,22 @@ def later_runs(page: Page) -> None:
     expect(summary).to_have_text(third, use_inner_text=True)
 
 
+def incomplete_study(page: Page, project: Path) -> None:
+    """The tables of a study say which record they lack."""
+    newest = max(project.rglob("*.run.json"), key=lambda path: path.stat().st_mtime_ns)
+    newest.unlink()
+    # Without a snapshot the address leads to the current records.
+    page.goto(page.url.partition("#")[0] + "#/tables", wait_until="domcontentloaded")
+    missing = page.get_by_role("main").locator(".tables-missing")
+    expect(missing.locator("summary")).to_have_text(
+        "Incomplete: 1 result is missing", timeout=JOB_WAIT
+    )
+    expect(missing.get_by_role("listitem")).to_have_count(1)
+    expect(missing.get_by_role("listitem")).to_contain_text("is unavailable")
+    table = page.get_by_role("table", name="Cases", exact=True)
+    expect(table.locator("tbody").get_by_role("row")).to_have_count(8)
+
+
 def changed_record(page: Page, link: str, project: Path) -> None:
     """A link to records that have changed since says so and offers the current ones."""
     record = min(project.rglob("*.run.json"))
@@ -5006,6 +5022,7 @@ def main() -> None:
             refusals=("/api/v1/screens/case",),
         ) as page:
             later_runs(page)
+            incomplete_study(page, runs)
         print("PASS links after later runs and recomputed link loads", flush=True)
         outages = root / "outages"
         outages.mkdir()
