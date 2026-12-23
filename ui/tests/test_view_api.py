@@ -8,7 +8,6 @@ import pytest
 import yaml
 from netlab_model import build_model, read_document
 
-from netlab import ModelJob, StaticSelection, run_jobs
 from netlab.views import (
     facts,
     objects,
@@ -19,7 +18,6 @@ from netlab_ui import _inspection, server
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import open_workspace
 
-_LOADS = StaticSelection(loads=True)
 _POD = {
     "nodes": {"leaf": {"count": 2}, "spine": {"count": 2}},
     "links": {"fabric": {"ends": ["leaf", "spine"], "capacity": 200}},
@@ -127,38 +125,23 @@ class Client:
         assert status == 200
         return {item["name"]: item["id"] for item in project["files"]}
 
-    def open_run(self, name):
-        project = self.ok("/open", {"id": self.files()[name]})
-        return project["selection"]["row_id"]
-
 
 def _sdk(value):
     """NetLab's answer in the form that JSON carries."""
     return json.loads(json.dumps(value, allow_nan=False))
 
 
-def _publish(folder, name, model):
-    path = folder / f"{name}.yaml"
-    path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
-    job = ModelJob(name, path, folder / f"{name}.run.json", outputs=_LOADS, workers=1)
-    run_jobs([job], inputs=(path,))
-    return job.output
-
-
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     folder = tmp_path_factory.mktemp("views")
-    runs = {
-        name: _publish(folder, name, model(*args))
-        for name, model, args in (("clos", _clos, ()),)
-    }
-    return folder, runs
+    text = yaml.safe_dump(_clos(), sort_keys=False)
+    (folder / "clos.yaml").write_text(text, encoding="utf-8")
+    return folder
 
 
 @pytest.fixture
 def client(project):
-    folder, _ = project
-    listener = server.LocalServer(open_workspace(folder), server.load_assets())
+    listener = server.LocalServer(open_workspace(project), server.load_assets())
     thread = Thread(target=listener.serve_forever)
     thread.start()
     try:
@@ -175,8 +158,7 @@ def _model(text, path):
 
 def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     """Condition 17: Preview, its pages and places follow the draft at its revision."""
-    folder, _ = project
-    path = folder / "clos.yaml"
+    path = project / "clos.yaml"
     source = client.ok("/source", {"id": client.files()[path.name]})
     draft = {key: source[key] for key in ("id", "revision", "text")}
     focus = {"kind": "wire", "id": _BYPASS}
@@ -265,8 +247,7 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
 
 def test_binding_places_leaves_the_sdk_answer_unchanged(project):
     """Places bind to checked files on the reply; NetLab's next answer is unchanged."""
-    folder, _ = project
-    path = folder / "clos.yaml"
+    path = project / "clos.yaml"
     data = path.read_bytes()
     model = _model(data.decode("utf-8"), path)
     focus = {"kind": "wire", "id": _BYPASS}
