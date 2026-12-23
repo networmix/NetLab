@@ -1480,6 +1480,55 @@ study:
 
 # Two cuts at once among six pieces of three routes: 15 equal pairs. The pieces of one route
 # take down the same link, so three pieces, two pieces and one piece make three groups.
+# Two seeds of one variant, each with one certain cut: together the cut is still certain.
+POOLED_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {L: {ends: [A, B], capacity: $seed}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: $rate}}
+failures: {cut: {links: L}}
+questions: {probe: {type: placement, demands: d, failures: [cut]}}
+study:
+  vars:
+    seed: [10, 20]
+    design: {V: {rate: 5}}
+  metrics: [delivered]
+"""
+
+# One variant whose first seed weighs its failures by probability and whose second draws them.
+MIXED_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {L: {ends: [A, B], capacity: 80}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: $rate}}
+failures: {cut: {links: L}}
+recipe:
+- add: {file: $questions}
+study:
+  vars:
+    seed:
+      one: {questions: exact.yaml}
+      two: {questions: drawn.yaml}
+    design: {V: {rate: 5}}
+  metrics: [delivered]
+"""
+EXACT_QUESTION = """\
+questions: {probe: {type: placement, demands: d, failures: [cut]}}
+"""
+DRAWN_QUESTION = """\
+questions: {probe: {type: placement, demands: d, failures: [cut], iterations: 7, seed: 2}}
+"""
+
 GROUPED_STUDY = """\
 units: {rate: Gb/s, length: km}
 physical:
@@ -1970,6 +2019,41 @@ def grouped_failures(page: Page) -> None:
     expect(elements).to_be_visible()
 
 
+def weighed_failures(page: Page) -> None:
+    """Weights of several seeds make one share, and draws never add up with probabilities."""
+    involved = page.get_by_role("region", name="Failures involved", exact=True).first
+    row = involved.locator("tbody tr").first
+    count = page.get_by_role("main").get_by_role("status").first
+    run_study(page, "pooled.yaml", rows=2)
+    expect(involved).to_contain_text("100% of the probability")
+    expect(row).to_have_text(re.compile("100%.*100%.*0%.*100%.*of 100%", re.DOTALL))
+    involved.get_by_role("link").first.click()
+    expect(count).to_have_text(re.compile("^2 rows from 2 of "))
+
+    page.goto(page.url.partition("#")[0], wait_until="domcontentloaded")
+    run_study(page, "mixed.yaml", rows=2)
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    cells = kinds.get_by_role("button", name=re.compile("^cut, .*: 100%$"))
+    expect(cells).to_have_count(2)
+    for unit, weight, numbers in (
+        ("Probability", "100% of the probability", "100%.*100%.*0%.*100%.*of 100%"),
+        ("Share of draws", "7 draws", "7.*7.*0.*100%.*of 7"),
+    ):
+        part = kinds.locator("div").filter(
+            has=page.get_by_role("heading", name=unit, exact=True)
+        )
+        cell = part.last.get_by_role("button", name=re.compile("^cut, "))
+        cell.click()
+        expect(cell).to_have_attribute("aria-pressed", "true")
+        expect(involved).to_contain_text(weight)
+        expect(row).to_have_text(re.compile(numbers, re.DOTALL))
+        for link in (involved, row):
+            link.get_by_role("link").first.click()
+            expect(count).to_have_text(re.compile("^1 row from 1 of "))
+            page.go_back()
+            expect(involved).to_contain_text(weight)
+
+
 def outage_study(page: Page) -> None:
     """Each variant of a time question loses traffic over the horizon, a case in time."""
     summary = page.get_by_role("table", name="Variants", exact=True)
@@ -2094,6 +2178,18 @@ def main() -> None:
         with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
             grouped_failures(page)
         print("PASS groups of failures, their cases and their stretch", flush=True)
+        weighed = root / "weighed"
+        weighed.mkdir()
+        for name, text in (
+            ("pooled.yaml", POOLED_STUDY),
+            ("mixed.yaml", MIXED_STUDY),
+            ("exact.yaml", EXACT_QUESTION),
+            ("drawn.yaml", DRAWN_QUESTION),
+        ):
+            (weighed / name).write_text(text, encoding="utf-8")
+        with workspace(browser, entrypoint, root / "weighed-run", weighed) as page:
+            weighed_failures(page)
+        print("PASS shares of several seeds and of draws and probabilities", flush=True)
 
         with workspace(browser, entrypoint, root / "demo") as page:
             # Another browser has no key of this session, even with the same link.

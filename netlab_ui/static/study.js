@@ -8,8 +8,8 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const weights = {
-  occurrences: { share: "Share of draws", many: "draws", display: "number" },
-  chance: { share: "Probability", many: "of the probability", display: "percent" },
+  occurrences: { share: "Share of draws", many: "draws" },
+  chance: { share: "Probability", many: "of the probability" },
 };
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
@@ -225,44 +225,52 @@ export function mount(outlet, context) {
 
   function breakdown(view) {
     const { answer, tone } = view;
-    const { distribution, failure_kinds: found, participants } = answer;
+    const { distribution, failure_kinds, participants } = answer;
     const shown = beside(view);
-    const total = item => distribution.series.find(series => series.seed == null && same(series.variant, item.key))?.past;
-    const kinds = [];
-    for (const { kinds: key, label } of found) if (!kinds.some(item => same(item.key, key))) kinds.push({ key, label });
-    const cells = kinds.map(kind => shown.map(item => found.find(row => same(row.variant, item.key) && same(row.kinds, kind.key))));
-    const longest = Math.max(...cells.flat().map(row => row?.share.approx ?? 0), 0) || 1;
-    const columns = [{ key: "kind", label: "Failure", kind: "dimension" },
-      ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
-    const zero = { exact: "0/1", approx: 0, unit: null };
-    const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
-      ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
-        (absent(total(item)?.share) ? undefined : zero)])) }));
-    const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
-      footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
-      cell(row, column, index) {
-        if (!index) return {};
-        const item = shown[index - 1];
-        if (row.id === "all") {
-          const query = total(item)?.table_query;
-          return { href: query && context.link("tables", query) };
-        }
-        const cell = cells[row.id][index - 1];
-        const current = same(participants.focus, { variant: item.key, kinds: row.key });
-        if (!cell) return { current };
-        const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current),
-          "aria-label": `${row.kind}, ${item.label}: ${quantityText(cell.share, "percent")}`, "data-focus": `kind:${row.id}:${JSON.stringify(item.key)}` }, quantityText(cell.share, "percent"));
-        control.addEventListener("click", () => context.change({ focus: { variant: item.key, kinds: row.key },
-          ...tone(item) === "baseline" ? {} : { variant: item.key } }));
-        return { control, bar: cell.share.approx / longest, tone: tone(item), current };
-      } });
+    // Draws and probabilities do not add up, so each has its own table.
+    const units = [...new Set(distribution.series.map(item => item.weight_kind))];
+    const tables = units.map(unit => {
+      const found = failure_kinds.filter(row => row.weight_kind === unit);
+      const total = item => distribution.series.find(series => series.seed == null && series.weight_kind === unit && same(series.variant, item.key))?.past;
+      const kinds = [];
+      for (const { kinds: key, label } of found) if (!kinds.some(item => same(item.key, key))) kinds.push({ key, label });
+      const cells = kinds.map(kind => shown.map(item => found.find(row => same(row.variant, item.key) && same(row.kinds, kind.key))));
+      const longest = Math.max(...cells.flat().map(row => row?.share.approx ?? 0), 0) || 1;
+      const columns = [{ key: "kind", label: "Failure", kind: "dimension" },
+        ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
+      // A kind that is not listed has none of the draws, unless the causes of some are not recorded.
+      const complete = item => !absent(total(item)?.share) && !found.some(row => same(row.variant, item.key) && !row.kinds);
+      const zero = { exact: "0/1", approx: 0, unit: null };
+      const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
+        ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
+          (complete(item) ? zero : undefined)])) }));
+      const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
+        footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
+        cell(row, column, index) {
+          if (!index) return {};
+          const item = shown[index - 1];
+          if (row.id === "all") {
+            const query = total(item)?.table_query;
+            return { href: query && context.link("tables", query) };
+          }
+          const cell = cells[row.id][index - 1];
+          const current = participants.focus?.weight_kind === unit && same(participants.focus.variant, item.key) && same(participants.focus.kinds, row.key);
+          if (!cell) return { current };
+          const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current),
+            "aria-label": `${row.kind}, ${item.label}: ${quantityText(cell.share, "percent")}`, "data-focus": `kind:${unit}:${row.id}:${JSON.stringify(item.key)}` }, quantityText(cell.share, "percent"));
+          control.addEventListener("click", () => context.change({ focus: { variant: item.key, weight_kind: unit, kinds: row.key },
+            ...tone(item) === "baseline" ? {} : { variant: item.key } }));
+          return { control, bar: cell.share.approx / longest, tone: tone(item), current };
+        } });
+      return element("div", {}, units.length > 1 ? element("h3", {}, weights[unit]?.share ?? unit) : "",
+        rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
+          ? "No measured draws match." : "The readings for this breakdown are unavailable."));
+    });
     return element("section", { "aria-label": "Failure kinds" }, element("h2", {}, distribution.past.label),
       // Without a limit the breakdown is about lost traffic, which only these two curves show.
       distribution.limit != null || ["delivery", "loss"].includes(distribution.metric) ? ""
         : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
-      element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
-      rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
-        ? "No measured draws match." : "The readings for this breakdown are unavailable."));
+      element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."), ...tables);
   }
 
   function involved({ state, answer }) {
@@ -270,8 +278,7 @@ export function mount(outlet, context) {
     if (participants.status === "unavailable") {
       return participants.reason ? element("p", { class: "screen-note" }, `Failures involved: ${participants.message ?? participants.reason}`) : "";
     }
-    const kind = weights[answer.distribution.series[0].weight_kind];
-    const display = kind?.display ?? "number";
+    const { display } = participants;
     const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
     const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
     const rows = shown.flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
@@ -293,7 +300,7 @@ export function mount(outlet, context) {
     return element("section", { class: "study-involved", "aria-label": "Failures involved" },
       element("h2", {}, `Failures involved · ${participants.label}`),
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
-        `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
+        `${quantityText(participants.weight, display)} ${weights[participants.weight_kind]?.many ?? ""}`.trim())) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
         if (column.key === "label") {
           const open = row.key === state.group;
@@ -302,6 +309,7 @@ export function mount(outlet, context) {
           return { control, note: row.note ?? undefined };
         }
         const query = row[queries[column.key]];
+        if (query && absent(row[column.key])) return { note: row[column.key].message };
         if (query) {
           return { href: context.link("tables", query), note: column.key === "past_share" ? `of ${quantityText(row.exposed, display)}` : undefined };
         }
