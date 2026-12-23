@@ -172,7 +172,7 @@ The available steps are `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
 For trusted custom Python steps, see [Compose recipe steps](python.md#compose-recipe-steps).
 Reading a saved geography works with the base installation. Add
-`'netlab-topogen[geography]'` to the [checkout install command](../README.md#install)
+`'netlab-topogen[geography]'` to the [install command](../README.md#install)
 for Census generation, gravity traffic or hose traffic.
 
 For `check`, the named source is the primary grant. Repeat

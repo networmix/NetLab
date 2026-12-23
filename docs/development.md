@@ -13,9 +13,9 @@ python -m pip install -r dev/requirements-ci.txt '.[dev,sim]'
 make check-ci
 ```
 
-When checking this pre-release checkout on macOS, if `cairocffi` cannot
-find an installed Homebrew Cairo, use the following command. The library
-path applies only to Python processes launched by this check.
+On macOS, if `cairocffi` cannot find an installed Homebrew Cairo, use the
+following command. The library path applies only to Python processes
+launched by this check.
 
 ```bash
 make PYTHON="env DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix cairo)/lib venv/bin/python" check-ci
@@ -34,10 +34,8 @@ changes. For an editable verification install, replace the last pip
 command with `python -m pip install -r dev/requirements-ci.txt -e '.[dev,sim]'`.
 `make dev` assumes that pip can already resolve compatible sibling packages.
 
-See the [local workspace quickstart](../ui/README.md#install-and-open) for
-installing the second package. [CI](../.github/workflows/python-test.yml)
-builds both packages from one checkout and runs the UI tests against the
-matching installed wheels. See also the [fixture inventory](../tests/data/README.md)
+[CI](../.github/workflows/python-test.yml) builds the package from the
+checkout and runs the UI tests against the installed wheel. See also the [fixture inventory](../tests/data/README.md)
 and [metric verification guide](../dev/METRICS_VERIFICATION.md).
 
 To set up pre-commit hooks, run `python -m pre_commit install --install-hooks`.

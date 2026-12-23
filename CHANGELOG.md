@@ -1,13 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-23
 
 **BREAKING** NetLab answers questions in NetLab-Model documents. Run authored models with `netlab run` or generate models from TopoGen recipes with `netlab build`. Both write one checked run record per row, `netlab-run/3` or, with link loads, `netlab-run/4`. See the [command-line examples](README.md#run-and-build-models-from-the-command-line).
 
 ### Changed
 
 - **Installation**: **BREAKING** Require `ngraph>=0.28.0,<0.29`, `netlab-model>=0.3.3,<0.4` and `netlab-topogen>=0.9.0,<0.10`. Install `netlab[sim]` for time questions and `netlab[visualization]` for the SVG/PNG renderer.
-- **Geography in source checkouts**. New `netlab build` runs use resolved model length units for geography imports, Census generation, site-link metrics and generated gravity and hose distances. Census generation sums the measured pieces of each road segment before converting its length to the model's length unit. Geography imports require matching time units when the map declares physical delays or timers.
+- **Geography**: New `netlab build` runs use resolved model length units for geography imports, Census generation, site-link metrics and generated gravity and hose distances. Census generation sums the measured pieces of each road segment before converting its length to the model's length unit. Geography imports require matching time units when the map declares physical delays or timers.
 - **Command line**: **BREAKING** Give both commands an input file or directory and `--output-dir`. Use `--jobs` for concurrency and `--deadline` to limit each worker task. Use `run --question` to select questions and `run --seeds` to repeat drawn time questions with specified seeds.
 - **Results**: **BREAKING** [Run records](dev/ARCHITECTURE.md#run-records) replace the scenario results and timing files. Answered questions carry `netlab-answers/2` documents, or `netlab-answers/4` for time answers with link loads. In Python, use `run` for in-process results, `ModelJob` and `run_jobs` for published batches, and `read_run` to reopen records. All three expose named outcomes and cases.
 - **Time records**: NetLab rejects time answers at publication and refuses to open saved records when any time run's horizon, quiet time or precision differs from the effective model settings for its question. Valid partial runs can be read over their recorded coverage.

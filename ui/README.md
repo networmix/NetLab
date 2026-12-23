@@ -6,15 +6,14 @@ DC2 without its 80 Gb/s after a cut, and how the bypass keeps it connected.
 ## Install and open
 
 Install NetLab on macOS or Linux using the
-[checkout instructions](../README.md#install) or your NetLab wheel. Then run
+[install instructions](../README.md#install). Then run
 
 ```bash
 netlab ui
 ```
 
-To run time questions, install `netlab[sim]` or request `[sim]` on the
-checkout or wheel you install. The base installation can open saved time
-evidence.
+To run time questions, install `netlab[sim]`. The base installation can
+open saved time evidence.
 
 `netlab ui` prints a private loopback session URL and opens it in your
 browser. Use `--no-browser` to open the full URL yourself. Ctrl-C in the
