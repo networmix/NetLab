@@ -305,6 +305,7 @@ a { color: var(--accent); }
   touch-action: pan-y;
   user-select: none;
 }
+.site-map[aria-busy] :is(.site-canvas, .site-facts) { opacity: .45; }
 .site-grid { stroke: #e1e9e3; stroke-width: 1; }
 .site-wire { stroke: #8ba09d; stroke-width: 1.25; }
 .site-hit { stroke: transparent; stroke-width: 11; }

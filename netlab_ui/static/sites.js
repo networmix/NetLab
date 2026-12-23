@@ -248,6 +248,9 @@ export function createSiteMap({ signal, read, onSelect }) {
       fill(next);
     } catch (error) {
       if (operation.signal.aborted) return;
+      // The drawing of another case would pass for this one.
+      view = loaded = undefined;
+      for (const part of [canvas, picker, facts, legend]) part.replaceChildren();
       message.replaceChildren(error.message, issueDetails(error.issues));
     } finally {
       if (request === operation) root.removeAttribute("aria-busy");

@@ -1625,8 +1625,10 @@ def _object_label(ref: Ref) -> str:
     kind, address = ref
     if isinstance(address, str):
         return f"{kind.title()}: {address}"
+    from ._view_cases import link_name
+
     link, left, right = address
-    return f"{link} ({left} ↔ {right})"
+    return f"{link_name(link)} ({left} ↔ {right})"
 
 
 def _case_choice(

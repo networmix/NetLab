@@ -1,6 +1,6 @@
 import { element, exactText } from "./dom.js";
 import { sameInputs } from "./project-evidence.js";
-import { matchesObject } from "./topology-objects.js";
+import { linkName, matchesObject } from "./topology-objects.js";
 import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
 
 const countLabels = { nodes: "Nodes", wires: "Links", demands: "Demands", physical: "Physical objects" };
@@ -8,7 +8,7 @@ const objectLabels = { nodes: "Node", wires: "Link", demands: "Demand", physical
 const objects = Object.keys(objectLabels);
 const exact = value => value == null ? null : [value.exact, value.unit];
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const wireName = ([name, from, to]) => `${name} · ${from} ↔ ${to}`;
+const wireName = ([name, from, to]) => `${linkName(name)} · ${from} ↔ ${to}`;
 const list = (items, display) => items.map(display).join(", ") || "None";
 
 function change(changes, object, label, before, after, format = String) {

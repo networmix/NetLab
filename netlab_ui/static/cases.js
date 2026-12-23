@@ -5,7 +5,7 @@ import { missingSimulation, mountFocus, timeText } from "./focus.js";
 import { recordKey } from "./project-evidence.js";
 import { createSiteMap } from "./sites.js";
 import {
-  failedLinks, keyRef, lineName, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
+  failedLinks, keyRef, lineName, linkName, mountTopology, objectIndex, objectKey, projectDrawing, refKey, shortLabel,
 } from "./topology.js";
 
 export function createCaseLayout(root) {
@@ -100,7 +100,7 @@ function captions(labels, limit) {
 }
 
 function causeDirectionLabel([link, from, to]) {
-  return `${link} · ${from} → ${to}`;
+  return `${linkName(link)} · ${from} → ${to}`;
 }
 
 
@@ -230,7 +230,7 @@ function caseSceneFrame(payload, index, demandName, causes, focus) {
 function causeScene(causes, total, error = null) {
   const items = new Map(causes.map(cause => {
     const { ref, direction, element: named, failure } = cause;
-    const text = direction ? causeDirectionLabel(direction) : ref?.kind === "wire" ? `${ref.id[0]} · ${ref.id.slice(1).join(" ↔ ")}`
+    const text = direction ? causeDirectionLabel(direction) : ref?.kind === "wire" ? `${linkName(ref.id[0])} · ${ref.id.slice(1).join(" ↔ ")}`
       : ref?.id ?? [named.kind, Array.isArray(named.address) ? named.address.join(" / ") : named.address].filter(Boolean).join(" ");
     return [canonical([ref ?? named, direction, failure, cause.effect]),
       { id: ref ? refKey(ref) : null, label: text, direction, reason: `${failure} · ${cause.effect}` }];
@@ -264,7 +264,8 @@ function objectCaption(item, counts) {
     const suffix = segments ? ` · ${segments} ${segments === 1 ? "segment" : "segments"}` : "";
     return { full: `${type} ${label}${suffix}`, short: `${type} ${shortLabel(label, 36)}${suffix}` };
   }
-  const [name, from, to] = value.identity;
+  const [address, from, to] = value.identity;
+  const name = linkName(address);
   const count = counts?.carriers ?? value.carriers.length;
   const carrier = count === 1 ? value.carriers[0]?.address : undefined;
   const route = count ? ` · ${count} ${count === 1 ? "carrier" : "carriers"}` : "";
@@ -716,7 +717,7 @@ export function mount(root, context) {
     if (!selected) return;
 
     const { kind, label, value, related } = selected;
-    const name = kind === "Link" ? `${value.identity[0]} · ${value.identity[1]} ↔ ${value.identity[2]}` : label;
+    const name = kind === "Link" ? `${linkName(value.identity[0])} · ${value.identity[1]} ↔ ${value.identity[2]}` : label;
     const close = neighborhood(detail)
       ? element("button", { class: "action return-to-case", type: "button" }, "Return to case")
       : element("button", { class: "action detail-close", type: "button", "aria-label": "Clear object selection" }, "×");
@@ -830,7 +831,7 @@ export function mount(root, context) {
     const peak = logical.peak;
     if (peak) {
       const { id, direction: [link, from, to], percent, ties, available, directions } = peak;
-      show("Peak in frame", [{ id, full: true, label: `${percent} · ${link} · ${from} → ${to}` }]);
+      show("Peak in frame", [{ id, full: true, label: `${percent} · ${linkName(link)} · ${from} → ${to}` }]);
       answer.append(element("span", { class: "case-muted" },
         `${scopeName(detail.loads.scope)} · ${ties} at maximum · ${available} of ${directions} directions measured` +
         (available < directions || neighborhood(detail) ? " · partial coverage" : "")));
