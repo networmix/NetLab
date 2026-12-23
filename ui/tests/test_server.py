@@ -7,11 +7,12 @@ import re
 import signal
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from importlib.resources import files
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
-from socket import socket
+from socket import socket, socketpair
 from subprocess import PIPE, Popen
 from types import SimpleNamespace
 from typing import cast
@@ -41,7 +42,8 @@ class Workspace:
             raise self.failure
         return {"rows": [{"id": "shared"}]}
 
-    def screen_case(self, body):
+    def screen_case(self, body, *, abandoned):
+        assert not abandoned()
         self.calls.append(("case", body))
         return {"lost": {"exact": "9007199254740993/1", "approx": None, "unit": None}}
 
@@ -146,6 +148,47 @@ def post(service, path, body=b"{}", origin=ORIGIN, content_type="application/jso
         + f"\r\nContent-Length: {len(body)}",
         body,
     )
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_case_notices_when_its_client_leaves(service, cancelled):
+    entered, peer_closed = threading.Event(), threading.Event()
+    observed = []
+
+    def case(body, *, abandoned):
+        observed.append(abandoned())
+        entered.set()
+        assert peer_closed.wait(10)
+        observed.append(abandoned())
+        if cancelled:
+            raise WorkspaceError(
+                "The operation was cancelled.", code="cancelled", status=409
+            )
+        return {}
+
+    service.workspace.screen_case = case
+    peer, connection = socketpair()
+    with peer, connection, ThreadPoolExecutor(max_workers=1) as pool:
+        handler = pool.submit(
+            server.Handler,
+            connection,
+            ("127.0.0.1", 1),
+            cast(server.LocalServer, service),
+        )
+        try:
+            peer.sendall(
+                (
+                    f"POST /api/v1/screens/case HTTP/1.1\r\n{AUTH}\r\n"
+                    f"Origin: {ORIGIN}\r\nContent-Type: application/json\r\n"
+                    "Content-Length: 2\r\n\r\n{}"
+                ).encode()
+            )
+            assert entered.wait(10)
+        finally:
+            peer.close()
+            peer_closed.set()
+        handler.result(10)
+    assert observed == [False, True]
 
 
 def test_asset_headers_and_fixed_paths(service):

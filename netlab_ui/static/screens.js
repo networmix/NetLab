@@ -287,5 +287,12 @@ export function openScreens(root, transport, screens) {
   window.addEventListener("hashchange", () => {
     if (window.location.hash.startsWith("#/")) render();
   });
+  window.addEventListener("pagehide", () => {
+    window.clearTimeout(timer);
+    lifetime?.abort();
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) render();
+  });
   render();
 }

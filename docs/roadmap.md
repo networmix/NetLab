@@ -97,9 +97,3 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Physical routes without coordinates**. A user wants to see which links share a duct or building in a model that has
   no coordinates. The map then draws rows of nodes and names physical objects only as text in the cards.
   Worth doing if users keep such models and the text is not enough.
-- **Cases in two browser tabs**. A user opens a case in a second tab while the first still draws its map, and the second
-  tab says `A workspace operation is in progress` instead of the case. The server has one reader of records and refuses
-  a request while it works (`_reading` in `netlab_ui/workspace.py`). Each page keeps its own requests in order
-  (`createTransport` in `netlab_ui/static/app.js`), but pages do not know of each other, so the queue must be on the
-  server. It must drop a request whose page has left. Worth doing when users compare cases of large records side by
-  side, where a map takes seconds.

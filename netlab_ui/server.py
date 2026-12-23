@@ -8,11 +8,13 @@ import secrets
 import socket
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import PurePosixPath
+from select import select
 from typing import Any, Protocol, cast
 
 from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
@@ -78,6 +80,9 @@ class Workspace(Protocol):
     def project_view(self) -> JsonObject: ...
     def screen_study(self, body: object) -> JsonObject: ...
     def screen_table(self, body: object) -> JsonObject: ...
+    def screen_case(
+        self, body: object, *, abandoned: Callable[[], bool]
+    ) -> JsonObject: ...
     def job_snapshot(
         self, job_id: str, /, *, after: int | None = None, timeout: float = 0
     ) -> JsonObject | None: ...
@@ -392,6 +397,15 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, result)
             elif action == "screen_study":
                 self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
+            elif action == "screen_case":
+                try:
+                    result = workspace.screen_case(body, abandoned=self._client_left)
+                except WorkspaceError:
+                    if self._client_left():
+                        return
+                    raise
+                if not self._client_left():
+                    self._json(200, result)
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
@@ -400,6 +414,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, workspace.cancel(job[1]))
         else:
             self._error(404, "not_found", "Resource not found")
+
+    def _client_left(self) -> bool:
+        connection = self.connection
+        if not isinstance(connection, socket.socket):
+            return False
+        # One request per connection. Peek for EOF without reading any client data.
+        try:
+            readable, _, _ = select((connection,), (), (), 0)
+            return bool(readable) and not connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
 
     def _body(self, editor: bool) -> JsonObject:
         lengths = self.headers.get_all("Content-Length", [])

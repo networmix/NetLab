@@ -242,13 +242,186 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
                     pool.submit(workspace.cancel, job.id).result(25)["status"]
                     == "cancelling"
                 )
-                with pytest.raises(WorkspaceError) as error:
-                    workspace.screen_case(selector)
-                assert error.value.code == "busy"
+                queued = pool.submit(workspace.screen_case, selector)
+                assert not queued.done()
             finally:
                 release.set()
             assert view.result(25)["ref"] == selector["ref"]
+            assert queued.result(25)["ref"] == selector["ref"]
         assert job.stop.is_set()
+    finally:
+        workspace.close()
+
+
+def test_case_queue_drops_abandoned_read_and_serves_remaining_cases(
+    saved_run, readers, monkeypatch
+):
+    workspace = service.open_workspace(saved_run)
+    queued, left = Event(), Event()
+    is_abandoned = left.is_set
+    wait = workspace._wait_for_case_reader
+
+    def wait_for_case(inspection, abandoned):
+        if abandoned is is_abandoned:
+            queued.set()
+        wait(inspection, abandoned)
+
+    monkeypatch.setattr(workspace, "_wait_for_case_reader", wait_for_case)
+    try:
+        request = case_request(workspace)
+        replacement = {**request, "ref": {**request["ref"], "case_index": 0}}
+        (reader,) = readers
+        calls = []
+        instrumented = reader.case
+
+        def case(options, **kwargs):
+            calls.append(options["ref"])
+            return instrumented(options, **kwargs)
+
+        monkeypatch.setattr(reader, "case", case)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with workspace._reading():
+                previous = pool.submit(
+                    workspace.screen_case, request, abandoned=is_abandoned
+                )
+                assert queued.wait(10)
+                with workspace._changed:
+                    assert len(workspace._waiting_cases) == 1
+                left.set()
+                latest = pool.submit(workspace.screen_case, replacement)
+                with pytest.raises(WorkspaceError) as error:
+                    previous.result(10)
+                assert error.value.code == "cancelled"
+                assert not latest.done()
+                assert not calls
+            assert latest.result(10)["ref"] == replacement["ref"]
+        assert calls == [replacement["ref"]]
+        assert readers == [reader] and not reader.closed
+    finally:
+        workspace.close()
+
+
+def test_abandoned_active_case_keeps_the_reader_and_its_drawing(
+    saved_run, readers, monkeypatch
+):
+    workspace = service.open_workspace(saved_run)
+    entered, release, queued, left = Event(), Event(), Event(), Event()
+    is_abandoned = left.is_set
+    calls = []
+
+    def case(options):
+        calls.append((options["ref"], options["map"]))
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(10)
+        reply = {"ref": options["ref"]}
+        if options["map"]:
+            reply["map"] = {"sites": []}
+        return reply
+
+    wait = workspace._wait_for_case_reader
+
+    def wait_for_case(inspection, abandoned):
+        if abandoned is not is_abandoned:
+            queued.set()
+        wait(inspection, abandoned)
+
+    try:
+        request = {**case_request(workspace), "map": True}
+        (reader,) = readers
+        monkeypatch.setattr(reader, "case", case)
+        monkeypatch.setattr(workspace, "_wait_for_case_reader", wait_for_case)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            previous = pool.submit(
+                workspace.screen_case, request, abandoned=is_abandoned
+            )
+            try:
+                assert entered.wait(10)
+                left.set()
+                facts = pool.submit(workspace.screen_case, {**request, "map": False})
+                assert queued.wait(10)
+                assert not facts.done()
+                assert readers == [reader] and not reader.closed
+            finally:
+                release.set()
+            previous.result(10)
+            facts.result(10)
+        assert workspace.screen_case(request)["map"] == {"sites": []}
+        assert calls == [(request["ref"], True), (request["ref"], False)]
+        other = {**request, "ref": {**request["ref"], "case_index": 0}}
+        assert workspace.screen_case(other)["ref"] == other["ref"]
+        assert calls[-1] == (other["ref"], True)
+        assert readers == [reader] and not reader.closed
+    finally:
+        workspace.close()
+
+
+def test_close_releases_queued_case_before_the_active_reader(
+    saved_run, readers, monkeypatch
+):
+    workspace = service.open_workspace(saved_run)
+    queued = Event()
+    wait = workspace._wait_for_case_reader
+
+    def wait_for_case(*args):
+        queued.set()
+        wait(*args)
+
+    monkeypatch.setattr(workspace, "_wait_for_case_reader", wait_for_case)
+    try:
+        request = case_request(workspace)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with workspace._reading():
+                pending = pool.submit(workspace.screen_case, request)
+                assert queued.wait(10)
+                closing = pool.submit(workspace.close)
+                with pytest.raises(WorkspaceError) as error:
+                    pending.result(10)
+                assert error.value.code == "busy"
+                assert not closing.done()
+            closing.result(10)
+        (reader,) = readers
+        assert reader.closed
+    finally:
+        workspace.close()
+
+
+def test_queued_case_rechecks_snapshot_after_start(saved_run, readers, monkeypatch):
+    workspace = service.open_workspace(saved_run.parent)
+    queued = Event()
+    wait = workspace._wait_for_case_reader
+
+    def wait_for_case(*args):
+        queued.set()
+        wait(*args)
+
+    monkeypatch.setattr(workspace, "_wait_for_case_reader", wait_for_case)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        source = workspace.source({"id": files["shared.yaml"]})
+        workspace.open_file({"id": files[saved_run.name]})
+        request = case_request(workspace)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with workspace._reading():
+                pending = pool.submit(workspace.screen_case, request)
+                assert queued.wait(10)
+                job = workspace.start(
+                    {
+                        "rows": [
+                            {
+                                "id": source["id"],
+                                "revision": source["revision"],
+                                "name": "new",
+                            }
+                        ],
+                    }
+                )
+                assert job["status"] == "running"
+            with pytest.raises(WorkspaceError) as error:
+                pending.result(10)
+            assert error.value.code == "conflict"
+        (reader,) = readers
+        assert reader.closed
     finally:
         workspace.close()
 

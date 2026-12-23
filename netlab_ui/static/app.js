@@ -266,7 +266,7 @@ export function createWorkspace(root, transport, requestedSource) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save", "/screens/case"]);
+  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;
@@ -369,11 +369,7 @@ export function createTransport(token) {
       return requestNow(path, payload, signal);
     }
     return new Promise((resolve, reject) => {
-      // Leaving a Case update drops its waiter, not the server's work. A pick on the
-      // same drawing can take the reply still in flight. A different demand changes the insets.
-      const sameMap = path === "/screens/case" && body.map && reading?.path === path
-        && reading.dispatched && reading.signal?.aborted && reading.payload === payload;
-      const operation = sameMap ? reading : { path, payload, onDispatch, inspection: preview ? id : null };
+      const operation = { path, payload, onDispatch, inspection: preview ? id : null };
       Object.assign(operation, { signal, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) });
       function abort() {
         const index = pendingOperations.indexOf(operation);
@@ -385,7 +381,6 @@ export function createTransport(token) {
         reject(signal.reason);
       }
       signal?.addEventListener("abort", abort, { once: true });
-      if (sameMap) return;
       if ((path === "/open" || path === "/source") && reading?.cancellation) {
         // Opening a different file can proceed as soon as the server releases the reader.
         // Keep later inspections ordered with both in-flight requests.

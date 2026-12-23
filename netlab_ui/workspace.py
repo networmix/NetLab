@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -9,6 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hmac import digest as keyed_digest
 from importlib import import_module
+from json import dumps
 from math import isfinite
 from os import fsencode
 from os.path import join, normpath
@@ -43,6 +46,7 @@ MAX_INPUTS = 64
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 _SCREEN_READERS = 3
+_CASE_WAIT_POLL = 0.1
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
 _AUXILIARY_ROLES = ("inputs", "libraries", "results")
 _AUXILIARY = frozenset(_AUXILIARY_ROLES)
@@ -72,8 +76,10 @@ def _busy() -> WorkspaceError:
     )
 
 
-def _check_cancelled(stop: Event) -> None:
-    if stop.is_set():
+def _check_cancelled(
+    stop: Event | None = None, *, abandoned: Callable[[], bool] | None = None
+) -> None:
+    if (stop is not None and stop.is_set()) or (abandoned is not None and abandoned()):
         raise WorkspaceError(
             "The operation was cancelled.", code="cancelled", status=409
         )
@@ -263,6 +269,7 @@ class _RunSession:
     reader: RunReader
     summary: dict
     revision: str
+    last_map: tuple[str, dict] | None = None
 
 
 @dataclass
@@ -351,6 +358,8 @@ class Workspace:
         self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
+        self._reader_changed = Condition(self._changed)
+        self._waiting_cases: deque[_Inspection] = deque()
         self._run_session: _RunSession | None = None
         self._project: ProjectFiles
         self._name = ""
@@ -516,8 +525,35 @@ class Workspace:
         if session is not None:
             session.reader.close()
 
+    def _release_reader(self) -> None:
+        with self._reader_changed:
+            self._reader.release()
+            self._reader_changed.notify_all()
+
+    def _wait_for_case_reader(
+        self, inspection: _Inspection, abandoned: Callable[[], bool] | None
+    ) -> None:
+        self._waiting_cases.append(inspection)
+        try:
+            while True:
+                if self._closing.is_set():
+                    raise _busy()
+                _check_cancelled(inspection.stop, abandoned=abandoned)
+                if self._waiting_cases[0] is inspection and self._reader.acquire(False):
+                    return
+                self._reader_changed.wait(_CASE_WAIT_POLL if abandoned else None)
+        finally:
+            self._waiting_cases.remove(inspection)
+            self._reader_changed.notify_all()
+
     @contextmanager
-    def _reading(self, operation: object = None):
+    def _reading(
+        self,
+        operation: object = None,
+        *,
+        wait_for_case: bool = False,
+        abandoned: Callable[[], bool] | None = None,
+    ):
         key = None if operation is None else _text(operation, limit=64)
         inspection = _Inspection(key)
         with self._changed:
@@ -527,7 +563,9 @@ class Workspace:
                 del self._cancelled_inspections[key]
                 inspection.stop.set()
             _check_cancelled(inspection.stop)
-            if not self._reader.acquire(blocking=False):
+            if wait_for_case:
+                self._wait_for_case_reader(inspection, abandoned)
+            elif not self._reader.acquire(blocking=False):
                 raise _busy()
             self._inspection = inspection
         try:
@@ -535,7 +573,7 @@ class Workspace:
         finally:
             with self._changed:
                 self._inspection = None
-                self._reader.release()
+                self._release_reader()
                 inspection.finished.set()
 
     def cancel_inspection(self, body: object) -> dict:
@@ -596,14 +634,22 @@ class Workspace:
         parent: tuple[int, int],
         revision: str | None = None,
         cancellation: object = None,
+        *,
+        case_check: Callable[[], None] | None = None,
+        abandoned: Callable[[], bool] | None = None,
     ):
         """Give the reader of one record, checked before and after its use."""
         from ._inspection import RunReader
 
-        with self._reading(cancellation) as stop:
+        with self._reading(
+            cancellation, wait_for_case=case_check is not None, abandoned=abandoned
+        ) as stop:
+            with self._changed:
+                if case_check is not None:
+                    case_check()
+                job = self._job
             try:
                 with self._changed:
-                    job = self._job
                     self._check_run_grant(project, job)
                     artifact = self._artifact(project, path)
                     if artifact.parent != parent:
@@ -802,13 +848,20 @@ class Workspace:
                 return
             self._screen_rows[artifact] = row
 
-    def _screen_view(self, action: str, body: object) -> dict:
+    def _screen_view(
+        self,
+        action: str,
+        body: object,
+        *,
+        abandoned: Callable[[], bool] | None = None,
+    ) -> dict:
         from netlab.views import check_screen_request
 
         try:
             request = check_screen_request(action, body)
         except ValueError as error:
             raise WorkspaceError(str(error)) from error
+        _check_cancelled(abandoned=abandoned)
         revision = request["ref"]["record_revision"] if action == "case" else None
         while True:
             with self._changed, self._progress:
@@ -834,15 +887,26 @@ class Workspace:
                 or not reader.is_alive()
             ):
                 break
-            reader.join()
+            while reader.is_alive():
+                _check_cancelled(abandoned=abandoned)
+                reader.join(_CASE_WAIT_POLL if abandoned else None)
         archived = state is previous
+
+        def check_current() -> None:
+            if project is not self._project or (
+                previous is not self._screen_previous
+                if archived
+                else screen_plan is not self._screen_plan or job is not self._job
+            ):
+                raise WorkspaceError("Records changed", code="conflict", status=409)
+
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
             if archived:
                 self._check_screen_artifacts(project, state)
         if action == "case":
-            reply = self._screen_case(project, request, state)
+            reply = self._screen_case(project, request, state, check_current, abandoned)
         elif action == "study" and request.get("page") is not None:
             reply = self._screen_failure_page(request, state)
         else:
@@ -870,12 +934,7 @@ class Workspace:
                 memory=SCREEN_MEMORY,
             )
         with self._changed:
-            if project is not self._project or (
-                previous is not self._screen_previous
-                if archived
-                else screen_plan is not self._screen_plan or job is not self._job
-            ):
-                raise WorkspaceError("Records changed", code="conflict", status=409)
+            check_current()
             self._check_screen_artifacts(project, state)
             if not archived and state.summaries and "page" not in request:
                 self._screen_current = state
@@ -890,7 +949,10 @@ class Workspace:
                         if row["revision"] == request["ref"]["record_revision"]
                     ]
                 fact = next(iter(records))["source"]
-                reply["source"]["id"] = self._study_source_id(project, fact["path"])
+                reply["source"] = {
+                    **reply["source"],
+                    "id": self._study_source_id(project, fact["path"]),
+                }
         return reply
 
     def _screen_failure_page(self, request: dict, state: _ScreenState) -> dict:
@@ -1113,7 +1175,12 @@ class Workspace:
         return None
 
     def _screen_case(
-        self, project: ProjectFiles, request: dict, state: _ScreenState
+        self,
+        project: ProjectFiles,
+        request: dict,
+        state: _ScreenState,
+        check_current: Callable[[], None],
+        abandoned: Callable[[], bool] | None,
     ) -> dict:
         from netlab.views import prepare_case_screen
 
@@ -1133,13 +1200,33 @@ class Workspace:
             report=state.report,
         )
         with self._run_reader(
-            project, artifact.relative, artifact.parent, digest
+            project,
+            artifact.relative,
+            artifact.parent,
+            digest,
+            case_check=check_current,
+            abandoned=abandoned,
         ) as session:
-            result = session.reader.case(options)
+            # A new selection can still need the drawing its predecessor started.
+            # Retain one drawing for the open record, including across facts reads.
+            drawing = (
+                dumps(options, allow_nan=False, separators=(",", ":"))
+                if options.get("map", True) and not options.get("loads")
+                else None
+            )
+            last_map = session.last_map
+            if last_map is not None and drawing == last_map[0]:
+                result = last_map[1]
+            else:
+                result = session.reader.case(options)
+                if drawing is not None and "map" in result:
+                    session.last_map = drawing, result
         return {**result, "progress": state.progress}
 
-    def screen_case(self, body: object) -> dict:
-        return self._screen_view("case", body)
+    def screen_case(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict:
+        return self._screen_view("case", body, abandoned=abandoned)
 
     def screen_study(self, body: object) -> dict:
         return self._screen_view("study", body)
@@ -1509,7 +1596,7 @@ class Workspace:
                 view = self._source_view(item["id"], entry, data, digest(data))
                 return {**view, "study": study}
         finally:
-            self._reader.release()
+            self._release_reader()
 
     def _require_idle(self) -> None:
         with self._progress:
@@ -1557,7 +1644,7 @@ class Workspace:
                 )
                 self._launch(jobs, authorized, demo.report, BUILD_SECONDS, None)
         finally:
-            self._reader.release()
+            self._release_reader()
 
     def _start_study(self, body: object) -> dict:
         """Run every row a study file declares, with the readings it selects."""
@@ -1947,6 +2034,7 @@ class Workspace:
             if self._closing.is_set():
                 return
             self._closing.set()
+            self._reader_changed.notify_all()
             if self._inspection is not None:
                 self._inspection.stop.set()
             if self._job is not None:
