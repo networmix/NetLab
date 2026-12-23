@@ -5,7 +5,7 @@ import { heldTransport, settle } from "./client_page.mjs";
 const [modules, recorded] = process.argv.slice(2);
 const { createWorkspace } = await import(`${modules}/app.js`);
 const { mount } = await import(`${modules}/cases.js`);
-const { project, row, cases, opened, sites } = JSON.parse(readFileSync(recorded, "utf8"));
+const { project, row, cases, opened, views } = JSON.parse(readFileSync(recorded, "utf8"));
 const main = document.querySelector("#workspace-main");
 const quiet = { id: "project", label: "Project", mount() {} };
 const change = control => control.dispatchEvent(new Event("change"));
@@ -18,7 +18,7 @@ function open(views, transport) {
 
 function explorer() {
   const transport = heldTransport(path => path.startsWith("/rows/") ? row
-    : { "/cases": cases, "/case": opened, "/sites": sites, "/project": project }[path]);
+    : { "/cases": cases, "/case": opened, "/sites": views[opened.ref.offset], "/project": project }[path]);
   let context;
   open([{ id: "cases", label: "Case", mount: (root, given) => mount(root, context = given) }], transport).navigate("cases");
   return { transport, context };

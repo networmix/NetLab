@@ -109,7 +109,10 @@ export function createSiteMap({ signal, read, onSelect }) {
   const legend = element("div", { class: "case-muted" });
   const root = element("details", { class: "site-map" }, summary, message,
     element("div", { class: "site-tools" }, picker, ...zoom), canvas, legend, facts);
+  // The case that a person asked for, and the one that the section shows; while they differ, it shows nothing.
   let view, wanted, loaded, request, selected, touched = false;
+  // What stays from case to case: the map of a run, and the sites that the selection and the camera belong to.
+  let known, drawn;
   let camera = { x: 0, y: 0, scale: 1 };
   // The part of the drawing that only moves with the camera, and what it was drawn for.
   let ground;
@@ -120,6 +123,7 @@ export function createSiteMap({ signal, read, onSelect }) {
   function select(key) {
     selected = key;
     picker.value = key ?? "";
+    if (!view) return;
     if (picker.selectedIndex < 0) picker.value = "";
     ground = undefined;
     draw();
@@ -347,8 +351,16 @@ export function createSiteMap({ signal, read, onSelect }) {
     legend.replaceChildren(element("p", {}, text.join(" ")));
   }
 
+  // Facts, buttons and drawing of one case would pass for those of the next.
+  function empty() {
+    view = loaded = ground = undefined;
+    for (const part of [canvas, picker, facts, legend]) part.replaceChildren();
+    canvas.setAttribute("aria-label", "Network by site");
+  }
+
   function fill(next) {
-    const same = JSON.stringify(view?.sites.map(site => site.name)) === JSON.stringify(next.sites.map(site => site.name));
+    const names = JSON.stringify(next.sites.map(site => site.name)), same = names === drawn;
+    drawn = names;
     view = next;
     if (!same) camera = { x: 0, y: 0, scale: 1 };
     if (!same || selected?.startsWith("loss:")) selected = undefined;
@@ -365,7 +377,7 @@ export function createSiteMap({ signal, read, onSelect }) {
 
   async function load() {
     const target = wanted, key = JSON.stringify(target);
-    if (!root.open || !target || loaded?.key === key) return;
+    if (!root.open || !target || loaded === key) return;
     request?.abort();
     const operation = request = new AbortController();
     message.textContent = "Reading sites…";
@@ -373,17 +385,15 @@ export function createSiteMap({ signal, read, onSelect }) {
     root.setAttribute("aria-busy", "true");
     try {
       // The map under the network is the same for every case of a run.
-      const known = loaded && loaded.row === target.row ? view.map : undefined;
-      const next = await read(target, !known, operation.signal);
+      const map = known?.row === target.row ? known.map : undefined;
+      const next = await read(target, !map, operation.signal);
       if (operation.signal.aborted || !next) return;
-      loaded = { key, row: target.row };
+      loaded = key;
+      known = { row: target.row, map: map ?? next.map };
       message.hidden = true;
-      fill({ ...next, map: next.map ?? known });
+      fill({ ...next, map: known.map });
     } catch (error) {
       if (operation.signal.aborted) return;
-      // The drawing of another case would pass for this one.
-      view = loaded = undefined;
-      for (const part of [canvas, picker, facts, legend]) part.replaceChildren();
       message.replaceChildren(error.message, issueDetails(error.issues));
     } finally {
       if (request === operation) root.removeAttribute("aria-busy");
@@ -421,6 +431,7 @@ export function createSiteMap({ signal, read, onSelect }) {
     // Shows a case. The section opens by itself when asked, until the person opens or closes it.
     show(target, open) {
       wanted = target;
+      if (loaded !== JSON.stringify(target)) empty();
       if (!touched) root.open = open;
       load();
     },
@@ -432,7 +443,9 @@ export function createSiteMap({ signal, read, onSelect }) {
     clear() {
       request?.abort();
       root.removeAttribute("aria-busy");
+      message.hidden = true;
       wanted = undefined;
+      empty();
     },
   };
 }

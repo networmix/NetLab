@@ -113,6 +113,7 @@ page.append(body);
 // Every workspace of a run adds its own listener to the one window.
 setMaxListeners(0);
 globalThis.Element = PageElement;
+globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.window = Object.assign(new EventTarget(), {
   location: { hash: "" }, sessionStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }),
 });
