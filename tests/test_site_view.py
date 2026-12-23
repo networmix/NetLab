@@ -292,3 +292,125 @@ def test_a_city_keeps_what_goes_to_several_of_its_sites_at_once(tmp_path):
         assert whole == shared + sites["city/one"] + sites["city/two"]
         assert city["text"][1].startswith("of these, to several of its sites at once")
         assert view["losses"]["several"] is None
+
+
+def test_a_city_with_a_failure_inside_is_open_at_once(explorer):
+    offset = _view(explorer, "ab · a[1] ↔ b")[0]["ref"]["offset"]
+    view = explorer.sites("q", offset, with_map=True, demand="long")
+    (inset,) = view["insets"]
+    assert view["insets_total"] == 1
+    assert view["unit"] == "Gb/s"
+    assert (inset["ref"], inset["name"]) == ({"kind": "city", "id": 0}, "city")
+    assert [part["label"] for part in inset["parts"]] == ["a", "b"]
+    (bundle,) = inset["bundles"]
+    assert (bundle["ends"], bundle["state"]) == ([0, 1], "reduced")
+    assert (bundle["links"], bundle["capacity"]) == (2, 200)
+    # The demand starts in the site a, and its ends are named although it is healthy.
+    assert [part["ends"] for part in inset["parts"]] == [["from"], []]
+    assert [end["name"] for end in view["demand"]["from"]] == ["city/a"]
+    assert [end["name"] for end in view["demand"]["to"]] == ["far"]
+    quiet = explorer.sites("q", _view(explorer, "bf")[0]["ref"]["offset"])
+    assert (quiet["insets"], quiet["insets_total"], quiet["demand"]) == ([], 0, None)
+
+
+def test_a_request_opens_a_site_down_to_its_nodes(explorer):
+    site = {"kind": "physical", "id": "city/a"}
+    offset = _view(explorer, "bf")[0]["ref"]["offset"]
+    (inset,) = explorer.sites("q", offset, opened=[site])["insets"]
+    assert inset["city"] == 0
+    assert [part["name"] for part in inset["parts"]] == ["a[1]", "a[2]"]
+    assert inset["text"] == ["1 link"]
+    assert (
+        explorer.sites(
+            "q", _view(explorer, "ab · a[1] ↔ b")[0]["ref"]["offset"], opened=[]
+        )["insets"]
+        == []
+    )
+    for wrong in ([{"kind": "city", "id": 9}], [{"kind": "node", "id": "none"}], "a"):
+        with pytest.raises(ValueError, match="open"):
+            explorer.sites("q", offset, opened=wrong)
+    with pytest.raises(ValueError, match="no demand 'none'"):
+        explorer.sites("q", offset, demand="none")
+
+
+def test_objects_say_what_the_case_did_to_them(explorer):
+    offset = _view(explorer, "bf")[0]["ref"]["offset"]
+    (row,) = explorer.objects("q", offset, down=True)["items"]
+    assert row["text"] == ["down"]
+    rows = explorer.objects("q", offset, kind="wire")["items"]
+    assert sum(bool(row["text"]) for row in rows) == 1
+
+
+FABRICS = """\
+units: {rate: Gb/s}
+network:
+  nodes:
+    left: {nodes: {rack: {count: 3}, plane: {count: 2}, spine: {}}}
+    right: {nodes: {rack: {count: 2}, plane: {}}}
+  links:
+    a: {ends: [/left/rack, /left/plane], capacity: 100}
+    b: {ends: [/left/plane, /left/spine], capacity: 100}
+    c: {ends: [/right/rack, /right/plane], capacity: 100}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  l: {source: '/left/rack[1]', destination: '/left/rack[2]', rate: 10}
+  r: {source: '/right/rack[1]', destination: '/right/rack[2]', rate: 10}
+questions:
+  q: {type: placement, demands: l}
+"""
+
+
+def test_a_network_without_coordinates_stands_in_rows(tmp_path):
+    source, path = tmp_path / "fabrics.yaml", tmp_path / "fabrics.run.json"
+    source.write_text(FABRICS, encoding="utf-8")
+    run_jobs((ModelJob("fabrics", source, path, workers=1),))
+    view = RunExplorer(read_run(path)).sites("q", 0, with_map=True)
+    # The question asks nothing of the right fabric, so only the left one is drawn.
+    names = [site["name"] for site in view["sites"]]
+    if names == ["left"]:
+        (inset,) = view["insets"]
+        rows = {part["label"]: part["row"] for part in inset["parts"]}
+    else:
+        rows = {
+            name.split("/")[-1]: site["row"]
+            for name, site in zip(names, view["sites"], strict=True)
+        }
+    assert rows == {
+        "rack[1]": 0,
+        "rack[2]": 0,
+        "rack[3]": 2,
+        "plane[1]": 1,
+        "plane[2]": 1,
+        "spine": 2,
+    }
+    assert "of other networks, without its demands" in view["text"][-1]
+
+
+def test_a_bounded_drawing_keeps_the_links_of_the_demand_ends(tmp_path, monkeypatch):
+    model = """\
+units: {rate: Gb/s}
+network:
+  nodes: {a: {}, b: {}, c: {}, d: {}, z: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+    bc: {ends: [b, c], capacity: 10}
+    cd: {ends: [c, d], capacity: 10}
+    dz: {ends: [d, z], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  only: {source: d, destination: z, rate: 1}
+failures:
+  cut: {links: ab, any: 1}
+questions:
+  q: {type: placement, demands: only, failures: cut}
+"""
+    source, path = tmp_path / "chain.yaml", tmp_path / "chain.run.json"
+    source.write_text(model, encoding="utf-8")
+    run_jobs((ModelJob("chain", source, path, workers=1),))
+    explorer = RunExplorer(read_run(path))
+    monkeypatch.setattr(site_module, "_MAX_LINES", 2)
+    assert set(_lines(explorer.sites("q", 0))) == {("c", "d"), ("d", "z")}
+    monkeypatch.setattr(site_module, "_MAX_LINES", 3)
+    assert set(_lines(explorer.sites("q", 1))) == {("a", "b"), ("c", "d"), ("d", "z")}

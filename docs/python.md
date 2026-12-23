@@ -530,7 +530,8 @@ cases can share one scale.
 equal-area plane in km to the east and south of its center:
 
 - `routes` are the courses of the links. A part that several links share is one
-  route with their number in `links` and the sum of their `capacity`. `source`
+  route with their number in `links` and the sum of their `capacity`, in the
+  `unit` of the view. `source`
   says what its place rests on: `stated` coordinates, some place `estimated`
   from lengths or `unplaced`, or `straight` when nothing says how the links run.
   The position of a route in this list is its number in `lines` and in the
@@ -597,6 +598,24 @@ A place without coordinates is estimated from the elements that lead to it:
 With the map, `breaks` of a case says where each failed thing stands, and
 `routes` which routes lost capacity.
 
+##### Inside a city or a site
+
+`insets` show what stands inside a place: its `parts`, the sites of a city or
+the nodes of a site, and the `bundles` of links between them. `opened` names the
+places by `ref`, a city as `{"kind": "city", "id": 3}` by its position in
+`cities`. Without `opened` these are up to four places with a failure inside,
+the greatest loss first; `insets_total` counts them all. `demand` names a demand
+whose ends are given in `demand` and marked in the parts, even if it lost
+nothing:
+
+```python
+view = explorer.sites(question, offset, demand="east", opened=[{"kind": "city", "id": 3}])
+```
+
+Without coordinates, sites and parts have a `row`: how many links they are from
+the nearest end of a demand, within their `network`. Networks that the demands
+of the question do not use are left out and counted in `text`.
+
 The lists of a site, a line and a route are short. `objects()` pages them in
 full, with the state of each link and the `effects` on the direction from each
 of its `ends`:
@@ -607,6 +626,19 @@ over = explorer.objects(question, offset, route=0)
 a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
 between = explorer.objects(question, offset, sites=[a, b])
 inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
+```
+
+For a run in time, `sites_at(question, study, run, instant)` returns the same
+view with its map. The events up to that instant say what is down or drained,
+and the recorded delivery says what arrived. The largest loss within the run
+scales the losses. `objects_at` takes the same address and pages the objects
+with the state that they have then:
+
+```python
+from fractions import Fraction
+
+then = explorer.sites_at("timed", 0, 0, Fraction(3, 2))
+down = explorer.objects_at("timed", 0, 0, Fraction(3, 2), down=True)
 ```
 
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
@@ -680,7 +712,7 @@ observation's bounds. `loss.after` reports loss only for an immediately
 adjacent interval without active causes or failed elements. Without such
 an interval, its value is `null`. `recovery` reports the measured return to
 full delivery at the same offer and excused rate within the matching regime
-or that adjacent interval. The record's Timeline remains available independently.
+or that adjacent interval. `timeline_view` reads the record independently.
 
 When working with typed topology directly, keep `base = topology(model)`
 and use `base.with_case(case)` for cases from the same model instance.

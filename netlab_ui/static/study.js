@@ -1,0 +1,317 @@
+// The study screen: a row per variant, the distribution of one metric over the draws, what moves draws past
+// the limit, and which failures take part. Every number and sentence comes from the answer; the screen holds
+// only the choice, and the choice lives in the link.
+import { dataTable } from "./data-table.js";
+import { distributionChart, limitText, typedLimit } from "./distribution.js";
+import { chooser, element, issueDetails, redraw } from "./dom.js";
+import { absent, nameText, quantityText, unitText } from "./quantity.js";
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const weights = {
+  occurrences: { share: "Share of draws", many: "draws", display: "number" },
+  chance: { share: "Probability", many: "of the probability", display: "percent" },
+};
+// Beyond this many variants the breakdown keeps the baseline and the selected one.
+const sideBySide = 5;
+const firstRows = 8;
+const pollEvery = 2000;
+
+export function mount(outlet, context) {
+  const tables = element("a", { class: "action" }, "Tables");
+  let everyParticipant;
+
+  async function update(state, signal) {
+    const { variant, ...choice } = state;
+    const answer = await context.request("study", { selection: {}, ...choice }, signal);
+    if (answer.open_case) {
+      context.go("case", { snapshot: answer.snapshot, ref: answer.open_case }, { replace: true });
+      return;
+    }
+    context.crumbs(answer.title);
+    tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
+    draw(state, answer);
+    if (answer.progress.running) context.again(pollEvery);
+  }
+
+  function draw(state, answer) {
+    const { variants, distribution, participants } = answer;
+    const base = variants.find(item => item.baseline);
+    const selected = [state.variant, participants.focus?.variant].map(key => variants.find(item => same(item.key, key)))
+      .find(item => item && item !== base) ?? variants.find(item => item !== base) ?? base;
+    const tone = item => item === selected && item !== base ? "selected" : item === base || variants.length === 1 ? "baseline" : "other";
+    const view = { state, answer, variants, base, selected, tone };
+    const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
+      : distribution?.series.length ? [curves(view), breakdown(view)] : [];
+    redraw(outlet, choices(view), progress(view), summary(view), claims(answer),
+      lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
+      lower.length > 1 ? involved(view) : "",
+      answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
+        element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
+  }
+
+  // What the author claimed of this study, with the verdict the answer gives.
+  function claims(answer) {
+    if (!answer.claims.length) return "";
+    return element("ul", { class: "study-claims", "aria-label": "Claims" },
+      ...answer.claims.map(item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`)));
+  }
+
+  // The question, the filters by an axis of a large study and nothing where there is nothing to choose.
+  function choices({ state, answer }) {
+    const controls = [];
+    if (answer.choices.length > 1) {
+      controls.push(chooser("Question", "question", answer.choices.map((item, index) => [index, item.label]),
+        answer.choices.findIndex(item => ["question", "study", "state"].every(key => same(item[key], answer.selection[key]))),
+        index => {
+          const { label, ...selection } = answer.choices[index];
+          context.change({ selection, metric: undefined, limits: undefined, limit: undefined, focus: undefined, variant: undefined });
+        }));
+    }
+    const filtered = state.selection?.coordinates ?? {};
+    for (const axis of answer.axes) {
+      if (axis.values.length < 2 || answer.axes.length < 2) continue;
+      controls.push(chooser(axis.label, `axis:${axis.key}`, ["All", ...axis.values.map(nameText)].map((text, index) => [index, text]),
+        1 + axis.values.findIndex(value => filtered[axis.key]?.some(item => same(item, value))),
+        index => {
+          const { [axis.key]: previous, ...coordinates } = filtered;
+          if (Number(index)) coordinates[axis.key] = [axis.values[index - 1]];
+          context.change({ selection: { ...answer.selection, coordinates }, focus: undefined });
+        }));
+    }
+    return controls.length ? element("div", { class: "screen-controls" }, ...controls) : "";
+  }
+
+  function progress({ answer, variants }) {
+    const { ready, total, running } = answer.progress;
+    const parts = [];
+    if (ready < total) {
+      parts.push(element("p", { role: "status" }, `${ready} of ${total} rows ready${running ? ", the rest are being computed" : ""}`));
+    }
+    for (const [key, one, many] of [["issues", "problem", "problems"], ["warnings", "warning", "warnings"]]) {
+      const found = variants.filter(item => item[key].length);
+      const count = found.reduce((sum, item) => sum + item[key].length, 0);
+      if (!count) continue;
+      parts.push(element("details", {}, element("summary", { "data-focus": key }, `${count} ${count === 1 ? one : many}`),
+        ...found.map(item => element("div", {}, element("h3", {}, item.label), issueDetails(item[key])))));
+    }
+    return parts.length ? element("div", { class: "study-progress" }, ...parts) : "";
+  }
+
+  function summary(view) {
+    const { state, answer, variants, base, selected, tone } = view;
+    const shown = answer.distribution?.metric ?? state.metric ?? answer.metrics[0]?.key;
+    const columns = [{ key: "variant", label: answer.axis_label ?? "Variant", kind: "dimension" }];
+    function add(column, choice, current, value) {
+      const control = element("button", { type: "button", "data-focus": `metric:${column.key}`, "aria-pressed": String(current) },
+        element("span", {}, column.label), column.note ? element("small", {}, column.note) : "");
+      control.addEventListener("click", () => context.change({ limit: undefined, ...choice, focus: undefined }));
+      columns.push({ kind: "metric", ...column, control, value, current });
+    }
+    for (const metric of answer.metrics) {
+      add({ key: metric.key, label: metric.label, note: [metric.note, unitText(metric.unit)].filter(Boolean).join(", "),
+        display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
+      item => item.values[metric.key] ?? {});
+    }
+    const kinds = [...new Set(variants.flatMap(item => item.within.map(entry => entry.weight_kind)))];
+    for (const kind of kinds) {
+      const note = kinds.length > 1 ? weights[kind]?.share ?? kind : answer.pooled;
+      const within = item => item.within.find(entry => entry.weight_kind === kind);
+      const reading = found => ({ value: found?.share, table_query: found?.table_query });
+      answer.limits.forEach((limit, index) => add({ key: `limit:${index}:${kind}`, label: limit.label, note, display: "percent" },
+        { metric: limit.metric, limit: index }, answer.distribution?.limit === index, item => reading(within(item)?.limits[index])));
+      if (answer.limits.length > 1) {
+        columns.push({ key: `joint:${kind}`, label: "Within every limit", note, kind: "metric", display: "percent",
+          value: item => reading(within(item)?.joint) });
+      }
+    }
+    const rows = variants.map(item => ({
+      id: item.key, item, variant: item.label, current: item === selected && variants.length > 1,
+      ...Object.fromEntries(columns.slice(1).map(column => [column.key, column.value(item).value])),
+    }));
+    return dataTable({ label: "Variants", columns, rows, className: "study-summary", cell(row, column) {
+      const { item } = row;
+      if (column.key === "variant") {
+        const swatch = element("span", { class: "study-swatch", "data-tone": tone(item), "aria-hidden": "true" });
+        const name = item === base && variants.length > 1 ? `${item.label} · baseline` : item.label;
+        const note = item.rows.ready < item.rows.total ? `${item.rows.ready} of ${item.rows.total} rows` : undefined;
+        if (item === base) return { control: element("span", {}, swatch, name), note };
+        const control = element("button", { type: "button", class: "study-variant", "data-focus": `variant:${JSON.stringify(item.key)}`,
+          "aria-pressed": String(item === selected) }, swatch, name);
+        control.addEventListener("click", () => {
+          // The same kind of failure when this variant has it; otherwise the answer picks its most frequent one.
+          const kinds = answer.participants.focus?.kinds;
+          const has = answer.failure_kinds.some(found => same(found.variant, item.key) && same(found.kinds, kinds));
+          context.change({ variant: item.key, focus: { variant: item.key, ...has ? { kinds } : {} } });
+        });
+        return { control, note };
+      }
+      const { ratio, interval, pairs, table_query: query } = column.value(item);
+      const note = ratio && [
+        `×${quantityText(ratio, "ratio").slice(0, -1)}`,
+        interval ? `[${[interval.low, interval.high].map(end => quantityText(end, "ratio").slice(0, -1)).join("; ")}]` : "",
+        pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
+      ].filter(Boolean).join(" ");
+      return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, current: column.current };
+    } });
+  }
+
+  function curves({ answer, variants, tone }) {
+    const { distribution, limits } = answer;
+    const limit = limits[distribution.limit];
+    function setLimit(exact) {
+      const next = limits.map(({ metric, op, exact, unit }) => ({ metric, op, exact, unit }));
+      const at = limit ? distribution.limit : next.length;
+      next.splice(at, limit ? 1 : 0, ...exact
+        ? [{ metric: distribution.metric, op: distribution.curve === "above" ? "le" : "ge", exact, unit: distribution.unit }] : []);
+      context.change({ limits: next, limit: exact ? at : undefined, focus: undefined }, { replace: true });
+    }
+    const kinds = [...new Set(distribution.series.map(item => item.weight_kind))];
+    const seeds = new Set(distribution.series.filter(item => item.seed != null).map(item => JSON.stringify(item.seed)));
+    const value = limit?.approx;
+    const field = element("input", { type: "text", inputmode: "decimal", size: "7", autocomplete: "off", "data-focus": "limit-text",
+      value: limit ? limitText(value, distribution.display) : "", placeholder: "none", "aria-describedby": "limit-error" });
+    const error = element("span", { id: "limit-error", class: "screen-error" });
+    field.addEventListener("change", () => {
+      field.dataset.sent = field.value;
+      const exact = typedLimit(field.value, distribution.display);
+      error.textContent = field.value.trim() && !exact ? "Write a plain number" : "";
+      if (!error.textContent) setLimit(field.value.trim() ? exact : null);
+    });
+    const unit = distribution.display === "percent" ? "%" : distribution.display === "ratio" ? "×" : unitText(distribution.unit);
+    return element("section", { "aria-label": distribution.label },
+      element("div", { class: "study-head" },
+        element("h2", {}, [distribution.label, unitText(distribution.unit)].filter(Boolean).join(", ")),
+        element("label", {}, "Limit ", field, ` ${unit}`), error),
+      element("p", { class: "screen-note" }, [
+        distribution.curve === "above" ? "Share above each value." : "Share at or above each value.",
+        seeds.size > 1 ? `Thin lines are the ${seeds.size} seeds.` : "", "Drag to set the limit.",
+      ].filter(Boolean).join(" ")),
+      ...kinds.map(kind => {
+        const drawn = distribution.series.filter(item => item.weight_kind === kind).map(item => ({
+          ...item, thin: item.seed != null, tone: tone(variants.find(variant => same(variant.key, item.variant))),
+        })).filter(item => !item.thin || item.tone !== "other" && seeds.size > 1);
+        const missing = drawn.filter(item => !item.thin && item.tone !== "other" && item.unmeasured_share?.approx);
+        return element("div", {},
+          kinds.length > 1 ? element("h3", {}, weights[kind]?.share ?? kind) : "",
+          distributionChart({ distribution, series: drawn, limit: value, onLimit: setLimit }),
+          ...missing.map(item => element("p", { class: "screen-note" },
+            `${nameText(variants.find(variant => same(variant.key, item.variant)).label)}: no reading in ${quantityText(item.unmeasured_share, "percent")}`)));
+      }));
+  }
+
+  const beside = ({ variants, base, selected }) => variants.length <= sideBySide ? variants : [...new Set([base, selected])].filter(Boolean);
+
+  function breakdown(view) {
+    const { answer, tone } = view;
+    const { distribution, failure_kinds: found, participants } = answer;
+    const shown = beside(view);
+    const total = item => distribution.series.find(series => series.seed == null && same(series.variant, item.key))?.past;
+    const kinds = [];
+    for (const { kinds: key, label } of found) if (!kinds.some(item => same(item.key, key))) kinds.push({ key, label });
+    const cells = kinds.map(kind => shown.map(item => found.find(row => same(row.variant, item.key) && same(row.kinds, kind.key))));
+    const longest = Math.max(...cells.flat().map(row => row?.share.approx ?? 0), 0) || 1;
+    const columns = [{ key: "kind", label: "Failure", kind: "dimension" },
+      ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
+    const zero = { exact: "0/1", approx: 0, unit: null };
+    const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
+      ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
+        (absent(total(item)?.share) ? undefined : zero)])) }));
+    const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
+      footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
+      cell(row, column, index) {
+        if (!index) return {};
+        const item = shown[index - 1];
+        if (row.id === "all") {
+          const query = total(item)?.table_query;
+          return { href: query && context.link("tables", query) };
+        }
+        const cell = cells[row.id][index - 1];
+        const current = same(participants.focus, { variant: item.key, kinds: row.key });
+        if (!cell) return { current };
+        const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current),
+          "aria-label": `${row.kind}, ${item.label}: ${quantityText(cell.share, "percent")}`, "data-focus": `kind:${row.id}:${JSON.stringify(item.key)}` }, quantityText(cell.share, "percent"));
+        control.addEventListener("click", () => context.change({ focus: { variant: item.key, kinds: row.key },
+          ...tone(item) === "baseline" ? {} : { variant: item.key } }));
+        return { control, bar: cell.share.approx / longest, tone: tone(item), current };
+      } });
+    return element("section", { "aria-label": "Failure kinds" }, element("h2", {}, distribution.past.label),
+      // Without a limit the breakdown is about lost traffic, which only these two curves show.
+      distribution.limit != null || ["delivery", "loss"].includes(distribution.metric) ? ""
+        : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
+      element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
+      rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
+        ? "No measured draws match." : "The readings for this breakdown are unavailable."));
+  }
+
+  function involved({ state, answer }) {
+    const { participants } = answer;
+    if (participants.status === "unavailable") {
+      return participants.reason ? element("p", { class: "screen-note" }, `Failures involved: ${participants.message ?? participants.reason}`) : "";
+    }
+    const kind = weights[answer.distribution.series[0].weight_kind];
+    const display = kind?.display ?? "number";
+    const all = same(everyParticipant, participants.focus);
+    const rows = (all ? participants.rows : participants.rows.slice(0, firstRows)).map(row => ({ ...row, id: row.key, worst_value: row.worst?.value }));
+    const columns = [
+      { key: "label", label: "Failed", kind: "dimension" },
+      { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
+      { key: "alone", label: "Alone", kind: "metric", display },
+      { key: "with_others", label: "With others", kind: "metric", display },
+      { key: "past_share", label: "Of all its failures", kind: "metric", display: "percent" },
+      { key: "worst_value", label: "Worst", kind: "metric", display: answer.distribution.display },
+      { key: "case", label: "Case", kind: "dimension" },
+    ];
+    const more = element("button", { class: "action", type: "button", "data-focus": "participants" }, `Show all ${participants.rows.length}`);
+    more.addEventListener("click", () => {
+      everyParticipant = participants.focus;
+      draw(state, answer);
+    });
+    return element("section", { class: "study-involved", "aria-label": "Failures involved" },
+      element("h2", {}, `Failures involved · ${participants.label}`),
+      participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
+        `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
+      rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
+        if (column.key === "past_share") return { note: `of ${quantityText(row.exposed, display)}` };
+        if (column.key !== "case" || !row.worst) return {};
+        return { control: element("a", { href: context.link("case", { snapshot: answer.snapshot, ref: row.worst.case_ref }) }, row.worst.label) };
+      } }) : element("p", {}, "No failure takes part."),
+      participants.rows.length > rows.length ? more : "");
+  }
+
+  function composition(view) {
+    const { answer, tone } = view;
+    const { runs, metric } = answer.cost;
+    const shown = beside(view);
+    const { label, display, unit } = answer.metrics.find(item => item.key === metric);
+    const chosen = shown.map(item => runs.find(run => same(run.variant, item.key)));
+    const parts = [];
+    for (const run of chosen) for (const part of run?.parts ?? []) if (!parts.some(item => item.key === part.key)) parts.push(part);
+    const value = (index, key) => chosen[index]?.parts?.find(part => part.key === key)?.value;
+    const longest = Math.max(...parts.flatMap(part => shown.map((_, index) => value(index, part.key)?.approx ?? 0)), 0) || 1;
+    const columns = [{ key: "part", label: "Part", kind: "dimension" },
+      ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display,
+        note: chosen[index]?.seed == null ? undefined : `seed ${nameText(chosen[index].seed)}` }))];
+    const rows = parts.map(part => ({ id: part.key, part: part.label,
+      ...Object.fromEntries(shown.map((_, index) => [`v${index}`, value(index, part.key)])) }));
+    return element("section", { class: "study-cost", "aria-label": "Composition" },
+      element("h2", {}, unit ? `${label}, ${unitText(unit)}` : label),
+      element("p", { class: "screen-note" }, "The parts of the run whose total is the median."),
+      dataTable({ label: "Composition", columns, rows, className: "study-kinds",
+        footer: { id: "all", part: "All", ...Object.fromEntries(shown.map((_, index) => [`v${index}`, chosen[index]?.total])) },
+        cell(row, column, index) {
+          if (!index) return {};
+          if (row.id === "all") {
+            const query = chosen[index - 1]?.table_query;
+            return { href: query && context.link("tables", query) };
+          }
+          const part = value(index - 1, row.id);
+          return part ? { bar: part.approx / longest, tone: tone(shown[index - 1]) } : {};
+        } }),
+      ...chosen.flatMap((run, index) => run?.bounds ? [element("p", { class: "screen-note" },
+        `${shown[index].label}: the median lies between two runs, `,
+        ...run.bounds.flatMap((bound, position) => [position ? " and " : "",
+          element("a", { href: context.link("tables", bound.table_query) }, `seed ${nameText(bound.seed)}`)]))] : []));
+  }
+
+  return { update, actions: [tables] };
+}

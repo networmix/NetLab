@@ -1,0 +1,596 @@
+"""Study drill-downs use the same checked readings through each screen."""
+
+import csv
+import json
+from dataclasses import replace
+from fractions import Fraction
+from hashlib import sha256
+from io import StringIO
+from pathlib import Path
+
+import pytest
+import yaml
+
+from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
+from netlab._screen_data import pack_summary, unpack_summary
+from netlab._screen_study import ScreenConflict, ScreenStudy
+from netlab.jobs import _publish, _run_job
+from netlab.study_file import read_study_file
+from netlab.views import case_screen_view, study_view, table_view
+
+MODEL = Path(__file__).parent / "data/models/timed_loads.yaml"
+EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
+
+STATIC = """
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10}}
+domains:
+  wan:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: 10}}
+failures: {cable: {links: ab}}
+questions: {placed: {type: placement, demands: d, failures: [cable]}}
+study: {}
+"""
+
+
+def publish_study(root):
+    source = root / "study.yaml"
+    source.write_text(STATIC)
+    plan_input = read_study_file(source, output_dir=root)
+    (planned,) = plan_input.jobs
+    job = replace(planned, workers=1)
+    assert _publish(job, _run_job(job)).status == "completed"
+    return source, job.output, read_run(job.output)
+
+
+@pytest.fixture
+def checked(tmp_path):
+    source, _, run = publish_study(tmp_path)
+    study = ScreenStudy.from_runs([run], report={"bw_levels": [0.95]})
+    selection = {"question": "placed", "study": "cable", "state": []}
+    return source, run, study, selection
+
+
+def test_source_and_exact_table_links_survive_summary_transport(checked):
+    source, run, study, selection = checked
+    (row,) = study.rows
+    wire = json.loads(json.dumps(pack_summary(row)))
+    assert unpack_summary(wire) == row
+    answer = study_view(study, selection=selection)
+    expected_source = {
+        "id": None,
+        "name": source.name,
+        "sha256": f"sha256:{sha256(source.read_bytes()).hexdigest()}",
+    }
+    assert answer["source"] == expected_source
+    (series,) = answer["distribution"]["series"]
+    assert series["points"][0]["value"]["exact"] == "0/1"
+    assert series["past"]["share"]["exact"] == "1/1"
+    failures = answer["failure_kinds"]
+    assert [(entry["kinds"], entry["share"]["exact"]) for entry in failures] == [
+        (["cable"], "1/1")
+    ]
+    table = table_view(study, **failures[0]["table_query"])
+    assert table["source"] == expected_source
+    assert table["summary"]["weight"] == failures[0]["weight"]
+    (case,) = table["rows"]
+    result = case_screen_view(
+        study,
+        ref=case["case_ref"],
+        snapshot=table["snapshot"],
+        load=lambda _: run,
+        map=False,
+    )
+    assert result["source"] == expected_source
+    assert result["statement"]["lost"]["exact"] == "10/1"
+    assert result["losses"]["rows"][0]["reason"] == "no path"
+    assert result["cases"]["rows"][0]["label"] == "No failure"
+    assert result["cases"]["largest"] == case["case_ref"]
+    assert "map" not in result and "loads" not in result
+    healthy = case_screen_view(
+        study, ref=result["cases"]["rows"][0]["ref"], load=lambda _: run, map=False
+    )
+    assert healthy["statement"]["text"] == "No traffic is lost"
+    assert healthy["losses"]["text"] == "No demand loses traffic"
+    reopened = table_view(study, **result["cases"]["table_query"])
+    assert case["case_ref"] in [row["case_ref"] for row in reopened["rows"]]
+    no_threshold = study_view(study, selection=selection, limits=[])
+    assert no_threshold["limits"] == []
+    assert no_threshold["distribution"]["past"]["label"] == "Draws losing traffic"
+    assert (
+        study_view(
+            ScreenStudy.from_rows([replace(row, source=None)]), selection=selection
+        )["source"]
+        is None
+    )
+
+
+def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
+    _, _, study, selection = checked
+    page = table_view(study, selection=selection, limit=1)
+    lost = next(column for column in page["columns"] if column["key"] == "lost")
+    assert (lost["label"], lost["summary_label"]) == ("Lost", "mean")
+    assert (
+        next(column for column in page["columns"] if column["key"] == "weight")[
+            "summary_label"
+        ]
+        is None
+    )
+    pivot = table_view(study, selection=selection, pivot="kind", value="lost")
+    assert all(column["summary_label"] == "mean" for column in pivot["columns"])
+    assert {column["pivot"]["value"] for column in pivot["columns"]} == {
+        "No failure",
+        "cable",
+    }
+    values = {
+        column["pivot"]["value"]: pivot["rows"][0][column["key"]]
+        for column in pivot["columns"]
+    }
+    assert values["cable"]["exact"] == "10/1"
+    assert "exact" not in values["No failure"]  # Zero probability in this study.
+    csv_text = table_view(study, selection=selection, format="csv")
+    heading, *rows = csv.reader(StringIO(csv_text))
+    assert rows[1][heading.index("lost (Gb/s)")] == "10"
+    assert len(rows) == page["total"] == 2
+    second = table_view(study, selection=selection, cursor=page["next"], limit=1)
+    assert second["rows"][0]["id"] != page["rows"][0]["id"]
+    with pytest.raises(ScreenConflict):
+        table_view(
+            study, selection=selection, cursor=page["next"], sort=[{"key": "lost"}]
+        )
+
+
+def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp_path):
+    source = tmp_path / "half.yaml"
+    source.write_text(
+        STATIC.replace("capacity: 10", "capacity: 5").replace("study: {}\n", "")
+    )
+    job = ModelJob("half", source, tmp_path / "half.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs([run])
+    request = {"selection": {"question": "placed"}, "table": "cases"}
+    table = table_view(study, **request)
+    (healthy,) = (row for row in table["rows"] if row["healthy"])
+    assert healthy["delivery"]["exact"] == "1/2"
+    assert healthy["lost"]["exact"] == "5/1"
+    rows = list(csv.DictReader(StringIO(table_view(study, format="csv", **request))))
+    (healthy_csv,) = (row for row in rows if row["case"] == str(healthy["case"]))
+    assert healthy_csv["delivery"] == "0.5"
+    assert healthy_csv["lost (Gb/s)"] == "5"
+
+
+def test_case_sentence_rounds_without_changing_loss_amounts():
+    from netlab._screen_case import _static_losses
+
+    offered = 462154 * 32
+    lost = 849277
+    healthy = {"demand": "d", "offered_units": offered, "delivered_units": offered}
+    affected = {
+        **healthy,
+        "delivered_units": offered - lost,
+        "lost_capacity_units": lost,
+    }
+    statement, _, _ = _static_losses(
+        {"q": "1/32", "rate_unit": "Gb/s"},
+        [{"demands": [healthy]}, {"demands": [affected]}],
+        1,
+        None,
+    )
+    assert statement["text"] == "26\u202f540 of 462\u202f154 Gb/s lost (6%)"
+    assert statement["details"] == ["Not enough capacity 26\u202f540"]
+    assert statement["lost"]["exact"] == "849277/32"
+
+
+def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
+    from netlab import _screen_loads
+
+    with monkeypatch.context() as without_loads:
+        without_loads.setattr(
+            _screen_loads, "keep_selected_loads", lambda *a, **k: None
+        )
+        old_dir = tmp_path / "old"
+        old_dir.mkdir()
+        _, _, old = publish_study(old_dir)
+    _, _, new = publish_study(tmp_path)
+    for run, source in ((old, "recomputed"), (new, "recorded")):
+        study = ScreenStudy.from_runs([run])
+        selection = {"question": "placed", "study": "cable", "state": []}
+        cases = table_view(study, selection=selection)["rows"]
+        chosen = next(row["case_ref"] for row in cases if row["healthy"])
+        if source == "recomputed":
+
+            def unexpected_read(_revision):
+                pytest.fail("Checking for published loads reopened an empty record")
+
+            empty = table_view(
+                study, selection=selection, table="link_loads", load=unexpected_read
+            )
+            (tab,) = [item for item in empty["tables"] if item["key"] == "link_loads"]
+            assert not tab["available"] and tab["message"] and empty["rows"] == []
+        answer = case_screen_view(
+            study, ref=chosen, load=lambda _, record=run: record, loads=True
+        )
+        loads = answer["loads"]
+        assert loads["source"] == source
+        table = table_view(
+            study, **loads["table_query"], load=lambda _, record=run: record
+        )
+        assert all(row["case_ref"] == chosen for row in table["rows"])
+        assert {
+            (row["link"], row["from"], row["load"]["exact"]) for row in table["rows"]
+        } == {("ab", "A", "10/1"), ("ab", "B", "0/1")}
+
+
+def test_timed_case_integrates_the_displayed_loss(tmp_path):
+    job = ModelJob(
+        "timed",
+        MODEL,
+        tmp_path / "time.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, loads=True),
+    )
+    run = run_jobs([job])[job.row]
+    study = ScreenStudy.from_runs([run])
+    (failed,) = [
+        row for row in study.rows[0].observations if row.ref.timed and not row.healthy
+    ]
+    case = case_screen_view(study, ref=failed.ref.view(), load=lambda _: run, map=False)
+    duration_loss = [
+        (
+            Fraction(row["stop"]["exact"]) - Fraction(row["start"]["exact"]),
+            Fraction(row["lost"]["exact"]),
+        )
+        for row in case["timeline"]["intervals"]
+    ]
+    assert duration_loss == [(50, 5), (50, 0)]
+    assert (
+        sum(duration * loss for duration, loss in duration_loss)
+        == Fraction(case["statement"]["lost"]["exact"])
+        == 250
+    )
+    assert case["source"] == {
+        "id": None,
+        "name": MODEL.name,
+        "sha256": f"sha256:{sha256(MODEL.read_bytes()).hexdigest()}",
+    }
+    table = table_view(study, selection={"question": "timed"}, table="runs")
+    tabs = {item["key"]: item for item in table["tables"]}
+    assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
+
+
+def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
+    source = MODEL.with_name("placement_diamond.yaml")
+    doc = yaml.safe_load(source.read_text())
+    doc["network"]["links"]["ab"]["capacity"] = 5
+    doc["failures"] = {
+        "F": {"links": "bd"},
+        "G": {"links": "cd"},
+        "H": {"links": "bd"},
+        "mix": {
+            "modes": [
+                {"weight": weight, "failures": kinds}
+                for weight, kinds in (
+                    (1, ["F"]),
+                    (2, ["G"]),
+                    (3, ["F", "G"]),
+                    (4, ["H"]),
+                )
+            ],
+        },
+    }
+    doc["questions"] = {
+        "probe": {"type": "placement", "demands": "d", "failures": "mix"}
+    }
+    job = ModelJob(
+        "design", doc, tmp_path / "mix.run.json", workers=1, coordinates={"seed": 1}
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs([run])
+    selection = {"question": "probe", "study": "mix", "state": []}
+    answer = study_view(
+        study,
+        selection=selection,
+        limits=[
+            {"metric": "delivery", "op": "ge", "exact": "1/2"},
+        ],
+    )
+    participant = next(
+        row for row in answer["participants"]["rows"] if row["cause"]["failure"] == "G"
+    )
+    assert participant["with_others"]["exact"] == "3/10"
+    assert participant["exposed"]["exact"] == "1/2"
+    assert participant["past_share"]["exact"] == "3/5"
+    expected_weights = {
+        "No failure": "0/1",
+        "F": "1/10",
+        "G": "1/5",
+        "F + G": "3/10",
+        "H": "2/5",
+    }
+    for grouping in ([], ["kind"]):
+        table = table_view(study, selection=selection, group_by=grouping)
+        assert table["total"] == len(expected_weights)
+        assert {
+            row["kind"]: row["weight"]["exact"] for row in table["rows"]
+        } == expected_weights
+    regular = table_view(study, selection=selection)["rows"]
+    assert len({row["id"] for row in regular}) == len(regular)
+    alternatives = {row["kind"]: row for row in regular}
+    assert alternatives["F"]["case_ref"] == alternatives["H"]["case_ref"]
+    filtered = table_view(
+        study, selection=selection, filters=[{"key": "kind", "text": "= H"}]
+    )
+    assert filtered["rows"] == [alternatives["H"]]
+    runs = table_view(study, selection=selection, table="runs")
+    assert runs["rows"][0]["weight"]["exact"] == "1/1"
+    assert runs["rows"][0]["loss"]["exact"] == "4/1"
+    (ready,) = study.rows
+    refused = replace(ready, row="refused", status="refused", observations=())
+    partial = ScreenStudy.from_rows([ready, refused])
+    assert table_view(partial, selection=selection, table="runs")["status"] == "partial"
+    request = dict(
+        selection=selection,
+        group_by=["variant"],
+        filters=[{"key": "delivery", "text": ">101"}],
+    )
+    for dimensions in ({}, {"pivot": "seed", "value": "delivery"}):
+        filtered = table_view(study, **request, **dimensions)
+        assert filtered["matched"] == filtered["total"] == 0
+        assert filtered["summary"]["present_runs"] == 0
+        csv_text = table_view(study, **request, **dimensions, format="csv")
+        assert len(list(csv.reader(StringIO(csv_text)))) == 1
+
+
+def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["components"] = {
+        "box": {"capex": 5, "power": 2, "power_max": 2},
+        "optic": {"capex": 3, "power": 1, "power_max": 1},
+    }
+    for node in doc["network"]["nodes"].values():
+        node["hardware"] = {"component": "box"}
+    link = doc["network"]["links"]["ab"]
+    link.update({"attrs.kind": "metro", "hardware": {"component": "optic"}})
+    doc["network"]["links"]["second"] = dict(link)
+    job = ModelJob(
+        "price", doc, tmp_path / "price.run.json", workers=1, price_equipment=True
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs(
+        [run], report={"placement": "placed", "metrics": ["cost_power"]}
+    )
+    answer = study_view(study, selection={})
+    (cost,) = answer["cost"]["runs"]
+    assert cost["total"]["unit"] == "cost per Gb/s"
+    assert {part["label"]: part["value"]["exact"] for part in cost["parts"]} == {
+        "Router platforms": "1/1",
+        "Optics · metro": "6/5",
+    }
+    assert cost["total"]["exact"] == "11/5"
+    table = table_view(study, **cost["table_query"])
+    assert {
+        tuple(row["item"]) for row in table["rows"] if row["link_kind"] == "metro"
+    } == {
+        ("optics", "ab"),
+        ("optics", "second"),
+    }
+
+
+def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
+    report = {
+        "metrics": ["bac"],
+        "axis": "design",
+        "baseline": "old",
+        "placement": "probe",
+        "failure_study": "G",
+        "bw_levels": [0.95],
+        "claims": {
+            "delivery": {
+                "variant": "new",
+                "metric": "bac.area",
+                "normalization": "log_ratio",
+            }
+        },
+        "family": "per_metric",
+        "significance": 0.05,
+    }
+    results = []
+    for seed, base, candidate in ((1, 5, 7), (2, 6, 8)):
+        for variant, capacity in (("old", base), ("new", candidate)):
+            doc = yaml.safe_load(MODEL.with_name("placement_diamond.yaml").read_text())
+            doc["network"]["links"]["ab"]["capacity"] = capacity
+            doc["network"]["links"]["cd"]["capacity"] = 2
+            doc["failures"] = {"G": {"links": "cd"}}
+            doc["questions"] = {
+                "probe": {"type": "placement", "demands": "d", "failures": "G"}
+            }
+            name = f"{variant}-{seed}"
+            job = ModelJob(
+                name,
+                doc,
+                tmp_path / f"{name}.run.json",
+                workers=1,
+                coordinates={"design": variant, "seed": seed},
+                **readings(report),
+            )
+            results.append(_publish(job, _run_job(job)))
+    study = ScreenStudy.from_runs(results, report=report)
+    all_pairs = study_view(study, selection={})
+    (claim,) = all_pairs["claims"]
+    expected = ((7 / 5) * (7 / 6)) ** 0.5
+    assert claim["ratio"]["approx"] == pytest.approx(expected)
+    assert claim["pairs"] == {"used": 2, "total": 2, "missing": 0}
+    assert claim["status"] == "tested" and not claim["post_hoc"]
+    assert (
+        claim["interval"]["low"]["approx"]
+        < expected
+        < claim["interval"]["high"]["approx"]
+    )
+    assert "2 of 2 pairs usable" in claim["text"]
+    area = all_pairs["variants"][1]["values"]["area"]
+    assert area["pairs"] == claim["pairs"]
+    assert area["ratio"]["approx"] == pytest.approx(((7 / 5) * (8 / 6)) ** 0.5)
+    assert "interval" in area
+    without_claims = ScreenStudy.from_rows(study.rows, report={**report, "claims": {}})
+    assert (
+        study_view(without_claims, selection={})["variants"][1]["values"]["area"][
+            "ratio"
+        ]
+        == area["ratio"]
+    )
+    filtered = study_view(study, selection={"seeds": [1]})
+    assert [row["rows"] for row in filtered["variants"]] == [
+        {"ready": 1, "total": 1},
+        {"ready": 1, "total": 1},
+    ]
+    (single,) = filtered["claims"]
+    assert single["status"] == "not established"
+    assert single["pairs"] == {"used": 1, "total": 2, "missing": 1}
+    assert single["ratio"]["approx"] == pytest.approx(7 / 5)
+    assert "interval" not in single
+    old1, new1, old2, new2 = study.rows
+    absent = ScreenStudy.from_rows(
+        [old1, new1, old2],
+        expected=[row.row for row in study.rows],
+        report={
+            **report,
+            "coordinates": {row.row: row.coordinates for row in study.rows},
+        },
+    )
+    candidate = study_view(absent, selection={})["variants"][1]
+    assert (candidate["status"], candidate["rows"]) == (
+        "partial",
+        {"ready": 1, "total": 2},
+    )
+    refused = replace(
+        new2,
+        status="refused",
+        observations=(),
+        issues=({"message": "Run was refused."},),
+    )
+    with_refusal = ScreenStudy.from_rows([old1, new1, old2, refused], report=report)
+    limited = study_view(with_refusal, selection={"coordinates": {"seed": [1]}})
+    assert limited["status"] == "ready"
+    assert (limited["variants"][1]["status"], limited["variants"][1]["rows"]) == (
+        "completed",
+        {"ready": 1, "total": 1},
+    )
+    ready_table = table_view(with_refusal, selection=limited["selection"])
+    assert ready_table["status"] == "ready" and not ready_table["missing"]
+    absent_table = table_view(absent, selection={})
+    assert absent_table["status"] == "partial"
+    assert absent_table["missing"] == [
+        {
+            "row": new2.row,
+            "reason": "record-unavailable",
+            "message": "Published record is unavailable.",
+        }
+    ]
+    refused_table = table_view(with_refusal, selection={})
+    assert refused_table["status"] == "partial"
+    assert refused_table["missing"] == [
+        {"row": new2.row, "reason": "record-refused", "message": "Run was refused."}
+    ]
+
+
+def test_single_case_redirect_and_authored_timed_outage(tmp_path):
+    jobs = (
+        replace(job, workers=1)
+        for job in read_study_file(EXAMPLES / "capacity.yaml", output_dir=tmp_path).jobs
+    )
+    runs = [_publish(job, _run_job(job)) for job in jobs]
+    assert study_view(ScreenStudy.from_runs(runs), selection={})["open_case"] is None
+    singleton = study_view(ScreenStudy.from_runs(runs[:1]), selection={})
+    assert singleton["open_case"]["question"] == "placed"
+    assert singleton["title"] == runs[0].row
+
+    job = ModelJob(
+        "repair",
+        EXAMPLES / "repair.yaml",
+        tmp_path / "repair.run.json",
+        workers=1,
+        coordinates={"spare": 1},
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs([run])
+    answer = study_view(study, selection={"question": "timed"})
+    assert answer["open_case"] is None
+    table = table_view(study, selection=answer["selection"])
+    assert table["table"] == "runs" and table["rows"]
+    assert not {tab["key"]: tab["available"] for tab in table["tables"]}["demands"]
+    (failure,) = answer["failure_kinds"]
+    assert failure["kinds"] == ["cut"]
+    assert failure["weight"]["exact"] == "1/1"
+    (participant,) = answer["participants"]["rows"]
+    assert participant["label"] == "cut · wire"
+    (listed,) = table_view(study, **failure["table_query"])["rows"]
+    assert participant["worst"]["case_ref"] == listed["case_ref"]
+    case = case_screen_view(
+        study, ref=participant["worst"]["case_ref"], load=lambda _: run, map=False
+    )
+    assert not case["healthy"] and case["statement"]["lost"]["exact"] == "4/1"
+    assert case["statement"]["text"] == "4 Gb lost over the measured window"
+    assert case["losses"]["rows"][0]["lost"]["unit"] == "Gb"
+    assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
+    assert case["timed"] and case["timeline"]["interval"] is None
+    assert [event["kind"] for event in case["timeline"]["events"]] == [
+        "outage_start",
+        "outage_end",
+    ]
+    assert (
+        case["timeline_message"] == "Delivery over time was not recorded for this run."
+    )
+
+
+def test_demand_table_reads_summary_before_pagination(checked):
+    _, _, study, selection = checked
+    page = table_view(study, selection=selection, table="demands", limit=1)
+    assert page["total"] == 2
+    (row,) = page["rows"]
+    assert (row["demand"], row["from"], row["to"]) == ("d", "A", "B")
+    assert page["summary"]["loss"]["exact"] == "10/1"
+    assert (
+        table_view(study, selection=selection, table="demands", cursor=page["next"])[
+            "rows"
+        ][0]["loss"]["exact"]
+        == "10/1"
+    )
+    packed = study.rows[0]
+    changed = {
+        key: (
+            unit,
+            quantum,
+            [
+                *demands,
+                *(
+                    [[r'more "d"', sender, receiver, offer + 3, delivered]]
+                    if offer
+                    else []
+                ),
+            ],
+        )
+        for key, (unit, quantum, demands) in packed.demand_readings.items()
+        for _, sender, receiver, offer, delivered in demands
+    }
+    expanded = ScreenStudy.from_rows([replace(packed, demand_readings=changed)])
+    request = dict(selection=selection, table="demands", limit=2)
+    compact = table_view(expanded, **request)
+    generic = table_view(
+        expanded, **request, filters=[{"key": "weight", "text": ">=0"}]
+    )
+    assert compact["next"] and generic["next"]
+    for key in ("total", "matched", "available", "columns", "summary", "rows"):
+        assert compact[key] == generic[key], key
+    assert (
+        table_view(expanded, **request, cursor=compact["next"])["rows"]
+        == (
+            table_view(
+                expanded, **request, cursor=generic["next"], filters=generic["filters"]
+            )["rows"]
+        )
+    )

@@ -344,7 +344,9 @@ def test_group_rows_and_pair_expansion_keep_the_frame(clos, monkeypatch):
     assert pair == explorer.objects("probe", 1, ends=[plane, pod])
     assert pair["total"] == 2
     for item in pair["items"]:
-        assert set(item) == {"ref", "label", "ends", "state", "effects", "in_frame"}
+        fields = {"ref", "label", "ends", "state", "effects", "text", "in_frame"}
+        assert set(item) == fields
+        assert item["text"] == ["down"]
         assert item["effects"] == [["down"], ["down"]]
         assert (item["state"], item["in_frame"]) == ("down", True)
         assert item["ends"] == item["ref"]["id"][1:]
@@ -451,6 +453,7 @@ def test_parallel_wires_sum_capacity_by_sender_and_mark_incompleteness(monkeypat
             "ends": [_A, _B],
             "state": "up",
             "effects": [[], []],
+            "text": [],
             "in_frame": False,
         }
     ]

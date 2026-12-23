@@ -171,8 +171,8 @@ Each delivery has an exact `amount` and the model's rate `unit`.
   inputs, published runs and independently retained plan digest.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
 - Try [Static and timed cut](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#compare-a-case-with-recorded-delivery)
-  in the local workspace to compare a static case with recorded delivery at a
-  selected instant. Running the example requires NetLab-Sim. The base
+  in the local workspace to compare a static case with recorded delivery in each
+  interval. Running the example requires NetLab-Sim. The base
   installation can open saved results.
 - [External-client skill](https://github.com/networmix/NetLab/blob/v0.9.0/skills/netlab/SKILL.md) shows the same public commands
   and Python calls for automation.

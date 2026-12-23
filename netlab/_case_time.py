@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
+from collections.abc import Mapping
 from fractions import Fraction
 from itertools import groupby, islice
 from re import fullmatch
 from typing import TYPE_CHECKING, NamedTuple, cast
 
+from ._view_moment import steps
 from .results import TimeRun, _facts
 from .run_record import _same_typed
 from .views import (
@@ -253,7 +255,7 @@ def _settings(model: Model, question: str, *fields: str) -> dict:
     }
 
 
-def _cause_key(cause: dict) -> tuple:
+def _cause_key(cause: Mapping) -> tuple:
     return cause["failure"], cause["effect"], tuple(sorted(cause["element"].items()))
 
 
@@ -743,6 +745,55 @@ def _search(
     )
     comparison.update(regime=selected["regime"], sample=selected["sample"])
     return {"status": "accepted", "selection": selection, "comparison": comparison}
+
+
+def static_case(
+    run: Run, question: str, study: int, position: int, start: Fraction, stop: Fraction
+) -> tuple[str, int, tuple[Fraction, Fraction]] | None:
+    """Find a static case of the record with the failure of an interval of a run in time.
+
+    Return its question, its offset there and the period during which the run has the
+    same demands, causes and down elements. None if the record has no such case.
+    """
+    timed = run[question].time_studies[study].runs[position]
+    instants: dict[frozenset, Fraction] = {}
+    held = steps(timed)
+    ends = [*(step.start for step in held[1:]), timed.horizon.amount]
+    for step, right in zip(held, ends, strict=True):
+        if step.causes and step.start < stop and start < right:
+            causes = frozenset(map(_cause_key, step.causes))
+            instants.setdefault(causes, max(step.start, start))
+    if not instants:
+        return None
+    for outcome in run.values():
+        if outcome.type != "placement":
+            continue
+        for offset, case in enumerate(outcome.cases):
+            instant = instants.get(frozenset(map(_cause_key, case.causes)))
+            if instant is None or case.failure or not case.offered:
+                continue
+            readings = {name: getattr(case, name) for name in _RATES}
+            flow = {"demand": next(iter(case.offered)), "expansion": 0}
+            try:
+                found = _search(
+                    run,
+                    case,
+                    {"flow": flow},
+                    readings,
+                    case.leaves,
+                    question,
+                    (study, position),
+                    instant,
+                )
+            except _Unavailable:
+                continue
+            first, last = found["comparison"]["regime"]
+            return (
+                outcome.name,
+                offset,
+                (Fraction(first["exact"]), Fraction(last["exact"])),
+            )
+    return None
 
 
 def focus_context(

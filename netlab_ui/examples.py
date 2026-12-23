@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
-from typing import TypedDict
 
 from netlab import ModelJob, StaticSelection, StudyReport, TimeSelection, readings
 
@@ -22,19 +21,12 @@ EXAMPLES = {
 }
 
 
-class ExampleSelection(TypedDict):
-    row: str
-    question: str
-    case_index: int | None
-
-
 @dataclass(frozen=True)
 class Example:
-    """Source grants, planned jobs, and the first result to display."""
+    """Source grants and planned jobs."""
 
     jobs: tuple[ModelJob, ...]
     report: StudyReport | None
-    selection: ExampleSelection
     inputs: tuple[Path, ...]
 
 
@@ -79,7 +71,6 @@ def _study(
     sources: Mapping[str, bytes],
     report: StudyReport,
     coordinates: tuple[str | int, ...],
-    selection: ExampleSelection,
 ) -> Example:
     axis = report.get("axis")
     assert axis is not None
@@ -96,7 +87,7 @@ def _study(
         )
         for path, coordinate in zip(inputs, coordinates, strict=True)
     )
-    return Example(jobs, report, selection, inputs)
+    return Example(jobs, report, inputs)
 
 
 def _shared(directory: Path) -> Example:
@@ -130,7 +121,6 @@ def _shared(directory: Path) -> Example:
         sources,
         report,
         ("shared", "upgraded", "rerouted"),
-        {"row": "shared", "question": "duct-cut", "case_index": 1},
     )
 
 
@@ -149,9 +139,7 @@ def _static_timed_cut(directory: Path) -> Example:
         )
         for row, path in zip(("shared", "rerouted"), inputs, strict=True)
     )
-    return Example(
-        jobs, None, {"row": "shared", "question": "duct-cut", "case_index": 1}, inputs
-    )
+    return Example(jobs, None, inputs)
 
 
 def _backbone(directory: Path) -> Example:
@@ -175,7 +163,6 @@ def _backbone(directory: Path) -> Example:
         _variants("path-b-50.yaml", {"path-b-100.yaml": {"path-b": 100}}),
         report,
         (50, 100),
-        {"row": "path-b-50", "question": "placed", "case_index": 3},
     )
 
 
@@ -191,9 +178,7 @@ def _time(name: str, directory: Path) -> Example:
         names="/timed",
         time_outputs=TimeSelection(delivery=True, tables_at=captures),
     )
-    return Example(
-        (job,), None, {"row": name, "question": "timed", "case_index": None}, (source,)
-    )
+    return Example((job,), None, (source,))
 
 
 def make_example(name: str, directory: Path) -> Example:
@@ -222,7 +207,6 @@ def make_example(name: str, directory: Path) -> Example:
         return Example(
             (job,),
             None,
-            {"row": "metro", "question": "latency", "case_index": 0},
             inputs,
         )
 
@@ -231,6 +215,5 @@ def make_example(name: str, directory: Path) -> Example:
     return Example(
         (job,),
         None,
-        {"row": "fabric", "question": "replication", "case_index": 1},
         (source,),
     )

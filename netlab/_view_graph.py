@@ -30,6 +30,12 @@ _BUDGET = {"physical": 18, "node": 18, "wire": 24, "demand": 8}
 _FULL_TOPOLOGY_BUDGET = 3 * 1024**2
 _FULL_INCIDENCE = 8192
 _EFFECTS = ("down", "drop", "hard_drain", "soft_drain")
+_WORDS = {
+    "down": "down",
+    "drop": "drops traffic",
+    "hard_drain": "drained, carries nothing",
+    "soft_drain": "drained, the last choice",
+}
 
 
 def ref_json(ref: Ref) -> dict:
@@ -104,6 +110,8 @@ class CaseState:
         for loss in effects.circuit_losses:
             self.losses.setdefault(loss.wire, []).append((loss.carrier, loss.down))
         self.nodes_down = dict.fromkeys(effects.down.nodes)
+        drained = (*effects.hard_drain.nodes, *effects.soft_drain.nodes)
+        self.nodes_drained = dict.fromkeys(drained)
         self.causes = cast("Case", overlay.case).causes
         self.physical_down = dict.fromkeys(
             cause["element"]["physical"]
@@ -143,6 +151,27 @@ class CaseState:
         """Report down, partial or up by the down effect on each direction."""
         down = ["down" in side for side in self.directions.get(key, ((), ()))]
         return "down" if all(down) else "partial" if any(down) else "up"
+
+    def words(self, ref: Ref) -> list[str]:
+        """Say what the case did to an object, for each direction if they differ."""
+        kind, key = ref
+        if kind != "wire":
+            down = self.nodes_down if kind == "node" else self.physical_down
+            return ["down"] if kind in ("node", "physical") and key in down else []
+        _, a, b = key
+        sides = self.directions.get(cast("WireKey", key), ((), ()))
+        if set(sides[0]) == set(sides[1]):
+            words = [_WORDS[effect] for effect in sides[0]]
+        else:
+            words = [
+                f"{_WORDS[effect]} from {start} to {end}"
+                for side, (start, end) in zip(sides, ((a, b), (b, a)), strict=True)
+                for effect in side
+            ]
+        circuits = sum(down for _, down in self.losses.get(cast("WireKey", key), ()))
+        if circuits:
+            words.append(f"{circuits} circuit{'' if circuits == 1 else 's'} down")
+        return words
 
     def outage(self, key: WireKey) -> bool:
         return key in self.down or key in self.partial

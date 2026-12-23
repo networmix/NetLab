@@ -23,11 +23,6 @@ from netlab_ui.examples import EXAMPLES, make_example
 
 def test_shared_duct_is_a_fresh_editable_study(tmp_path):
     example = make_example("shared", tmp_path)
-    assert example.selection == {
-        "row": "shared",
-        "question": "duct-cut",
-        "case_index": 1,
-    }
     assert [job.row for job in example.jobs] == ["shared", "upgraded", "rerouted"]
     assert example.inputs == tuple(tmp_path / f"{job.row}.yaml" for job in example.jobs)
     assert tuple(job.model for job in example.jobs) == example.inputs
@@ -167,11 +162,6 @@ def test_time_example_can_be_prepared_without_sim(
 def test_static_timed_cut_sources_can_be_edited_and_reopened(tmp_path):
     example = make_example("static-timed-cut", tmp_path)
     assert example.report is None
-    assert example.selection == {
-        "row": "shared",
-        "question": "duct-cut",
-        "case_index": 1,
-    }
     assert example.inputs == (
         tmp_path / "static-timed-cut.yaml",
         tmp_path / "rerouted.yaml",
@@ -301,7 +291,6 @@ def test_time_examples_publish_timing_and_gates(
 ):
     example = make_example(name, tmp_path)
     assert example.report is None
-    assert example.selection == {"row": name, "question": "timed", "case_index": None}
     assert example.inputs == (tmp_path / source,)
     (job,) = example.jobs
     assert isinstance(job.time_outputs, TimeSelection)
@@ -357,11 +346,6 @@ def test_time_examples_publish_timing_and_gates(
 
 def test_backbone_one_pair_cannot_establish_the_claim(tmp_path):
     example = make_example("backbone", tmp_path)
-    assert example.selection == {
-        "row": "path-b-50",
-        "question": "placed",
-        "case_index": 3,
-    }
     assert example.inputs == tuple(
         tmp_path / f"path-b-{value}.yaml" for value in (50, 100)
     )
@@ -405,7 +389,6 @@ def test_backbone_one_pair_cannot_establish_the_claim(tmp_path):
 
 def test_local_recipe_uses_the_edited_geography(tmp_path):
     example = make_example("recipe", tmp_path)
-    assert example.selection == {"row": "metro", "question": "latency", "case_index": 0}
     assert example.report is None
     recipe, geography = example.inputs
     (job,) = example.jobs
@@ -435,11 +418,6 @@ def test_local_recipe_uses_the_edited_geography(tmp_path):
 def test_leaf_spine_keeps_replication_after_one_spine_cut(tmp_path):
     example = make_example("fabric", tmp_path)
     assert example.report is None
-    assert example.selection == {
-        "row": "fabric",
-        "question": "replication",
-        "case_index": 1,
-    }
     (path,) = example.inputs
     model = read_model(path)
     assert (len(model.nodes), len(model.links)) == (72, 512)

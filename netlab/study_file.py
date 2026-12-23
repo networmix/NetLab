@@ -61,7 +61,7 @@ def _point(axis: str, value: Coordinate) -> str:
     return f"{axis}={value if isinstance(value, str) else dumps(value)}"
 
 
-def _label(coordinates: Mapping[str, Coordinate]) -> str:
+def coordinates_label(coordinates: Mapping[str, Coordinate]) -> str:
     return ", ".join(_point(key, value) for key, value in coordinates.items())
 
 
@@ -576,10 +576,10 @@ class _StudyOrigins(Origins):
 def _locate(doc: Document, job: ModelJob, issues) -> None:
     for issue in issues:
         if job.coordinates and not str(issue.get("message", "")).startswith(
-            _label(job.coordinates) + ":"
+            coordinates_label(job.coordinates) + ":"
         ):
             issue["message"] = (
-                f"{_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
+                f"{coordinates_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
             )
         for place in issue.get("places", ()):
             if place["source"] in (
@@ -821,7 +821,7 @@ def read_study_file(
                     r.rule == "unused-study-variable" for r in exc.refusals
                 ):
                     raise
-                label = _label(coordinates)
+                label = coordinates_label(coordinates)
                 raise Refused(
                     tuple(
                         replace(r, message=f"{label}: {r.message}")

@@ -4,6 +4,7 @@ import json
 
 import pytest
 from netlab_model import build_model
+from ngraph import Outputs
 
 from netlab import ModelJob, read_run, run, run_jobs, topology, views
 from netlab.cli import main
@@ -155,11 +156,15 @@ def test_trunk_cut_frame_is_full_and_shared_by_live_and_published_cases(tmp_path
     published = _publish(tmp_path, "trunk", _trunk())
     reopened = RunExplorer(published).case("probe", 1)
     live = case_view(
-        run(build_model(_trunk()), workers=1)["probe"], 1, include_topology=True
+        run(build_model(_trunk()), workers=1, outputs=Outputs(loads=True))["probe"],
+        1,
+        include_topology=True,
     )
     assert reopened == case_view(published["probe"], 1, include_topology=True)
     assert live["topology"] == reopened["topology"]
     assert live["navigation"] == reopened["navigation"]
+    assert live["loads"] == reopened["loads"]
+    assert reopened["loads"]["status"] == "observed"
 
     navigation = reopened["navigation"]
     assert (navigation["mode"], navigation["focus"]) == ("full", None)

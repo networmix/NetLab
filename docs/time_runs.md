@@ -151,9 +151,8 @@ exact volumes do not add up, or the loads outgrew NetLab-Sim's limit of
 needs a `loss_over_time` question. With `--json`, the places are in the
 question's `summary`.
 
-`netlab ui RECORD` opens the same run in **Timeline** and shows the same
-rows under **Link load**. Choose a place to see the traffic of its link and
-the rate lost there over time.
+`netlab ui RECORD` opens the same run as a case. Choose an interval to see the
+network and its link loads in that part of the window.
 
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
 `None` when the places are unknown, including in records whose answers are
@@ -379,7 +378,7 @@ list several phases itself.
 
 At most five demands and five tunnel events are printed, and a last line counts
 the others. `netlab inspect` prints the same lines. The question's `summary` has
-them in `tunnels`, with a field for each number, and so does the Timeline's view.
+them in `tunnels`, with a field for each number, and so does `timeline_view`.
 In Python, `TimeRun.lost_by_demand` has every demand's loss,
 `TimeRun.controller` the period, delay, phase and `mode`, and `TimeRun.events` the
 tunnels that broke and those that each cycle removed and added. NetLab-Sim's

@@ -1,0 +1,330 @@
+"""Workspace routing keeps drill-downs on their checked answer set."""
+
+import os
+import time
+from dataclasses import replace
+from hashlib import sha256
+from json import dumps, loads
+from pathlib import Path
+
+import pytest
+import yaml
+
+import netlab
+from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
+from netlab.cli import main
+from netlab_ui import _inspection, _screen_cache, server
+from netlab_ui._project_files import ProjectFiles, digest
+from netlab_ui.workspace import WorkspaceError, open_workspace
+from tests.test_screen_views import STATIC, publish_study
+from ui.tests.test_workspace import _finished
+
+
+def ready(workspace):
+    request = {"selection": {"question": "placed", "study": "cable", "state": []}}
+    reply = workspace.screen_study(request)
+    if reply["progress"]["running"]:
+        workspace._screen_reader.join(timeout=15)
+        reply = workspace.screen_study(request)
+    assert reply["progress"] == {"ready": 1, "total": 1, "running": False}
+    return reply
+
+
+def drilldown(study):
+    (series,) = study["distribution"]["series"]
+    return series["past"]["table_query"]
+
+
+def test_previous_answer_survives_launch_for_one_generation(tmp_path):
+    source, record, run = publish_study(tmp_path)
+    editable = tmp_path / "model.yaml"
+    editable.write_text(source.read_text().replace("study: {}\n", ""))
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        workspace.open_file({"id": files[record.name]})
+        original = ready(workspace)
+        old_query = drilldown(original)
+        original_source = {
+            "id": files[source.name],
+            "name": source.name,
+            "sha256": run.input_files[0]["sha256"],
+        }
+        assert original["source"] == original_source
+        draft = workspace.source({"id": files[editable.name]})
+        row = {key: draft[key] for key in ("id", "revision")}
+
+        def start(name):
+            job = _finished(
+                workspace, workspace.start({"rows": [{**row, "name": name}]})
+            )
+            assert job["status"] == "completed", job
+            return Path(job["location"]) / "1.run.json"
+
+        start("next")
+        new = ready(workspace)
+        assert original["snapshot"] != new["snapshot"]
+        new_source = {
+            "id": files[editable.name],
+            "name": editable.name,
+            "sha256": f"sha256:{sha256(editable.read_bytes()).hexdigest()}",
+        }
+        assert new["source"] == new_source
+        new_rows = workspace.screen_table(drilldown(new))
+        assert new_rows["source"] == new_source
+        assert (
+            workspace.screen_case(
+                {
+                    "snapshot": new["snapshot"],
+                    "ref": new_rows["rows"][0]["case_ref"],
+                    "map": False,
+                }
+            )["source"]
+            == new_source
+        )
+        assert (
+            workspace.screen_study(
+                {"selection": original["selection"], "snapshot": original["snapshot"]}
+            )["source"]
+            == original_source
+        )
+        old_rows = workspace.screen_table(old_query)
+        assert old_rows["source"] == original_source
+        case_request = {
+            "snapshot": original["snapshot"],
+            "ref": old_rows["rows"][0]["case_ref"],
+            "map": False,
+        }
+        assert workspace.screen_case(case_request)["source"] == original_source
+        session = workspace._run_session
+        assert (
+            workspace.screen_case({**case_request, "map": True})["source"]
+            == original_source
+        )
+        assert workspace._run_session is session
+        source.write_text(source.read_text() + "# new draft\n")
+        assert workspace.screen_table(old_query)["source"] == original_source
+        record.write_bytes(record.read_bytes() + b"\n")
+        with pytest.raises(WorkspaceError) as changed:
+            workspace.screen_case(case_request)
+        assert (changed.value.code, changed.value.status) == ("conflict", 409)
+        assert (
+            workspace.screen_study({"selection": new["selection"]})["snapshot"]
+            == new["snapshot"]
+        )
+
+        start("third")
+        assert ready(workspace)["snapshot"] != new["snapshot"]
+        assert workspace.screen_table(drilldown(new))["snapshot"] == new["snapshot"]
+        with pytest.raises(WorkspaceError) as superseded:
+            workspace.screen_table(old_query)
+        assert (superseded.value.code, superseded.value.status) == ("conflict", 409)
+    finally:
+        workspace.close()
+
+
+def test_source_keeps_provenance_without_an_editable_file(tmp_path):
+    source, record, run = publish_study(tmp_path)
+    workspace = open_workspace(record)
+    try:
+        assert ready(workspace)["source"] == {
+            "id": None,
+            "name": source.name,
+            "sha256": run.input_files[0]["sha256"],
+        }
+    finally:
+        workspace.close()
+
+
+def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch):
+    _, record, run = publish_study(tmp_path)
+    root = tmp_path / "cache"
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: root)
+    project = ProjectFiles(tmp_path)
+    original = _inspection._read_run
+    reads = []
+
+    def checked(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(_inspection, "_read_run", checked)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    folder = root / "screen-summaries"
+    sidecar = record.with_name(record.name + ".screen-summary")
+
+    def summary(
+        report=None, *, source=record, receipt=run.content_sha256, artifact=None
+    ):
+        result = _inspection._screen(
+            "screen_summary",
+            (
+                stage,
+                artifact or project.artifact(source.relative_to(tmp_path).parts),
+                None,
+                receipt,
+                report or {},
+            ),
+        )
+        return loads(_inspection._encode(result))
+
+    try:
+        cold = summary()
+        (entry,) = folder.iterdir()
+        assert not sidecar.exists() and len(reads) == 1
+        assert summary() == cold and len(reads) == 1
+        original_entry = entry.read_bytes()
+        header, payload = original_entry.split(b"\n", 1)
+        changed = loads(payload)
+        changed["observations"][0]["readings"]["delivery"][0] = "123456789"
+        forged = dumps(changed).encode()
+        # The old project-side format would accept this hash and record revision.
+        settings = digest(b"{}")
+        legacy_header = dumps(["netlab-screen-summary/1", settings, digest(forged)])
+        supplied = legacy_header.encode() + b"\n" + forged
+        sidecar.write_bytes(supplied)
+        entry.unlink()
+        assert summary() == cold and len(reads) == 2
+        assert sidecar.read_bytes() == supplied
+        assert entry.read_bytes() == original_entry
+        entry.write_bytes(header + b"\n" + forged)
+        assert summary() == cold and len(reads) == 3
+        assert entry.read_bytes() == original_entry
+        entry.write_bytes(b"damaged")
+        assert summary() == cold and len(reads) == 4
+
+        record.write_bytes(record.read_bytes() + b"\n")
+        rewritten = summary()
+        assert rewritten["revision"] == cold["revision"] and len(reads) == 5
+        assert rewritten["_file_sha256"] != cold["_file_sha256"]
+        report = {"bw_levels": [0.8]}
+        assert summary(report) == rewritten and len(reads) == 6
+        assert summary(report) == rewritten and len(reads) == 6
+        assert len(list(folder.iterdir())) == 3
+        monkeypatch.setattr(netlab, "__version__", "independent-test-build")
+        assert summary() == rewritten and len(reads) == 7
+        assert len(list(folder.iterdir())) == 4
+
+        blocked = tmp_path / "cache-unavailable"
+        blocked.write_text("A regular file blocks creation of the cache directory.")
+        monkeypatch.setattr(_screen_cache, "_cache_root", lambda: blocked)
+        assert summary() == rewritten and len(reads) == 8
+
+        artifact = project.artifact((record.name,))
+        record.unlink()
+        with pytest.raises((WorkspaceError, FileNotFoundError)):
+            summary(artifact=artifact)
+        assert len(reads) == 8
+    finally:
+        project.close()
+
+
+def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path)
+    folder = tmp_path / "screen-summaries"
+    folder.mkdir()
+    now = time.time()
+    old = now - 31 * 86400
+    names = [_screen_cache._entry(digest(bytes([i])), digest(b"{}")) for i in range(5)]
+    expired, used, untouched, linked, directory = (folder / name for name in names)
+    unrelated = folder / "keep.json"
+    for path in (expired, unrelated):
+        path.write_text("old")
+        os.utime(path, (old, old))
+    untouched.write_text("fresh")
+    linked.symlink_to(unrelated)
+    directory.mkdir()
+    os.utime(directory, (old, old))
+    file_hash, settings = digest(b"\x01"), digest(b"{}")
+    packed = {"row": "used", "observations": [], "_file_sha256": file_hash}
+    _screen_cache.write_summary(file_hash, settings, dumps(packed).encode())
+    os.utime(used, (old, old))
+    assert _screen_cache.read_summary(file_hash, settings, None) == packed
+    assert used.stat().st_mtime > now - 60
+
+    def bind(instance, address, handler):
+        instance.server_port = 12345
+
+    monkeypatch.setattr(server.ThreadingHTTPServer, "__init__", bind)
+    server.LocalServer(None, {})
+    assert set(folder.iterdir()) == {used, untouched, unrelated, linked, directory}
+
+
+def test_cache_platform_directories(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    with monkeypatch.context() as platform:
+        platform.setattr(_screen_cache.sys, "platform", "darwin")
+        assert _screen_cache._cache_root() == tmp_path / "Library/Caches/netlab"
+        platform.setattr(_screen_cache.sys, "platform", "linux")
+        assert _screen_cache._cache_root() == tmp_path / "xdg/netlab"
+        platform.setenv("XDG_CACHE_HOME", "relative")
+        assert _screen_cache._cache_root() == tmp_path / ".cache/netlab"
+
+
+def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, capsys):
+    source = tmp_path / "model.yaml"
+    source.write_text(STATIC.replace("study: {}\n", ""))
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "failure_study": "cable",
+        "axis": "design",
+        "baseline": "canonical",
+    }
+    job = ModelJob(
+        "planned",
+        source,
+        tmp_path / "canonical.run.json",
+        workers=1,
+        coordinates={"design": "canonical", "seed": 1},
+        **readings(report),
+    )
+    plan_path = tmp_path / "plan.json"
+    alternative = replace(
+        job,
+        row="alternative",
+        output=tmp_path / "alternative.run.json",
+        coordinates={"design": "alternative", "seed": 1},
+    )
+    batch = run_jobs([job, alternative], report=report)
+    write_plan(plan_path, batch.study)
+    other = yaml.safe_load(source.read_text())
+    other["network"]["links"]["ab"]["capacity"] = 6
+    impostor = replace(job, model=other, output=tmp_path / "substituted.run.json")
+    run_jobs([impostor])
+    request_path = tmp_path / "request.json"
+    request_path.write_text('{"selection": {}}')
+    options = [
+        "--json",
+        "screens",
+        "study",
+        "--plan",
+        str(plan_path),
+        "--request",
+        str(request_path),
+    ]
+
+    main([*options, str(job.output), str(alternative.output)])
+    cli = loads(capsys.readouterr().out)["data"]
+    workspace = open_workspace(plan_path)
+    try:
+        screen = workspace.screen_study({"selection": {}})
+        if screen["progress"]["running"]:
+            workspace._screen_reader.join(timeout=15)
+            screen = workspace.screen_study({"selection": {}})
+        # The workspace has the file of the plan, so it can name its digest as well.
+        plan = sha256(plan_path.read_bytes()).hexdigest()
+        assert screen.pop("plan") == {"sha256": plan}
+        bound = read_plan(plan_path, inputs=(source,), expected_sha256=plan)
+        assert bound.receipts == batch.study.receipts
+        assert screen == cli
+        assert screen["progress"]["ready"] == 2
+    finally:
+        workspace.close()
+
+    with pytest.raises(SystemExit) as conflict:
+        main([*options, str(impostor.output), str(alternative.output)])
+    assert conflict.value.code == 2
+    assert "does not match the plan receipt" in capsys.readouterr().err

@@ -445,9 +445,11 @@ def _check_static_answer(question: dict, record: dict) -> dict:
             question, result, require_flows=bool(outputs & {"loads", "edge_flows"})
         )
         return answer
-    if "loads" in outputs and kind != "placement":
+    if "loads" in outputs and kind not in {"placement", "max_scale"}:
         raise _invalid(
-            question, "settings.outputs.loads", "requires a computed placement"
+            question,
+            "settings.outputs.loads",
+            "requires a computed placement or scale search",
         )
     row_fields = _ROW_READINGS | ({"loads"} if kind == "max_flow" else set())
     row_readings = outputs & _ROW_READINGS
@@ -460,9 +462,19 @@ def _check_static_answer(question: dict, record: dict) -> dict:
     placement_loads = {"loads"} if outputs & {"loads", "edge_flows"} else set()
     for study_index, study in enumerate(result["studies"]):
         for case in study["cases"]:
+            where = f"observation.document result.studies[{study_index}].cases[{case['index']}]"
+            if (
+                kind == "max_scale"
+                and "loads" in outputs
+                and "selected_loads" not in case
+            ):
+                raise _invalid(
+                    question,
+                    f"{where}.selected_loads",
+                    "requested loads need readings or a reason",
+                )
             if "failed" in case:
                 continue
-            where = f"observation.document result.studies[{study_index}].cases[{case['index']}]"
             row_key = "pairs" if kind == "max_flow" else "rows"
             rows = case.get(row_key, ())
             if kind == "placement":

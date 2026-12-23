@@ -28,11 +28,11 @@ export function lineName(object) {
   return `${linkName(name)} · ${from} → ${to}`;
 }
 
-export function scopeName({ kind, address }) {
+function scopeName({ kind, address }) {
   return `${kind} / ${address}`;
 }
 
-export function missingReading(loads) {
+function missingReading(loads) {
   if (loads?.status !== "observed") return "";
   return loads.value === null ? "Choose a load scope under Link loads to read this direction."
     : `Load in ${scopeName(loads.scope)} not received in this reply.`;

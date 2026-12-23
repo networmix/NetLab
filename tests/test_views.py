@@ -275,9 +275,8 @@ def test_run_and_case_views_of_a_checked_record(published):
     assert witness["bound"] == "max_loss"
     assert witness["value"] == exact("30/1", 30.0, "Gb/s")
     assert witness["limit"] == exact("0/1", 0.0, "Gb/s")
-    assert cut["loads"]["status"] == "not_requested"
-    assert cut["loads"]["value"] is None
     load_view = case_view(loaded["under_cut"], 1)["loads"]
+    assert cut["loads"] == load_view
     assert load_view["status"] == "observed"
     assert load_view["scope"] == {"kind": "domain", "address": "net"}
     (zero,) = [

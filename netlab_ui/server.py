@@ -15,7 +15,8 @@ from importlib.resources import files
 from pathlib import PurePosixPath
 from typing import Any, Protocol, cast
 
-from ._inspection import MAX_VIEW_BYTES
+from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
+from ._screen_cache import prune_summaries
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -39,31 +40,24 @@ _ASSET_TYPES = {
     ".svg": "image/svg+xml",
 }
 _ID = r"[A-Za-z0-9_.~-]+"
-_ROW_PATH = re.compile(rf"/api/v1/rows/({_ID})")
 _JOB_PATH = re.compile(rf"/api/v1/jobs/({_ID})/(events|cancel)")
 _JSON_TYPE = re.compile(
     r'application/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?', re.I
 )
 _POST_ROUTES = {
-    "/api/v1/case": "case_view",
-    "/api/v1/cases": "cases_view",
-    "/api/v1/sites": "sites_view",
-    "/api/v1/objects": "objects_view",
-    "/api/v1/facts": "facts_view",
-    "/api/v1/time": "time_view",
-    "/api/v1/focus": "focus_view",
+    "/api/v1/screens/study": "screen_study",
+    "/api/v1/screens/case": "screen_case",
+    "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
     "/api/v1/open": "open_file",
     "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",
-    "/api/v1/run-summary": "run_summary",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/save": "save",
     "/api/v1/jobs": "start",
-    "/api/v1/compare": "compare",
 }
 _EDITOR_ROUTES = {
     "/api/v1/preview",
@@ -80,7 +74,8 @@ _ServerRequest = socket.socket | tuple[bytes, socket.socket]
 
 class Workspace(Protocol):
     def project_view(self) -> JsonObject: ...
-    def row_view(self, row_id: str, /) -> JsonObject: ...
+    def screen_study(self, body: object) -> JsonObject: ...
+    def screen_table(self, body: object) -> JsonObject: ...
     def job_snapshot(
         self, job_id: str, /, *, after: int | None = None, timeout: float = 0
     ) -> JsonObject | None: ...
@@ -232,22 +227,35 @@ class Handler(BaseHTTPRequestHandler):
         *,
         allow: str | None = None,
         style_nonce: str = "",
+        filename: str | None = None,
     ) -> None:
         self._headers(status, mime, len(body), style_nonce=style_nonce)
         if allow is not None:
             self.send_header("Allow", allow)
+        if filename is not None:
+            self.send_header(
+                "Content-Disposition", f'attachment; filename="{filename}"'
+            )
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
         self.wfile.flush()
 
-    def _json(self, status: int, obj: JsonObject, *, allow: str | None = None) -> None:
+    def _json(
+        self,
+        status: int,
+        obj: JsonObject,
+        *,
+        allow: str | None = None,
+        limit: int | None = None,
+    ) -> None:
         payload = _json_bytes(obj)
-        if len(payload) > MAX_VIEW_BYTES:
+        limit = MAX_VIEW_BYTES if limit is None else limit
+        if len(payload) > limit:
             self._error(
                 413,
                 "too_large",
-                f"The view is {len(payload)} bytes. Its display limit is {MAX_VIEW_BYTES} bytes.",
+                f"The view is {len(payload)} bytes. Its display limit is {limit} bytes.",
             )
             return
         self._send(status, "application/json; charset=utf-8", payload, allow=allow)
@@ -260,11 +268,8 @@ class Handler(BaseHTTPRequestHandler):
         *,
         issues: list[object] | None = None,
         allow: str | None = None,
-        opening_lost: bool = False,
     ) -> None:
         error: JsonObject = {"code": code, "message": message, "issues": issues or []}
-        if opening_lost:
-            error["opening_lost"] = True
         self._json(status, {"error": error}, allow=allow)
 
     def _dispatch(self) -> None:
@@ -334,7 +339,6 @@ class Handler(BaseHTTPRequestHandler):
                     error.code,
                     error.message,
                     issues=error.issues,
-                    opening_lost=error.opening_lost,
                 )
         except Exception:
             if not self._started:
@@ -347,18 +351,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api(self) -> None:
         workspace = self._service.workspace
-        row = _ROW_PATH.fullmatch(self.path)
         job = _JOB_PATH.fullmatch(self.path)
         action = _POST_ROUTES.get(self.path)
         project = self.path == "/api/v1/project"
 
-        if project or row is not None or (job is not None and job[2] == "events"):
+        if project or (job is not None and job[2] == "events"):
             if self.command != "GET":
                 self._method("GET")
             elif project:
                 self._json(200, workspace.project_view())
-            elif row is not None:
-                self._json(200, workspace.row_view(row[1]))
             elif job is not None:
                 self._events(job[1])
         elif action is not None or job is not None:
@@ -366,17 +367,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._method("POST")
                 return
             body = self._body(self.path in _EDITOR_ROUTES)
-            if action == "focus_view" and body.get("operation") == "restore":
-                try:
-                    selection = body.get("selection")
-                    if not isinstance(selection, str):
-                        raise ValueError("Restore requires JSON text")
-                    body["selection"] = _strict_json(selection)
-                except (ValueError, RecursionError):
-                    raise WorkspaceError(
-                        "Selection must contain valid JSON with unique keys and finite numbers.",
-                        code="invalid_focus",
-                    ) from None
             if action == "preview":
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
@@ -387,6 +377,19 @@ class Handler(BaseHTTPRequestHandler):
                         body, inspection=inspections[0] if inspections else None
                     ),
                 )
+            elif action == "screen_table":
+                result = workspace.screen_table(body)
+                if "csv" in result:
+                    self._send(
+                        200,
+                        "text/csv; charset=utf-8",
+                        result["csv"].encode("utf-8"),
+                        filename=f"{body.get('table', 'cases')}.csv",
+                    )
+                else:
+                    self._json(200, result)
+            elif action == "screen_study":
+                self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
@@ -484,6 +487,7 @@ class LocalServer(ThreadingHTTPServer):
             raise
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
+        prune_summaries()
 
     def process_request(
         self, request: _ServerRequest, client_address: tuple[str, int]

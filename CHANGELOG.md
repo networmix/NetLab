@@ -2,13 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Studies in the workspace**. The editor previews, saves and runs a file with
+  `study` or `recipe` sections. Choose the previewed row, run every row with
+  the file's own metrics, and keep the previous answer beside the source.
+- **Case screen**. One failure at a time: how much traffic was lost and by which
+  demands, then the network with what failed. Open a city in place, search for a
+  link, node or demand, and keep a demand selected from case to case. Each line
+  has the color of its fullest link, recorded or recomputed on request. A run in
+  time shows its loss by interval, the network in the chosen interval and the
+  static case with the same failure, if the record has one. A network without
+  coordinates is drawn in rows. A link to the screen restores what it shows.
 ### Changed
 
 - **Recipe batches**. Matching prefixes on a worker share a checkpoint and
   every row retains its full trace. With three or more processes, NetLab
   can build separate groups in parallel. Shared custom steps keep a single
   builder.
-
+- **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
 ### Fixed
 
 - `netlab run` reports the stage of a fatal model build mismatch in text and JSON.

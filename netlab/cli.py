@@ -559,7 +559,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .results import _warning_message
     from .run_record import _digest
     from .study import _same_model_rows
-    from .study_file import _FilePairs, _label, read_study_file
+    from .study_file import _FilePairs, coordinates_label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
 
@@ -610,7 +610,9 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
                     ),
                 }
             )
-            lines.append(f"Checked {source} {_label(job.coordinates)}".rstrip())
+            lines.append(
+                f"Checked {source} {coordinates_label(job.coordinates)}".rstrip()
+            )
             lines.extend(f"{q['name']}: {q['type']}" for q in questions)
     except Refused as error:
         return _file_error(error, source)
@@ -694,6 +696,52 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     result = compare(plan, args.runs, processes=args.jobs)
     data = comparison_report(result, plan=plan)
     return _Reply(data=data, text=summary_text(data["summary"]))
+
+
+def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from ._screen_data import summarize
+    from ._screen_study import ScreenConflict, ScreenStudy, plan_screen_report
+    from .plan import read_plan
+    from .run_record import read_run
+    from .views import case_screen_view, study_view, table_view
+
+    request = json.loads(args.request.read_bytes())
+    if not isinstance(request, dict):
+        raise ValueError("A screen request is a JSON object")
+    report, expected, receipts = {}, None, None
+    if args.plan is not None:
+        plan = read_plan(args.plan)
+        report = plan_screen_report(plan, args.plan.resolve().parent.name)
+        expected = tuple(job.row for job in plan.rows)
+        receipts = plan.receipts
+    rows = []
+    records = {}
+    for path in args.runs:
+        run = read_run(path)
+        if receipts is not None and receipts.get(run.row) != run.content_sha256:
+            raise ScreenConflict(f"{path}: the record does not match the plan receipt")
+        summary = summarize(run, report=report)
+        rows.append(summary)
+        records[summary.revision] = path
+    study = ScreenStudy.from_rows(rows, expected=expected, report=report)
+    if args.screen == "study":
+        answer = study_view(study, **request)
+    else:
+        retained = None
+
+        def load(revision: str) -> Run:
+            nonlocal retained
+            if retained is None or retained.content_sha256 != revision:
+                retained = read_run(records[revision])
+                if retained.content_sha256 != revision:
+                    raise ScreenConflict("The selected record changed")
+            return retained
+
+        view = case_screen_view if args.screen == "case" else table_view
+        answer = view(study, load=load, **request)
+    if isinstance(answer, str):
+        return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
+    return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
 
 
 def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
@@ -828,6 +876,14 @@ def _parser() -> _Parser:
         "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
     )
     inputs(comparison)
+
+    screens = command(
+        "screens", _cmd_screens, "Read study, table or case data from checked records"
+    )
+    screens.add_argument("screen", choices=("study", "table", "case"))
+    screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
+    screens.add_argument("--request", type=Path, required=True, metavar="JSON")
+    screens.add_argument("--plan", type=Path, metavar="PLAN")
 
     ui = command("ui", _cmd_ui, "Open a local NetLab workspace")
     ui.add_argument(

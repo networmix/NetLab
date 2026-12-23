@@ -2,8 +2,8 @@
   display: grid;
   grid-template-columns: minmax(188px, 210px) minmax(0, 1fr);
   align-items: start;
+  min-height: 100%;
 }
-.workspace-main[data-view="project"] > .project-view { min-height: 100%; }
 
 .project-view:has(> .project-files-disclosure:not([open])) { grid-template-columns: auto minmax(0, 1fr); }
 .project-view h2, .project-view h3, .project-view h4 { margin: 0 0 8px; line-height: 1.25; }
@@ -142,7 +142,7 @@
 .project-view .project-check { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
 .project-view .project-check span { overflow-wrap: anywhere; }
 .project-view .project-checkboxes { display: grid; gap: 4px; max-height: 160px; overflow: auto; padding: 5px; }
-.project-view .project-actions, .project-view .project-filters {
+.project-view .project-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -150,16 +150,6 @@
 }
 
 .project-view .project-actions .action { overflow-wrap: anywhere; text-align: start; }
-.project-view .project-filters .project-filter-active { border-color: var(--accent); background: var(--accent-light); }
-.project-view .project-results-table { min-width: 610px; }
-.project-view .project-results-table th, .project-view .project-results-table td { padding-block: 6px; }
-.project-view .project-results-table tr[data-selected] > th { box-shadow: inset 2px 0 var(--accent); }
-.project-view .project-results-table tr[data-selected] { background: #f0f7f5; }
-.project-view .project-coordinate-value { display: block; overflow-wrap: anywhere; line-height: 1.8; }
-.project-view .project-coordinate-name { font-weight: 630; }
-.project-view .project-coordinate-value code { font: 12px var(--mono); }
-.project-view .project-coordinate-type { color: var(--muted); font: 11px var(--mono); }
-.project-view .project-question-status { color: var(--muted); font-size: 12px; }
 .project-view .project-status-mark {
   display: inline-block;
   padding: 2px 6px;
@@ -174,14 +164,9 @@
 .project-view .project-status-mark[data-tone="danger"] { color: var(--danger); background: var(--danger-light); }
 .project-view .project-status-mark[data-tone="active"] { color: var(--focus); background: #edf4fe; }
 .project-view .project-status-mark[data-tone="caution"] { color: #744b15; background: #fff3dc; }
-.project-view .project-facts { margin: 7px 0; }
-.project-view .project-facts dt { color: var(--muted); font-weight: 600; }
-.project-view .project-facts dd { margin: 2px 0 7px; overflow-wrap: anywhere; }
-.project-view .project-evidence, .project-view .project-questions, .project-view .project-job-rows,
+.project-view .project-job-rows,
 .project-view .project-preview ul { margin: 0; padding: 0; list-style: none; }
-.project-view .project-evidence li { margin-block: 6px; overflow-wrap: anywhere; }
-.project-view .project-evidence span, .project-view .project-evidence code { display: block; }
-.project-view .project-questions li, .project-view .project-job-rows li, .project-view .project-preview li {
+.project-view .project-job-rows li, .project-view .project-preview li {
   display: flex;
   flex-wrap: wrap;
   gap: 5px 9px;
@@ -215,11 +200,6 @@
 .project-view .project-job-details > summary { color: var(--accent); font-size: 12px; font-weight: 620; }
 .project-view .project-job-details[open] > summary { margin-block-end: 5px; }
 .project-view .project-job-rows { margin-block-start: 6px; max-height: 200px; overflow: auto; }
-.project-view .project-inspection, .project-view .project-question {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-block-start: 1px solid var(--line);
-}
 
 .project-view .project-editor {
   padding: clamp(8px, 1vw, 14px);
@@ -280,7 +260,11 @@
   align-items: start;
   min-width: 0;
 }
-.project-source-panel, .project-source-host, .project-preview { min-width: 0; }
+.project-source-panel, .project-source-host, .project-preview, .project-answer { min-width: 0; }
+.project-answer { --select: #1f6fd1; --select-light: #e9f1fc; --quiet: #aab6bb; }
+.project-answer-label { margin: 0 0 12px; font-weight: 640; }
+.project-answer .study-pair { grid-template-columns: minmax(0, 1fr); }
+.project-row-choice select { max-inline-size: 26em; }
 .project-source-inputs { display: flex; flex-wrap: wrap; column-gap: var(--space-3); margin-block-start: 5px; }
 .project-source-inputs details[open] { flex-basis: 100%; }
 .project-preview-counts {
@@ -368,7 +352,6 @@
 .project-view summary { cursor: pointer; padding: 3px 0; overflow-wrap: anywhere; }
 .project-view .project-coordinate { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
 .project-view .project-coordinate .action { margin-block-end: 6px; }
-.project-view #project-plan-heading + p { overflow-wrap: anywhere; }
 .project-view .project-panel > .project-field { max-width: 68ch; }
 
 @media (max-width: 1150px) {
@@ -388,24 +371,21 @@
   .project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas { height: clamp(140px, 46vw, 212px); }
 }
 
-.project-results-pane { display: grid; gap: var(--space-3); min-width: 0; }
-.project-no-source { display: none; }
+.project-run-pane { display: grid; gap: var(--space-3); min-width: 0; }
+.project-no-source, .project-no-batch { display: none; }
 .project-status-fields { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-block: 4px; }
 .project-status-fields > .model-editor-status { margin: 0; }
 
-/* Without an open source, Project keeps its files and results, and other views take the whole area. */
+[data-project-panel="run"] .project-run-pane:not(:has(> .project-panel:not([hidden]))) > .project-no-batch,
 [data-project-panel="network"] .project-view:not(:has(.project-source-panes:not([hidden]))) .project-no-source { display: block; }
-.workspace-main:not([data-view="project"]) > .project-view:not(:has(.project-source-panes:not([hidden]))) { display: none; }
 
-/* Network preview and Results are panels of Project; another view replaces both. */
-.workspace-main:not([data-view="project"]) .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
-.workspace-main:not([data-view="project"]) .project-source-panes .project-preview,
-[data-project-panel="network"] .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
-[data-project-panel="results"] .project-source-panes .project-preview { display: none; }
-.workspace-main:has(.project-source-panes[data-mode="model"]) .project-results-pane { display: none; }
+/* Beside an open source stands its network or its run. */
+[data-project-panel="network"] .project-work:has(.project-source-panes:not([hidden])) > .project-run-pane,
+[data-project-panel="run"] .project-source-panes :is(.project-preview, .project-answer) { display: none; }
+.workspace-main:has(.project-source-panes[data-mode="model"]) .project-run-pane { display: none; }
 
 @media (max-width: 768px) {
-  .workspace-main:has(.project-source-panes[data-mode="split"][data-compact-panel="source"]) .project-results-pane { display: none; }
+  .workspace-main:has(.project-source-panes[data-mode="split"][data-compact-panel="source"]) .project-run-pane { display: none; }
 }
 
 /* An open source fills the work area: text on the left, the chosen view on the right. */
@@ -453,7 +433,7 @@
     padding: 3px 16px;
     align-items: center;
   }
-  .project-source-panes:not([hidden]) > *, .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane {
+  .project-source-panes:not([hidden]) > *, .project-work:has(.project-source-panes:not([hidden])) > .project-run-pane {
     grid-row: 4;
     min-height: 0;
     margin: 0;
@@ -461,12 +441,12 @@
     overflow: auto;
   }
   .project-source-panes:not([hidden]) > .project-source-panel { grid-column: 1; display: flex; flex-direction: column; }
-  .project-source-panes:not([hidden]) > .project-preview,
-  .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane { grid-column: 3; align-content: start; }
+  .project-source-panes:not([hidden]) > :is(.project-preview, .project-answer),
+  .project-work:has(.project-source-panes:not([hidden])) > .project-run-pane { grid-column: 3; align-content: start; }
   .project-source-panes[data-mode="model"] > .project-source-panel,
   .project-source-panes[data-mode="network"] > .project-preview,
-  .project-work:has(.project-source-panes[data-mode="network"]) > .project-results-pane { grid-column: 1 / -1; }
-  .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane > .project-panel { border: 0; border-radius: 0; padding: 0; }
+  .project-work:has(.project-source-panes[data-mode="network"]) > .project-run-pane { grid-column: 1 / -1; }
+  .project-work:has(.project-source-panes:not([hidden])) > .project-run-pane > .project-panel { border: 0; border-radius: 0; padding: 0; }
   .project-source-panel > .project-source-host, .project-source-host > .model-editor {
     display: flex;
     flex: 1 1 auto;

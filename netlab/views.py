@@ -29,8 +29,10 @@ from .results import Quantity
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
+    from ._screen_study import ScreenStudy
     from ._view_cases import CaseRows
     from ._view_groups import Groups
+    from ._view_moment import Moment, Moments
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
@@ -2014,6 +2016,7 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
         if state is not None and kind == "wire"
         else None,
         "effects": effects,
+        "text": [] if state is None else state.words(ref),
         "in_frame": frame.shows(kind, address),
     }
 
@@ -2031,6 +2034,7 @@ class RunExplorer:
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
         self._largest_loss: Fraction | None = None
+        self._moments: tuple[tuple, Moments] | None = None
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -2047,6 +2051,92 @@ class RunExplorer:
         if overlay is None or overlay.case is not case:
             overlay = self._overlay = graph.base.with_case(case)
         return graph, overlay
+
+    def _moment(
+        self, question: str, study: int, position: int, instant: Fraction
+    ) -> tuple[Graph, Topology, Moment, Fraction]:
+        """Return the state of a run in time, and the largest loss in the run."""
+        from ._view_moment import Moments
+        from .topology import topology
+
+        if self._graph is None:
+            model = self._run.model
+            assert model is not None
+            self._graph = Graph(topology(model))
+        graph, place = self._graph, (question, study, position)
+        if self._moments is None or self._moments[0] != place:
+            run = self._outcome(question).time_studies[study].runs[position]
+            moments = Moments(self._run, question, run)
+            moments.largest_loss = graph.sites.largest_loss(
+                cast("Iterable[Case]", moments.all())
+            )
+            self._moments = place, moments
+        moments = self._moments[1]
+        moment = moments.at(instant)
+        overlay = self._overlay
+        if overlay is None or overlay.case is not moment:
+            overlay = self._overlay = moment.overlay(graph.base)
+        return graph, overlay, moment, moments.largest_loss
+
+    def sites_at(
+        self,
+        question: str,
+        study: int,
+        position: int,
+        instant: Fraction,
+        *,
+        demand: str | None = None,
+        opened: Sequence[dict] | None = None,
+    ) -> dict:
+        """Return what ``sites`` does with its map, for one instant of a run in time.
+
+        What is down follows from the recorded events, and what arrives from the
+        recorded delivery. The scale of losses is that of the run.
+        """
+        graph, overlay, moment, largest = self._moment(
+            question, study, position, instant
+        )
+        state = graph.state(overlay)
+        assert state is not None
+        view = graph.sites.view(
+            cast("Case", moment), position, state, largest, demand, opened
+        )
+        return {**view, "map": graph.sites.map_view()}
+
+    def objects_at(
+        self,
+        question: str,
+        study: int,
+        position: int,
+        instant: Fraction,
+        *,
+        query: str = "",
+        sites: Sequence | None = None,
+        route: int | None = None,
+        down: bool = False,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Page checked objects like ``objects``, for one instant of a run in time."""
+        graph, overlay, _, _ = self._moment(question, study, position, instant)
+        state = graph.state(overlay)
+        return _objects(
+            graph,
+            state,
+            lambda ref: graph.frame(ref, full=False, state=state),
+            kind="all",
+            query=query,
+            focus=None,
+            ends=None,
+            group=None,
+            sites=sites,
+            route=route,
+            affected=False,
+            down=down,
+            frame_focus=None,
+            offset=offset,
+            limit=limit,
+        )
 
     def row(self) -> dict:
         """Return row detail with bounded static case previews."""
@@ -2144,7 +2234,15 @@ class RunExplorer:
             limit=limit,
         )
 
-    def sites(self, question: str, case_index: int, *, with_map: bool = False) -> dict:
+    def sites(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        with_map: bool = False,
+        demand: str | None = None,
+        opened: Sequence[dict] | None = None,
+    ) -> dict:
         """Return the whole network by site, with what a case took down and lost.
 
         A site is the physical place of its nodes. A node without one stands
@@ -2159,6 +2257,14 @@ class RunExplorer:
         the lengths of the elements that lead to them, or ``unplaced``.
         ``conflicts`` lists elements shorter than the distance between their ends.
         ``cities``, ``breaks`` and ``routes`` of the case stand on that plane.
+        Without a map, ``row`` of a site counts the links from the nearest end
+        of a demand, within its ``network``.
+
+        ``insets`` show the inside of cities and sites: their ``parts`` and the
+        ``bundles`` of links between these. ``opened`` names them by ``ref``;
+        without it they are the places with a failure inside, of which there are
+        ``insets_total``. ``demand`` names a demand whose ends are marked there
+        and given in ``demand``, whether or not it lost anything.
         """
         outcome = self._outcome(question)
         case = _select(outcome.cases, case_index, "Case offset")
@@ -2173,8 +2279,18 @@ class RunExplorer:
                 if asked.type == "placement"
                 for case in asked.cases
             )
-        view = graph.sites.view(case, case_index, state, self._largest_loss)
+        view = graph.sites.view(
+            case, case_index, state, self._largest_loss, demand, opened
+        )
         return {**view, "map": graph.sites.map_view()} if with_map else view
+
+    def demand_ends(
+        self, question: str, case_index: int, demands: Sequence[str]
+    ) -> dict[str, dict]:
+        """Name the sites where each of some demands starts and ends."""
+        case = _select(self._outcome(question).cases, case_index, "Case offset")
+        graph, _ = self._topology(case)
+        return graph.sites.ends_of(demands)
 
     def facts(
         self,
@@ -2547,3 +2663,48 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
     else:
         raise ValueError(f"Unknown comparison metric {metric!r}")
     return {**result, "value": value}
+
+
+def study_view(study: ScreenStudy, **selection: Any) -> dict:
+    """Read distributions and their drill-downs from checked study rows."""
+    from ._screen_study import study_view as read
+
+    return read(study, **selection)
+
+
+def table_view(study: ScreenStudy, **selection: Any) -> dict | str:
+    """Read the selected table as JSON values or CSV."""
+    from ._screen_table import table_view as read
+
+    return read(study, **selection)
+
+
+def case_screen_view(
+    study: ScreenStudy,
+    *,
+    ref: dict,
+    load: Any,
+    snapshot: str | None = None,
+    **options: Any,
+) -> dict:
+    """Read one case from a checked study snapshot."""
+    from ._screen_case import record_case_view
+    from ._screen_study import ScreenConflict, screen_title
+
+    study.verify(snapshot)
+    row = next(
+        (row for row in study.rows if row.revision == ref.get("record_revision")), None
+    )
+    if row is None:
+        raise ScreenConflict("The selected record changed")
+    run = load(row.revision)
+    result = record_case_view(
+        run,
+        RunExplorer(run),
+        ref=ref,
+        snapshot=study.snapshot,
+        title=screen_title(study.report, ref["question"], study.expected),
+        variant=study.variant(row, study.axis(None)),
+        **options,
+    )
+    return {**result, "progress": study.progress}

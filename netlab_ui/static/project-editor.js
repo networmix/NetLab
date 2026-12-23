@@ -1,6 +1,6 @@
-import { element } from "./dom.js";
-import { sameInputs } from "./project-evidence.js";
-import { createPreview, previewDelta } from "./project-preview.js";
+import { chooser, element } from "./dom.js";
+import { createAnswer } from "./project-answer.js";
+import { createPreview, previewDelta, sameInputs } from "./project-preview.js";
 
 export function auxiliaryPayload({ inputs, libraries, results }) {
   return { inputs: [...inputs.values()], libraries: [...libraries.values()], results: [...results.values()] };
@@ -64,13 +64,16 @@ export function createEditor(context, {
   });
   compactToggle.classList.add("project-compact-toggle");
   const preview = createPreview({ button, signal: context.signal, reveal });
-  const panels = element("div", { class: "project-source-panes" }, sourcePanel, preview.root);
+  const answer = createAnswer(context);
+  const answerButton = button("Previous answer", () => showAnswer(!answerShown));
+  const rowChoice = element("div", { class: "project-row-choice" });
+  const panels = element("div", { class: "project-source-panes" }, sourcePanel, preview.root, answer.root);
   const heading = element("div", { class: "project-editor-heading" },
     element("div", { class: "project-source-label" }, title),
-    element("div", { class: "project-view-controls" }, modeGroup, compactToggle),
+    element("div", { class: "project-view-controls" }, modeGroup, compactToggle, answerButton),
     element("div", { class: "project-source-actions" },
       element("div", { role: "group", "aria-label": "Source actions" }, previewButton, save), run));
-  const toolbarStatus = element("div", { class: "project-toolbar-status" }, sourceDetails, batchNotice);
+  const toolbarStatus = element("div", { class: "project-toolbar-status" }, rowChoice, sourceDetails, batchNotice);
   // Syntax, model check and draft state, shown in the status line.
   const statusFields = element("div", { class: "project-status-fields" }, info, fileState);
   const root = element("section", { class: "project-panel project-editor", "aria-label": "Source workbench", hidden: "" },
@@ -86,6 +89,10 @@ export function createEditor(context, {
   let modeChosen = false;
   let compactPanel = "source";
   let batchVisible = false;
+  let answerShown = false;
+  // The previewed row of a study, and the rows its last accepted preview declared.
+  let row = 0;
+  let rows;
   let saving = false;
   let moving = false;
   let blocked = false;
@@ -151,7 +158,10 @@ export function createEditor(context, {
     sourcePanel.hidden = !editing || !readOnly && !textVisible();
     host.hidden = readOnly;
     readOnlyDetails.hidden = !readOnly;
-    preview.root.hidden = !editing || readOnly || !networkVisible();
+    answerButton.hidden = !source?.study;
+    answerButton.setAttribute("aria-pressed", String(answerShown));
+    answer.root.hidden = !editing || !answerShown || !networkVisible();
+    preview.root.hidden = !editing || readOnly || answerShown || !networkVisible();
     nameField.hidden = Boolean(source?.id);
     name.readOnly = saving || moving;
     editor?.setView({ mode, visible: editing && !readOnly && textVisible(), readOnly: saving || moving });
@@ -179,6 +189,25 @@ export function createEditor(context, {
       : prefix ? prefix + (simpleName(name.value) ? name.value : "") : "This folder does not allow creating a model.";
     if (identity.textContent !== origin) identity.textContent = origin;
     onState();
+  }
+
+  function drawRows() {
+    rowChoice.replaceChildren(rows?.length > 1
+      ? chooser("Previewed row", "row", rows.map((item, index) => [String(index), `${item.name}: ${item.label}`]), String(row), value => {
+        row = Number(value);
+        schedule({ immediate: true, explicit: true });
+      }) : "");
+  }
+
+  function showAnswer(next) {
+    if (next && !context.showPanel("network")) return;
+    answerShown = next;
+    if (next) {
+      mode = "split";
+      compactPanel = "network";
+      answer.show();
+    }
+    update();
   }
 
   function setMode(next) {
@@ -236,23 +265,20 @@ export function createEditor(context, {
     visit(sameSource);
   }
 
-  function publishEvidence(savedOnly = false) {
+  function publishEvidence() {
     if (context.signal.aborted) return;
     if (!source?.id) {
       if (context.draftEvidence) context.setDraftEvidence(null);
       return;
     }
-    const { id, kind, source: path, revision, sha256 } = source;
-    const previewEvidence = savedOnly ? undefined : accepted?.response.provenance;
-    const unsaved = !savedOnly && dirty();
+    const { id, sha256 } = source;
+    const unsaved = dirty();
     const prior = context.draftEvidence;
-    if (prior?.saved.id === id && prior.saved.revision === revision &&
-      prior.preview === previewEvidence && prior.dirty === unsaved) return;
-    context.setDraftEvidence({ saved: { id, kind, source: path, revision, sha256 },
-      preview: previewEvidence, dirty: unsaved });
+    if (prior?.saved.id === id && prior.saved.sha256 === sha256 && prior.dirty === unsaved) return;
+    context.setDraftEvidence({ saved: { id, sha256 }, dirty: unsaved });
   }
 
-  function clearCheck({ cancelActive = false, reset = false, keepEvidence = false } = {}) {
+  function clearCheck({ cancelActive = false, reset = false } = {}) {
     clearTimeout(timer);
     pending = undefined;
     if (active && (cancelActive || !active.sent)) active.controller.abort();
@@ -263,7 +289,7 @@ export function createEditor(context, {
     errorBox.hidden = true;
     if (loaded) editor.setSDK({ snapshot: editor.getSnapshot() });
     preview.hide({ reset });
-    if (!keepEvidence) publishEvidence();
+    publishEvidence();
   }
 
   function capture() {
@@ -360,7 +386,7 @@ export function createEditor(context, {
     preview.describeEmpty("Checking this draft with the SDK…");
     update();
     const { file, text } = operation.snapshot;
-    const body = { id: file.id, revision: file.revision, text, ...operation.groups };
+    const body = { id: file.id, revision: file.revision, text, ...operation.groups, ...(row ? { row } : {}) };
     try {
       const response = await context.request("/preview", body,
         { signal: operation.controller.signal, onDispatch: () => { operation.sent = true; } });
@@ -371,17 +397,22 @@ export function createEditor(context, {
         !sameInputs(operation.groups, response.provenance)) {
         throw new Error("The returned preview identifies different inputs. Retry the preview.");
       }
-      const baseline = baselines.get(file.id);
+      const shownRow = `${file.id} ${row}`;
+      const baseline = baselines.get(shownRow);
       const difference = previewDelta(baseline, response);
       const entry = { snapshot: operation.snapshot, response, body };
       preview.render(response, difference, readAccepted(entry));
       editor.setSDK({ snapshot: operation.snapshot, references: previewReferences(response) });
-      baselines.set(file.id, response);
+      baselines.set(shownRow, response);
+      if (JSON.stringify(rows) !== JSON.stringify(response.rows)) {
+        rows = response.rows;
+        drawRows();
+      }
       accepted = entry;
       phase = "accepted";
       message = "Preview accepted";
       conflict = false;
-      if (!dirty()) onPreview(source, response.questions, operation.groups);
+      if (!dirty()) onPreview(source, response.questions, operation.groups, response.rows);
       publishEvidence();
     } catch (error) {
       if (!current(operation) || operation.controller.signal.aborted) return;
@@ -417,7 +448,7 @@ export function createEditor(context, {
     const opened = source;
     const selected = auxiliariesFor(opened.id);
     for (const [label, entries, kinds] of [
-      ...(opened.kind === "recipe" ? [["Recipe inputs", selected.inputs, ["model", "input"]]] : []),
+      ...(opened.kind === "recipe" || opened.study ? [["Recipe inputs", selected.inputs, ["model", "input"]]] : []),
       ["Libraries", selected.libraries, ["model"]],
       ["Table inputs", selected.results, ["model"]],
     ]) {
@@ -428,10 +459,17 @@ export function createEditor(context, {
     }
   }
 
-  async function open(next, { keepMode = false, keepEvidence = false } = {}) {
+  async function open(next, { keepMode = false } = {}) {
+    if (source?.id !== next?.id) {
+      row = 0;
+      rows = undefined;
+      drawRows();
+      answerShown = false;
+      answer.reset();
+    }
     source = next;
     loaded = false;
-    clearCheck({ cancelActive: true, reset: true, keepEvidence });
+    clearCheck({ cancelActive: true, reset: true });
     preview.describeEmpty("Opening the source…");
     conflict = false;
     name.value = "";
@@ -569,7 +607,7 @@ export function createEditor(context, {
   function setMoving(value, invalidate = false) {
     moving = value;
     if (invalidate && source && loaded) {
-      clearCheck({ cancelActive: true, keepEvidence: true });
+      clearCheck({ cancelActive: true });
       phase = "unverified";
       message = "Opening source…";
     } else if (!moving && phase === "unverified" && source?.id) {
@@ -618,6 +656,7 @@ export function createEditor(context, {
   context.on("opening", () => setMoving(context.opening));
   // A chosen view beside the source is shown: Model widens to Split, one narrow panel shows the view.
   context.on("view", () => {
+    answerShown = false;
     if (mode === "model") mode = "split";
     compactPanel = "network";
     flushScheduled();
@@ -657,9 +696,6 @@ export function createEditor(context, {
     },
     setBlocked(value) { blocked = value; update(); },
     setBatchVisible(value) { batchVisible = value; root.hidden = !source && !value; },
-    discardDraftEvidence() {
-      if (source?.id && dirty()) publishEvidence(true);
-    },
     resetProject() {
       baselines.clear();
       open(null);

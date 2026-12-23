@@ -1,15 +1,14 @@
 import { element, issueDetails } from "./dom.js";
-import { missingSimulation } from "./focus.js";
 import { auxiliaryPayload, createEditor } from "./project-editor.js";
-import { recordKey, recordNotice, sameInputs, showRecordNotice } from "./project-evidence.js";
+import { sameInputs } from "./project-preview.js";
 
 const active = job => job?.status === "running" || job?.status === "cancelling";
 const readable = value => String(value ?? "Unavailable").replaceAll("_", " ");
 const tones = new Map([
-  ...["violated", "refused", "failed", "timeout"].map(value => [value, "danger"]),
-  ...["completed", "held"].map(value => [value, "good"]),
+  ...["refused", "failed", "timeout"].map(value => [value, "danger"]),
+  ["completed", "good"],
   ...["running", "started"].map(value => [value, "active"]),
-  ...["cancelling", "cancelled", "not_answered", "partial"].map(value => [value, "caution"]),
+  ...["cancelling", "cancelled"].map(value => [value, "caution"]),
 ]);
 const tone = value => tones.get(value);
 
@@ -73,19 +72,6 @@ function details(label, ...contents) {
 
 function errorMessage(error) {
   return [element("p", {}, error.message), issueDetails(error.issues)];
-}
-
-function coordinateValue({ type, value }) {
-  if (type === "str") return JSON.stringify(value);
-  return Object.is(value, -0) ? "-0" : String(value);
-}
-
-function coordinateKey(name, coordinate) {
-  return JSON.stringify([name, coordinate.type, coordinateValue(coordinate)]);
-}
-
-function coordinateLabel(name, coordinate) {
-  return `${name} = ${coordinateValue(coordinate)} (${coordinate.type})`;
 }
 
 function coordinatesEditor(row, changed) {
@@ -169,39 +155,6 @@ function showDeadlineLimit(hint, maximum) {
   if (hint.textContent !== text) hint.textContent = text;
 }
 
-function provenanceInputs(label, files) {
-  if (!files.length) return "";
-  return element("div", {},
-    element("p", { class: "field-label" }, label),
-    element("ul", { class: "project-evidence" }, ...files.map(file => element("li", {},
-      element("strong", {}, file.kind, file.parameter ? ` · ${file.parameter}` : ""),
-      element("span", {}, file.path), element("code", {}, file.sha256)))));
-}
-
-function provenanceDetails(row) {
-  const evidence = row.provenance;
-  const tables = evidence?.tables ?? [];
-  const build = evidence?.build;
-  return details("Evidence",
-    element("dl", { class: "project-facts" },
-      element("dt", {}, "Record digest"),
-      element("dd", { class: "value" }, row.content_sha256 ?? "Unavailable"),
-      element("dt", {}, "Record revision"),
-      element("dd", { class: "value" }, row.record_revision ?? "Unavailable"),
-      element("dt", {}, "Reuse"),
-      element("dd", { class: "value" }, row.reuse_key ?? row.reuse_refusal ?? "Unavailable")),
-    provenanceInputs("Solve inputs", evidence?.input_files ?? []),
-    provenanceInputs("Build inputs", build?.input_files ?? []),
-    tables.length ? element("ul", { class: "project-evidence" }, ...tables.map(table => element("li", {},
-      element("strong", {}, table.name), element("span", {}, table.input ?? ""),
-      table.content_sha256 ? element("code", {}, table.content_sha256) : ""))) : "",
-    build ? element("div", { class: "project-evidence" },
-      element("p", {}, ["Build", build.source, build.status, build.step].filter(Boolean).join(" · ")),
-      ...(build.steps ?? []).map(step => element("p", { class: "value" }, step.name))) : "",
-    row.reason ? element("p", {}, row.reason) : "",
-    issueDetails(row.issues));
-}
-
 function refreshOptions(select, label, entries) {
   const current = select.value;
   select.replaceChildren(element("option", { value: "" }, label),
@@ -228,7 +181,6 @@ export function mount(root, context) {
   examples.addEventListener("change", updateRun);
   const newModel = button("New model", () => {
     if (!editor.busy && editor.leave()) {
-      followDemo = false;
       fileDisclosure.open = false;
       editor.open({ kind: "model", text: "" });
     }
@@ -257,16 +209,6 @@ export function mount(root, context) {
     fileSummary.focus();
   });
 
-  const stateFilter = element("select", {});
-  const coordinateFilter = element("select", {});
-  const filters = element("div", { class: "project-filters" },
-    field("Run status", stateFilter), field("Coordinate", coordinateFilter));
-  stateFilter.addEventListener("change", renderRows);
-  coordinateFilter.addEventListener("change", renderRows);
-  const rowsArea = element("div", {});
-  const inspected = element("section", { class: "project-inspection", hidden: true });
-  const relationship = recordNotice();
-  const planArea = element("section", { class: "project-panel", hidden: true });
   const jobArea = element("section", { class: "project-panel project-job-panel",
     "aria-labelledby": "project-progress-heading", hidden: true });
   const jobStatus = statusMark(null);
@@ -296,10 +238,6 @@ export function mount(root, context) {
 
   let project = context.project;
   let job = project?.job;
-  let selectionRead;
-  let inspectedId;
-  let inspectedRecord;
-  let followDemo = false;
   let starting = false;
   let checkingInput;
   let inputControlsDisabled;
@@ -310,8 +248,6 @@ export function mount(root, context) {
   let refreshDeferred = false;
   let refreshing;
   let fileStamp;
-  let rowsStamp;
-  let planStamp;
   let watch;
   let retryTimer;
   const knownFiles = new Map();
@@ -325,7 +261,7 @@ export function mount(root, context) {
     button, inputChoices, onState: updateRun, auxiliariesFor, run, batchNotice, batchError,
     onSaved(source) {
       const row = batchSources.get(source.id);
-      if (row) row.revision = source.revision;
+      if (row) Object.assign(row, { revision: source.revision, study: source.study });
       for (const [id, groups] of auxiliarySelections) {
         if (Object.values(groups).some(group => group.has(source.id) && group.get(source.id).revision !== source.revision)) {
           previews.delete(id);
@@ -334,8 +270,8 @@ export function mount(root, context) {
       renderBatch();
     },
     onSaveFinished: refreshAfterSave,
-    onPreview(source, questions, groups) {
-      if (questions) previews.set(source.id, { revision: source.revision, groups, names: new Set(questions.map(question => question.name)) });
+    onPreview(source, questions, groups, rows) {
+      if (questions) previews.set(source.id, { revision: source.revision, groups, rows, names: new Set(questions.map(question => question.name)) });
       else previews.delete(source.id);
       batchQuestionDraws.get(source.id)?.();
       updateRun();
@@ -344,16 +280,14 @@ export function mount(root, context) {
 
   const noSource = element("p", { class: "project-muted project-no-source" },
     "Open a model in Project files to preview its network.");
+  const noBatch = element("p", { class: "project-muted project-no-batch" }, "Check a file in Project files to run it.");
   // The batch in the status line: its state, and a way to its progress.
-  const jobLink = button("", () => showResults(root.querySelector("#project-progress-heading")), "project-job-link");
+  const jobLink = button("", () => showRun(root.querySelector("#project-progress-heading")), "project-job-link");
   jobLink.hidden = true;
   context.footer.prepend(jobLink);
 
   root.replaceChildren(fileDisclosure, element("div", { class: "project-work" },
-    editor.root, element("div", { class: "project-results-pane" }, noSource, jobArea,
-      element("section", { class: "project-panel", "aria-labelledby": "project-results-heading" },
-        heading("Results", "project-results-heading"), filters, rowsArea, inspected),
-      planArea, batch)));
+    editor.root, element("div", { class: "project-run-pane" }, noSource, noBatch, jobArea, batch)));
 
   // Changing the view keeps the source; work in flight still holds the workspace.
   context.beforeLeave(({ reason }) => {
@@ -362,22 +296,16 @@ export function mount(root, context) {
     if (reason === "unload") return !editor.dirty();
     return editor.leave();
   });
-  context.onDraftEvidence(evidence => showRecordNotice(relationship, inspectedRecord, evidence));
   context.on("opening", flushRefresh);
-  context.on("job", event => accept(event.detail));
-  context.handleProjectOpen(openEntry);
-  context.onSelectionChange(() => {
-    if (context.project !== project) {
-      updateProject(context.project, { publish: false });
-      if (active(job)) connect();
-    }
-    markSelectedRun();
+  context.on("read", () => {
+    if (context.project === project) return;
+    updateProject(context.project, { publish: false });
+    if (active(job)) connect();
   });
-  context.onPlanChange(renderPlan);
 
-  // Results opens before its target takes focus.
-  function showResults(target) {
-    if (context.showPanel("results", true)) target?.focus();
+  // The panel opens before its target takes focus.
+  function showRun(target) {
+    if (context.showPanel("run", true)) target.focus();
   }
 
   function report(error) {
@@ -571,7 +499,7 @@ export function mount(root, context) {
     }
     const shown = editor.source?.id === file.id ? editor.source : null;
     const item = { id: file.id, name: file.name, revision: shown?.revision,
-      recipe: file.kind === "recipe", ...auxiliariesFor(file.id),
+      recipe: file.kind === "recipe", study: shown?.study, ...auxiliariesFor(file.id),
       questions: new Set(), coordinates: [], timeout: "" };
     batchSources.set(file.id, item);
     if (shown) {
@@ -585,8 +513,8 @@ export function mount(root, context) {
     problem.hidden = true;
     const isCurrent = () => !context.signal.aborted && batchSources.get(file.id) === item;
     try {
-      const loaded = await context.request("/input", { id: file.id });
-      if (isCurrent()) item.revision = loaded.revision;
+      const loaded = await context.request("/input", { id: file.id, study: true });
+      if (isCurrent()) Object.assign(item, { revision: loaded.revision, study: loaded.study });
     } catch (error) {
       if (isCurrent()) {
         batchSources.delete(file.id);
@@ -603,10 +531,20 @@ export function mount(root, context) {
     }
   }
 
-  function previewNames(row) {
+  function currentPreview(row) {
     const preview = previews.get(row.id);
     return preview && preview.revision === row.revision && sameInputs(preview.groups, auxiliaryPayload(row))
-      ? preview.names : null;
+      ? preview : null;
+  }
+
+  const previewNames = row => currentPreview(row)?.names ?? null;
+
+  // The files to run: the ones chosen for the batch, or the open study, which needs no further settings.
+  function runSources() {
+    const shown = editor.source;
+    if (batchSources.size || !shown?.study) return Array.from(batchSources.values());
+    return [{ id: shown.id, name: shown.name, revision: shown.revision, study: true, timeout: "",
+      questions: new Set(), coordinates: [], ...auxiliariesFor(shown.id) }];
   }
 
   function questionNotice(row) {
@@ -636,6 +574,12 @@ export function mount(root, context) {
       const solveHint = element("small", { id: `project-solve-limit-${row.id}` });
       showDeadlineLimit(solveHint, project?.limits?.solve_seconds);
       const questionChoices = element("div", {});
+      function drawStudy() {
+        const rows = currentPreview(row)?.rows;
+        questionChoices.replaceChildren(element("p", { class: "project-muted" },
+          "The file gives the rows, the questions and the metrics.",
+          rows ? ` ${rows.length} ${rows.length === 1 ? "row" : "rows"}.` : ""));
+      }
       function drawQuestions() {
         const focus = questionChoices.contains(document.activeElement) ? document.activeElement : null;
         const label = focus?.closest("label")?.textContent;
@@ -659,21 +603,22 @@ export function mount(root, context) {
           (matching?.querySelector("input") ?? choices.querySelector("summary"))?.focus({ preventScroll: true });
         }
       }
-      batchQuestionDraws.set(row.id, drawQuestions);
-      drawQuestions();
+      const drawContents = row.study ? drawStudy : drawQuestions;
+      batchQuestionDraws.set(row.id, drawContents);
+      drawContents();
       const fieldset = element("fieldset", { class: "project-batch-row", "data-source-id": row.id },
         element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
-        element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
-        questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
+        element("div", { class: "project-actions" }, row.study ? "" : field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
+        questionChoices, row.recipe || row.study ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
         inputChoices("Libraries", row.libraries, ["model"], row.id),
         inputChoices("Table inputs", row.results, ["model"], row.id),
-        details("Recorded readings",
+        ...row.study ? [] : [details("Recorded readings",
           checked("Link loads", row.loads, value => { row.loads = value; }),
           checked("Timeline delivery", row.delivery, value => { row.delivery = value; }),
           checked("Timeline link loads (all links)", row.timeLoads, value => { row.timeLoads = value; }),
           element("small", { class: "project-muted" },
             "Timeline link loads keep every link direction over each time run, so a large network gives a larger record.")),
-        coordinatesEditor(row, updateRun));
+        coordinatesEditor(row, updateRun)]);
       const open = expanded.get(row.id);
       if (open) {
         for (const disclosure of fieldset.querySelectorAll("details")) {
@@ -695,11 +640,13 @@ export function mount(root, context) {
       refreshList.disabled = locked;
     }
     const shown = editor.source;
-    const selectedSource = batchSources.get(shown?.id);
+    const selected = runSources();
+    const study = selected.find(row => row.study);
+    const selectedSource = selected.find(row => row.id === shown?.id);
     const dirtyBatchSource = selectedSource && editor.dirty();
     const differentRevision = selectedSource && selectedSource.revision !== shown.revision;
-    const selected = Array.from(batchSources.values());
-    const selectionIssue = selected.map(questionNotice).find(Boolean);
+    const selectionIssue = study && selected.length > 1 ? `Run ${study.name} on its own: it has its own rows and metrics.`
+      : selected.map(questionNotice).find(Boolean);
     const buildLimit = project?.limits?.build_seconds;
     const solveLimit = project?.limits?.solve_seconds;
     showDeadlineLimit(buildHint, buildLimit);
@@ -717,254 +664,10 @@ export function mount(root, context) {
       : dirtyBatchSource ? "Save changes to the selected source before running."
       : differentRevision ? "Reselect the open source to use its displayed revision."
       : shown?.id && !selected.length ? "Select a file for the batch in Project files." : "");
-    run.textContent = selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
+    run.textContent = study ? "Run study" : selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
     newModel.disabled = locked || active(job);
     openExample.disabled = !examples.value || locked || active(job);
     editor.setBatchVisible(selected.length > 0);
-  }
-
-  function markSelectedRun() {
-    const row = inspectedId ?? context.selection.row;
-    for (const item of rowsArea.querySelectorAll("tbody > tr")) {
-      const link = item.querySelector("th > button");
-      if (item.dataset.row === row) {
-        item.dataset.selected = "true";
-        link.setAttribute("aria-current", "true");
-      } else {
-        delete item.dataset.selected;
-        link.removeAttribute("aria-current");
-      }
-    }
-  }
-
-  function renderRows() {
-    const rows = project?.rows ?? [];
-    const missingSim = rows.map(missingSimulation).find(Boolean);
-    const states = new Map(rows.map(row => [row.status, readable(row.status)]));
-    const coordinates = new Map();
-    for (const row of rows) {
-      for (const [name, coordinate] of Object.entries(row.coordinates ?? {})) {
-        coordinates.set(coordinateKey(name, coordinate), coordinateLabel(name, coordinate));
-      }
-    }
-    refreshOptions(stateFilter, "All statuses", states);
-    refreshOptions(coordinateFilter, "All coordinates", coordinates);
-    stateFilter.classList.toggle("project-filter-active", !!stateFilter.value);
-    coordinateFilter.classList.toggle("project-filter-active", !!coordinateFilter.value);
-    filters.hidden = !rows.length;
-    coordinateFilter.disabled = !coordinates.size;
-    const visible = rows.filter(row => (!stateFilter.value || row.status === stateFilter.value)
-      && (!coordinateFilter.value || Object.entries(row.coordinates ?? {}).some(([name, value]) =>
-        coordinateKey(name, value) === coordinateFilter.value)));
-    if (!visible.length) {
-      rowsArea.replaceChildren(element("p", { class: "project-muted" }, rows.length
-        ? "No results match these filters."
-        : active(job) ? "Results appear after publication." : "Open a run record or select sources to run."));
-      return;
-    }
-    const tableRows = visible.map(row => {
-      const rowQuestions = row.questions ?? [];
-      const answers = new Map(row.summary?.questions?.map(answer => [answer.name, answer]));
-      const items = rowQuestions.map(question => element("li", {},
-        button(question.name, () => inspectRow(row, question.name)),
-        element("span", { class: "project-question-status", "data-tone": tone(question.status) }, readable(question.status)),
-        question.verdict ? statusMark(question.verdict) : "",
-        question.time_complete === false ? statusMark("partial", "Partial coverage") : "",
-        answers.has(question.name) ? shortAnswer(row, answers.get(question.name)) : ""));
-      return element("tr", { "data-row": row.id },
-        element("th", { scope: "row" }, button(row.name, () => inspectRow(row, null))),
-        element("td", {}, ...Object.entries(row.coordinates ?? {}).map(([name, coordinate]) =>
-          element("span", { class: "project-coordinate-value value" },
-            element("span", { class: "project-coordinate-name" }, name), " = ",
-            element("code", {}, coordinateValue(coordinate)),
-            element("span", { class: "project-coordinate-type" }, ` (${coordinate.type})`)))),
-        element("td", {}, statusMark(row.status),
-          // The first line names the run, as the row header does; a run without a full answer adds its reason.
-          ...(row.summary?.text?.slice(1) ?? []).map(line => element("p", { class: "project-muted" }, line)),
-          row.summary?.reason && !row.summary.questions ? element("p", { class: "project-muted" }, row.summary.reason) : ""),
-        element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
-          : element("span", { class: "project-muted" }, row.questions_total > 0
-            ? `${row.questions_total} recorded questions`
-            : row.questions_total === 0 || row.questions ? "No recorded questions" : "Listing unavailable")),
-        element("td", {}, row.questions ? "" : element("p", { class: "project-muted" }, row.reason ?? ""),
-          provenanceDetails(row)));
-    });
-    const table = element("table", { class: "data-table project-results-table", "aria-labelledby": "project-results-heading" },
-      element("thead", {}, element("tr", {}, ...["Run", "Coordinates", "Status", "Questions", "Provenance"]
-        .map(label => element("th", { scope: "col" }, label)))),
-      element("tbody", {}, ...tableRows));
-    rowsArea.replaceChildren(missingSim ? element("p", { class: "project-error", role: "status" }, missingSim) : "",
-      element("div", {
-      class: "scroll-x", role: "region", "aria-label": "Run results", tabindex: "0",
-    }, table));
-    markSelectedRun();
-  }
-
-  // The lines of the Python summary, unchanged, and a way to each case or time run they name.
-  function shortAnswer(row, answer) {
-    const { name, text, shown } = answer;
-    const links = [];
-    function link(label, target, type) {
-      if (context.hasView(type)) links.push(button(label, () => openChecked(row.id, name, target, type)));
-    }
-    const named = [answer.worst, ...(answer.studies ?? []).flatMap(study =>
-      [study.loses_traffic === false ? null : study.worst, study.worst_delay])];
-    for (const offset of new Set(named.filter(Boolean).map(({ ref }) => ref.offset))) {
-      link(`Open case ${offset}`, { case: { row: row.id, question: name, offset } }, "cases");
-    }
-    if (shown) {
-      const { study_index, run_index } = shown.ref;
-      link("Open timeline", { time: { study_index, run_index } }, "timeline");
-    }
-    for (const node of links) node.setAttribute("aria-label", `${node.textContent} of ${name}`);
-    return element("div", { class: "project-answer" }, ...text.map(line => element("p", { class: "value" }, line)),
-      links.length ? element("div", { class: "project-actions" }, ...links) : "");
-  }
-
-  function openChecked(row, question, target, type) {
-    followDemo = false;
-    const base = { row, question, case: null, time: null, object: null };
-    context.navigate(type, { ...base, ...target });
-  }
-
-  // Viewing a result is a command; inside an open it belongs to the open.
-  function inspectRow(row, selectedQuestion) {
-    context.command();
-    const previousEvidence = inspectedId === row.id ? inspected.querySelector(":scope > details") : null;
-    selectionRead?.abort();
-    const operation = new AbortController();
-    selectionRead = operation;
-    inspectedId = row.id;
-    inspectedRecord = undefined;
-    markSelectedRun();
-    followDemo = false;
-    inspected.hidden = false;
-    const title = element("h3", { tabindex: "-1" }, row.name);
-    const summary = details("Run summary");
-    const summaryBody = element("div", {});
-    summary.append(summaryBody);
-    summary.addEventListener("toggle", loadSummary, { signal: operation.signal });
-    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "", summary);
-    showResults(title);
-    load();
-
-    async function loadSummary() {
-      if (!summary.open || summaryBody.hasChildNodes()) return;
-      summaryBody.replaceChildren(element("p", { role: "status" }, "Loading run summary…"));
-      try {
-        const { text } = await context.request("/run-summary", { row_id: row.id }, { signal: operation.signal });
-        if (operation.signal.aborted) return;
-        summaryBody.replaceChildren(element("pre", { class: "project-run-summary" }, text));
-      } catch (error) {
-        if (operation.signal.aborted) return;
-        summaryBody.replaceChildren(element("div", { role: "alert" }, ...errorMessage(error)));
-      }
-    }
-
-    async function load() {
-      try {
-        const detail = await context.request(`/rows/${encodeURIComponent(row.id)}`, undefined, { signal: operation.signal });
-        if (recordKey(row) && recordKey(row) !== recordKey(detail)) {
-          throw Object.assign(new Error("The checked record changed. Reopen it from Files."), { code: "conflict" });
-        }
-        const evidence = provenanceDetails(detail);
-        evidence.open = previousEvidence?.open ?? false;
-        inspectedRecord = detail;
-        showRecordNotice(relationship, detail, context.draftEvidence);
-        inspected.replaceChildren(title, relationship, evidence, summary);
-        if (!detail.questions.length) {
-          inspected.append(element("p", { class: "project-muted" }, detail.reason ?? "No questions to open."));
-          return;
-        }
-        const questions = element("select", {});
-        for (const question of detail.questions) {
-          questions.append(element("option", { value: question.name }, question.name));
-        }
-        if (selectedQuestion) questions.value = selectedQuestion;
-        const selected = element("div", {});
-        function choose() {
-          const question = detail.questions.find(item => item.name === questions.value);
-          selected.replaceChildren(question ? questionDetails(row.id, question)
-            : element("p", { class: "project-muted" }, "This question is no longer available."));
-        }
-        questions.addEventListener("change", choose);
-        inspected.append(field("Question", questions), selected);
-        choose();
-      } catch (error) {
-        if (operation.signal.aborted || context.signal.aborted) return;
-        const stale = error.code === "conflict" || error.code === "not_found";
-        inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
-          stale ? button("Go to Files", () => { fileDisclosure.open = true; fileSummary.focus(); })
-            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "", summary);
-      }
-    }
-  }
-
-  function questionDetails(row, question) {
-    function picker(label, options, activate, initial = 0) {
-      const select = element("select", {});
-      for (const [index, option] of options.entries()) {
-        select.append(element("option", { value: index }, option.label));
-      }
-      select.value = initial;
-      return element("div", { class: "project-actions" }, field(label, select),
-        button(`Open ${label.toLowerCase()}`, () => activate(options[select.value].target)));
-    }
-    let cases;
-    let timelines;
-    if (question.cases_paged && context.hasView("cases")) {
-      cases = button("Open full case explorer", () => openChecked(row, question.name, {}, "cases"));
-    } else if (question.cases.length && context.hasView("cases")) {
-      const options = question.cases.map(item => {
-        const { ref, causes } = item;
-        const states = ref.state.map(value => String(value)).join(", ");
-        const failures = causes.map(cause => cause.failure).filter(value => value !== ref.study).join(", ");
-        const label = [`Case ${ref.index}`, ref.study, failures, states].filter(Boolean).join(" · ");
-        return { label, target: { case: { row, ...item } } };
-      });
-      cases = picker("Case", options, target => openChecked(row, question.name, target, "cases"));
-    }
-    if (context.hasView("timeline")) {
-      const options = question.time_studies.flatMap(study => study.runs.map(item => {
-        const { study_index, run_index, index, task, control, occurrence } = item.ref;
-        const label = [`Run ${index}`, study.name ?? item.ref.study, task,
-          control ? "Control" : occurrence, readable(item.status)]
-          .filter(value => value != null && value !== "").join(" · ");
-        return { label, target: { time: { study_index, run_index } } };
-      }));
-      const shown = options.findIndex(({ target: { time } }) => time.study_index === question.shown_run?.study_index
-        && time.run_index === question.shown_run.run_index);
-      if (options.length) timelines = picker("Timeline", options,
-        target => openChecked(row, question.name, target, "timeline"), shown);
-    }
-    return element("section", { class: "project-question" },
-      element("h4", {}, question.name),
-      element("p", {}, [readable(question.status), question.verdict, question.reason].filter(Boolean).join(" · ")),
-      question.time_complete === false ? statusMark("partial", "Partial coverage") : "",
-      issueDetails(question.issues),
-      cases ?? "", timelines ?? "",
-      cases || timelines ? "" : element("p", { class: "project-muted" }, "No case or timeline available."));
-  }
-
-  function renderPlan(plan) {
-    const nextPlan = JSON.stringify(plan);
-    if (nextPlan === planStamp) return;
-    planStamp = nextPlan;
-    planArea.hidden = !plan;
-    if (!plan) return;
-    const receipt = plan.sha256 ? element("input", { type: "text", class: "value", spellcheck: "false" }) : null;
-    if (receipt) {
-      receipt.readOnly = true;
-      receipt.value = plan.sha256;
-      receipt.addEventListener("focus", () => receipt.select());
-    }
-    planArea.replaceChildren(heading("Study plan", "project-plan-heading"),
-      element("p", {}, element("strong", {}, plan.name), " · ", readable(plan.status)),
-      plan.reason ? element("p", { class: "project-muted" }, plan.reason) : "",
-      receipt ? field("Plan SHA-256", receipt) : "",
-      receipt && !plan.reason ? element("p", { class: "project-muted" },
-        "Keep this SHA-256 separately to verify the plan after reopening.") : "",
-      context.hasView("compare") ? button("Compare study", () => context.navigate("compare")) : "");
   }
 
   context.on("project", () => {
@@ -976,26 +679,15 @@ export function mount(root, context) {
     inputRefusals.clear();
     batchError.hidden = true;
     fileDisclosure.open = true;
-    stateFilter.value = coordinateFilter.value = "";
     syncSelection();
-    closeInspection();
   });
 
-  function closeInspection() {
-    selectionRead?.abort();
-    inspected.hidden = true;
-    inspectedId = undefined;
-    inspectedRecord = undefined;
-  }
-
-  function updateProject(data, { publish = true, preserveSelection = true, activation = false, followExample = false, opened = false } = {}) {
+  function updateProject(data, { publish = true, opened = false } = {}) {
     const limitsChanged = project?.limits?.solve_seconds !== data.limits?.solve_seconds
       || project?.limits?.build_seconds !== data.limits?.build_seconds;
-    const announced = data.rows.find(row => row.id === inspectedId);
-    if (inspectedId && (!announced || inspectedRecord && recordKey(inspectedRecord) !== recordKey(announced))) closeInspection();
     const destinationChanged = project?.new_model_prefix !== data.new_model_prefix;
     project = data;
-    if (publish) context.setProject(data, { preserveSelection, activation, followExample }, opened);
+    if (publish) context.setProject(data, opened);
     if (destinationChanged) editor.destinationChanged();
     if (data.job && (!job || data.job.id !== job.id || data.job.revision > job.revision)) {
       if (data.job.id !== job?.id || !active(data.job)) stopWatching();
@@ -1013,12 +705,6 @@ export function mount(root, context) {
       editor.filesChanged([...knownFiles.values()].map(file => file.name));
     }
     if (filesChanged || limitsChanged) renderBatch();
-    const nextRows = JSON.stringify([data.rows, data.job?.status]);
-    if (nextRows !== rowsStamp) {
-      rowsStamp = nextRows;
-      renderRows();
-    }
-    renderPlan(data.plan);
     renderJob();
   }
 
@@ -1030,7 +716,6 @@ export function mount(root, context) {
     refreshing = context.request("/project").then(data => {
       updateProject(data);
       if (active(job)) connect();
-      else maybeOpenDemo();
     }).catch(error => {
       // A later command replaced this read; read the project again once it settles.
       if (error.superseded) refreshDeferred = true;
@@ -1072,7 +757,6 @@ export function mount(root, context) {
     const opened = context.progress(`Opening ${file.name}…`);
     const target = await context.open(async () => {
       editor.setMoving(true, true);
-      followDemo = false;
       problem.hidden = true;
       try {
         const source = await readOpening("/source", { id: file.id });
@@ -1105,64 +789,44 @@ export function mount(root, context) {
     if (!context.signal.aborted) refreshList.focus({ preventScroll: true });
   }
 
-  async function openEntry(body, file, control, menu) {
-    const example = Object.hasOwn(body, "example");
-    const record = file?.kind === "run";
-    const switchesSelection = example || record;
-    if (inputsLocked() || switchesSelection && !editor.leave()) return;
+  // A folder is listed here. A record, a plan and an example have an answer, and its screen replaces this page.
+  async function openEntry(body, file, control) {
+    const folder = file?.kind === "folder";
+    if (inputsLocked() || !folder && !editor.leave()) return;
     const opened = context.progress(`Opening ${file?.name ?? "example"}…`);
     const target = await context.open(async () => {
-      if (switchesSelection) editor.setMoving(true, true);
-      if (!example) followDemo = false;
+      if (!folder) editor.setMoving(true, true);
       problem.hidden = true;
       try {
-        const data = record || file?.kind === "plan"
+        const data = file?.kind === "run" || file?.kind === "plan"
           ? await readOpening("/open", body)
           : await context.request("/open", body);
-        if (example) followDemo = !menu;
-        if (record) {
-          editor.discardDraftEvidence();
-          editor.open(null, { keepEvidence: true });
-          fileDisclosure.open = true;
-        }
-        updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
-        if (menu && switchesSelection) {
-          context.openSelectedView(true);
-          menu.focusMenu();
+        if (!folder) {
+          editor.open(null);
+          context.showStudy();
           return undefined;
         }
-        if (active(job)) connect();
-        if (example) {
-          if (!active(job)) maybeOpenDemo();
-          else showResults(root.querySelector("#project-progress-heading"));
-        } else if (file.kind === "plan") {
-          showResults(root.querySelector("#project-plan-heading"));
-        } else if (file.kind === "folder") {
-          fileSummary.focus({ preventScroll: true });
-        } else {
-          const row = data.rows.find(item => item.id === data.selection?.row_id);
-          if (row) inspectRow(row, data.selection.question);
-          else showResults(root.querySelector("#project-results-heading"));
-        }
-        menu?.focusMenu();
-        return undefined;
+        updateProject(data, { opened: true });
+        return fileSummary;
       } catch (error) {
         if (context.signal.aborted) return undefined;
-        if (error.name === "AbortError") return control;
-        if (menu) menu.showOpenFailure(error);
-        else report(error);
+        if (error.name !== "AbortError") report(error);
         return control;
       }
     });
     opened();
-    if (!context.signal.aborted) target?.focus();
+    if (!context.signal.aborted) target?.focus({ preventScroll: true });
   }
 
   async function startJob() {
-    if (inputsLocked() || run.disabled || !batchSources.size) return;
+    const sources = runSources();
+    if (inputsLocked() || run.disabled || !sources.length) return;
     const buildTimeout = buildDeadline.value.trim() ? { build_timeout: deadline(buildDeadline.value) } : {};
-    const rows = Array.from(batchSources.values(), row => ({
-      id: row.id, name: row.name, revision: row.revision, ...auxiliaryPayload(row), questions: [...row.questions],
+    const study = sources.find(row => row.study);
+    const common = row => ({ id: row.id, revision: row.revision, ...auxiliaryPayload(row),
+      ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}), ...buildTimeout });
+    const rows = study ? [] : sources.map(row => ({
+      ...common(row), name: row.name, questions: [...row.questions],
       coordinates: rowCoordinates(row.coordinates),
       settings: {
         ...(row.loads ? { outputs: { loads: true } } : {}),
@@ -1170,22 +834,19 @@ export function mount(root, context) {
           delivery: Boolean(row.delivery), tables_at: [], ...(row.timeLoads ? { loads: true } : {}),
         } } : {}),
       },
-      ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}),
-      ...buildTimeout,
     }));
     starting = true;
     context.command();
     const previous = job;
-    followDemo = false;
     batchError.hidden = true;
     updateRun();
     try {
-      const started = await context.request("/jobs", { rows });
+      const started = await context.request("/jobs", study ? { study: common(study) } : { rows });
       stopWatching();
       job = started;
       renderJob();
       connect();
-      showResults(root.querySelector("#project-progress-heading"));
+      showRun(root.querySelector("#project-progress-heading"));
       refreshProject();
     } catch (error) {
       job = previous;
@@ -1193,7 +854,7 @@ export function mount(root, context) {
         batchError.replaceChildren(...errorMessage(error));
         if (error.code === "conflict") {
           batchError.append(element("p", {}, "Reopen a changed source from Files, then select it again for the batch.",
-            rows.some(row => row.inputs.length || row.libraries.length || row.results.length)
+            sources.some(row => row.inputs.size || row.libraries.size || row.results.size)
               ? " To accept a changed auxiliary file, clear its checkbox and select it again." : ""));
         }
         batchError.hidden = false;
@@ -1207,11 +868,8 @@ export function mount(root, context) {
 
   const cancel = button("Cancel batch", cancelJob);
   const reconnect = button("Reconnect", () => connect());
-  const refresh = button("Refresh results", () => {
-    context.command();
-    refreshProject();
-  });
-  progressActions.append(cancel, reconnect, refresh);
+  const openStudy = element("a", { class: "action", href: "#/study", hidden: "" }, "Open study");
+  progressActions.append(openStudy, cancel, reconnect);
 
   function renderJob() {
     jobArea.hidden = jobLink.hidden = !job;
@@ -1237,10 +895,10 @@ export function mount(root, context) {
       .filter(Boolean).join(" · ");
     if (jobLink.textContent !== summary) jobLink.textContent = summary;
     if (jobDetails.open) renderJobDetails();
+    openStudy.hidden = !published;
     cancel.hidden = !active(job);
     cancel.disabled = cancelling || job.status !== "running";
     reconnect.hidden = !disconnected || !active(job);
-    refresh.hidden = active(job) && !disconnected;
   }
 
   function renderJobDetails() {
@@ -1260,17 +918,6 @@ export function mount(root, context) {
     streamError = "";
   }
 
-  function maybeOpenDemo() {
-    const selection = project?.selection;
-    if (!followDemo || active(job) || editor.dirty() || editor.source || !selection) return;
-    const { row_id: row, question, case_index, study_index, run_index } = selection;
-    if (case_index != null && context.hasView("cases")) {
-      openChecked(row, question, { case: { row, question, offset: case_index } }, "cases");
-    } else if (study_index != null && run_index != null && context.hasView("timeline")) {
-      openChecked(row, question, { time: { study_index, run_index } }, "timeline");
-    }
-  }
-
   function accept(snapshot) {
     if (snapshot.id !== job?.id || snapshot.revision <= job.revision) return;
     const published = new Set(job.rows.filter(row => row.state === "published").map(row => row.id));
@@ -1279,15 +926,14 @@ export function mount(root, context) {
     renderJob();
     if (!active(snapshot)) {
       stopWatching();
-      // The shell reads the project when a job it follows ends.
-      if (context.following !== snapshot.id) refreshProject();
+      refreshProject();
     } else if (snapshot.rows.some(row => row.state === "published" && !published.has(row.id))) {
       refreshProject();
     }
   }
 
   async function connect(retry = false) {
-    if (!active(job) || watch || context.following === job.id) return;
+    if (!active(job) || watch) return;
     clearTimeout(retryTimer);
     const operation = new AbortController();
     watch = operation;
@@ -1332,12 +978,11 @@ export function mount(root, context) {
   }
 
   updateProject(project, { publish: false });
-  if (active(job) && context.following !== job.id) {
+  const requested = knownFiles.get(context.requestedSource);
+  if (requested) openSource(requested);
+  else if (context.requestedSource) report(new Error("The linked file is not in this project."));
+  if (active(job)) {
     connect();
     refreshProject();
   }
-  return () => {
-    stopWatching();
-    selectionRead?.abort();
-  };
 }

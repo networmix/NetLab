@@ -39,15 +39,11 @@ class Workspace:
         self.calls.append(("project",))
         if self.failure:
             raise self.failure
-        return {"rows": [{"id": "shared"}], "selection": None}
+        return {"rows": [{"id": "shared"}]}
 
-    def row_view(self, row_id):
-        self.calls.append(("row", row_id))
-        return {"id": row_id}
-
-    def case_view(self, body):
+    def screen_case(self, body):
         self.calls.append(("case", body))
-        return {"delivered": {"exact": "0/1", "approx": 0, "unit": "Gb/s"}}
+        return {"lost": {"exact": "9007199254740993/1", "approx": None, "unit": None}}
 
     def input_revision(self, body):
         self.calls.append(("input", body))
@@ -62,12 +58,6 @@ class Workspace:
     def preview(self, body, *, inspection):
         self.calls.append(("preview", body, inspection))
         return {}
-
-    def compare(self, body):
-        self.calls.append(("compare", body))
-        if self.failure:
-            raise self.failure
-        return {"gain": {"exact": "9007199254740993/1", "approx": None, "unit": None}}
 
     def start(self, body):
         self.calls.append(("start", body))
@@ -256,19 +246,6 @@ def test_api_refuses_invalid_request_identity(service, headers, capsys):
     assert status == 200 and json.loads(body)["rows"] == [{"id": "shared"}]
 
 
-def test_transport_passes_row_and_full_case_selector(service):
-    assert json.loads(request(service, "GET", "/api/v1/rows/shared")[2]) == {
-        "id": "shared"
-    }
-    selector = {"row_id": "shared", "question": "/duct-cut", "case_index": 1}
-    status, _, body = post(service, "/api/v1/case", json.dumps(selector).encode())
-    assert status == 200
-    assert json.loads(body) == {
-        "delivered": {"exact": "0/1", "approx": 0, "unit": "Gb/s"}
-    }
-    assert service.workspace.calls == [("row", "shared"), ("case", selector)]
-
-
 def test_input_revision_uses_protected_write_route(service):
     path = "/api/v1/input"
     selector = {"id": "step-file"}
@@ -313,7 +290,7 @@ def test_framing_is_rejected_before_dispatch(service, fields, body, status):
     headers = AUTH + f"\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json"
     if fields:
         headers += "\r\n" + fields
-    assert request(service, "POST", "/api/v1/case", headers, body)[0] == status
+    assert request(service, "POST", "/api/v1/screens/case", headers, body)[0] == status
     assert service.workspace.calls == []
 
 
@@ -330,21 +307,23 @@ def test_framing_is_rejected_before_dispatch(service, fields, body, status):
     ],
 )
 def test_json_object_rules(service, body):
-    status, _, _ = post(service, "/api/v1/case", body)
+    status, _, _ = post(service, "/api/v1/screens/case", body)
     assert status == (200 if body == b"{}" else 400)
     assert len(service.workspace.calls) == (1 if body == b"{}" else 0)
 
 
 def test_body_budgets_and_write_origin(service):
     body = b"{}" + b" " * (32 * 1024 - 2)
-    assert post(service, "/api/v1/case", body)[0] == 200
-    assert post(service, "/api/v1/case", body + b" ")[0] == 413
-    assert post(service, "/api/v1/case", origin="null")[0] == 403
+    assert post(service, "/api/v1/screens/case", body)[0] == 200
+    assert post(service, "/api/v1/screens/case", body + b" ")[0] == 413
+    assert post(service, "/api/v1/screens/case", origin="null")[0] == 403
     assert (
-        request(service, "POST", "/api/v1/case", AUTH + "\r\nContent-Length: 0")[0]
+        request(
+            service, "POST", "/api/v1/screens/case", AUTH + "\r\nContent-Length: 0"
+        )[0]
         == 403
     )
-    assert post(service, "/api/v1/case", content_type="text/plain")[0] == 415
+    assert post(service, "/api/v1/screens/case", content_type="text/plain")[0] == 415
     editor_bytes = 2 * 1024 * 1024
     body = b'{"text":"' + b"x" * editor_bytes + b'"}'
     assert post(service, "/api/v1/save", body)[0] == 200
@@ -471,23 +450,31 @@ def test_read_deadline_applies_to_the_prelude(service, monkeypatch):
     assert service.workspace.calls == []
 
 
-def test_comparison_forwards_optional_digest_and_operation(service):
-    selection = {"plan_id": "plan", "operation": "opening"}
-    status, _, body = post(service, "/api/v1/compare", json.dumps(selection).encode())
-    assert status == 200 and service.workspace.calls == [("compare", selection)]
+def test_a_case_keeps_exact_numbers_both_ways(service):
+    ref = {"record_revision": "a", "question": "/duct-cut", "case_index": 1}
+    request = {"snapshot": "b", "ref": {**ref, "study_index": 9007199254740993}}
+    status, _, body = post(
+        service, "/api/v1/screens/case", json.dumps(request).encode()
+    )
+    assert status == 200 and service.workspace.calls == [("case", request)]
     assert json.loads(body) == {
-        "gain": {"exact": "9007199254740993/1", "approx": None, "unit": None}
+        "lost": {"exact": "9007199254740993/1", "approx": None, "unit": None}
     }
 
-    pinned = {**selection, "expected_sha256": "a" * 64}
-    status, _, _ = post(service, "/api/v1/compare", json.dumps(pinned).encode())
-    assert status == 200 and service.workspace.calls[-1] == ("compare", pinned)
 
-    stop = {"id": selection["operation"]}
+def test_removed_paths_are_unknown(service):
+    for path in ("case", "sites", "time", "focus", "compare", "run-summary"):
+        assert post(service, f"/api/v1/{path}")[0] == 404
+    assert request(service, "GET", "/api/v1/rows/shared")[0] == 404
+    assert service.workspace.calls == []
+
+
+def test_an_operation_is_cancelled_by_its_own_name(service):
+    stop = {"id": "opening"}
     path = "/api/v1/inspection/cancel"
     assert post(service, path, json.dumps(stop).encode(), origin="null")[0] == 403
     assert post(service, path, json.dumps(stop).encode())[0] == 200
-    assert service.workspace.calls[-1] == ("cancel_inspection", stop)
+    assert service.workspace.calls == [("cancel_inspection", stop)]
 
 
 def test_preview_operation_header_does_not_change_draft(service):
@@ -697,80 +684,3 @@ if __name__ == "__main__":
         if process.poll() is None:
             process.kill()
         process.communicate()
-
-
-def test_focus_route_keeps_strict_nested_selection_and_actual_body_limit(service):
-    view = Mock(return_value={"status": "accepted"})
-    service.workspace.focus_view = view
-    envelope = {"row_id": "open", "record_revision": "revision", "operation": "restore"}
-    path = "/api/v1/focus"
-
-    def send(selection):
-        body = json.dumps(
-            {**envelope, "selection": selection}, ensure_ascii=False
-        ).encode()
-        status, _, reply = post(service, path, body)
-        return status, json.loads(reply)
-
-    status, reply = send(
-        '{"case":{"offset":9007199254740993},"time":{"instant":"11/10 s"}}'
-    )
-    assert (status, reply) == (200, {"status": "accepted"})
-    view.assert_called_once_with(
-        {
-            **envelope,
-            "selection": {
-                "case": {"offset": 9007199254740993},
-                "time": {"instant": "11/10 s"},
-            },
-        }
-    )
-    view.reset_mock()
-    empty = json.dumps({**envelope, "selection": "{}"}, ensure_ascii=False).encode()
-    padding = " " * (32 * 1024 - len(empty))
-    assert send("{}" + padding) == (200, {"status": "accepted"})
-    assert send("{}" + padding + " ")[0] == 413
-    view.assert_called_once_with({**envelope, "selection": {}})
-    view.reset_mock()
-    for malformed in (
-        '{"case":{"offset":1,"offset":2}}',
-        '{"index":1e9999}',
-        '{"index":NaN}',
-        "{",
-        {},
-    ):
-        status, reply = send(malformed)
-        assert (status, reply["error"]["code"]) == (400, "invalid_focus")
-    status, reply = send("界" * 12_000)
-    assert (status, reply["error"]["code"]) == (413, "too_large")
-    view.assert_not_called()
-
-    envelope["operation"] = "find_time"
-    assert send({"instant": "11/10 s"}) == (200, {"status": "accepted"})
-    view.assert_called_once_with({**envelope, "selection": {"instant": "11/10 s"}})
-
-    view.side_effect = WorkspaceError("Read timed out.", code="timeout", status=503)
-    status, reply = send({})
-    assert (status, reply["error"]["code"]) == (503, "timeout")
-
-
-def test_opening_loss_is_optional_and_preserves_the_error_envelope(service):
-    view = Mock()
-    service.workspace.case_view = view
-    expected = {
-        "code": "not_found",
-        "message": "The selected file or folder is unavailable.",
-        "issues": [],
-    }
-    for lost in (False, True):
-        view.side_effect = WorkspaceError(
-            expected["message"],
-            code="not_found",
-            status=404,
-            opening_lost=lost,
-        )
-        status, _, reply = post(service, "/api/v1/case")
-        assert status == 404
-        assert json.loads(reply) == {
-            "error": {**expected, **({"opening_lost": True} if lost else {})}
-        }
