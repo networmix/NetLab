@@ -1570,6 +1570,7 @@ def run_study(page: Page, name: str, rows: int) -> None:
     """Run every row of a study file from the editor and open its answer."""
     project_files(page).get_by_role("button", name=name, exact=True).click()
     panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    expect(panel.get_by_role("heading", name=name, exact=True)).to_be_visible()
     state = panel.get_by_role("status", name="Source validation", exact=True)
     expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
     expect(
@@ -1763,8 +1764,26 @@ def case_screen(page: Page, link: str) -> None:
 
 def edited_study(page: Page) -> None:
     """The answer of the last run stays beside the source, signed with its version."""
-    page.get_by_role("banner").get_by_role("link", name="Edit study").click()
+    reading: list[Route] = []
+    page.route("**/api/v1/source", lambda route: reading.append(route), times=1)
+    with page.expect_request("**/api/v1/source"):
+        page.get_by_role("banner").get_by_role("link", name="Edit study").click()
     panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    # The list of files is closed. Opened while the study is read, it stays open.
+    files = panel.get_by_role("complementary", name="Files", exact=True)
+    expect(panel.get_by_text("Project files", exact=True)).to_be_visible()
+    expect(files).to_be_hidden()
+    project_files(page)
+    expect(files).to_be_visible()
+    reading.pop().continue_()
+    expect(
+        panel.get_by_role("heading", name="triangle.yaml", exact=True)
+    ).to_be_visible()
+    expect(
+        files.get_by_role("button", name="triangle.yaml", exact=True)
+    ).to_be_enabled()
+    page.keyboard.press("Escape")
+    expect(files).to_be_hidden()
     state = panel.get_by_role("status", name="Source validation", exact=True)
     expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
     panel.get_by_role("button", name="Previous answer", exact=True).click()
