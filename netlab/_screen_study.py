@@ -26,12 +26,13 @@ from ._screen_data import (
     summarize,
 )
 from ._screen_groups import (
-    FailureGroups,
     attribution_weights,
     caption,
     cause_label,
     combination_groups,
-    member_length,
+    failure_populations,
+    object_key,
+    population_stats,
     size_note,
 )
 from .results import Run
@@ -701,69 +702,61 @@ def _group_facts(study: ScreenStudy, observations: list[Observation]) -> Object:
 
 
 def _composition(
-    study: ScreenStudy,
-    group: str,
-    facts: Object,
-    observations: list[Observation],
-    load: Callable[[str], Run] | None,
+    group: str, facts: Object, models: dict, populations: Object
 ) -> Object:
-    models: dict[str, set[tuple[str, str | None]]] = defaultdict(set)
-    for entry in observations:
-        models[entry.ref.record_revision].add((entry.ref.question, entry.study))
-    parts: list[Object] = []
-    for row in study.rows:
-        contexts = models.get(row.revision)
-        if not contexts:
-            continue
-        run = (
-            load(row.revision) if load is not None else study._records.get(row.revision)
-        )
-        if run is None or run.model is None:
-            return dict(
-                composition_status="unavailable",
-                note=size_note((), None, len(facts["members"])),
-                member_count=None,
-                member_count_range=None,
-                length=None,
+    parts = []
+    empty = population_stats({})
+    for revision, contexts in models.items():
+        data = populations.get(revision)
+        if not data:
+            parts.clear()
+            break
+        by_context = data["contexts"]
+        overlap = data["overlaps"].get(group, {})
+        selected = [object_key(context) for context in contexts]
+        if sum(context in overlap for context in selected) > 1:
+            members = {
+                member: length
+                for context in selected
+                for member, length in overlap.get(context, {}).items()
+            }
+            parts.append(population_stats(members))
+        else:
+            parts.append(
+                next(
+                    (
+                        by_context[context][group]
+                        for context in selected
+                        if group in by_context.get(context, {})
+                    ),
+                    empty,
+                )
             )
-        if run.content_sha256 != row.revision:
-            raise ScreenConflict("The selected record changed")
-        resolver = FailureGroups(run.model)
-        observed = row.failure_groups.get(group, {}).get("members", {})
-        complete = dict(observed)
-        for question, plan in contexts:
-            complete.update(resolver.complete(group, facts, question, plan, observed))
-        parts.append(complete)
-    if not parts:
-        return dict(
-            composition_status="unavailable",
-            note=size_note((), None, len(facts["members"])),
-            member_count=None,
-            member_count_range=None,
-            length=None,
-        )
-    first = parts[0]
-    lengths = {key: member["length_km"] for key, member in first.items()}
-    uniform = all(
-        {key: member["length_km"] for key, member in part.items()} == lengths
-        for part in parts[1:]
-    )
-    sizes = [len(part) for part in parts]
-    length = member_length(first) if uniform else None
+    sizes = [item[0] for item in parts]
+    uniform = bool(parts) and all(part[2] == parts[0][2] for part in parts)
+    length = Fraction(parts[0][1]) if uniform and parts[0][1] is not None else None
+    failed = len(facts["members"])
     return dict(
-        composition_status="ready",
-        member_count=len(first) if uniform else None,
-        member_count_range=None if uniform else [min(sizes), max(sizes)],
+        group=group,
+        status="ready" if parts else "unavailable",
+        member_count=sizes[0] if uniform else None,
+        member_count_range=[min(sizes), max(sizes)] if parts and not uniform else None,
         length=None if length is None else _quantity(length, "km"),
-        note=size_note(sizes, length, len(facts["members"])),
-        label=caption({**facts, "members": first})
-        if uniform and first
-        else caption(facts),
+        note=size_note(sizes, length, failed, varies=bool(sizes) and not uniform),
     )
+
+
+def failure_contexts(
+    observations: Sequence[Observation],
+) -> dict[tuple[str, str | None], set[str]]:
+    contexts: dict[tuple[str, str | None], set[str]] = defaultdict(set)
+    for row in observations:
+        contexts[row.ref.question, row.study].update(row.group_keys)
+    return contexts
 
 
 def _member_page(
-    snapshot: str, selection: Object, options: Object, facts: Object, rows: list[Object]
+    snapshot: str, selection: Object, options: Object, facts: Object
 ) -> Object:
     if (
         not isinstance(options, dict)
@@ -776,12 +769,7 @@ def _member_page(
     size = options.get("limit", 20)
     if type(size) is not int or not 1 <= size <= 500:
         raise ValueError("Choose a member page size from 1 to 500")
-    selected = next((row for row in rows if row["key"] == group), None)
-    if selected is None:
-        raise ScreenConflict("The selected failure group changed")
-    members = facts.get(group, {}).get("members") or {
-        _key(selected["cause"]): {"cause": selected["cause"], "length_km": None}
-    }
+    members = facts["members"]
     tag = sha256(
         _key([snapshot, selection, group, sorted(members)]).encode()
     ).hexdigest()
@@ -819,6 +807,58 @@ def _member_page(
     )
 
 
+def failure_page(
+    study: ScreenStudy,
+    selection: Object,
+    page: Object,
+    *,
+    axis: str | None,
+    focus: Object | None,
+    load: Callable[[str], Run] | None = None,
+    populations: Callable[[set[str]], Object] | None = None,
+) -> Object:
+    if not isinstance(page, dict) or not isinstance(group := page.get("group"), str):
+        raise ValueError("Choose a failure group to page")
+    observations = [
+        entry
+        for _, variant, _, entry in study.select(selection, axis, baseline=True)
+        if entry.basis != "control" and (focus is None or focus["variant"] == variant)
+    ]
+    facts = _group_facts(study, observations).get(group)
+    if facts is None:
+        raise ScreenConflict("The selected failure group changed")
+    reply = dict(snapshot=study.snapshot, progress=study.progress)
+    if page.get("block") != "failure_composition":
+        return {
+            **reply,
+            "failure_members": _member_page(study.snapshot, selection, page, facts),
+        }
+    if set(page) != {"block", "group"}:
+        raise ValueError("Choose a failure group for composition")
+    models: dict[str, set[tuple[str, str | None]]] = defaultdict(set)
+    for entry in observations:
+        models[entry.ref.record_revision].add((entry.ref.question, entry.study))
+    if populations is None:
+        data = {}
+        for row in study.rows:
+            if row.revision not in models:
+                continue
+            run = (
+                load(row.revision)
+                if load is not None
+                else study._records.get(row.revision)
+            )
+            if run is not None:
+                if run.content_sha256 != row.revision:
+                    raise ScreenConflict("The selected record changed")
+                data[row.revision] = failure_populations(
+                    run.model, row.failure_groups, failure_contexts(row.observations)
+                )
+    else:
+        data = populations(set(models))
+    return {**reply, "failure_composition": _composition(group, facts, models, data)}
+
+
 def study_view(
     study: ScreenStudy,
     *,
@@ -831,6 +871,7 @@ def study_view(
     limit: int | None = None,
     page: Object | None = None,
     load: Callable[[str], Run] | None = None,
+    populations: Callable[[set[str]], Object] | None = None,
 ) -> Object:
     """Project exact weighted step curves and links to their underlying cases."""
     from ._screen_claims import apply_plan_claims, apply_value_ratios
@@ -838,6 +879,19 @@ def study_view(
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
+    if page is not None:
+        selected = {"variants": [], "seeds": [], **selection}
+        if axis is not None:
+            selected["axis"] = axis
+        return failure_page(
+            study,
+            selected,
+            page,
+            axis=axis,
+            focus=focus,
+            load=load,
+            populations=populations,
+        )
     choices = {}
     for row in study.rows:
         for observation in row.observations:
@@ -1001,7 +1055,6 @@ def study_view(
     }
     attributed = {}
     group_facts: Object = {}
-    focus_observations: list[Observation] = []
     for key, variant in variants.items():
         narrowed = {**selection, "variants": [variant["key"]]}
         if variant["baseline"]:
@@ -1086,7 +1139,6 @@ def study_view(
         if cell is not None:
             narrowed, group = attributed[_key(cell["variant"]), cell["weight_kind"]]
             group_facts = _group_facts(study, group)
-            focus_observations = group
             _, participants, _ = _attribution(
                 study.snapshot,
                 narrowed,
@@ -1107,6 +1159,10 @@ def study_view(
                     focus=participants["focus"],
                     page={"block": "failure_members", "group": entry["key"]},
                 )
+                entry["composition_query"] = {
+                    **entry["members_query"],
+                    "page": {"block": "failure_composition", "group": entry["key"]},
+                }
 
     seed_count = len({seed for _, _, seed, _ in selected if seed is not None})
     pooled = "all seeds together" if seed_count > 1 else None
@@ -1208,18 +1264,6 @@ def study_view(
                 note="median of seeds" if pooled else "",
             )
         )
-    member_page = None
-    if page is not None:
-        member_page = _member_page(
-            study.snapshot, selection, page, group_facts, participants["rows"]
-        )
-        if (
-            page.get("cursor") is None
-            and (facts := group_facts.get(page["group"])) is not None
-        ):
-            member_page.update(
-                _composition(study, page["group"], facts, focus_observations, load)
-            )
     return dict(
         status=status,
         snapshot=study.snapshot,
@@ -1249,7 +1293,6 @@ def study_view(
         if distributed
         else None,
         failure_kinds=groups,
-        **({"failure_members": member_page} if member_page is not None else {}),
         participants=participants,
         cost=cost,
         claims=claims,

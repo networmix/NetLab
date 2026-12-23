@@ -437,14 +437,16 @@ def pack_summary(row: ScreenRow) -> Object:
     )
 
 
-def unpack_summary(row: Object) -> ScreenRow:
+def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
     fraction = cache(Fraction)
     wires = row.get("failure_wires")
     groups = row.get("failure_groups", {})
+    if group is not None:
+        groups = {group: groups[group]} if group in groups else {}
     if wires is not None:
         groups = {
-            key: unpack_failure_group(group, wires) for key, group in groups.items()
+            key: unpack_failure_group(value, wires) for key, value in groups.items()
         }
     return ScreenRow(
         row["row"],
@@ -460,8 +462,10 @@ def unpack_summary(row: Object) -> ScreenRow:
                 item["study"],
                 item["state"],
                 item["weight_kind"],
-                fraction(item["weight"]),
-                {
+                fraction(item["weight"] if group is None else "0"),
+                {}
+                if group is not None
+                else {
                     key: Reading(
                         None if value is None else fraction(value),
                         tuple(unit) if isinstance(unit, list) else unit,
@@ -470,9 +474,9 @@ def unpack_summary(row: Object) -> ScreenRow:
                     for key, (value, unit, reason) in item["readings"].items()
                 },
                 item["healthy"],
-                tuple(item["causes"]),
+                tuple(item["causes"]) if group is None else (),
                 None
-                if item["cause_weights"] is None
+                if group is not None or item["cause_weights"] is None
                 else tuple(
                     (tuple(indices), fraction(weight))
                     for indices, weight in item["cause_weights"]
@@ -485,7 +489,7 @@ def unpack_summary(row: Object) -> ScreenRow:
             for item in row["observations"]
         ),
         None
-        if row["cost"] is None
+        if group is not None or row["cost"] is None
         else {
             "totals": {
                 key: fraction(value) for key, value in row["cost"]["totals"].items()

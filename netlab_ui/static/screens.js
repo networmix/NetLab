@@ -14,7 +14,7 @@
 // then keeps what the person has done to it.
 // The link of a finished answer names its snapshot, so it keeps its meaning when the study runs again.
 // Every answer names its file in source: { id, name, sha256 }, or null for records without one. The shell offers
-// to edit that file. An update that throws leaves the screen as it was and shows the reason with a way to go on.
+// to edit that file. A page of a part of an answer has no source. An update that throws leaves the screen as it was and shows the reason with a way to go on.
 import { element, issueDetails } from "./dom.js";
 import { readLink, writeLink } from "./link.js";
 
@@ -171,9 +171,11 @@ export function openScreens(root, transport, screens) {
           if (!answer.progress.running && target?.screen === id && target.state.snapshot === undefined) {
             window.history.replaceState(null, "", writeLink(id, { ...target.state, snapshot: answer.snapshot }));
           }
-          const file = answer.source?.id;
-          edit.textContent = file ? "Edit study" : "Files";
-          edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
+          if (answer.source !== undefined) {
+            const file = answer.source?.id;
+            edit.textContent = file ? "Edit study" : "Files";
+            edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
+          }
         }
         return answer;
       },

@@ -256,7 +256,7 @@ def _render(operation: str, values: tuple) -> dict:
         }
         artifact.check()
         return {"revision": revision, "screen": screen}
-    if operation in {"screen_summary", "screen_view"}:
+    if operation in {"screen_summary", "screen_view", "screen_composition"}:
         return _screen(operation, values)
     if operation == "source":
         return _source(*values)
@@ -301,6 +301,32 @@ def _screen(operation: str, values: tuple) -> dict:
             target.unlink(missing_ok=True)
 
     try:
+        if operation == "screen_composition":
+            from netlab._screen_data import unpack_failure_group
+            from netlab._screen_groups import failure_populations
+
+            from ._screen_cache import read_composition, write_composition
+
+            artifact, revision, receipt, groups, wires, entries = args
+            cached = read_composition(revision, receipt)
+            if cached is not None:
+                artifact.check()
+                return cached
+            with _record_allocations():
+                run, file_sha256 = checked(artifact, revision, receipt)
+                facts = {
+                    key: unpack_failure_group(group, wires)
+                    for key, group in groups.items()
+                }
+                result = failure_populations(run.model, facts, entries)
+            write_composition(
+                file_sha256,
+                _encode(
+                    dict(_file_sha256=file_sha256, revision=receipt, population=result),
+                    ascii_only=False,
+                ),
+            )
+            return result
         if operation == "screen_summary":
             from ._screen_cache import read_summary, write_summary
 
@@ -422,7 +448,7 @@ def _artifact_error(
 
 
 def _inspection_limit(operation: str, values: tuple) -> int | None:
-    if operation == "screen_summary":
+    if operation in {"screen_summary", "screen_composition"}:
         return None
     if operation == "screen_view":
         action, request, *_ = values
@@ -443,7 +469,7 @@ def _inspect(
         tempfile.tempdir = staging
         if operation in {"source", "input", "plan"}:
             values = (values[0], Path(staging), *values[1:])
-        if operation in {"screen_summary", "screen_view"}:
+        if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
         _send_result(
             send,
