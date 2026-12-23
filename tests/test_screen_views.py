@@ -374,9 +374,12 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert area["ratio"]["approx"] == pytest.approx(((7 / 5) * (8 / 6)) ** 0.5)
     assert "interval" in area
     without_claims = ScreenStudy.from_rows(study.rows, report={**report, "claims": {}})
-    assert study_view(without_claims, selection={})["variants"][1]["values"]["area"][
-        "ratio"
-    ] == area["ratio"]
+    assert (
+        study_view(without_claims, selection={})["variants"][1]["values"]["area"][
+            "ratio"
+        ]
+        == area["ratio"]
+    )
     (single,) = study_view(study, selection={"seeds": [1]})["claims"]
     assert single["status"] == "not established"
     assert single["pairs"] == {"used": 1, "total": 2, "missing": 1}
@@ -396,7 +399,11 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert singleton["title"] == runs[0].row
 
     job = ModelJob(
-        "repair", EXAMPLES / "repair.yaml", tmp_path / "repair.run.json", workers=1
+        "repair",
+        EXAMPLES / "repair.yaml",
+        tmp_path / "repair.run.json",
+        workers=1,
+        coordinates={"spare": 1},
     )
     run = _publish(job, _run_job(job))
     study = ScreenStudy.from_runs([run])
@@ -416,6 +423,11 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
         study, ref=participant["worst"]["case_ref"], load=lambda _: run, map=False
     )
     assert not case["healthy"] and case["statement"]["lost"]["exact"] == "4/1"
+    assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
+    assert case["timed"] and case["timeline"] is None
+    assert (
+        case["timeline_message"] == "Delivery over time was not recorded for this run."
+    )
 
 
 def test_demand_table_reads_summary_before_pagination(checked):

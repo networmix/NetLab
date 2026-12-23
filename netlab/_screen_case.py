@@ -15,7 +15,7 @@ from ._screen_data import (
     study_source_fact,
     time_causes,
 )
-from ._screen_study import ScreenConflict, _key, _quantity
+from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from .results import Case, Quantity, Run, TimeRun
 from .views import RunExplorer, _number
 
@@ -265,8 +265,10 @@ def record_case_view(
         source=source_view(study_source_fact(run)),
         title=title,
         variant=variant,
+        variant_label=variant_label(variant),
         seed=run.coordinates.get("seed"),
         ref=ref,
+        timed=timed,
     )
     offset = (
         None
@@ -451,6 +453,12 @@ def record_case_view(
         "losses": losses_page,
         "timeline": timeline,
     }
+    if timed and timeline is None:
+        response["timeline_message"] = (
+            "Delivery over time was not recorded for this run."
+            if chosen._row.get("delivery") is None
+            else "The recorded delivery does not cover all demands over time."
+        )
     if not map:
         return response
     sites = getattr(explorer, "sites", None)
