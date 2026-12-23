@@ -1,5 +1,7 @@
 """Workspace routing keeps drill-downs on their checked answer set."""
 
+import os
+import time
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
@@ -8,10 +10,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+import netlab
 from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
 from netlab.cli import main
-from netlab_ui import _inspection
-from netlab_ui._project_files import ProjectFiles
+from netlab_ui import _inspection, _screen_cache, server
+from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_views import STATIC, publish_study
 from ui.tests.test_workspace import _finished
@@ -118,6 +121,8 @@ def test_source_keeps_provenance_without_an_editable_file(tmp_path):
 
 def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch):
     _, record, run = publish_study(tmp_path)
+    root = tmp_path / "cache"
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: root)
     project = ProjectFiles(tmp_path)
     original = _inspection._read_run
     reads = []
@@ -129,6 +134,7 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
     monkeypatch.setattr(_inspection, "_read_run", checked)
     stage = tmp_path / "stage"
     stage.mkdir()
+    folder = root / "screen-summaries"
     sidecar = record.with_name(record.name + ".screen-summary")
 
     def summary(
@@ -148,55 +154,96 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
 
     try:
         cold = summary()
-        assert sidecar.is_file() and len(reads) == 1
+        (entry,) = folder.iterdir()
+        assert not sidecar.exists() and len(reads) == 1
         assert summary() == cold and len(reads) == 1
-        original_sidecar = sidecar.read_bytes()
-        header, payload = original_sidecar.split(b"\n", 1)
+        original_entry = entry.read_bytes()
+        header, payload = original_entry.split(b"\n", 1)
         changed = loads(payload)
         changed["observations"][0]["readings"]["delivery"][0] = "123456789"
-        sidecar.write_bytes(header + b"\n" + dumps(changed).encode())
+        forged = dumps(changed).encode()
+        # The old project-side format would accept this hash and record revision.
+        settings = digest(b"{}")
+        legacy_header = dumps(["netlab-screen-summary/1", settings, digest(forged)])
+        supplied = legacy_header.encode() + b"\n" + forged
+        sidecar.write_bytes(supplied)
+        entry.unlink()
         assert summary() == cold and len(reads) == 2
-        assert sidecar.read_bytes() == original_sidecar
-        sidecar.write_bytes(b"damaged")
+        assert sidecar.read_bytes() == supplied
+        assert entry.read_bytes() == original_entry
+        entry.write_bytes(header + b"\n" + forged)
         assert summary() == cold and len(reads) == 3
+        assert entry.read_bytes() == original_entry
+        entry.write_bytes(b"damaged")
+        assert summary() == cold and len(reads) == 4
+
         record.write_bytes(record.read_bytes() + b"\n")
         rewritten = summary()
-        assert rewritten["revision"] == cold["revision"] and len(reads) == 4
+        assert rewritten["revision"] == cold["revision"] and len(reads) == 5
         assert rewritten["_file_sha256"] != cold["_file_sha256"]
         report = {"bw_levels": [0.8]}
-        assert summary(report) == rewritten and len(reads) == 5
-        assert summary(report) == rewritten and len(reads) == 5
+        assert summary(report) == rewritten and len(reads) == 6
+        assert summary(report) == rewritten and len(reads) == 6
+        assert len(list(folder.iterdir())) == 3
+        monkeypatch.setattr(netlab, "__version__", "independent-test-build")
+        assert summary() == rewritten and len(reads) == 7
+        assert len(list(folder.iterdir())) == 4
 
-        other_dir = tmp_path / "other"
-        other_dir.mkdir()
-        model = yaml.safe_load(STATIC)
-        model.pop("study")
-        model["demands"]["d"]["rate"] = 91
-        other = other_dir / "other.run.json"
-        run_jobs([ModelJob("other", model, other, workers=1)])
-        foreign = summary(source=other, receipt=None)
-        assert foreign["observations"] != rewritten["observations"]
-        foreign_sidecar = other.with_name(other.name + ".screen-summary")
-        sidecar.write_bytes(foreign_sidecar.read_bytes())
-        assert summary(receipt=None) == rewritten and len(reads) == 7
-
-        # A readable run in a directory that rejects writes still supplies the answer.
-        sidecar.unlink()
-        tmp_path.chmod(0o555)
-        try:
-            assert summary() == rewritten and len(reads) == 8
-            assert not sidecar.exists()
-        finally:
-            tmp_path.chmod(0o755)
-        assert summary() == rewritten and sidecar.is_file() and len(reads) == 9
+        blocked = tmp_path / "cache-unavailable"
+        blocked.write_text("A regular file blocks creation of the cache directory.")
+        monkeypatch.setattr(_screen_cache, "_cache_root", lambda: blocked)
+        assert summary() == rewritten and len(reads) == 8
 
         artifact = project.artifact((record.name,))
         record.unlink()
         with pytest.raises((WorkspaceError, FileNotFoundError)):
             summary(artifact=artifact)
-        assert sidecar.is_file() and len(reads) == 9
+        assert len(reads) == 8
     finally:
         project.close()
+
+
+def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path)
+    folder = tmp_path / "screen-summaries"
+    folder.mkdir()
+    now = time.time()
+    old = now - 31 * 86400
+    names = [_screen_cache._entry(digest(bytes([i])), digest(b"{}")) for i in range(5)]
+    expired, used, untouched, linked, directory = (folder / name for name in names)
+    unrelated = folder / "keep.json"
+    for path in (expired, unrelated):
+        path.write_text("old")
+        os.utime(path, (old, old))
+    untouched.write_text("fresh")
+    linked.symlink_to(unrelated)
+    directory.mkdir()
+    os.utime(directory, (old, old))
+    file_hash, settings = digest(b"\x01"), digest(b"{}")
+    packed = {"row": "used", "observations": [], "_file_sha256": file_hash}
+    _screen_cache.write_summary(file_hash, settings, dumps(packed).encode())
+    os.utime(used, (old, old))
+    assert _screen_cache.read_summary(file_hash, settings, None) == packed
+    assert used.stat().st_mtime > now - 60
+
+    def bind(instance, address, handler):
+        instance.server_port = 12345
+
+    monkeypatch.setattr(server.ThreadingHTTPServer, "__init__", bind)
+    server.LocalServer(None, {})
+    assert set(folder.iterdir()) == {used, untouched, unrelated, linked, directory}
+
+
+def test_cache_platform_directories(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    with monkeypatch.context() as platform:
+        platform.setattr(_screen_cache.sys, "platform", "darwin")
+        assert _screen_cache._cache_root() == tmp_path / "Library/Caches/netlab"
+        platform.setattr(_screen_cache.sys, "platform", "linux")
+        assert _screen_cache._cache_root() == tmp_path / "xdg/netlab"
+        platform.setenv("XDG_CACHE_HOME", "relative")
+        assert _screen_cache._cache_root() == tmp_path / ".cache/netlab"
 
 
 def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, capsys):

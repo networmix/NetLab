@@ -134,7 +134,7 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     assert "exact" not in values["No failure"]  # Zero probability in this study.
     csv_text = table_view(study, selection=selection, format="csv")
     heading, *rows = csv.reader(StringIO(csv_text))
-    assert rows[1][heading.index("lost")] == "10/1"
+    assert rows[1][heading.index("lost (Gb/s)")] == "10"
     assert len(rows) == page["total"] == 2
     second = table_view(study, selection=selection, cursor=page["next"], limit=1)
     assert second["rows"][0]["id"] != page["rows"][0]["id"]
@@ -142,6 +142,25 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         table_view(
             study, selection=selection, cursor=page["next"], sort=[{"key": "lost"}]
         )
+
+
+def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp_path):
+    source = tmp_path / "half.yaml"
+    source.write_text(
+        STATIC.replace("capacity: 10", "capacity: 5").replace("study: {}\n", "")
+    )
+    job = ModelJob("half", source, tmp_path / "half.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs([run])
+    request = {"selection": {"question": "placed"}, "table": "cases"}
+    table = table_view(study, **request)
+    (healthy,) = (row for row in table["rows"] if row["healthy"])
+    assert healthy["delivery"]["exact"] == "1/2"
+    assert healthy["lost"]["exact"] == "5/1"
+    rows = list(csv.DictReader(StringIO(table_view(study, format="csv", **request))))
+    (healthy_csv,) = (row for row in rows if row["case"] == str(healthy["case"]))
+    assert healthy_csv["delivery"] == "0.5"
+    assert healthy_csv["lost (Gb/s)"] == "5"
 
 
 def test_case_sentence_rounds_without_changing_loss_amounts():
@@ -444,7 +463,12 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         "partial",
         {"ready": 1, "total": 2},
     )
-    refused = replace(new2, status="refused", observations=())
+    refused = replace(
+        new2,
+        status="refused",
+        observations=(),
+        issues=({"message": "Run was refused."},),
+    )
     with_refusal = ScreenStudy.from_rows([old1, new1, old2, refused], report=report)
     limited = study_view(with_refusal, selection={"coordinates": {"seed": [1]}})
     assert limited["status"] == "ready"
@@ -452,8 +476,22 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         "completed",
         {"ready": 1, "total": 1},
     )
-    assert table_view(with_refusal, selection=limited["selection"])["status"] == "ready"
-    assert table_view(absent, selection={})["status"] == "partial"
+    ready_table = table_view(with_refusal, selection=limited["selection"])
+    assert ready_table["status"] == "ready" and not ready_table["missing"]
+    absent_table = table_view(absent, selection={})
+    assert absent_table["status"] == "partial"
+    assert absent_table["missing"] == [
+        {
+            "row": new2.row,
+            "reason": "record-unavailable",
+            "message": "Published record is unavailable.",
+        }
+    ]
+    refused_table = table_view(with_refusal, selection={})
+    assert refused_table["status"] == "partial"
+    assert refused_table["missing"] == [
+        {"row": new2.row, "reason": "record-refused", "message": "Run was refused."}
+    ]
 
 
 def test_single_case_redirect_and_authored_timed_outage(tmp_path):

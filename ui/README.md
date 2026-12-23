@@ -349,6 +349,16 @@ too long for the list gives way to a note. Open the row and expand Run summary
 to read it as the command line prints it. Each view has its own reply limit. Opening a
 published record checks its identity again.
 
+Screen summaries are stored under `~/Library/Caches/netlab` on macOS and
+under `$XDG_CACHE_HOME/netlab` or `~/.cache/netlab` on Linux. NetLab reads
+the run record directly when its cached summary is unavailable. At
+startup it removes summaries that have gone unused for 30 days.
+
+**Tables** exports CSV with decimal numbers and units in the column
+headings. For example, an exact value of `1/2` appears as `0.5` in CSV.
+Use the command's `--json` output for exact fractions. Names are exported
+verbatim, including names that start with `=`, `+`, `-` or `@`.
+
 The workspace bounds reply sizes, model expansion, worker
 resources and operation time. It runs one batch and admits one costly
 inspection at a time. Solves use one worker with one solver thread.
