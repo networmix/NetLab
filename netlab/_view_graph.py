@@ -56,7 +56,10 @@ def ref_json(ref: Ref) -> dict:
 
 
 def cause_target(element: Mapping, base: Topology) -> tuple[Ref | None, WireKey | None]:
-    """Name the one node, physical object or wire of a cause, and its direction."""
+    """Name the one node, physical object or wire of a cause, and its direction.
+
+    A link that only holds others is no object of the topology, so it gives None.
+    """
     for kind in ("node", "physical"):
         if kind in element:
             return (kind, element[kind]), None
@@ -65,7 +68,10 @@ def cause_target(element: Mapping, base: Topology) -> tuple[Ref | None, WireKey 
     # The wire table owns the translation from Model link references.
     wires = cast("_WireTable", base.wires)
     if "from" not in element:
-        return ("wire", wires.wire_id(element)), None
+        target = wires.forwarding_target(element)
+        return None if target is None else ("wire", target), None
+    if "to" not in element and wires.forwarding_target(element) is None:
+        return None, None
     direction = wires.direction_id(element)
     link, sender, receiver = direction
     wire = direction if direction in wires else (link, receiver, sender)

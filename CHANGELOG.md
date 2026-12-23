@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- A case opens when its failure names a bundle of links, whole or in one direction. Before, `RunExplorer` and `Topology.with_case` ended with `KeyError`.
 - `netlab run` reports the stage of a fatal model build mismatch in text and JSON.
 - A worker can die while receiving a task without blocking the batch.
   If several workers die together, only their current rows fail.

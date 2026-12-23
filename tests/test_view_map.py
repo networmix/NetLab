@@ -1038,3 +1038,48 @@ def test_links_pass_what_carries_them_and_the_places_on_their_way(model_from):
     assert "through" not in objects(model)
     with pytest.raises(ValueError, match="Links pass a node or a physical object"):
         objects(model, through=objects(model, kind="wire")["items"][0]["ref"])
+
+
+@pytest.mark.parametrize(
+    ("sender", "text"),
+    [
+        ({}, "4 links, 4 down"),
+        ({"from": "a"}, "4 links, 4 down in one direction"),
+    ],
+)
+def test_a_case_opens_when_a_cause_names_a_bundle(tmp_path, sender, text):
+    router = {"nodes": {"r": {"count": 2}}}
+    document = {
+        "physical": {
+            "P": {"attrs": {"lat": 40, "lon": -100}},
+            "Q": {"attrs": {"lat": 41, "lon": -90}},
+        },
+        "network": {
+            "nodes": {
+                "a": {"location": "P", **router},
+                "b": {"location": "Q", **router},
+            },
+            "links": {
+                "ab": {
+                    "ends": ["a", "b"],
+                    "links": {"wire": {"ends": ["a/r", "b/r"], "capacity": 5}},
+                }
+            },
+        },
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {"d": {"source": "a/r[1]", "destination": "b/r[1]", "rate": 1}},
+        "failures": {"cut": {"links": "ab", **sender}},
+        "questions": {"q": {"type": "placement", "demands": "d", "failures": "cut"}},
+    }
+    path = tmp_path / "bundle.run.json"
+    run_jobs([ModelJob("bundle", document, path)])
+    explorer = RunExplorer(read_run(path))
+    (cause,) = explorer.case("q", 1)["causes"]
+    assert cause["element"] == {"kind": "link", "address": "ab"} | sender
+    # The bundle is no object of its own. Its four wires are what failed.
+    assert cause["ref"] is None and cause["direction"] is None
+    assert explorer.objects("q", 1)["total"]
+    (line,) = explorer.sites("q", 1, with_map=True)["lines"]
+    assert line["text"] == [text]
