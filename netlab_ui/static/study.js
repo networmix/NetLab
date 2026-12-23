@@ -42,9 +42,18 @@ export function mount(outlet, context) {
     const view = { state, answer, variants, base, selected, tone };
     const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
       : distribution?.series.length ? [curves(view), breakdown(view)] : [];
-    redraw(outlet, choices(view), progress(view), summary(view),
+    redraw(outlet, choices(view), progress(view), summary(view), claims(answer),
       lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
-      lower.length > 1 ? involved(view) : "");
+      lower.length > 1 ? involved(view) : "",
+      answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
+        element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
+  }
+
+  // What the author claimed of this study, with the verdict the answer gives.
+  function claims(answer) {
+    if (!answer.claims.length) return "";
+    return element("ul", { class: "study-claims", "aria-label": "Claims" },
+      ...answer.claims.map(item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`)));
   }
 
   // The question, the filters by an axis of a large study and nothing where there is nothing to choose.

@@ -1909,7 +1909,7 @@ class Workspace:
                             initial_selection = chosen
                     elif kind == "plan":
                         plan = self._publish_plan(
-                            folder.path.name, output_parent, data, inputs
+                            job, folder.path.name, output_parent, data, inputs
                         )
                     else:
                         status, reason = kind, data
@@ -1968,6 +1968,7 @@ class Workspace:
 
     def _publish_plan(
         self,
+        job: _Job,
         folder: str,
         parent: tuple[int, int],
         sha256: str,
@@ -1977,15 +1978,20 @@ class Workspace:
         with self._changed:
             project = self._project
             artifact = self._artifact(project, path)
-        if (
-            artifact.parent != parent
-            or inspect("revision", artifact, closing=self._closing)["sha256"] != sha256
-        ):
-            raise WorkspaceError(
-                "The published plan changed before it could be retained."
-            )
+        changed = WorkspaceError(
+            "The published plan changed before it could be retained."
+        )
+        if artifact.parent != parent:
+            raise changed
+        result = inspect("plan", artifact, closing=self._closing)
+        if result["revision"] != sha256:
+            raise changed
         with self._changed:
             self._check_artifact(project, artifact)
+            # The plan names the questions of the metrics and the coordinates of the
+            # rows. Its folder is no title for a study that was run from its source.
+            report = result["screen"]["report"]
+            job.screen_report = {k: v for k, v in report.items() if k != "title"}
             plan = {
                 "plan_id": self._entry_view(_Entry(path, "plan"))["id"],
                 "name": "/".join(path),
