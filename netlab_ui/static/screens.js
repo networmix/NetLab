@@ -1,0 +1,171 @@
+// The shell of the study, tables and case screens: one header, one link per state, one place for failures.
+//
+// A screen is { id, mount(outlet, context) } and mount returns { update(state, signal), actions? }.
+// The shell calls update with the state of the link, first after mounting and then after every change, so a
+// screen draws what the link says and changes the link instead of keeping a selection of its own:
+//   context.change(patch, { replace })  the same screen with a changed state; replace keeps one history entry
+//   context.link(screen, state)         the href of any screen, for an ordinary <a>
+//   context.go(screen, state)           opens it
+//   context.request(path, body, signal) a POST under /api/v1/screens
+//   context.download(path, body)        the same as a file for the person
+//   context.more(path, body)            a request outside update; a failure is shown and gives undefined
+//   context.crumbs(...parts)            the path in the header: text, or { text, href }
+//   context.again(milliseconds)         repeats update with the same state, for an answer that is still growing
+// An update that throws leaves the screen as it was and shows the reason with a way to go on.
+import { element, issueDetails } from "./dom.js";
+import { readLink, writeLink } from "./link.js";
+
+export const sessionEnded = "This page belongs to a session that has ended. Open the URL printed by netlab ui.";
+
+export function openScreens(root, transport, screens) {
+  const header = root.querySelector(".workspace-header");
+  const main = root.querySelector("#workspace-main");
+  const status = root.querySelector("#workspace-status");
+  const crumbs = element("ol");
+  const actions = element("div", { class: "screen-actions" });
+  const notice = element("div", { class: "screen-notice", role: "alert" });
+  const heading = element("h1", { class: "visually-hidden" });
+  const outlet = element("div", { class: "screen" });
+  const edit = element("a", { class: "action", href: window.location.pathname }, "Edit study");
+  const copy = element("button", { class: "action", type: "button" }, "Copy link");
+  let shown;
+  let lifetime;
+  let timer;
+
+  header.replaceChildren(header.querySelector(".workspace-brand"),
+    element("nav", { class: "screen-crumbs", "aria-label": "Path" }, crumbs), actions);
+  main.replaceChildren(notice, heading, outlet);
+  main.classList.add("screen-main");
+
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      say("Link copied");
+    } catch {
+      say("The browser did not allow copying. Copy the address instead.");
+    }
+  });
+
+  function say(text) {
+    status.textContent = text;
+    status.hidden = !text;
+  }
+
+  function open(screen, state, { replace = false } = {}) {
+    const target = writeLink(screen, state);
+    if (replace) window.history.replaceState(null, "", target);
+    else if (target !== window.location.hash) {
+      // The browser reports the new fragment itself, as it does for a followed link or Back.
+      window.location.hash = target;
+      return;
+    }
+    render();
+  }
+
+  function context(id) {
+    return {
+      link: writeLink,
+      go: open,
+      change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
+      request: (path, body, signal) => transport.request(`/screens/${path}`, body, { signal }),
+      async more(path, body) {
+        const { signal } = lifetime;
+        try {
+          return await transport.request(`/screens/${path}`, body, { signal });
+        } catch (error) {
+          if (!signal.aborted) explain(error, readLink(window.location.hash));
+          return undefined;
+        }
+      },
+      async download(path, body) {
+        try {
+          const { name, content } = await transport.download(`/screens/${path}`, body);
+          const file = element("a", { href: URL.createObjectURL(content), download: name ?? "" });
+          file.click();
+          // The browser reads the content after the click returns.
+          window.setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
+        } catch (error) {
+          explain(error, readLink(window.location.hash));
+        }
+      },
+      crumbs(...parts) {
+        crumbs.replaceChildren(...parts.map((part, index) => {
+          const last = index === parts.length - 1;
+          const text = part.text ?? part;
+          return element("li", {}, part.href && !last
+            ? element("a", { href: part.href }, text)
+            : element("span", { "aria-current": last ? "page" : null }, text));
+        }));
+        const names = parts.map(part => part.text ?? part);
+        heading.textContent = names.join(", ");
+        root.title = [...names].reverse().concat("NetLab").join(" · ");
+      },
+      again(milliseconds) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(render, milliseconds);
+      },
+    };
+  }
+
+  function explain(error, { screen, state }) {
+    if (error.status === 403) {
+      // Another server now has this address, or its key was replaced: asking again cannot help.
+      notice.replaceChildren(element("p", {}, sessionEnded));
+      return;
+    }
+    const stale = error.status === 409 && state.snapshot !== undefined;
+    const next = element("button", { class: "action", type: "button" }, stale ? "Show current records" : "Try again");
+    next.addEventListener("click", () => {
+      main.focus({ preventScroll: true });
+      open(screen, stale ? { ...state, snapshot: undefined } : state, { replace: true });
+    });
+    notice.replaceChildren(
+      element("p", {}, stale ? "The records changed after this link was made."
+        : error.unanswered ? "NetLab does not answer. Check that netlab ui is still running."
+          : error.status ? error.message : `This screen could not show the answer: ${error.message}`),
+      issueDetails(error.issues), next);
+  }
+
+  async function render() {
+    window.clearTimeout(timer);
+    lifetime?.abort();
+    const { signal } = lifetime = new AbortController();
+    const target = readLink(window.location.hash);
+    const screen = target && screens.find(item => item.id === target.screen);
+    if (!screen) {
+      shown = undefined;
+      actions.replaceChildren(edit);
+      notice.replaceChildren();
+      context().crumbs("Unknown link");
+      outlet.replaceChildren(element("p", {}, "This link does not name a NetLab screen. "),
+        element("a", { href: writeLink(screens[0].id) }, "Open the study"));
+      return;
+    }
+    if (shown?.id !== screen.id) {
+      const moved = shown !== undefined;
+      outlet.replaceChildren();
+      notice.replaceChildren();
+      shown = { id: screen.id, ...screen.mount(outlet, context(screen.id)) };
+      actions.replaceChildren(...shown.actions ?? [], copy, edit);
+      if (moved) main.focus({ preventScroll: true });
+      main.scrollTo(0, 0);
+    }
+    main.setAttribute("aria-busy", "true");
+    const waiting = window.setTimeout(say, 400, "Loading…");
+    signal.addEventListener("abort", () => window.clearTimeout(waiting));
+    try {
+      await shown.update(target.state, signal);
+      if (signal.aborted) return;
+      notice.replaceChildren();
+    } catch (error) {
+      if (signal.aborted) return;
+      explain(error, target);
+    }
+    window.clearTimeout(waiting);
+    main.setAttribute("aria-busy", "false");
+    say("");
+  }
+
+  window.addEventListener("hashchange", render);
+  render();
+}

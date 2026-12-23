@@ -1920,7 +1920,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             """async prefix => (await fetch("/api/v1/save", {
               method: "POST",
               headers: {
-                Authorization: `Bearer ${sessionStorage.getItem("netlab-ui-token")}`,
+                Authorization: `Bearer ${localStorage.getItem("netlab-ui-token")}`,
                 "Content-Type": "application/json",
               },
               body: JSON.stringify(
