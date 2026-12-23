@@ -14,7 +14,7 @@ from os.path import join, normpath
 from pathlib import Path
 from re import fullmatch
 from secrets import token_bytes, token_urlsafe
-from threading import Condition, Event, Lock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
 from ._inspection import COMPARE_MEMORY, COMPARE_SECONDS, inspect
@@ -285,6 +285,13 @@ class _RunSession:
 
 
 @dataclass
+class _Inspection:
+    key: str | None
+    stop: Event = field(default_factory=Event)
+    finished: Event = field(default_factory=Event)
+
+
+@dataclass
 class _Job:
     rows: dict[str, dict]
     location: str
@@ -340,7 +347,7 @@ def _project_selection(path: Path):
 
 class Workspace:
     def __init__(self) -> None:
-        self._changed = Lock()
+        self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
         self._run_session: _RunSession | None = None
@@ -356,7 +363,7 @@ class Workspace:
         self._plan: dict | None = None
         self._plan_stamp: FileStamp | None = None
         self._verified_files: dict[Relative, FileStamp] = {}
-        self._inspection: tuple[str | None, Event] | None = None
+        self._inspection: _Inspection | None = None
         self._cancelled_inspections: dict[str, None] = {}
         self._pins: dict[Relative, dict] = {}
         self._job: _Job | None = None
@@ -494,36 +501,45 @@ class Workspace:
     @contextmanager
     def _reading(self, operation: object = None):
         key = None if operation is None else _text(operation, limit=64)
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
-        stop = Event()
+        inspection = _Inspection(key)
+        with self._changed:
+            if self._closing.is_set():
+                raise _busy()
+            if key is not None and key in self._cancelled_inspections:
+                del self._cancelled_inspections[key]
+                inspection.stop.set()
+            _check_cancelled(inspection.stop)
+            if not self._reader.acquire(blocking=False):
+                raise _busy()
+            self._inspection = inspection
         try:
-            with self._changed:
-                if self._closing.is_set():
-                    raise _busy()
-                if key is not None and key in self._cancelled_inspections:
-                    del self._cancelled_inspections[key]
-                    stop.set()
-                _check_cancelled(stop)
-                self._inspection = key, stop
-            yield stop
+            yield inspection.stop
         finally:
             with self._changed:
                 self._inspection = None
-            self._reader.release()
+                self._reader.release()
+                inspection.finished.set()
 
     def cancel_inspection(self, body: object) -> dict:
-        request = _body(body, {"id"})
+        request = _body(body, {"id"}, {"running_only"})
         key = _text(request["id"], limit=64)
+        running_only = request.get("running_only", False)
+        if not isinstance(running_only, bool):
+            raise WorkspaceError("Expected a boolean for running_only.")
+        finished = None
         with self._changed:
-            if self._inspection is not None and self._inspection[0] == key:
-                self._inspection[1].set()
-            else:
+            active = self._inspection
+            if active is not None and active.key == key:
+                active.stop.set()
+                finished = active.finished
+            elif not running_only:
                 self._cancelled_inspections[key] = None
                 if len(self._cancelled_inspections) > MAX_ROWS:
                     del self._cancelled_inspections[
                         next(iter(self._cancelled_inspections))
                     ]
+        if running_only and finished is not None:
+            finished.wait()
         return {}
 
     def _plan_artifact(
@@ -905,6 +921,8 @@ class Workspace:
         selections: list[tuple[_Entry, str | None]],
         *,
         roles: dict[Relative, set[str]] | None = None,
+        project: ProjectFiles | None = None,
+        cancel: Event | None = None,
     ) -> dict[Path, str]:
         roles = {} if roles is None else roles
         paths: dict[Relative, str | None] = {}
@@ -926,30 +944,45 @@ class Workspace:
         if len(paths) > MAX_INPUTS:
             raise WorkspaceError("Too many files were selected as inputs.")
         allowed = {}
-        artifacts = [self._artifact(self._project, path) for path in paths]
-        revisions = inspect("revisions", tuple(artifacts), closing=self._closing)[
-            "sha256"
-        ]
-        for (path, version), item, found in zip(
-            paths.items(), artifacts, revisions, strict=True
-        ):
-            self._check_artifact(self._project, item)
-            if version is not None and self._revision(path, found) != version:
-                raise WorkspaceError(
-                    "The source changed. Reopen it before continuing.",
-                    code="conflict",
-                    issues=_input_change_issues(path, roles.get(path, set())),
-                    status=409,
-                )
-            allowed[self._project.path.joinpath(*path)] = found
+        with self._changed:
+            project = self._project if project is None else project
+            if project is not self._project:
+                raise _unknown("project")
+            artifacts = [self._artifact(project, path) for path in paths]
+        revisions = inspect(
+            "revisions", tuple(artifacts), closing=self._closing, cancel=cancel
+        )["sha256"]
+        with self._changed:
+            for (path, version), item, found in zip(
+                paths.items(), artifacts, revisions, strict=True
+            ):
+                self._check_artifact(project, item)
+                if version is not None and self._revision(path, found) != version:
+                    raise WorkspaceError(
+                        "The source changed. Reopen it before continuing.",
+                        code="conflict",
+                        issues=_input_change_issues(path, roles.get(path, set())),
+                        status=409,
+                    )
+                allowed[project.path.joinpath(*path)] = found
         return allowed
 
-    def _editor_job(self, request: dict, entry: _Entry):
+    def _editor_job(
+        self,
+        request: dict,
+        entry: _Entry,
+        project: ProjectFiles,
+        *,
+        cancel: Event | None = None,
+    ):
         from netlab import ModelJob
 
-        auxiliary = self._auxiliary(request)
+        with self._changed:
+            if project is not self._project:
+                raise _unknown("project")
+            auxiliary = self._auxiliary(request)
         steps, libraries, results = auxiliary
-        primary = self._project.path.joinpath(*entry.relative)
+        primary = project.path.joinpath(*entry.relative)
         recipe = entry.kind == "recipe"
         job = ModelJob(
             "preview",
@@ -957,11 +990,9 @@ class Workspace:
             primary,
             recipe=primary if recipe else (),
             libraries=tuple(
-                self._project.path.joinpath(*item.relative) for item, _ in libraries
+                project.path.joinpath(*item.relative) for item, _ in libraries
             ),
-            results=tuple(
-                self._project.path.joinpath(*item.relative) for item, _ in results
-            ),
+            results=tuple(project.path.joinpath(*item.relative) for item, _ in results),
         )
         roles: dict[Relative, set[str]] = {}
         for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
@@ -971,6 +1002,8 @@ class Workspace:
         inputs = self._input_paths(
             [(entry, _text(request["revision"])), *steps, *libraries, *results],
             roles=roles,
+            project=project,
+            cancel=cancel,
         )
         return job, inputs, auxiliary
 
@@ -980,47 +1013,65 @@ class Workspace:
         operation: str,
         options: frozenset[str],
         required: frozenset[str] = frozenset(),
+        *,
+        inspection: object = None,
     ) -> dict:
         """Read a draft with the same checked bindings for the preview and its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
         values: tuple = (_options(request, required | options),)
-        with self._changed:
-            project = self._project
-            entry = self._entry(request["id"], "model", "recipe")
-            job, inputs, auxiliary = self._editor_job(request, entry)
-            if operation == "preview":
-                provenance: dict = {
-                    "source": {
-                        "id": request["id"],
-                        "kind": entry.kind,
-                        "source": str(project.path.joinpath(*entry.relative)),
-                        "revision": request["revision"],
-                        "sha256": f"sha256:{digest(data)}",
-                    }
-                }
-                for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
-                    bindings = []
-                    for dependency, revision in selection:
-                        path = project.path.joinpath(*dependency.relative)
-                        bindings.append(
-                            {
-                                "id": self._entry_ids[dependency],
-                                "source": str(path),
-                                "revision": revision,
-                                "sha256": f"sha256:{inputs[path]}",
-                            }
-                        )
-                    provenance[role] = bindings
-                values = (provenance, *values)
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
-        try:
-            self._close_run_reader()
-            result = inspect(
-                operation, data, job, inputs, *values, closing=self._closing
+        with self._reading(inspection) as stop:
+            with self._changed:
+                project = self._project
+                entry = self._entry(request["id"], "model", "recipe")
+            job, inputs, auxiliary = self._editor_job(
+                request, entry, project, cancel=stop
             )
             with self._changed:
+                _check_cancelled(stop)
+                if (
+                    self._project is not project
+                    or self._entries.get(request["id"]) != entry
+                ):
+                    raise _unknown("file")
+                if operation == "preview":
+                    provenance: dict = {
+                        "source": {
+                            "id": request["id"],
+                            "kind": entry.kind,
+                            "source": str(project.path.joinpath(*entry.relative)),
+                            "revision": request["revision"],
+                            "sha256": f"sha256:{digest(data)}",
+                        }
+                    }
+                    for role, selection in zip(
+                        _AUXILIARY_ROLES, auxiliary, strict=True
+                    ):
+                        bindings = []
+                        for dependency, revision in selection:
+                            path = project.path.joinpath(*dependency.relative)
+                            bindings.append(
+                                {
+                                    "id": self._entry_ids[dependency],
+                                    "source": str(path),
+                                    "revision": revision,
+                                    "sha256": f"sha256:{inputs[path]}",
+                                }
+                            )
+                        provenance[role] = bindings
+                    values = (provenance, *values)
+            self._close_run_reader()
+            result = inspect(
+                operation,
+                data,
+                job,
+                inputs,
+                *values,
+                closing=self._closing,
+                cancel=stop,
+            )
+            with self._changed:
+                _check_cancelled(stop)
                 if (
                     self._closing.is_set()
                     or self._project is not project
@@ -1028,11 +1079,11 @@ class Workspace:
                 ):
                     raise _unknown("file")
             return result
-        finally:
-            self._reader.release()
 
-    def preview(self, body: object) -> dict:
-        return self._inspect_draft(body, "preview", frozenset({"focus"}))
+    def preview(self, body: object, *, inspection: object = None) -> dict:
+        return self._inspect_draft(
+            body, "preview", frozenset({"focus"}), inspection=inspection
+        )
 
     def preview_objects(self, body: object) -> dict:
         return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS)
@@ -1082,7 +1133,7 @@ class Workspace:
                     self._unverify_plan(
                         "An original input is being edited. Verify the plan again."
                     )
-                job, inputs, _ = self._editor_job(request, entry)
+                job, inputs, _ = self._editor_job(request, entry, project)
                 revision = inputs[project.path.joinpath(*entry.relative)]
             name = str(project.path.joinpath(*entry.relative))
             parent = project.parent_identity(entry.relative)
@@ -1700,7 +1751,7 @@ class Workspace:
                 return
             self._closing.set()
             if self._inspection is not None:
-                self._inspection[1].set()
+                self._inspection.stop.set()
             if self._job is not None:
                 self._job.stop.set()
             self._progress.notify_all()

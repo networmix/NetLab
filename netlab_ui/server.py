@@ -375,7 +375,17 @@ class Handler(BaseHTTPRequestHandler):
                         "Selection must contain valid JSON with unique keys and finite numbers.",
                         code="invalid_focus",
                     ) from None
-            if action is not None:
+            if action == "preview":
+                inspections = self.headers.get_all("X-NetLab-Inspection", [])
+                if len(inspections) > 1:
+                    raise WorkspaceError("Expected a single inspection ID")
+                self._json(
+                    200,
+                    getattr(workspace, action)(
+                        body, inspection=inspections[0] if inspections else None
+                    ),
+                )
+            elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
                 if body:

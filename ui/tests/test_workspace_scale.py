@@ -92,7 +92,7 @@ def test_preview_reply_limit_includes_locations_and_provenance(tmp_path, monkeyp
         limit = size - 1
         assert len(dumps(expected["topology"]).encode()) < limit
 
-        def inspect(operation, *values, closing):
+        def inspect(operation, *values, closing, cancel=None):
             send = Mock()
             _inspection._send_result(
                 send, lambda: _inspection._render(operation, values), limit
@@ -413,6 +413,54 @@ def test_cancelled_record_open_keeps_selection(saved_run, readers, monkeypatch):
             workspace.open_file({**request, "operation": "late"})
         assert error.value.code == "cancelled"
         assert workspace.project_view()["selection"] == selection
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("phase", ["revisions", "preview"])
+def test_cancel_active_preview_releases_reader_before_ack(tmp_path, monkeypatch, phase):
+    model = "network: {nodes: {A: {}}}\n"
+    old = tmp_path / "old.yaml"
+    new = tmp_path / "new.yaml"
+    old.write_text(model, encoding="utf-8")
+    new.write_text(model.replace("A", "B"), encoding="utf-8")
+    workspace = service.open_workspace(tmp_path)
+    entered, cancelled, release = Event(), Event(), Event()
+    original_inspect = service.inspect
+
+    def inspect(operation, *values, cancel=None, **options):
+        if operation != phase:
+            return original_inspect(operation, *values, cancel=cancel, **options)
+        assert cancel is not None
+        entered.set()
+        assert cancel.wait(5)
+        cancelled.set()
+        assert release.wait(5)
+        service._check_cancelled(cancel)
+
+    try:
+        ids = {file["name"]: file["id"] for file in workspace.project_view()["files"]}
+        old_source = workspace.source({"id": ids[old.name]})
+        draft = {key: old_source[key] for key in ("id", "text", "revision")}
+        key = "preview-in-flight"
+        workspace.cancel_inspection({"id": key, "running_only": True})
+        monkeypatch.setattr(service, "inspect", inspect)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            preview = pool.submit(workspace.preview, draft, inspection=key)
+            try:
+                assert entered.wait(5)
+                acknowledgement = pool.submit(
+                    workspace.cancel_inspection, {"id": key, "running_only": True}
+                )
+                assert cancelled.wait(5)
+                assert not acknowledgement.done()
+            finally:
+                release.set()
+            assert acknowledgement.result(5) == {}
+            assert workspace.source({"id": ids[new.name]})["text"] == new.read_text()
+            with pytest.raises(WorkspaceError) as error:
+                preview.result(5)
+            assert error.value.code == "cancelled"
     finally:
         workspace.close()
 

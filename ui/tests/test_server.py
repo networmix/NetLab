@@ -56,6 +56,10 @@ class Workspace:
         self.calls.append(("cancel_inspection", body))
         return {}
 
+    def preview(self, body, *, inspection):
+        self.calls.append(("preview", body, inspection))
+        return {}
+
     def compare(self, body):
         self.calls.append(("compare", body))
         if self.failure:
@@ -481,6 +485,25 @@ def test_comparison_forwards_optional_digest_and_operation(service):
     assert post(service, path, json.dumps(stop).encode(), origin="null")[0] == 403
     assert post(service, path, json.dumps(stop).encode())[0] == 200
     assert service.workspace.calls[-1] == ("cancel_inspection", stop)
+
+
+def test_preview_operation_header_does_not_change_draft(service):
+    path = "/api/v1/preview"
+    draft = {"id": "model", "text": "draft", "revision": "revision"}
+    payload = json.dumps(draft).encode()
+    headers = (
+        AUTH
+        + f"\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json"
+        + f"\r\nContent-Length: {len(payload)}"
+    )
+    inspection = "\r\nX-NetLab-Inspection: checking"
+    assert request(service, "POST", path, headers, payload)[0] == 200
+    assert request(service, "POST", path, headers + inspection, payload)[0] == 200
+    assert request(service, "POST", path, headers + inspection * 2, payload)[0] == 400
+    assert service.workspace.calls == [
+        ("preview", draft, None),
+        ("preview", draft, "checking"),
+    ]
 
 
 def test_http_reply_limit_includes_the_workspace_envelope(service, monkeypatch):
