@@ -8,15 +8,18 @@
   `study` or `recipe` sections. Choose the previewed row, run every row with
   the file's own metrics, and keep the previous answer beside the source.
 - **Case screen**. One failure at a time: how much traffic was lost and by which
-  demands, then the network with what failed. Open a city in place, search for a
-  link, node or demand, and keep a demand selected from case to case. Each line
-  has the color of its fullest link, recorded or recomputed on request. A run in
-  time shows its loss by interval, the network in the chosen interval and the
-  static case with the same failure, if the record has one. A network without
-  coordinates is drawn in rows. A link to the screen restores what it shows.
+  demands, then the network with what failed. It names each failed element,
+  including a whole bundle of links or one direction of it. Open a city in place,
+  search for a link, node or demand, and keep a demand selected from case to
+  case. Each line has the color of its fullest link, recorded or recomputed on
+  request. A run in time shows its loss by interval, the network in the chosen
+  interval and the static case with the same failure, if the record has one. A
+  network without coordinates is drawn in rows. A link to the screen restores
+  what it shows.
 - **Links through an object**. The case and the editor list the links that pass a
   chosen node, building, duct or route, with their number and capacity.
-  `objects(..., through=ref)` gives the same page in Python.
+  `objects(..., through=ref)` gives the same page in Python, and `failed=True`
+  lists the links of a case that failed fully or in part.
 - **Map of a draft**. The editor draws the network of a draft as the case screen
   does, with layers and the inside of cities and sites. A draft with an error
   keeps the last valid network, marked. `netlab.views.preview_sites` opens
@@ -27,8 +30,8 @@
   a case shows the whole stretch of the group.
   Tables group and filter by it.
 - **Shares of several seeds**. A share of the probability is taken over all the
-  selected records, so it no longer passes 100%. A variant that has both exact
-  probabilities and draws shows them apart.
+  selected records. A variant that has both exact probabilities and draws shows
+  them apart.
 - **Claims of a study**. During a run a claim is judged once every row that its
   verdict depends on is ready. Claims with the same verdict for the same reason
   are one line that unfolds. A cell without a comparison says why.
@@ -45,7 +48,8 @@
 - **Recipe batches**. Matching prefixes on a worker share a checkpoint and
   every row retains its full trace. With three or more processes, NetLab
   can build separate groups in parallel. Shared custom steps keep a single
-  builder.
+  builder. The run checks some of the model builds against a fresh one. A mismatch
+  stops it, and `netlab run` reports the stage in text and JSON.
 - **Load readings**: A `max_scale` question run with `loads` records them at the scale that it found. Before, that question was refused.
 - **Loads without a request**: Records keep the link loads of the healthy case and of the worst cases of a placement or scale search, also without `loads`. Records grow accordingly.
 - **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. The editor draws a draft as the case does, in place of the **Logical**, **Physical**, **Isometric** and **Network by site** drawings, pinned objects and the neighborhood view. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
@@ -53,9 +57,8 @@
 ### Fixed
 
 - A case opens when its failure names a bundle of links, whole or in one direction. Before, `RunExplorer` and `Topology.with_case` ended with `KeyError`.
-- `netlab run` reports the stage of a fatal model build mismatch in text and JSON.
-- A worker can die while receiving a task without blocking the batch.
-  If several workers die together, only their current rows fail.
+- A worker that dies while receiving a task fails only its own row. Before, every
+  row that was not finished failed with it.
 
 ## [0.9.0] - 2026-12-23
 
