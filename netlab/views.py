@@ -2075,6 +2075,7 @@ class RunExplorer:
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
         self._largest_loss: Fraction | None = None
+        self._failure_group: tuple[tuple[str, str | None, str], dict] | None = None
         self._moments: tuple[tuple, Moments] | None = None
 
     def _outcome(self, question: str) -> Outcome:

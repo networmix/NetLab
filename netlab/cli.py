@@ -728,21 +728,20 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         rows.append(summary)
         records[summary.revision] = path
     study = ScreenStudy.from_rows(rows, expected=expected, report=report)
-    if args.screen == "study":
-        answer = study_view(study, **request)
-    else:
-        retained = None
+    retained = None
 
-        def load(revision: str) -> Run:
-            nonlocal retained
-            if retained is None or retained.content_sha256 != revision:
-                retained = read_run(records[revision])
-                if retained.content_sha256 != revision:
-                    raise ScreenConflict("The selected record changed")
-            return retained
+    def load(revision: str) -> Run:
+        nonlocal retained
+        if retained is None or retained.content_sha256 != revision:
+            retained = read_run(records[revision])
+            if retained.content_sha256 != revision:
+                raise ScreenConflict("The selected record changed")
+        return retained
 
-        view = case_screen_view if args.screen == "case" else table_view
-        answer = view(study, load=load, **request)
+    view = {"study": study_view, "case": case_screen_view, "table": table_view}[
+        args.screen
+    ]
+    answer = view(study, load=load, **request)
     if isinstance(answer, str):
         return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
