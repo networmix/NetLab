@@ -14,7 +14,6 @@ const weights = {
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
 const firstRows = 8;
-const pollEvery = 2000;
 
 export function mount(outlet, context) {
   const tables = element("a", { class: "action" }, "Tables");
@@ -30,7 +29,6 @@ export function mount(outlet, context) {
     context.crumbs(answer.title);
     tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
     draw(state, answer);
-    if (answer.progress.running) context.again(pollEvery);
   }
 
   function draw(state, answer) {

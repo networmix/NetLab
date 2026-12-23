@@ -5,24 +5,50 @@ import { chooser, element, redraw } from "./dom.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 const page = 100;
+const most = 500;
 const asked = ["snapshot", "table", "selection", "filters", "sort", "group_by", "pivot", "value", "load_ref"];
 
 export function mount(outlet, context) {
   const csv = element("button", { class: "action", type: "button" }, "CSV");
   let request;
+  // What the shown rows answer, and how many of them there are.
+  let shown = {};
   csv.addEventListener("click", () => context.download("table", { ...request, format: "csv" }));
 
   async function update(state, signal) {
     request = Object.fromEntries(asked.filter(key => state[key] !== undefined).map(key => [key, state[key]]));
     request.selection ??= {};
-    const answer = await context.request("table", { ...request, limit: page }, signal);
+    const asks = JSON.stringify({ ...request, snapshot: undefined });
+    const again = shown.asks === asks;
+    const answer = await read(again ? Math.max(page, shown.rows) : page, signal);
     // More rows and the file come from the records of this answer.
     if (!answer.progress.running) request.snapshot = answer.snapshot;
     context.crumbs({ text: answer.title, href: context.link("study", { selection: request.selection }) }, "tables");
+    // A new drawing would close a list that is open.
+    const text = JSON.stringify(answer);
+    if (again && shown.text === text) return;
+    shown = { asks, text };
     draw(state, answer);
   }
 
+  // As many rows as are shown already. Records that change between two pages end the reading; the next answer follows.
+  async function read(wanted, signal) {
+    const answer = await context.request("table", { ...request, limit: Math.min(most, wanted) }, signal);
+    while (answer.next && answer.rows.length < wanted) {
+      try {
+        const added = await context.request("table", { ...request, limit: Math.min(most, wanted - answer.rows.length), cursor: answer.next }, signal);
+        answer.rows.push(...added.rows);
+        answer.next = added.next;
+      } catch (error) {
+        if (error.code !== "conflict") throw error;
+        break;
+      }
+    }
+    return answer;
+  }
+
   function draw(state, answer) {
+    shown.rows = answer.rows.length;
     const { columns, rows, filters, tables, matched, available, total, next, available_columns: every } = answer;
     const grouped = answer.group_by.length > 0;
     const own = new Map();
@@ -106,6 +132,11 @@ export function mount(outlet, context) {
     let asking = false;
     more.addEventListener("click", async () => {
       if (asking) return;
+      if (answer.progress.running) {
+        // The pages of an answer that still grows do not fit together, so it is read again with more rows.
+        shown.rows += page;
+        return context.change({}, { replace: true });
+      }
       asking = true;
       const added = await context.more("table", { ...request, limit: page, cursor: next });
       asking = false;

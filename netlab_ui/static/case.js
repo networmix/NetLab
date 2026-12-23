@@ -40,14 +40,14 @@ export function mount(outlet, context) {
   outlet.append(statement, time, element("div", { class: "case-pair" }, element("div", {}, figure, legend, details), losses));
 
   // What each part shows now, by the request it came from. A new choice asks only for what it changes.
-  const shown = { facts: undefined, map: undefined, objects: undefined, links: undefined };
-  let state = {}, facts, view, objects, links, pages;
+  const shown = { facts: undefined, map: undefined, objects: undefined, links: undefined, state: undefined };
+  let state = {}, facts, view, objects, links, pages, growing = false;
 
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
     const { ref, demand, opened, picked, loads: measure } = next;
     let { snapshot } = next;
-    if (shown.facts !== JSON.stringify([snapshot, ref, demand])) {
+    if (growing || shown.facts !== JSON.stringify([snapshot, ref, demand])) {
       if (!same(facts?.ref, ref)) empty(ref);
       let answer;
       try {
@@ -59,14 +59,25 @@ export function mount(outlet, context) {
         }
         throw error;
       }
-      facts = answer;
-      pages = facts.losses.rows;
+      // The record of a case is complete. While others are computed, only the snapshot for the links can change.
+      const known = growing && same([facts?.ref, state.demand], [ref, demand]);
+      const still = known && same({ ...next, snapshot: undefined }, shown.state);
+      growing = answer.progress.running;
+      if (still && growing) return;
+      facts = known ? { ...answer, losses: facts.losses, loads: facts.loads } : answer;
+      if (!known) pages = facts.losses.rows;
       // The link of a finished answer now names this snapshot too.
-      if (!answer.progress.running) snapshot = answer.snapshot;
+      if (!growing) snapshot = answer.snapshot;
       shown.facts = JSON.stringify([snapshot, ref, demand]);
+      if (still) {
+        state = { ...next, snapshot };
+        describe();
+        drawLegend();
+        return;
+      }
     }
     state = { ...next, snapshot };
-    const asked = { snapshot, ref, demand }, mapKey = JSON.stringify([asked, opened, measure]);
+    const asked = { snapshot, ref, demand }, mapKey = JSON.stringify([ref, demand, opened, measure]);
     for (const part of [statement, time, losses, where]) part.hidden = false;
     describe();
     if (shown.map !== mapKey) {
@@ -86,7 +97,7 @@ export function mount(outlet, context) {
     }
     drawLegend();
     const list = async (name, filter, limit, now) => {
-      const key = filter && JSON.stringify([snapshot, ref, filter]);
+      const key = filter && JSON.stringify([ref, filter]);
       if (shown[name] === key) return now;
       const page = filter && (await context.request("case", { snapshot, ref, map: false, page: { block: "objects", limit, ...filter } }, signal)).objects;
       shown[name] = key;
@@ -95,6 +106,7 @@ export function mount(outlet, context) {
     objects = await list("objects", filterOf(picked), objectsListed, objects);
     links = await list("links", passing(picked), firstLinks, links);
     drawDetails();
+    shown.state = { ...next, snapshot: undefined };
   }
 
   let record;
@@ -106,7 +118,7 @@ export function mount(outlet, context) {
       facts = undefined;
       for (const part of [statement, time, losses]) part.hidden = true;
     }
-    shown.facts = shown.map = shown.objects = shown.links = undefined;
+    shown.facts = shown.map = shown.objects = shown.links = shown.state = undefined;
     view = objects = links = undefined;
     drawing.clear();
     figure.removeAttribute("data-empty");

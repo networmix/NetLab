@@ -10,13 +10,15 @@
 //   context.download(path, body)        the same as a file for the person
 //   context.more(path, body)            a request outside update; a failure is shown and gives undefined
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
-//   context.again(milliseconds)         repeats update with the same state, for an answer that is still growing
+// While the rows of an answer are still being computed, the shell repeats update with the same state. A screen
+// then keeps what the person has done to it.
 // The link of a finished answer names its snapshot, so it keeps its meaning when the study runs again.
 // Every answer names its file in source: { id, name, sha256 }, or null for records without one. The shell offers
 // to edit that file. An update that throws leaves the screen as it was and shows the reason with a way to go on.
 import { element, issueDetails } from "./dom.js";
 import { readLink, writeLink } from "./link.js";
 
+const pollEvery = 2000;
 export const sessionEnded = "This page belongs to a session that has ended. Open the URL printed by netlab ui.";
 
 // What went wrong and one way to go on: the same state again, or the current records. A state that points into
@@ -41,6 +43,7 @@ function linker() {
   let growing = false;
   let snapshot;
   return {
+    growing: () => growing,
     link: (screen, state) => writeLink(screen, { ...state, snapshot: growing ? undefined : state?.snapshot ?? snapshot }),
     seen(answer) {
       growing = answer.progress.running;
@@ -70,7 +73,9 @@ export function embedScreen(root, transport, screen, onAnswer) {
     const { signal } = lifetime = new AbortController();
     try {
       await shown.update(state, signal);
-      if (!signal.aborted) notice.replaceChildren();
+      if (signal.aborted) return;
+      notice.replaceChildren();
+      if (links.growing()) timer = window.setTimeout(render, pollEvery);
     } catch (error) {
       if (!signal.aborted) notice.replaceChildren(...failure(error, state, open));
     }
@@ -97,7 +102,6 @@ export function embedScreen(root, transport, screen, onAnswer) {
       return answer;
     },
     crumbs() {},
-    again(milliseconds) { timer = window.setTimeout(render, milliseconds); },
   });
   render();
   return {
@@ -205,10 +209,6 @@ export function openScreens(root, transport, screens) {
         heading.textContent = names.join(", ");
         root.title = [...names].reverse().concat("NetLab").join(" · ");
       },
-      again(milliseconds) {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(render, milliseconds);
-      },
     };
   }
 
@@ -250,6 +250,7 @@ export function openScreens(root, transport, screens) {
       await shown.update(target.state, signal);
       if (signal.aborted) return;
       notice.replaceChildren();
+      if (links.growing()) timer = window.setTimeout(render, pollEvery);
     } catch (error) {
       if (signal.aborted) return;
       explain(error, target);

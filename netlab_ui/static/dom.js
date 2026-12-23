@@ -63,9 +63,12 @@ export function redraw(node, ...children) {
     before.addEventListener("change", event => event.stopImmediatePropagation(), { capture: true });
   }
   const regions = () => [...node.querySelectorAll("[role=region][aria-label]")];
+  const folds = () => [...node.querySelectorAll("details > summary[data-focus]")];
+  const unfolded = new Map(folds().map(item => [item.dataset.focus, item.parentNode.open]));
   const scrolled = new Map(regions().map(item => [item.getAttribute("aria-label"), [item.scrollLeft, item.scrollTop]]));
   node.replaceChildren(...children);
   for (const item of regions()) item.scrollTo(...scrolled.get(item.getAttribute("aria-label")) ?? [0, 0]);
+  for (const item of folds()) item.parentNode.open = unfolded.get(item.dataset.focus) ?? item.parentNode.open;
   if (key === undefined) return;
   const after = [...node.querySelectorAll("[data-focus]")].find(item => item.dataset.focus === key);
   if (!after) return;
