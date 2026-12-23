@@ -791,6 +791,7 @@ def _check_row(
     *,
     receipt: str | None = None,
     evidence: tuple[tuple[str, str] | None, float | None] | None = None,
+    cache: dict[tuple[Path, bool], bytes] | None = None,
 ) -> None:
     from netlab_model import model_document, view_digest
 
@@ -813,7 +814,7 @@ def _check_row(
         raise ValueError(f"{label} does not match its planned publication receipt")
     if row._inputs is not None:
         try:
-            row._inputs.verify()
+            row._inputs.verify(cache)
         except (ValueError, OSError) as error:
             raise ValueError(
                 f"{label} cannot verify its planned input files: {error}"
@@ -826,14 +827,28 @@ def _check_row(
         else (model_facts["sha256"], model_facts["view_digest"])
     )
     build = payload.get("build")
-    if evidence is None and row.model == {} and row._inputs is not None:
+    if evidence is None and row._inputs is not None:
         evidence = row._inputs.model_evidence
+
+    def read_planned_model(plan: ModelJob):
+        try:
+            model, document, files = _prepare_model(plan, cache=cache)
+        except (ValueError, OSError) as error:
+            raise ValueError(
+                f"{label} cannot read its planned model: {error}"
+            ) from error
+        if actual_model != (_digest(document.encode("utf-8")), view_digest(model)):
+            raise ValueError(f"{label} was run on another model than its planned row")
+        return model, files
+
     if evidence is not None:
         expected_model, build_timeout = evidence
         if actual_model != expected_model:
             raise ValueError(f"{label} does not match the independently prepared model")
         if build is not None and not _same_typed(build.get("timeout"), build_timeout):
             raise ValueError(f"{label} was run with another planned build timeout")
+        if actual_model is not None and isinstance(row.model, Path) and not row.recipe:
+            read_planned_model(row)
     if record.status != "completed":
         if build is not None and build["status"] == "completed":
             _check_build(row, build, label)
@@ -855,15 +870,7 @@ def _check_row(
     if build is None and plan.build_steps:
         _check_build(plan, build, label)
     if evidence is None:
-        try:
-            model, document, model_files = _prepare_model(plan)
-        except ValueError as error:
-            raise ValueError(
-                f"{label} cannot read its planned model: {error}"
-            ) from error
-        prepared_model = _digest(document.encode("utf-8")), view_digest(model)
-        if actual_model != prepared_model:
-            raise ValueError(f"{label} was run on another model than its planned row")
+        model, model_files = read_planned_model(plan)
     else:
         model = record.model
         assert model is not None and plan._inputs is not None
@@ -1181,10 +1188,11 @@ def compare(
         )
     records = {name: records[name] for name in keys}
     checks = {}
+    source_cache: dict[tuple[Path, bool], bytes] = {}
     for row in plan:
         record = records[row.row]
         if study is None:
-            check_row(row, record)
+            _check_row(row, record, cache=source_cache)
         else:
             assert receipts is not None
             _check_row(
@@ -1192,8 +1200,10 @@ def compare(
                 record,
                 receipt=receipts[row.row],
                 evidence=study._row_evidence(row.row),
+                cache=source_cache,
             )
         checks[row.row] = _check_run(record, report, selected, formal=True)
+    source_cache.clear()
     unavailable = {
         name for name, record in records.items() if record.status != "completed"
     }

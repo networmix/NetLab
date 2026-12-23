@@ -38,6 +38,9 @@ In Python, pass those original paths to
 record with `read_run`, map them by row name and call `compare(plan, runs)`.
 The report comes from the independently saved plan. The checked run supplies
 the model whose document and view digests must match the plan.
+For directly named models, `compare` checks the original file against the
+record, reading each source once. For recipe rows, it verifies the planned
+model through the plan's SHA-256 and the digests of the original inputs.
 The plan also records the model's admitted row limit. If a reader has a lower
 default limit than the one applied to an implicit-limit row, opening the plan
 requires the original default or a higher default.
@@ -76,3 +79,9 @@ an expected digest, grant every referenced input explicitly. A digest
 grants no execution or write authority. Imported rows are available for
 inspection and verification. Use `read_run` or `netlab inspect` to open a
 run on its own without accessing the originals or launching a solve.
+
+A local plan can rerun a row with a new output path when its source files
+rebuild the planned model. Supply the original step definitions for a recipe
+with custom steps. A row is refused if its model cannot be recovered from
+those files or if it was refused in the original run. Submit a new job with
+the authored inputs to change a row or rerun a model kept only in memory.

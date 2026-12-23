@@ -44,6 +44,82 @@ def _identity(model):
     return model
 
 
+def _hold_shared_solve(job, **kwargs):
+    if job.row == "a":
+        return _hold(job, **kwargs)
+    Event().wait(5)
+    job.output.with_suffix(".solver-finished").touch()
+    return _SOLVE(job, **kwargs)
+
+
+def _label(model, *, value):
+    import netlab_model as nm
+
+    declaration = nm.model_document(model)
+    declaration["vars"] = {**declaration.get("vars", {}), "label": value}
+    return nm.build_model(declaration)
+
+
+def test_timeout_seals_before_the_next_shared_recipe_solve(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "_run_job", _hold_shared_solve)
+    first = _job(
+        tmp_path, "a", recipe=({"identity": {}}, {"label": {"value": "a"}}), timeout=1.5
+    )
+    second = _job(tmp_path, "b", recipe=({"identity": {}}, {"label": {"value": "b"}}))
+    cancel = Event()
+
+    def observe(event):
+        if event.kind == "published" and event.row == "a":
+            assert event.status == "timeout"
+            assert not second.output.with_suffix(".solver-finished").exists()
+            cancel.set()
+
+    with pytest.raises(CancelledError):
+        run_jobs(
+            [first, second],
+            steps={
+                "identity": Step(_identity),
+                "label": Step(_label, writes=("vars",)),
+            },
+            processes=2,
+            cancel=cancel,
+            on_event=observe,
+        )
+    refused = read_run(first.output)
+    assert refused.status == "timeout"
+    assert refused.model is not None
+    assert not second.output.exists()
+
+
+def test_compact_recipe_does_not_change_demand_selection(tmp_path):
+    import netlab_model as nm
+
+    source = nm.model_document(nm.read_model(MODELS / "placement_diamond.yaml"))
+    source["demands"] = {
+        "d": {"source": "A", "destination": "D", "rate": 3, "attrs": {"n": "a\x85b"}},
+        "e": {"source": "A", "destination": "D", "rate": 4, "attrs": {"n": "a b"}},
+    }
+    source["questions"] = {
+        "q": {
+            "type": "placement",
+            "demands": {"demands": "**", "match": {"attrs.n": "a b"}},
+        }
+    }
+    source.pop("failures", None)
+    job = ModelJob(
+        "recipe",
+        source,
+        tmp_path / "recipe.json",
+        workers=1,
+        recipe=({"identity": {}},),
+    )
+    run_jobs([job], steps={"identity": Step(_identity)})
+    observed = read_run(job.output)
+    assert observed.status == "completed"
+    assert dict(observed["q"].cases[0].delivered).keys() == {"e"}
+    assert observed["q"].cases[0].delivered["e"].amount == 4
+
+
 def _step_timeout(model):
     raise TimeoutError("step operation timed out")
 
