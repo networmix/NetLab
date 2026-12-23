@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from ._view_graph import WireKey
 
 
+_Action = tuple[tuple[str, ...], dict[int, tuple[Fraction, Fraction]]]
+_ONE = Fraction(1)
+_ZERO = Fraction()
+
+
 def object_key(value: object) -> str:
     return dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
@@ -102,6 +107,16 @@ class FailureGroups:
         self.groups: dict[str, Object] = {}
         self.cache: dict[tuple[str, bool], str] = {}
         self.policies: dict[str, bool] = {}
+        self._physical_actions: dict[tuple[str, tuple[int, ...]], _Action] = {}
+        self._action_keys: dict[
+            tuple[
+                str,
+                str | None,
+                tuple[str, ...],
+                tuple[tuple[int, tuple[Fraction, Fraction]], ...],
+            ],
+            str,
+        ] = {}
         self._locations: dict[int, tuple[tuple[str, str], ...]] = {}
         self._wires: dict[int, WireKey] = {}
         self._wire_labels: dict[
@@ -231,16 +246,25 @@ class FailureGroups:
         nodes: tuple[str, ...],
         affected: dict[int, tuple[Fraction, Fraction]],
     ) -> str:
+        if not nodes and not affected:
+            return group_id(("singleton", cause))
+        signature = (
+            cause["failure"],
+            cause.get("effect"),
+            nodes,
+            tuple(affected.items()),
+        )
+        saved = self._action_keys.get(signature)
+        if saved is not None:
+            return saved
         action = []
         for row, loss in affected.items():
             address, a, b = self._wire(row)
             rates = loss if a <= b else loss[::-1]
             action.append((address, min(a, b), max(a, b), *map(str, rates)))
-        return group_id(
-            (cause["failure"], cause.get("effect"), nodes, sorted(action))
-            if nodes or action
-            else ("singleton", cause)
-        )
+        key = group_id((cause["failure"], cause.get("effect"), nodes, sorted(action)))
+        self._action_keys[signature] = key
+        return key
 
     def add(self, cause: Object, *, expand: bool) -> str:
         item_key = object_key(cause)
@@ -327,14 +351,22 @@ class FailureGroups:
                         amount /= 1000
                     member["length_km"] = str(amount)
 
-    def _resolved(
-        self, picked: Picked, expand: bool
-    ) -> tuple[tuple[str, ...], dict[int, tuple[Fraction, Fraction]]]:
+    def _resolved(self, picked: Picked, expand: bool) -> _Action:
         from netlab_model import Refused
 
         assert self.model is not None
         model = self.model
-        effect, _ = picked
+        effect, (_, section, target) = picked
+        physical = (
+            target if section == "physical" and isinstance(target, int) and not expand
+            else None
+        )
+        family = self._physical_class(physical) if physical is not None else None
+        if (
+            family is not None
+            and (saved := self._physical_actions.get((effect, family))) is not None
+        ):
+            return saved
         try:
             consequences = self.consequences.resolve((picked,), expand)
         except Refused:
@@ -345,7 +377,7 @@ class FailureGroups:
         full = consequences.links if effect == "down" else consequences.drop_links
         edges = consequences.edges if effect == "down" else consequences.drop_edges
         wires = self.consequences.forwarding_links(full)
-        affected = {wire: (Fraction(1), Fraction(1)) for wire in wires}
+        affected = {wire: (_ONE, _ONE) for wire in wires}
         losses: dict[int, int] = defaultdict(int)
         for wire, _, count in consequences.circuits:
             if self.consequences.forwards[wire]:
@@ -356,13 +388,16 @@ class FailureGroups:
             affected[wire] = share, share
         for wire, sender in edges:
             if wire not in wires:
-                left, right = affected.get(wire, (Fraction(), Fraction()))
+                left, right = affected.get(wire, (_ZERO, _ZERO))
                 affected[wire] = (
-                    (Fraction(1), right)
+                    (_ONE, right)
                     if sender == self.directions.rows(wire)[0]
-                    else (left, Fraction(1))
+                    else (left, _ONE)
                 )
-        return tuple(sorted(model.nodes.addresses[node] for node in nodes)), affected
+        action = tuple(sorted(model.nodes.addresses[node] for node in nodes)), affected
+        if physical is not None and (family := self._physical_class(physical)) is not None:
+            self._physical_actions[effect, family] = action
+        return action
 
     def _inverse(self, group: Object, section: str) -> set[int] | None:
         """Find a superset of roots that can have one of the group's Model effects."""
