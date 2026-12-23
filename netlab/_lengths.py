@@ -46,6 +46,10 @@ class _Measure(NamedTuple):
     chain: Chain | None
 
 
+# Parts that all measures treat alike, and their length together if it is known.
+_Room = list[tuple[frozenset[int], Fraction | None]]
+
+
 class _Sums:
     """Independent sums. Each has a part that no later sum contains."""
 
@@ -103,6 +107,7 @@ class _Course:
         ]
         self.met: list[_Measure] = []
         self._sums = _Sums()
+        self._room: _Room | None = [(frozenset(range(len(self.parts))), None)]
 
     def _agreed(self, now: Sequence[_Measure]) -> list[_Measure]:
         """Make measures agree with each other, then with those met before.
@@ -111,7 +116,7 @@ class _Course:
         what is met change in proportion.
         """
         longest = max((item.length for item in (*self.met, *now)), default=0)
-        now = _reconciled(now, _Sums(), Fraction(_CLOSE) * longest)
+        now = _reconciled(now, _Sums(), Fraction(str(_CLOSE)) * longest)
         return _reconciled(now, self._sums, None)
 
     def _possible(self, measures: Sequence[_Measure]) -> bool:
@@ -170,9 +175,12 @@ class _Course:
             ranked.setdefault(level, []).append(item)
         for level in sorted(ranked):
             now = self._agreed(ranked[level])
-            for _ in range(2):
-                refused = self._impossible(now)
-                now = [item for i, item in enumerate(now) if i not in refused]
+            if (room := _filled(self._room, now)) is None:
+                for _ in range(2):
+                    refused = self._impossible(now)
+                    now = [item for i, item in enumerate(now) if i not in refused]
+                room = _filled(self._room, now)
+            self._room = room
             for item in now:
                 self.met.append(item)
                 rest = self._sums.rest(_sum(item.path, item.length))
@@ -257,6 +265,29 @@ class _Course:
         return (np.maximum(away + wide * usual, 0) * wide * size).tolist()
 
 
+def _filled(room: _Room | None, measures: Sequence[_Measure]) -> _Room | None:
+    """Fit measures, each into parts that all earlier ones treat alike.
+
+    If this works, some lengths that are not negative have all these sums. If it
+    does not, they may still exist.
+    """
+    if room is None:
+        return None
+    room = [*room]
+    for path, length, _ in measures:
+        at = next((at for at, (same, _) in enumerate(room) if path <= same), None)
+        if at is None:
+            return None
+        same, most = room.pop(at)
+        others, left = same - path, None if most is None else most - length
+        if length < 0 or left is not None and (left < 0 or left and not others):
+            return None
+        room.append((path, length))
+        if others:
+            room.append((others, left))
+    return room
+
+
 def _reconciled(
     now: Sequence[_Measure], before: _Sums, close: Fraction | None
 ) -> list[_Measure]:
@@ -317,6 +348,14 @@ def _closed(
     """
     import numpy as np
 
+    if close is not None and all(
+        len(loop) == 2 and not sum(loop.values()) for _, loop, _ in loops
+    ):
+        # Lengths of one path: they meet at their mean.
+        alike = {at: lengths[at] for _, loop, _ in loops for at in loop}
+        if max(alike.values()) - min(alike.values()) > close:
+            return None
+        return dict.fromkeys(alike, sum(alike.values(), Fraction(0)) / len(alike))
     number = {
         at: index for index, at in enumerate({at for _, x, _ in loops for at in x})
     }

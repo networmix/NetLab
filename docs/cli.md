@@ -13,6 +13,7 @@ attribute fields come from
 [`preview_topology_view`](python.md#inspect-a-prepared-topology).
 The reader expands each row of a [study file](study_file.md). Checking a recipe can run
 its build steps. Checking writes no run record and performs no solve.
+Model warnings go to stderr. In JSON each row lists them in `warnings`.
 For example, use `netlab check tests/data/models/placement_diamond.yaml`.
 Use `--deadline SECONDS` to bound the recipe build stage.
 
