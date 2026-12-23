@@ -1,6 +1,8 @@
 """The parts of the suite cover it, and a gap is reported."""
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -26,29 +28,104 @@ def test_files_are_divided_by_time_and_an_unknown_file_counts_as_average():
     assert parts == [["long"], ["new", "short"]]
 
 
-def test_a_gap_between_the_suite_and_the_results_is_reported(tmp_path):
-    suite = [
-        "tests/metrics/test_a.py::TestOne::test_x[a::b/c.py]",
-        "tests/test_b.py::test_y",
-        "tests/test_b.py::test_z",
-    ]
-    xml = '<testsuites><testsuite><testcase classname="{}" name="{}" time="1"/>'
-    end = "</testsuite></testsuites>"
-    first, second = tmp_path / "first.xml", tmp_path / "second.xml"
-    first.write_text(
-        xml.format("tests.metrics.test_a.TestOne", "test_x[a::b/c.py]") + end
-    )
-    second.write_text(xml.format("tests.test_b", "test_y") + end)
-    one, two = map(suite_parts.read_results, (first, second))
+SUITE = [
+    "tests/metrics/test_a.py::TestOne::test_x[a::b/c.py]",
+    "tests/test_b.py::test_y",
+]
 
-    assert suite_parts.find_gaps(suite[:2], {"1": one, "2": two}) == []
-    assert suite_parts.find_gaps(suite, {"1": one, "2": two}) == [
-        "did not run: tests/test_b.py::test_z"
-    ]
-    assert suite_parts.find_gaps(suite[:2], {"1": one, "2": two, "3": two}) == [
-        "ran twice: tests/test_b.py::test_y (2, 3)"
-    ]
-    assert suite_parts.find_gaps(suite[:1], {"1": one, "2": two}) == [
-        "not in the suite: tests.test_b.test_y (2)"
-    ]
+
+@pytest.fixture
+def results(tmp_path):
+    """Write a results file for each name and read all of them back."""
+
+    def read(**files):
+        read = {}
+        for name, cases in files.items():
+            path = tmp_path / f"{name}.xml"
+            path.write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
+            read[name] = suite_parts.read_results(path)
+        return read
+
+    return read
+
+
+def _case(module, name, outcome=""):
+    return f'<testcase classname="{module}" name="{name}" time="1">{outcome}</testcase>'
+
+
+X = _case("tests.metrics.test_a.TestOne", "test_x[a::b/c.py]")
+Y = _case("tests.test_b", "test_y")
+
+
+def test_a_suite_that_passed_in_separate_results_has_no_gaps(results):
+    assert suite_parts.find_gaps(SUITE, results(one=X, two=Y)) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "problem"),
+    [
+        ({"one": X}, "ran 0 times, expected 1: tests.test_b.test_y ()"),
+        (
+            {"one": X, "two": Y, "three": Y},
+            "ran 2 times, expected 1: tests.test_b.test_y (two, three)",
+        ),
+        (
+            {"one": X, "two": Y + Y},
+            "ran 2 times, expected 1: tests.test_b.test_y (two, two)",
+        ),
+        (
+            {"one": X, "two": Y + _case("tests.test_b", "test_z")},
+            "ran 1 times, expected 0: tests.test_b.test_z (two)",
+        ),
+    ],
+)
+def test_a_test_that_did_not_run_once_is_reported(results, files, problem):
+    assert suite_parts.find_gaps(SUITE, results(**files)) == [problem]
+
+
+def test_an_empty_suite_is_reported():
     assert suite_parts.find_gaps([], {}) == ["the suite is empty"]
+
+
+def test_only_a_passed_test_counts(tmp_path, monkeypatch):
+    """The outcomes come from pytest itself, so the check follows its spelling."""
+    (tmp_path / "test_outcomes.py").write_text(
+        """
+import pytest
+
+@pytest.fixture
+def broken():
+    raise ValueError
+
+def test_passes(): pass
+def test_fails(): assert False
+def test_errors(broken): pass
+def test_skips(): pytest.skip("no Node.js")
+@pytest.mark.xfail
+def test_fails_as_expected(): assert False
+@pytest.mark.xfail(run=False)
+def test_is_not_run(): pass
+"""
+    )
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    collected = subprocess.run(
+        [*command, "--collect-only"], cwd=tmp_path, capture_output=True, text=True
+    )
+    subprocess.run(
+        [*command, "--junitxml=junit.xml"], cwd=tmp_path, capture_output=True
+    )
+    suite = [line for line in collected.stdout.splitlines() if "::" in line]
+
+    problems = suite_parts.find_gaps(
+        suite, {"r": suite_parts.read_results(tmp_path / "junit.xml")}
+    )
+
+    assert len(suite) == 6
+    assert problems == [
+        "error: test_outcomes.test_errors (r)",
+        "failure: test_outcomes.test_fails (r)",
+        "skipped: test_outcomes.test_fails_as_expected (r)",
+        "skipped: test_outcomes.test_is_not_run (r)",
+        "skipped: test_outcomes.test_skips (r)",
+    ]

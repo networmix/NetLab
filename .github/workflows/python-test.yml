@@ -219,12 +219,15 @@ jobs:
           cp "$GITHUB_WORKSPACE/ui/tests/browser_smoke.py" .
           "$browser/bin/python" -I browser_smoke.py
 
-  # One verdict for the run: every job passed and every test ran.
+  # One verdict for the run: every job succeeded and every test passed. It also
+  # runs after a cancellation, so that a cancelled run is never green.
   complete:
     name: All checks
     needs: [build, static, test, installed, browser]
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-24.04
+    env:
+      PYTHONS: 3.11 3.12 3.13
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -234,27 +237,29 @@ jobs:
         with:
           pattern: "{suite,results}-*"
           path: ran
-      - name: Check that every test ran in exactly one job
+      - name: Check that every test passed in exactly one job
         run: |
           status=0
-          for suite in ran/suite-*; do
-            python="${suite#ran/suite-}"
-            echo "Python $python"
-            python dev/suite_parts.py check "$suite/suite.txt" \
-              ran/results-"$python"-*/junit.xml || status=1
+          for version in $PYTHONS; do
+            echo "Python $version"
+            python dev/suite_parts.py check "ran/suite-$version/suite.txt" \
+              "ran/results-$version"-{part-1,part-2,part-3,ui}/junit.xml || status=1
           done
           exit "$status"
       - name: Report the coverage of all parts
         if: ${{ !cancelled() }}
         run: |
           python -m pip install coverage
-          for suite in ran/suite-*; do
-            python="${suite#ran/suite-}"
-            export COVERAGE_FILE="$RUNNER_TEMP/coverage-$python"
-            echo "Python $python"
-            python -m coverage combine --keep ran/results-"$python"-part-*/coverage-data
+          for version in $PYTHONS; do
+            export COVERAGE_FILE="$RUNNER_TEMP/coverage-$version"
+            echo "Python $version"
+            python -m coverage combine --keep "ran/results-$version"-part-{1,2,3}/coverage-data
             python -m coverage report --show-missing
           done
-      - name: Require every job to pass
-        if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-        run: exit 1
+      - name: Require every job to succeed
+        if: always()
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ "$RESULTS" == "success success success success success" ]]

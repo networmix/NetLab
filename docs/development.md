@@ -51,9 +51,11 @@ failed job does not stop the others:
 - the archives, live metrics and UI tests against the installed wheel;
 - the UI in Chromium, on Python 3.12 only.
 
-The last job, "All checks", fails if any job failed. It also compares the
-results with the list of all collected tests, and fails unless each test ran
-in exactly one job. It prints the coverage of the three parts together.
+The last job, "All checks", passes only if every other job succeeded. For each
+Python version it also compares the results with the list of all collected
+tests: each test must have passed in exactly one job. A skipped test or an
+expected failure does not count. The job prints the coverage of the three
+parts together.
 
 `make test PART=2/3` runs the second part. The parts are made of whole test
 files: [suite_parts.py](../dev/suite_parts.py) takes the files from the longest

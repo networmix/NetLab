@@ -1,4 +1,4 @@
-"""Split the tests into parts of similar length and check that nothing was left out.
+"""Split the tests into parts of similar length and check that all of them passed.
 
 files 2/3             print the test files of the second of three parts
 check SUITE RESULT... compare the results with the output of pytest --collect-only -q
@@ -11,9 +11,11 @@ import argparse
 import json
 import sys
 import xml.etree.ElementTree as ElementTree
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from statistics import mean
+from typing import NamedTuple
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 TIMES = CHECKOUT / "dev/suite_times.json"
@@ -52,33 +54,47 @@ def junit_name(node: str) -> str:
     return ".".join([module, *names]) + bracket + parameters
 
 
-def read_results(path: Path) -> dict[str, float]:
-    """Seconds spent on each test of a results file."""
-    seconds: dict[str, float] = {}
+class Case(NamedTuple):
+    name: str
+    outcome: str  # passed, failure, error or skipped; an expected failure is skipped
+    seconds: float
+
+
+def read_results(path: Path) -> list[Case]:
+    cases = []
     for case in ElementTree.parse(path).getroot().iter("testcase"):
-        name = f"{case.get('classname')}.{case.get('name')}"
-        seconds[name] = seconds.get(name, 0) + float(case.get("time", 0))
-    return seconds
+        outcomes = [
+            child.tag for child in case if child.tag in ("failure", "error", "skipped")
+        ]
+        cases.append(
+            Case(
+                f"{case.get('classname')}.{case.get('name')}",
+                outcomes[0] if outcomes else "passed",
+                float(case.get("time", 0)),
+            )
+        )
+    return cases
 
 
-def find_gaps(suite: Iterable[str], results: Mapping[str, Iterable[str]]) -> list[str]:
-    """Say which tests of the suite did not run in exactly one of the results."""
-    expected = {junit_name(node): node for node in suite}
+def find_gaps(suite: Iterable[str], results: Mapping[str, Iterable[Case]]) -> list[str]:
+    """Say which tests of the suite did not pass, or not in exactly one result."""
+    expected = Counter(map(junit_name, suite))
     if not expected:
         return ["the suite is empty"]
-    ran: dict[str, str] = {}
     problems = []
-    for result, names in results.items():
-        for name in names:
-            if name not in expected:
-                problems.append(f"not in the suite: {name} ({result})")
-            elif name in ran:
-                problems.append(f"ran twice: {expected[name]} ({ran[name]}, {result})")
-            ran[name] = result
-    problems += [
-        f"did not run: {node}" for name, node in expected.items() if name not in ran
-    ]
-    return problems
+    places = defaultdict(list)
+    for result, cases in results.items():
+        for case in cases:
+            places[case.name].append(result)
+            if case.outcome != "passed":
+                problems.append(f"{case.outcome}: {case.name} ({result})")
+    for name in expected.keys() | places.keys():
+        if len(places[name]) != expected[name]:
+            problems.append(
+                f"ran {len(places[name])} times, expected {expected[name]}: {name} "
+                f"({', '.join(places[name])})"
+            )
+    return sorted(problems)
 
 
 def part_number(text: str) -> tuple[int, int]:
@@ -107,22 +123,26 @@ def main() -> None:
         print(*split(suite_files(), json.loads(TIMES.read_text()), count)[number - 1])
         return
 
+    if missing := [str(path) for path in args.results if not path.is_file()]:
+        sys.exit(f"no results: {', '.join(missing)}")
     results = {str(path): read_results(path) for path in args.results}
     if args.command == "check":
         suite = [line for line in args.suite.read_text().splitlines() if "::" in line]
         if problems := find_gaps(suite, results):
             sys.exit("\n".join(problems))
-        print(f"{len(suite)} tests, each ran in exactly one of {len(results)} results")
+        print(
+            f"{len(suite)} tests, each passed in exactly one of {len(results)} results"
+        )
         return
 
     seconds = {}
     for file in suite_files():
         module = junit_name(file) + "."
         spent = [
-            time
-            for result in results.values()
-            for name, time in result.items()
-            if name.startswith(module)
+            case.seconds
+            for cases in results.values()
+            for case in cases
+            if case.name.startswith(module)
         ]
         if spent:
             seconds[file] = round(sum(spent), 1)
