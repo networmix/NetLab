@@ -221,8 +221,8 @@ When there is no reading, `status` says why:
 | `unknown` | The source does not say, as with an answers document read on its own. |
 
 `ModelJob.time_outputs` takes the same selection. A record that holds loads
-has the schema `netlab-run/4`, which earlier NetLab versions refuse to open.
-Other records stay `netlab-run/3`.
+has the schema `netlab-run/6`. Other records use `netlab-run/5`.
+NetLab requires the current schema when opening a saved record.
 
 ## Maintenance gates
 
