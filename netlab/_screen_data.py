@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from json import dumps
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
 from .results import Run
+
+if TYPE_CHECKING:
+    from netlab_model import FlagColumn
 
 Object = dict[str, Any]
 Unit = str | tuple[str, str] | None
@@ -160,7 +163,9 @@ def demand_units(case: Object) -> list:
 def _p99(case: Object, references: Sequence[int | None] | None) -> Reading:
     if references is None:
         return Reading(None, reason="path-costs-unpublished")
-    shortest = {leaf: cost for leaf, cost in enumerate(references) if cost}
+    shortest: dict[Hashable, int] = {
+        leaf: cost for leaf, cost in enumerate(references) if cost
+    }
     try:
         value = case_p99(_case_paths(case), shortest)
     except ValueError:
@@ -316,7 +321,7 @@ def summarize(
         summarize_cost(run),
         None
         if run.model is None
-        else int(run.model.nodes.column("is_leaf").values.sum()),
+        else int(cast("FlagColumn", run.model.nodes.column("is_leaf")).values.sum()),
         screen_source_fact(run),
         plan_readings(run, report or {}),
         demands,

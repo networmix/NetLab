@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -385,14 +385,16 @@ def _series(
     kind: str,
 ) -> Object:
     total = sum((row.weight for row in observations), Fraction())
-    points: dict[Unit, Counter[Fraction]] = defaultdict(Counter)
+    points: dict[Unit, defaultdict[Fraction, Fraction]] = defaultdict(
+        lambda: defaultdict(Fraction)
+    )
     for row in observations:
         reading = row.readings.get(metric)
         if reading is not None and reading.value is not None and row.weight:
             points[reading.unit][reading.value] += row.weight
     if len(points) > 1:
         raise ValueError(f"{metric} has more than one unit; select comparable records")
-    unit, weights = next(iter(points.items()), (None, Counter()))
+    unit, weights = next(iter(points.items()), (None, {}))
     measured = sum(weights.values())
     result = []
     remaining = Fraction(measured)
@@ -480,11 +482,12 @@ def _attribution(
     metric: str,
     focus: Object | None,
 ) -> tuple[list[Object], Object, Fraction]:
-    groups: Counter[tuple[str, ...]] = Counter()
+    groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
     unknown = Fraction()
     participant: dict[str, Object] = {}
-    exposed: Counter[str] = Counter()
+    exposed: dict[str, Fraction] = defaultdict(Fraction)
     worst: dict[str, tuple[Reading, CaseRef]] = {}
+    worse = lt if metric in {"delivery", "scale"} else gt
     total = sum((row.weight for row in rows), Fraction())
     filters = _past_filters(rows, limits)
     for row in rows:
@@ -524,9 +527,8 @@ def _attribution(
                 if reading is None or reading.value is None:
                     continue
                 previous = worst.get(key)
-                if previous is None or (lt if metric in {"delivery", "scale"} else gt)(
-                    reading.value, previous[0].value
-                ):
+                previous_value = None if previous is None else previous[0].value
+                if previous_value is None or worse(reading.value, previous_value):
                     worst[key] = reading, row.ref
     part_rows = []
     for key, row in participant.items():
@@ -597,7 +599,7 @@ def _attribution(
         else:
             kinds = tuple(focus["kinds"])
             focused = dict(
-                cell(kinds, groups[kinds]),
+                cell(kinds, groups.get(kinds, Fraction())),
                 focus=focus,
                 rows=part_rows,
             )
@@ -619,20 +621,21 @@ def _variant_values(
     values: Object = {}
     for key in METRICS:
         measured = [
-            (reading, row.weight)
+            (reading.unit, amount, row.weight)
             for row in observations
             if row.weight
             and (reading := row.readings.get(key)) is not None
-            and reading.value is not None
+            and (amount := reading.value) is not None
         ]
         if not measured:
             continue
-        unit = measured[0][0].unit
-        if any(reading.unit != unit for reading, _ in measured):
+        unit = measured[0][0]
+        if any(reading_unit != unit for reading_unit, _, _ in measured):
             value = Reading(None, reason="different-units").view()
         else:
-            amount = sum(reading.value * weight for reading, weight in measured)
-            value = _quantity(amount / sum(weight for _, weight in measured), unit)
+            total = sum((amount * weight for _, amount, weight in measured), Fraction())
+            weight = sum((weight for _, _, weight in measured), Fraction())
+            value = _quantity(total / weight, unit)
         values[key] = dict(
             value=value, table_query=_jump(snapshot, selected, observations, [])
         )

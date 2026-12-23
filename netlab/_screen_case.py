@@ -508,18 +508,23 @@ def record_case_view(
         if len(peers) > 1
         else None
     )
+
+    def loss_order(i: int) -> Fraction | int:
+        lost = case_data[i][3]
+        return -lost.amount if lost is not None else 0
+
     cases_order = sorted(
         range(len(case_data)),
         key=lambda i: (
             not (i == 0 and case_data[i][0]),
             case_data[i][3] is None,
-            -(case_data[i][3].amount if case_data[i][3] is not None else 0),
+            loss_order(i),
             i,
         ),
     )
-    largest = max(
+    largest = min(
         (i for i in cases_order if case_data[i][3] is not None),
-        key=lambda i: case_data[i][3].amount,
+        key=loss_order,
         default=None,
     )
     cases_page = _page(

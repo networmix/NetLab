@@ -66,7 +66,9 @@ class Column:
             kind=self.kind,
             unit=next(iter(units.values())) if len(units) == 1 else None,
             aggregate=self.aggregate,
-            summary_label=_SUMMARY_LABELS.get(self.aggregate),
+            summary_label=None
+            if self.aggregate is None
+            else _SUMMARY_LABELS.get(self.aggregate),
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -348,7 +350,7 @@ def _base_rows(
             continue
         address = [row.row, ref.question, ref.study_index, ref.index]
         row_id = _key(address)
-        base = dict(
+        base: Object = dict(
             id=row_id,
             variant=variant,
             seed=seed,
@@ -597,57 +599,68 @@ def _summary(
         if column.kind != "metric":
             continue
         readings = [
-            (reading, row)
+            (reading.unit, amount, row)
             for row in rows
             if isinstance(reading := row.get(column.key), Reading)
-            and reading.value is not None
+            and (amount := reading.value) is not None
         ]
         if not readings:
             output[column.key] = Reading(None)
             continue
-        units = {reading.unit for reading, _ in readings}
+        units = {unit for unit, _, _ in readings}
         if len(units) != 1:
             output[column.key] = Reading(None, reason="mixed-units")
             continue
         unit = next(iter(units))
-        values = [reading.value for reading, _ in readings]
+        values = [amount for _, amount, _ in readings]
+        value: Fraction | None
         if column.aggregate == "sum":
             value = (
                 None
-                if len({row.get("weight_kind") for _, row in readings}) > 1
-                else sum(values)
+                if len({row.get("weight_kind") for _, _, row in readings}) > 1
+                else sum(values, Fraction())
             )
         elif column.aggregate == "max":
             value = max(values)
         elif column.aggregate == "mean":
-            value = sum(values) / len(values)
+            value = sum(values, Fraction()) / len(values)
         elif column.aggregate == "count":
-            value = Fraction(len({row["row"] for _, row in readings}))
+            value = Fraction(len({row["row"] for _, _, row in readings}))
         elif column.aggregate == "weighted_mean":
-            weight_kinds = {row["weight_kind"] for _, row in readings}
-            weight = sum(row["weight"].value for _, row in readings)
+            weight_kinds = {row["weight_kind"] for _, _, row in readings}
+            weights: list[Fraction] = [row["weight"].value for _, _, row in readings]
+            weight = sum(weights, Fraction())
             value = (
-                sum(reading.value * row["weight"].value for reading, row in readings)
+                sum(
+                    (
+                        amount * part
+                        for amount, part in zip(values, weights, strict=True)
+                    ),
+                    Fraction(),
+                )
                 / weight
                 if len(weight_kinds) == 1 and weight
                 else None
             )
         elif column.aggregate == "mean_per_run":
-            by_run: dict[str, list[Object]] = defaultdict(list)
-            for _, row in readings:
-                by_run[row["row"]].append(row)
-            values_by_run = []
+            by_run: dict[str, list[tuple[Fraction, Fraction]]] = defaultdict(list)
+            for _, amount, row in readings:
+                by_run[row["row"]].append((amount, row["weight"].value))
+            values_by_run: list[Fraction] = []
             for group in by_run.values():
-                weight = sum(row["weight"].value for row in group)
+                weight = sum((row_weight for _, row_weight in group), Fraction())
                 if weight:
                     values_by_run.append(
                         sum(
-                            row[column.key].value * row["weight"].value for row in group
+                            (amount * row_weight for amount, row_weight in group),
+                            Fraction(),
                         )
                         / weight
                     )
             value = (
-                sum(values_by_run) / run_count if values_by_run and run_count else None
+                sum(values_by_run, Fraction()) / run_count
+                if values_by_run and run_count
+                else None
             )
         else:
             value = median(values)

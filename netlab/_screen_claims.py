@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from math import isfinite
 from statistics import median
@@ -188,8 +188,14 @@ def apply_plan_claims(
             chosen.pop("study", None)
             if "max_scale_study" in report:
                 chosen["study"] = report["max_scale_study"]
+            # statistics.median also accepts mixtures of floats and fractions.
+            median_amount = cast(
+                "Callable[[Iterable[Fraction | float]], Fraction | float]", median
+            )
             variant["values"]["alpha_star"] = dict(
-                value=Reading(Fraction(median(map(_amount, offered.values())))).view(),
+                value=Reading(
+                    Fraction(median_amount(map(_amount, offered.values())))
+                ).view(),
                 table_query=dict(
                     snapshot=study.snapshot,
                     table="cases",
