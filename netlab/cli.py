@@ -464,22 +464,13 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .plan import read_plan
-    from .run_record import read_run
     from .study import compare
     from .views import comparison_view, summary_text, summary_view
 
     plan = read_plan(
         args.plan, inputs=tuple(args.input), expected_sha256=args.plan_sha256
     )
-    runs = {}
-    for path in args.runs:
-        run = read_run(path)
-        if run.row is None:
-            raise ValueError(f"{path}: the Run has no row name")
-        if run.row in runs:
-            raise ValueError(f"{path}: duplicate row name: {run.row!r}")
-        runs[run.row] = run
-    result = compare(plan, runs)
+    result = compare(plan, args.runs, processes=args.jobs)
     summary = summary_view(result, rows=plan.rows, report=plan.report)
     return _Reply(
         data={**comparison_view(result, plan=plan), "summary": summary},
@@ -610,6 +601,9 @@ def _parser() -> _Parser:
     comparison.add_argument("plan", type=Path, metavar="PLAN")
     comparison.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     comparison.add_argument("--plan-sha256", required=True, metavar="HEX")
+    comparison.add_argument(
+        "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
+    )
     inputs(comparison)
 
     ui = command("ui", _cmd_ui, "Open a local NetLab workspace")

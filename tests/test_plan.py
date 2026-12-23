@@ -5,17 +5,21 @@ from __future__ import annotations
 import errno
 import json
 import os
+import signal
 import subprocess
 import sys
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from enum import Enum
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 
 import netlab_model as nm
 import pytest
 
+import netlab.study as study_module
 from netlab import (
     ModelJob,
     TimeSelection,
@@ -31,6 +35,7 @@ from netlab import (
 from netlab.failure_law import DesignFailurePolicy
 
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
+_READ_COMPARISON_ROW = study_module._read_comparison_row
 REPORT = {
     "metrics": ["delivered"],
     "placement": "healthy",
@@ -205,6 +210,8 @@ def test_changed_source_refuses_old_plan_even_with_a_new_run(study):
     file.write_bytes(raw + b"\n# New revision, same network\n")
     with pytest.raises(ValueError, match="base.yaml"):
         compare(plan, batch)
+    with pytest.raises(ValueError, match="base.yaml"):
+        compare(plan, [job.output for job in reversed(jobs)], processes=2)
     later = run_jobs([replace(jobs[0], output=Path("later.run.json"))], inputs=grants)
     assert later["base"]["healthy"].cases[0].delivered["d"].amount == 10
     with pytest.raises(ValueError, match="base.yaml"):
@@ -285,14 +292,41 @@ def test_named_model_is_checked_against_source_even_with_matching_plan_and_recor
     plan = read_plan(target, inputs=grants, expected_sha256=sha256(encoded).hexdigest())
     with pytest.raises(ValueError, match="another model than its planned row"):
         compare(plan, {"base": batch["base"], "repair": read_run(other_jobs[1].output)})
+    with pytest.raises(ValueError, match="another model than its planned row"):
+        compare(plan, [jobs[0].output, other_jobs[1].output], processes=2)
+
+
+def _count_source_reads(path, *args):
+    from netlab.inputs import _Inputs
+
+    read = _Inputs.read
+
+    def track(binding, source):
+        with Path("worker-source-reads.txt").open("a") as log:
+            log.write(f"{source}\n")
+        return read(binding, source)
+
+    _Inputs.read = track
+    try:
+        return _READ_COMPARISON_ROW(path, *args)
+    finally:
+        _Inputs.read = read
 
 
 def test_compare_reads_each_named_source_once(study, monkeypatch):
     from netlab.inputs import _Inputs
 
     target, jobs, grants, _, _ = study
+    table = Path("table.yaml")
+    table.write_text("results: {}\n")
+    grants.append(table.absolute())
     rows = [
-        replace(job, model=jobs[0].model, output=Path(f"shared-{job.output}"))
+        replace(
+            job,
+            model=jobs[0].model,
+            results=(table,),
+            output=Path(f"shared-{job.output}"),
+        )
         for job in jobs
     ]
     batch = run_jobs(rows, report=REPORT, inputs=grants)
@@ -307,7 +341,77 @@ def test_compare_reads_each_named_source_once(study, monkeypatch):
 
     monkeypatch.setattr(_Inputs, "read", track)
     assert compare(reopened, batch)["claims"]["gain"]["estimate"] == 0
-    assert files == [jobs[0].model]
+    assert sorted(files) == sorted((jobs[0].model, table))
+    monkeypatch.setattr(study_module, "_read_comparison_row", _count_source_reads)
+    assert (
+        compare(reopened, [job.output for job in rows])["claims"]["gain"]["estimate"]
+        == 0
+    )
+    assert sorted(Path("worker-source-reads.txt").read_text().splitlines()) == sorted(
+        map(str, (jobs[0].model, table))
+    )
+
+
+def test_compare_files_preserves_identity_receipts_and_read_locations(study):
+    target, jobs, grants, batch, digest = study
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    result = compare(plan, batch)
+    moved = Path("renamed.json")
+    jobs[0].output.rename(moved)
+    paths = (jobs[1].output, moved)
+    assert compare(plan, paths) == compare(plan, paths, processes=2) == result
+
+    with pytest.raises(ValueError, match=r"renamed.json: duplicate row name: 'base'"):
+        compare(plan, (*paths, moved), processes=2)
+    replica = replace(jobs[0], output=Path("replica.json"), timeout=10)
+    run_jobs([replica], inputs=grants)
+    with pytest.raises(ValueError, match=r"Record 'base'.*planned publication receipt"):
+        compare(plan, (jobs[1].output, replica.output), processes=2)
+
+    moved.write_bytes(b"{")
+    with pytest.raises(ValueError, match=r"renamed.json"):
+        compare(plan, paths, processes=2)
+
+
+def _die_comparing_row(path, *args):
+    if path == Path("base.run.json"):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return _READ_COMPARISON_ROW(path, *args)
+
+
+def _hold_comparing_row(path, *args):
+    Path("compare-worker-started").touch()
+    Event().wait(10)
+    return _READ_COMPARISON_ROW(path, *args)
+
+
+def test_compare_files_refuses_a_worker_death(study, monkeypatch):
+    target, jobs, grants, _, digest = study
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    monkeypatch.setattr(study_module, "_read_comparison_row", _die_comparing_row)
+    with pytest.raises(ValueError, match=r"base.run.json: comparison worker died"):
+        compare(plan, [job.output for job in jobs], processes=2)
+
+
+def test_cancel_active_file_comparison(study, monkeypatch):
+    target, jobs, grants, _, digest = study
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    monkeypatch.setattr(study_module, "_read_comparison_row", _hold_comparing_row)
+    cancel = Event()
+    with ThreadPoolExecutor(1) as threads:
+        future = threads.submit(
+            compare, plan, [job.output for job in jobs], processes=2, cancel=cancel
+        )
+        try:
+            for _ in range(100):
+                if Path("compare-worker-started").exists():
+                    break
+                cancel.wait(0.05)
+            assert Path("compare-worker-started").exists()
+        finally:
+            cancel.set()
+        with pytest.raises(CancelledError):
+            future.result(timeout=3)
 
 
 def test_refused_row_keeps_frozen_inputs(tmp_path):
@@ -468,7 +572,7 @@ def test_structure_only_open_does_not_probe_ungranted_sources(study, monkeypatch
 
 
 def test_plan_input_byte_limit_applies_to_originals_when_checked(study):
-    target, _, grants, batch, digest = study
+    target, jobs, grants, batch, digest = study
     admitted = read_plan(
         target, inputs=grants, expected_sha256=digest, input_max_bytes=4096
     )
@@ -480,6 +584,8 @@ def test_plan_input_byte_limit_applies_to_originals_when_checked(study):
     assert [row.row for row in limited.rows] == ["base", "repair"]
     with pytest.raises(ValueError, match=r"base.yaml.*exceeds 1 bytes"):
         compare(limited, batch)
+    with pytest.raises(ValueError, match=r"base.yaml.*exceeds 1 bytes"):
+        compare(limited, [job.output for job in reversed(jobs)], processes=2)
 
 
 def test_plan_output_parent_authority_before_path_checks(study, tmp_path, monkeypatch):
@@ -834,7 +940,10 @@ def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
     plan = read_plan(target, inputs=grants, expected_sha256=digest)
     assert not plan.rows[0].recipe
     assert len(plan.rows[0].build_steps) == 1
-    assert compare(plan, batch)["claims"]["gain"]["estimate"] == -3
+    expected = compare(plan, batch)
+    paths = [job.output for job in jobs]
+    assert expected["claims"]["gain"]["estimate"] == -3
+    assert compare(plan, paths, processes=2) == expected
     rows = [
         replace(row, output=tmp_path / f"again-{row.row}.run.json")
         for row in batch.study.rows
@@ -865,6 +974,8 @@ def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
     start.write_bytes(start.read_bytes() + b"\n# Changed start\n")
     with pytest.raises(ValueError, match="start.yaml"):
         compare(plan, batch)
+    with pytest.raises(ValueError, match="start.yaml"):
+        compare(plan, paths, processes=2)
 
 
 def test_document_maps_keep_position_and_key_types():

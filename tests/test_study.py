@@ -2623,7 +2623,9 @@ def test_log_ratio_interval_out_of_range_serializes_after_reopening(tmp_path, ca
         [
             "compare",
             str(plan_path),
-            *(str(job.output) for job in jobs),
+            *(str(job.output) for job in reversed(jobs)),
+            "--jobs",
+            "2",
             "--plan-sha256",
             digest,
             "--json",

@@ -396,7 +396,7 @@ def _refuse_changed_study_model(
 
 
 def _table_inputs(
-    model: Model, job: ModelJob
+    model: Model, job: ModelJob, *, cache: dict[tuple[Path, bool], bytes] | None = None
 ) -> tuple[tuple[Results, ...], list[dict], list[dict]]:
     """Keep ordered table facts and the identity of each parsed external file."""
     from netlab_model import build_results
@@ -408,7 +408,9 @@ def _table_inputs(
     files = []
     for index, source in enumerate(job.results):
         if isinstance(source, Path):
-            table, source_files = _read_results_file(source, job._inputs, job.max_rows)
+            table, source_files = _read_results_file(
+                source, job._inputs, job.max_rows, cache=cache
+            )
             files.extend({**entry, "input": index} for entry in source_files)
         else:
             table = build_results(source, **_row_limit(job.max_rows))

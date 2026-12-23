@@ -384,15 +384,21 @@ def _read_model_files(
 
 
 def _read_results_file(
-    path: Path, binding: _Inputs | None, max_rows: int | None = None
+    path: Path,
+    binding: _Inputs | None,
+    max_rows: int | None = None,
+    *,
+    cache: dict[tuple[Path, bool], bytes] | None = None,
 ) -> tuple[Results, list[dict]]:
     from netlab_model import Refused, read_results
 
     limit = _row_limit(max_rows)
     if binding is not None and (
-        binding.allowed is not None or binding.max_bytes is not None
+        binding.allowed is not None
+        or binding.max_bytes is not None
+        or cache is not None
     ):
-        with _staged(binding, (path,)) as copies:
+        with _staged(binding, (path,), cache=cache) as copies:
             try:
                 table = read_results(copies[path], **limit)
             except Refused as error:
