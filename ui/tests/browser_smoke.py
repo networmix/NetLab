@@ -4428,6 +4428,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "ends": None,
         "state": None,
         "effects": None,
+        "text": [],
         "in_frame": False,
     }
     expect(results.get_by_role("listitem").first).to_contain_text("Outside the frame")
@@ -4498,6 +4499,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "ends": [left, right],
         "state": "up",
         "effects": [[], []],
+        "text": [],
         "in_frame": wire["ref"]["id"] in spine_wires,
     }
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")
@@ -4923,7 +4925,9 @@ def main() -> None:
         print("PASS study of a time question to its interval", flush=True)
 
         with workspace(browser, entrypoint, root / "demo") as page:
-            with closing(page.context.new_page()) as anonymous:
+            # Tabs of one profile share the key, so a stranger has another profile.
+            with closing(browser.new_context()) as stranger:
+                anonymous = stranger.new_page()
                 anonymous.goto(page.url, wait_until="domcontentloaded")
                 gate = anonymous.get_by_role("heading", name="Launch NetLab")
                 expect(gate).to_be_visible()
