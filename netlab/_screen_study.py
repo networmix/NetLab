@@ -66,6 +66,12 @@ def screen_snapshot(
     return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
 
 
+def check_snapshot(requested: str | None, current: str) -> None:
+    """Refuse a request made for another snapshot of the study."""
+    if requested is not None and requested != current:
+        raise ScreenConflict("Study records changed; open the current snapshot again")
+
+
 def screen_report(
     report: Mapping[str, Any],
     *,
@@ -205,10 +211,7 @@ class ScreenStudy:
         return replace(study, _records=records)
 
     def verify(self, snapshot: str | None) -> None:
-        if snapshot is not None and snapshot != self.snapshot:
-            raise ScreenConflict(
-                "Study records changed; open the current snapshot again"
-            )
+        check_snapshot(snapshot, self.snapshot)
 
     @property
     def progress(self) -> Object:

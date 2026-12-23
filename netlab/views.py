@@ -2873,11 +2873,16 @@ def prepare_case_screen(
     """Prepare a compact Case request for a reader that keeps the record open.
 
     Pass a summary for the requested record and a validated Case request.
-    The returned options are JSON data for RunExplorer.case_screen.
+    The returned options are JSON data for RunExplorer.case_screen. A request
+    for another snapshot or record raises ScreenConflict.
     """
     from ._screen_data import unpack_failure_group
+    from ._screen_study import check_snapshot
 
+    check_snapshot(request.get("snapshot"), snapshot)
     ref = request["ref"]
+    if ref.get("record_revision") != summary["revision"]:
+        raise ScreenConflict("The selected record changed")
     context = None
     if isinstance(group := request.get("failure_group"), str):
         entry = next(

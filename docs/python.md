@@ -11,12 +11,14 @@ active. Save each example as a Python script.
 
 The screen functions in `netlab.views` read checked publications, using the
 same requests and results as [`netlab screens`](cli.md#export-the-study-tables-and-cases).
+Create the record with
+`netlab run docs/examples/study/capacity.yaml --output-dir build/cli/capacity`.
 
 ```python
 from netlab import read_run
 from netlab.views import ScreenStudy, check_screen_request, study_view
 
-run = read_run("capacity-small.run.json")
+run = read_run("build/cli/capacity/capacity-1.run.json")
 study = ScreenStudy.from_runs([run])
 request = check_screen_request("study", {"selection": {"question": "placed"}})
 answer = study_view(study, **request)

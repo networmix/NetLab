@@ -7,6 +7,7 @@ import pytest
 from netlab.cli import main
 from netlab.views import (
     RunExplorer,
+    ScreenConflict,
     ScreenStudy,
     case_screen_view,
     check_screen_request,
@@ -199,3 +200,28 @@ def test_screen_summary_can_cross_the_worker_boundary(published):
         assert study_view(
             narrow, populations=lambda _: {summary["revision"]: population}, **page
         ) == study_view(direct, **page)
+
+
+def test_a_case_is_prepared_only_for_its_own_snapshot_and_record(published):
+    _, run = published
+    summary = screen_summary(run)
+    study = ScreenStudy.from_runs([run])
+    answer = study_view(study, selection={"question": "placed"})
+    request = answer["participants"]["rows"][0]["worst"]["case_query"]
+    current = dict(snapshot=study.snapshot, expected=study.expected, report={})
+    same = prepare_case_screen(summary, request, **current)
+    assert same["snapshot"] == study.snapshot
+    assert (
+        prepare_case_screen(summary, {**request, "snapshot": None}, **current) == same
+    )
+    unnamed = {key: value for key, value in request.items() if key != "snapshot"}
+    assert prepare_case_screen(summary, unnamed, **current) == same
+
+    renamed = ScreenStudy.from_runs([run], report={"title": "Second"})
+    assert renamed.snapshot != study.snapshot
+    with pytest.raises(ScreenConflict, match="Study records changed"):
+        prepare_case_screen(
+            summary, request, **{**current, "snapshot": renamed.snapshot}
+        )
+    with pytest.raises(ScreenConflict, match="record changed"):
+        prepare_case_screen({**summary, "revision": "other"}, request, **current)

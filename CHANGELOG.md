@@ -42,8 +42,9 @@
   requests and answers follows the screens and can change between versions. See
   [the guide](docs/cli.md#export-the-study-tables-and-cases).
 - **Python screen API**. `netlab.views` can prepare record summaries, assemble
-  a study and read the same queries and answers as the CLI and workspace.
-  See [Read Study, Tables and Case](docs/python.md#read-study-tables-and-case).
+  a study and read the same queries and answers as the CLI and workspace. Their
+  format can change between versions, as for `netlab screens`. See
+  [Read Study, Tables and Case](docs/python.md#read-study-tables-and-case).
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
   the records it was made from once the run has ended.
