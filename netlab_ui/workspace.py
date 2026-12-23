@@ -92,6 +92,13 @@ def _busy() -> WorkspaceError:
     )
 
 
+def _check_cancelled(stop: Event) -> None:
+    if stop.is_set():
+        raise WorkspaceError(
+            "The operation was cancelled.", code="cancelled", status=409
+        )
+
+
 def _input_change_issues(
     path: Relative, roles: set[str], *, conflicting_revisions: bool = False
 ) -> list[dict]:
@@ -497,6 +504,7 @@ class Workspace:
                 if key is not None and key in self._cancelled_inspections:
                     del self._cancelled_inspections[key]
                     stop.set()
+                _check_cancelled(stop)
                 self._inspection = key, stop
             yield stop
         finally:
@@ -623,6 +631,7 @@ class Workspace:
                             raise
                 with self._changed:
                     self._check_run_grant(project, row_id, row, job)
+                    _check_cancelled(stop)
                     if operation == "summary":
                         self._remember_opened_run(
                             row.path, parent, result, session.revision

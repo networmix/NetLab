@@ -377,6 +377,46 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
         workspace.close()
 
 
+def test_cancelled_record_open_keeps_selection(saved_run, readers, monkeypatch):
+    other = saved_run.with_name("other.run.json")
+    other.write_bytes(saved_run.read_bytes())
+    workspace = service.open_workspace(saved_run.parent)
+    try:
+        project = workspace.project_view()
+        ids = {file["name"]: file["id"] for file in project["files"]}
+        original = workspace.open_file({"id": ids[saved_run.name]})
+        original_row = original["selection"]["row_id"]
+        selection = workspace.open_file({"id": ids[other.name]})["selection"]
+        request = {"id": ids[saved_run.name], "operation": "early"}
+
+        workspace.case_view(
+            {"row_id": original_row, "question": "duct-cut", "case_index": 0}
+        )
+        warm_reader = readers[-1]
+        workspace.cancel_inspection({"id": "early"})
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file(request)
+        assert error.value.code == "cancelled"
+        assert readers[-1] is warm_reader and not warm_reader.closed
+        assert workspace.project_view()["selection"] == selection
+
+        workspace.open_file({"id": ids[other.name]})
+        reader_open = type(warm_reader).open
+
+        def cancel_before_reply(reader, *args, **kwargs):
+            result = reader_open(reader, *args, **kwargs)
+            workspace.cancel_inspection({"id": "late"})
+            return result
+
+        monkeypatch.setattr(type(warm_reader), "open", cancel_before_reply)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file({**request, "operation": "late"})
+        assert error.value.code == "cancelled"
+        assert workspace.project_view()["selection"] == selection
+    finally:
+        workspace.close()
+
+
 def test_oversized_reply_is_not_a_record_revision_conflict(saved_run, readers):
     workspace = service.open_workspace(saved_run)
     try:
