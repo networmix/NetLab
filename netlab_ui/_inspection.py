@@ -384,15 +384,21 @@ def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> di
 def _run_listing(run: Any) -> dict:
     views = import_module("netlab.views")
     listing = views.run_view(run)
-    listing["questions_total"] = len(run)
+    totals = {"questions_total": len(run), "warnings_total": len(listing["warnings"])}
+    listing.update(totals)
     # Reserve room for the opening receipt in the same frame.
-    if len(_encode(listing)) <= MAX_ROW_SUMMARY - 512:
+    limit = MAX_ROW_SUMMARY - 512
+    if len(_encode(listing)) <= limit:
+        return listing
+    # Row details carry every warning, so the rest of the listing goes first.
+    del listing["warnings"]
+    if len(_encode(listing)) <= limit:
         return listing
     return {
         "row": run.row[:512],
         "status": run.status,
         "content_sha256": run.content_sha256,
-        "questions_total": len(run),
+        **totals,
     }
 
 

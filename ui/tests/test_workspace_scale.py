@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from netlab import read_run, run_jobs, write_plan
+from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.views import case_view, run_view
 from netlab_ui import _inspection
 from netlab_ui import workspace as service
@@ -271,6 +271,42 @@ questions:
         assert opened["selection"]["row_id"] == row_id
         assert workspace.run_summary({"row_id": row_id}) == summary
         assert workspace.row_view(row_id) == detail
+    finally:
+        workspace.close()
+
+
+def test_many_model_warnings_leave_the_rest_of_the_listing(tmp_path):
+    count = 140
+    source = tmp_path / "warned.yaml"
+    source.write_text(
+        "units: {rate: Gb/s, resolution: 1}\n"
+        "network:\n  nodes: {a: {count: 3}, b: {count: 2}}\n  links:\n"
+        + "".join(
+            f"    spare-{index:03d}: {{ends: ['a[$i]', 'b[$i]'], capacity: 10}}\n"
+            for index in range(count)
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "warned.run.json"
+    run = run_jobs((ModelJob("warned", source, output, coordinates={"growth": 2}),))[
+        "warned"
+    ]
+    expected = loads(dumps(run_view(run)))
+    assert len(expected["warnings"]) == count
+    assert len(_inspection._encode(expected)) > _inspection.MAX_ROW_SUMMARY
+
+    listing = _inspection._run_listing(run)
+    assert listing.pop("warnings_total") == count
+    assert listing.pop("questions_total") == 0
+    del expected["warnings"]
+    assert listing == expected
+
+    workspace = service.open_workspace(output)
+    try:
+        (file,) = workspace.project_view()["files"]
+        (row,) = workspace.open_file({"id": file["id"]})["rows"]
+        assert row["coordinates"] == expected["coordinates"]
+        assert len(workspace.row_view(row["id"])["warnings"]) == count
     finally:
         workspace.close()
 
