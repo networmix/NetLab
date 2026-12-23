@@ -122,8 +122,12 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     inspection._read_record(receive, send, path, inspection.PROCESS_MEMORY)
     opened.assert_called_once_with(path)
     constructor.assert_called_once_with(run)
-    assert steps.mock_calls[:5] == [*_relaxed_read(path), call.RunExplorer(run)]
-    assert len(steps.gc.mock_calls) == 3
+    assert steps.mock_calls[:6] == [
+        *_relaxed_read(path),
+        call.gc.freeze(),
+        call.RunExplorer(run),
+    ]
+    assert len(steps.gc.mock_calls) == 4
     explorer.case_rows.assert_called_once_with("placed", offset=19900, limit=1)
     explorer.case.assert_called_once_with("placed", 19900)
     explorer.facts.assert_called_once_with("placed", 19900, section="down")

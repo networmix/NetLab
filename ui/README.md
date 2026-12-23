@@ -252,13 +252,29 @@ When switching runs, select the case yourself if either cause preview
 is incomplete. Automatic matching requires the full causes on both runs.
 
 **Network by site** draws the whole network with one mark for each site and
-one line for all links between two sites. It opens by itself for a network
-too large to draw in full. If the model gives sites `lat` and `lon`, they
-stand on a map; otherwise they stand in a ring. The colors show what the
-case took down, and a circle shows how much the demands that end at a site
-lost. The list below names those demands, the greatest loss first, and a
-click draws one on the map. Select a site or a line for its nodes or for
-the ends of its links, and choose one to open it in the topology below.
+the links between them. It opens by itself for a network too large to draw in
+full. The colors show what the case took down, and a circle shows how much the
+demands that end at a site lost. The list below names those demands, the
+greatest loss first, and a click draws one. Select a site or a line for its
+nodes or for the ends of its links, and choose one to open it in the topology
+below. The **Network** view of a model or recipe has the same drawing without a
+case.
+
+If a place states `attrs.lat` and `attrs.lon`, the sites stand on a map of the
+world; otherwise they stand in a ring. The outline comes with NetLab, and no
+coordinates leave your computer. A place without coordinates takes those of the
+place around it. A point between known ones, such as a junction, is estimated
+from the lengths of the elements that lead to it: on a route from A to B it
+stands at its share of the length. The estimate serves the map alone and
+changes no model or result. A dashed mark is an estimated site. The lines under
+the map count the points with coordinates, estimated and without a place. They
+also name elements shorter than the distance between their ends, which often
+means a wrong `units.length`.
+
+A line follows the route of its links, and a part that several links share is
+one line. Its width shows their capacity. A red line or cross marks what
+failed, and an amber line the links that lost capacity. Sites at one point are
+one mark with their number. Zoom in to see them in a ring.
 
 Large topologies open around a selected object. Use **Find topology
 objects** and **Object type** to search by address or wire endpoint.

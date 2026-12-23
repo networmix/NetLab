@@ -247,6 +247,8 @@ def _read_record(
             nonlocal run, explorer
             views = import_module("netlab.views")
             run = _read_run(path)
+            # The record stays until the worker ends: collections leave it out.
+            gc.freeze()
             explorer = views.RunExplorer(run)
             return record_row(run)
 

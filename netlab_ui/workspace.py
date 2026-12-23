@@ -783,7 +783,7 @@ class Workspace:
         )
 
     def sites_view(self, body: object) -> dict:
-        return self._view_case(body, "sites", frozenset())
+        return self._view_case(body, "sites", frozenset({"with_map"}))
 
     def objects_view(self, body: object) -> dict:
         return self._view_case(body, "objects", _OBJECT_OPTIONS)

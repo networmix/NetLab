@@ -3,11 +3,9 @@ import { shortLabel } from "./topology.js";
 
 const margin = 44;
 const labelLimit = 26;
-
-// The bottom row holds the sites of a map that have no coordinates.
-function spread(count, width) {
-  return Array.from({ length: count }, (_, i) => width * (i + 1) / (count + 1));
-}
+const letter = 6.2;
+// A window narrower than this many km shows no outline: its detail is some kilometers.
+const outlineKm = 150;
 
 function ring(count, x, y, rx, ry = rx) {
   if (count === 1) return [{ x, y }];
@@ -17,65 +15,77 @@ function ring(count, x, y, rx, ry = rx) {
   });
 }
 
-// The step between grid lines that gives from four to ten of them.
-function gridStep(span) {
-  return [1, 2, 5, 10, 15, 30].find(step => span / step <= 10) ?? 45;
+// The largest round distance that a scale bar of at most the given width can show.
+export function scaleBar(perKm, width) {
+  const most = width / perKm;
+  const power = 10 ** Math.floor(Math.log10(most));
+  const km = [5, 2, 1].find(step => step * power <= most) * power;
+  return { km, width: km * perKm, text: km < 1 ? `${Math.round(km * 1000)} m` : `${km.toLocaleString("en-US")} km` };
 }
 
-// Places sites by their coordinates, or around an ellipse when no site has any. Sites at one point stand
-// around it and share the name of the place that declares the point.
-export function layoutSites({ layout, sites }, width, height) {
+// Puts sites in a window of the given size. A city is one mark until its sites fit around it.
+// Without a map all sites stand around an ellipse. A row below a map holds the sites that it has no place for.
+export function layoutSites({ map, cities, sites }, width, height, camera = { x: 0, y: 0, scale: 1 }) {
+  const cx = value => (value - width / 2) * camera.scale + width / 2 + camera.x;
+  const cy = value => (value - height / 2) * camera.scale + height / 2 + camera.y;
   const points = new Array(sites.length);
-  const labels = [];
-  const grid = [];
-  if (layout !== "map") {
-    ring(sites.length, width / 2, height / 2, width / 2 - 3 * margin, height / 2 - margin).forEach((point, i) => {
-      points[i] = point;
-      labels.push({ ...point, name: sites[i].name, sites: [i] });
-    });
-    return { points, labels, grid };
+  if (map?.layout !== "map") {
+    const marks = ring(sites.length, width / 2, height / 2, width / 2 - 3 * margin, height / 2 - margin)
+      .map(({ x, y }, i) => ({ x: cx(x), y: cy(y), name: sites[i].name, label: shortLabel(sites[i].name, labelLimit),
+        sites: [i], reach: 0, open: true }));
+    marks.forEach((mark, i) => { points[i] = mark; });
+    return { points, marks, place: null };
   }
-  const placed = [], loose = [];
-  sites.forEach(({ location }, i) => (location ? placed : loose).push(i));
-  const raw = placed.map(i => sites[i].location.longitude);
-  // A network on both sides of the date line is drawn in one piece.
-  const turn = Math.max(...raw) - Math.min(...raw) > 180;
-  const longitude = i => {
-    const value = sites[i].location.longitude;
-    return turn && value < 0 ? value + 360 : value;
-  };
-  const latitude = i => sites[i].location.latitude;
-  const [west, east] = [Math.min, Math.max].map(pick => pick(...placed.map(longitude)));
-  const [south, north] = [Math.min, Math.max].map(pick => pick(...placed.map(latitude)));
-  const narrow = Math.max(0.1, Math.cos((south + north) / 2 * Math.PI / 180));
-  const room = height - (loose.length ? 2 * margin : 0);
-  const scale = Math.min((width - 2 * margin) / Math.max((east - west) * narrow, 0.5),
-    (room - 2 * margin) / Math.max(north - south, 0.5));
-  const x = value => width / 2 + (value - (west + east) / 2) * narrow * scale;
-  const y = value => room / 2 - (value - (south + north) / 2) * scale;
-  const step = gridStep(Math.max(east - west, north - south));
-  for (let value = Math.floor(west / step - 1) * step; value <= east + step; value += step) grid.push({ x: x(value) });
-  for (let value = Math.floor(south / step - 1) * step; value <= north + step; value += step) grid.push({ y: y(value) });
-
-  const groups = new Map();
-  for (const i of placed) {
-    const key = `${latitude(i)} ${longitude(i)}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(i);
-  }
-  for (const members of groups.values()) {
-    const [first] = members;
-    const center = { x: x(longitude(first)), y: y(latitude(first)) };
-    ring(members.length, center.x, center.y, Math.max(15, 4.5 * members.length))
-      .forEach((point, k) => { points[members[k]] = point; });
-    labels.push({ ...center, name: sites[first].location.inherited_from ?? sites[first].name, sites: members });
-  }
-  spread(loose.length, width).forEach((at, k) => {
-    points[loose[k]] = { x: at, y: height - margin };
-    labels.push({ x: at, y: height - margin, name: sites[loose[k]].name, sites: [loose[k]] });
+  const [west, north, east, south] = map.extent;
+  const loose = sites.flatMap(({ city }, i) => city == null ? [i] : []);
+  const room = height - (loose.length ? margin : 0);
+  const fit = Math.min(width / (east - west), room / (south - north));
+  const perKm = fit * camera.scale;
+  const place = { x: cx(width / 2) - (west + east) / 2 * perKm, y: cy(room / 2) - (north + south) / 2 * perKm, perKm, room };
+  const members = cities.map(() => []);
+  sites.forEach(({ city }, i) => { if (city != null) members[city].push(i); });
+  const at = cities.map(({ x, y }) => ({ x: place.x + x * perKm, y: place.y + y * perKm }));
+  const marks = cities.flatMap(({ name, label }, k) => {
+    const around = members[k];
+    if (!around.length) return [];
+    const { x, y } = at[k];
+    const radius = around.length > 1 ? Math.max(15, 4.5 * around.length) : 0;
+    const nearest = Math.min(...at.map((other, i) => i === k ? Infinity : Math.hypot(other.x - x, other.y - y)));
+    const open = around.length === 1 || nearest > 2 * radius + 90;
+    ring(around.length, x, y, open ? radius : 0).forEach((point, i) => { points[around[i]] = point; });
+    return [{ x, y, name, label, city: k, sites: around, reach: open ? radius : 4, open }];
   });
-  return { points, labels, grid };
+  loose.forEach((i, k) => {
+    const mark = { x: width * (k + 1) / (loose.length + 1), y: height - margin / 2 - 8, name: sites[i].name,
+      label: shortLabel(sites[i].name, labelLimit), sites: [i], reach: 0, open: true };
+    points[i] = mark;
+    marks.push(mark);
+  });
+  return { points, marks, place };
 }
+
+// Chooses which names fit: the first ones win, and each takes the first side of its mark that is free.
+export function placeLabels(labels, width, height) {
+  const boxes = labels.map(({ x, y, reach }) => [x - reach - 5, y - reach - 5, x + reach + 5, y + reach + 5]);
+  const free = (box, own) => box[0] >= 0 && box[1] >= 0 && box[2] <= width && box[3] <= height &&
+    !boxes.some((other, i) => i !== own && box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
+  return labels.flatMap((label, own) => {
+    const { x, y, reach, label: text } = label;
+    const size = text.length * letter;
+    const away = reach + 8;
+    for (const [left, base] of [[x - size / 2, y + away + 9], [x - size / 2, y - away], [x + away, y + 4], [x - away - size, y + 4]]) {
+      const box = [left, base - 10, left + size, base + 3];
+      if (!free(box, own)) continue;
+      boxes.push(box);
+      return [{ ...label, left, base }];
+    }
+    return [];
+  });
+}
+
+const path = ({ paths }) => paths.map(line => `M${line.join(" ")}`).join("");
+const closed = lines => lines.map(line => `M${line.join(" ")}Z`).join("");
+const worse = { up: 0, reduced: 1, down: 2 };
 
 export function createSiteMap({ signal, read, onSelect }) {
   const canvas = svgElement("svg", { class: "site-canvas", role: "img", "aria-label": "Network by site" });
@@ -85,23 +95,33 @@ export function createSiteMap({ signal, read, onSelect }) {
   const zoom = [["Zoom in", "+", 1.5], ["Zoom out", "−", 1 / 1.5], ["Fit", "Fit", 0]].map(([label, text, factor]) => {
     const control = element("button", { class: "action", type: "button", "aria-label": `${label} the site map` }, text);
     control.addEventListener("click", () => {
-      camera = factor ? { ...camera, scale: Math.min(40, Math.max(1, camera.scale * factor)) } : { x: 0, y: 0, scale: 1 };
+      if (factor) {
+        const scale = Math.min(40, Math.max(1, camera.scale * factor)), by = scale / camera.scale;
+        camera = { x: camera.x * by, y: camera.y * by, scale };
+      } else {
+        camera = { x: 0, y: 0, scale: 1 };
+      }
       draw();
     });
     return control;
   });
   const summary = element("summary", {}, "Network by site");
-  const legend = element("p", { class: "case-muted" });
+  const legend = element("div", { class: "case-muted" });
   const root = element("details", { class: "site-map" }, summary, message,
     element("div", { class: "site-tools" }, picker, ...zoom), canvas, legend, facts);
   let view, wanted, loaded, request, selected, touched = false;
   let camera = { x: 0, y: 0, scale: 1 };
+  // The part of the drawing that only moves with the camera, and what it was drawn for.
+  let ground;
 
   const lineName = line => line.ends.map(i => view.sites[i].name).join(" ↔ ");
+  const mapped = () => view.map.layout === "map";
 
   function select(key) {
     selected = key;
     picker.value = key ?? "";
+    if (picker.selectedIndex < 0) picker.value = "";
+    ground = undefined;
     draw();
     describe();
   }
@@ -109,35 +129,73 @@ export function createSiteMap({ signal, read, onSelect }) {
   function parts() {
     const [kind, index] = selected?.split(":") ?? [];
     return { site: kind === "site" ? view.sites[index] : null, line: kind === "line" ? view.lines[index] : null,
-      loss: kind === "loss" ? view.losses.items[index] : null };
+      loss: kind === "loss" ? view.losses.items[index] : null, city: kind === "city" ? Number(index) : null,
+      route: kind === "route" ? Number(index) : null };
+  }
+
+  function drawGround() {
+    const { outline, routes } = view.map;
+    const lost = new Map(view.routes.map(item => [item.route, item]));
+    const { line, route: chosen } = parts();
+    const picked = new Set(line ? line.routes : chosen == null ? [] : [chosen]);
+    const most = Math.max(...routes.map(route => route.capacity));
+    const land = svgElement("g", { class: "site-outline" }, ...(outline ? [
+      svgElement("path", { class: "site-land", d: closed(outline.land) }),
+      svgElement("path", { class: "site-state", d: outline.states.map(arc => `M${arc.join(" ")}`).join("") })] : []));
+    const order = routes.map((_, i) => i).sort((a, b) => lost.has(a) - lost.has(b) || picked.has(a) - picked.has(b));
+    ground = svgElement("g", { class: "site-ground" }, land, ...order.map(i => {
+      const route = routes[i], d = path(route);
+      const size = 1 + (most ? 4 * Math.sqrt(route.capacity / most) : 0);
+      return svgElement("g", { class: "site-route", "data-key": `route:${i}`, "data-state": lost.has(i) ? "reduced" : "up",
+        "data-selected": picked.has(i) ? "" : null },
+      svgElement("title", {}, routeText(i).join("\n")),
+      svgElement("path", { class: "site-hit", d }),
+      svgElement("path", { class: "site-course", d, "stroke-width": size.toFixed(2) }));
+    }), ...view.breaks.map(item => svgElement("path", { class: "site-break", d: path(item) })));
+  }
+
+  function routeText(index) {
+    const { links, capacity } = view.map.routes[index];
+    const lost = view.routes.find(item => item.route === index);
+    const rate = capacity.toLocaleString("en-US");
+    return [...(lost ? lost.text : [`${links} ${links === 1 ? "link" : "links"}`]),
+      lost?.down ? `capacity ${rate}, ${lost.down.toLocaleString("en-US")} of it down` : `capacity ${rate}`];
   }
 
   function draw() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!view || !width) return;
-    const { points, labels, grid } = layoutSites(view, width, height);
-    const cx = value => (value - width / 2) * camera.scale + width / 2 + camera.x;
-    const cy = value => (value - height / 2) * camera.scale + height / 2 + camera.y;
-    // Sites around one point keep their distance to it, so only the point moves with the camera.
-    const at = new Array(points.length);
-    for (const label of labels) {
-      for (const i of label.sites) at[i] = { x: cx(label.x) + points[i].x - label.x, y: cy(label.y) + points[i].y - label.y };
-    }
+    const { points: at, marks, place } = layoutSites(view, width, height, camera);
     canvas.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    canvas.replaceChildren(...grid.map(mark => svgElement("line", { class: "site-grid",
-      x1: mark.x == null ? 0 : cx(mark.x), x2: mark.x == null ? width : cx(mark.x),
-      y1: mark.y == null ? 0 : cy(mark.y), y2: mark.y == null ? height : cy(mark.y) })));
+    if (place) {
+      if (!ground) drawGround();
+      ground.setAttribute("transform", `translate(${place.x} ${place.y}) scale(${place.perKm})`);
+      ground.toggleAttribute("data-close", width / place.perKm < outlineKm);
+      canvas.replaceChildren(ground);
+    } else {
+      canvas.replaceChildren();
+    }
 
-    // Losses lie under the lines, and the lines that the case reached lie on top of the others.
-    const worst = Math.max(...view.sites.map(site => site.loses_traffic ? site.delivery.lost.approx : 0));
-    view.sites.forEach((site, i) => {
-      if (site.loses_traffic) canvas.append(svgElement("circle", { class: "site-lost", cx: at[i].x, cy: at[i].y,
-        r: worst ? 7 + 17 * Math.sqrt(site.delivery.lost.approx / worst) : 7 }));
-    });
-    const depth = { up: 0, reduced: 1, down: 2 };
-    const lines = view.lines.map((line, i) => [line, i]).sort(([a], [b]) => depth[a.state] - depth[b.state]);
+    if (place && place.room < height) {
+      canvas.append(svgElement("rect", { class: "site-strip", x: 0, y: place.room, width, height: height - place.room }));
+    }
+
+    // Losses lie under the lines. A closed city adds up the losses of its sites.
+    const cityLoss = marks.map(mark => mark.open
+      ? mark.sites.map(i => [at[i], view.sites[i]])
+      : [[mark, ...mark.sites.map(i => view.sites[i])]])
+      .flat().map(([point, ...sites]) => [point, sites.reduce((sum, site) => sum + (site.loses_traffic ? site.delivery.lost.approx : 0), 0)])
+      .filter(([, lost]) => lost > 0);
+    const worst = Math.max(...cityLoss.map(([, lost]) => lost));
+    for (const [{ x, y }, lost] of cityLoss) {
+      canvas.append(svgElement("circle", { class: "site-lost", cx: x, cy: y, r: 7 + 17 * Math.sqrt(lost / worst) }));
+    }
+
+    const lines = view.lines.map((line, i) => [line, i]).sort(([a], [b]) => worse[a.state] - worse[b.state]);
     for (const [line, i] of lines) {
       const [a, b] = line.ends.map(end => at[end]);
+      // The map draws a connection between cities along its routes.
+      if (line.routes.length || a.x === b.x && a.y === b.y) continue;
       const ends = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
       canvas.append(svgElement("g", { class: "site-line", "data-key": `line:${i}`, "data-state": line.state,
         "data-selected": selected === `line:${i}` ? "" : null },
@@ -146,35 +204,62 @@ export function createSiteMap({ signal, read, onSelect }) {
     }
     const { loss } = parts();
     if (loss) {
-      const place = name => at[view.sites.findIndex(site => site.name === name)];
-      for (const a of loss.from.map(place).filter(Boolean)) {
-        for (const b of loss.to.map(place).filter(Boolean)) {
+      const spot = name => at[view.sites.findIndex(site => site.name === name)];
+      for (const a of loss.from.map(spot).filter(Boolean)) {
+        for (const b of loss.to.map(spot).filter(Boolean)) {
           const bend = { x: (a.x + b.x) / 2 - (b.y - a.y) / 5, y: (a.y + b.y) / 2 + (b.x - a.x) / 5 };
           canvas.append(svgElement("path", { class: "site-loss", d: `M${a.x} ${a.y}Q${bend.x} ${bend.y} ${b.x} ${b.y}` }));
         }
       }
     }
-    view.sites.forEach((site, i) => {
-      const { x, y } = at[i];
-      canvas.append(svgElement("g", { class: "site-place", "data-key": `site:${i}`, "data-state": site.state,
-        "data-selected": selected === `site:${i}` ? "" : null },
-      svgElement("title", {}, [site.name, ...site.text].join("\n")),
-      svgElement("circle", { class: "site-dot", cx: x, cy: y, r: 5 })));
-    });
+    for (const mark of marks) drawMark(mark, at);
+    // A break can be shorter than a pixel, so its middle has a mark of a fixed size.
+    if (place) {
+      for (const { name, paths, city } of view.breaks) {
+        const mark = marks.find(item => city != null && item.city === city);
+        // An open city shows the state of its own sites and links.
+        if (mark?.open) continue;
+        const line = paths[Math.floor(paths.length / 2)];
+        const middle = 2 * Math.floor((line?.length ?? 0) / 4);
+        const [x, y] = mark ? [mark.x + 11, mark.y - 9]
+          : [place.x + line[middle] * place.perKm, place.y + line[middle + 1] * place.perKm];
+        canvas.append(svgElement("path", { class: "site-cross", d: `M${x - 5} ${y - 5}l10 10m0 -10l-10 10` },
+          svgElement("title", {}, `${name}: down`)));
+      }
+    }
 
     // Names that would cover each other are left to the tooltip; those of sites with a loss come first.
-    const boxes = [];
-    const weight = label => label.sites.some(i => view.sites[i].loses_traffic || view.sites[i].state !== "up") ? 0 : 1;
-    for (const label of [...labels].sort((a, b) => weight(a) - weight(b))) {
-      const text = shortLabel(label.name, labelLimit);
-      const reach = Math.max(...label.sites.map(i => Math.abs(points[i].y - label.y))) + 16;
-      const half = text.length * 3.1;
-      const x = Math.min(Math.max(cx(label.x), half + 2), width - half - 2), y = cy(label.y) + reach;
-      const box = [x - half, y - 9, x + half, y + 4];
-      if (y > height || y < 0 || boxes.some(other => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3])) continue;
-      boxes.push(box);
-      canvas.append(svgElement("text", { class: "site-label", x, y }, svgElement("title", {}, label.name), text));
+    const weight = mark => mark.sites.some(i => view.sites[i].loses_traffic || view.sites[i].state !== "up") ? 0 : 1;
+    const named = [...marks].sort((a, b) => weight(a) - weight(b) || b.sites.length - a.sites.length);
+    for (const { left, base, label, name } of placeLabels(named, width, height)) {
+      canvas.append(svgElement("text", { class: "site-label", x: left, y: base }, svgElement("title", {}, name), label));
     }
+    if (place) {
+      const bar = scaleBar(place.perKm, 110), y = place.room - 10;
+      canvas.append(svgElement("path", { class: "site-scale", d: `M10 ${y - 5}v5h${bar.width}v-5` }),
+        svgElement("text", { class: "site-label", x: 14 + bar.width, y }, bar.text));
+    }
+  }
+
+  function drawMark(mark, at) {
+    if (mark.open) {
+      for (const i of mark.sites) {
+        const site = view.sites[i], { x, y } = at[i];
+        canvas.append(svgElement("g", { class: "site-place", "data-key": `site:${i}`, "data-state": site.state,
+          "data-source": site.source, "data-selected": selected === `site:${i}` ? "" : null },
+        svgElement("title", {}, [site.name, ...site.text].join("\n")),
+        svgElement("circle", { class: "site-dot", cx: x, cy: y, r: 5 })));
+      }
+      return;
+    }
+    const sites = mark.sites.map(i => view.sites[i]);
+    const down = sites.every(site => site.state === "down");
+    const state = down ? "down" : sites.some(site => site.state !== "up") ? "reduced" : "up";
+    canvas.append(svgElement("g", { class: "site-place", "data-key": `city:${mark.city}`, "data-state": state,
+      "data-source": sites[0].source, "data-selected": selected === `city:${mark.city}` ? "" : null },
+    svgElement("title", {}, [mark.name, `${sites.length} sites`].join("\n")),
+    svgElement("circle", { class: "site-dot", cx: mark.x, cy: mark.y, r: 8 }),
+    svgElement("text", { class: "site-count", x: mark.x, y: mark.y + 3.5 }, String(sites.length))));
   }
 
   function objectRow({ objects, objects_omitted: omitted }) {
@@ -187,18 +272,43 @@ export function createSiteMap({ signal, read, onSelect }) {
     return element("ul", { class: "site-objects" }, ...rows);
   }
 
+  // Buttons that select other parts of the map.
+  function choices(rows) {
+    return element("ul", { class: "site-objects" }, ...rows.map(({ key, name, state, text }) => {
+      const choose = element("button", { class: "object-link", type: "button" }, name);
+      choose.addEventListener("click", () => select(key));
+      return element("li", { "data-state": state }, choose, element("span", {}, ` · ${text[0]}`));
+    }));
+  }
+
   function describe() {
-    const { site, line, loss } = parts();
+    const { site, line, loss, city, route } = parts();
     const lines = text => text.map(part => element("p", { class: "value" }, part));
     if (site) facts.replaceChildren(element("h3", {}, site.name), ...lines(site.text), objectRow(site));
     else if (line) facts.replaceChildren(element("h3", {}, lineName(line)), ...lines(line.text), objectRow(line));
-    else facts.replaceChildren(...lines(view.text));
+    else if (city != null) {
+      const inside = view.sites.map((item, i) => ({ ...item, key: `site:${i}` })).filter(item => item.city === city);
+      facts.replaceChildren(element("h3", {}, view.cities[city].name), choices(inside));
+    } else if (route != null) {
+      const over = view.lines.map((item, i) => ({ ...item, key: `line:${i}`, name: lineName(item) }))
+        .filter(item => item.routes.includes(route));
+      facts.replaceChildren(element("h3", {}, "Shared route"), ...lines(routeText(route)), choices(over));
+    } else facts.replaceChildren(...lines(view.text));
     const { omitted, losses } = view;
     if (omitted.sites || omitted.lines) {
       facts.append(element("p", { class: "case-muted" },
         `Not drawn: ${omitted.sites} sites, ${omitted.lines} connections`));
     }
-    if (site || line || !losses) return;
+    if (site || line || city != null || route != null) return;
+    if (view.breaks.length || view.breaks_omitted) {
+      facts.append(element("h3", {}, "Down by itself"), element("ul", { class: "site-objects" },
+        ...view.breaks.map(({ ref, name }) => {
+          const open = element("button", { class: "object-link", type: "button" }, name);
+          open.addEventListener("click", () => onSelect(ref, open));
+          return element("li", { "data-state": "down" }, open);
+        }), ...(view.breaks_omitted ? [element("li", { class: "case-muted" }, `${view.breaks_omitted} more not on the map`)] : [])));
+    }
+    if (!losses) return;
     facts.append(element("h3", {}, losses.text), element("ol", { class: "site-losses", tabindex: losses.items.length ? "0" : null },
       ...losses.items.map((item, i) => {
         const show = element("button", { class: "object-link", type: "button", title: item.demand,
@@ -214,6 +324,29 @@ export function createSiteMap({ signal, read, onSelect }) {
     }
   }
 
+  function explain() {
+    const text = [];
+    const has = source => view.sites.some(site => site.source === source);
+    if (view.ref) {
+      text.push(mapped()
+        ? "Red line or cross: what failed. Amber line: links that lost capacity. Red circle: traffic lost by the demands that end at the site."
+        : "Red line: every link is down. Amber line: some links are down, drained or without circuits. " +
+          "Red circle: traffic lost by the demands that end at the site.");
+    }
+    if (mapped()) {
+      const { outline, text: counts, conflicts } = view.map;
+      text.push("Line width: capacity of the links that share the route.");
+      if (has("estimated")) text.push("Dashed mark: place estimated from lengths.");
+      if (has("unplaced")) text.push("Dotted mark: direction unknown, drawn at the known point that leads to it.");
+      if (view.sites.some(site => site.city == null)) text.push("Sites in the row below the map have no place.");
+      if (outline) text.push("Outline: Natural Earth.");
+      legend.replaceChildren(element("p", {}, text.join(" ")), ...counts.map(line => element("p", {}, line)),
+        ...(conflicts.total ? [element("ul", {}, ...conflicts.items.slice(0, 3).map(item => element("li", {}, item.text)))] : []));
+      return;
+    }
+    legend.replaceChildren(element("p", {}, text.join(" ")));
+  }
+
   function fill(next) {
     const same = JSON.stringify(view?.sites.map(site => site.name)) === JSON.stringify(next.sites.map(site => site.name));
     view = next;
@@ -225,27 +358,27 @@ export function createSiteMap({ signal, read, onSelect }) {
         element("option", { value: `site:${i}` }, site.name + reached(site)))),
       element("optgroup", { label: "Connections" }, ...view.lines.map((line, i) =>
         element("option", { value: `line:${i}` }, lineName(line) + reached(line)))));
-    legend.textContent = "Red line: every link is down. Amber line: some links are down, drained or without circuits. " +
-      "Red circle: traffic lost by the demands that end at the site." +
-      (view.layout === "map" && view.sites.some(site => !site.location) ? " Sites in the bottom row have no coordinates." : "");
+    explain();
     canvas.setAttribute("aria-label", ["Network by site", ...view.text].join(". "));
     select(selected);
   }
 
   async function load() {
     const target = wanted, key = JSON.stringify(target);
-    if (!root.open || !target || loaded === key) return;
+    if (!root.open || !target || loaded?.key === key) return;
     request?.abort();
     const operation = request = new AbortController();
     message.textContent = "Reading sites…";
     message.hidden = false;
     root.setAttribute("aria-busy", "true");
     try {
-      const next = await read(target, operation.signal);
+      // The map under the network is the same for every case of a run.
+      const known = loaded && loaded.row === target.row ? view.map : undefined;
+      const next = await read(target, !known, operation.signal);
       if (operation.signal.aborted || !next) return;
-      loaded = key;
+      loaded = { key, row: target.row };
       message.hidden = true;
-      fill(next);
+      fill({ ...next, map: next.map ?? known });
     } catch (error) {
       if (operation.signal.aborted) return;
       // The drawing of another case would pass for this one.
@@ -290,6 +423,11 @@ export function createSiteMap({ signal, read, onSelect }) {
       wanted = target;
       if (!touched) root.open = open;
       load();
+    },
+    // Shows a network that is already read, before any case.
+    present(next, open) {
+      if (!touched) root.open = open;
+      fill(next);
     },
     clear() {
       request?.abort();

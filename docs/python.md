@@ -293,6 +293,10 @@ case fields are null in a preview. The response also has `groups` and
 `parallels`. `topology_view(topology(model))` keeps the unbounded form
 without the frame fields. `netlab --json check` prints that form.
 
+Without `focus`, the preview also has `sites`: the whole network by site with
+its map, as `RunExplorer.sites(question, offset, with_map=True)` returns it for
+a case. `ref` and `losses` are `None`, and nothing is down.
+
 #### Role, tier and geographic location
 
 NetLab reads three conventions from model `attrs`. They do not change any
@@ -491,11 +495,27 @@ link address and both endpoints.
 
 `sites(question, offset)` returns the whole network by site for one case. A
 site is the physical place of its nodes, and a node without one stands with
-its holder. `sites` gives each `location`, `state` and the `delivery` of the
-demands that end there. A row of `lines` joins two positions in `sites` and
-names its links by their ends. `losses` lists up to 32 demands that lose
-traffic, the greatest loss first, and is `None` without a delivery.
-`omitted` counts sites and lines beyond 1000 of each.
+its holder. `sites` gives each `state` and the `delivery` of the demands that
+end there. A row of `lines` joins two positions in `sites` and names its links
+by their ends. `losses` lists up to 32 demands that lose traffic, the greatest
+loss first, and is `None` without a delivery. `omitted` counts sites and lines
+beyond 1000 of each.
+
+`with_map=True` adds `map`, which is the same for every case of the run. Its
+`layout` is `plain` if no place states coordinates. Otherwise it is `map`, on an
+equal-area plane in km to the east and south of its center:
+
+- `routes` are the courses of the links. A part that several links share is one
+  route with their number in `links` and the sum of their `capacity`.
+- `points` counts the places by source: `stated`, `inherited` from the place
+  around them, `estimated` from lengths, or `unplaced`. A site has the same
+  `source`, and its `city` is a position in `cities`.
+- `conflicts` lists elements shorter than the distance between their ends, with
+  `length_km` and `distance_km`. `assumed_lengths` counts elements that state no
+  length and share what is left of their chain equally.
+
+With the map, `breaks` of a case says where each failed thing stands, and
+`routes` which routes lost capacity.
 
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
 with `navigation`. A case gets the full mode only if its readings without

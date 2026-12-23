@@ -4134,8 +4134,14 @@ def study_answers(page: Page, publication: Path) -> None:
     canvas = sites.get_by_role("img", name=re.compile("^Network by site"))
     expect(canvas).to_have_accessible_name(re.compile("delivered 10 of 70"))
     expect(sites).to_contain_text("1 of 2 demands loses traffic")
-    expect(sites).to_contain_text("Sites in the bottom row have no coordinates.")
-    expect(canvas.locator('.site-line[data-state="down"]')).to_have_count(1)
+    expect(sites).to_contain_text("Sites in the row below the map have no place.")
+    expect(sites).to_contain_text("3 with coordinates")
+    # The failed link is red along its route, on the outline of the land.
+    expect(canvas.locator(".site-break")).to_have_count(1)
+    expect(canvas.locator(".site-cross")).to_have_count(1)
+    expect(canvas.locator('.site-route[data-state="reduced"]')).to_have_count(1)
+    assert canvas.locator(".site-land").bounding_box(), "The outline is missing."
+    expect(canvas.locator(".site-label").filter(has_text=" km")).to_have_count(1)
     expect(canvas.locator(".site-lost")).to_have_count(2)
     points = canvas.evaluate("""svg => Object.fromEntries(
         [...svg.querySelectorAll(".site-place")].map(place => {

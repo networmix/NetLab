@@ -1247,16 +1247,25 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     A neighborhood shows a bounded selection around the focus. Its relations
     can be incomplete and its wire delays are deferred. Wire states and the
     down and partial counts of groups and parallels are null because no case
-    applies. Places describe authored declarations in the model's sources. A
+    applies. ``sites`` is the whole network by site with its map, like
+    ``RunExplorer.sites`` without a case; it is null with a focus. Places describe authored declarations in the model's sources. A
     shared place can affect multiple objects.
     """
+    from ._view_sites import SiteMap
     from .topology import topology
 
     graph = Graph(topology(model))
     view = _frame_view(
         graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
     )
-    return _bounded({**view, "locations": _preview_locations(model, view["topology"])})
+    sites = SiteMap(graph) if focus is None else None
+    return _bounded(
+        {
+            **view,
+            "sites": sites and {**sites.plain_view(), "map": sites.map_view()},
+            "locations": _preview_locations(model, view["topology"]),
+        }
+    )
 
 
 def questions_view(model: Model) -> list[dict]:
@@ -2077,24 +2086,33 @@ class RunExplorer:
             limit=limit,
         )
 
-    def sites(self, question: str, case_index: int) -> dict:
+    def sites(self, question: str, case_index: int, *, with_map: bool = False) -> dict:
         """Return the whole network by site, with what a case took down and lost.
 
         A site is the physical place of its nodes. A node without one stands
-        with its holder. ``layout`` is ``map`` when a site has coordinates.
-        Wires between two sites are one line. ``losses`` lists the demands
-        that lose traffic, the greatest loss first.
-        """
-        from ._view_sites import SiteMap
+        with its holder. Links between two sites are one line. ``losses`` lists
+        the demands that lose traffic, the greatest loss first.
 
+        ``with_map`` adds ``map``, which is the same for every case. Its
+        ``layout`` is ``map`` when a place states coordinates. Then ``routes``
+        are the courses of the links on an equal-area plane in km, each part
+        that links share drawn once, and ``points`` counts the places by source:
+        ``stated``, ``inherited`` from the place around them, ``estimated`` from
+        the lengths of the elements that lead to them, or ``unplaced``.
+        ``conflicts`` lists elements shorter than the distance between their ends.
+        ``cities``, ``breaks`` and ``routes`` of the case stand on that plane.
+        """
         outcome = self._outcome(question)
         case = _select(outcome.cases, case_index, "Case offset")
         graph, overlay = self._topology(case)
-        if self._sites is None:
-            self._sites = SiteMap(graph)
         state = graph.state(overlay)
         assert state is not None
-        return self._sites.view(case, case_index, state)
+        if self._sites is None:
+            from ._view_sites import SiteMap
+
+            self._sites = SiteMap(graph)
+        view = self._sites.view(case, case_index, state)
+        return {**view, "map": self._sites.map_view()} if with_map else view
 
     def facts(
         self,

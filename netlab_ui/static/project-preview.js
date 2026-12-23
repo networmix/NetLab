@@ -1,5 +1,6 @@
 import { element, exactText } from "./dom.js";
 import { sameInputs } from "./project-evidence.js";
+import { createSiteMap } from "./sites.js";
 import { linkName, matchesObject } from "./topology-objects.js";
 import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
 
@@ -132,7 +133,8 @@ export function createPreview({ button, signal, reveal }) {
   const questionsBar = element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions);
   const groupLists = element("div");
   changes.append(selection, leadingRoute, frameBar, groupLists, diagrams, objectDetails, totals, coverage, comparison);
-  const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
+  const siteMap = createSiteMap({ signal, onSelect: openObject });
+  const content = element("div", { hidden: "" }, siteMap.root, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
     owner: root, groupLists,
@@ -511,6 +513,13 @@ export function createPreview({ button, signal, reveal }) {
     clearFound();
     show(reply, { reset: resetLayout });
     resetLayout = false;
+    siteMap.present(reply.sites, reply.navigation.mode === "neighborhood" || reply.sites.map.layout === "map");
+  }
+
+  // An object of the map, which shows the whole model, can be outside the drawn neighborhood.
+  function openObject(ref, trigger) {
+    if (index.objects.has(refKey(ref))) select(refKey(ref), { reveal: true });
+    else openNeighborhood(ref, trigger);
   }
 
   return {

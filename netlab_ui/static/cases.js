@@ -312,10 +312,10 @@ export function mount(root, context) {
   });
   const siteMap = createSiteMap({
     signal: context.signal,
-    read: ({ question, offset }, signal) => {
+    read: ({ question, offset }, withMap, signal) => {
       const opening = row;
       return whileWanted(() => !signal.aborted && row === opening, () => context.request("/sites", {
-        row_id: rowId, question, case_index: offset,
+        row_id: rowId, question, case_index: offset, with_map: withMap,
       }, { signal, opening }));
     },
     onSelect: (ref, trigger) => {

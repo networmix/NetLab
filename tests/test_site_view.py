@@ -68,14 +68,18 @@ def _lines(view):
 def test_sites_carry_their_place_and_the_loss_of_their_demands(explorer):
     view, case = _view(explorer, "bf")
     assert view["ref"] == case["ref"]
-    assert view["layout"] == "map"
+    assert "map" not in view
     assert view["text"][0] == "delivered 20 of 60 Gb/s (lost 67%)"
     sites = {site["name"]: site for site in view["sites"]}
     assert set(sites) == {"city/a", "city/b", "far", "depot", "free"}
-    city = {"latitude": 40, "longitude": -74, "inherited_from": "city"}
-    assert sites["city/a"]["location"] == sites["city/b"]["location"] == city
-    assert sites["far"]["location"]["inherited_from"] is None
-    assert sites["depot"]["location"] is sites["free"]["location"] is None
+    assert [city["name"] for city in view["cities"]] == ["city", "far"]
+    assert sites["city/a"]["city"] == sites["city/b"]["city"] == 0
+    assert (sites["city/a"]["source"], sites["far"]["source"]) == (
+        "inherited",
+        "stated",
+    )
+    assert sites["depot"]["city"] is sites["free"]["city"] is None
+    assert sites["depot"]["source"] is None
     assert sites["free"]["ref"] == {"kind": "node", "id": "free"}
     lost = {
         name: Fraction(site["delivery"]["lost"]["exact"])
