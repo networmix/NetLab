@@ -34,13 +34,17 @@ and verifies the study in separate invocations.
 ## Compare after restart
 
 In Python, pass those original paths to
-`read_plan("study/plan.json", inputs=files, expected_sha256=digest)`. Open each
-record with `read_run`, map them by row name and call `compare(plan, runs)`.
+`read_plan("study/plan.json", inputs=files, expected_sha256=digest)`. Pass the
+record paths to `compare(plan, paths, processes=2)` to check two records
+concurrently. You can also pass a mapping of already opened runs by row name.
 The report comes from the independently saved plan. The checked run supplies
 the model whose document and view digests must match the plan.
 For directly named models, `compare` checks the original file against the
-record, reading each source once. For recipe rows, it verifies the planned
-model through the plan's SHA-256 and the digests of the original inputs.
+record. For recipe rows, it verifies the planned model through the plan's
+SHA-256 and the digests of the original inputs. All rows that share a source
+are checked against the same version. A plan that names different digests
+for one authorized path or for two names of the same file is rejected before
+any records are opened.
 The plan also records the model's admitted row limit. If a reader has a lower
 default limit than the one applied to an implicit-limit row, opening the plan
 requires the original default or a higher default.

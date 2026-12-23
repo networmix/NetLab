@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import asdict, fields, replace
+from concurrent.futures import CancelledError
+from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache
 from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from .failure_law import _resolved_law
+from .inputs import _init_input_staging, _SourceVersions
 from .jobs import (
     Coordinate,
     ModelJob,
@@ -51,7 +55,8 @@ from .results import (
     _normalize_time_outputs,
     _time_settings,
 )
-from .run_record import _digest, _located, _same_typed
+from .run_record import _digest, _located, _same_typed, read_run
+from .tasks import TaskQueue
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -959,7 +964,7 @@ def _check_row(
 
     _check_build(plan, build, label)
     try:
-        tables, snapshots, files = _table_inputs(model, plan)
+        tables, snapshots, files = _table_inputs(model, plan, cache=cache)
     except ValueError as error:
         raise ValueError(
             f"{label} cannot read its planned external results: {error}"
@@ -1048,9 +1053,23 @@ def _scalar_unit(result: dict, metric: str) -> str | tuple[str, str] | None:
     return component.unit if isinstance(component, Quantity) else None
 
 
+_ReadingUnits = tuple[str | None, str | None, Fraction | None]
+
+
+def _reading_units(targets: Mapping[str, _Target]) -> dict[str, _ReadingUnits]:
+    units = {}
+    for kind, (outcome, target) in targets.items():
+        if isinstance(target, TimeStudy) and target.runs:
+            run = target.runs[0]
+            units[kind] = (outcome.rate_unit, run.time_unit, run.horizon.amount)
+        else:
+            units[kind] = (outcome.rate_unit, None, None)
+    return units
+
+
 def _check_claim_units(
     report: StudyReport,
-    checks: Mapping[str, dict[str, _Target]],
+    readings: Mapping[str, Mapping[str, _ReadingUnits]],
     claim_pairs: Mapping[str, list[tuple[str, str]]],
 ) -> dict[str, str | tuple[str, str] | None]:
     """Check claim units and horizons, returning units for physical differences."""
@@ -1063,20 +1082,15 @@ def _check_claim_units(
         horizons: dict[Fraction, str] = {}
         for before, after in claim_pairs[name]:
             for row in (before, after):
-                target = checks[row].get(kind)
-                if (
-                    target is not None
-                    and (rate_unit := target[0].rate_unit) is not None
-                ):
+                rate_unit, time_unit, horizon = readings[row].get(
+                    kind, (None, None, None)
+                )
+                if rate_unit is not None:
                     rates.setdefault(rate_unit, row)
-                if (
-                    target is not None
-                    and isinstance(target[1], TimeStudy)
-                    and target[1].runs
-                ):
-                    run = target[1].runs[0]
-                    times.setdefault(run.time_unit, row)
-                    horizons.setdefault(run.horizon.amount, row)
+                if time_unit is not None:
+                    times.setdefault(time_unit, row)
+                if horizon is not None:
+                    horizons.setdefault(horizon, row)
         for label, facts in (
             ("rate units", rates),
             ("time units", times),
@@ -1144,8 +1158,20 @@ def _shared_build_pairs(
     return built_pairs
 
 
+_Trace = tuple[str, tuple[tuple[str, str], ...]]
+
+
+def _build_trace(record: Run) -> _Trace | None:
+    if record.status == "completed" and (build := _published(record).get("build")):
+        steps = build["steps"]
+        return steps[0]["input_digest"], tuple(
+            (step["name"], step["output_digest"]) for step in steps
+        )
+    return None
+
+
 def _check_shared_evidence(
-    records: Mapping[str, Run],
+    traces: Mapping[str, _Trace | None],
     pairs: Iterable[tuple[str, str]],
     boundary: str | None,
 ) -> None:
@@ -1155,21 +1181,19 @@ def _check_shared_evidence(
             for name in (before, after):
                 if name in evidence:
                     continue
-                steps = _published(records[name])["build"]["steps"]
-                start = steps[0]["input_digest"]
+                trace = traces[name]
+                assert trace is not None
+                start, steps = trace
                 prefix = ()
                 if boundary is not None:
                     matches = [
-                        i for i, step in enumerate(steps) if step["name"] == boundary
+                        i for i, (step, _) in enumerate(steps) if step == boundary
                     ]
                     if len(matches) != 1:
                         raise ValueError(
                             f"Row {name!r} must have exactly one build step named {boundary!r}"
                         )
-                    prefix = tuple(
-                        (step["name"], step["output_digest"])
-                        for step in steps[: matches[0] + 1]
-                    )
+                    prefix = steps[: matches[0] + 1]
                 evidence[name] = (start, prefix)
             if evidence[before][0] != evidence[after][0]:
                 raise ValueError("initial model digests differ")
@@ -1179,11 +1203,147 @@ def _check_shared_evidence(
             raise ValueError(f"Rows {before!r} and {after!r}: {error}") from error
 
 
+@dataclass(frozen=True)
+class _FileReadings:
+    completed: bool
+    coordinates: Mapping[str, Coordinate]
+    trace: _Trace | None
+    units: dict[str, _ReadingUnits]
+    values: dict[str, dict[str, Any]]
+
+
+_ModelEvidence = tuple[tuple[str, str] | None, float | None]
+_ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
+
+
+def _check_source_versions(rows: Iterable[ModelJob]) -> None:
+    versions = _SourceVersions()
+    for row in rows:
+        binding = row._inputs
+        assert binding is not None
+        for fact in binding.files:
+            digest = fact["sha256"]
+            if not isinstance(digest, str):
+                continue
+            path = Path(cast(str, fact["path"]))
+            first = versions.retain(binding, path, row.row, digest)
+            if first is not None:
+                raise ValueError(
+                    f"Input {first.path} has different versions in rows {first.row!r} and {row.row!r} ({binding.base / path})"
+                )
+
+
+def _read_comparison_row(
+    path: str | Path,
+    expected: _ExpectedRows,
+    report: StudyReport,
+    selected: StudyReadings,
+    probabilities: tuple[float, ...],
+) -> tuple[str | None, _FileReadings | ValueError | None]:
+    record = read_run(path)
+    name = record.row
+    if name is None or name not in expected:
+        return name, None
+    row, receipt, evidence = expected[name]
+    try:
+        _check_row(row, record, receipt=receipt, evidence=evidence, cache={})
+        checks = _check_run(record, report, selected, formal=True)
+    except ValueError as error:
+        # The parent validates the inventory first, then reports row errors in
+        # plan order. Omit the traceback and any objects retained by it.
+        return name, ValueError(str(error))
+    return name, _FileReadings(
+        record.status == "completed",
+        record.coordinates,
+        _build_trace(record),
+        _reading_units(checks),
+        _measurements(record, checks, report, probabilities),
+    )
+
+
+def _require_record_names(expected: Collection[str], found: Collection[str]) -> None:
+    missing, extra = set(expected) - set(found), set(found) - set(expected)
+    if missing or extra:
+        raise ValueError(
+            f"Record names do not match the plan (missing {missing}, extra {extra})"
+        )
+
+
+def _check_comparison_cancelled(cancel: Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise CancelledError
+
+
+def _read_comparison_files(
+    paths: Sequence[str | Path],
+    expected: _ExpectedRows,
+    report: StudyReport,
+    selected: StudyReadings,
+    probabilities: tuple[float, ...],
+    processes: int,
+    cancel: Event | None,
+) -> dict[str, _FileReadings]:
+    from pebble import ProcessExpired
+
+    found = {}
+    _check_comparison_cancelled(cancel)
+    if paths:
+        with (
+            TemporaryDirectory(prefix="netlab-compare-") as staging,
+            TaskQueue(
+                min(processes, len(paths)),
+                initializer=_init_input_staging,
+                initargs=(staging,),
+            ) as queue,
+        ):
+            tasks = []
+            for path in paths:
+                _check_comparison_cancelled(cancel)
+                tasks.append(
+                    queue.submit(
+                        _read_comparison_row,
+                        path,
+                        expected,
+                        report,
+                        selected,
+                        probabilities,
+                    )
+                )
+            for path, future in zip(paths, tasks, strict=True):
+                if cancel is not None:
+                    while not future.done():
+                        _check_comparison_cancelled(cancel)
+                        cancel.wait(0.05)
+                    _check_comparison_cancelled(cancel)
+                try:
+                    name, result = future.result()
+                except ProcessExpired as error:
+                    raise ValueError(
+                        f"{path}: comparison worker died: {error}"
+                    ) from error
+                if name is None:
+                    raise ValueError(f"{path}: the Run has no row name")
+                if name in found:
+                    raise ValueError(f"{path}: duplicate row name: {name!r}")
+                found[name] = result
+    _require_record_names(expected, found)
+    observed = {}
+    for name in expected:
+        result = found[name]
+        if isinstance(result, ValueError):
+            raise result
+        assert result is not None
+        observed[name] = result
+    return observed
+
+
 def compare(
     rows: StudyPlan | Iterable[ModelJob],
-    records: Mapping[str, Run],
+    records: Mapping[str, Run] | Sequence[str | Path],
     *,
     report: StudyReport | None = None,
+    processes: int = 1,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Compare the planned rows without launching or rewriting any job.
 
@@ -1191,10 +1351,20 @@ def compare(
     requires records that were run for exactly its readings and metric versions.
     A comparison of ordinary rows is descriptive. It reads any metric the
     records can give, and marks each claim ``post_hoc`` in place of a conclusion.
+
+    Given a StudyPlan and a sequence of publication paths, open and check one
+    record per task in up to ``processes`` workers. The row identity comes from
+    the checked record. Setting ``cancel`` stops the comparison and raises
+    concurrent.futures.CancelledError. A mapping supplies already opened runs.
     """
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
+    if type(processes) is not int or processes < 1:
+        raise ValueError("processes must be a positive integer")
+    if cancel is not None and not isinstance(cancel, Event):
+        raise ValueError("cancel must be a threading.Event or None")
+    _check_comparison_cancelled(cancel)
     study = rows if isinstance(rows, StudyPlan) else None
     if study is not None:
         if report is not None:
@@ -1222,52 +1392,91 @@ def compare(
     receipts = study.receipts if study is not None else None
     if receipts is not None and receipts.keys() != keys.keys():
         raise ValueError("Publication receipts must cover exactly the planned rows")
-    if not isinstance(records, Mapping):
-        raise ValueError(
-            "Comparison records must be a mapping of row names to published Runs"
-        )
-    if records.keys() != keys.keys():
-        raise ValueError(
-            f"Record names do not match the plan (missing {keys.keys() - records.keys()}, extra {records.keys() - keys.keys()})"
-        )
-    records = {name: records[name] for name in keys}
-    checks = {}
-    source_cache: dict[tuple[Path, bool], bytes] = {}
-    for row in plan:
-        record = records[row.row]
-        if study is None:
-            check_row(row, record)
-        else:
-            assert receipts is not None
-            _check_row(
-                row,
-                record,
-                receipt=receipts[row.row],
-                evidence=study._row_evidence(row.row),
-                cache=source_cache,
-            )
-        checks[row.row] = _check_run(record, report, selected, formal=study is not None)
-    source_cache.clear()
-    unavailable = {
-        name for name, record in records.items() if record.status != "completed"
-    }
-    built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
-    _check_shared_evidence(records, built_pairs, report.get("shared_through"))
-    claim_units = _check_claim_units(report, checks, claim_pairs)
+    if study is not None:
+        _check_source_versions(plan)
     probabilities = tuple(levels.values())
-    values = {
-        row: _measurements(records[row], checks[row], report, probabilities)
-        for row in keys
-    }
+    if isinstance(records, Mapping):
+        _require_record_names(keys, records)
+        records = {name: records[name] for name in keys}
+        checks = {}
+        for row in plan:
+            _check_comparison_cancelled(cancel)
+            record = records[row.row]
+            if study is None:
+                check_row(row, record)
+            else:
+                assert receipts is not None
+                _check_row(
+                    row,
+                    record,
+                    receipt=receipts[row.row],
+                    evidence=study._row_evidence(row.row),
+                    cache={},
+                )
+            checks[row.row] = _check_run(
+                record, report, selected, formal=study is not None
+            )
+        unavailable = {
+            name for name, record in records.items() if record.status != "completed"
+        }
+        built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
+        traces = {
+            name: _build_trace(records[name]) for pair in built_pairs for name in pair
+        }
+        _check_shared_evidence(traces, built_pairs, report.get("shared_through"))
+        claim_units = _check_claim_units(
+            report,
+            {name: _reading_units(targets) for name, targets in checks.items()},
+            claim_pairs,
+        )
+        values = {
+            row: _measurements(records[row], checks[row], report, probabilities)
+            for row in keys
+        }
+        coordinates = {name: record.coordinates for name, record in records.items()}
+    elif (
+        study is not None
+        and receipts is not None
+        and isinstance(records, Sequence)
+        and not isinstance(records, (str, bytes))
+        and all(isinstance(path, (str, Path)) for path in records)
+    ):
+        expected = {
+            row.row: (row, receipts[row.row], study._row_evidence(row.row))
+            for row in plan
+        }
+        observed = _read_comparison_files(
+            tuple(records), expected, report, selected, probabilities, processes, cancel
+        )
+        unavailable = {
+            name for name, result in observed.items() if not result.completed
+        }
+        built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
+        _check_shared_evidence(
+            {name: result.trace for name, result in observed.items()},
+            built_pairs,
+            report.get("shared_through"),
+        )
+        claim_units = _check_claim_units(
+            report,
+            {name: result.units for name, result in observed.items()},
+            claim_pairs,
+        )
+        values = {name: result.values for name, result in observed.items()}
+        coordinates = {name: result.coordinates for name, result in observed.items()}
+    else:
+        raise ValueError(
+            "Comparison requires a mapping of row names to published Runs "
+            "or a StudyPlan with a sequence of publication paths"
+        )
     claims = {}
     for name, claim in report.get("claims", {}).items():
         metric = claim["metric"]
         left_values, right_values = {}, {}
         for before, after in claim_pairs[name]:
             for dest, row in ((left_values, before), (right_values, after)):
-                record = records[row]
                 dest[before] = _scalar(
-                    values[row], metric, levels, row, record.coordinates
+                    values[row], metric, levels, row, coordinates[row]
                 )
         claims[name] = PairedClaim(
             metric,
@@ -1291,4 +1500,5 @@ def compare(
                 result["post_hoc"] = True
                 if result["status"] == "tested":
                     result["conclusion"] = "descriptive"
+    _check_comparison_cancelled(cancel)
     return {"rows": values, "pairs": tuple(pairs), "claims": results}
