@@ -61,11 +61,16 @@ coverage of the three parts together.
 packages, installs them in clean environments under `build/installed/` and runs
 the archive checks, the live metrics, the UI tests and the Chromium scenario.
 CI calls the same script, [check_installed.sh](../dev/check_installed.sh), one
-stage at a time. A failed stage does not stop the later ones; repeat it alone
-with, for example, `bash dev/check_installed.sh build/installed browser`. After
-a change to the code, repeat the whole target, because the stages test the wheel
-that is already built. If Chromium does not
-start on Linux because system libraries are missing, install them with
+stage at a time. The UI tests need Node.js. As in CI, each of them must run and
+pass, and a skipped test fails the stage.
+
+If the packages cannot be built, the target stops, because the other stages have
+nothing to check. After a failure in any other stage the rest still run, and the
+target fails at the end. To repeat one stage, name it, for example
+`bash dev/check_installed.sh build/installed browser`. After a change to the
+code, repeat the whole target, because the stages test the wheel that is already
+built. If Chromium does not start on Linux because system libraries are missing,
+install them with
 `build/installed/netlab-browser/bin/python -m playwright install-deps chromium`
 and repeat the `browser` stage.
 

@@ -9,7 +9,7 @@
 #   environment  install all of them for the metrics and ui stages
 #   wheel        check the archives and the wheel, without and with the sim extra
 #   metrics      verify live metrics and reopen their records
-#   ui           run the UI tests
+#   ui           run the UI tests; a skipped test is a failure
 #   browser      run the UI scenario in Chromium
 #
 # PYTHON selects the Python of the environments. NETLAB_TEST_VENV moves the
@@ -23,8 +23,11 @@ work="$(cd "$1" && pwd -P)"
 packages="$work/packages"
 cd "$checkout"
 
-# Nothing of the caller's Python reaches the environments or their bytecode.
-unset PYTHONPATH PYTHONHOME PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE
+# The caller's settings of Python and pytest could skip checks: PYTHONOPTIMIZE
+# removes assertions, and PYTEST_ADDOPTS can select tests.
+for name in ${!PYTHON@} ${!PYTEST_@}; do
+  [ "$name" = PYTHON ] || unset "$name"
+done
 export NETLAB_CHECK_EVERY_BUILD=1
 
 if [ "$#" -eq 1 ]; then
@@ -121,10 +124,15 @@ PY
     ;;
   ui)
     cd "$work"
-    "$tests_python" -I -u -m pytest --import-mode=importlib \
-      -c "$checkout/pyproject.toml" -o addopts= -v \
-      -o timeout=120 -o timeout_method=thread \
+    pytest=("$tests_python" -I -u -m pytest --import-mode=importlib
+      -c "$checkout/pyproject.toml" -o addopts=)
+    "${pytest[@]}" --collect-only -q "$checkout/ui/tests" > netlab-ui-suite.txt ||
+      { cat netlab-ui-suite.txt; exit 1; }
+    "${pytest[@]}" -v -o timeout=120 -o timeout_method=thread \
       --junitxml="$work/results/junit.xml" "$checkout/ui/tests"
+    version="$("$tests_python" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+    "$tests_python" -I "$checkout/dev/suite_parts.py" check "$version" \
+      netlab-ui-suite.txt results/junit.xml
     ;;
   browser)
     new_environment "$work/netlab-browser"
@@ -133,6 +141,8 @@ PY
     install_built "$python" "${wheel[0]}[sim]"
     "$python" -m pip install playwright==1.55.0
     "$python" -m pip check
+    # Playwright removes old browsers from its folder, so it gets one of its own.
+    export PLAYWRIGHT_BROWSERS_PATH="$work/netlab-chromium"
     # A CI runner also needs the system libraries and fonts of Chromium.
     "$python" -m playwright install ${CI:+--with-deps} chromium
     "$python" -I "$checkout/ui/tests/browser_smoke.py"
