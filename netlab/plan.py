@@ -957,6 +957,7 @@ def read_plan(
         jobs = []
         unavailable = []
         originals = {}
+        source_cache: dict[tuple[Path, bool], bytes] = {}
         default_limit = _default_model_limit()
         for value in _array(data["rows"]):
             row = _object(
@@ -984,6 +985,8 @@ def read_plan(
                 _declared_sources(job, files)
             else:
                 originals.update(_authorize(job, files, binding))
+                if job._study is not None:
+                    binding.read_cached(_path(job._study["path"]), source_cache)
             timeout = row["build_timeout"]
             if timeout is not None and (not job.recipe or not _number(timeout) > 0):
                 raise ValueError("invalid build timeout")

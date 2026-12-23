@@ -31,7 +31,6 @@ from .pipeline import (
     InputError,
     _entry_error,
     _map_recipe_files,
-    builtin_steps,
     preview,
 )
 from .results import StaticSelection, TimeSelection
@@ -296,6 +295,18 @@ def _settings(
                 (*path, axis),
             )
         settings.update(axis=axis, baseline=value)
+    if (
+        recipe
+        and "baseline" in settings
+        and "metrics" in settings
+        and "shared_through" not in settings
+    ):
+        base = _point(settings["axis"], settings["baseline"])
+        _fail(
+            doc,
+            f"Generated pairs with baseline {base} require shared_through",
+            ("study", "baseline"),
+        )
     if "shared_through" in settings:
         boundary = settings["shared_through"]
         if not recipe or (
@@ -416,7 +427,16 @@ def _locate(doc: Document, job: ModelJob, issues) -> None:
                     Index(k["position"]) if isinstance(k, dict) else k
                     for k in place["key_path"]
                 )
-                place.update(_plain(_place(doc, path)))
+                if place["source"] == "<records#1>":
+                    # Generated fields can be absent from the source. Never
+                    # turn a synthetic location into an unrelated ancestor.
+                    try:
+                        original = doc.place(*path)
+                    except KeyError:
+                        continue
+                else:
+                    original = _place(doc, path)
+                place.update(_plain(original))
 
 
 def _expansion(start: object, recipe: object) -> str:
@@ -514,6 +534,8 @@ def read_study_file(
     _facts: list[_Fact] | None = None,
 ) -> StudyFile:
     """Capture a study and prepare its rows. Pass the same grants to the executor."""
+    from .pipeline import builtin_steps
+
     binding = _binding or _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
     try:
         data = binding.read(path) if source is None else binding.overlay(path, source)

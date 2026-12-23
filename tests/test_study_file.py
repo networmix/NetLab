@@ -1,5 +1,6 @@
 """One set of model semantics at the start and inside a recipe."""
 
+import json
 from hashlib import sha256
 from pathlib import Path
 
@@ -8,7 +9,17 @@ from netlab_model import Index, Refused, write_model
 from netlab_topogen import Step
 from netlab_topogen import run as build
 
-from netlab import InputError, readings, run
+from netlab import (
+    InputError,
+    PublicationError,
+    compare,
+    read_plan,
+    read_run,
+    readings,
+    run,
+    run_jobs,
+)
+from netlab.cli import main
 from netlab.study_file import read_study_file
 
 EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
@@ -489,3 +500,177 @@ def test_claim_comparing_baseline_to_itself_identifies_design(tmp_path):
 """,
         )
     assert exc.value.refusals[0].places[0].key_path == ("study", "claims")
+
+
+def _invoke(capsys, command, source, *args):
+    main([command, str(source), *map(str, args), "--json"])
+    return json.loads(capsys.readouterr().out)["data"]
+
+
+def test_same_document_for_check_build_run_and_plan_import(tmp_path, capsys):
+    source = tmp_path / "experiment"
+    source.write_text(
+        (EXAMPLES / "two-nodes.yaml").read_text()
+        + """
+recipe: [{add: {physical: {x: {}}}}]
+study:
+  vars: {seed: [11,12], design: {A: {}, B: {}}}
+  metrics: [delivered]
+  baseline: {design: A}
+  shared_through: add
+"""
+    )
+    checked = _invoke(capsys, "check", source)
+    coords = [{"seed": s, "design": d} for s in (11, 12) for d in ("A", "B")]
+    assert [row["coordinates"] for row in checked["rows"]] == coords
+    for cmd in ("build", "run"):
+        result = _invoke(capsys, cmd, source, "--output-dir", tmp_path)
+        assert len(result["rows"]) == 4 and result["comparison"]
+        metadata = result["plan"]
+        path = Path(metadata["path"])
+        plan = read_plan(path, inputs=[source], expected_sha256=metadata["sha256"])
+        assert [row.coordinates for row in plan.rows] == coords
+        assert plan.report["placement"] == "placed"
+        assert compare(plan, {row.row: read_run(row.output) for row in plan.rows})
+    for key in ("files", "coordinates", "steps"):
+        document = json.loads(path.read_bytes())
+        row = document["rows"][0]
+        if key == "files":
+            row[key] = []
+        elif key == "coordinates":
+            row["job"][key]["seed"] = 12
+        else:
+            row[key]["trace"][0]["parameters"]["physical"] = {}
+        edited = tmp_path / "edited.json"
+        edited.write_text(json.dumps(document))
+        with pytest.raises(ValueError):
+            read_plan(edited)
+    source.write_text(source.read_text() + "\n")
+    assert len(read_plan(path).rows) == 4
+    with pytest.raises(ValueError, match="changed since preparation"):
+        read_plan(path, inputs=[source], expected_sha256=metadata["sha256"])
+
+
+def test_separate_plans_and_unpaired_readings_in_one_directory(tmp_path, capsys):
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    for example in ("inline", "capacity"):
+        (folder / f"{example}.yaml").write_bytes(
+            (EXAMPLES / f"{example}.yaml").read_bytes()
+        )
+    data = _invoke(capsys, "run", folder, "--output-dir", tmp_path)
+    assert len(data["rows"]) == 7
+    paired, unpaired = data["studies"]
+    assert paired["comparison"] and "comparison" not in unpaired
+    assert all(
+        r["readings"]["delivered"]["status"] == "established" for r in data["rows"][3:]
+    )
+    record = json.loads((tmp_path / "capacity-1.run.json").read_bytes())
+    source = folder / "capacity.yaml"
+    assert record["study"]["coordinates"] == {"cap": 8}
+    assert record["provenance"]["input_files"] == [
+        {
+            "kind": "study",
+            "path": str(source),
+            "sha256": "sha256:" + sha256(source.read_bytes()).hexdigest(),
+        }
+    ]
+
+
+def test_study_plan_cannot_replace_a_step_input(tmp_path, capsys):
+    source = tmp_path / "example.yaml"
+    source.write_text(
+        (EXAMPLES / "two-nodes.yaml").read_text()
+        + """
+recipe: [{add: {file: example.plan.json}}]
+study: {metrics: [delivered]}
+"""
+    )
+    other = tmp_path / "example.plan.json"
+    original = '{"physical":{"p":{}}}'
+    other.write_text(original)
+    with pytest.raises(SystemExit) as exc:
+        _invoke(capsys, "run", source, "--output-dir", tmp_path)
+    assert exc.value.code == 2
+    assert "example.plan.json" in capsys.readouterr().err
+    assert other.read_text() == original
+    assert not list(tmp_path.glob("*.run.json"))
+
+
+def test_source_change_after_solve_preserves_old_output(tmp_path):
+    file = study(tmp_path, (EXAMPLES / "two-nodes.yaml").read_text() + "study: {}")
+    job = next(file.jobs)
+    source = tmp_path / "input.yaml"
+    job.output.write_text("previous")
+
+    def replace_source(event):
+        if event.kind == "finished" and event.stage == "solve":
+            source.write_text("study: {}")
+
+    with pytest.raises(PublicationError, match="changed"):
+        run_jobs([job], inputs=[source], on_event=replace_source)
+    assert job.output.read_text() == "previous"
+
+
+def test_replay_one_prepared_study_row_retains_start_and_steps(tmp_path):
+    file = study(tmp_path, (EXAMPLES / "inline.yaml").read_text())
+    batch = run_jobs(list(file.jobs))
+    job = batch.study.rows[2]
+    single = run_jobs([job])
+    assert single[job.row].status == "completed"
+    assert single[job.row]["placed"].cases[0].delivered["d"].amount == 8
+
+
+def test_prefix_preserves_external_locations_when_staged(tmp_path):
+    part = tmp_path / "part.yaml"
+    part.write_text("physical:\n  a: {}")
+    source = tmp_path / "input.yaml"
+    file = study(
+        tmp_path,
+        """study: {vars: {seed: [1,2,3]}}
+recipe:
+  - add: {file: part.yaml}
+  - add: {physical: {a: {}}}
+""",
+        inputs=[source, part],
+    )
+    batch = run_jobs(list(file.jobs), processes=1, inputs=[source, part])
+    for job in file.jobs:
+        run = batch[job.row]
+        assert run.status == "refused"
+        (issue,) = run.issues
+        assert [(p["source"], p["line"]) for p in issue["places"]] == [
+            (str(part), 2),
+            (str(source), 4),
+        ]
+
+
+def test_overlay_uses_authorized_disk_revision_and_edited_bytes(tmp_path):
+    source = tmp_path / "input.yaml"
+    source.write_text("invalid: [")
+    revision = sha256(source.read_bytes()).hexdigest()
+    edited = (EXAMPLES / "inline.yaml").read_bytes()
+    file = read_study_file(
+        source, output_dir=tmp_path, inputs={source: revision}, source=edited
+    )
+    assert file.sha256 == "sha256:" + sha256(edited).hexdigest()
+    assert file.preview(next(file.jobs)).questions.addresses[0] == "placed"
+    source.write_text("changed")
+    with pytest.raises(Refused, match="changed"):
+        read_study_file(
+            source, output_dir=tmp_path, inputs={source: revision}, source=edited
+        )
+
+
+def test_generated_comparison_requires_explicit_boundary(tmp_path):
+    with pytest.raises(Refused, match="design=A.*shared_through") as caught:
+        study(
+            tmp_path,
+            """recipe: [{add: {physical: {x: {}}}}]
+study:
+  vars: {design: {A: {}, B: {}}}
+  metrics: [delivered]
+  baseline: {design: A}
+""",
+        )
+    assert caught.value.refusals[0].places[0].line == 5

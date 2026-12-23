@@ -323,13 +323,15 @@ def test_save_model_writes_through_a_linked_folder(recipe, tmp_path):
     assert "A" in nm.model_document(nm.read_model(saved))["physical"]
 
 
-def test_save_model_keeps_the_record_that_the_build_writes(recipe, tmp_path, capsys):
+def test_save_model_rejects_the_record_path_before_building(recipe, tmp_path, capsys):
     record = tmp_path / "out/metro.run.json"
     argv = ["build", str(recipe), "--output-dir", str(record.parent)]
     with pytest.raises(SystemExit) as failure:
         main([*argv, "--save-model", str(record)])
-    assert failure.value.code == 1
-    assert read_run(record).status == "completed"
+    assert failure.value.code == 2
+    diagnostic = capsys.readouterr().err
+    assert "Output overlaps" in diagnostic and str(record) in diagnostic
+    assert not record.parent.exists()
 
 
 def test_save_model_checks_the_file_type_before_the_build(recipe, tmp_path, capsys):

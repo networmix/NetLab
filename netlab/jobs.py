@@ -1536,7 +1536,7 @@ def _prepare_study_model(
             and len(model.sources) == 1
             and model.sources[0].data == data
         )
-        evidence = {
+        evidence: dict[str, object] = {
             "document": document,
             "sha256": digest,
             "view_digest": view,
@@ -2079,6 +2079,7 @@ def run_jobs(
         if inputs is not None or output_parent is not None or not overwrite
         else None
     )
+    prior_submission = any(job._inputs is not None for job in normalized_rows)
     normalized, builds, refused = _prepare_jobs(
         normalized_rows,
         steps,
@@ -2094,7 +2095,7 @@ def run_jobs(
         else job
         for job, effective in zip(normalized_rows, normalized, strict=True)
     ]
-    if report is None and normalized_rows:
+    if report is None and normalized_rows and not prior_submission:
         first = normalized_rows[0]._study
         if (
             first is not None

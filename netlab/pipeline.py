@@ -7,7 +7,6 @@ import pickle
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -51,6 +50,7 @@ from .run_record import _digest, _file_inputs, _row_limit, _same_typed
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
     from netlab_topogen import Step
+    from netlab_topogen._add import Origins
     from netlab_topogen._recipe import _StepRecord
 
     from .jobs import _OutputCheck
@@ -230,7 +230,7 @@ class _RecipePrefix:
     model: Model
     steps: tuple[_StepRecord, ...]
     places: tuple[Place, ...]
-    origins: object
+    origins: Origins | None
     names: dict[str, str]
     model_inputs: tuple[dict, ...]
 
@@ -351,7 +351,7 @@ def _build_document(
     limit = _row_limit(job.max_rows)
     binding = job._inputs
     report = None
-    origins = None
+    origins: Origins | None = None
     start_digest: str | None = None
 
     def prepare_start() -> Model:
@@ -407,7 +407,7 @@ def _build_document(
                 model,
                 tuple(step.copy() for step in trace),
                 places,
-                deepcopy(origins),
+                origins.copy() if origins else None,
                 names.copy(),
                 tuple(fact for fact in inputs if fact["kind"] == "model"),
             )
@@ -427,7 +427,8 @@ def _build_document(
                     assert binding is not None
                     binding.read(start)
                 start_model, prefix = [resume.model], resume.steps
-                places, origins = resume.places, resume.origins
+                places = resume.places
+                origins = resume.origins.copy() if resume.origins else None
                 previous = model_document(resume.model) if places else None
                 names.update(resume.names)
                 inputs.extend(resume.model_inputs)
@@ -447,7 +448,7 @@ def _build_document(
                 steps=tracked,
                 start=start_model.pop(),
                 prefix=prefix,
-                origins=cast(Origins | None, origins),
+                origins=origins,
                 checkpoint=checkpoint if checkpoints else None,
             )
             if job._study is not None and not preview_model:
@@ -640,14 +641,11 @@ def _build_request(
     if isinstance(recipe, Path):
         from .study_file import _fail, read_study_file
 
-        data = (
-            binding.read(recipe) if source is None else binding.overlay(recipe, source)
-        )
         file = read_study_file(
             recipe,
             output_dir=job.output.parent,
             steps=defined,
-            source=data,
+            source=source,
             max_rows=job.max_rows,
             _binding=binding,
             _facts=facts,
@@ -674,7 +672,7 @@ def _build_request(
             recipe_file = {
                 "kind": "recipe",
                 "path": str(recipe),
-                "sha256": _digest(data),
+                "sha256": file.sha256,
             }
             facts[:] = [recipe_file, *_declared_files(replace(job, recipe=()))]
             job = replace(job, recipe=row.recipe, _document=file.document)

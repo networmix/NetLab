@@ -2161,18 +2161,15 @@ def plan_view(plan: StudyPlan) -> dict:
             }
             for job in plan.rows
         },
-        "readings": {
-            key: report[key]
-            for key in (
-                "placement",
-                "failure_study",
-                "max_scale",
-                "max_scale_study",
-                "loss_over_time",
-                "time_study",
-            )
-            if key in report
-        },
+        "readings": _items(
+            report,
+            "placement",
+            "failure_study",
+            "max_scale",
+            "max_scale_study",
+            "loss_over_time",
+            "time_study",
+        ),
         "metrics": list(report["metrics"]),
     }
 

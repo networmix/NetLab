@@ -6,6 +6,9 @@
   `study` sections. Write the start at the root and use `add` for later
   declarations. The recipe wrapper and `check --recipe` have been removed.
   Runs and plans retain the study source and its typed coordinates.
+  Opening a plan with source grants checks the study revision.
+  Directory runs compare each study separately and check output paths
+  across all files before starting.
 
 ### Added
 

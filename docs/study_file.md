@@ -39,6 +39,15 @@ at publication. The resulting batch includes a plan when metrics are selected.
 Pass the same grants to the executor. Supply edited bytes as `source=` for
 a preview under the original file name.
 
+The CLI writes `NAME.plan.json` beside the run records for each source with
+metrics. In a directory, each study uses its own grid. The JSON reply then
+contains `data.rows` and `data.studies`. For one file, read `data.plan` and
+the optional `data.comparison`. Without a baseline each completed row
+contains its own `readings`. Keep the CLI's plan digest independently.
+Use `read_plan(path, inputs=paths, expected_sha256=digest)` with the study
+and its dependencies to check the plan and the captured study revision.
+With no grants or digest, `read_plan(path)` inspects only the saved structure.
+
 ## Declarations and steps
 
 Write the starting model at the root. The optional `recipe` is a nonempty

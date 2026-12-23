@@ -82,6 +82,8 @@ class _Diagnostic:
         (result,) = issues_view((self.issue,))
         if self.job is not None:
             result["row"] = self.job.row
+            if self.job._study is not None:
+                result["coordinates"] = dict(self.job.coordinates)
             if self.job.time_seed is not None:
                 result["seed"] = str(self.job.time_seed)
         if self.question is not None:
@@ -245,12 +247,10 @@ def _save_model(target: _AtomicTarget, run: Run) -> None:
 def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     from netlab_model import Refused
 
-    from .jobs import ModelJob, run_jobs
+    from .jobs import ModelJob, _check_paths
     from .pipeline import InputError, preview
     from .results import TimeSelection
-    from .run_record import PublicationError
     from .study_file import read_study_file
-    from .views import run_view, summary_text, summary_view
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -265,13 +265,19 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error("--save-model requires a single recipe file")
     paths = _model_inputs(source, directory=directory)
     grants = (*paths, *args.input) if args.input else None
-    jobs = []
+    jobs: list[ModelJob] = []
+    groups = []
+    plans = []
+    dependencies = set(paths)
     for path in paths:
+        offset = len(jobs)
         try:
             file = read_study_file(
                 path, output_dir=args.output_dir, inputs=grants, max_rows=args.max_rows
             )
             expanded = list(file.jobs)
+            if file.settings.get("metrics"):
+                plans.append(args.output_dir / f"{path.stem}.plan.json")
         except Refused as error:
             if any(issue.rule == "input-access" for issue in error.refusals):
                 return _file_error(error, path)
@@ -306,6 +312,7 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
                         else job.time_outputs,
                     )
                 )
+        groups.append((path, jobs[offset:]))
     if build and args.save_model is not None and len(jobs) != 1:
         args.parser.error("--save-model requires a single row")
     saved = (
@@ -333,6 +340,58 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
                     for issue in error.issues
                 ],
             )
+
+    if plans or saved is not None:
+        from .inputs import _Inputs
+        from .pipeline import _map_recipe_files, builtin_steps
+
+        def remember(_index, _key, value):
+            dependencies.add(Path(value))
+            return value
+
+        steps = builtin_steps()
+        for job in jobs:
+            if not isinstance(job.recipe, Path):
+                _map_recipe_files(job.recipe, steps, remember)
+        _check_paths(
+            dependencies,
+            [*(job.output for job in jobs), *plans, *([saved.path] if saved else [])],
+            locate_source=_Inputs.from_paths(grants).location
+            if grants is not None
+            else None,
+        )
+    if not directory or not plans:
+        return _run_files(args, _machine, source, jobs, grants, saved)
+
+    # A study plan describes a single grid. Keep directory-wide preflight,
+    # then compare each file against its own baseline and selection.
+    rows, studies, issues, lines = [], [], [], []
+    code = 0
+    for path, group in groups:
+        reply = _run_files(args, _machine, path, group, grants, None)
+        code = max(code, reply.code)
+        issues.extend(reply.issues)
+        lines.append(reply.text)
+        if reply.data:
+            rows.extend(reply.data["rows"])
+            if "plan" in reply.data:
+                studies.append({k: v for k, v in reply.data.items() if k != "rows"})
+        if reply.code == 130:
+            break
+    return _Reply(code, {"rows": rows, "studies": studies}, issues, "\n".join(lines))
+
+
+def _run_files(
+    args: argparse.Namespace,
+    _machine: bool,
+    source: Path,
+    jobs: list[ModelJob],
+    grants: tuple[Path, ...] | None,
+    saved: _AtomicTarget | None,
+) -> _Reply:
+    from .jobs import run_jobs
+    from .run_record import PublicationError
+    from .views import run_view, summary_text, summary_view
 
     published: dict[str, str | None] = {}
     progress = _progress(jobs)
@@ -398,13 +457,19 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
             rendered.append(
                 {**run_view(run), "summary": summary, "output": str(job.output)}
             )
-        if plan is not None and "axis" not in plan.report and run.status == "completed":
+        if (
+            _machine
+            and plan is not None
+            and "axis" not in plan.report
+            and run.status == "completed"
+        ):
             from .study import measure
-            from .views import json_value
+            from .views import _measurement_view
 
-            values = measure(run, report=plan.report)
-            if _machine:
-                rendered[-1]["readings"] = json_value(values)
+            rendered[-1]["readings"] = {
+                metric: _measurement_view(metric, value)
+                for metric, value in measure(run, report=plan.report).items()
+            }
         lines.append(f"{summary_text(summary)}\n  {job.output}")
     data: dict[str, Any] = {"rows": rendered}
     if plan is not None:
@@ -416,7 +481,7 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
             comparison = compare(plan, runs)
             result = summary_view(comparison, rows=plan.rows, report=plan.report)
             data["summary"] = result
-            if _machine and "axis" in plan.report:
+            if _machine:
                 data["comparison"] = comparison_view(comparison, plan=plan)
             lines.append(summary_text(result))
     return _Reply(int(failed or bool(issues)), data, issues, "\n".join(lines))
