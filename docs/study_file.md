@@ -118,7 +118,11 @@ Generated pairs require an explicit `shared_through`. Write
 may differ. This corresponds to `shared_through=None` in Python. Otherwise
 name the last shared step. It must occur exactly once. The word `start`
 is reserved here. To require a custom step named `start` as well, use
-`shared_through: {step: start}`.
+`shared_through: {step: start}`. During `check`, `run` and `build`, NetLab
+compares the start and every shared step as soon as both rows of a pair
+are built. A row can start solving while its counterpart is still building.
+The first mismatch stops the run. Previously published rows remain on disk,
+and the command does not write a new plan.
 
 A sweep can omit the baseline to measure
 each row separately. Use `report_for(model)` with a completed model to

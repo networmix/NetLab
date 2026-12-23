@@ -1598,6 +1598,16 @@ def _execute_jobs(
     from .pipeline import _shared_prefixes
     from .plan import _forget_model, _remember_model
 
+    pairs = None
+    if (
+        preparation is not None
+        and "shared_through" in preparation.report
+        and all(j._study is not None for j in ready)
+    ):
+        from .study_file import _FilePairs
+
+        pairs = _FilePairs(preparation.report)
+
     shared = _shared_prefixes(ready, builds)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
@@ -1863,6 +1873,10 @@ def _execute_jobs(
                         if preparation is not None:
                             _remember_model(preparation, job, prepared)
                         emit(JobEvent("finished", job.row, "build", "completed"))
+                        if pairs is not None:
+                            from .study import _trace_from_steps
+
+                            pairs.check(job, _trace_from_steps(trace))
                         submit(
                             replace(job, model=document),
                             build,

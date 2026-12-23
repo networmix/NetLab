@@ -301,6 +301,16 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
     )
 
 
+def _pair_key(coordinates: Mapping[str, Coordinate], axis: str):
+    variant = _coordinate(coordinates[axis], axis)
+    unswept = tuple(
+        _coordinate(coordinates[name], name)
+        for name in sorted(coordinates)
+        if name != axis
+    )
+    return variant, unswept
+
+
 def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
     axes = None
     keys, points = {}, {}
@@ -322,9 +332,7 @@ def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
             raise ValueError(
                 f"Row {name!r} must have the comparison axis {axis!r} and the same finite coordinate axes as all rows"
             )
-        key = {a: _coordinate(v, a) for a, v in coordinates.items()}
-        unswept = tuple(key[a] for a in sorted(axes))
-        variant = key[axis]
+        variant, unswept = _pair_key(coordinates, axis)
         if (variant, unswept) in points:
             raise ValueError(f"Duplicate coordinate point at row {name!r}")
         points[variant, unswept] = name
@@ -1214,9 +1222,14 @@ def _check_shared_evidence(
                     prefix = steps[: matches[0] + 1]
                 evidence[name] = (start, prefix)
             if evidence[before][0] != evidence[after][0]:
-                raise ValueError("initial model digests differ")
-            if evidence[before][1] != evidence[after][1]:
-                raise ValueError(f"shared steps differ through {boundary!r}")
+                raise ValueError("initial model digests differ at start")
+            left, right = evidence[before][1], evidence[after][1]
+            for i, (a, b) in enumerate(zip(left, right, strict=True), 1):
+                if a != b:
+                    step = repr(a[0]) if a[0] == b[0] else f"{a[0]!r} vs {b[0]!r}"
+                    raise ValueError(
+                        f"shared steps differ through {boundary!r} at step {i} ({step})"
+                    )
         except ValueError as error:
             raise ValueError(f"Rows {before!r} and {after!r}: {error}") from error
 

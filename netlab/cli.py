@@ -409,6 +409,8 @@ def _run_files(
     grants: tuple[Path, ...] | None,
     saved: _AtomicTarget | None,
 ) -> _Reply:
+    from netlab_model import Refused
+
     from .jobs import run_jobs
     from .run_record import PublicationError
     from .views import summary_text, summary_view
@@ -444,6 +446,8 @@ def _run_files(
             inputs=grants,
             on_event=on_event,
         )
+    except Refused as error:
+        return replace(_file_error(error, source), data=committed())
     except KeyboardInterrupt:
         return _problem(130, "interrupted", "Interrupted", data=committed())
     except (OSError, PublicationError) as error:
@@ -543,7 +547,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .pipeline import InputError, preview
     from .run_record import _digest
     from .study import _same_model_rows
-    from .study_file import _label, read_study_file
+    from .study_file import _FilePairs, _label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
 
@@ -557,11 +561,18 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
         file = read_study_file(
             source, output_dir=Path(), inputs=grants, max_rows=args.max_rows
         )
+        pairs = (
+            _FilePairs(file.settings)
+            if "shared_through" in file.settings and "metrics" in file.settings
+            else None
+        )
         for job in file.jobs:
             model = preview(
                 job, build_timeout=args.deadline, inputs=grants, _traces=traces
             )
             if trace := traces.pop(job.row, None):
+                if pairs is not None:
+                    pairs.check(job, trace)
                 digests[job.row] = trace[1][-1][1]
             elif job.coordinates:
                 digests[job.row] = _digest(write_model(model, compact=True).encode())

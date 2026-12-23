@@ -161,7 +161,9 @@ questions from the completed models. Its plan records the selected names,
 the source digest, coordinates and settings. The command prints the plan's
 SHA-256 for reopening it. A baseline requests a comparison. Declare
 `shared_through` for a generated pair. Name the last common step or use
-`shared_through: start` to share only the starting model. The [study summary](study_file.md) names
+`shared_through: start` to share only the starting model. NetLab checks
+the boundary as each pair becomes available. A mismatch stops the run and
+keeps already published records. The [study summary](study_file.md) names
 rows with identical models in each `Same model` line.
 The comparison is descriptive unless the file declares claims.
 

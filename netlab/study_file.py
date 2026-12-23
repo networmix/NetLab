@@ -40,10 +40,13 @@ from .study import (
     _REQUIRED,
     _STUDY,
     StudyReport,
+    _check_shared_evidence,
     _coordinate,
     _levels,
     _names,
+    _pair_key,
     _probability,
+    _Trace,
     _validate,
 )
 
@@ -495,16 +498,53 @@ def _expansion(start: object, recipe: object) -> str:
     )
 
 
+class _FilePairs:
+    """Check each pair on its second build, in either completion order."""
+
+    def __init__(self, settings: Mapping):
+        self.axis = settings["axis"]
+        self.baseline = _coordinate(settings["baseline"], self.axis)
+        self.boundary = settings["shared_through"]
+        self.bases: dict[tuple, str] = {}
+        self.waiting: dict[tuple, list[str]] = {}
+        self.traces: dict[str, _Trace] = {}
+
+    def check(self, job: ModelJob, trace: _Trace) -> None:
+        point, group = _pair_key(job.coordinates, self.axis)
+        self.traces[job.row] = trace
+        if point == self.baseline:
+            base = self.bases[group] = job.row
+            variants = self.waiting.pop(group, [])
+        elif group in self.bases:
+            base = self.bases[group]
+            variants = [job.row]
+        else:
+            self.waiting.setdefault(group, []).append(job.row)
+            return
+        try:
+            _check_shared_evidence(
+                self.traces, ((base, name) for name in variants), self.boundary
+            )
+        except ValueError as exc:
+            _fail(_study_document(job), str(exc), ("study", "shared_through"))
+        for name in variants:
+            del self.traces[name]
+
+
+def _study_document(job: ModelJob) -> Document:
+    if job._document is not None:
+        return job._document
+    assert job._inputs is not None and job._study is not None
+    path = Path(job._study["path"])
+    return read_document(job._inputs.read(path), name=str(path))
+
+
 def _model_report(job: ModelJob, model: Model) -> dict | None:
     if job._study is None or "metrics" not in job._study["settings"]:
         return None
     from .plan import _read_report, _report_record
 
-    doc = job._document
-    if doc is None:
-        assert job._inputs is not None
-        path = Path(job._study["path"])
-        doc = read_document(job._inputs.read(path), name=str(path))
+    doc = _study_document(job)
     report = _resolve_report(doc, _read_report(job._study["settings"]), model)
     assert report is not None
     return _report_record(report)

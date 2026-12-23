@@ -807,6 +807,89 @@ def test_only_start_shared(tmp_path, capsys):
     ]
 
 
+@pytest.mark.parametrize("varied_start", [False, True])
+def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
+    source = tmp_path / "pairs.yaml"
+    source.write_text(_generated(varied_start) + "  shared_through: add\n")
+    for cmd in ("check", "run", "build"):
+        args = ["--deadline", 15] if cmd == "check" else ["--output-dir", tmp_path]
+        with pytest.raises(SystemExit) as exc:
+            main([cmd, str(source), *map(str, args), "--json"])
+        assert exc.value.code == 2
+        reply = json.loads(capsys.readouterr().out)
+        issue = reply["issues"][0]
+        assert issue["places"][0]["key_path"] == ["study", "shared_through"]
+        for label in ("pairs-1", "pairs-2", "start" if varied_start else "add"):
+            assert label in issue["message"]
+        if cmd != "check":
+            assert [r["row"] for r in reply["data"]["rows"]] == ["pairs-1"]
+            assert read_run(tmp_path / "pairs-1.run.json").status == "completed"
+    assert [p.name for p in tmp_path.glob("*.run.json")] == ["pairs-1.run.json"]
+    assert not list(tmp_path.glob("*.plan.json"))
+
+
+@pytest.mark.parametrize("baseline", ["A", "C"])
+def test_late_mismatch_stops_at_first_ready_pair(tmp_path, baseline):
+    text = (
+        _generated()
+        .replace(
+            "cap: [8, 10, 16]",
+            "design: {A: {cap: 8}, B: {cap: 8}, C: {cap: 10}, D: {cap: 12}}",
+        )
+        .replace("baseline: {cap: 8}", f"baseline: {{design: {baseline}}}")
+    )
+    file = study(tmp_path, text + "  shared_through: add\n")
+    jobs = list(file.jobs)
+    events = []
+    with pytest.raises(Refused, match="input-.*input-.*'add'") as caught:
+        run_jobs(jobs, processes=1, on_event=events.append)
+    assert caught.value.refusals[0].places[0].key_path == ("study", "shared_through")
+    assert [e.row for e in events if e.kind == "finished" and e.stage == "build"] == [
+        "input-1",
+        "input-2",
+        "input-3",
+    ]
+    assert [e.row for e in events if e.kind == "published"] == ["input-1", "input-2"]
+    assert not any(e.stage == "solve" and e.row == "input-3" for e in events)
+    for job in jobs[:2]:
+        assert read_run(job.output).status == "completed"
+    assert not any(job.output.exists() for job in jobs[2:])
+
+
+def _await_first_row(model, *, cap, first):
+    from time import monotonic, sleep
+
+    if cap == 10:
+        deadline = monotonic() + 8
+        while not Path(first).exists():
+            if monotonic() >= deadline:
+                raise ValueError("the first solve was blocked by the second build")
+            sleep(0.01)
+    return model
+
+
+def test_solve_overlaps_another_build(tmp_path):
+    from netlab_topogen import add
+
+    first = tmp_path / "input-1.run.json"
+    text = _generated().replace(
+        "}]\nstudy:",
+        "}, {observe: {cap: $cap, first: '" + str(first) + "'}}]\nstudy:",
+    )
+    file = study(
+        tmp_path,
+        text + "  shared_through: start\n",
+        steps={"add": add, "observe": Step(_await_first_row)},
+    )
+    events = []
+    batch = run_jobs(file.jobs, steps=file.steps, processes=2, on_event=events.append)
+    assert all(batch[j.row].status == "completed" for j in file.jobs)
+    order = [(e.row, e.kind, e.stage) for e in events]
+    assert order.index(("input-1", "published", None)) < order.index(
+        ("input-3", "finished", "build")
+    )
+
+
 def test_same_model_groups_and_summary(tmp_path, capsys):
     from netlab.views import summary_text
 
@@ -854,6 +937,20 @@ def test_axis_typo_before_start_validation(tmp_path):
     with pytest.raises(Refused, match=r"\$cpa") as caught:
         next(study(tmp_path, text).jobs)
     assert caught.value.refusals[0].places[0].key_path == ("study", "vars", "cpa")
+
+
+def test_first_difference_before_named_step(tmp_path):
+    from netlab_topogen import add
+
+    text = _generated().replace(
+        "}]\nstudy:", "}, {finish: {physical: {x: {}}}}]\nstudy:"
+    )
+    file = study(
+        tmp_path, text + "  shared_through: finish\n", steps={"add": add, "finish": add}
+    )
+    with pytest.raises(Refused, match="through 'finish'.*step 1.*'add'"):
+        run_jobs(file.jobs, steps=file.steps)
+    assert [p.name for p in tmp_path.glob("*.run.json")] == ["input-1.run.json"]
 
 
 def test_literal_step_named_start(tmp_path):
