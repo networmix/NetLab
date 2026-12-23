@@ -35,6 +35,7 @@ help:
 	@echo "  make lint          - Run only linting (non-mutating: ruff + pyright)"
 	@echo "  make format        - Auto-format code with ruff"
 	@echo "  make test          - Run tests with coverage"
+	@echo "  make test PART=2/3 - Run the second of three parts of the tests"
 	@echo "  make qt            - Run quick tests only (exclude benchmark)"
 	@echo ""
 	@echo "Build & Package:"
@@ -102,9 +103,11 @@ check-ci:
 
 lint:
 	@echo "🧹 Running linting checks (non-mutating)..."
-	@$(RUFF) format --check .
-	@$(RUFF) check .
-	@$(PYTHON) -m pyright
+	@status=0; \
+	$(RUFF) format --check . || status=1; \
+	$(RUFF) check . || status=1; \
+	$(PYTHON) -m pyright || status=1; \
+	exit $$status
 
 format:
 	@echo "✨ Auto-formatting code..."
@@ -112,7 +115,7 @@ format:
 
 test:
 	@echo "🧪 Running tests with coverage..."
-	@$(PYTEST)
+	@files=$$($(if $(PART),$(PYTHON) dev/suite_parts.py files $(PART),:)) && $(PYTEST) $$files
 
 qt:
 	@echo "⚡ Running quick tests only (exclude benchmark)..."

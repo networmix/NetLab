@@ -85,3 +85,23 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   distribution and `SHA256SUMS`, matching `.github/workflows/publish.yml`; the workflow already enforces the three
   assets, and maintainers need the preparation instructions before their next release.
 - **Dense fabrics with every node shown**. For a complete bipartite graph without declared tiers, check straight links between neighbouring columns that keep the node order, so that opening all nodes of a dense fabric does not draw false connections.
+- **Memory limit for concurrent jobs**. A user wants the largest `--jobs` that does not make the machine swap. Only
+  `--jobs` and the number of ready rows or records limit the workers (`_execute_jobs` in `netlab/jobs.py`,
+  `_read_comparison_files` in `netlab/study.py`), and nothing reads free memory. Twenty DC–BB designs with 1,000 failure
+  draws each peaked at 14.5 GiB with `--jobs 6`. The default of 1 is safe. A limit needs an estimate per row, for
+  example from the first finished rows, and a reserve for the system.
+- **Documentation of `netlab screens`**. A user wants to script the study, table and case data that the workspace shows,
+  including CSV. The command exists (`netlab/cli.py`), but neither [the command guide](cli.md) nor the changelog
+  mentions it. First decide whether its request and answer formats are public. The guide must also say that CSV writes
+  names unchanged, so a spreadsheet can read a name that starts with `=` as a formula.
+- **Loss after an outage ends, by router**. A user wants the map of a time run to show which routers still forward by an
+  old table after the link is back. The record holds only the last table update of the run and the tables at moments
+  chosen in advance, so the map says `Forwarding updates by router were not recorded` (`netlab/_screen_case.py`).
+  NetLab-Sim and NetLab-Model must first publish the update times of each router.
+- **Physical routes without coordinates**. A user wants to see which links share a duct or building in a model that has
+  no coordinates. The map then draws rows of nodes and names physical objects only as text in the cards.
+  Worth doing if users keep such models and the text is not enough.
+- **Variants of a running study**. A user wants to compare variants before the last row finishes. `_start_study` in
+  `netlab_ui/workspace.py` queues rows without their coordinates, so until the plan is published a study with a
+  baseline shows all its variants as one, named `None`, with their readings mixed. The coordinates are known when the
+  rows are listed (`study_rows`) and can go with them.

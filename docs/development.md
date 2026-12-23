@@ -34,12 +34,40 @@ changes. For an editable verification install, replace the last pip
 command with `python -m pip install -r dev/requirements-ci.txt -e '.[dev,sim]'`.
 `make dev` assumes that pip can already resolve compatible sibling packages.
 
-[CI](../.github/workflows/python-test.yml) builds the package from the
-checkout and runs the UI tests against the installed wheel. See also the [fixture inventory](../tests/data/README.md)
+See also the [fixture inventory](../tests/data/README.md)
 and [metric verification guide](../dev/METRICS_VERIFICATION.md).
 
 To set up pre-commit hooks, run `python -m pre_commit install --install-hooks`.
 In Superset, the Run button executes `make check-ci`.
+
+## What CI runs
+
+[CI](../.github/workflows/python-test.yml) builds the packages once for each
+Python version. These jobs then install them and run at the same time, and a
+failed job does not stop the others:
+
+- lint and types;
+- three parts of the tests, with coverage;
+- the archives, live metrics and UI tests against the installed wheel;
+- the UI in Chromium, on Python 3.12 only.
+
+The last job, "All checks", passes only if every other job succeeded. For each
+Python version it also compares the results with the list of all collected
+tests: each test must have passed in exactly one job, on that version. A
+skipped test or an expected failure does not count. The job prints the
+coverage of the three parts together.
+
+`make test PART=2/3` runs the second part. The parts are made of whole test
+files: [suite_parts.py](../dev/suite_parts.py) takes the files from the longest
+to the shortest and gives each to the part that is shortest so far. The times
+are in [suite_times.json](../dev/suite_times.json). A file that is not there
+counts as an average one, so a new file needs no entry. When the parts drift
+apart, download the `results-3.13-part-*` artifacts of a CI run and update the
+times from them:
+
+```bash
+python dev/suite_parts.py times results-3.13-part-*/junit.xml
+```
 
 ## Check local engine and generator changes
 
