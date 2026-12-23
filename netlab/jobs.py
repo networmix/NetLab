@@ -102,9 +102,20 @@ class ModelJob:
     build_input_files: tuple[Mapping[str, object], ...] = ()
     time_seed: int | None = None
     max_rows: int | None = None
+    _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
+    _study: dict | None = field(default=None, kw_only=True, repr=False)
+    _document: Any = field(default=None, kw_only=True, repr=False, compare=False)
     _inputs: _Inputs | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
+
+    def _study_fact(self) -> dict:
+        assert self._study is not None
+        return {
+            "kind": "study",
+            "path": self._study["path"],
+            "sha256": self._study["sha256"],
+        }
 
 
 _Stage = Literal["build", "solve"]
@@ -156,6 +167,7 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
     return {
         "row": job.row,
         "coordinates": dict(job.coordinates),
+        **({"study": deepcopy(job._study)} if job._study is not None else {}),
         "status": status,
         "duration": duration,
         "settings": {
@@ -461,7 +473,8 @@ def _run_job(
                 "sha256": document_digest,
                 "view_digest": digest,
             },
-            input_files=source_files,
+            input_files=([job._study_fact()] if job._study is not None else [])
+            + source_files,
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
@@ -868,6 +881,8 @@ def _available_cpus() -> int:
 
 
 def _source_paths(job: ModelJob) -> Iterable[tuple[Path, tuple[str, ...]]]:
+    if job._study is not None:
+        yield Path(job._study["path"]), ("study",)
     for field_name in ("model", "libraries", "results"):
         value = getattr(job, field_name)
         if isinstance(value, Path):
@@ -1022,7 +1037,15 @@ def _normalize_job(
     job: ModelJob, default_workers: int
 ) -> tuple[ModelJob, _JobRecord | None]:
     start = job.model if isinstance(job.model, Path) else {}
-    clean = ModelJob(job.row, start, job.output, recipe=job.recipe, _inputs=job._inputs)
+    clean = ModelJob(
+        job.row,
+        start,
+        job.output,
+        recipe=job.recipe,
+        _inputs=job._inputs,
+        _study=deepcopy(job._study),
+        _document=job._document,
+    )
     prefix = f"Row {job.row!r}"
     errors = {}
     for name in (
@@ -1298,6 +1321,17 @@ def _solve_and_seal(
             places or {},
             generated=checked is not None,
         )
+    if job._document is not None:
+        from .study_file import _locate
+
+        _locate(
+            job._document,
+            job,
+            [
+                *record["issues"],
+                *(issue for item in record["questions"] for issue in item["issues"]),
+            ],
+        )
     try:
         _with_prepared_model(record, expected)
     except PublicationError as error:
@@ -1322,6 +1356,7 @@ def _publish(
     if worker_sealed and (
         record["row"] != job.row
         or not _same_typed(record["coordinates"], dict(job.coordinates))
+        or not _same_typed(record.get("study"), job._study)
     ):
         raise PublicationError(
             f"Worker result for row {job.row!r} does not match its row and coordinates"
@@ -1506,6 +1541,10 @@ def _prepare_study_model(
             "sha256": digest,
             "view_digest": view,
         }
+        if job._study is not None:
+            from .study_file import _model_report
+
+            evidence["report"] = _model_report(job, model)
         return evidence, files if same_source else None
     except Exception as error:
         return _finish_worker_record(
@@ -1720,6 +1759,9 @@ def _execute_jobs(
                             "sha256": digest,
                             "view_digest": view,
                         }
+                        if preparation is not None and "report" in evidence:
+                            prepared["report"] = evidence.get("report")
+                        evidence.pop("report", None)
                         reason = _refuse_changed_study_model(
                             job, digest, view, duration or 0.0
                         )
@@ -2011,6 +2053,27 @@ def run_jobs(
         input_max_bytes=input_max_bytes,
         output_check=output_check,
     )
+    normalized_rows = [
+        effective
+        if isinstance(job.recipe, Path) and effective._study is not None
+        else job
+        for job, effective in zip(normalized_rows, normalized, strict=True)
+    ]
+    if report is None and normalized_rows:
+        first = normalized_rows[0]._study
+        if (
+            first is not None
+            and "metrics" in first["settings"]
+            and all(
+                j._study is not None
+                and _same_typed(j._study["settings"], first["settings"])
+                and j._study_fact() == normalized_rows[0]._study_fact()
+                for j in normalized_rows
+            )
+        ):
+            from .plan import _read_report
+
+            report = _read_report(first["settings"])
     targets = (
         {job.row: output_check.targets[job.output] for job in normalized}
         if output_check is not None

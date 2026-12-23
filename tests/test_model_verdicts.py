@@ -502,8 +502,8 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
     }
     (tmp_path / "drawn.yaml").write_text(yaml.safe_dump(document))
     (tmp_path / "metro.yaml").write_text("physical: {M1: {attrs.kind: metro}}\n")
-    (tmp_path / "drawn.recipe.yaml").write_text(
-        "model: drawn.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
+    (tmp_path / "drawn.yml").write_text(
+        yaml.safe_dump(document) + "recipe:\n  - geography: {file: metro.yaml}\n"
     )
     empty = "no BAC: Failure study has no positively weighted cases"
     lines = [
@@ -521,7 +521,7 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
         f"  {tmp_path / 'run' / 'drawn.run.json'}",
     ]
     built = tmp_path / "build"
-    main(["build", str(tmp_path / "drawn.recipe.yaml"), "--output-dir", str(built)])
+    main(["build", str(tmp_path / "drawn.yml"), "--output-dir", str(built)])
     assert capsys.readouterr().out.splitlines() == [
         *lines,
         f"  {built / 'drawn.run.json'}",

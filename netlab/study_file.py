@@ -25,7 +25,7 @@ from netlab_model import (
 )
 from netlab_topogen import Step, add
 
-from .inputs import _AccessError, _Grant, _Inputs, _located
+from .inputs import _AccessError, _Fact, _Grant, _Inputs, _located
 from .jobs import Coordinate, ModelJob, _plain
 from .pipeline import (
     InputError,
@@ -44,7 +44,7 @@ from .study import (
     _levels,
     _names,
     _probability,
-    readings,
+    _validate,
 )
 
 _Path = tuple[str | int | float | Index, ...]
@@ -231,7 +231,14 @@ def _expand(
             params = _substitute(doc, path, params, values)
         for key in steps[name].files:
             if key in params and (not isinstance(params[key], str) or not params[key]):
-                _fail(doc, f"Expected a path for {key}", (*path, key))
+                from .pipeline import _bad_entry
+
+                raise _bad_entry(
+                    i,
+                    name,
+                    f"parameter {key!r} requires a path",
+                    _place(doc, (*path, key)),
+                )
         if steps[name] is add and "file" in params and len(params) > 1:
             _fail(doc, "add file cannot be combined with sections", (*path, "file"))
         entries.append({name: params})
@@ -241,9 +248,26 @@ def _expand(
         try:
             return str(binding.require(target))
         except _AccessError as exc:
-            _fail(
-                doc, str(exc), ("recipe", Index(index), next(iter(recipe[index])), key)
-            )
+            raise Refused(
+                (
+                    Refusal(
+                        "input-access",
+                        str(exc),
+                        (
+                            _place(
+                                doc,
+                                (
+                                    "recipe",
+                                    Index(index),
+                                    next(iter(recipe[index])),
+                                    key,
+                                ),
+                            ),
+                            Place(str(target), 1, 1),
+                        ),
+                    ),
+                )
+            ) from exc
 
     return start, _map_recipe_files(entries, steps, reference)
 
@@ -310,16 +334,8 @@ def _settings(
             return settings, {
                 k: settings[k] for k in ("outputs", "time_outputs") if k in settings
             }
-        # Only the names need the finished model. Validate the rest and request
-        # the data the solver must retain before it runs.
-        request = dict(settings)
-        for kind, study_key in _STUDY.items():
-            if study_key in request or any(kind in _REQUIRED[m] for m in metrics):
-                request.setdefault(kind, "<automatic>")
-            if any(study_key in _REQUIRED[m] for m in metrics):
-                request.setdefault(study_key, "<automatic>")
         try:
-            selected = readings(cast(StudyReport, request))
+            selected, _ = _validate(cast(StudyReport, settings), automatic=True)
         except ValueError as exc:
             related = formal or (
                 ["shared_through"]
@@ -374,84 +390,115 @@ class StudyFile:
                 source=self._source if isinstance(job.model, Path) else None,
             )
         except InputError as error:
-            for issue in error.issues:
-                if job.coordinates:
-                    issue["message"] = (
-                        f"{_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
-                    )
-                for place in issue.get("places", ()):
-                    if place["source"] in (
-                        "<recipe>",
-                        "<records#1>",
-                        f"<job:{job.row}>",
-                    ):
-                        path = tuple(
-                            Index(k["position"]) if isinstance(k, dict) else k
-                            for k in place["key_path"]
-                        )
-                        place.update(_plain(_place(self.document, path)))
+            _locate(self.document, job, error.issues)
             raise InputError(error.issues) from error
 
     def report_for(self, model: Model) -> StudyReport | None:
         """Resolve omitted question and failure names on a finished model."""
-        if "metrics" not in self.settings:
-            return None
-        report = dict(self.settings)
-        questions = model.questions
-        failures = model.question_studies
-        required = {key for m in report.get("metrics", ()) for key in _REQUIRED[m]}
-        for kind, field in _STUDY.items():
-            if kind not in required and kind not in report and field not in report:
-                continue
-            candidates = {}
-            types = questions.column("type")
-            for i, name in enumerate(questions.addresses):
-                if types.state[i] != State.STATED or types.value_at(i) != kind:
-                    continue
-                choices = (
-                    []
-                    if failures is None
-                    else [
-                        model.failures.addresses[int(j)] for j in failures.targets_at(i)
-                    ]
+        return _resolve_report(self.document, self.settings, model)
+
+
+def _locate(doc: Document, job: ModelJob, issues) -> None:
+    for issue in issues:
+        if job.coordinates and not str(issue.get("message", "")).startswith(
+            _label(job.coordinates) + ":"
+        ):
+            issue["message"] = (
+                f"{_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
+            )
+        for place in issue.get("places", ()):
+            if place["source"] in (
+                "<recipe>",
+                "<records#1>",
+                f"<job:{job.row}>",
+            ):
+                path = tuple(
+                    Index(k["position"]) if isinstance(k, dict) else k
+                    for k in place["key_path"]
                 )
-                if field in required and not choices:
-                    continue
-                candidates[name] = choices
-            if kind in report:
-                name = report[kind].removeprefix("/")
-                if name not in candidates:
-                    _fail(
-                        self.document,
-                        f"Unknown {kind} question {name!r} for these metrics",
-                        ("study", kind),
-                    )
-                candidates = {name: candidates[name]}
-            if field in report:
-                candidates = {n: v for n, v in candidates.items() if report[field] in v}
-                if not candidates:
-                    _fail(
-                        self.document,
-                        f"No matching {kind} question selects {field}={report[field]}",
-                        ("study", field),
-                    )
-            if len(candidates) != 1:
+                place.update(_plain(_place(doc, path)))
+
+
+def _expansion(start: object, recipe: object) -> str:
+    return _digest(
+        dumps([start, recipe], allow_nan=False, separators=(",", ":")).encode()
+    )
+
+
+def _model_report(job: ModelJob, model: Model) -> dict | None:
+    if job._study is None or "metrics" not in job._study["settings"]:
+        return None
+    from .plan import _read_report, _report_record
+
+    doc = job._document
+    if doc is None:
+        assert job._inputs is not None
+        path = Path(job._study["path"])
+        doc = read_document(job._inputs.read(path), name=str(path))
+    report = _resolve_report(doc, _read_report(job._study["settings"]), model)
+    assert report is not None
+    return _report_record(report)
+
+
+def _resolve_report(
+    doc: Document, settings: Mapping, model: Model
+) -> StudyReport | None:
+    if "metrics" not in settings:
+        return None
+    report = dict(settings)
+    questions = model.questions
+    failures = model.question_studies
+    required = {key for m in report.get("metrics", ()) for key in _REQUIRED[m]}
+    for kind, field in _STUDY.items():
+        if kind not in required and kind not in report and field not in report:
+            continue
+        candidates = {}
+        types = questions.column("type")
+        for i, name in enumerate(questions.addresses):
+            if types.state[i] != State.STATED or types.value_at(i) != kind:
+                continue
+            choices = (
+                []
+                if failures is None
+                else [model.failures.addresses[int(j)] for j in failures.targets_at(i)]
+            )
+            if field in required and not choices:
+                continue
+            candidates[name] = choices
+        if kind in report:
+            name = report[kind].removeprefix("/")
+            if name not in candidates:
                 _fail(
-                    self.document,
-                    f"Select one {kind} question from {list(candidates)}",
+                    doc,
+                    f"Unknown {kind} question {name!r} for these metrics",
                     ("study", kind),
                 )
-            ((question, choices),) = candidates.items()
-            report.setdefault(kind, question)
-            if field not in report and choices:
-                if len(choices) != 1:
-                    _fail(
-                        self.document,
-                        f"Select {field} from {choices}",
-                        ("study", field),
-                    )
-                report[field] = choices[0]
-        return cast(StudyReport, report)
+            candidates = {name: candidates[name]}
+        if field in report:
+            candidates = {n: v for n, v in candidates.items() if report[field] in v}
+            if not candidates:
+                _fail(
+                    doc,
+                    f"No matching {kind} question selects {field}={report[field]}",
+                    ("study", field),
+                )
+        if len(candidates) != 1:
+            _fail(
+                doc,
+                f"Select one {kind} question from {list(candidates)}",
+                ("study", kind),
+            )
+        ((question, choices),) = candidates.items()
+        report.setdefault(kind, question)
+        if field not in report and choices:
+            if len(choices) != 1:
+                _fail(
+                    doc,
+                    f"Select {field} from {choices}",
+                    ("study", field),
+                )
+            report[field] = choices[0]
+    return cast(StudyReport, report)
 
 
 def read_study_file(
@@ -462,23 +509,51 @@ def read_study_file(
     inputs: _Grant | None = None,
     input_max_bytes: int | None = None,
     max_rows: int | None = None,
+    source: bytes | None = None,
+    _binding: _Inputs | None = None,
+    _facts: list[_Fact] | None = None,
 ) -> StudyFile:
     """Capture a study and prepare its rows. Pass the same grants to the executor."""
-    binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
+    binding = _binding or _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
     try:
-        data = binding.read(path)
+        data = binding.read(path) if source is None else binding.overlay(path, source)
     except _AccessError as exc:
         raise _located(path, "input-access", str(exc)) from exc
     doc = read_document(data, name=str(path))
     root = cast(dict, doc.data())
-    definitions = {**builtin_steps(), "add": add} if steps is None else dict(steps)
+    definitions = builtin_steps() if steps is None else dict(steps)
     plain = "recipe" not in root and "study" not in root
+    if _facts is not None and isinstance(root.get("recipe"), list):
+        # Even a malformed step can name a protected input. Capture the literal
+        # paths for refusal preflight. Variables are checked after expansion.
+        def declare(index: int, key: str, arg: str) -> str:
+            if not arg.startswith("$"):
+                target = binding.require(path.parent / arg)
+                _facts.append(
+                    {
+                        "kind": "step",
+                        "step": index,
+                        "parameter": key,
+                        "path": str(target),
+                    }
+                )
+            return arg
+
+        _map_recipe_files(root["recipe"], definitions, declare)
     if "model" in root:
         _fail(doc, "Unknown model section 'model'", ("model",))
     if "recipe" in root and (
         not isinstance(root["recipe"], list) or not root["recipe"]
     ):
-        _fail(doc, "Expected a nonempty recipe list", ("recipe",))
+        raise Refused(
+            (
+                Refusal(
+                    "invalid-recipe",
+                    "Expected a nonempty recipe list",
+                    (doc.place("recipe"),),
+                ),
+            )
+        )
     recipe = root.pop("recipe", [])
     if error := _entry_error(doc, path.stem, recipe, definitions):
         raise error
@@ -486,6 +561,11 @@ def read_study_file(
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
     axes = _axes(doc, study.pop("vars", {}), defaults)
     settings, options = _settings(doc, study, axes, recipe)
+
+    from .plan import _report_record
+
+    source_settings = _report_record(cast(StudyReport, settings))
+    sha = _digest(data)
 
     def rows() -> Iterator[ModelJob]:
         for number, choices in enumerate(product(*axes.values()), 1):
@@ -529,9 +609,19 @@ def read_study_file(
                 coordinates=coordinates,
                 recipe=tuple(entries),
                 max_rows=max_rows,
+                _document=None if plain else doc,
+                _study=None
+                if plain
+                else {
+                    "path": str(path),
+                    "sha256": sha,
+                    "settings": deepcopy(source_settings),
+                    "coordinates": dict(coordinates),
+                    "expansion": _expansion(start, entries),
+                },
                 **deepcopy(options),
             )
 
     return StudyFile(
-        doc, _digest(data), definitions, settings, rows, inputs, input_max_bytes, data
+        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data
     )

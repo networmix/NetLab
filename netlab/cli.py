@@ -9,7 +9,7 @@ import math
 import os
 import sys
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
@@ -20,8 +20,6 @@ if TYPE_CHECKING:
     from .artifacts import _AtomicTarget
     from .jobs import JobEvent, ModelJob
     from .results import Issue, Run
-
-_RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
 
 
 class _Usage(Exception):
@@ -107,30 +105,33 @@ def _problem(code: int, rule: str, message: str, *, data: dict | None = None) ->
     return _Reply(code, data, [_Diagnostic({"rule": rule, "message": message})])
 
 
-def _model_inputs(source: Path, *, build: bool, directory: bool) -> list[Path]:
+def _model_inputs(source: Path, *, directory: bool) -> list[Path]:
     if not directory:
-        if build and not source.name.endswith(_RECIPE_SUFFIXES):
-            raise ValueError(f"{source}: expected a .recipe.yaml or .recipe.yml file")
         return [source]
     paths = sorted(
         path
         for path in source.iterdir()
-        if (
-            path.name.endswith(_RECIPE_SUFFIXES)
-            if build
-            else (
-                path.suffix in {".yaml", ".yml", ".json"}
-                and not path.name.endswith((*_RECIPE_SUFFIXES, ".run.json"))
-            )
-        )
+        if path.suffix in {".yaml", ".yml", ".json"}
+        and not path.name.endswith((".run.json", ".plan.json"))
         and path.is_file()
     )
     if not paths:
-        raise ValueError(f"No {'recipe' if build else 'model'} files in {source}")
+        raise ValueError(f"No model files in {source}")
     return paths
 
 
+def _file_error(error, source: Path) -> _Reply:
+    from .results import _issue
+
+    return _Reply(
+        2,
+        issues=[_Diagnostic(_issue(issue), source=source) for issue in error.refusals],
+    )
+
+
 def _source(job: ModelJob) -> Path | None:
+    if job._study is not None:
+        return Path(job._study["path"])
     path = job.recipe if isinstance(job.recipe, Path) else job.model
     return path if isinstance(path, Path) else None
 
@@ -242,10 +243,13 @@ def _save_model(target: _AtomicTarget, run: Run) -> None:
 
 
 def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from netlab_model import Refused
+
     from .jobs import ModelJob, run_jobs
     from .pipeline import InputError, preview
     from .results import TimeSelection
     from .run_record import PublicationError
+    from .study_file import read_study_file
     from .views import run_view, summary_text, summary_view
 
     build = args.command == "build"
@@ -259,26 +263,51 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error("--seeds requires distinct non-negative integers")
     if build and args.save_model is not None and directory:
         args.parser.error("--save-model requires a single recipe file")
-    paths = _model_inputs(source, build=build, directory=directory)
+    paths = _model_inputs(source, directory=directory)
+    grants = (*paths, *args.input) if args.input else None
     jobs = []
     for path in paths:
-        stem = path.stem.removesuffix(".recipe") if build else path.stem
-        for seed in seeds or (None,):
-            row = stem if seed is None else f"{stem}__seed{seed}"
-            jobs.append(
-                ModelJob(
-                    row=row,
-                    model={} if build else path,
-                    output=args.output_dir / f"{row}.run.json",
-                    names=() if build else tuple(args.questions),
-                    timeout=args.deadline,
-                    recipe=path if build else (),
-                    coordinates={} if seed is None else {"seed": seed},
-                    time_seed=seed,
-                    max_rows=args.max_rows,
-                    time_outputs=TimeSelection(loads=True) if loads else None,
-                )
+        try:
+            file = read_study_file(
+                path, output_dir=args.output_dir, inputs=grants, max_rows=args.max_rows
             )
+            expanded = list(file.jobs)
+        except Refused as error:
+            if any(issue.rule == "input-access" for issue in error.refusals):
+                return _file_error(error, path)
+            # Keep malformed documents as refused rows alongside runnable files.
+            expanded = [
+                ModelJob(
+                    path.stem,
+                    path,
+                    args.output_dir / f"{path.stem}.run.json",
+                    recipe=path if build else (),
+                    _read_refusal=error.refusals,
+                )
+            ]
+        for job in expanded:
+            if seeds and job._study is not None:
+                args.parser.error(
+                    "--seeds requires a plain model; use study.vars for a study"
+                )
+            for seed in seeds or (None,):
+                row = job.row if seed is None else f"{job.row}__seed{seed}"
+                jobs.append(
+                    replace(
+                        job,
+                        row=row,
+                        output=args.output_dir / f"{row}.run.json",
+                        names=() if build else tuple(args.questions),
+                        timeout=args.deadline,
+                        coordinates=job.coordinates if seed is None else {"seed": seed},
+                        time_seed=seed,
+                        time_outputs=TimeSelection(loads=True)
+                        if loads
+                        else job.time_outputs,
+                    )
+                )
+    if build and args.save_model is not None and len(jobs) != 1:
+        args.parser.error("--save-model requires a single row")
     saved = (
         _new_model_file(args.save_model)
         if build and args.save_model is not None
@@ -332,8 +361,8 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         batch = run_jobs(
             jobs,
             processes=args.jobs,
-            build_timeout=args.deadline if build else None,
-            inputs=(*paths, *args.input) if build and args.input else None,
+            build_timeout=args.deadline,
+            inputs=grants,
             on_event=on_event,
         )
     except KeyboardInterrupt:
@@ -341,55 +370,93 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     except (OSError, PublicationError) as error:
         return _problem(1, "publication", str(error), data=committed())
 
-    issues = [
-        issue
-        for job in jobs
-        for issue in _row_diagnostics(job, batch[job.row], include_windows=True)
-    ]
-    failed = bool(issues) or any(row.status != "completed" for row in batch.values())
-    if saved is not None:
-        try:
-            _save_model(saved, batch[jobs[0].row])
-        except ValueError as error:
-            issues.append(_Diagnostic({"rule": "save-model", "message": str(error)}))
-            failed = True
-    summaries = {job.row: summary_view(batch[job.row]) for job in jobs}
-    return _Reply(
-        int(failed),
-        {
-            "rows": [
-                {
-                    **run_view(batch[job.row]),
-                    "summary": summaries[job.row],
-                    "output": str(job.output),
-                }
-                for job in jobs
-            ]
-        },
-        issues,
-        "\n".join(
-            f"{summary_text(summaries[job.row])}\n  {job.output}" for job in jobs
-        ),
-    )
+    from .plan import write_plan
+    from .study import compare
+    from .views import comparison_view, plan_view
+
+    issues = []
+    rendered = []
+    lines = []
+    failed = False
+    plan = batch.study
+    runs = {}
+    for job in jobs:
+        run = batch[job.row]
+        if plan is not None:
+            runs[job.row] = run
+        issues.extend(_row_diagnostics(job, run, include_windows=True))
+        failed |= run.status != "completed"
+        if saved is not None:
+            try:
+                _save_model(saved, run)
+            except ValueError as error:
+                issues.append(
+                    _Diagnostic({"rule": "save-model", "message": str(error)})
+                )
+        summary = summary_view(run)
+        if _machine:
+            rendered.append(
+                {**run_view(run), "summary": summary, "output": str(job.output)}
+            )
+        if plan is not None and "axis" not in plan.report and run.status == "completed":
+            from .study import measure
+            from .views import json_value
+
+            values = measure(run, report=plan.report)
+            if _machine:
+                rendered[-1]["readings"] = json_value(values)
+        lines.append(f"{summary_text(summary)}\n  {job.output}")
+    data: dict[str, Any] = {"rows": rendered}
+    if plan is not None:
+        plan_path = args.output_dir / f"{source.stem}.plan.json"
+        digest = write_plan(plan_path, plan)
+        data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
+        lines.append(f"Plan {plan_path} {digest}")
+        if not failed and not issues and "axis" in plan.report:
+            comparison = compare(plan, runs)
+            result = summary_view(comparison, rows=plan.rows, report=plan.report)
+            data["summary"] = result
+            if _machine and "axis" in plan.report:
+                data["comparison"] = comparison_view(comparison, plan=plan)
+            lines.append(summary_text(result))
+    return _Reply(int(failed or bool(issues)), data, issues, "\n".join(lines))
 
 
 def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
-    from .jobs import ModelJob
+    from netlab_model import Refused
+
     from .pipeline import InputError, preview
+    from .study_file import _label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
 
     source: Path = args.source
-    job = ModelJob(
-        row=source.stem,
-        model={} if args.recipe else source,
-        output=Path(),
-        recipe=source if args.recipe else (),
-        timeout=args.deadline,
-        max_rows=args.max_rows,
-    )
+    grants = (source, *args.input)
+    rows = []
+    lines = []
     try:
-        model = preview(job, build_timeout=args.deadline, inputs=(source, *args.input))
+        file = read_study_file(
+            source, output_dir=Path(), inputs=grants, max_rows=args.max_rows
+        )
+        for job in file.jobs:
+            model = preview(job, build_timeout=args.deadline, inputs=grants)
+            file.report_for(model)
+            questions = questions_view(model)
+            rows.append(
+                {
+                    "questions": questions,
+                    "topology": topology_view(topology(model)),
+                    **(
+                        {"coordinates": dict(job.coordinates)}
+                        if job.coordinates
+                        else {}
+                    ),
+                }
+            )
+            lines.append(f"Checked {source} {_label(job.coordinates)}".rstrip())
+            lines.extend(f"{q['name']}: {q['type']}" for q in questions)
+    except Refused as error:
+        return _file_error(error, source)
     except InputError as error:
         code = 1 if any(issue["rule"] == "timeout" for issue in error.issues) else 2
         return _Reply(
@@ -397,15 +464,8 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
-    questions = questions_view(model)
     return _Reply(
-        data={"questions": questions, "topology": topology_view(topology(model))},
-        text="\n".join(
-            [
-                f"Checked {source}",
-                *(f"{question['name']}: {question['type']}" for question in questions),
-            ]
-        ),
+        data=rows[0] if len(rows) == 1 else {"rows": rows}, text="\n".join(lines)
     )
 
 
@@ -545,9 +605,14 @@ def _parser() -> _Parser:
 
     run = command("run", _cmd_model, "Run questions from authored model documents")
     build = command("build", _cmd_model, "Build and answer models from TopoGen recipes")
-    for child, source in ((run, "MODEL_OR_DIR"), (build, "RECIPE_OR_DIR")):
+    for child, source in ((run, "FILE_OR_DIR"), (build, "FILE_OR_DIR")):
         child.add_argument("source", type=Path, metavar=source)
-        child.add_argument("--output-dir", type=Path, required=True)
+        child.add_argument(
+            "--output-dir",
+            type=Path,
+            default=Path("."),
+            help="Destination directory (default: current directory)",
+        )
         child.add_argument(
             "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
         )
@@ -573,6 +638,7 @@ def _parser() -> _Parser:
         action="store_true",
         help="Record link loads over time and print where traffic was lost",
     )
+    inputs(run)
     inputs(build)
     build.add_argument(
         "--save-model",
@@ -583,7 +649,6 @@ def _parser() -> _Parser:
 
     check = command("check", _cmd_check, "Validate a model or recipe without solving")
     check.add_argument("source", type=Path, metavar="FILE")
-    check.add_argument("--recipe", action="store_true")
     limits(check)
     inputs(check)
 

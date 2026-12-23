@@ -33,17 +33,18 @@ network: {nodes: {DC1: {}, DC2: {}}}
 demands: {sync: {source: DC1, destination: DC2, rate: 60}}
 ```
 
-Save `metro.recipe.yaml` with the README model as its starting point. `check --recipe` prepares the generated model without solving. `build` answers its questions and writes `records/metro.run.json`. The new demand delivers 60 Gb/s when healthy and 0 Gb/s after the duct cut.
+Copy `plans/shared.yaml` to `metro.yml` and append these lines. The starting
+model and its recipe share the same root. Check the generated model without
+solving, then build it and inspect `records/metro.run.json`.
 
 ```yaml
-model: plans/shared.yaml
 recipe:
   - traffic: {file: metro.yaml}
 ```
 
 ```sh
-netlab --json check metro.recipe.yaml --recipe --input plans/shared.yaml --input metro.yaml
-netlab --json build metro.recipe.yaml --input plans/shared.yaml --input metro.yaml --output-dir records
+netlab --json check metro.yml --input metro.yaml
+netlab --json build metro.yml --input metro.yaml --output-dir records
 ```
 
 `check` can read the named file and the paths explicitly granted by `--input`. Grant each recipe dependency, including files next to the recipe. Resolve dependency references relative to the recipe. `build` applies the same file restrictions when given `--input`. Reserve `build` without `--input` for trusted recipes with unrestricted access. For restricted SDK calls, pass authorized paths as `inputs`, or map each path to the SHA-256 of its selected revision. Keep destinations separate from inputs.

@@ -1,5 +1,11 @@
 # A study in one file
 
+Use `netlab run FILE` to build and solve, `netlab check FILE` for a preview,
+or `netlab build FILE --save-model built.json` to export a single model.
+All three commands accept the same documents. Use `--input PATH` for each
+dependency when checking a file. For run and build, the first such grant
+restricts input access to the named sources and granted paths.
+
 Start with [two nodes and one question](examples/study/two-nodes.yaml).
 The reader also accepts a [repair over time](examples/study/repair.yaml),
 a [capacity sweep](examples/study/capacity.yaml) and a
@@ -27,7 +33,11 @@ in file order, with the last axis varying fastest. Check every row before
 publishing a plan. The file reader returns the parsed `document`, its `sha256`,
 the registered `steps` and the report `settings`. Preview uses the same input
 grants and size limits. An expanded job holds an in-memory start and recipe.
-Keep the captured study source when preparing a plan from these jobs.
+Each expanded job carries the path and digest of the study. Use
+`netlab.run_jobs(study.jobs, steps=study.steps)` to check the source again
+at publication. The resulting batch includes a plan when metrics are selected.
+Pass the same grants to the executor. Supply edited bytes as `source=` for
+a preview under the original file name.
 
 ## Declarations and steps
 
@@ -81,7 +91,9 @@ A list in common `vars` is one value.
 Select [study readings](studies.md) with the report fields, including
 `metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
 comparison as a one-entry `baseline` mapping. The settings expose its axis
-and value separately. Use `report_for(model)` with a completed model to
+and value separately. Generated pairs require a common starting model and
+an explicit `shared_through` step. A sweep can omit the baseline to measure
+each row separately. Use `report_for(model)` with a completed model to
 resolve omitted question and failure study names. Without metrics it
 returns `None` and you can read the results directly. Name questions and studies explicitly
 when several match. For formal comparisons specify `claims`, `family` and

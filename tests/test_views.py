@@ -629,6 +629,10 @@ def test_comparison_view_of_an_independently_reopened_plan(tmp_path):
         "axis": "offer",
         "baseline": {"type": "int", "value": "10"},
         "rows": ["offer10", "offer15"],
+        "coordinates": {
+            f"offer{i}": {"offer": {"type": "int", "value": str(i)}} for i in (10, 15)
+        },
+        "readings": {"placement": report["placement"]},
         "metrics": ["delivered"],
     }
     with pytest.raises(ValueError, match=r"(?i)trust|pin|digest|sha256"):

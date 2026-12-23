@@ -98,12 +98,13 @@ def test_effective_plan_keeps_ordered_builder_inputs_and_detaches_them(tmp_path)
     calls = tmp_path / "calls.txt"
     recipe = tmp_path / "variant.recipe.yaml"
     recipe.write_text(
-        "model: source.yaml\nrecipe:\n"
+        source.read_text()
+        + "recipe:\n"
         + (f"  - rate: {{data: rate.txt, calls: {calls}}}\n" * 2)
     )
     job = replace(_row(tmp_path, "recipe", workers=1, recipe=recipe), model={})
     steps = {"rate": Step(_counted_rate, writes=("demands",), files=("data",))}
-    for protected in (recipe, source, data):
+    for protected in (recipe, data):
         prior = protected.read_bytes()
         neighbor = _row(tmp_path, "plain", workers=1)
         with pytest.raises(ValueError, match="Output overlaps"):
@@ -116,17 +117,14 @@ def test_effective_plan_keeps_ordered_builder_inputs_and_detaches_them(tmp_path)
     assert _amounts(result, "healthy") == [7]
     assert calls.read_bytes() == b"7\n7\n"
     (effective,) = batch.plan
-    expected = [
+    assert _read(job.output)["provenance"]["input_files"] == [
         {
-            "kind": "recipe",
+            "kind": "study",
             "path": str(recipe),
             "sha256": "sha256:" + sha256(recipe.read_bytes()).hexdigest(),
-        },
-        {
-            "kind": "model",
-            "path": str(source),
-            "sha256": "sha256:" + sha256(source.read_bytes()).hexdigest(),
-        },
+        }
+    ]
+    expected = [
         *(
             {
                 "kind": "step",

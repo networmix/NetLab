@@ -7,6 +7,7 @@ import pickle
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -144,20 +145,8 @@ def _unchanged(
     return tuple(kept)
 
 
-def _file_place(place: Place, inline_source: str | None) -> Place:
-    if place.source == inline_source:
-        return replace(place, key_path=("model", *place.key_path))
-    return place
-
-
-def _place_index(
-    places: tuple[Place, ...], inline_source: str | None
-) -> dict[str, IssuePlace]:
-    # Match the generated model by model-relative path, but publish file paths.
-    return {
-        repr(_plain(place.key_path)): _plain(_file_place(place, inline_source))
-        for place in places
-    }
+def _place_index(places: tuple[Place, ...]) -> dict[str, IssuePlace]:
+    return {repr(_plain(place.key_path)): _plain(place) for place in places}
 
 
 def _restore_places(
@@ -241,7 +230,7 @@ class _RecipePrefix:
     model: Model
     steps: tuple[_StepRecord, ...]
     places: tuple[Place, ...]
-    inline_source: str | None
+    origins: object
     names: dict[str, str]
     model_inputs: tuple[dict, ...]
 
@@ -264,7 +253,7 @@ def _shared_prefixes(
         build = builds.get(job.row)
         if build is None or build.function is not _build_document:
             continue
-        entries, definitions, _, recipe_document, _ = build.arguments
+        entries, definitions, *_ = build.arguments
         binding = job._inputs
         assert binding is not None
         start = job.model
@@ -281,13 +270,6 @@ def _shared_prefixes(
             if source is None:
                 continue
             start = ["file", source]
-        elif recipe_document is not None:
-            try:
-                inline = recipe_document.part("model")
-            except KeyError:
-                pass
-            else:
-                start = ["inline", inline.place().source, inline.data()]
         key = digest([binding.base, start, job.max_rows])
         chain = []
         for index, entry in enumerate(entries):
@@ -368,12 +350,12 @@ def _build_document(
     start = job.model
     limit = _row_limit(job.max_rows)
     binding = job._inputs
-    inline_source = None
-    starting = True
+    report = None
+    origins = None
     start_digest: str | None = None
 
     def prepare_start() -> Model:
-        nonlocal inline_source, places, previous, start_digest, starting
+        nonlocal places, previous, start_digest
         authored = source = None
         if isinstance(start, Path):
             # One read: the recorded digest, the places and TopoGen's start
@@ -385,20 +367,11 @@ def _build_document(
             else:
                 data = _read_input(start) if binding is None else binding.read(start)
             authored = build_model(read_document(data, name=source), **limit)
-        elif recipe_document is not None:
-            try:
-                inline = recipe_document.part("model")
-            except KeyError:
-                pass  # The recipe has no explicit start.
-            else:
-                source = inline_source = inline.place().source
-                authored = build_model(inline, **limit)
         if authored is None:
             assert not isinstance(start, Path)  # A path start is read above.
             authored = build_model(start, **limit)
         else:
-            if source != inline_source:
-                inputs.extend(_file_inputs(authored.sources, "model"))
+            inputs.extend(_file_inputs(authored.sources, "model"))
             places = tuple(
                 place
                 for place in authored.places
@@ -406,7 +379,6 @@ def _build_document(
             )
             if places:
                 previous = model_document(authored)
-        starting = False
         if not preview_model:
             start_digest = _digest(write_model(authored, compact=True).encode("utf-8"))
         return authored
@@ -435,7 +407,7 @@ def _build_document(
                 model,
                 tuple(step.copy() for step in trace),
                 places,
-                inline_source,
+                deepcopy(origins),
                 names.copy(),
                 tuple(fact for fact in inputs if fact["kind"] == "model"),
             )
@@ -455,7 +427,7 @@ def _build_document(
                     assert binding is not None
                     binding.read(start)
                 start_model, prefix = [resume.model], resume.steps
-                places, inline_source = resume.places, resume.inline_source
+                places, origins = resume.places, resume.origins
                 previous = model_document(resume.model) if places else None
                 names.update(resume.names)
                 inputs.extend(resume.model_inputs)
@@ -464,29 +436,25 @@ def _build_document(
                 timings.extend(
                     {"name": step["name"], "duration": 0.0} for step in prefix
                 )
-                starting = False
                 resume = None
+            from netlab_topogen._add import Origins
+
+            if origins is None and "add" in steps:
+                origins = Origins(start_model[0])
             staged_recipe = prepare_recipe(staging)
             model, build = _run_steps(
                 staged_recipe[len(prefix) :],
                 steps=tracked,
                 start=start_model.pop(),
                 prefix=prefix,
+                origins=cast(Origins | None, origins),
                 checkpoint=checkpoint if checkpoints else None,
             )
+            if job._study is not None and not preview_model:
+                from .study_file import _model_report
+
+                report = _model_report(job, model)
     except Exception as error:
-        if starting and inline_source is not None and isinstance(error, Refused):
-            error = Refused(
-                tuple(
-                    replace(
-                        issue,
-                        places=tuple(
-                            _file_place(place, inline_source) for place in issue.places
-                        ),
-                    )
-                    for issue in error.refusals
-                )
-            )
         reported_position = getattr(error, "recipe_position", None)
         position = (
             reported_position if isinstance(reported_position, RecipePosition) else None
@@ -502,7 +470,7 @@ def _build_document(
                 error = _read_error(path, error)
         if position is not None:
             if isinstance(error, Refused):
-                if recipe_document is not None:
+                if recipe_document is not None and step != "add":
                     place = _recipe_place(
                         recipe_document, job.row, position.index, step
                     )
@@ -523,8 +491,12 @@ def _build_document(
         # The provider's places identify the failed inputs or generated values.
         record = _error(job, error)
         record["issues"] = _located_issues(record["issues"], names)
+        if recipe_document is not None:
+            from .study_file import _locate
+
+            _locate(recipe_document, job, record["issues"])
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
-    authored_places = _place_index(places, inline_source)
+    authored_places = _place_index(places)
     if preview_model:
         return model, None, None, authored_places, {}
     assert start_digest is not None and packages is not None
@@ -545,6 +517,7 @@ def _build_document(
         "start_digest": start_digest,
         "model_digest": _digest(written.encode("utf-8")),
         "prepared_model": (written, view_digest(model)),
+        **({"report": report} if job._study is not None else {}),
         "input_files": inputs,
         "packages": packages,
         "steps": [
@@ -568,6 +541,7 @@ def builtin_steps() -> dict[str, Step]:
     return {
         name: getattr(netlab_topogen, name)
         for name in (
+            "add",
             "geography",
             "geography_from_census",
             "sites",
@@ -628,7 +602,9 @@ def _declared_files(job: ModelJob) -> list[_Fact]:
         facts.append({"kind": "recipe", "path": str(job.recipe)})
     for path, position in _source_paths(job):
         field, *indices = position
-        if field == "build_input_files":
+        if field == "study":
+            facts.append(job._study_fact())
+        elif field == "build_input_files":
             supplied = job.build_input_files[int(indices[0])]
             facts.append(
                 {
@@ -659,47 +635,73 @@ def _build_request(
     *,
     source: bytes | None = None,
 ) -> tuple[ModelJob, _Build | None]:
-    from netlab_model import Refusal, Refused, read_document
-
     recipe = job.recipe
-    if not isinstance(recipe, (Path, Sequence)) or isinstance(
-        recipe, (str, bytes, bytearray)
-    ):
-        raise ValueError(
-            f"Row {job.row!r} recipe must be a sequence of steps or a path"
-        )
-    if not isinstance(recipe, Path) and not recipe:
-        return job, None
-    steps = builtin_steps() if defined is None else defined
-    document = None
-    recipe_file: _Fact | None = None
-    recipe_path = None
-    chosen_start = job.model
-    envelope: dict = {}
     if isinstance(recipe, Path):
-        recipe_path = recipe
+        from .study_file import _fail, read_study_file
+
         data = (
             binding.read(recipe) if source is None else binding.overlay(recipe, source)
         )
-        recipe_file = {"kind": "recipe", "path": str(recipe), "sha256": _digest(data)}
-        facts[0] = recipe_file
-        document = read_document(data, name=str(recipe))
-        parsed = document.data()
-        assert isinstance(parsed, dict)
-        envelope = parsed
-        recipe = envelope.get("recipe")
-        if "model" in envelope:
-            value = envelope["model"]
-            if isinstance(value, str) and value:
-                chosen_start = recipe_path.parent / value
-                binding.require(chosen_start)
-                if chosen_start != job.model:
-                    facts.append({"kind": "model", "path": str(chosen_start)})
-            elif isinstance(value, Mapping):
-                chosen_start = {}
+        file = read_study_file(
+            recipe,
+            output_dir=job.output.parent,
+            steps=defined,
+            source=data,
+            max_rows=job.max_rows,
+            _binding=binding,
+            _facts=facts,
+        )
+        rows = file.jobs
+        row = next(rows)
+        if next(rows, None) is not None:
+            _fail(
+                file.document,
+                "Use read_study_file to expand multiple rows",
+                ("study", "vars"),
+            )
+        if not row.recipe:
+            _fail(file.document, "Expected a nonempty recipe list", ("recipe",))
+        if job.model:
+            _fail(file.document, "Write the starting model in the file", ())
+        job = replace(
+            job,
+            model=row.model,
+            recipe=row.recipe,
+            _document=row._document,
+            _study=row._study,
+            coordinates=row.coordinates or job.coordinates,
+        )
+        if job._study is not None:
+            job._study["coordinates"] = dict(job.coordinates)
+            if job._study["settings"].get("metrics"):
+                job = replace(
+                    job,
+                    metrics=row.metrics,
+                    price_equipment=row.price_equipment,
+                    outputs=row.outputs,
+                    time_outputs=row.time_outputs,
+                )
+        facts[:] = _declared_files(job)
+        recipe = job.recipe
+    if not isinstance(recipe, Sequence) or isinstance(recipe, (str, bytes, bytearray)):
+        raise ValueError(
+            f"Row {job.row!r} recipe must be a sequence of steps or a path"
+        )
+    if job._study is not None:
+        from .study_file import _expansion
+
+        if (
+            not _same_typed(dict(job.coordinates), job._study["coordinates"])
+            or _expansion(job.model, recipe) != job._study["expansion"]
+        ):
+            raise ValueError(f"Row {job.row!r} differs from its study expansion")
+    if not recipe:
+        return job, None
+    steps = builtin_steps() if defined is None else defined
+    document = job._document
 
     def reference(index: int, parameter: str, path: str | Path) -> str:
-        relative = Path(path) if recipe_path is None else recipe_path.parent / path
+        relative = Path(path)
         binding.require(relative)
         source = {
             "kind": "step",
@@ -717,28 +719,6 @@ def _build_request(
         if isinstance(recipe, Sequence) and not isinstance(recipe, (str, bytes))
         else []
     )
-    if document is not None:
-
-        def invalid(message: str, *places: Place) -> Refused:
-            return Refused((Refusal("invalid-recipe", message, places),))
-
-        if unknown := [key for key in envelope if key not in {"model", "recipe"}]:
-            raise invalid(
-                f"Unknown recipe file keys: {', '.join(map(str, unknown))}",
-                *(document.place(key) for key in unknown),
-            )
-        if not isinstance(recipe, list) or not recipe:
-            place = (
-                document.place("recipe") if "recipe" in envelope else document.place()
-            )
-            raise invalid("'recipe' must be a nonempty list of TopoGen steps", place)
-        if "model" in envelope:
-            value = envelope["model"]
-            if not (isinstance(value, dict) or isinstance(value, str) and value):
-                raise invalid(
-                    "'model' must be a path or a model document",
-                    document.place("model"),
-                )
     if error := _entry_error(document, job.row, entries, steps):
         raise error
     if job.build_steps or job.build_input_files:
@@ -759,11 +739,7 @@ def _build_request(
             raise ValueError(
                 f"Recipe step {name!r} must be sendable to a worker"
             ) from error
-    effective = replace(
-        job,
-        model=chosen_start,
-        recipe=job.recipe if recipe_path is not None else normalized,
-    )
+    effective = replace(job, recipe=normalized)
     return effective, _Build(
         _build_document,
         (
@@ -771,7 +747,7 @@ def _build_request(
             definitions,
             tuple(_fact_path(fact) for fact in references),
             document,
-            recipe_file,
+            None,
         ),
         limit,
     )
@@ -822,6 +798,8 @@ def _prepare_jobs(
     errors = {}
     for job in rows:
         try:
+            if job._read_refusal:
+                raise Refused(job._read_refusal)
             effective, build = _build_request(
                 job, steps, limit, binding, inventory[job.row]
             )
@@ -899,7 +877,9 @@ def _prepare_jobs(
                 elif model is None:
                     message = "The study plan has no verified model for this row"
                 elif (
-                    not isinstance(job.model, Path) and previous.recipe_source is None
+                    not isinstance(job.model, Path)
+                    and previous.recipe_source is None
+                    and job._study is None
                 ) or any(not isinstance(lib, Path) for lib in job.libraries):
                     message = "The study plan does not retain the model or all of its source documents"
                 elif facts != list(previous.files):

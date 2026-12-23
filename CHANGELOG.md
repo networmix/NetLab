@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `run`, `check` and `build` read the same model with optional `recipe` and
+  `study` sections. Write the start at the root and use `add` for later
+  declarations. The recipe wrapper and `check --recipe` have been removed.
+  Runs and plans retain the study source and its typed coordinates.
+
 ### Added
 
 - [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.

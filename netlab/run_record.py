@@ -975,6 +975,22 @@ def _checked_model(
     return model
 
 
+def _check_study_source(value: object, coordinates: object) -> dict:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"path", "sha256", "settings", "coordinates", "expansion"}
+        or not _input_name(value["path"])
+        or not isinstance(value["settings"], dict)
+        or not _same_typed(value["coordinates"], coordinates)
+        or not all(
+            isinstance(value[k], str) and _SOURCE_DIGEST(value[k])
+            for k in ("sha256", "expansion")
+        )
+    ):
+        raise ValueError("invalid study source or coordinates")
+    return value
+
+
 def _check_sources(provenance: dict, *, required: bool) -> None:
     count = provenance.get("results_count")
     if (required or "results_count" in provenance) and (
@@ -984,7 +1000,7 @@ def _check_sources(provenance: dict, *, required: bool) -> None:
     files = _check_files(
         provenance.get("input_files", None if required else []),
         "provenance.input_files",
-        {"model", "library", "results"},
+        {"model", "library", "results", "study"},
     )
     prior = -1
     for index, item in enumerate(files):
@@ -1473,6 +1489,14 @@ def _check_record(
                 f"build step {final_step['name']!r} output_digest does not match the model document"
             )
     _check_sources(provenance, required=completed)
+    sources = [f for f in provenance.get("input_files", ()) if f["kind"] == "study"]
+    if "study" in record:
+        study = _check_study_source(record["study"], record["coordinates"])
+        fact = {"kind": "study", "path": study["path"], "sha256": study["sha256"]}
+        if (completed or sources) and sources != [fact]:
+            raise ValueError("study input does not match the captured source")
+    elif sources:
+        raise ValueError("missing study source settings")
     if completed or "packages" in provenance:
         _check_packages(provenance.get("packages"), "provenance.packages")
     if (completed or "failure_laws" in provenance) and not isinstance(

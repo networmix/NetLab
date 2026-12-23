@@ -177,7 +177,9 @@ def readings(report: StudyReport) -> StudyReadings:
     return _validate(report)[0]
 
 
-def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
+def _validate(
+    report: StudyReport, *, automatic: bool = False
+) -> tuple[StudyReadings, dict[str, float]]:
     """The report's reading options and its BW levels by claim name."""
     if (
         not isinstance(report, Mapping)
@@ -191,6 +193,8 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
         if metric not in _REQUIRED:
             raise ValueError(f"Unknown metric {metric!r}: no reading declared")
         for key in _REQUIRED[metric]:
+            if automatic and (key in _STUDY or key in _STUDY.values()):
+                continue
             if not report.get(key):
                 raise ValueError(f"Metric {metric!r} requires the {key!r} reading")
     for key in ("axis", *_STUDY, *_STUDY.values()):
@@ -199,7 +203,7 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
     if (boundary := report.get("shared_through")) is not None and not _name(boundary):
         raise ValueError("shared_through must be None or a nonempty step name")
     for question, key in _STUDY.items():
-        if key in report and question not in report:
+        if not automatic and key in report and question not in report:
             raise ValueError(f"{key} names a study of the {question!r} question")
     if ("axis" in report) != ("baseline" in report):
         raise ValueError("A report names its axis and its baseline together")
@@ -370,10 +374,14 @@ def _planned_report(
     *,
     refused: Collection[str] = (),
     authored: Iterable[ModelJob] | None = None,
+    automatic: bool = False,
 ) -> StudyReport:
     """Freeze the report and check the grid and executable jobs before dispatch."""
-    selected, _ = _validate(report)
-    plan, _, pairs, _ = _comparison_grid(prepared, report)
+    selected, _ = _validate(report, automatic=automatic)
+    if automatic and "baseline" not in report:
+        plan, pairs = list(prepared), []
+    else:
+        plan, _, pairs, _ = _comparison_grid(prepared, report)
     _shared_build_pairs(plan if authored is None else authored, pairs, report, refused)
     for row in plan:
         if row.row in refused:
@@ -837,6 +845,8 @@ def _check_row(
                 f"{label} cannot verify its planned input files: {error}"
             ) from error
     provenance = payload.get("provenance", {})
+    if not _same_typed(payload.get("study"), row._study):
+        raise ValueError(f"{label} has different study source or settings")
     model_facts = provenance.get("model")
     actual_model = (
         None
@@ -958,6 +968,8 @@ def _check_row(
         raise ValueError(
             f"{label} has a different number of external results inputs than its planned row"
         )
+    if plan._study is not None:
+        model_files.insert(0, plan._study_fact())
     if not _same_typed(provenance["input_files"], model_files + files):
         raise ValueError(f"{label} input files do not match its planned row")
     if not _same_typed(provenance["tables"], snapshots):

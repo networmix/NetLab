@@ -156,25 +156,21 @@ def test_preview_build_and_case_inspection_share_checked_values(tmp_path):
     source.write_bytes(DIAMOND.read_bytes())
     step = tmp_path / "metro.yaml"
     step.write_text("physical: {A: {attrs.kind: metro}}\n", encoding="utf-8")
-    recipe = tmp_path / "metro.recipe.yaml"
+    recipe = tmp_path / "metro.yml"
     recipe.write_text(
-        "model: сеть.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n",
+        source.read_text() + "recipe:\n  - geography: {file: metro.yaml}\n",
         encoding="utf-8",
     )
     plain = _call(tmp_path, 0, "check", "check", source, "--json")
     assert "healthy" in {q["name"] for q in plain["data"]["questions"]}
     grants = ("--input", source, "--input", step)
-    for permitted, missing in (((), source), (grants[:2], step)):
-        refused = _call(
-            tmp_path, 2, "check", "check", recipe, "--recipe", *permitted, "--json"
-        )
+    for permitted, missing in (((), step), (grants[:2], step)):
+        refused = _call(tmp_path, 2, "check", "check", recipe, *permitted, "--json")
         assert refused["data"] is None
         issue = refused["issues"][0]
         assert issue["rule"] == "input-access"
-        assert issue["places"][0]["source"] == str(missing)
-    checked = _call(
-        tmp_path, 0, "check", "check", recipe, "--recipe", *grants, "--json"
-    )
+        assert issue["places"][-1]["source"] == str(missing)
+    checked = _call(tmp_path, 0, "check", "check", recipe, *grants, "--json")
     assert "healthy" in {q["name"] for q in checked["data"]["questions"]}
     nodes = checked["data"]["topology"]["nodes"]
     assert {node["address"] for node in nodes} >= {"A", "D"}

@@ -15,4 +15,3 @@ study:
     rate: [10, 15]
     design: {Small: {cap: 8}, Large: {cap: 20}}
   metrics: [delivered]
-  baseline: {design: Small}

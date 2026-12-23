@@ -24,7 +24,9 @@ from netlab.views import summary_text, summary_view
 from tests.record_samples import answer_text
 
 MODELS = Path(__file__).parent / "data/models"
-RECIPE = "model: start.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
+RECIPE = (
+    MODELS / "placement_diamond.yaml"
+).read_text() + "recipe:\n  - geography: {file: metro.map}\n"
 
 
 def _question(summary, name):
@@ -241,8 +243,8 @@ def recipe(tmp_path):
     (tmp_path / "start.yaml").write_bytes(
         (MODELS / "placement_diamond.yaml").read_bytes()
     )
-    (tmp_path / "metro.yaml").write_text("physical: {A: {attrs.kind: metro}}\n")
-    path = tmp_path / "metro.recipe.yaml"
+    (tmp_path / "metro.map").write_text("physical: {A: {attrs.kind: metro}}\n")
+    path = tmp_path / "metro.yaml"
     path.write_text(RECIPE)
     return path
 
@@ -263,7 +265,7 @@ def test_build_saves_the_built_model(recipe, tmp_path, suffix):
 
 
 @pytest.mark.parametrize(
-    "target", ["other.run.json", "metro.recipe.yaml", "start.yaml", "link.yaml"]
+    "target", ["other.run.json", "metro.yaml", "start.yaml", "link.yaml"]
 )
 def test_save_model_refuses_an_existing_file_before_the_build(
     recipe, tmp_path, capsys, target
@@ -347,7 +349,7 @@ def test_save_model_needs_one_recipe_and_a_built_model(recipe, tmp_path, capsys)
         main(["build", str(tmp_path), *argv])
     assert usage.value.code == 2
     assert "--save-model requires a single recipe file" in capsys.readouterr().err
-    (tmp_path / "metro.yaml").write_text("physical: [\n")
+    (tmp_path / "metro.map").write_text("physical: [\n")
     with pytest.raises(SystemExit) as refused:
         main(["build", str(recipe), *argv])
     assert refused.value.code == 1

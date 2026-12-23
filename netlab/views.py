@@ -2153,8 +2153,26 @@ def plan_view(plan: StudyPlan) -> dict:
     """Project the declared structure of a plan using its public properties."""
     report = plan.report
     return {
-        **_plan_header(report),
+        **(_plan_header(report) if "axis" in report else {}),
         "rows": [job.row for job in plan.rows],
+        "coordinates": {
+            job.row: {
+                name: _coordinate(value) for name, value in job.coordinates.items()
+            }
+            for job in plan.rows
+        },
+        "readings": {
+            key: report[key]
+            for key in (
+                "placement",
+                "failure_study",
+                "max_scale",
+                "max_scale_study",
+                "loss_over_time",
+                "time_study",
+            )
+            if key in report
+        },
         "metrics": list(report["metrics"]),
     }
 

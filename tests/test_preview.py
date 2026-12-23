@@ -82,7 +82,7 @@ def test_preview_uses_the_chosen_step_set_and_recipe_directory(tmp_path):
 
 def test_preview_locates_a_refusal_in_the_inline_model(tmp_path):
     recipe = tmp_path / "draft.recipe.yaml"
-    recipe.write_bytes(b"model: {}\nrecipe:\n  - keep: {}\n")
+    recipe.write_bytes(b"recipe:\n  - keep: {}\n")
     job = ModelJob("draft", {}, tmp_path / "never-created", recipe=recipe)
     model = preview(job, steps={"keep": Step(_keep)}, inputs=(recipe,))
     assert tuple(model.physical.addresses) == ()
@@ -91,14 +91,14 @@ def test_preview_locates_a_refusal_in_the_inline_model(tmp_path):
             job,
             steps={"keep": Step(_keep)},
             inputs=(recipe,),
-            source=b"model:\n  units: {resolution: -1}\nrecipe:\n  - keep: {}\n",
+            source=b"units: {resolution: -1}\nrecipe:\n  - keep: {}\n",
         )
     assert caught.value.issues[0]["places"] == [
         {
             "source": str(recipe),
-            "line": 2,
-            "column": 23,
-            "key_path": ["model", "units", "resolution"],
+            "line": 1,
+            "column": 21,
+            "key_path": ["units", "resolution"],
         }
     ]
 
@@ -247,13 +247,13 @@ def test_step_refusal_adds_a_recipe_place_only_for_a_recipe_file(tmp_path):
     assert caught.value.issues[0]["places"] == [generated_place]
 
     recipe = tmp_path / "check.recipe.yaml"
-    recipe.write_text("model: model.yaml\nrecipe:\n  - reject: {}\n")
+    recipe.write_text(source.read_text() + "recipe:\n  - reject: {}\n")
     authored = ModelJob("authored", {}, output, recipe=recipe)
     with pytest.raises(InputError) as caught:
         preview(authored, steps=steps, inputs=(recipe, source))
     assert caught.value.issues[0]["rule"] == "range"
     assert caught.value.issues[0]["places"] == [
-        generated_place,
+        {**generated_place, "source": str(recipe), "line": 1, "column": 21},
         {
             "source": str(recipe),
             "line": 3,
@@ -271,7 +271,7 @@ def test_preview_validates_the_start_before_staging_its_dependencies(tmp_path):
     missing = tmp_path / "absent.yaml"
     recipe = tmp_path / "check.recipe.yaml"
     recipe.write_text(
-        "model: start.yaml\nrecipe:\n  - geography: {file: absent.yaml}\n"
+        source.read_text() + "recipe:\n  - geography: {file: absent.yaml}\n"
     )
     job = ModelJob("check", {}, tmp_path / "unused", recipe=recipe)
 
@@ -282,7 +282,7 @@ def test_preview_validates_the_start_before_staging_its_dependencies(tmp_path):
     assert issue["rule"] == "range"
     assert issue["places"] == [
         {
-            "source": str(source),
+            "source": str(recipe),
             "line": 1,
             "column": 21,
             "key_path": ["units", "resolution"],

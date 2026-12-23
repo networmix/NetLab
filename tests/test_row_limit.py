@@ -81,7 +81,7 @@ def two_tables(model):
 
 @pytest.mark.parametrize("granted", [False, True])
 @pytest.mark.parametrize(
-    "form", ["file", "text", "mapping", "library", "recipe", "inline", "steps"]
+    "form", ["file", "text", "mapping", "library", "recipe", "steps"]
 )
 def test_every_build_of_a_job_uses_its_limit(tmp_path, monkeypatch, form, granted):
     model = yaml.safe_load(DIAMOND.read_text())
@@ -90,18 +90,15 @@ def test_every_build_of_a_job_uses_its_limit(tmp_path, monkeypatch, form, grante
     source, library, recipe, results = files = [
         tmp_path / name for name in ("m.yaml", "l.yaml", "x.recipe.yaml", "t.yaml")
     ]
-    start = "m.yaml" if form == "recipe" else model
-    contents = (model, {}, {"model": start, "recipe": [{"keep": {}}]}, table)
+    contents = (model, {}, {**model, "recipe": [{"keep": {}}]}, table)
     for path, content in zip(files, contents, strict=True):
         path.write_text(json.dumps(content))
     job = ModelJob(
         "row",
-        model if form in ("mapping", "steps") else source,
+        {} if form == "recipe" else model if form in ("mapping", "steps") else source,
         tmp_path / "unused",
         libraries=(library,) if form == "library" else (),
-        recipe={"recipe": recipe, "inline": recipe, "steps": ({"keep": {}},)}.get(
-            form, ()
-        ),
+        recipe={"recipe": recipe, "steps": ({"keep": {}},)}.get(form, ()),
         results=(results, table),
         max_rows=ENOUGH,
     )
@@ -189,7 +186,7 @@ def test_a_step_refusal_does_not_name_a_flag_that_cannot_help(
     def refusal(step, limit):
         source.write_text(f"recipe:\n  - {step}: {{}}\n")
         with pytest.raises(SystemExit):
-            main(["check", "--recipe", str(source), "--max-rows", str(limit)])
+            main(["check", str(source), "--max-rows", str(limit)])
         return capsys.readouterr().err
 
     in_step = refusal("overflow", 100)
