@@ -24,7 +24,6 @@ from .run_record import (
     _SOURCE_DIGEST,
     _check_build_inputs,
     _check_build_steps,
-    _checked_model,
     _digest,
     _json_float,
     _json_object,
@@ -37,7 +36,7 @@ if TYPE_CHECKING:
     from .inputs import _Inputs
     from .study import StudyReport
 
-_SCHEMA = "netlab-plan/1"
+_SCHEMA = "netlab-plan/2"
 _JOB_FIELDS = (
     "row",
     "model",
@@ -240,6 +239,26 @@ def _read_document(value: Any, *, paths: bool = False) -> Any:
     return _scalar(value)
 
 
+def _source_model(value: object) -> dict:
+    document = _write_document(value)
+    if isinstance(value, Path):
+        return document
+    return {
+        "inline_sha256": _digest(
+            json.dumps(document, allow_nan=False, separators=(",", ":")).encode()
+        )
+    }
+
+
+def _read_source_model(value: object) -> Path | dict:
+    if isinstance(value, dict) and value.keys() == {"path"}:
+        return _path(value["path"])
+    digest = _object(value, ("inline_sha256",))["inline_sha256"]
+    if not _SOURCE_DIGEST(_text(digest)):
+        raise ValueError("invalid inline model source digest")
+    return {}
+
+
 def _read_model_input(value: object) -> Any:
     if isinstance(value, dict) and value.keys() == {"path"}:
         return _path(value["path"])
@@ -410,11 +429,12 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
         raise ValueError("failure_laws must map policy names to built failure laws")
     return {
         "row": prepared.row,
-        "model": _write_document(_input(submitted.model, "model", files=True)),
+        "model": _source_model(_input(submitted.model, "model", files=True)),
         "output": str(submitted.output),
-        "libraries": _write_document(
-            _input(submitted.libraries, "libraries", files=True)
-        ),
+        "libraries": [
+            _source_model(value)
+            for value in _input(submitted.libraries, "libraries", files=True)
+        ],
         "names": [names] if isinstance(names, str) else names,
         "results": _write_document(_input(submitted.results, "results", files=True)),
         "workers": _input(
@@ -446,8 +466,8 @@ def _read_job(value: object, binding: _Inputs) -> ModelJob:
     from .results import _read_time_settings
 
     data = _object(value, _JOB_FIELDS, ("max_rows",))
-    model = _read_model_input(data["model"])
-    libraries = tuple(map(_read_model_input, _array(data["libraries"])))
+    model = _read_source_model(data["model"])
+    libraries = tuple(map(_read_source_model, _array(data["libraries"])))
     results = tuple(map(_read_model_input, _array(data["results"])))
     recipe = _read_document(data["recipe"], paths=True)
     if not isinstance(recipe, (Path, list)):
@@ -534,9 +554,7 @@ def _authorize(
     return {binding.require(path): binding for path in _declared_sources(job, files)}
 
 
-def _built_job(
-    job: ModelJob, value: object, effective: dict | None, model: Any
-) -> ModelJob:
+def _built_job(job: ModelJob, value: object, effective: dict | None) -> ModelJob:
     if not job.recipe or job.build_steps or job.libraries or effective is None:
         raise ValueError(f"{job.row!r} has unexpected generated build evidence")
     build = _object(value, ("trace", "files"))
@@ -548,7 +566,7 @@ def _built_job(
         _check_inline_trace(job.recipe, trace, files)
     return replace(
         job,
-        model=model,
+        model={},
         recipe=(),
         build_steps=tuple(trace),
         build_input_files=tuple(files),
@@ -578,12 +596,8 @@ def _check_inline_trace(recipe: Sequence, trace: list[dict], files: list[dict]) 
 def _read_effective(value: object) -> dict | None:
     if value is None:
         return None
-    data = _object(value, ("document", "sha256", "view_digest"))
-    if (
-        type(data["document"]) is not str
-        or data["sha256"] != _digest(data["document"].encode("utf-8"))
-        or not _SOURCE_DIGEST(_text(data["view_digest"]))
-    ):
+    data = _object(value, ("sha256", "view_digest"))
+    if not all(_SOURCE_DIGEST(_text(data[key])) for key in ("sha256", "view_digest")):
         raise ValueError("invalid effective model evidence")
     return data
 
@@ -661,30 +675,35 @@ def _prepare_study(
     return _Preparation(report_record, rows, tuple(frozen), tuple(unrepresentable))
 
 
-def _remember_model(
-    preparation: _Preparation, row: str, document: str, view_digest: str
-) -> None:
-    # A generated model is retained before solve; its solve uses the same model.
-    evidence = {
-        "document": document,
-        "sha256": _digest(document.encode("utf-8")),
-        "view_digest": view_digest,
-    }
-    prior = preparation.rows[row]["effective"]
-    if prior is not None and prior != evidence:
-        raise ValueError(f"Row {row!r} changed its prepared model before publication")
-    preparation.rows[row]["effective"] = _read_effective(evidence)
+def _remember_model(preparation: _Preparation, row: str, model: dict) -> None:
+    evidence = _read_effective({key: model[key] for key in ("sha256", "view_digest")})
+    if model["sha256"] != _digest(model["document"].encode()):
+        raise ValueError(f"Row {row!r} has an inconsistent prepared model digest")
+    if preparation.rows[row]["effective"] is not None:
+        raise ValueError(
+            f"Row {row!r} already has independently prepared model evidence"
+        )
+    preparation.rows[row]["effective"] = evidence
 
 
-def _require_model(preparation: _Preparation, row: str) -> None:
+def _require_model(preparation: _Preparation, row: str, record: dict) -> None:
     expected = preparation.rows[row]
-    if expected["effective"] is None:
-        raise ValueError(f"Row {row!r} is missing independent effective model evidence")
-    for fact in expected["files"]:
-        if fact["sha256"] is None:
-            raise ValueError(
-                f"Row {row!r} has no frozen input digest for {fact['path']!r}"
-            )
+    model = record.get("provenance", {}).get("model")
+    actual = (
+        None
+        if model is None
+        else {key: model[key] for key in ("sha256", "view_digest")}
+    )
+    if actual != expected["effective"] or (
+        record["status"] == "completed" and actual is None
+    ):
+        raise ValueError(f"Row {row!r} does not match the independently prepared model")
+    if record["status"] == "completed":
+        for fact in expected["files"]:
+            if fact["sha256"] is None:
+                raise ValueError(
+                    f"Row {row!r} has no frozen input digest for {fact['path']!r}"
+                )
 
 
 def _finish_study(
@@ -712,9 +731,7 @@ def _finish_study(
                 "trace": _input(job.build_steps, "prepared build steps"),
                 "files": _input(job.build_input_files, "prepared build files"),
             }
-            submitted = _built_job(
-                submitted, row["steps"], row["effective"], deepcopy(job.model)
-            )
+            submitted = _built_job(submitted, row["steps"], row["effective"])
             originals.update(_authorize(submitted, row["files"], binding))
         destinations.append(binding.base / submitted.output)
         rows.append(row)
@@ -819,8 +836,6 @@ def read_plan(
     Without a digest or grants, inspect the structure without authorizing any
     referenced files. input_max_bytes governs later reads of authorized sources.
     """
-    from netlab_model import model_document
-
     from .inputs import _Inputs
     from .study import _planned_report
 
@@ -885,16 +900,14 @@ def read_plan(
             effective = _read_effective(row["effective"])
             if effective is None:
                 unavailable.append(job.row)
-                model = None
-            else:
-                model = _checked_model({"model": effective}, job.max_rows)
             if row["steps"] is not None:
-                job = _built_job(
-                    job,
-                    row["steps"],
-                    effective,
-                    None if model is None else model_document(model),
+                job = _built_job(job, row["steps"], effective)
+            elif effective is not None and job.recipe:
+                raise ValueError(
+                    f"{job.row!r} has a generated model digest without a build trace"
                 )
+            if effective is not None and job.build_steps:
+                _check_build_steps(job.build_steps, model_digest=effective["sha256"])
             jobs.append(job)
         _receipts(data["receipts"], tuple(job.row for job in jobs))
         _planned_report(_read_report(data["report"]), jobs, refused=unavailable)

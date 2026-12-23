@@ -1,7 +1,10 @@
 # Save and reopen a study
 
 A declared study records which models, settings and claims you meant to
-compare, together with a receipt for each publication. In the
+compare. Before each solve it binds the row to its original files, coordinates,
+parameters, build trace and effective model digests. Publication adds the
+receipt. The run carries the effective model, including on a failed solve
+after successful preparation. Save the current `netlab-plan/2` schema. In the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line),
 the sole failure gives bandwidth availability areas of 0, 0 and 1.
 The bypass pair shows a gain of 1 in area and leaves the statistical claim
@@ -33,7 +36,8 @@ and verifies the study in separate invocations.
 In Python, pass those original paths to
 `read_plan("study/plan.json", inputs=files, expected_sha256=digest)`. Open each
 record with `read_run`, map them by row name and call `compare(plan, runs)`.
-The report comes from the independently saved plan.
+The report comes from the independently saved plan. The checked run supplies
+the model whose document and view digests must match the plan.
 
 For the files produced by the skill, replace `DIGEST` with the separately
 saved SHA-256 and run:

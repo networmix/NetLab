@@ -656,7 +656,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
     with pytest.raises(ValueError, match="published Run"):
         netlab.compare(rows, {**records, "11": _wire(variant.output)}, report=report)
 
-    unplanned = replace(variant, metrics={})
+    unplanned = replace(variant, output=tmp_path / "without-report.json", metrics={})
     without_report = run_jobs([unplanned])["11"]
     assert without_report.status == "completed", without_report.issues
     with pytest.raises(ValueError, match="other metric versions"):
@@ -905,7 +905,9 @@ def test_toy_pairs_shared_sizing(tmp_path):
                 }
             )
 
-    planted = row(11, "Clos", *size(11, headroom=10))
+    planted = replace(
+        row(11, "Clos", *size(11, headroom=10)), output=tmp_path / "planted.json"
+    )
     changed = run_jobs([planted])[planted.row]
     assert changed.status == "completed", changed.issues
     changed_records = {**records, planted.row: changed}

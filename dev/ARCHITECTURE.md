@@ -82,8 +82,8 @@ Drawn studies retain their `seed` and `iterations`. Their cases carry
 occurrence counts and, for cases drawn at least once, a `trace` with the first
 `draw`, `mode` and `causes`. Replay cases retain their selected table name.
 
-The parent validates and seals the worker's result before writing the row
-to a temporary file in the destination directory. It closes the file
+The row worker validates and seals the result. The parent writes it to a
+temporary file in the destination directory. It closes the file
 before the atomic commit. The [publication option](../docs/python.md#choose-how-to-publish)
 selects replacement or creation at an unused name. A plan write treats
 the already committed run files as protected inputs. On a failed commit
@@ -97,9 +97,9 @@ A recipe builds from a self-contained model in a separate task. Declared
 recipe files join the inputs checked before execution. The solve receives
 the written document of the final model. Unchanged fields retain authored
 places, and a refused step retains its own locations. Before starting
-the solve the parent captures the effective model, ordered trace and
-actual input facts for `Batch.plan`. A declared study adds the independent
-report and publication receipts. See the [recipe example](../docs/python.md#compose-recipe-steps)
+the solve the parent fixes the effective model's digests, the ordered trace and
+actual input facts for a declared study. Publication adds receipts. The
+run record retains the prepared model, including on solve failure. See the [recipe example](../docs/python.md#compose-recipe-steps)
 and [study plan](../docs/study_plan.md).
 
 ## Run records

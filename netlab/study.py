@@ -818,8 +818,21 @@ def _check_row(
             raise ValueError(
                 f"{label} cannot verify its planned input files: {error}"
             ) from error
+    provenance = payload.get("provenance", {})
+    model_facts = provenance.get("model")
+    actual_model = (
+        None
+        if model_facts is None
+        else (model_facts["sha256"], model_facts["view_digest"])
+    )
+    build = payload.get("build")
+    if evidence is not None:
+        expected_model, build_timeout = evidence
+        if actual_model != expected_model:
+            raise ValueError(f"{label} does not match the independently prepared model")
+        if build is not None and not _same_typed(build.get("timeout"), build_timeout):
+            raise ValueError(f"{label} was run with another planned build timeout")
     if record.status != "completed":
-        build = payload.get("build")
         if build is not None and build["status"] == "completed":
             _check_build(row, build, label)
         return
@@ -837,22 +850,35 @@ def _check_row(
             f"{label} has an invalid planned row: {refused['issues'][0]['message']}"
         )
 
-    provenance = payload["provenance"]
-    try:
-        model, document, model_files = _prepare_model(plan)
-    except ValueError as error:
-        raise ValueError(f"{label} cannot read its planned model: {error}") from error
-    actual_model = provenance["model"]["sha256"], provenance["model"]["view_digest"]
-    prepared_model = _digest(document.encode("utf-8")), view_digest(model)
-    if actual_model != prepared_model:
-        raise ValueError(f"{label} was run on another model than its planned row")
-    if evidence is not None:
-        expected_model, build_timeout = evidence
-        if actual_model != expected_model:
-            raise ValueError(f"{label} does not match the independently prepared model")
-        build = payload.get("build")
-        if build is not None and not _same_typed(build.get("timeout"), build_timeout):
-            raise ValueError(f"{label} was run with another planned build timeout")
+    if build is None and plan.build_steps:
+        _check_build(plan, build, label)
+    if evidence is None:
+        try:
+            model, document, model_files = _prepare_model(plan)
+        except ValueError as error:
+            raise ValueError(
+                f"{label} cannot read its planned model: {error}"
+            ) from error
+        prepared_model = _digest(document.encode("utf-8")), view_digest(model)
+        if actual_model != prepared_model:
+            raise ValueError(f"{label} was run on another model than its planned row")
+    else:
+        model = record.model
+        assert model is not None and plan._inputs is not None
+        # The checked published bytes match the independently prepared model.
+        model_files = [
+            fact
+            for fact in plan._inputs.files
+            if (
+                fact["kind"] == "model"
+                and isinstance(plan.model, Path)
+                and fact["path"] == str(plan.model)
+            )
+            or (
+                fact["kind"] == "library"
+                and Path(cast(str, fact["path"])) in plan.libraries
+            )
+        ]
 
     settings = payload["settings"]
     targets, order = _selection(model, cast(tuple[str, ...], plan.names))
@@ -865,6 +891,7 @@ def _check_row(
     if (
         (row.workers is not None and settings.get("workers") != plan.workers)
         or settings.get("timeout") != plan.timeout
+        or settings.get("max_rows") != plan.max_rows
         or settings.get("outputs")
         != dict(_normalize_static_outputs(plan.outputs, publish=True))
         or not _same_typed(_time_settings(record.time_outputs), time_outputs)
@@ -893,8 +920,8 @@ def _check_row(
         raise ValueError(
             f"{label} was run with other failure laws than its planned row"
         )
-    _check_build(plan, payload.get("build"), label)
 
+    _check_build(plan, build, label)
     try:
         tables, snapshots, files = _table_inputs(model, plan)
     except ValueError as error:

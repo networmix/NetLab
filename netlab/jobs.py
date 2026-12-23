@@ -1215,7 +1215,6 @@ def _seal_job(job: ModelJob, record: _JobRecord) -> Run:
 @dataclass(frozen=True, slots=True)
 class _SealedJob:
     record: _JobRecord
-    model: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1223,19 +1222,37 @@ class _InvalidPublication:
     message: str
 
 
+def _finish_worker_record(
+    job: ModelJob, record: _JobRecord
+) -> _SealedJob | _InvalidPublication:
+    try:
+        _seal_job(job, record)
+    except PublicationError as error:
+        return _InvalidPublication(str(error))
+    return _SealedJob(record)
+
+
+def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
+    model = record.get("provenance", {}).get("model")
+    if model is not None and expected is not None and model != expected:
+        raise PublicationError(
+            f"Record {record['row']!r} does not match the independently prepared model"
+        )
+    if model is None and expected is not None and record["status"] != "completed":
+        record.setdefault("provenance", {})["model"] = expected
+
+
 def _solve_and_seal(
     job: ModelJob,
     solve: Callable,
     info: dict | None,
     places: dict | None,
+    expected: dict | None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _restore_places
 
     start = perf_counter()
-    if solve is _study_solve:
-        record, expected = solve(job)
-    else:
-        record, expected = solve(job), None
+    record = solve(job)
     record["duration"] = perf_counter() - start
     if info is not None:
         record["build"] = {**info, "status": "completed"}
@@ -1248,10 +1265,10 @@ def _solve_and_seal(
             places,
         )
     try:
-        _seal_job(job, record)
+        _with_prepared_model(record, expected)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    return _SealedJob(record, expected)
+    return _finish_worker_record(job, record)
 
 
 def _publish(
@@ -1346,6 +1363,8 @@ class _PendingStage:
     places: dict | None
     clock: Path | None
     started: float | None = None
+    preparing: bool = False
+    expected: dict | None = None
 
     @property
     def kind(self) -> _Stage:
@@ -1381,15 +1400,31 @@ def _timed(
         return start, _WorkerTimeout(error)
 
 
-def _study_solve(job: ModelJob) -> tuple[_JobRecord, tuple[str, str] | None]:
-    model = None
+def _prepare_study_model(job: ModelJob) -> dict | _SealedJob | _InvalidPublication:
+    from netlab_model import view_digest
 
-    def remember(document: str, view_digest: str) -> None:
-        nonlocal model
-        model = (document, view_digest)
-
-    record = _run_job(job, remember_model=remember)
-    return record, model
+    try:
+        model, document, _ = _prepare_model(job)
+        digest = _digest(document.encode())
+        if job.build_steps and job.build_steps[-1]["output_digest"] != digest:
+            step = job.build_steps[-1]["name"]
+            return _finish_worker_record(
+                job,
+                _refuse_input(
+                    job,
+                    "build_steps",
+                    ValueError(
+                        f"step {step!r} output digest does not match the model document"
+                    ),
+                ),
+            )
+        return {
+            "document": document,
+            "sha256": digest,
+            "view_digest": view_digest(model),
+        }
+    except Exception as error:
+        return _finish_worker_record(job, _error(job, error))
 
 
 def _timed_out(
@@ -1433,33 +1468,38 @@ def _execute_jobs(
             build: _Build | None = None,
             info: dict | None = None,
             places: dict | None = None,
+            expected: dict | None = None,
         ) -> None:
             nonlocal clock_index
             check_cancelled()
             building = build is not None and info is None
+            preparing = preparation is not None and not building and expected is None
             if build is not None and building:
                 function, arguments, limit = (
                     build.function,
                     (job, *build.arguments),
                     build.timeout,
                 )
+            elif preparing:
+                function, arguments, limit = _prepare_study_model, (job,), job.timeout
             else:
-                function = (
-                    _study_solve
-                    if preparation is not None and info is None
-                    else _run_job
-                )
                 function, arguments, limit = (
                     _solve_and_seal,
-                    (job, function, info, places),
+                    (job, _run_job, info, places, expected),
                     job.timeout,
                 )
             clock = None
-            if clock_directory is not None and (building or watch_starts):
+            if (
+                clock_directory is not None
+                and not preparing
+                and (building or watch_starts)
+            ):
                 clock = Path(clock_directory) / str(clock_index)
                 clock_index += 1
             future = queue.submit(_timed, function, arguments, clock, timeout=limit)
-            pending[future] = _PendingStage(job, build, info, places, clock)
+            pending[future] = _PendingStage(
+                job, build, info, places, clock, preparing=preparing, expected=expected
+            )
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
             )
@@ -1518,6 +1558,12 @@ def _execute_jobs(
             if reason is None and isinstance(value, _WorkerTimeout):
                 reason = _error(job, value.error)
 
+            if stage.preparing and reason is None and isinstance(value, dict):
+                assert preparation is not None
+                _remember_model(preparation, job.row, value)
+                submit(job, expected=value)
+                continue
+
             if building:
                 metadata = {
                     "duration": 0.0 if duration is None else duration,
@@ -1555,14 +1601,21 @@ def _execute_jobs(
                             ),
                             build_input_files=tuple(deepcopy(evidence["input_files"])),
                         )
+                        text, view = prepared_model
+                        expected = {
+                            "document": text,
+                            "sha256": _digest(text.encode()),
+                            "view_digest": view,
+                        }
                         if preparation is not None:
-                            _remember_model(preparation, job.row, *prepared_model)
+                            _remember_model(preparation, job.row, expected)
                         emit(JobEvent("finished", job.row, "build", "completed"))
                         submit(
                             replace(job, model=document),
                             build,
                             {**metadata, **evidence},
                             places,
+                            expected,
                         )
                         continue
                     metadata.update(evidence)
@@ -1575,12 +1628,17 @@ def _execute_jobs(
                     raise PublicationError(
                         f"Malformed worker result for row {job.row!r}"
                     )
-                if preparation is not None and value.model is not None:
-                    _remember_model(preparation, job.row, *value.model)
                 reason = value.record
             elif info is not None:
                 reason["build"] = {**info, "status": "completed"}
-            if start is not None:
+            if stage.expected is not None and not (
+                isinstance(value, _SealedJob) and reason is value.record
+            ):
+                _with_prepared_model(reason, stage.expected)
+                value = queue.submit(_finish_worker_record, job, reason).result()
+                if isinstance(value, _InvalidPublication):
+                    raise PublicationError(value.message)
+            if start is not None and not stage.preparing:
                 emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
             check_cancelled()
             publish(
@@ -1638,13 +1696,12 @@ def _run_jobs(
     def publish(job: ModelJob, record: _JobRecord | _SealedJob) -> None:
         check_cancelled()
         target = targets.get(job.row)
-        status = (
-            record.record["status"]
-            if isinstance(record, _SealedJob)
-            else record["status"]
-        )
-        if preparation is not None and status == "completed":
-            _require_model(preparation, job.row)
+        if preparation is not None:
+            _require_model(
+                preparation,
+                job.row,
+                record.record if isinstance(record, _SealedJob) else record,
+            )
         run = _publish(job, record, before_replace=check_cancelled, target=target)
         digest = run.content_sha256
         records[job.row] = (

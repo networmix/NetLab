@@ -677,3 +677,47 @@ def test_worker_evidence_cannot_replace_the_previous_record(
     with pytest.raises(ValueError, match=message):
         run_jobs([job])
     assert job.output.read_bytes() == previous
+
+
+def _solve_other_model(job, **kwargs):
+    document = yaml.safe_load(DIAMOND.read_bytes())
+    document["network"]["links"]["ab"]["capacity"] = 20
+    return _run_job(replace(job, model=document))
+
+
+def test_study_plan_does_not_take_model_from_solver_result(tmp_path, monkeypatch):
+    from netlab import read_plan, readings, write_plan
+
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "cap",
+        "baseline": 10,
+    }
+    job = _row(
+        tmp_path,
+        "same",
+        names="healthy",
+        workers=1,
+        coordinates={"cap": 10},
+        **readings(report),
+    )
+    sibling = replace(
+        job, row="sibling", output=tmp_path / "sibling.json", coordinates={"cap": 20}
+    )
+    batch = run_jobs([job, sibling], report=report)
+    original = job.output.read_bytes()
+    path = tmp_path / "plan.json"
+    digest = write_plan(path, batch.study)
+    plan = json.loads(path.read_bytes())
+    assert plan["schema"] == "netlab-plan/2"
+    assert set(plan["rows"][0]["effective"]) == {"sha256", "view_digest"}
+    assert (
+        read_plan(path, inputs=[DIAMOND], expected_sha256=digest).receipts
+        == batch.study.receipts
+    )
+
+    monkeypatch.setattr(jobs, "_run_job", _solve_other_model)
+    with pytest.raises(ValueError, match="independently prepared model"):
+        run_jobs([job, sibling], report=report)
+    assert job.output.read_bytes() == original
