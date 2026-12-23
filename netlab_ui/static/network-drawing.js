@@ -370,13 +370,13 @@ export function undrawnText({ omitted }) {
 // What a pick stands for: its name, its text and the picks of its parts.
 export function describePick(view, picked) {
   const refsOf = line => line.ends.map(i => view.sites[i].ref);
-  const { sites, city: index, route, query, down } = picked;
+  const { sites, city: index, route, query, down, failed } = picked;
   const line = sites?.length === 2 && view.lines.find(item => same(refsOf(item), sites));
   const site = sites?.length === 1 && view.sites.find(item => same(item.ref, sites[0]));
   const city = index === undefined ? undefined : view.cities[index];
   return {
     title: site?.name ?? city?.name ?? (sites ? sites.map(item => item.id).join(" ↔ ")
-      : route !== undefined ? "Shared route" : down ? "Failed links" : `Found by “${query}”`),
+      : route !== undefined ? "Shared route" : down || failed ? "Failed links" : `Found by “${query}”`),
     text: site?.text ?? line?.text ?? city?.text ?? (route === undefined ? [] : routeText(view, route)),
     parts: city ? view.sites.filter(item => item.city === index).map(item => ({ name: item.name, text: item.text, picked: { sites: [item.ref] } }))
       : route === undefined ? []

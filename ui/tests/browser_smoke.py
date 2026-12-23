@@ -2207,8 +2207,8 @@ def bundled_failures(page: Page) -> None:
     cases = page.get_by_role("table", name="Cases", exact=True)
     details = page.get_by_role("region", name="Details", exact=True)
     for mode, lost, name, state in (
-        (0, "7 of 7 Gb/s lost", "trunk down", "down"),
-        (1, "4 of 7 Gb/s lost", "trunk down from d", "down from d/r"),
+        (0, "7 of 7 Gb/s lost", "Denver – Omaha down", "down"),
+        (1, "4 of 7 Gb/s lost", "Denver – Omaha down from d", "down from d/r"),
     ):
         cell = kinds.get_by_role("button", name=re.compile(rf"modes.\[{mode}\].*small"))
         cell.click()
@@ -2225,7 +2225,9 @@ def bundled_failures(page: Page) -> None:
             expect(main.get_by_role("alert")).to_be_empty()
             expect(main).to_contain_text(lost)
             # The case says which bundle failed, and in which direction.
-            expect(main).to_contain_text(name)
+            cause = main.locator(".case-statement p[title]")
+            expect(cause).to_have_text(name)
+            expect(cause).to_have_attribute("title", re.compile(r"^trunk"))
             # Its links are one line of the drawing. The other line stays plain.
             expect(page.locator(".net-route")).to_have_count(2)
             expect(page.locator(".net-route[data-picked]")).to_have_count(1)
@@ -2233,6 +2235,7 @@ def bundled_failures(page: Page) -> None:
                 "Denver – Omaha"
             )
             main.get_by_role("button", name="All failed links", exact=True).click()
+            expect(details.get_by_role("heading", level=2)).to_have_text("Failed links")
             links = details.get_by_role("listitem")
             expect(links).to_have_count(4)
             for link in links.all():

@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
+from netlab._screen_case import _cause_statement
 from netlab._screen_data import pack_summary, unpack_summary
 from netlab._screen_study import ScreenConflict, ScreenStudy
 from netlab.jobs import _publish, _run_job
@@ -1200,6 +1201,62 @@ def test_study_groups_whole_links_across_seeds_and_composes_present_models(tmp_p
     assert len(case["failure_group"]["wires"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("indices", "expected"),
+    [
+        ([(0,), (1,)], "North down or South down"),
+        ([(0, 1)], "North down and South down"),
+        ([(0,), (0, 1)], "North down or North down and South down"),
+        (None, "Recorded causes include North down, South down"),
+    ],
+)
+def test_case_cause_statement(indices, expected):
+    weights = (
+        None
+        if indices is None
+        else [dict(causes=combination, weight="1/1") for combination in indices]
+    )
+    statement = _cause_statement(["North down", "South down"], ["a", "b"], weights)
+    assert statement["cause_text"] == expected
+    if weights is None:
+        assert all(item["weight"] is None for item in statement["causes"])
+
+
+def test_case_cause_statement_names_a_single_legacy_cause():
+    assert _cause_statement(["North down"], ["a"], None) == {
+        "cause_text": "North down",
+        "causes": [{"text": "North down", "addresses": [["a"]], "weight": None}],
+    }
+
+
+def test_case_cause_statement_combines_equal_captions_and_ranks_by_exact_weight():
+    statement = _cause_statement(
+        ["North down", "South down", "North down", "East down", "West down"],
+        ["trunk", "b", "trunk/bundle", "d", "e"],
+        [
+            {"causes": [0], "weight": "1/6"},
+            {"causes": [0, 1], "weight": "1/4"},
+            {"causes": [1], "weight": "1/12"},
+            {"causes": [2], "weight": "1/3"},
+            {"causes": [3], "weight": "1/12"},
+            {"causes": [4], "weight": "1/12"},
+        ],
+    )
+    assert statement["cause_text"] == (
+        "North down or North down and South down or East down or 2 others"
+    )
+    assert [
+        (item["text"], item["weight"]["exact"], item["addresses"])
+        for item in statement["causes"]
+    ] == [
+        ("North down", "1/2", [["trunk"], ["trunk/bundle"]]),
+        ("North down and South down", "1/4", [["trunk", "b"]]),
+        ("East down", "1/12", [["d"]]),
+        ("South down", "1/12", [["b"]]),
+        ("West down", "1/12", [["e"]]),
+    ]
+
+
 def test_case_links_from_study_and_tables_open_every_failure_target(
     tmp_path, monkeypatch
 ):
@@ -1253,6 +1310,7 @@ questions:
     explorer = RunExplorer(run)
     diagnostic = [{"metric": "delivery", "op": "gt", "exact": "1/1", "unit": None}]
     by_study = {}
+    addresses_by_study = {}
     bundle_request = None
 
     def open_case(request, kind):
@@ -1261,8 +1319,14 @@ questions:
         assert drawing["map"]["layout"] == "map"
         assert group["key"] == request["failure_group"]
         assert any(group["marks"].values())
-        text = result["statement"]["causes"]
-        by_study.setdefault(kind, set()).update(text)
+        causes = result["statement"]["causes"]
+        by_study.setdefault(kind, set()).add(result["statement"]["cause_text"])
+        addresses_by_study.setdefault(kind, set()).update(
+            address
+            for cause in causes
+            for combination in cause["addresses"]
+            for address in combination
+        )
         if kind in {"link-holder", "bundle-direction"}:
             assert group["wires"]
             assert len(group["marks"]["routes"]) == 1
@@ -1277,7 +1341,7 @@ questions:
         )
         failed = case_screen_view(study, load=lambda _: run, **page)["objects"]
         if kind in {"direction", "bundle-direction"}:
-            assert all("down from A" in cause for cause in text)
+            assert all("down from A" in cause["text"] for cause in causes)
             assert failed["total"] == len(group["wires"])
             assert all(row["state"] == "partial" for row in failed["rows"])
             assert all("down from A" in row["text"][0] for row in failed["rows"])
@@ -1320,16 +1384,18 @@ questions:
                         kind,
                     )
     assert by_study.keys() == model["failures"].keys()
-    assert by_study["node-holder"] == {"A down"}
-    assert by_study["link-holder"] == {"trunk down", "trunk/bundle down"}
-    assert all("(West)" in text for text in by_study["physical-holder"])
-    assert all("(all-links)" in text for text in by_study["domain"])
-    assert by_study["single"] == {"spare down"}
-    assert len(by_study["qualified"]) == 4
+    assert by_study["link-holder"] == {"East – West down"}
+    assert addresses_by_study["link-holder"] == {"trunk", "trunk/bundle"}
+    assert all("(West)" not in text for text in by_study["physical-holder"])
+    assert all("(all-links)" not in text for text in by_study["domain"])
+    assert by_study["single"] == {"East – West down"}
+    assert by_study["qualified"] == {"East – West down"}
+    assert len(addresses_by_study["qualified"]) == 4
     assert all(
-        text.startswith("trunk/bundle/lane (A/r[") for text in by_study["qualified"]
+        address.startswith("trunk/bundle/lane · A/r[")
+        for address in addresses_by_study["qualified"]
     )
-    assert by_study["drop"] == {"spare drops traffic from A/r[1]"}
+    assert by_study["drop"] == {"East – West drops traffic from A/r[1]"}
 
     assert bundle_request is not None
     monkeypatch.setattr("netlab._view_sites._MAX_BREAKS", 1)

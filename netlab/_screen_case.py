@@ -336,6 +336,46 @@ def _failure_overlay(
     )
 
 
+def _cause_statement(
+    captions: Sequence[str],
+    addresses: Sequence[str],
+    weights: Sequence[Object] | None,
+) -> Object:
+    """Describe the recorded alternatives, preserving their addresses and exact weights."""
+    if weights is None:
+        causes: list[Object] = [
+            dict(text=text, addresses=[[address]], weight=None)
+            for text, address in zip(captions, addresses, strict=True)
+        ]
+        names = ", ".join(dict.fromkeys(captions))
+        text = f"Recorded causes include {names}" if len(captions) > 1 else names
+        return dict(causes=causes, cause_text=text)
+
+    totals: dict[str, Fraction] = defaultdict(Fraction)
+    combinations: dict[str, list[list[str]]] = defaultdict(list)
+    for row in weights:
+        indices: Sequence[int] = row["causes"]
+        label = " and ".join(sorted(captions[i] for i in indices)) or "No failure"
+        totals[label] += Fraction(row["weight"])
+        combinations[label].append([addresses[i] for i in indices])
+    ordered = sorted(totals, key=lambda label: (-totals[label], label))
+    shown = ordered[:3]
+    if len(ordered) > 3:
+        rest = len(ordered) - 3
+        shown.append(f"{rest} other{'s' if rest > 1 else ''}")
+    return dict(
+        cause_text=" or ".join(shown),
+        causes=[
+            dict(
+                text=label,
+                addresses=combinations[label],
+                weight=_quantity(totals[label]),
+            )
+            for label in ordered
+        ],
+    )
+
+
 def record_case_view(
     run: Run,
     explorer: RunExplorer,
@@ -544,8 +584,12 @@ def record_case_view(
             case_data.append((i == 0, kind, Fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])
     if causes:
-        statement["causes"] = FailureGroups(run.model).describe_causes(
-            causes, source_study
+        statement.update(
+            _cause_statement(
+                FailureGroups(run.model).describe_causes(causes, source_study),
+                [cause_address(cause) for cause in causes],
+                None if timed else current.get("cause_weights"),
+            )
         )
     healthy, kind, weight, current_loss, control = case_data[position]
     total_weight = sum(

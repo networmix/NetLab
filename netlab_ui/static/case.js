@@ -167,9 +167,10 @@ export function mount(outlet, context) {
       facts.label);
     const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined, failure_group: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
+    const addresses = [...new Set(said.causes?.flatMap(cause => cause.addresses.flat()))].join("\n");
     redraw(statement, element("h2", {}, said.text),
       element("p", { class: "screen-note" }, said.details.join(" · "), ...others),
-      said.causes?.length ? element("p", { class: "screen-note" }, said.causes.join(" · ")) : "");
+      said.cause_text ? element("p", { class: "screen-note", title: addresses }, said.cause_text) : "");
     const options = cases.rows.map(row => [JSON.stringify(row.ref), row.label]);
     const now = JSON.stringify(ref);
     if (!options.some(([value]) => value === now)) options.unshift([now, facts.label]);
