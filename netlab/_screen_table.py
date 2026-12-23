@@ -1015,6 +1015,13 @@ def table_view(
         rows, columns, matched = _aggregate(
             rows, columns, group_by, pivot, value, measured_bases, query, post
         )
+    elif (
+        not sort
+        and table == "runs"
+        and timed
+        and all("run_index" in row["case_ref"] for row in raw_rows)
+    ):
+        sort = ({"key": "loss", "order": "desc"},)
     rows.sort(key=lambda row: row["id"])
     keys = {column.key for column in columns}
     for item in reversed(sort):

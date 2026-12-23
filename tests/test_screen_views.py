@@ -262,6 +262,37 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
 
 
+def test_timed_runs_start_with_the_greatest_loss(tmp_path):
+    model = yaml.safe_load(MODEL.with_name("drawn_time.yaml").read_text())
+    del model["questions"]["timed"]["iterations"]
+    del model["questions"]["timed"]["seed"]
+    model["demands"]["gold"].update(source="B", destination="C")
+    source = tmp_path / "drawn_time.yaml"
+    source.write_text(yaml.safe_dump(model))
+    job = ModelJob("drawn", source, tmp_path / "drawn.run.json", workers=1)
+    run = run_jobs([job])[job.row]
+    study = ScreenStudy.from_runs([run])
+    answer = study_view(study, selection={"question": "timed"})
+    request = {"selection": answer["selection"]}
+
+    first = table_view(study, **request, limit=1)
+    second = table_view(study, **request, limit=1, cursor=first["next"])
+    assert first["table"] == "runs"
+    assert [
+        (row["case_ref"]["run_index"], row["loss"]["exact"])
+        for row in first["rows"] + second["rows"]
+    ] == [(2, "8/1"), (1, "0/1")]
+    assert first["sort"] == [{"key": "loss", "order": "desc"}]
+    assert second["next"] is None
+
+    exported = csv.DictReader(StringIO(table_view(study, **request, format="csv")))
+    assert [row["loss (Gb/s × s)"] for row in exported] == ["8", "0"]
+    ascending = table_view(
+        study, **request, table="runs", sort=[{"key": "loss", "order": "asc"}]
+    )
+    assert [row["case_ref"]["run_index"] for row in ascending["rows"]] == [1, 2]
+
+
 def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
     source = MODEL.with_name("placement_diamond.yaml")
     doc = yaml.safe_load(source.read_text())
