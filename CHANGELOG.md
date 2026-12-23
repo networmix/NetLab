@@ -56,7 +56,7 @@
 
 ### Fixed
 
-- A case opens when its failure names a bundle of links, whole or in one direction. Before, `RunExplorer` and `Topology.with_case` ended with `KeyError`.
+- A case opens when its failure takes a bundle of links down: by its own name, in one direction, or with a node, place or domain that holds it. Before, `RunExplorer` and `Topology.with_case` ended with `KeyError`.
 - A worker that dies while receiving a task fails only its own row. Before, every
   row that was not finished failed with it.
 
