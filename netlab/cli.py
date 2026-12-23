@@ -689,7 +689,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     from ._screen_study import ScreenStudy
     from .plan import read_plan
     from .run_record import read_run
-    from .views import study_view, table_view
+    from .views import case_screen_view, study_view, table_view
 
     request = json.loads(args.request.read_bytes())
     if not isinstance(request, dict):
@@ -729,7 +729,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
                 retained = read_run(records[revision])
             return retained
 
-        answer = table_view(study, load=load, **request)
+        view = case_screen_view if args.screen == "case" else table_view
+        answer = view(study, load=load, **request)
     if isinstance(answer, str):
         return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
@@ -869,9 +870,9 @@ def _parser() -> _Parser:
     inputs(comparison)
 
     screens = command(
-        "screens", _cmd_screens, "Read study or table data from checked records"
+        "screens", _cmd_screens, "Read study, table or case data from checked records"
     )
-    screens.add_argument("screen", choices=("study", "table"))
+    screens.add_argument("screen", choices=("study", "table", "case"))
     screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     screens.add_argument("--request", type=Path, required=True, metavar="JSON")
     screens.add_argument("--plan", type=Path, metavar="PLAN")

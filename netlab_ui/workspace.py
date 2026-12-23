@@ -824,6 +824,7 @@ class Workspace:
 
     def _screen_view(self, action: str, body: object) -> dict:
         options = {
+            "case": {"snapshot", "demand", "map", "opened", "page", "loads"},
             "study": {"snapshot", "axis", "metric", "limits", "limit", "focus"},
             "table": {
                 "table",
@@ -836,14 +837,16 @@ class Workspace:
                 "cursor",
                 "limit",
                 "format",
+                "load_ref",
             },
         }
         request = _body(
             body,
-            {"selection"},
+            {"ref"} if action == "case" else {"selection"},
             options[action],
         )
-        if not isinstance(request["selection"], dict):
+        field = "ref" if action == "case" else "selection"
+        if not isinstance(request[field], dict):
             raise WorkspaceError("Choose a screen selection object.")
         with self._changed, self._progress:
             project = self._project
@@ -942,19 +945,24 @@ class Workspace:
             running = reading or (
                 job is not None and job.status in {"running", "cancelling"}
             )
-        reply = inspect(
-            "screen_view",
-            action,
-            request,
-            tuple(summaries.values()),
-            expected,
-            report,
-            running,
-            artifacts,
-            closing=self._closing,
-            seconds=COMPARE_SECONDS,
-            memory=COMPARE_MEMORY,
-        )
+        if action == "case":
+            reply = self._screen_case(
+                project, request, summaries, expected, report, artifacts
+            )
+        else:
+            reply = inspect(
+                "screen_view",
+                action,
+                request,
+                tuple(summaries.values()),
+                expected,
+                report,
+                running,
+                artifacts,
+                closing=self._closing,
+                seconds=COMPARE_SECONDS,
+                memory=COMPARE_MEMORY,
+            )
         with self._changed:
             if (
                 project is not self._project
@@ -965,6 +973,43 @@ class Workspace:
             for artifact, _ in artifacts.values():
                 self._check_artifact(project, artifact, run=True)
         return reply
+
+    def _screen_case(
+        self,
+        project: ProjectFiles,
+        request: dict,
+        summaries: dict,
+        expected: tuple[str, ...],
+        report: dict,
+        artifacts: dict,
+    ) -> dict:
+        from netlab._screen_study import screen_snapshot, screen_title, screen_variant
+
+        revision = _text(request["ref"].get("record_revision"), limit=128)
+        current = screen_snapshot(
+            expected,
+            [summaries[name]["revision"] for name in expected if name in summaries],
+            report,
+        )
+        if request.get("snapshot") not in (None, current) or revision not in artifacts:
+            raise WorkspaceError("Records changed", code="conflict", status=409)
+        name, summary = next(
+            (name, row)
+            for name, row in summaries.items()
+            if row["revision"] == revision
+        )
+        artifact, digest = artifacts[revision]
+        row = _Row(artifact.relative, name, {}, digest, artifact.parent)
+        options = {
+            **request,
+            "snapshot": current,
+            "title": screen_title(report, _text(request["ref"].get("question"))),
+            "variant": screen_variant(name, summary["coordinates"], report.get("axis")),
+        }
+        return self._read_run_artifact(project, row, "screen_case", options)
+
+    def screen_case(self, body: object) -> dict:
+        return self._screen_view("case", body)
 
     def screen_study(self, body: object) -> dict:
         return self._screen_view("study", body)

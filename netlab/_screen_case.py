@@ -1,0 +1,578 @@
+"""Read case facts and optional map evidence from one checked run."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from fractions import Fraction
+from hashlib import sha256
+
+from ._screen_data import CaseRef, Object, Reading
+from ._screen_study import ScreenConflict, _key, _quantity
+from .results import Case, Quantity, Run, TimeRun
+from .views import RunExplorer, _number
+
+
+def _position(
+    options: Object, context: str, *, maximum: int = 500
+) -> tuple[str, int, int]:
+    start = 0
+    limit = options.get("limit", min(50, maximum))
+    if type(limit) is not int or not 1 <= limit <= maximum:
+        raise ValueError(f"Choose a page size from 1 to {maximum}")
+    tag = sha256(context.encode()).hexdigest()
+    cursor = options.get("cursor")
+    if cursor is not None:
+        if not isinstance(cursor, str):
+            raise ValueError("Choose a case page cursor")
+        marker, _, number = cursor.partition(":")
+        if (
+            marker != tag
+            or not number.isascii()
+            or not number.isdecimal()
+            or len(number) > 12
+        ):
+            raise ScreenConflict("This cursor belongs to another case page")
+        start = int(number)
+    return tag, start, limit
+
+
+def _page(items: Sequence[Object], options: Object, context: str) -> Object:
+    tag, start, limit = _position(options, context)
+    stop = start + limit
+    return dict(
+        rows=list(items[start:stop]),
+        total=len(items),
+        next=f"{tag}:{stop}" if stop < len(items) else None,
+    )
+
+
+def _volumes(case: Object, quantum: Fraction) -> tuple[Fraction, Fraction]:
+    demands = case.get("demands", ())
+    offered = sum((row["offered_units"] for row in demands), 0) * quantum
+    delivered = sum((row["delivered_units"] for row in demands), 0) * quantum
+    return offered, delivered
+
+
+def _static_losses(
+    answer: Object, cases: Sequence[Object], index: int, demand: str | None
+) -> tuple[Object, list[Object], int]:
+    case = cases[index]
+    if "demands" not in case:
+        reason = case.get("failed", {}).get(
+            "message", "This case has no measured placement."
+        )
+        return dict(text=reason, details=[], status="unavailable"), [], 0
+    quantum = Fraction(answer["q"])
+    unit = answer["rate_unit"]
+    healthy = {
+        row["demand"]: row["delivered_units"] * quantum
+        for row in cases[0].get("demands", ())
+    }
+    totals: dict[str, Fraction] = defaultdict(Fraction)
+    losses = []
+    for row in case["demands"]:
+        name = row["demand"]
+        amounts = {
+            field: row.get(f"{field}_units", 0) * quantum
+            for field in ("offered", "delivered", "lost_capacity", "lost_path")
+        }
+        lost = amounts["offered"] - amounts["delivered"]
+        for field, amount in amounts.items():
+            totals[field] += amount
+        if not lost and name != demand:
+            continue
+        reasons = [
+            label
+            for field, label in (
+                ("lost_path", "no path"),
+                ("lost_capacity", "capacity"),
+            )
+            if amounts[field]
+        ]
+        losses.append(
+            (
+                name != demand,
+                -lost,
+                name,
+                dict(
+                    demand=name,
+                    healthy_delivery=Reading(
+                        healthy.get(name), unit, "healthy-delivery-unavailable"
+                    ).view(),
+                    actual_delivery=_quantity(amounts["delivered"], unit),
+                    lost_capacity=_quantity(amounts["lost_capacity"], unit),
+                    lost_path=_quantity(amounts["lost_path"], unit),
+                    lost=_quantity(lost, unit),
+                    reason=" and ".join(reasons) or None,
+                ),
+            )
+        )
+    offered = totals["offered"]
+    lost = offered - totals["delivered"]
+    statement = dict(
+        text=f"{_number(lost)} of {_number(offered)} {unit} lost ({float(100 * lost / offered):.3g}%)"
+        if offered
+        else "No traffic was offered.",
+        details=[
+            f"{name} {_number(totals[key])}"
+            for key, name in (
+                ("lost_path", "No path"),
+                ("lost_capacity", "Not enough capacity"),
+            )
+            if totals[key]
+        ],
+        lost=_quantity(lost, unit),
+        lost_capacity=_quantity(totals["lost_capacity"], unit),
+        lost_path=_quantity(totals["lost_path"], unit),
+    )
+    return statement, [item[-1] for item in sorted(losses)], len(case["demands"])
+
+
+def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
+    delivery = run.delivery
+    if not delivery:
+        return None
+    changes: dict[Fraction, list[Fraction]] = defaultdict(
+        lambda: [Fraction(), Fraction(), Fraction()]
+    )
+    for row in delivery:
+        first, last = row.interval
+        for at, sign in ((first.amount, 1), (last.amount, -1)):
+            delta = changes[at]
+            delta[0] += sign * row.offered.amount
+            delta[1] += sign * row.delivered.amount
+            delta[2] += sign
+    boundaries = sorted(changes)
+    offered = delivered = present = Fraction()
+    intervals = []
+    counts = []
+    for start, stop in zip(boundaries, boundaries[1:], strict=False):
+        offer_change, delivery_change, count_change = changes[start]
+        offered += offer_change
+        delivered += delivery_change
+        present += count_change
+        counts.append(present)
+        intervals.append(
+            dict(
+                start=_quantity(start, run.time_unit),
+                stop=_quantity(stop, run.time_unit),
+                offered=_quantity(offered, run.rate_unit),
+                delivered=_quantity(delivered, run.rate_unit),
+                lost=_quantity(offered - delivered, run.rate_unit),
+            )
+        )
+    expected = len(run.leaves)
+    if not intervals or any(count != expected for count in counts):
+        return None
+    if index is None:
+        index = max(
+            range(len(intervals)),
+            key=lambda position: Fraction(intervals[position]["lost"]["exact"]),
+        )
+    elif not 0 <= index < len(intervals):
+        raise ValueError("Choose a measured interval")
+    return dict(unit=run.time_unit, interval=index, intervals=intervals)
+
+
+def _reference(ref: Object, revision: str) -> tuple[str, int, int, bool]:
+    if not isinstance(ref, dict) or ref.get("record_revision") != revision:
+        raise ScreenConflict("The selected record changed")
+    timed = "run_index" in ref
+    field = "run_index" if timed else "case_index"
+    expected = {"record_revision", "question", "study_index", field}
+    if timed and "interval" in ref:
+        expected.add("interval")
+    if (
+        ref.keys() != expected
+        or not isinstance(ref.get("question"), str)
+        or any(
+            type(ref[key]) is not int or ref[key] < 0
+            for key in expected - {"record_revision", "question"}
+        )
+    ):
+        raise ValueError("Choose a checked case address")
+    return ref["question"], ref["study_index"], ref[field], timed
+
+
+def _unavailable_map(message: str) -> Object:
+    return dict(status="unavailable", message=message)
+
+
+def record_case_view(
+    run: Run,
+    explorer: RunExplorer,
+    *,
+    ref: Object,
+    snapshot: str,
+    title: str,
+    variant: object,
+    demand: str | None = None,
+    map: bool = True,
+    opened: Sequence[Object] | None = None,
+    page: Object | None = None,
+    loads: bool = False,
+) -> Object:
+    """Use the already checked run and explorer for both the facts and the map."""
+    from ._screen_loads import case_loads
+
+    if (
+        type(map) is not bool
+        or type(loads) is not bool
+        or (demand is not None and not isinstance(demand, str))
+    ):
+        raise ValueError("Choose case facts, map or load readings")
+    if opened is not None and (
+        not isinstance(opened, list)
+        or not all(isinstance(item, dict) for item in opened)
+    ):
+        raise ValueError("Choose a list of opened places")
+    if run.content_sha256 is None:
+        raise ValueError("Choose a checked record")
+    question, index, position, timed = _reference(ref, run.content_sha256)
+    outcome = run[question]
+    answer = outcome._inner
+    if answer is None:
+        raise ValueError("This question has no checked readings")
+    studies = answer["result"]["studies"]
+    study = studies[index]
+    if page is not None and not isinstance(page, dict):
+        raise ValueError("Choose a case page object")
+    window = {} if page is None else page
+    block = window.get("block", "cases")
+    context = _key([snapshot, ref, demand])
+    if block not in {"cases", "losses", "objects"}:
+        raise ValueError("Choose cases, losses or objects")
+    options = {
+        key: value
+        for key, value in window.items()
+        if key not in {"block", "limit", "cursor"}
+    }
+    if options and (
+        block != "objects" or options.keys() - {"sites", "route", "down", "query"}
+    ):
+        raise ValueError("Choose a known case page filter")
+    common = dict(
+        status="ready",
+        snapshot=snapshot,
+        title=title,
+        variant=variant,
+        seed=run.coordinates.get("seed"),
+        ref=ref,
+    )
+    offset = (
+        None
+        if timed
+        else sum(len(item["cases"]) for item in studies[:index]) + position
+    )
+    if block == "objects":
+        tag, start, limit = _position(
+            window, _key([context, block, options]), maximum=64
+        )
+        if offset is None:
+            return {
+                **common,
+                "objects": dict(
+                    rows=[],
+                    total=0,
+                    next=None,
+                    message="Objects are unavailable for this time interval.",
+                ),
+            }
+        found = explorer.objects(question, offset, offset=start, limit=limit, **options)
+        rows = found.get("rows", found.get("items", ()))
+        stop = start + len(rows)
+        return {
+            **common,
+            "objects": dict(
+                rows=[{**row, "text": row.get("text") or []} for row in rows],
+                total=found["total"],
+                next=f"{tag}:{stop}" if rows and stop < found["total"] else None,
+            ),
+        }
+
+    timeline = None
+    if timed:
+        runs = outcome.time_studies[index].runs
+        chosen = runs[position]
+        timeline = _time_intervals(chosen, ref.get("interval"))
+        unit = (chosen.rate_unit, chosen.time_unit)
+        by_demand = chosen.lost_by_demand
+        loss_rows = [
+            dict(demand=name, lost=_quantity(value.amount, value.unit))
+            for name, value in sorted(
+                by_demand.items(),
+                key=lambda item: (item[0] != demand, -item[1].amount, item[0]),
+            )
+            if value.amount or name == demand
+        ]
+        lost = chosen.lost
+        statement = dict(
+            text=f"{_number(lost.amount)} {unit[0]} × {unit[1]} lost over the measured window"
+            if lost is not None
+            else "Loss over the measured window is unavailable.",
+            details=[],
+            lost=Reading(None if lost is None else lost.amount, unit).view(),
+        )
+        total_demands = len(by_demand)
+        case_data = [
+            (
+                row.control or not row.causes,
+                row.weight_kind,
+                Fraction(row.weight),
+                row.lost,
+                row.control,
+            )
+            for row in runs
+        ]
+        selection = dict(
+            question=question,
+            study=chosen.study,
+            state=[chosen.task] if chosen.task else [],
+        )
+    else:
+        cases = study["cases"]
+        statement, loss_rows, total_demands = _static_losses(
+            answer, cases, position, demand
+        )
+        unit = answer["rate_unit"]
+        quantum = Fraction(answer["q"])
+        case_data = []
+        for i, row in enumerate(cases):
+            offered, delivered = _volumes(row, quantum)
+            kind = "occurrences" if "occurrences" in row else "chance"
+            lost = Quantity(offered - delivered, unit) if "demands" in row else None
+            case_data.append((i == 0, kind, Fraction(row[kind]), lost, False))
+        selection = dict(question=question, study=study["name"], state=study["state"])
+    healthy, kind, weight, current_loss, control = case_data[position]
+    total_weight = sum(
+        (
+            amount
+            for _, basis, amount, _, baseline in case_data
+            if basis == kind and not baseline
+        ),
+        Fraction(),
+    )
+    if total_weight and not control:
+        frequency = (
+            f"{_number(weight)} of {_number(total_weight)} draws"
+            if kind == "occurrences"
+            else f"{float(100 * weight / total_weight):.3g}% probability"
+        )
+        statement["details"].append(frequency)
+    case_refs = [
+        CaseRef(run.content_sha256, question, index, i, timed).view()
+        for i in range(len(case_data))
+    ]
+    labels = [
+        "No failure" if i == 0 and item[0] else f"{'Run' if timed else 'Case'} {i}"
+        for i, item in enumerate(case_data)
+    ]
+    all_cases = [
+        dict(
+            ref=case_refs[i],
+            label=labels[i],
+            healthy=is_healthy,
+            weight=_quantity(amount),
+            lost=Reading(None if lost is None else lost.amount, unit).view(),
+        )
+        for i, (is_healthy, _, amount, lost, _) in enumerate(case_data)
+    ]
+    peers = [
+        i
+        for i, (_, _, _, lost, _) in enumerate(case_data)
+        if current_loss is not None and lost == current_loss
+    ]
+    next_peer = (
+        case_refs[peers[(peers.index(position) + 1) % len(peers)]]
+        if len(peers) > 1
+        else None
+    )
+    cases_order = sorted(
+        range(len(case_data)),
+        key=lambda i: (
+            not (i == 0 and case_data[i][0]),
+            case_data[i][3] is None,
+            -(case_data[i][3].amount if case_data[i][3] is not None else 0),
+            i,
+        ),
+    )
+    largest = max(
+        (i for i in cases_order if case_data[i][3] is not None),
+        key=lambda i: case_data[i][3].amount,
+        default=None,
+    )
+    cases_page = _page(
+        [all_cases[i] for i in cases_order],
+        window if block == "cases" else {},
+        f"{context}:cases",
+    )
+    cases_page.update(
+        largest=None if largest is None else case_refs[largest],
+        table_query=dict(
+            snapshot=snapshot,
+            table="runs" if timed else "cases",
+            selection=selection,
+            filters=[dict(key="row", op="eq", value=run.row)],
+        ),
+    )
+    losses_page = _page(
+        loss_rows, window if block == "losses" else {}, f"{context}:losses"
+    )
+    names = [row["demand"] for row in losses_page["rows"]]
+    ends_reader = getattr(explorer, "demand_ends", None)
+    ends = (
+        ends_reader(question, offset, names)
+        if offset is not None and names and ends_reader is not None
+        else _demand_ends(run, names)
+    )
+    for row in losses_page["rows"]:
+        row.update(ends.get(row["demand"], {"from": [], "to": []}))
+    count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
+    losses_page["text"] = f"{count_losing} of {total_demands} demands lose traffic"
+    response = {
+        **common,
+        "label": labels[position],
+        "healthy": healthy,
+        "statement": statement,
+        "frequency": dict(
+            kind=kind, weight=_quantity(weight), total=_quantity(total_weight)
+        ),
+        "same_loss": dict(total=len(peers), next=next_peer),
+        "cases": cases_page,
+        "losses": losses_page,
+        "timeline": timeline,
+    }
+    if not map:
+        return response
+    sites = getattr(explorer, "sites", None)
+    if offset is not None and sites is not None:
+        map_view = sites(question, offset, with_map=True, demand=demand, opened=opened)
+    elif timed:
+        map_view = _unavailable_map(
+            "The map cannot show the checked topology at this time interval."
+        )
+    else:
+        map_view = _unavailable_map("The site map is unavailable for this record.")
+    response["map"] = map_view
+    if timed:
+        response["loads"] = dict(
+            source="unavailable",
+            message="The map has no measured load for this interval.",
+            lines=[],
+        )
+    else:
+        measured = case_loads(run, answer, index, position, replay=loads)
+        response["loads"] = _map_loads(
+            explorer, outcome._published_cases(index)[position], map_view, measured
+        )
+        if "scopes" in measured:
+            response["loads"]["table_query"] = {
+                **cases_page["table_query"],
+                "table": "link_loads",
+                **(
+                    {"load_ref": case_refs[position]}
+                    if measured["source"] == "recomputed"
+                    else {}
+                ),
+                "filters": [
+                    *cases_page["table_query"]["filters"],
+                    dict(key="case", op="eq", value=position),
+                ],
+            }
+    return response
+
+
+def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
+    if run.model is None or not names:
+        return {}
+    from .topology import topology
+
+    base = topology(run.model)
+
+    def sites(nodes: Sequence[str]) -> list[Object]:
+        refs = dict.fromkeys(
+            ("physical", node.site) if node.site else ("node", node.holder or address)
+            for address in nodes
+            if (node := base.nodes.get(address)) is not None
+        )
+        return [
+            dict(ref=dict(kind=kind, id=address), name=address)
+            for kind, address in refs
+        ]
+
+    return {
+        name: {"from": sites(demand.sources), "to": sites(demand.destinations)}
+        for name in names
+        if (demand := base.demands.get(name)) is not None
+    }
+
+
+def _map_loads(
+    explorer: RunExplorer, case: Case, view: Object, measured: Object
+) -> Object:
+    from ._screen_loads import load_readings
+
+    if "scopes" not in measured:
+        return {
+            **measured,
+            "message": measured.get(
+                "message",
+                measured.get("reason", "No loads are available for this case."),
+            ),
+            "lines": [],
+        }
+    lines = view.get("lines", ())
+    if not lines:
+        return dict(source=measured["source"], lines=[])
+    graph, _ = explorer._topology(case)
+    base = graph.base
+    sites = getattr(graph, "sites", None)
+    if sites is None:
+        return dict(source=measured["source"], lines=[])
+    readings = {}
+    for row in load_readings({"selected_loads": measured["scopes"]}):
+        key = row["link"], row["from"], row["to"]
+        readings[key] = max(readings.get(key, Fraction(0)), Fraction(row["load"]))
+    site_refs = [(item["ref"]["kind"], item["ref"]["id"]) for item in view["sites"]]
+    result = []
+    for i, line in enumerate(lines):
+        ends = tuple(site_refs[end] for end in line["ends"])
+        wires = sites._between.get(ends, sites._between.get(ends[::-1], ()))
+        values = []
+        for wire in wires:
+            for direction in base.wire_summary(wire).directions:
+                key = direction.identity
+                load = readings.get(key, readings.get((*key[:2], None)))
+                if load is not None and direction.capacity.unit == measured["unit"]:
+                    capacity = direction.capacity.amount
+                    values.append(
+                        (
+                            load / capacity if capacity else Fraction(-1),
+                            load,
+                            capacity,
+                            key,
+                        )
+                    )
+        if not values:
+            result.append(
+                dict(
+                    line=i,
+                    load=Reading(None).view(),
+                    capacity=Reading(None).view(),
+                    utilization=Reading(None).view(),
+                    direction=None,
+                )
+            )
+            continue
+        utilization, load, capacity, direction = max(values)
+        result.append(
+            dict(
+                line=i,
+                load=_quantity(load, measured["unit"]),
+                capacity=_quantity(capacity, measured["unit"]),
+                utilization=Reading(utilization if capacity else None).view(),
+                direction=list(direction),
+            )
+        )
+    return dict(source=measured["source"], lines=result)

@@ -46,6 +46,7 @@ _JSON_TYPE = re.compile(
 )
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
+    "/api/v1/screens/case": "screen_case",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/case": "case_view",
     "/api/v1/cases": "cases_view",
@@ -252,9 +253,10 @@ class Handler(BaseHTTPRequestHandler):
         obj: JsonObject,
         *,
         allow: str | None = None,
-        limit: int = MAX_VIEW_BYTES,
+        limit: int | None = None,
     ) -> None:
         payload = _json_bytes(obj)
+        limit = MAX_VIEW_BYTES if limit is None else limit
         if len(payload) > limit:
             self._error(
                 413,

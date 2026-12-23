@@ -278,7 +278,9 @@ def _request(record: Run, name: str) -> Request:
     return prepare(name)
 
 
-def case_loads(record: Run, answer: Object, study_index: int, index: int) -> Object:
+def case_loads(
+    record: Run, answer: Object, study_index: int, index: int, *, replay: bool = True
+) -> Object:
     """Get exact direction loads at the stored placement or report the replay refusal."""
     from netlab_model import Refused
     from ngraph import InputError
@@ -302,6 +304,12 @@ def case_loads(record: Run, answer: Object, study_index: int, index: int) -> Obj
         }
     if answer["result"]["kind"] not in {"placement", "max_scale"}:
         return {"source": "unavailable", "reason": "case-has-no-placement"}
+    if not replay:
+        return {
+            "source": "unavailable",
+            "reason": "loads-unpublished",
+            "message": "Link loads can be recomputed for this case.",
+        }
     try:
         scopes = _collect(
             _request(record, answer["question"]), answer, study_index, index

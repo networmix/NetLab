@@ -458,6 +458,14 @@ def _inspect(
 
 
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
+    if operation == "screen_case":
+        from netlab._screen_case import record_case_view
+        from netlab._screen_study import ScreenConflict
+
+        try:
+            return record_case_view(run, explorer, **selection[0])
+        except ScreenConflict as error:
+            raise WorkspaceError(str(error), code="conflict", status=409) from error
     if operation == "row":
         return explorer.row()
     if operation == "run_summary":
@@ -692,6 +700,7 @@ class RunReader:
             "time",
             "focus",
             "run_summary",
+            "screen_case",
         ):
             raise WorkspaceError("Unknown run view.")
         payload = _encode([operation, selection], ascii_only=operation != "focus")
@@ -702,6 +711,8 @@ class RunReader:
             and isinstance(selection[2], dict)
             and selection[2].get("resolve_delay") is True
         ):
+            seconds = _RUN_DELAY_SECONDS
+        if operation == "screen_case" and selection[0].get("loads") is True:
             seconds = _RUN_DELAY_SECONDS
         with self._lock:
             if len(payload) > _MAX_COMMAND_BYTES:
