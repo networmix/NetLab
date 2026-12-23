@@ -266,7 +266,7 @@ export function createWorkspace(root, transport, requestedSource) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/open", "/source", "/save"]);
+  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;

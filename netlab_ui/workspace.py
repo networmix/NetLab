@@ -1328,6 +1328,11 @@ class Workspace:
     def preview_objects(self, body: object) -> dict:
         return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS | {"row"})
 
+    def preview_sites(self, body: object) -> dict:
+        return self._inspect_draft(
+            body, "preview_sites", frozenset({"demand", "opened", "row"})
+        )
+
     def preview_facts(self, body: object) -> dict:
         return self._inspect_draft(
             body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION

@@ -296,6 +296,8 @@ without the frame fields. `netlab --json check` prints that form.
 Without `focus`, the preview also has `sites`: the whole network by site with
 its map, as `RunExplorer.sites(question, offset, with_map=True)` returns it for
 a case. `ref` and `losses` are `None`, and nothing is down.
+`preview_sites(model, demand=name, opened=refs)` returns the same view with the
+ends of one demand and the inside of the chosen cities and sites.
 
 #### Role, tier and geographic location
 
@@ -353,8 +355,8 @@ print([item["field"] for item in view["navigation"]["attributes"]["rejected"]])
 
 The node named `leaf` has the declared role `spine`.
 
-`locations` gives a `ref`, `declaration` and `fields` for each visible node
-and wire. Only wires have field entries, for `via`, `metric` and `capacity`.
+`locations` gives a `ref`, `sites`, `declaration` and `fields` for each visible
+node and wire. `sites` has the site of a node or those that a wire joins. Only wires have field entries, for `via`, `metric` and `capacity`.
 Each entry has a `status` and a list of SDK `places`. An `exact` place belongs
 to the object's own declaration or field. A `shared` place can affect other
 objects. `unknown` indicates that the view lacks a usable place. A place gives

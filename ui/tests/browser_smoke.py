@@ -6,7 +6,6 @@ Python Playwright, and its Chromium browser.
 
 import hashlib
 import json
-import math
 import os
 import re
 import select
@@ -226,52 +225,11 @@ def panel_tab(page: Page, name: str) -> Locator:
     )
 
 
-def selected_option(select_box: Locator, name: str | re.Pattern[str]) -> None:
-    expect(select_box.locator("option:checked")).to_have_text(name, timeout=JOB_WAIT)
-
-
-def glyph(page: Page, layer: str, *identity: str) -> Locator:
-    value = json.dumps(json.dumps(identity, separators=(",", ":")))
-    return page.locator(f'figure[data-layer="{layer}"] [data-object-id={value}]')
-
-
-# A point where the browser finds the object itself, in whole CSS px: the pointer
-# area of its wire or disc, with half its stroke, within the visible part of its
-# viewport, from the middle outwards; the first such point ends the search.
-OBJECT_POINT = """group => {
-    const hit = group.querySelector(":scope > .topology-hit, :scope > .topology-node-hit");
-    hit.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const m = hit.getScreenCTM();
-    const pad = parseFloat(getComputedStyle(hit).strokeWidth) *
-        Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)) / 2;
-    const shape = hit.getBoundingClientRect();
-    const view = group.closest(".topology-viewport").getBoundingClientRect();
-    const outward = (low, high) => {
-        const from = Math.ceil(low), to = Math.floor(high), middle = (from + to) / 2;
-        return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
-            .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
-    };
-    const xs = outward(Math.max(shape.left - pad, view.left, 0),
-        Math.min(shape.right + pad, view.right, innerWidth - 1));
-    for (const y of outward(Math.max(shape.top - pad, view.top, 0),
-        Math.min(shape.bottom + pad, view.bottom, innerHeight - 1))) {
-        for (const x of xs) {
-            if (document.elementFromPoint(x, y)?.closest("[data-object-id]") === group) {
-                return { x, y };
-            }
-        }
-    }
-    return null;
-}"""
-
-
-def hover_object(page: Page, item: Locator) -> None:
-    """The pointer reaches the object itself, so the browser shows its title."""
-    point = item.evaluate(OBJECT_POINT)
-    assert point, f"No point of {item} reaches the object"
-    page.mouse.move(point["x"], point["y"])
-    assert item.evaluate("group => group.matches(':hover')"), item
-    page.mouse.move(0, 0)
+def find_object(graph: Locator, query: str, label: str) -> None:
+    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
+    search.fill(query)
+    search.press("Enter")
+    graph.get_by_role("button", name=label, exact=True).click()
 
 
 def source_beside_views(page: Page) -> None:
@@ -304,10 +262,7 @@ def source_beside_views(page: Page) -> None:
     files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
     files.get_by_role("button", name="shared.yaml", exact=True).click()
     expect(state).to_have_attribute("data-preview-state", "accepted")
-    graph.get_by_role("searchbox", name="Find topology objects", exact=True).fill("b")
-    graph.get_by_role("combobox", name="Topology object", exact=True).select_option(
-        label="Link b · DC1 ↔ PoP2"
-    )
+    find_object(graph, "PoP2", "b (DC1 ↔ PoP2)")
     expect(selected).to_have_attribute("data-object-ref", wire_b)
     editor.press("ControlOrMeta+End")
     with page.expect_response(lambda response: inspection_reply(response, "preview")):
@@ -598,7 +553,8 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     graph = panel.get_by_role("region", name="Source preview", exact=True)
     selected = graph.get_by_role("region", name="Selected topology object", exact=True)
     search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
-    picker = graph.get_by_role("combobox", name="Topology object", exact=True)
+    status = graph.get_by_role("status", name="Preview status", exact=True)
+    lines = graph.locator(".net-canvas .net-line")
     original = duct.read_text(encoding="utf-8")
     rerouted = original.replace("via: $south-via", "via: bypass")
     requests: list[dict] = []
@@ -620,21 +576,15 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     button(duct.name).press("Enter")
     expect(validation).to_have_attribute("data-preview-state", "accepted")
     expect(validation).to_have_attribute("data-source-id", requests[0]["id"])
-    search.fill("PoP2")
-    picker.select_option(label="Link b · DC1 ↔ PoP2")
-    wire = glyph(page, "logical", "wire", "b", "DC1", "PoP2")
-    expect(wire).to_have_attribute("data-selected", "")
-    expect(wire.locator(".topology-wire").first).to_have_css("stroke-width", "4px")
+    expect(status).to_be_hidden()
+    expect(lines).to_have_count(4)
+    find_object(graph, "PoP2", "b (DC1 ↔ PoP2)")
+    expect(graph.locator(".net-line[data-picked] title")).to_contain_text(
+        "West ↔ South"
+    )
     expect(selected).to_have_attribute(
         "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
     )
-
-    pinned = graph.get_by_role("list", name="Pinned objects").get_by_role("listitem")
-    expect(pinned).to_have_count(1)
-    expect(pinned).to_contain_text("DC1 → PoP2")
-    expect(pinned).to_contain_text("No load data")
-    pinned.locator(".object-link").focus()
-    expect(wire).to_have_attribute("data-inspected", "")
 
     invalid = rerouted + "invalid: [}\n"
     with page.expect_response(
@@ -643,6 +593,11 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
         editor.fill(invalid)
     assert refusal.value.status == 400
     expect(validation).to_have_attribute("data-preview-state", "refused")
+    # The last valid network stays, marked, without the facts of its draft.
+    expect(status).to_have_text(
+        "Last valid network. Fix line 35 to update the preview."
+    )
+    expect(lines).to_have_count(4)
     expect(graph.locator("[data-count]:visible")).to_have_count(0)
     button("Line 35, column 11").press("Enter")
     expect(editor).to_be_focused()
@@ -661,7 +616,6 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     expect(panel.locator(".model-editor-find output").first).to_have_text("1 of 1")
     expect(editor).to_contain_text("$south-via")
     expect(search).to_have_value("PoP2")
-    selected_option(picker, "Link b · DC1 ↔ PoP2")
     button("Close search").press("Enter")
     expect(find).to_have_count(0)
     expect(editor).to_be_focused()
@@ -689,22 +643,12 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-value", "4")
     expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-delta", "0")
     assert len(requests) == before + 1
-    button("Physical").press("Enter")
-    expect(glyph(page, "physical", "physical", "bypass")).to_have_attribute(
-        "data-related", ""
-    )
-    expect(button("Unplaced node DC2")).to_be_visible()
-    button("Logical").press("Enter")
-
     page.set_viewport_size({"width": 320, "height": 760})
     expect(panel.locator(".project-files-disclosure")).not_to_have_attribute("open", "")
     page.evaluate("window.scrollTo(0, 0)")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    canvas = graph.get_by_role("group", name=re.compile(r"^Logical topology\."))
+    canvas = graph.locator(".net-canvas")
     assert canvas.evaluate("(svg) => svg.getBoundingClientRect().top") < 600
-    selected.get_by_role("button", name="Go to via", exact=True).focus()
-    page.keyboard.press("Tab")
-    expect(button("Logical")).to_be_focused()
     button("Split").press("Enter")
     if button("Show source").is_visible():
         button("Show source").press("Enter")
@@ -1097,6 +1041,96 @@ def refused_read(page: Page, reads: list[Request]) -> None:
     assert len(reads) == 1
 
 
+# Three cities, one of two sites; the links ab and ac share the way from a to j.
+MAPPED = """\
+physical:
+  a: {attrs: {lat: 40, lon: -100}, physical: {one: {}, two: {}}}
+  b: {attrs: {lat: 44, lon: -90}}
+  c: {attrs: {lat: 36, lon: -90}}
+  j: {attrs: {lat: 40, lon: -94}}
+  aj: {ends: [a, j]}
+  jb: {ends: [j, b]}
+  jc: {ends: [j, c]}
+  ab: {ends: [a, b], segments: [aj, jb]}
+  ac: {ends: [a, c], segments: [aj, jc]}
+network:
+  nodes: {a: {location: /a/one}, z: {location: /a/two}, b: {location: /b}, c: {location: /c}}
+  links:
+    ab: {ends: [a, b], capacity: 100, via: ab}
+    ac: {ends: [a, c], capacity: 300, via: ac}
+    az: {ends: [a, z], capacity: 10}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {d: {source: b, destination: c, rate: 10}}
+"""
+
+
+def draft_map(browser: Browser, entrypoint: Path, root: Path) -> None:
+    """The map of a draft leads to its text and stays, marked, while the draft is wrong."""
+    project = root / "map-project"
+    project.mkdir()
+    (project / "map.yaml").write_text(MAPPED, encoding="utf-8")
+    (project / "wrong.yaml").write_text("network: [}\n", encoding="utf-8")
+    refusals = ("/api/v1/preview", "/api/v1/preview")
+    with workspace(browser, entrypoint, root / "map", project, refusals) as page:
+        project_files(page).get_by_role("button", name="map.yaml", exact=True).click()
+        panel = project_panel(page)
+        editor = panel.get_by_role("textbox", name="Source text", exact=True)
+        graph = panel.get_by_role("region", name="Source preview", exact=True)
+        status = graph.get_by_role("status", name="Preview status", exact=True)
+        selected = graph.get_by_role("region", name="Selected topology object")
+        found = graph.get_by_role("region", name="Topology objects", exact=True)
+        routes = graph.locator(".net-ground .net-route")
+        expect(routes).to_have_count(3)
+        expect(graph).to_contain_text("3 links · 4 sites and 3 connections between")
+
+        # A city opens; the one link between its sites is chosen without a list.
+        graph.locator(".net-place", has_text="2 sites").click()
+        expect(graph.locator(".net-inset .net-place")).to_have_count(2)
+        expect(found.get_by_role("button", name="a/two", exact=True)).to_be_visible()
+        graph.locator(".net-inset .net-line").dispatch_event("click")
+        expect(selected.get_by_role("heading")).to_have_text("Link az · a ↔ z")
+        graph.locator(".net-close").dispatch_event("click")
+        expect(graph.locator(".net-inset")).to_have_count(0)
+        expect(graph.locator(".net-place[data-picked]")).to_contain_text("2 sites")
+
+        # The shared way lists its connections, and a link of it leads to its text.
+        routes.filter(has_text="2 links").dispatch_event("click")
+        expect(found).to_contain_text("Shared route")
+        found.get_by_role("button", name="ab (a ↔ b)", exact=True).click()
+        expect(graph.locator(".net-route[data-picked]")).to_have_count(2)
+        selected.get_by_role("button", name="Go to capacity", exact=True).click()
+        expect(editor).to_be_focused()
+        page.keyboard.insert_text("[}")
+        expect(status).to_have_text(re.compile(r"^Last valid network\. Fix line 14 "))
+        expect(routes).to_have_count(3)
+        expect(selected).to_be_hidden()
+        page.keyboard.press("ControlOrMeta+z")
+        selected.get_by_role("button", name="Go to capacity", exact=True).click()
+        page.keyboard.insert_text("40")
+        expect(selected).to_contain_text("a → b · 40")
+        expect(graph).to_contain_text("a → b capacity: 100 Gb/s → 40 Gb/s")
+        expect(status).to_be_hidden()
+
+        # A demand shows its ends, and the layers show the links above the routes.
+        search = graph.get_by_role("searchbox", name="Find topology objects")
+        search.fill("d")
+        search.press("Enter")
+        expect(selected).to_have_attribute(
+            "data-object-ref", '{"kind":"demand","id":"d"}'
+        )
+        expect(graph.locator(".net-canvas .net-demand")).to_have_count(1)
+        graph.get_by_role("button", name="Layers", exact=True).click()
+        expect(graph.locator(".net-plane-name")).to_have_text(["Links", "Routes"])
+        graph.get_by_role("button", name="Back to map", exact=True).click()
+
+        # Another file has no network of its own yet, so nothing stands in for it.
+        files = project_files(page)
+        page.once("dialog", lambda dialog: dialog.accept())
+        files.get_by_role("button", name="wrong.yaml", exact=True).click()
+        expect(status).to_have_text(re.compile("^Fix line 1 "))
+        expect(graph.locator(".net-canvas")).to_be_hidden()
+
+
 def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
     project = root / "guarded-project"
     project.mkdir()
@@ -1257,444 +1291,7 @@ def inspection_reply(response: Response, route: str, **selection: object) -> boo
     return all(body.get(field) == value for field, value in selection.items())
 
 
-SETTLE = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
-
-
 PODS, PLANES = 4, 2
-
-
-def printed_objects(page: Page) -> dict[str, str]:
-    """Collect full names during Chromium printing and check the screen is restored."""
-    pins = page.get_by_role("list", name="Pinned objects")
-    before = pins.inner_text()
-    page.evaluate("""() => window.addEventListener("beforeprint", () => {
-        window.printedRows = [...document.querySelectorAll(".topology-print li")].map(
-            row => [row.dataset.ref, row.querySelector("strong").textContent]);
-    }, {once: true})""")
-    page.pdf(format="A4")
-    rows = page.evaluate("window.printedRows")
-    assert len(rows) == len(dict(rows))
-    expect(page.locator(".topology-print, .topology-canvas[viewBox]")).to_have_count(0)
-    assert pins.inner_text() == before
-    return dict(rows)
-
-
-SPOKES = 32
-TWINS = ("parallel-ab-1", "parallel-ab-2")
-
-
-# Unrequested names may be absent. All nodes keep their titles, and the selected node
-# and demand ends have their own labels. Check all visible texts against the canvas.
-NODE_TEXTS = """figure => {
-    const canvas = figure.querySelector(".topology-canvas").getBoundingClientRect();
-    let nodes = 0;
-    const faults = [], texts = [];
-    for (const group of figure.querySelectorAll("[data-object-id]")) {
-        const [kind, name] = JSON.parse(group.dataset.objectId);
-        if (kind !== "node") continue;
-        const text = group.querySelector("text:not([data-label-hidden])");
-        nodes++;
-        const disc = group.querySelector(".topology-node").getBoundingClientRect();
-        if (disc.width < 7.999) faults.push([name, "small", disc.width]);
-        if (group.querySelector(":scope > title").textContent !== name) faults.push([name, "title"]);
-        if (!text) {
-            if (group.matches("[data-demand-end], [data-selected]")) faults.push([name, "missing"]);
-            continue;
-        }
-        if (!text.textContent.endsWith(name)) faults.push([name, text.textContent]);
-        const box = text.getBoundingClientRect();
-        const cx = disc.x + disc.width / 2, cy = disc.y + disc.height / 2;
-        if (Math.hypot(Math.max(box.left - cx, cx - box.right, 0),
-            Math.max(box.top - cy, cy - box.bottom, 0)) < disc.width / 2) faults.push([name, "on node"]);
-        if (box.left < canvas.left || box.right > canvas.right || box.top < canvas.top ||
-            box.bottom > canvas.bottom) faults.push([name, "off canvas"]);
-        for (const [other, at] of texts) if (box.left < at.right && at.left < box.right &&
-            box.top < at.bottom && at.top < box.bottom) faults.push([name, other]);
-        texts.push([name, box]);
-    }
-    return { faults, nodes };
-}"""
-
-
-def check_star_names(page: Page, figure: Locator, where: object) -> None:
-    page.evaluate(SETTLE)
-    figure.scroll_into_view_if_needed()
-    texts = figure.evaluate(NODE_TEXTS)
-    assert texts == {"faults": [], "nodes": SPOKES + 1}, (where, texts)
-    expect(figure.locator(".topology-key-list, [class$='-leader']")).to_have_count(0)
-
-
-def tailed_star(project: Path) -> Path:
-    """The placed star with a physical tail from the hub's site to that of each spoke.
-
-    Beside it, pairs.yaml holds nine pairs of nodes without a link between the pairs,
-    twins.yaml two parallel links of one pair, and ring.yaml a ring of twelve sites with
-    three chords, one of them written from its far end. In spares.yaml two hops of that
-    ring have eight links each, every other one written from its far end.
-    """
-    project.mkdir()
-    lines = [
-        "units: {rate: Gb/s, resolution: 1}",
-        "physical:",
-        "  hub-site: {}",
-        f"  branch-site: {{count: {SPOKES}}}",
-        f"  tail: {{count: {SPOKES}}}",
-        "  tail[$i]: {ends: [hub-site, 'branch-site[$i]']}",
-        "network:",
-        "  nodes:",
-        "    hub: {location: hub-site}",
-        f"    spoke: {{count: {SPOKES}}}",
-        "    spoke[$i]: {location: '/branch-site[$i]'}",
-        "  links:",
-        "    uplink: {ends: [hub, spoke], capacity: 10}",
-        "rules:",
-        "- links: uplink",
-        f"  expand: {{vars: [{{i: {list(range(1, SPOKES + 1))}}}]}}",
-        "  match: {ends: [hub, 'spoke[$i]']}",
-        "  set: {via: '/tail[$i]'}",
-        "domains:",
-        "  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}",
-        "demands:",
-        "  across: {source: 'spoke[1]', destination: 'spoke[17]', rate: 1}",
-        "questions:",
-        "  reach: {type: placement, demands: across}",
-    ]
-    (project / "star.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    pairs = [
-        "units: {rate: Gb/s, resolution: 1}",
-        "physical: {site: {}}",
-        "network:",
-        "  nodes:",
-        "    a: {count: 9, location: site}",
-        "    b: {count: 9, location: site}",
-        "  links:",
-        *(
-            f"    pair-{index}: {{ends: ['a[{index}]', 'b[{index}]'], capacity: 10}}"
-            for index in range(1, 10)
-        ),
-    ]
-    (project / "pairs.yaml").write_text("\n".join(pairs) + "\n", encoding="utf-8")
-    twins = [
-        "units: {rate: Gb/s, resolution: 1}",
-        "network:",
-        "  nodes: {a: {}, b: {}}",
-        "  links:",
-        *(f"    {name}: {{ends: [a, b], capacity: 10}}" for name in TWINS),
-    ]
-    (project / "twins.yaml").write_text("\n".join(twins) + "\n", encoding="utf-8")
-    hops = [(index, index % 12 + 1) for index in range(1, 13)]
-    hops += [(1, 7), (9, 3), (5, 11)]
-    ring = [
-        "units: {rate: Gb/s, resolution: 1}",
-        "physical:",
-        "  site: {count: 12}",
-        *(f"  duct-{a}-{b}: {{ends: ['site[{a}]', 'site[{b}]']}}" for a, b in hops),
-        "network:",
-        "  nodes:",
-        "    router: {count: 12}",
-        "    router[$i]: {location: '/site[$i]'}",
-        "  links:",
-        *(
-            f"    link-{a}-{b}: {{ends: ['router[{a}]', 'router[{b}]'], "
-            f"via: duct-{a}-{b}, capacity: 10}}"
-            for a, b in hops
-        ),
-    ]
-    (project / "ring.yaml").write_text("\n".join(ring) + "\n", encoding="utf-8")
-    for index in range(1, 8):
-        for a, b in ((4, 5), (9, 10)):
-            ends = f"'router[{a}]', 'router[{b}]'"
-            if index % 2:
-                ends = f"'router[{b}]', 'router[{a}]'"
-            ring.append(
-                f"    spare-{index}-{a}-{b}: {{ends: [{ends}], "
-                f"via: duct-{a}-{b}, capacity: 10}}"
-            )
-    (project / "spares.yaml").write_text("\n".join(ring) + "\n", encoding="utf-8")
-    return project
-
-
-def star_preview_names(page: Page) -> None:
-    """The physical plan opened first does not cost the isometric view a name.
-
-    In a preview the canvases of the two views differ in proportion. A page keeps its
-    layouts, so this one is new.
-    """
-    page.set_viewport_size({"width": 1024, "height": 768})
-    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
-    picker.select_option(value='["node","hub"]')
-    for name in ("Physical", "Isometric"):
-        preview.get_by_role("button", name=name, exact=True).click()
-        figure = preview.locator(f'figure[data-layer="{name.lower()}"]')
-        expect(figure).to_be_visible()
-        page.evaluate(SETTLE)
-    check_star_names(page, figure, "first view")
-    figure.get_by_role("button", name="Fit topology", exact=True).click()
-    check_star_names(page, figure, "Fit")
-    assert printed_objects(page) == {'["node","hub"]': "hub"}
-
-
-# The places of the logical nodes on the drawing, relative to the first one.
-NODE_PLACES = """(figure, isometric) => {
-    const at = [...figure.querySelectorAll('[data-plane="logical"] .topology-node')]
-        .map(node => [node.cx.baseVal.value, node.cy.baseVal.value])
-        .map(([x, y]) => isometric ? [x, y]
-            : [Math.sqrt(3) / 2 * (x - y), (x + y) / 2]);
-    return at.map(([x, y]) => [x - at[0][0], y - at[0][1]]);
-}"""
-
-
-def sparse_preview_planes(page: Page) -> None:
-    """A sparse scene opened in the isometric view is the plan, projected."""
-    project_files(page).get_by_role("button", name="pairs.yaml", exact=True).click()
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    places = []
-    for name, layer in (("Isometric", "isometric"), ("Plan", "logical")):
-        preview.get_by_role("button", name=name, exact=True).click()
-        if layer == "logical":
-            preview.get_by_role("button", name="Logical", exact=True).click()
-        figure = preview.locator(f'figure[data-layer="{layer}"]')
-        nodes = figure.locator('[data-plane="logical"] .topology-node')
-        expect(nodes).to_have_count(18)
-        places.append(figure.evaluate(NODE_PLACES, layer == "isometric"))
-    for projected, planned in zip(*places, strict=True):
-        assert math.dist(projected, planned) < 0.01, places
-
-
-# The links drawn on each plane and the pairs of them that leave one node in the same
-# direction, where one covers the other.
-SHARED_RAYS = """figure => [...figure.querySelectorAll("[data-plane]")].map(plane => {
-    const links = [...plane.querySelectorAll("[data-object-id]")].flatMap(group => {
-        const line = group.querySelector(".topology-wire:not(.topology-arrow)");
-        if (!line) return [];
-        const ends = [0, line.getTotalLength()].map(at => line.getPointAtLength(at));
-        return [{ id: group.dataset.objectId, ways: [ends, ends.toReversed()] }];
-    });
-    const along = ([a, b], [c, d]) => {
-        const [ux, uy, vx, vy] = [b.x - a.x, b.y - a.y, d.x - c.x, d.y - c.y];
-        return Math.hypot(a.x - c.x, a.y - c.y) < 0.01 && ux * vx + uy * vy > 0 &&
-            Math.abs(ux * vy - uy * vx) < 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy);
-    };
-    const shared = links.flatMap((p, index) => links.slice(index + 1)
-        .filter(q => p.ways.some(a => q.ways.some(b => along(a, b))))
-        .map(q => [p.id, q.id]));
-    return { links: links.length, shared };
-})"""
-
-# The names shown on the physical plan and those of them a line crosses or a leader joins.
-SITE_NAMES = """figure => {
-    const lines = [...figure.querySelectorAll(".topology-wire:not(.topology-arrow)")]
-        .map(line => {
-            const matrix = line.getScreenCTM(), length = line.getTotalLength();
-            return Array.from({ length: 1001 }, (_, i) =>
-                line.getPointAtLength(length * i / 1000).matrixTransform(matrix));
-        });
-    const names = [...figure.querySelectorAll(".topology-node-label")]
-        .filter(text => !text.hasAttribute("data-label-hidden"));
-    const faults = names.filter(text => {
-        const box = text.getBoundingClientRect();
-        const leader = text.parentNode.querySelector(".topology-row-leader:not([hidden])");
-        return leader || lines.some(points => points.some(({ x, y }) =>
-            x > box.left && x < box.right && y > box.top && y < box.bottom));
-    });
-    return { names: names.length, faults: faults.map(text => text.textContent) };
-}"""
-
-
-def star_site_names(page: Page) -> None:
-    """With nothing selected no line crosses the name of a site, and enough sites have one."""
-    page.set_viewport_size({"width": 1024, "height": 768})
-    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    preview.get_by_role("button", name="Physical", exact=True).click()
-    figure = preview.locator('figure[data-layer="physical"]')
-    expect(figure).to_be_visible()
-    page.evaluate(SETTLE)
-    shown = figure.evaluate(SITE_NAMES)
-    assert shown["faults"] == [] and shown["names"] >= 10, shown
-
-
-def star_branches(page: Page) -> None:
-    """Each branch has its own direction. Only the selected tail has a wire name."""
-    page.set_viewport_size({"width": 1024, "height": 768})
-    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    preview.get_by_role("button", name="Isometric", exact=True).click()
-    figure = preview.locator('figure[data-layer="isometric"]')
-    expect(figure).to_be_visible()
-    page.evaluate(SETTLE)
-    planes = figure.evaluate(SHARED_RAYS)
-    assert planes == [{"links": SPOKES, "shared": []}] * 2, planes
-    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
-    for index in range(4, SPOKES + 1, 7):
-        picker.select_option(value=f'["physical","tail[{index}]"]')
-        check_star_names(page, figure, index)
-        faults = figure.evaluate(LINE_NAMES, [f'["physical","tail[{index}]"]'])
-        assert faults == [], (index, faults)
-
-
-# The selected line owns its label. Other wires in this preview have none.
-LINE_NAMES = r"""(figure, ids) => {
-    const lines = new Map();
-    for (const group of figure.querySelectorAll("[data-object-id]")) {
-        const parts = [...group.querySelectorAll(".topology-wire:not(.topology-arrow)")];
-        if (!parts.length) continue;
-        const points = parts.flatMap(part => {
-            const matrix = part.getScreenCTM(), length = part.getTotalLength();
-            return Array.from({ length: 2001 }, (_, i) =>
-                part.getPointAtLength(length * i / 2000).matrixTransform(matrix));
-        });
-        lines.set(group.dataset.objectId, { group, points });
-    }
-    const gap = (points, box) => Math.min(...points.map(({ x, y }) => Math.hypot(
-        Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))));
-    const faults = [];
-    for (const [id, { group, points }] of lines) {
-        const text = group.querySelector("text:not([data-label-hidden])");
-        if (!ids.includes(id)) {
-            if (text) faults.push([id, "unexpected text"]);
-            continue;
-        }
-        const choice = figure.closest(".topology-panels").parentElement.querySelector(".topology-choice:not([hidden])");
-        const [kind, name, a, b] = JSON.parse(id);
-        const site = name.match(/^tail\[(\d+)\]$/);
-        const expected = kind === "physical"
-            ? name + " · hub-site ↔ branch-site[" + site[1] + "]" : name + " · " + a + " ↔ " + b;
-        if (choice?.dataset.ref !== id || choice.textContent !== expected ||
-            !group.querySelector(".topology-clearance") || figure.querySelectorAll("[data-picked-end]").length !== 2)
-            faults.push([id, "selection", choice?.textContent]);
-        if (!text) continue;
-        const box = text.getBoundingClientRect(), own = gap(points, box);
-        const nearer = [...lines].filter(([other, line]) =>
-            other !== id && gap(line.points, box) <= own).map(([other]) => other);
-        if (nearer.length) faults.push([id, "nearer", nearer]);
-    }
-    for (const id of ids) if (!lines.has(id)) faults.push([id, "no line"]);
-    return faults;
-}"""
-
-
-def line_names(page: Page) -> None:
-    """A selected line is named at its own axis."""
-    page.set_viewport_size({"width": 1024, "height": 768})
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
-    project_files(page).get_by_role("button", name="twins.yaml", exact=True).click()
-    figure = preview.locator('figure[data-layer="logical"]')
-    expect(figure).to_be_visible()
-    twins = [f'["wire","{name}","a","b"]' for name in TWINS]
-    for chosen in ('["node","a"]', *twins):
-        picker.select_option(value=chosen)
-        page.evaluate(SETTLE)
-        faults = figure.evaluate(LINE_NAMES, [chosen] if chosen in twins else [])
-        assert faults == [], (chosen, faults)
-    project_files(page).get_by_role("button", name="star.yaml", exact=True).click()
-    for name, buttons in (
-        ("isometric", ("Isometric",)),
-        ("physical", ("Plan", "Physical")),
-    ):
-        for button in buttons:
-            preview.get_by_role("button", name=button, exact=True).click()
-        figure = preview.locator(f'figure[data-layer="{name}"]')
-        expect(figure).to_be_visible()
-        for index in range(4, SPOKES + 1, 7):
-            tail = f'["physical","tail[{index}]"]'
-            picker.select_option(value=tail)
-            page.evaluate(SETTLE)
-            faults = figure.evaluate(LINE_NAMES, [tail])
-            assert faults == [], (name, index, faults)
-
-
-# The wires on each plane whose whole line, also under a sign, comes nearer to a node they
-# do not end at than its disc, half the widest stroke and 1 px, or bends more than twice,
-# and the parallel wires that are nowhere 2 px apart. The paths are returned to compare
-# them between states.
-WIRE_GAPS = """figure => {
-    const faults = [], paths = {};
-    let wires = 0;
-    for (const plane of figure.querySelectorAll("[data-plane]")) {
-        const nodes = [...plane.querySelectorAll(".topology-node")].map(node => {
-            const box = node.getBoundingClientRect();
-            return { x: box.x + box.width / 2, y: box.y + box.height / 2, r: box.width / 2 };
-        });
-        const lines = [];
-        for (const group of plane.querySelectorAll("[data-object-id]")) {
-            if (!group.querySelector(".topology-wire")) continue;
-            const line = group.querySelector(".topology-hit"), id = group.dataset.objectId;
-            const matrix = line.getScreenCTM(), length = line.getTotalLength();
-            const points = Array.from({ length: 1001 }, (_, i) =>
-                line.getPointAtLength(length * i / 1000).matrixTransform(matrix));
-            const near = ({ x, y }) => points.reduce((least, point) =>
-                Math.min(least, Math.hypot(point.x - x, point.y - y)), Infinity);
-            wires++;
-            paths[id] = line.getAttribute("d");
-            // A start and three points for each piece between two bends.
-            const pieces = (paths[id].match(/[-+.\\de]+/g).length / 2 - 1) / 3;
-            if (![1, 2, 3].includes(pieces)) faults.push([id, "bends", pieces - 1]);
-            const ends = nodes.filter(node => [points[0], points.at(-1)].some(end =>
-                Math.hypot(end.x - node.x, end.y - node.y) < 1));
-            if (ends.length !== 2) faults.push([id, "ends", ends.length]);
-            for (const node of nodes) {
-                const gap = near(node) - node.r - 3.5;
-                if (!ends.includes(node) && gap < 0) faults.push([id, "node", gap]);
-            }
-            for (const other of lines) {
-                if (!ends.every(node => other.ends.includes(node))) continue;
-                const apart = Math.max(...other.points.filter((_, i) => i % 10 === 0).map(near));
-                if (apart < 2) faults.push([id, other.id, apart]);
-            }
-            lines.push({ id, ends, points });
-        }
-    }
-    return { faults, paths, wires };
-}"""
-
-
-def wires_clear_nodes(page: Page) -> None:
-    """After Fit no wire touches a foreign node, even with the stroke of a pointed wire.
-
-    Neither a selection nor the pointer moves a wire.
-    """
-    preview = page.get_by_role("region", name="Source preview", exact=True)
-    picker = preview.get_by_role("combobox", name="Topology object", exact=True)
-    chord = '["wire","link-1-7","router[1]","router[7]"]'
-    views = (
-        ("logical", ("Plan", "Logical"), 15),
-        ("physical", ("Plan", "Physical"), 15),
-        ("isometric", ("Isometric",), 30),
-    )
-    spare = '["wire","spare-2-4-5","router[4]","router[5]"]'
-    spares = (views[0][:2] + (29,), views[2][:2] + (44,))
-    for width, height in ((1024, 768), (1440, 900)):
-        page.set_viewport_size({"width": width, "height": height})
-        for source, chosen, shown in (
-            ("ring.yaml", chord, views),
-            ("spares.yaml", spare, spares),
-            ("star.yaml", '["node","hub"]', (("isometric", ("Isometric",), 64),)),
-        ):
-            project_files(page).get_by_role("button", name=source, exact=True).click()
-            for layer, buttons, wires in shown:
-                for name in buttons:
-                    preview.get_by_role("button", name=name, exact=True).click()
-                figure = preview.locator(f'figure[data-layer="{layer}"]')
-                expect(figure).to_be_visible()
-                figure.get_by_role("button", name="Fit topology", exact=True).click()
-                page.evaluate(SETTLE)
-                plain = figure.evaluate(WIRE_GAPS)
-                where = (width, source, layer)
-                assert plain["wires"] == wires, (where, plain["wires"])
-                assert plain["faults"] == [], (where, plain["faults"])
-                if layer == "physical":
-                    continue
-                picker.select_option(value=chosen)
-                page.evaluate(SETTLE)
-                assert figure.evaluate(WIRE_GAPS) == plain, (where, "selected")
-                if source == "ring.yaml":
-                    hover_object(page, glyph(page, layer, *json.loads(chord)))
-                    page.evaluate(SETTLE)
-                    assert figure.evaluate(WIRE_GAPS) == plain, (where, "pointed")
 
 
 def publish_study(project: Path) -> Path:
@@ -2296,6 +1893,7 @@ def main() -> None:
             ),
         ) as page:
             workbench_boundaries(page, duct, replacement)
+        with workspace(browser, entrypoint, root / "beside", fresh) as page:
             source_beside_views(page)
         print("PASS unsaved source and selection kept beside each panel", flush=True)
         print(
@@ -2318,24 +1916,8 @@ def main() -> None:
 
         keyboard_line_edits(browser, entrypoint, root)
         draft_and_recovery(browser, entrypoint, root)
-
-        tails = tailed_star(root / "tailed-star-project")
-        with workspace(browser, entrypoint, root / "tailed-star", tails) as page:
-            star_preview_names(page)
-            sparse_preview_planes(page)
-        with workspace(browser, entrypoint, root / "star-branches", tails) as page:
-            star_site_names(page)
-            star_branches(page)
-        with workspace(browser, entrypoint, root / "line-names", tails) as page:
-            line_names(page)
-        with workspace(browser, entrypoint, root / "clear-wires", tails) as page:
-            wires_clear_nodes(page)
-        print("PASS preview of a star with tails after its physical plan", flush=True)
-        print("PASS isometric view of a sparse network keeps its plan", flush=True)
-        print("PASS site names of a star clear of its lines", flush=True)
-        print("PASS branches of a star apart, with the selected tail named", flush=True)
-        print("PASS selected lines named on their own axes", flush=True)
-        print("PASS wires go round the nodes they do not end at", flush=True)
+        draft_map(browser, entrypoint, root)
+        print("PASS map of a draft, its last valid network and layers", flush=True)
 
         study = publish_study(root / "study-project")
         with workspace(browser, entrypoint, root / "study", study.parent) as page:

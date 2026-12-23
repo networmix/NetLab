@@ -34,6 +34,7 @@ PROJECT = {
 DRAFT = [
     ["/preview/objects", {}],
     ["/preview/facts", {}],
+    ["/preview/sites", {}],
     ["/preview", {"focus": {"kind": "node", "id": "A"}}],
 ]
 STATE = [[path, {}] for path in ("/source", "/input", "/preview", "/save", "/files")]

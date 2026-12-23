@@ -11,6 +11,7 @@ from netlab_model import build_model, read_document
 from netlab.views import (
     facts,
     objects,
+    preview_sites,
     preview_topology_view,
     questions_view,
 )
@@ -207,11 +208,15 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     ):
         reply = client.ok("/preview/facts", {**edited, **options})
         assert reply == _sdk(facts(model, **options))
+    opened = [client.ok("/preview", edited)["sites"]["sites"][0]["ref"]]
+    reply = client.ok("/preview/sites", {**edited, "opened": opened})
+    assert reply == _sdk(preview_sites(model, opened=opened)) and reply["insets"]
     for route, options, message in (
         ("/preview/objects", {"down": True}, "need a case"),
         ("/preview/objects", {"affected": True}, "need a case"),
         ("/preview/facts", {"section": "down"}, "route and carrier pages only"),
         ("/preview", {"focus": _POD1}, "kind and id"),
+        ("/preview/sites", {"demand": "none"}, "no demand"),
     ):
         assert message in client.refused(route, {**edited, **options})
     for route, body in (
@@ -227,6 +232,7 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     assert client.ok("/preview/objects", {**padded, "ends": places}) == _sdk(
         objects(model, ends=places)
     )
+    assert client.ok("/preview/sites", {**padded, "opened": opened}) == reply
     huge = {**edited, "text": "#" * (2 * 1024 * 1024 + 1)}
     client.refused("/preview/objects", huge, 413, "too_large")
 
@@ -238,6 +244,7 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
             ("/preview", {}),
             ("/preview/objects", {}),
             ("/preview/facts", {"section": "carriers", "focus": focus}),
+            ("/preview/sites", {}),
         ):
             client.refused(route, {**edited, **options}, 409, "conflict")
     finally:

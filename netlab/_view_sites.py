@@ -159,14 +159,15 @@ class SiteMap:
                 )
                 self._site[address] = site
                 self._nodes.setdefault(site, []).append(address)
-        order = {site: index for index, site in enumerate(self._nodes)}
+        self._order = {site: index for index, site in enumerate(self._nodes)}
         self._inside: dict[Site, list[WireID]] = {}
         self._between: dict[Pair, list[WireID]] = {}
         for key in base.wires:
-            a, b = sorted((self._site[end] for end in key[1:]), key=order.__getitem__)
-            if a == b:
-                self._inside.setdefault(a, []).append(key)
+            place = self.sites_of(("wire", key))
+            if len(place) == 1:
+                self._inside.setdefault(place[0], []).append(key)
             else:
+                a, b = place
                 self._between.setdefault((a, b), []).append(key)
 
         self._rows: dict[frozenset[str], dict[Site, tuple[int | None, int | None]]] = {}
@@ -239,6 +240,13 @@ class SiteMap:
             raise ValueError(f"A route is its position among the map's {len(routes)}")
         return routes[route].wires
 
+    def sites_of(self, ref: Ref) -> list[Site]:
+        """The site of a node, or the sites that a link joins, in the order of the map."""
+        kind, address = ref
+        nodes = {"node": (address,), "wire": address[1:]}.get(kind, ())
+        sites = {self._site[node] for node in nodes if node in self._site}
+        return sorted(sites, key=self._order.__getitem__)
+
     def objects_of(self, sites: Sequence[Site]) -> Iterator[Ref]:
         """The nodes of a site and the links inside it, or the links between two."""
         for site in sites:
@@ -297,7 +305,6 @@ class SiteMap:
 
         ``scale`` is the ``largest_loss`` of the run.
         """
-        ends = None if demand is None else self.ends_of([demand])[demand]
         asked = self._ends_of_all(case.offered if _delivers(case) else self._demands)
         received = self._received(case)
         losses = received and self._losses(case, received, scale)
@@ -311,23 +318,30 @@ class SiteMap:
             "breaks": breaks,
             "breaks_omitted": omitted,
             "losses": losses,
-            "demand": ends and {"name": demand, **ends},
+            "demand": self._followed(demand),
             **self._insets(state, received, asked, demand, opened),
         }
 
-    def plain_view(self) -> dict:
+    def plain_view(self, demand: str | None = None, opened: object = None) -> dict:
         """Return the network by itself, before any case."""
+        asked = self._ends_of_all(self._demands)
         return {
             "ref": None,
-            **self._view(None, None, None, "", [], self._ends_of_all(self._demands)),
+            **self._view(None, None, None, "", [], asked),
             "routes": [],
             "breaks": [],
             "breaks_omitted": 0,
             "losses": None,
-            "demand": None,
-            "insets": [],
-            "insets_total": 0,
+            "demand": self._followed(demand),
+            **self._insets(None, None, asked, demand, opened),
         }
+
+    def _followed(self, demand: str | None) -> dict | None:
+        if demand is None:
+            return None
+        if demand not in self._demands:
+            raise ValueError(f"The network has no demand {demand!r}")
+        return {"name": demand, **self.ends_of([demand])[demand]}
 
     def _view(
         self,
@@ -712,7 +726,7 @@ class SiteMap:
         Of several networks these are the ones that the demands of a case use.
         """
         if asked not in self._rows:
-            order = {site: index for index, site in enumerate(self._nodes)}
+            order = self._order
             if self._map is not None:
                 self._rows[asked] = dict.fromkeys(order, (None, None))
             else:
@@ -743,7 +757,7 @@ class SiteMap:
 
     def _insets(
         self,
-        state: CaseState,
+        state: CaseState | None,
         received: Received | None,
         asked: frozenset[str],
         demand: str | None,
@@ -755,10 +769,12 @@ class SiteMap:
         greatest loss first, and sites that no link leaves.
         """
         failed: dict[Site | int, None] = {}
-        for node in state.nodes_down:
+        down = () if state is None else state.nodes_down
+        touched = () if state is None else (*state.directions, *state.losses)
+        for node in down:
             if node in self._site:
                 failed[self._place_of(self._site[node])] = None
-        for key in dict.fromkeys((*state.directions, *state.losses)):
+        for key in dict.fromkeys(touched):
             if _wire_state(state, key) != "up":
                 a, b = (self._place_of(self._site[end]) for end in key[1:])
                 if a == b:
@@ -770,7 +786,7 @@ class SiteMap:
             for place in failed
             if self._sites_in(place)[0] in drawn
             and any(
-                node not in state.nodes_down
+                node not in down
                 for site in self._sites_in(place)
                 for node in self._nodes[site]
             )
@@ -819,7 +835,11 @@ class SiteMap:
         return list(chosen)
 
     def _inset(
-        self, place: Site | int, state: CaseState, asked: frozenset[str], demand: Any
+        self,
+        place: Site | int,
+        state: CaseState | None,
+        asked: frozenset[str],
+        demand: Any,
     ) -> dict:
         """Show the sites of a city, or the nodes of a site, and the links inside."""
         members: list[Any]
@@ -845,12 +865,13 @@ class SiteMap:
                 a, b = sorted(key[1:])
                 joined.setdefault((a, b), []).append(key)
             nodes = {node: [node] for node in members}
+            down = () if state is None else state.nodes_down
             views = {
                 node: {
                     "ref": ref_json(("node", node)),
                     "name": node,
-                    "state": "down" if node in state.nodes_down else "up",
-                    "text": ["down"] if node in state.nodes_down else [],
+                    "state": "down" if node in down else "up",
+                    "text": ["down"] if node in down else [],
                 }
                 for node in members
             }

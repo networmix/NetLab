@@ -2,7 +2,7 @@
 // the demand, what is picked on the drawing and which cities are open, so a copied link shows the same.
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
-import { createDrawing, routeText } from "./network-drawing.js";
+import { createDrawing, describePick, drawingKey, openedAfter, placeOf, sign, undrawnText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
@@ -119,27 +119,13 @@ export function mount(outlet, context) {
 
   function pick(picked, inside) {
     picking = true;
-    const opens = inside && picked && !same(picked, state.picked) ? placeOf(picked) : undefined;
-    context.change({ picked: same(picked, state.picked) ? undefined : picked, ...(opens ? { opened: added(opens) } : {}) }, { replace: true });
+    const place = inside && picked && !same(picked, state.picked) ? placeOf(view, picked) : undefined;
+    const opens = place && !view.insets.some(inset => same(inset.ref, place));
+    context.change({ picked: same(picked, state.picked) ? undefined : picked, ...(opens ? { opened: openedAfter(view, place, true) } : {}) }, { replace: true });
   }
 
-  // The place whose inside a pick can show, if it has one.
-  function placeOf({ city, sites }) {
-    if (city !== undefined) return { kind: "city", id: city };
-    const site = sites.length === 1 && view.sites.find(item => same(item.ref, sites[0]));
-    return site && site.nodes > 1 ? site.ref : undefined;
-  }
-
-  const openedNow = () => view.insets.map(inset => inset.ref);
-  const added = ref => openedNow().some(item => same(item, ref)) ? state.opened : [...openedNow(), ref];
-
-  // An opened site of a city takes the place of the city, which its Close gives back.
   function open(ref, opens, from) {
-    const others = openedNow().filter(item => !same(item, ref) && !same(item, from));
-    const site = !opens && ref.kind !== "city" && view.sites.find(item => same(item.ref, ref));
-    const around = site && site.city != null && view.sites.filter(item => item.city === site.city).length > 1
-      ? [{ kind: "city", id: site.city }] : [];
-    context.change({ opened: opens ? [...others, ref] : [...others, ...around] }, { replace: true });
+    context.change({ opened: openedAfter(view, ref, opens, from) }, { replace: true });
   }
 
   function describe() {
@@ -198,17 +184,12 @@ export function mount(outlet, context) {
   function drawLegend() {
     if (!view) return legend.replaceChildren();
     const mapped = view.map.layout === "map";
-    const sign = (className, text, ...shapes) => element("li", {}, svgElement("svg", { class: `case-sign ${className}`, viewBox: "0 0 20 14", "aria-hidden": "true" }, ...shapes), text);
     const states = [...view.sites, ...view.lines, ...view.insets.flatMap(({ parts, bundles }) => [...parts, ...bundles])].map(item => item.state);
     const failed = [
       (view.breaks.length || states.includes("down")) && sign("net-sign-down", "failed", svgElement("g", { class: "net-line", "data-state": "down" }, svgElement("path", { class: "net-wire", d: "M0 7h20" })),
         svgElement("path", { class: "net-cross", d: "M6 3l8 8m0 -8l-8 8" })),
       (view.routes.length || states.includes("reduced")) && sign("net-sign-reduced", "some of the links failed", svgElement("path", { class: "net-part", d: "M1 7h18" })),
       view.losses?.total && sign("net-sign-lost", `lost on the way here${facts.timeline?.interval != null ? ` in ${facts.timeline.intervals[facts.timeline.interval].period}` : ""}, all demands`, svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
-    const demand = view.demand ? [sign("net-sign-from", "from", svgElement("circle", { class: "net-from", cx: 10, cy: 7, r: 4.5 })),
-      sign("net-sign-to", "to", svgElement("circle", { class: "net-to", cx: 10, cy: 7, r: 5.5 }))] : [];
-    const estimated = mapped && (view.map.routes.some(route => route.source !== "stated") || view.sites.some(site => site.source === "estimated"))
-      ? [sign("net-sign-guess", "place estimated from lengths", svgElement("path", { class: "net-guess", d: "M1 7h18" }))] : [];
     const layers = element("button", { class: "action", type: "button", "aria-pressed": String(Boolean(state.layers)), "data-focus": "layers" },
       state.layers ? "Back to map" : "Layers");
     layers.addEventListener("click", () => context.change({ layers: state.layers ? undefined : true }, { replace: true }));
@@ -222,12 +203,11 @@ export function mount(outlet, context) {
       context.change({ picked: query ? { query } : undefined }, { replace: true });
     });
     const failing = view.insets.filter(({ parts, bundles }) => [...parts, ...bundles].some(item => item.state !== "up")).length;
-    const undrawn = [[view.omitted.sites, "sites"], [view.omitted.lines, "connections"]].filter(([count]) => count);
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
-      undrawn.length ? `not drawn: ${undrawn.map(([count, name]) => `${count} ${name}`).join(", ")}` : ""].filter(Boolean);
+      undrawnText(view)].filter(Boolean);
     const { source, reason, message, table_query: rows, steps } = facts.loads;
     const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link:", ...steps.map((text, i) => element("span", {},
-      svgElement("svg", { class: "case-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
+      svgElement("svg", { class: "net-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
         svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 4 }))), text)))] : [];
     const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");
     measure.addEventListener("click", () => {
@@ -235,7 +215,7 @@ export function mount(outlet, context) {
       measure.textContent = "Recomputing link loads…";
       context.change({ loads: true }, { replace: true });
     });
-    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated, ...loads),
+    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...drawingKey(view), ...loads),
       element("div", { class: "case-tools" }, find, mapped ? layers : "")),
     element("p", { class: "screen-note" }, view.text[1], ...(facts.healthy ? [] : [" · ", all]), hidden.length ? ` · ${hidden.join(" · ")}` : "",
       ...(rows ? [" · ", element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads")]
@@ -245,18 +225,9 @@ export function mount(outlet, context) {
   function drawDetails() {
     const { picked } = state;
     if (!picked || !view) return details.replaceChildren();
-    const line = picked.sites?.length === 2 && view.lines.find(item => same(item.ends.map(i => view.sites[i].ref), picked.sites));
-    const site = picked.sites?.length === 1 && view.sites.find(item => same(item.ref, picked.sites[0]));
-    const city = picked.city === undefined ? undefined : view.cities[picked.city];
-    const text = site?.text ?? line?.text ?? city?.text ?? (picked.route === undefined ? [] : routeText(view, picked.route));
-    const title = site?.name ?? city?.name ?? (picked.sites ? picked.sites.map(item => item.id).join(" ↔ ")
-      : picked.route !== undefined ? "Shared route" : picked.down ? "Failed links" : `Found by “${picked.query}”`);
+    const { title, text, parts } = describePick(view, picked);
     const close = element("button", { class: "action", type: "button", "data-focus": "close" }, "Close");
     close.addEventListener("click", () => context.change({ picked: undefined }, { replace: true }));
-    const parts = city ? view.sites.filter(item => item.city === picked.city).map(item => link(item.name, item.text, { sites: [item.ref] }))
-      : picked.route === undefined ? []
-        : view.lines.filter(item => item.routes.includes(picked.route)).map(item =>
-          link(item.ends.map(i => view.sites[i].name).join(" ↔ "), item.text, { sites: item.ends.map(i => view.sites[i].ref) }));
     const rows = objects?.rows ?? [];
     const more = element("button", { class: "action", type: "button", "data-focus": "objects" }, `${(objects?.total ?? 0) - rows.length} more`);
     more.addEventListener("click", async () => {
@@ -269,14 +240,14 @@ export function mount(outlet, context) {
       drawDetails();
     });
     redraw(details, element("h2", {}, title), close, ...text.map(part => element("p", { class: "screen-note" }, part)),
-      parts.length ? element("ul", {}, ...parts) : "",
+      parts.length ? element("ul", {}, ...parts.map(link)) : "",
       objects ? element("p", {}, objects.total ? `${objects.total} ${objects.total === 1 ? "object" : "objects"}` : "Nothing found") : "",
       rows.length ? element("ul", {}, ...rows.map(objectRow)) : "", objects?.next ? more : "");
     if (picking) details.scrollIntoView({ block: "nearest" });
     picking = false;
   }
 
-  function link(name, text, picked) {
+  function link({ name, text, picked }) {
     const control = element("button", { class: "case-link", type: "button", "data-focus": `pick:${name}` }, name);
     control.addEventListener("click", () => context.change({ picked }, { replace: true }));
     return element("li", {}, control, text.length ? ` · ${text.join(" · ")}` : "");

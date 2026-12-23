@@ -30,7 +30,11 @@ _RUN_DELAY_SECONDS = 90
 SCREEN_MEMORY = 12 * 1024**3
 SCREEN_SECONDS = 300
 _MAX_COMMAND_BYTES = 64 * 1024
-_PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
+_PREVIEW_PAGES = {
+    "preview_objects": "objects",
+    "preview_facts": "facts",
+    "preview_sites": "preview_sites",
+}
 
 
 def _encode(value: Any, *, ascii_only: bool = True) -> bytes:

@@ -195,6 +195,7 @@ export function createEditor(context, {
     rowChoice.replaceChildren(rows?.length > 1
       ? chooser("Previewed row", "row", rows.map((item, index) => [String(index), `${item.name}: ${item.label}`]), String(row), value => {
         row = Number(value);
+        preview.hide({ drop: true });
         schedule({ immediate: true, explicit: true });
       }) : "");
   }
@@ -327,10 +328,10 @@ export function createEditor(context, {
     if (hasDiagnostics) {
       const place = issues.flatMap(issue => issue.places ?? [])
         .find(place => place.source === (submittedSource ?? operation.snapshot.file.source) && place.line > 0);
-      preview.describeEmpty(dependencyChanged ? "Select the changed input again to update the preview."
+      preview.describe(dependencyChanged ? "Select the changed input again to update the preview."
         : place ? `Fix line ${place.line} to update the preview.` : "Resolve the source issues to update the preview.");
     } else {
-      preview.describeEmpty("The SDK could not update the preview.");
+      preview.describe("The SDK could not update the preview.");
     }
   }
 
@@ -340,7 +341,7 @@ export function createEditor(context, {
     if (!source?.id || !loaded) {
       phase = "unverified";
       message = "Save to preview.";
-      preview.describeEmpty("Save this source before previewing it.");
+      preview.describe("Save this source before previewing it.");
       update();
       return;
     }
@@ -349,7 +350,7 @@ export function createEditor(context, {
     pending = operation;
     phase = "pending";
     message = "Preview pending.";
-    preview.describeEmpty("Waiting to check this draft.");
+    preview.describe("Waiting to check this draft.");
     update();
     if (immediate) dispatch();
     else resumeScheduled();
@@ -383,7 +384,7 @@ export function createEditor(context, {
     active = operation;
     phase = "checking";
     message = "Checking draft…";
-    preview.describeEmpty("Checking this draft with the SDK…");
+    preview.describe("Checking this draft with the SDK…");
     update();
     const { file, text } = operation.snapshot;
     const body = { id: file.id, revision: file.revision, text, ...operation.groups, ...(row ? { row } : {}) };
@@ -470,7 +471,7 @@ export function createEditor(context, {
     source = next;
     loaded = false;
     clearCheck({ cancelActive: true, reset: true });
-    preview.describeEmpty("Opening the source…");
+    preview.describe("Opening the source…");
     conflict = false;
     name.value = "";
     inputs.replaceChildren();
@@ -624,7 +625,7 @@ export function createEditor(context, {
     clearCheck();
     phase = "pending";
     message = "Checking input…";
-    preview.describeEmpty("Waiting for the selected input.");
+    preview.describe("Waiting for the selected input.");
     update();
   }
 
@@ -632,7 +633,7 @@ export function createEditor(context, {
     if (!loaded) return;
     phase = "unverified";
     message = "Choose Preview to check the selected inputs.";
-    preview.describeEmpty("The input could not be opened.");
+    preview.describe("The input could not be opened.");
     update();
   }
 
