@@ -102,7 +102,17 @@ export function mount(outlet, context) {
     });
 
     const pivoted = columns.filter(item => item.pivot);
-    const longest = Math.max(...rows.flatMap(row => pivoted.map(item => absent(row[item.key]) ? 0 : row[item.key].approx ?? 0)), 0);
+    const weightPivot = ["weight", "hit"].includes(answer.value);
+    const basis = (row, column) => weightPivot
+      ? column.pivot.key === "weight_kind" ? column.pivot.value : row.weight_kind
+      : undefined;
+    const longest = new Map();
+    for (const row of rows) {
+      for (const column of pivoted) {
+        const key = basis(row, column);
+        longest.set(key, Math.max(longest.get(key) ?? 0, row[column.key]?.approx ?? 0));
+      }
+    }
     const lead = columns.find(item => item.key === "case")?.key ?? columns.find(item => item.kind === "dimension")?.key;
     const table = dataTable({
       label: tables.find(item => item.key === answer.table).label, rows, className: "tables-rows",
@@ -115,12 +125,14 @@ export function mount(outlet, context) {
         const kept = without(own.get(key));
         context.change({ filters: text ? [...kept, { key, text }] : kept });
       },
-      footer: !grouped && answer.summary && rows.length ? { ...answer.summary, id: "summary", [columns[0].key]: "All" } : undefined,
+      footer: !grouped && !answer.pivot && answer.summary && rows.length
+        ? { ...answer.summary, id: "summary", [columns[0].key]: "All" } : undefined,
       cell(row, column) {
         if (row.id === "summary") return { note: absent(row[column.key]) ? undefined : column.summary_label };
         const value = row[column.key];
         if (column.key === "failure_group" && row.failure_group_label) return { text: row.failure_group_label };
-        const extra = pivoted.length && column.pivot && !absent(value) && longest ? { bar: Math.max(0, value.approx) / longest } : {};
+        const scale = column.pivot && longest.get(basis(row, column));
+        const extra = scale && !absent(value) ? { bar: Math.max(0, value.approx) / scale } : {};
         if (row.table_query && column.kind === "metric" && !absent(value)) {
           extra.href = context.link("tables", { ...row.table_query, filters: [...row.table_query.filters, ...column.filters ?? []].map(asSent) });
         } else if (row.case_ref && column.key === lead) {
