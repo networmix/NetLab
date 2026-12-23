@@ -58,9 +58,9 @@ and a refusal inside a step does not name the flag.
 
 ## Read verdicts
 
-For each model, the command prints the record path and a line for each
-answered placement question with a bound, each maximum-scale question and
-each question about loss over time.
+The command prints a summary of each model: its name, one line for each
+question and the record path. Progress and errors go to stderr, so
+`netlab run ... > answer.txt` saves only the answer.
 
 ```bash
 netlab run tests/data/models/failover.yaml --question under_cut \
@@ -68,11 +68,27 @@ netlab run tests/data/models/failover.yaml --question under_cut \
 ```
 
 ```text
-build/cli/records/failover.run.json
-margin_m3: scale 11/10 (worst: case 0, no failure)
-sampled_links: violated in 11 of 16 draws
-under_cut: violated in 1 of 2 cases
+failover
+  margin_m3      scale 1.1 (worst: case 0, no failure)
+  sampled_links  violated in 11 of 16 draws · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
+  under_cut      violated in 1 of 2 cases · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
+  build/cli/records/failover.run.json
 ```
+
+A placement line gives these parts. A part that the answer does not hold is
+left out or replaced by the reason.
+
+| Part | Meaning |
+| --- | --- |
+| `violated in 1 of 2 cases` | NetLab-Model's verdict, for a question with a bound. |
+| `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` when it falls short of the offer. |
+| `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight. The first wins a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
+| `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer, and still lowers `BAC`. |
+| `BW@90 0.700` | The share of the healthy delivery available with probability 90%. |
+| `BAC 0.700` | The [average share](../metrics.md#bandwidth-at-an-availability-level) over all cases. |
+
+In Python, `summary_view` gives the same numbers and `summary_text` the same
+lines. See [the summary of a run](python.md#read-the-summary-of-a-run).
 
 With [NetLab-Sim installed](time_runs.md), a `loss_over_time` question
 gives the lost volume in the model's units and the start of the final
@@ -84,41 +100,44 @@ netlab run tests/data/models/timed_loads.yaml --question timed \
 ```
 
 ```text
-build/cli/records/timed_loads.run.json
-timed: lost 250 Gb/s·ms, stable from 50 ms
+timed_loads
+  timed  lost 250 Gb/s·ms, stable from 50 ms
+  build/cli/records/timed_loads.run.json
 ```
 
 [Read the loss line](time_runs.md#read-the-loss-line) explains its other forms.
 Add `--loads` to [see where traffic was lost](time_runs.md#see-where-traffic-was-lost).
 
-A placement line gives NetLab-Model's verdict for each study. It counts
+The verdict counts
 draws for a drawn study and judged cases for an exact study with more
 than one judged case. The healthy reference of a drawn study is judged
 even when no draw lands on it. When it breaks a bound, or the study has no
 draws, the line reports the healthy verdict and the draw counts separately, as in
 `violated in the healthy reference (all 4 draws held)` or
 `held in the healthy reference (0 draws)`. A question with several studies
-gets one clause for each failure set and maintenance state. A maximum-scale
+gets one line for each failure set and maintenance state. A maximum-scale
 line gives the answer and, when more than one case is judged, the case
 with the least scale. A case in which every multiple fits, such as a failure
 that excuses every demand, sets no limit. With several studies it adds the
 least scale of each, or `every multiple fits` for a study with no limited case.
 A search that reaches its `up_to` or offer-range limit with a fit
 prints `scale at least` with its lower bound and stop reason.
-The `two_sets` question of `tests/data/models/backup_path.yaml` prints this line.
+The `two_sets` question of `tests/data/models/backup_path.yaml` prints these lines.
 
 ```text
-two_sets: scale 28/25 (worst: case 1 under mb-down, link mb down); scale 28/25 under mb-down; scale 5/4 under mc-down
+  two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
+            under mb-down: scale 1.12
+            under mc-down: scale 1.25
 ```
 
-A placement question with `max_delay` extends its verdict line. For a study
+A placement question with `max_delay` extends its verdict. For a study
 with more than one judged case and positive offered traffic in at least one
 judged delay group, the verdict line names the first case and group with the
 smallest share of offered traffic within its time limit. The `ny-chi-10ms` question of
-`tests/data/models/delay_bound.yaml` prints this line.
+`tests/data/models/delay_bound.yaml` starts with this verdict.
 
 ```text
-ny-chi-10ms: violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
+  ny-chi-10ms  violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
 ```
 
 If every multiple fits in every judged case and the question has no `up_to`,
@@ -186,13 +205,15 @@ needs both
 
 Use `netlab inspect records/shared.run.json` for the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line).
-Add `--question /duct-cut --case 1` for the cut's delivery and topology.
+It prints the same summary as `netlab run`.
+Add `--question /duct-cut --case 1` for the cut's delivery and failures.
 For a time question, use `--question /timed --timeline 0 0` to open the
 first time study and run. The indices are zero-based positions in the
 checked collections for the selected question. A case's number inside
 its study can differ from its position in the outcome.
 
-With `--case`, the printed `case` holds the readings of Python
+With `--json`, `data` also holds the full readings, and its `summary` holds
+the numbers behind the printed lines. With `--case`, `case` holds the readings of Python
 `case_view(outcome, offset)`, without preview limits. Its `topology` is
 the unbounded form with the case effects, without a frame, `navigation`,
 groups or wire states. For those, use the
@@ -200,7 +221,7 @@ groups or wire states. For those, use the
 no directional loads, so a placement case reads `not_requested`. Other
 question kinds read `inapplicable` and a failed case `refused`. `inspect`
 selects no scope, so a record with loads in several scopes lists the
-scopes without rows. `--timeline` prints `timeline_view`, which refuses a run
+scopes without rows. With `--timeline`, `timeline` holds `timeline_view`, which refuses a run
 whose evidence exceeds one view. For a run with link loads it prints their
 counts, and Python reads the series of one direction. See
 [time runs and comparisons](python.md#time-runs-and-comparisons).
@@ -208,8 +229,12 @@ counts, and Python reads the series of one direction. See
 Use [`netlab compare`](study_plan.md#compare-after-restart) with the
 original input grants, every planned record and the independently saved
 `--plan-sha256`. Standalone `inspect` needs just one published run.
+`compare` prints the median of each metric by variant and a line for each
+declared claim, with its interval when one is established. A median over
+fewer rows than planned shows the count, as in `0.97 (4 of 5)`.
 With `--json`, `data` is Python `comparison_view`: the rows, each pair's
-readings by metric with `delta` and `usable`, and the claims.
+readings by metric with `delta` and `usable`, and the claims. Its `summary`
+holds the printed numbers.
 
 ## Published records and exit codes
 
@@ -220,7 +245,17 @@ tasks (default 1). `--deadline SECONDS` applies separately to the build
 and solve stages. See [job events and limits](python.md#follow-and-cancel-a-batch).
 
 Each row is published when it finishes, including refusals and timeouts.
-A completed row can have both answered and unanswered questions. See
+A completed row can have both answered and unanswered questions.
+While a batch runs, stderr shows each step of a row with the row's number,
+coordinates, stage and time:
+
+```console
+[1/2] drawn_time__seed3 seed=3 · solve
+[1/2] drawn_time__seed3 seed=3 · solve completed · 0.5 s
+[1/2] drawn_time__seed3 seed=3 · record completed · 0.1 s
+```
+
+See
 [time runs](time_runs.md#repeat-a-drawn-time-question-with-several-seeds)
 for running one model with several draw seeds.
 
@@ -232,7 +267,7 @@ for running one model with several draw seeds.
 | 130 | Interrupted. Committed records stay available, as do previous records for unfinished rows. |
 
 With `--json`, stdout carries one UTF-8 object with `schema: "netlab-cli/1"`,
-`command`, `ok`, `data` and `issues`. Only exit 0 sets `ok` to true.
+`command`, `ok`, `data` and `issues`. Without it, stdout carries the summary. Only exit 0 sets `ok` to true.
 A global validation error has null `data`. Diagnostics go to stderr with
 row, seed, question and location where available. On interrupt or
 publication error, run/build report only the row names, statuses and

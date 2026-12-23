@@ -309,6 +309,10 @@ infinite reliable rates. A partly established time metric keeps known
 quantities in `value` and uses `None` for missing components. Its
 `reasons` mapping explains each missing component.
 
+`summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a
+comparison to the median of each metric by variant and the declared claims.
+`summary_text` prints it as `netlab compare` does.
+
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
 `log_ratio` tests the logarithms of positive ratios. Name the Holm family by

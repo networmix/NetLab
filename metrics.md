@@ -229,9 +229,9 @@ the healthy network, and the healthy case is the worst by the tie rule. The
 factor is the largest fitting multiple of the question's `resolution`
 within the offer range and any `up_to` limit.
 
-`netlab run` and `netlab build` print the verdict of each answered placement
-question with bounds and each maximum scale. See
-[model commands](README.md#run-and-build-models-from-the-command-line).
+`netlab run`, `netlab build` and `netlab inspect` print the verdict, the
+worst case and the availability of each placement question, and each maximum
+scale. See [model commands](README.md#run-and-build-models-from-the-command-line).
 
 ## Equipment and comparison
 

@@ -2619,7 +2619,10 @@ def test_log_ratio_interval_out_of_range_serializes_after_reopening(tmp_path, ca
     captured = capsys.readouterr()
     assert captured.err == ""
     reply = json.loads(captured.out)
+    summary = reply["data"].pop("summary")
     assert reply["ok"] and reply["data"] == projected
+    # A claim with one finite limit prints no interval.
+    assert "interval" not in summary["claims"]["gain"]["text"].split(" (")[0]
 
 
 @pytest.mark.parametrize("field", ["build_steps", "recipe"])

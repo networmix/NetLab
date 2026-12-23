@@ -246,7 +246,8 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert _publish(job, with_wheel_identities(record)).reuse_key is None
     result = _cli(source, tmp_path / "cli")
     assert result.returncode == 1, result.stderr
-    assert "timed: gate_refused" in result.stderr.splitlines()
+    last = result.stderr.splitlines()[-1]
+    assert last.startswith("refused: timed: gate_refused (")
     result = _cli(source, tmp_path / "cli", "--json")
     assert result.returncode == 1, result.stderr
     response = json.loads(result.stdout)
@@ -310,11 +311,13 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         command = example(3)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
-            "build/time/drawn_time__seed3.run.json",
-            "drawn_time__seed3: timed: lost 8 Gb/s·s, stable from 0 s [draw seeds: 3]",
-            "build/time/drawn_time__seed4.run.json",
-            "drawn_time__seed4: timed: lost 8 Gb/s·s, stable from 0 s "
+            "drawn_time__seed3 seed=3",
+            "  timed  lost 8 Gb/s·s, stable from 0 s [draw seeds: 3]",
+            "  build/time/drawn_time__seed3.run.json",
+            "drawn_time__seed4 seed=4",
+            "  timed  lost 8 Gb/s·s, stable from 0 s "
             "(worst: case 1, link ab down) [draw seeds: 4]",
+            "  build/time/drawn_time__seed4.run.json",
         ]
         records = [
             json.loads((out / f"{job.row}.run.json").read_text()) for job in jobs

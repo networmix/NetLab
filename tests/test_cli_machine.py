@@ -231,13 +231,13 @@ def test_refused_run_and_invalid_artifact_have_different_exit_status(tmp_path):
     assert opened["data"]["status"] == "refused"
     (tmp_path / "--json").write_bytes(path.read_bytes())
     literal = subprocess.run(
-        [sys.executable, "-B", "-m", "netlab.cli", "inspect", "--", "--json"],
+        [sys.executable, "-B", "-m", "netlab.cli", "--json", "inspect", "--", "--json"],
         cwd=tmp_path,
         capture_output=True,
         timeout=15,
     )
     assert literal.returncode == 0, literal.stderr
-    assert json.loads(literal.stdout)["status"] == "refused"
+    assert json.loads(literal.stdout)["data"]["status"] == "refused"
     path.write_text('{"schema":"netlab-run/3"}')
     assert _call(tmp_path, 2, "inspect", "inspect", path, "--json")["data"] is None
 

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
     from ._view_groups import Groups
+    from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
     from .plan import StudyPlan
@@ -356,6 +357,44 @@ def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
             _outcome_view(run[name], detail=detail, paged=paged) for name in run
         ],
     }
+
+
+def summary_view(
+    source: Run | Mapping,
+    *,
+    rows: Iterable[ModelJob] = (),
+    report: StudyReport | None = None,
+) -> dict:
+    """Give the short answer of a run, or of a ``compare`` result.
+
+    A run lists each question: the maximum scale, the healthy delivery, the
+    worst case with its loss, BW@90 and BAC of a placement, or the loss and the
+    worst run of a time question. A question with several failure studies lists
+    them all. The worst case has the greatest total loss among the cases with
+    positive weight.
+
+    A comparison needs the ``rows`` and ``report`` it was made with, such as
+    those of its ``StudyPlan``. It gives the median of each metric by variant,
+    and intervals only for declared claims.
+
+    Every ``text`` is written from the numbers beside it. ``summary_text``
+    joins them.
+    """
+    from ._view_summary import comparison_summary, run_summary
+    from .results import Run
+
+    if isinstance(source, Run):
+        return run_summary(source)
+    if report is None:
+        raise ValueError("The summary of a comparison needs its rows and report")
+    return comparison_summary(source, rows=rows, report=report)
+
+
+def summary_text(summary: Mapping) -> str:
+    """Write a summary as the lines that the command line prints."""
+    from ._view_summary import summary_lines
+
+    return "\n".join(summary_lines(summary))
 
 
 def _select(items: Sequence[_T], offset: object, label: str) -> _T:

@@ -418,6 +418,30 @@ stopping the workers. An interrupted stage ends with the row's
 row already committed, the batch returns normally. Cancellation is a batch event.
 It produces no cancelled run record or partial study plan.
 
+## Read the summary of a run
+
+`summary_view` gives the short answer that `netlab run` and `netlab inspect`
+print: the maximum scale, the healthy delivery, the worst case with its
+loss, BW@90 and BAC, or the loss and the worst run of a time question.
+`summary_text` writes it as the same lines.
+
+```python
+from netlab import read_run
+from netlab.views import summary_text, summary_view
+
+summary = summary_view(read_run("records/shared.run.json"))
+print(summary_text(summary))
+(study,) = summary["questions"][0]["studies"]
+print(study["worst"]["ref"]["offset"], study["worst"]["lost"]["exact"])  # 1 80/1
+```
+
+`questions` lists every question in record order, and a placement question
+lists every failure study in `studies`. Amounts carry `exact`, `approx`
+and `unit`. A number that the answer does not hold is `None`. For a
+comparison, pass the result of `compare` with its `rows` and `report`.
+Each metric then has its median by variant with `count` and `planned`
+rows, and `claims` holds only the declared claims.
+
 ## Explore a checked run
 
 Use `netlab.views.RunExplorer` to navigate a checked `Run`. Keep one

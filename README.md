@@ -99,23 +99,28 @@ netlab run plans --output-dir records
 ```
 
 ```text
-records/rerouted.run.json
-rerouted: duct-cut: held in 2 of 2 cases
-rerouted: single-link: held in 2 of 2 cases
-records/shared.run.json
-shared: duct-cut: violated in 1 of 2 cases
-shared: single-link: held in 2 of 2 cases
-records/upgraded.run.json
-upgraded: duct-cut: violated in 1 of 2 cases
-upgraded: single-link: held in 2 of 2 cases
+rerouted
+  duct-cut     held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
+  single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
+  records/rerouted.run.json
+shared
+  duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
+  records/shared.run.json
+upgraded
+  duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
+  records/upgraded.run.json
 ```
 
-NetLab prints each record path followed by two verdicts. Each question
-checks two cases. Case 0 is healthy, with all links up.
+NetLab prints each model's name, a line for each question and the record
+path. Each question checks two cases. Case 0 is healthy, with all links up.
 Case 1 removes link `a` alone (`single-link`) or cuts the duct
 (`duct-cut`). `held in 2 of 2 cases` means all 80 Gb/s reached DC2 in
-both cases. In the shared and upgraded designs, `violated in 1 of 2 cases`
-means the healthy case delivered 80 Gb/s and the duct cut left 0 Gb/s.
+both cases. In the shared and upgraded designs, the duct cut leaves 0 Gb/s
+and `violated in 1 of 2 cases` names it as case 1. `BW@90` is the share of
+the healthy delivery available with probability 90%, and `BAC` is the
+[average share](metrics.md#bandwidth-at-an-availability-level).
 The command completes successfully even when a design violates the bound.
 Each `.run.json` records the model, the cases and their deliveries. Open
 one with `read_run` to read answers by question name.

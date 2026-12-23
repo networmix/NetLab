@@ -4,7 +4,7 @@ import netlab_model as nm
 import yaml
 
 from netlab import TimeSelection, run
-from netlab.cli import _answer_line, _loss_places
+from tests.record_samples import answer_text
 from tests.test_loss_line import MODELS
 
 
@@ -14,9 +14,8 @@ def test_ibgp_over_an_igp_loops_until_the_far_router_moves():
     # 22 ms and stops sending the traffic back to E1 at 52 ms.
     model = nm.read_model(MODELS / "bgp_exits.yaml")
     result = run(model, workers=1, time_outputs=TimeSelection(loads=True))
-    line = _answer_line(result, "timed")
-    assert line == "lost 4160 Gb/s·ms, stable from 52 ms"
-    assert list(_loss_places(result["timed"].time_studies[0].runs[-1])) == [
+    assert answer_text(result, "timed") == [
+        "lost 4160 Gb/s·ms, stable from 52 ms",
         "out E1-X from E1 to X: 3600 Gb/s·ms, down, priority 0",
         "in R-E1 from E1 to R: 560 Gb/s·ms, loop, priority 0",
     ]
@@ -49,5 +48,4 @@ def test_static_questions_that_need_bgp_routes_are_refused():
         refusal,
     )
     assert result["flow"].status == "answered"
-    line = _answer_line(result, "timed")
-    assert line == "no answer: nothing covered, gate_refused"
+    assert answer_text(result, "timed") == ["no answer: nothing covered, gate_refused"]

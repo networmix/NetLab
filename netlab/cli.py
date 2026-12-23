@@ -6,18 +6,19 @@ import argparse
 import json
 import logging
 import math
+import os
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
 
 from .log_config import configure_from_env, set_global_log_level
 
 if TYPE_CHECKING:
     from .jobs import JobEvent, ModelJob
-    from .metrics.model import StaticStudy
-    from .results import Case, Delay, Issue, Outcome, Run, TimeRun
+    from .results import Issue, Run
 
 _RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
 
@@ -60,22 +61,16 @@ class _Diagnostic:
             message = f"{self.issue.get('message')} with --max-rows"
             object.__setattr__(self, "issue", {**self.issue, "message": message})
 
-    def text(self, *, identify_rows: bool = False) -> str:
+    def text(self) -> str:
         places = [
             f"{place['source']}:{place['line']}:{place['column']}"
             if place["line"]
             else place["source"]
             for place in self.issue.get("places", ())
         ]
-        if (
-            not places
-            and self.source is not None
-            and (self.job is None or self.job.time_seed is not None)
-        ):
+        if not places and self.source is not None:
             places.append(str(self.source))
-        prefix = ""
-        if self.job is not None and (identify_rows or self.job.time_seed is not None):
-            prefix = f"{self.job.row}: "
+        prefix = "" if self.job is None else f"{self.job.row}: "
         if self.question is not None:
             prefix += f"{self.question}: "
         message = self.issue.get("message") or self.issue["rule"]
@@ -104,213 +99,11 @@ class _Reply:
     code: int = 0
     data: dict | None = None
     issues: list[_Diagnostic] = field(default_factory=list)
+    text: str = ""
 
 
 def _problem(code: int, rule: str, message: str, *, data: dict | None = None) -> _Reply:
     return _Reply(code, data, [_Diagnostic({"rule": rule, "message": message})])
-
-
-def _element_text(element: Mapping[str, Any]) -> str:
-    """Format a public element such as a link and its endpoints."""
-    (kind, name), *details = element.items()
-    text = f"{kind} {name}"
-    for key, value in details:
-        text += (
-            f" between {value[0]} and {value[1]}"
-            if key == "ends"
-            else f" {key} {value}"
-        )
-    return text
-
-
-def _study_label(
-    name: str | None, state: Sequence[tuple[str, str, str | Mapping[str, Any]]]
-) -> str:
-    tasks = ", ".join(
-        f"{task} of " + (target if isinstance(target, str) else _element_text(target))
-        for task, _, target in state
-    )
-    label = (f" under {name}" if name else "") + (f" during {tasks}" if tasks else "")
-    return label or " with no maintenance"
-
-
-def _placement_text(study: StaticStudy) -> str:
-    judged, broken = study.judged_cases, study.violated_cases
-    verdict = "violated" if broken else "held"
-    if study.iterations is not None:
-        draws = study.iterations
-        lost = sum(case.weight for case in broken)
-        if (broken and broken[0].index == 0) or not draws:
-            if not draws:
-                count = "0 draws"
-            elif lost:
-                count = f"{lost} of {draws} draws violated"
-            else:
-                count = f"all {draws} draws held"
-            return f"{verdict} in the healthy reference ({count})"
-        return f"{verdict} in {lost if broken else draws} of {draws} draws"
-    if len(judged) == 1:
-        return verdict
-    count = len(broken) if broken else len(judged)
-    return f"{verdict} in {count} of {len(judged)} cases"
-
-
-def _scale_text(worst: Case | None) -> str:
-    if worst is None:
-        return "every multiple fits"
-    scale, stop = worst.scale, worst.stop_reason
-    if stop in ("up_to", "offer_range"):
-        text = "no scale fits" if scale is None else f"scale at least {scale}"
-        return f"{text} ({stop})"
-    return "no scale fits" if scale is None else f"scale {scale}"
-
-
-def _causes_text(case: Case) -> str:
-    return (
-        ", ".join(
-            f"{_element_text(cause['element'])} {cause['effect']}"
-            for cause in case.causes
-        )
-        or "no failure"
-    )
-
-
-def _delay_text(case: Case, delay: Delay) -> str:
-    assert delay.within is not None and delay.offered is not None
-    group = "" if delay.key is None else f" for {delay.key}"
-    return (
-        f" (worst: case {case.index}, {_causes_text(case)}; "
-        f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
-        f"within {delay.limit.amount} {delay.limit.unit})"
-    )
-
-
-def _loss_text(run: TimeRun) -> str:
-    from .views import _number
-
-    end, time = run.covered[1].amount, run.time_unit
-    if run.lost is None or not end:
-        return f"nothing covered, {run.status}"
-    lost = run.lost.amount
-    text = f"lost {_number(lost)} {run.rate_unit}·{time}" if lost else "no loss"
-    if not run.complete:
-        horizon = _number(run.horizon.amount)
-        return f"{text} by {_number(end)} of {horizon} {time}, then {run.status}"
-    if run.convergence is None:
-        return f"{text} by {_number(end)} {time}, no stable interval"
-    stable = f", stable from {_number(run.convergence.amount)} {time}"
-    return text + (stable if lost else "")
-
-
-def _time_causes(run: TimeRun) -> str:
-    """Name what failed at the start of the run and during it."""
-    causes = list(run.causes)
-    for event in run.events:
-        if event["kind"] == "outage_start":
-            causes.append(event["cause"]["cause"])
-        elif event["kind"] == "failed" and event["instant"].amount:
-            causes.append({"element": event["element"], "effect": "down"})
-    names = list(
-        dict.fromkeys(f"{_element_text(c['element'])} {c['effect']}" for c in causes)
-    )
-    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-    return ", ".join(names[:3]) + more or "no failure"
-
-
-def _shown_run(outcome: Outcome) -> tuple[TimeRun | None, str]:
-    """Find the run that tells the answer, and name it among several."""
-    from .views import _telling_run
-
-    studies = outcome.time_studies
-    runs = [run for study in studies for run in study.runs if run.weight]
-    run = _telling_run(runs)
-    if run is None or len(runs) == 1:
-        return run, ""
-    stopped = [run for run in runs if not run.complete]
-    label = (
-        f"{len(stopped)} of {len(runs)} runs incomplete, first" if stopped else "worst"
-    )
-    draw = "" if run.occurrence is None else f" draw {run.occurrence}"
-    if len(studies) > 1:
-        draw += _study_label(run.study, (run.task,) if run.task else ())
-    return run, f" ({label}: case {run.index}{draw}, {_time_causes(run)})"
-
-
-def _loss_places(run: TimeRun) -> Iterator[str]:
-    """List the greatest losses of a run by place, cause and priority."""
-    from .views import _loss_view
-
-    loads, lost = run.loads, run.lost
-    if loads.limit is not None:
-        limit = f"{loads.limit.value} {loads.limit.unit}"
-        yield f"places unknown: load series exceeded {limit} and were not recorded"
-        return
-    if loads.status == "not_requested" or lost is None or not lost.amount:
-        return
-    loss = _loss_view(run)
-    if loss["value"] is None:
-        yield "places unknown: the answer does not give them"
-        return
-    if not loss["complete"]:
-        yield f"places unknown: they add up to {loss['volume']}"
-        return
-    for row in loss["value"]:
-        yield "{text}: {volume}, {cause}, priority {priority}".format_map(row)
-    if loss["rest"]["count"]:
-        yield "{count} more not shown: {volume}".format_map(loss["rest"])
-
-
-def _answer_line(result: Run, name: str) -> str | None:
-    """Render a checked placement verdict, scale or loss over time in one line."""
-    from .metrics.model import worst_scale_case
-
-    outcome = result.get(name)
-    if outcome is None or outcome.status != "answered":
-        return None
-    if outcome.type == "loss_over_time":
-        run, where = _shown_run(outcome)
-        if run is None:
-            return "no answer: 0 draws"
-        text = _loss_text(run)
-        if text == "no loss":
-            return text
-        return ("" if run.complete else "no answer: ") + text + where
-    if outcome.type == "placement" and outcome.verdict is not None:
-        studies = outcome.static_studies
-        texts = []
-        for study in studies:
-            text = _placement_text(study)
-            if (
-                len(study.judged_cases) > 1
-                and study.worst_delay_case is not None
-                and study.worst_delay is not None
-            ):
-                text += _delay_text(study.worst_delay_case, study.worst_delay)
-            texts.append(
-                text
-                + (_study_label(study.name, study.state) if len(studies) > 1 else "")
-            )
-        return "; ".join(texts)
-    if outcome.type != "max_scale":
-        return None
-    studies = outcome.static_studies
-    worst = worst_scale_case(studies)
-    text = _scale_text(worst)
-    several = len(studies) > 1
-    if worst is not None and (
-        several or any(len(study.judged_cases) > 1 for study in studies)
-    ):
-        where = f"case {worst.index}"
-        if several:
-            where += _study_label(worst.study, worst.state)
-        text += f" (worst: {where}, {_causes_text(worst)})"
-    if several:
-        text += "".join(
-            f"; {_scale_text(study.worst_scale_case)}"
-            + _study_label(study.name, study.state)
-            for study in studies
-        )
-    return text
 
 
 def _model_inputs(source: Path, *, build: bool, directory: bool) -> list[Path]:
@@ -386,41 +179,39 @@ def _row_diagnostics(
                     )
 
 
-def _show_jobs(
-    jobs: Sequence[ModelJob], batch: Mapping[str, Run], *, identify_rows: bool
-) -> None:
-    unsuccessful = False
-    for job in jobs:
-        result = batch[job.row]
-        print(job.output)
-        unsuccessful |= result.status != "completed"
-        for diagnostic in _row_diagnostics(job, result):
-            print(diagnostic.text(identify_rows=identify_rows), file=sys.stderr)
-            unsuccessful = True
-        prefix = f"{job.row}: " if identify_rows or job.time_seed is not None else ""
-        for name in result:
-            if line := _answer_line(result, name):
-                outcome = result[name]
-                if job.time_seed is not None and outcome.failure_seeds:
-                    seeds = ", ".join(
-                        str(seed) if seed is not None else "exact"
-                        for seed in outcome.failure_seeds
-                    )
-                    line += f" [draw seeds: {seeds}]"
-                print(f"{prefix}{name}: {line}")
-                if outcome.type == "loss_over_time":
-                    run, _ = _shown_run(outcome)
-                    for place in _loss_places(run) if run else ():
-                        print(f"  {place}")
-    if unsuccessful:
-        raise SystemExit(1)
+def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
+    """Write each step of a batch to stderr with its row, stage and time."""
+    from ._view_summary import row_label
+
+    places = {
+        job.row: f"[{index}/{len(jobs)}] {row_label(job.row, job.coordinates)}"
+        for index, job in enumerate(jobs, 1)
+    }
+    since: dict[str, float] = {}
+
+    def show(event: JobEvent) -> None:
+        now = perf_counter()
+        if event.kind == "started":
+            text = str(event.stage)
+        elif event.kind in ("finished", "published"):
+            step = event.stage or "record"
+            text = f"{step} {event.status}"
+            if event.row in since:
+                text += f" · {now - since[event.row]:.1f} s"
+        else:
+            return
+        since[event.row] = now
+        _write(f"{places[event.row]} · {text}", sys.stderr)
+
+    return show
 
 
-def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
+def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .jobs import ModelJob, run_jobs
     from .pipeline import InputError, preview
     from .results import TimeSelection
     from .run_record import PublicationError
+    from .views import run_view, summary_text, summary_view
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -473,12 +264,16 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
             )
 
     published: dict[str, str | None] = {}
+    progress = _progress(jobs)
 
     def on_event(event: JobEvent) -> None:
+        progress(event)
         if event.kind == "published":
             published[event.row] = event.status
 
-    def committed() -> dict:
+    def committed() -> dict | None:
+        if not published:
+            return None
         return {
             "rows": [
                 {
@@ -497,22 +292,12 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
             processes=args.jobs,
             build_timeout=args.deadline if build else None,
             inputs=(*paths, *args.input) if build and args.input else None,
-            on_event=on_event if machine else None,
+            on_event=on_event,
         )
     except KeyboardInterrupt:
-        return _problem(
-            130, "interrupted", "Interrupted", data=committed() if machine else None
-        )
+        return _problem(130, "interrupted", "Interrupted", data=committed())
     except (OSError, PublicationError) as error:
-        return _problem(
-            1, "publication", str(error), data=committed() if published else None
-        )
-
-    if not machine:
-        _show_jobs(jobs, batch, identify_rows=directory or build or bool(seeds))
-        return _Reply()
-
-    from .views import run_view
+        return _problem(1, "publication", str(error), data=committed())
 
     issues = [
         issue
@@ -520,18 +305,27 @@ def _cmd_model(args: argparse.Namespace, machine: bool) -> _Reply:
         for issue in _row_diagnostics(job, batch[job.row], include_windows=True)
     ]
     failed = bool(issues) or any(row.status != "completed" for row in batch.values())
+    summaries = {job.row: summary_view(batch[job.row]) for job in jobs}
     return _Reply(
         int(failed),
         {
             "rows": [
-                {**run_view(batch[job.row]), "output": str(job.output)} for job in jobs
+                {
+                    **run_view(batch[job.row]),
+                    "summary": summaries[job.row],
+                    "output": str(job.output),
+                }
+                for job in jobs
             ]
         },
         issues,
+        "\n".join(
+            f"{summary_text(summaries[job.row])}\n  {job.output}" for job in jobs
+        ),
     )
 
 
-def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
+def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .jobs import ModelJob
     from .pipeline import InputError, preview
     from .topology import topology
@@ -556,35 +350,54 @@ def _cmd_check(args: argparse.Namespace, machine: bool) -> _Reply:
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
     questions = questions_view(model)
-    if not machine:
-        print(f"Checked {source}")
-        for question in questions:
-            print(f"{question['name']}: {question['type']}")
-        return _Reply()
     return _Reply(
-        data={"questions": questions, "topology": topology_view(topology(model))}
+        data={"questions": questions, "topology": topology_view(topology(model))},
+        text="\n".join(
+            [
+                f"Checked {source}",
+                *(f"{question['name']}: {question['type']}" for question in questions),
+            ]
+        ),
     )
 
 
 def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from ._view_summary import case_lines, time_run_lines
     from .run_record import read_run
     from .topology import topology
-    from .views import case_view, outcome_view, run_view, timeline_view, topology_view
+    from .views import (
+        case_view,
+        outcome_view,
+        run_view,
+        summary_text,
+        summary_view,
+        timeline_view,
+        topology_view,
+    )
 
     if args.question is None and (args.case is not None or args.timeline is not None):
         args.parser.error("--case and --timeline require --question")
     run = read_run(args.source)
+    summary = summary_view(run)
     if args.question is None:
-        return _Reply(data=run_view(run, detail=True))
+        return _Reply(
+            data={**run_view(run, detail=True), "summary": summary},
+            text=summary_text(summary),
+        )
     try:
         outcome = run[args.question]
     except KeyError:
         raise ValueError(
             f"{args.source}: no recorded question {args.question!r}"
         ) from None
+    summary["questions"] = [
+        item for item in summary["questions"] if item["name"] == outcome.name
+    ]
+    text = summary_text(summary)
     data = {
         "row": run.row,
         "content_sha256": run.content_sha256,
+        "summary": summary,
         "question": outcome_view(
             outcome, detail=args.case is None and args.timeline is None
         ),
@@ -594,16 +407,18 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
         data["case"] = case_view(outcome, args.case)
         case = outcome.cases[args.case]
         data["case"]["topology"] = topology_view(topology(case.model, case=case))
+        text = "\n".join(case_lines(outcome, args.case))
     if args.timeline is not None:
         data["timeline"] = timeline_view(outcome, *args.timeline)
-    return _Reply(data=data)
+        text = "\n".join(time_run_lines(outcome, *args.timeline))
+    return _Reply(data=data, text=text)
 
 
 def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .plan import read_plan
     from .run_record import read_run
     from .study import compare
-    from .views import comparison_view
+    from .views import comparison_view, summary_text, summary_view
 
     plan = read_plan(
         args.plan, inputs=tuple(args.input), expected_sha256=args.plan_sha256
@@ -616,7 +431,12 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
         if run.row in runs:
             raise ValueError(f"{path}: duplicate row name: {run.row!r}")
         runs[run.row] = run
-    return _Reply(data=comparison_view(compare(plan, runs), plan=plan))
+    result = compare(plan, runs)
+    summary = summary_view(result, rows=plan.rows, report=plan.report)
+    return _Reply(
+        data={**comparison_view(result, plan=plan), "summary": summary},
+        text=summary_text(summary),
+    )
 
 
 def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
@@ -684,7 +504,14 @@ def _parser() -> _Parser:
             "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
         )
         limits(child)
-    run.add_argument("--question", action="append", default=[], dest="questions")
+    run.add_argument(
+        "--question",
+        action="append",
+        default=[],
+        dest="questions",
+        metavar="SELECTOR",
+        help="Answer this question (repeat for several; default: every leaf question)",
+    )
     run.add_argument(
         "--seeds",
         type=int,
@@ -699,7 +526,6 @@ def _parser() -> _Parser:
         help="Record link loads over time and print where traffic was lost",
     )
     inputs(build)
-
     check = command("check", _cmd_check, "Validate a model or recipe without solving")
     check.add_argument("source", type=Path, metavar="FILE")
     check.add_argument("--recipe", action="store_true")
@@ -708,7 +534,9 @@ def _parser() -> _Parser:
 
     inspect = command("inspect", _cmd_inspect, "Open a checked run record")
     inspect.add_argument("source", type=Path, metavar="RUN")
-    inspect.add_argument("--question", metavar="SELECTOR")
+    inspect.add_argument(
+        "--question", metavar="SELECTOR", help="Show one recorded question"
+    )
     selection = inspect.add_mutually_exclusive_group()
     selection.add_argument(
         "--case", type=int, metavar="OFFSET", help="Select a static case by position"
@@ -737,6 +565,15 @@ def _parser() -> _Parser:
         "--no-browser", action="store_true", help="Print the URL without opening it"
     )
     return parser
+
+
+def _write(text: str, stream: TextIO) -> None:
+    """Print a line. A reader such as ``head`` may close the stream early."""
+    try:
+        print(text, file=stream, flush=True)
+    except BrokenPipeError:
+        # Later writes and the flush at exit need somewhere to go.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -769,7 +606,7 @@ def main(argv: list[str] | None = None) -> None:
         command = help_request.parser.command
         help_text = help_request.parser.format_help()
         if not machine:
-            print(help_text, end="")
+            _write(help_text.rstrip("\n"), sys.stdout)
             return
         reply = _Reply(data={"help": help_text})
     except _Usage as error:
@@ -785,7 +622,7 @@ def main(argv: list[str] | None = None) -> None:
         reply = _problem(130, "interrupted", "Interrupted")
 
     for diagnostic in reply.issues:
-        print(diagnostic.text(identify_rows=machine), file=sys.stderr)
+        _write(diagnostic.text(), sys.stderr)
     if machine:
         envelope = {
             "schema": "netlab-cli/1",
@@ -794,9 +631,9 @@ def main(argv: list[str] | None = None) -> None:
             "data": reply.data,
             "issues": [diagnostic.view() for diagnostic in reply.issues],
         }
-        print(json.dumps(envelope, allow_nan=False))
-    elif reply.data is not None:
-        print(json.dumps(reply.data, ensure_ascii=False, allow_nan=False, indent=2))
+        _write(json.dumps(envelope, allow_nan=False), sys.stdout)
+    elif reply.text:
+        _write(reply.text, sys.stdout)
     if reply.code:
         raise SystemExit(reply.code)
 
