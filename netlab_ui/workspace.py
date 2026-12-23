@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -14,7 +14,7 @@ from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
-from threading import Condition, Event, Lock, RLock, Thread
+from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
 from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
@@ -369,6 +369,12 @@ class Workspace:
         self._screen_rows: dict[Artifact, dict] = {}
         self._screen_reading_report: dict = {}
         self._screen_reader: Thread | None = None
+        self._screen_slots = BoundedSemaphore(_SCREEN_READERS)
+        self._screen_population_lock = Lock()
+        self._screen_population_workers = ThreadPoolExecutor(
+            max_workers=_SCREEN_READERS
+        )
+        self._screen_population_pending: dict[tuple[str, str], Future[dict]] = {}
         self._inspection: _Inspection | None = None
         self._cancelled_inspections: dict[str, None] = {}
         self._job: _Job | None = None
@@ -753,16 +759,17 @@ class Workspace:
             ):
                 return
         try:
-            row = inspect(
-                "screen_summary",
-                artifact,
-                revision,
-                receipt,
-                report,
-                closing=self._closing,
-                seconds=60,
-                memory=PROCESS_MEMORY,
-            )
+            with self._screen_slots:
+                row = inspect(
+                    "screen_summary",
+                    artifact,
+                    revision,
+                    receipt,
+                    report,
+                    closing=self._closing,
+                    seconds=60,
+                    memory=PROCESS_MEMORY,
+                )
             if row["row"] != name:
                 raise WorkspaceError(
                     "Published row does not match the selected plan row."
@@ -865,6 +872,8 @@ class Workspace:
                 self._check_screen_artifacts(project, state)
         if action == "case":
             reply = self._screen_case(project, request, state)
+        elif action == "study" and request.get("page") is not None:
+            reply = self._screen_failure_page(request, state)
         else:
             summaries = state.summaries.values()
             if request.get("table") != "demands":
@@ -912,6 +921,86 @@ class Workspace:
                 fact = next(iter(records))["source"]
                 reply["source"]["id"] = self._study_source_id(project, fact["path"])
         return reply
+
+    def _screen_failure_page(self, request: dict, state: _ScreenState) -> dict:
+        from netlab._screen_data import unpack_summary
+        from netlab._screen_study import ScreenConflict, ScreenStudy, study_view
+
+        page = request["page"]
+        if not isinstance(page, dict):
+            raise WorkspaceError("Choose a failure group to page.")
+        group = _text(page.get("group"))
+        rows = [unpack_summary(row, group=group) for row in state.summaries.values()]
+        study = ScreenStudy.from_rows(
+            rows, expected=state.expected, report=state.report, running=state.running
+        )
+        try:
+            return study_view(
+                study,
+                populations=lambda keys: self._screen_populations(state, keys),
+                **request,
+            )
+        except ScreenConflict as error:
+            raise WorkspaceError(str(error), code="conflict", status=409) from error
+        except (ValueError, KeyError, TypeError) as error:
+            raise WorkspaceError("Invalid failure group selection.") from error
+
+    def _screen_populations(self, state: _ScreenState, revisions: set[str]) -> dict:
+        from ._screen_cache import read_composition
+
+        def load(row: dict) -> dict:
+            revision = row["revision"]
+            artifact, file_sha256 = state.artifacts[revision]
+            contexts = {}
+            for entry in row["observations"]:
+                question = entry["ref"][1]
+                contexts.setdefault((question, entry["study"]), set()).update(
+                    entry.get("group_keys", ())
+                )
+            with self._screen_slots:
+                return inspect(
+                    "screen_composition",
+                    artifact,
+                    file_sha256,
+                    revision,
+                    row["failure_groups"],
+                    row["failure_wires"],
+                    contexts,
+                    closing=self._closing,
+                    seconds=SCREEN_SECONDS,
+                )
+
+        result = {}
+        pending = {}
+        with self._screen_population_lock:
+            if self._closing.is_set():
+                raise _unknown("project")
+            for row in state.summaries.values():
+                revision = row["revision"]
+                if revision not in revisions:
+                    continue
+                identity = row["_file_sha256"], revision
+                cached = read_composition(*identity)
+                if cached is not None:
+                    result[revision] = cached
+                    continue
+                future = self._screen_population_pending.get(identity)
+                if future is None:
+                    future = self._screen_population_workers.submit(load, row)
+                    self._screen_population_pending[identity] = future
+                pending[identity] = future
+        try:
+            for (_, revision), future in pending.items():
+                result[revision] = future.result()
+            return result
+        finally:
+            with self._screen_population_lock:
+                for identity, future in pending.items():
+                    if (
+                        future.done()
+                        and self._screen_population_pending.get(identity) is future
+                    ):
+                        del self._screen_population_pending[identity]
 
     def _collect_screen(
         self, project: ProjectFiles, job: _Job | None, screen_plan: dict | None
@@ -1918,6 +2007,7 @@ class Workspace:
             self._thread.join()
         if self._screen_reader is not None:
             self._screen_reader.join()
+        self._screen_population_workers.shutdown(cancel_futures=True)
         with self._reader:
             self._close_run_reader()
             if project := getattr(self, "_project", None):

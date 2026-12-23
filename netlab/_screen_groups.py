@@ -69,12 +69,18 @@ def member_length(members: Object) -> Fraction | None:
     return sum(map(Fraction, lengths), Fraction())
 
 
-def size_note(sizes: Sequence[int], length: Fraction | None, failed: int = 0) -> str:
+def size_note(
+    sizes: Sequence[int],
+    length: Fraction | None,
+    failed: int = 0,
+    *,
+    varies: bool = False,
+) -> str:
     """Say how large a group is and how much of it failed, as far as it is known."""
     parts = []
     if sizes:
         few, many = min(sizes), max(sizes)
-        count = f"{few}" if few == many else f"{few} to {many}"
+        count = f"{few}" if few == many and not varies else f"{few} to {many}"
         parts.append(f"{count} element{'' if many == 1 else 's'}")
     if length is not None:
         digits = 0 if length >= 100 else 1 if length >= 10 else 2
@@ -87,7 +93,9 @@ def size_note(sizes: Sequence[int], length: Fraction | None, failed: int = 0) ->
 def caption(group: Object) -> str:
     members = group["members"]
     if len(members) == 1:
-        return cause_label(next(iter(members.values()))["cause"])
+        (member,) = members.values()
+        if member.get("direct", True) or not group["places"]:
+            return cause_label(member["cause"])
     names = group["places"]
     if not names:
         return next(iter(members.values()))["cause"]["failure"]
@@ -330,6 +338,9 @@ class FailureGroups:
                 rows, Entry(sender, Place("<checked failure cause>")), sender
             )[row]
         self._member_address(member, section, row)
+        member["direct"] = section == "links" or (
+            section == "nodes" and not self.consequences.children.get(row)
+        )
         return self._resolved((effect, (cause["failure"], section, target)), expand)
 
     def _member_address(self, member: Object, section: str, row: int) -> None:
@@ -572,3 +583,97 @@ class FailureGroups:
                             self._member_address(member, section, row)
                             result[item_key] = member
         return result
+
+
+def population_stats(members: dict[str, str | None]) -> list[object]:
+    length = (
+        str(sum(map(Fraction, lengths), Fraction()))
+        if members
+        and len(lengths := [v for v in members.values() if v is not None])
+        == len(members)
+        else None
+    )
+    return [len(members), length, sha256(object_key(members).encode()).hexdigest()]
+
+
+def failure_populations(
+    model: Model | None,
+    groups: Object,
+    contexts: dict[tuple[str, str | None], set[str]],
+) -> Object:
+    """Classify each declared root once per plan, then retain compact population facts."""
+    from netlab_model._answers import _Projector
+    from netlab_model._studies import plans
+
+    if model is None:
+        return {}
+    resolver = FailureGroups(model)
+    projector = _Projector(model)
+    members: dict[str, dict[str, dict[str, str | None]]] = {}
+    planned = {}
+    for (question, study), seen in contexts.items():
+        context = object_key([question, study])
+        population = members[context] = {
+            key: {
+                name: part["length_km"] for name, part in groups[key]["members"].items()
+            }
+            for key in seen
+            if key in groups
+        }
+        if question not in planned:
+            (row,) = model.questions.rows(question)
+            planned[question] = plans(
+                model.failures, model._failure_records, "questions", int(row)
+            )
+        for plan in planned[question]:
+            if plan.name != study:
+                continue
+            classified: dict[tuple[str, str, tuple[int, ...]], str] = {}
+            for mode in plan.modes:
+                if not mode.weight:
+                    continue
+                for item in mode.sets:
+                    pick = item.pick
+                    effect = pick.effect or mode.effect
+                    section = pick.kind
+                    for row in map(int, pick.pool):
+                        target = row if pick.directed is None else pick.directed[row]
+                        selection = effect, (item.name, section, target)
+                        raw = projector.cause(selection)
+                        family = (
+                            resolver._physical_class(row)
+                            if section == "physical" and not plan.expand_groups
+                            else None
+                        )
+                        tag = (
+                            (item.name, effect, family) if family is not None else None
+                        )
+                        key = classified.get(tag) if tag is not None else None
+                        if key is None:
+                            key = resolver._identity(
+                                raw, *resolver._resolved(selection, plan.expand_groups)
+                            )
+                            if tag is not None:
+                                classified[tag] = key
+                        item_key = object_key(raw)
+                        values = population.setdefault(key, {})
+                        if item_key not in values:
+                            member: Object = {"length_km": None}
+                            if section == "physical":
+                                resolver._member_address(member, section, row)
+                            values[item_key] = member["length_km"]
+    results = {
+        context: {key: population_stats(values) for key, values in by_group.items()}
+        for context, by_group in members.items()
+    }
+    by_key: dict[str, list[str]] = defaultdict(list)
+    for context, populations in results.items():
+        for key in populations:
+            by_key[key].append(context)
+    differing = {
+        key: {context: members[context][key] for context in present}
+        for key, present in by_key.items()
+        if len(present) > 1
+        and len({results[context][key][2] for context in present}) > 1
+    }
+    return {"contexts": results, "overlaps": differing}
