@@ -9,6 +9,8 @@ import yaml
 
 from netlab import ModelJob, readings, run_jobs, write_plan
 from netlab.cli import main
+from netlab_ui import _inspection
+from netlab_ui._project_files import ProjectFiles
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_views import STATIC, publish_study
 from ui.tests.test_workspace import _finished
@@ -111,6 +113,51 @@ def test_source_keeps_provenance_without_an_editable_file(tmp_path):
         }
     finally:
         workspace.close()
+
+
+def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch):
+    _, record, run = publish_study(tmp_path)
+    project = ProjectFiles(tmp_path)
+    original = _inspection._read_run
+    reads = []
+
+    def checked(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(_inspection, "_read_run", checked)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    sidecar = record.with_name(record.name + ".screen-summary")
+
+    def summary(report=None):
+        result = _inspection._screen(
+            "screen_summary",
+            (
+                stage,
+                project.artifact((record.name,)),
+                None,
+                run.content_sha256,
+                report or {},
+            ),
+        )
+        return loads(_inspection._encode(result))
+
+    try:
+        cold = summary()
+        assert sidecar.is_file() and len(reads) == 1
+        assert summary() == cold and len(reads) == 1
+        sidecar.write_bytes(b"damaged")
+        assert summary() == cold and len(reads) == 2
+        record.write_bytes(record.read_bytes() + b"\n")
+        rewritten = summary()
+        assert rewritten["revision"] == cold["revision"] and len(reads) == 3
+        assert rewritten["_file_sha256"] != cold["_file_sha256"]
+        report = {"bw_levels": [0.8]}
+        assert summary(report) == rewritten and len(reads) == 4
+        assert summary(report) == rewritten and len(reads) == 4
+    finally:
+        project.close()
 
 
 def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, capsys):

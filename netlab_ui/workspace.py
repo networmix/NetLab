@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -41,6 +42,7 @@ MAX_ROWS = 32
 MAX_INPUTS = 64
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
+_SCREEN_READERS = 3
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
 _AUXILIARY_ROLES = ("inputs", "libraries", "results")
 _AUXILIARY = frozenset(_AUXILIARY_ROLES)
@@ -800,60 +802,73 @@ class Workspace:
         entries: tuple[tuple[str, Artifact, str | None, str | None, dict], ...],
         report: dict,
     ) -> None:
+        with ThreadPoolExecutor(max_workers=_SCREEN_READERS) as workers:
+            tasks = [
+                workers.submit(self._prepare_screen_row, project, entry, report)
+                for entry in entries
+            ]
+            for task in tasks:
+                task.result()
+
+    def _prepare_screen_row(
+        self,
+        project: ProjectFiles,
+        entry: tuple[str, Artifact, str | None, str | None, dict],
+        report: dict,
+    ) -> None:
         from ._inspection import PROCESS_MEMORY
 
-        for name, artifact, revision, receipt, coordinates in entries:
-            with self._changed:
-                if (
-                    self._closing.is_set()
-                    or project is not self._project
-                    or report != self._screen_reading_report
-                ):
-                    return
-                if artifact in self._screen_rows:
-                    continue
-            try:
-                row = inspect(
-                    "screen_summary",
-                    artifact,
-                    revision,
-                    receipt,
-                    report,
-                    closing=self._closing,
-                    seconds=60,
-                    memory=PROCESS_MEMORY,
+        name, artifact, revision, receipt, coordinates = entry
+        with self._changed:
+            if (
+                self._closing.is_set()
+                or project is not self._project
+                or report != self._screen_reading_report
+                or artifact in self._screen_rows
+            ):
+                return
+        try:
+            row = inspect(
+                "screen_summary",
+                artifact,
+                revision,
+                receipt,
+                report,
+                closing=self._closing,
+                seconds=60,
+                memory=PROCESS_MEMORY,
+            )
+            if row["row"] != name:
+                raise WorkspaceError(
+                    "Published row does not match the selected plan row."
                 )
-                if row["row"] != name:
-                    raise WorkspaceError(
-                        "Published row does not match the selected plan row."
+        except (WorkspaceError, OSError) as error:
+            row = dict(
+                row=name,
+                coordinates=coordinates,
+                revision=None,
+                status="refused",
+                issues=[
+                    dict(
+                        rule=getattr(error, "code", "record"),
+                        message=str(error),
+                        places=[],
                     )
-            except (WorkspaceError, OSError) as error:
-                row = dict(
-                    row=name,
-                    coordinates=coordinates,
-                    revision=None,
-                    status="refused",
-                    issues=[
-                        dict(
-                            rule=getattr(error, "code", "record"),
-                            message=str(error),
-                            places=[],
-                        )
-                    ],
-                    warnings=[],
-                    questions=[],
-                    nodes=None,
-                    observations=[],
-                    cost=None,
-                )
-            with self._changed:
-                if (
-                    self._closing.is_set()
-                    or project is not self._project
-                    or report != self._screen_reading_report
-                ):
-                    return
-                self._screen_rows[artifact] = row
+                ],
+                warnings=[],
+                questions=[],
+                nodes=None,
+                observations=[],
+                cost=None,
+            )
+        with self._changed:
+            if (
+                self._closing.is_set()
+                or project is not self._project
+                or report != self._screen_reading_report
+            ):
+                return
+            self._screen_rows[artifact] = row
 
     def _screen_view(self, action: str, body: object) -> dict:
         options = {
