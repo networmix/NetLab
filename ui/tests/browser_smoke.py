@@ -2101,6 +2101,9 @@ def grouped_failures(page: Page) -> None:
     with page.expect_event("requestfailed", lambda request: request == held[0].request):
         groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
     settled(page)
+    # The case stays: a reading that was given up draws nothing.
+    details = page.get_by_role("region", name="Details", exact=True)
+    expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
     held[0].abort()
     page.unroute("**/api/v1/screens/study", hold_composition)
     page.go_back()
@@ -2128,7 +2131,6 @@ def grouped_failures(page: Page) -> None:
         expect(elements).to_be_visible()
 
     groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
-    details = page.get_by_role("region", name="Details", exact=True)
     expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
     expect(details).to_contain_text("3 elements, 900 km")
     links = details.get_by_role("region", name="Links through the object", exact=True)

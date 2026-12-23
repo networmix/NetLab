@@ -64,8 +64,9 @@ export function mount(outlet, context) {
   // outlives the updates of a growing answer until the records of the variant change.
   async function compose(query, records) {
     const current = whole = { records, reading: new AbortController() };
-    const added = await context.more("study", query, current.reading.signal);
-    if (whole !== current) return;
+    const signal = AbortSignal.any([context.signal, current.reading.signal]);
+    const added = await context.more("study", query, signal);
+    if (signal.aborted) return;
     current.note = added?.failure_composition.note;
     // Without an answer the next update asks again.
     if (!added) current.records = undefined;

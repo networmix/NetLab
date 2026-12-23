@@ -9,7 +9,8 @@
 //   context.request(path, body, signal) a POST under /api/v1/screens
 //   context.download(path, body)        the same as a file for the person
 //   context.more(path, body, signal)    a request outside update; a failure is shown and gives undefined. The next
-//                                       update ends it, unless it has a signal of its own; leaving ends it anyway
+//                                       update ends it, unless it has a signal of its own
+//   context.signal                      aborted when the person leaves the screen, which may not draw after that
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 // While the rows of an answer are still being computed, the shell repeats update with the same state. A screen
 // then keeps what the person has done to it.
@@ -107,12 +108,12 @@ export function embedScreen(root, transport, screen, onAnswer) {
       }
       return answer;
     },
+    signal: visit.signal,
     async more(path, body, signal = lifetime.signal) {
-      const ends = AbortSignal.any([signal, visit.signal]);
       try {
-        return await transport.request(`/screens/${path}`, body, { signal: ends });
+        return await transport.request(`/screens/${path}`, body, { signal });
       } catch (error) {
-        if (!ends.aborted && !moved(error, links)) notice.replaceChildren(...failure(error, state, open));
+        if (!signal.aborted && !moved(error, links)) notice.replaceChildren(...failure(error, state, open));
         return undefined;
       }
     },
@@ -177,6 +178,7 @@ export function openScreens(root, transport, screens) {
 
   function context(id) {
     return {
+      signal: visit.signal,
       link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
@@ -197,11 +199,10 @@ export function openScreens(root, transport, screens) {
         return answer;
       },
       async more(path, body, signal = lifetime.signal) {
-        const ends = AbortSignal.any([signal, visit.signal]);
         try {
-          return await transport.request(`/screens/${path}`, body, { signal: ends });
+          return await transport.request(`/screens/${path}`, body, { signal });
         } catch (error) {
-          if (!ends.aborted && !moved(error, links)) explain(error, readLink(window.location.hash));
+          if (!signal.aborted && !moved(error, links)) explain(error, readLink(window.location.hash));
           return undefined;
         }
       },
