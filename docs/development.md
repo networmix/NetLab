@@ -104,14 +104,18 @@ alone publishes nothing. The release must have a tag such as `v0.10.0` and
 exactly three files: the wheel, the source archive and `SHA256SUMS` with the
 checksums of both. The workflow stops if a file is missing, extra or changed.
 
-1. Release the sibling packages that NetLab needs first. PyPI can serve its old
-   list of versions for several minutes after an upload. Start the CI of a
-   package that depends on the new version only after this command finds it:
+1. Release the sibling packages that NetLab needs first. Wait until this command
+   finds the new version, for example:
 
    ```bash
    python -m pip download --no-cache-dir --no-deps netlab-model==0.4.1
    ```
 
+   Then wait a few more minutes before you start the CI of a package that needs
+   it. The servers of PyPI and the HTML and JSON forms of its index are updated
+   separately, so CI can still get the old list of versions. If an install in CI
+   does not find the version, run the failed jobs again with
+   `gh run rerun RUN --failed`, where `RUN` is the ID of the CI run.
 2. In one commit, set the version and the dependency ranges in `pyproject.toml`,
    the pins in `dev/requirements-ci.txt`, the version and date in `CHANGELOG.md`
    and the version in the `blob/v…` links of the documentation.
