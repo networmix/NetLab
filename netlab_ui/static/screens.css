@@ -1,0 +1,46 @@
+.screen-main { --select: #1f6fd1; --select-light: #e9f1fc; --quiet: #aab6bb; background: var(--surface); padding: 18px 28px 40px; min-height: calc(100vh - 54px); }
+.screen { min-width: 0; max-width: 1384px; }
+.screen h2 { margin: 0 0 2px; font-size: 15px; }
+.screen p { margin: 0; }
+.screen-note { color: var(--muted); }
+.screen-error { color: var(--danger); }
+
+.workspace-header:has(.screen-crumbs) { padding-inline: 28px; }
+.screen-crumbs { flex: 1; min-width: 0; }
+.screen-crumbs ol { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+.screen-crumbs li { overflow-wrap: anywhere; }
+.screen-crumbs li::before { content: "/"; margin-inline: 0 12px; color: var(--muted); }
+.screen-crumbs li + li::before { margin-inline-start: 12px; }
+.screen-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.screen a { text-decoration: none; }
+.screen a:hover { text-decoration: underline; }
+
+.screen-notice:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-block-end: 16px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--danger);
+  background: var(--danger-light);
+}
+
+.screen-scroll { overflow: auto; min-width: 0; }
+.screen-table { inline-size: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.screen-table :is(th, td) { padding: 7px 10px; border-block-end: 1px solid #edf0f1; text-align: end; font-weight: 400; }
+.screen-table :is(th, td)[data-kind="dimension"] { text-align: start; overflow-wrap: anywhere; }
+.screen-table thead th { vertical-align: bottom; border-color: #cfd6d9; color: var(--muted); }
+.screen-table small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.screen-table .screen-error { color: var(--danger); }
+.screen-table thead button { border: 0; padding: 0; background: none; color: var(--accent); text-align: inherit; }
+.screen-table thead button:hover { text-decoration: underline; }
+.screen-table thead [aria-current] { box-shadow: inset 0 -2px var(--select); }
+.screen-table thead [aria-current] button { color: var(--ink); font-weight: 600; }
+.screen-table [aria-current]:is(th, td) { background: var(--select-light); }
+.screen-table tr[aria-current] > th:first-child { font-weight: 600; }
+.screen-table tfoot :is(th, td) { font-weight: 600; }
+.screen-filters td { padding: 0 6px 7px; border-color: #cfd6d9; }
+.screen-filters input { inline-size: 100%; min-inline-size: 64px; padding: 3px 7px; border: 1px solid #cfd6d9; border-radius: 6px; font-size: 12px; }
+.screen-filters [aria-invalid] { border-color: var(--danger); }
+.screen-bar { display: block; block-size: 4px; margin-block-start: 3px; border-radius: 0 2px 2px 0; background: var(--series, var(--select)); }

@@ -3,6 +3,7 @@ import { mount as mountCases } from "./cases.js";
 import { mount as mountCompare } from "./compare.js";
 import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
 import { mount as mountProject } from "./project.js";
+import { openScreens, sessionEnded } from "./screens.js";
 import { mount as mountTimeline } from "./timeline.js";
 
 const views = [
@@ -11,6 +12,9 @@ const views = [
   { id: "timeline", label: "Timeline", mount: mountTimeline },
   { id: "compare", label: "Compare", mount: mountCompare },
 ];
+
+// The study, tables and case screens, opened by a link to one of them.
+const screens = [];
 
 const emptySelection = Object.freeze({
   project: null, row: null, question: null, case: null, time: null, object: null, caseLink: null,
@@ -767,15 +771,16 @@ export function createTransport(token) {
   return { request, stream };
 }
 
+// The key belongs to the origin, port included, so a copied link opens in a new tab of the same session.
 export function launchToken() {
   const fragment = window.location.hash.slice(1);
   // A launch bearer is the URL-safe encoding of the host's 32 random bytes.
   if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    window.sessionStorage.setItem("netlab-ui-token", fragment);
+    window.localStorage.setItem("netlab-ui-token", fragment);
     return fragment;
   }
-  return window.sessionStorage.getItem("netlab-ui-token");
+  return window.localStorage.getItem("netlab-ui-token");
 }
 
 async function openWorkspace(root) {
@@ -796,12 +801,20 @@ async function openWorkspace(root) {
     return;
   }
   const transport = createTransport(token);
+  if (window.location.hash.startsWith("#/")) {
+    openScreens(root, transport, screens);
+    return;
+  }
   async function loadProject() {
     message("Opening project", element("p", { role: "status" }, "Loading workspace…"));
     let project;
     try {
       project = await transport.request("/project");
     } catch (error) {
+      if (error.status === 403) {
+        message("Session ended", element("p", { role: "alert" }, sessionEnded));
+        return;
+      }
       const retry = element("button", { class: "action", type: "button" }, "Try again");
       retry.addEventListener("click", loadProject, { once: true });
       message("Unable to open project", element("p", { role: "alert" }, error.message),

@@ -41,3 +41,19 @@ export function issueDetails(issues) {
     }),
   )));
 }
+
+// Replaces the content and leaves the person where they were: the control with the same data-focus key
+// keeps the focus, and a field keeps the text being typed.
+export function redraw(node, ...children) {
+  const before = node.ownerDocument.activeElement;
+  const key = node.contains(before) ? before.dataset.focus : undefined;
+  node.replaceChildren(...children);
+  if (key === undefined) return;
+  const after = [...node.querySelectorAll("[data-focus]")].find(item => item.dataset.focus === key);
+  if (!after) return;
+  if (before.matches("input:not([type]), input[type=text]")) {
+    after.value = before.value;
+    after.setSelectionRange(before.selectionStart, before.selectionEnd);
+  }
+  after.focus({ preventScroll: true });
+}
