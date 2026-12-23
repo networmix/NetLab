@@ -101,21 +101,13 @@ def json_value(value: object) -> Any:
     raise ValueError(f"Unsupported JSON view value: {type(value).__name__}")
 
 
-_PHASES = {
-    "worst": "phase worst: a failure at 0 waits a whole period for a read, the longest wait",
-    "mean": "phase mean: a failure at 0 waits half a period for a read, the average wait; "
-    "the loss at that wait can differ from the average loss",
-    "given": "phase given",
-}
-
-
 def controller_text(clock: Mapping[str, Quantity | str]) -> str:
-    """Tell when the controller of ``TimeRun.controller`` reads and who chose it."""
+    """Tell when the controller of ``TimeRun.controller`` reads, and the word for it."""
     period, phase = (cast(Quantity, clock[name]) for name in ("period", "phase"))
+    word = "" if clock["mode"] == "given" else f" (controller_phase: {clock['mode']})"
     return (
-        f"reads every {_number(period.amount)} {period.unit}, "
-        f"first at {_number(phase.amount)} {phase.unit} "
-        f"({_PHASES[cast(str, clock['mode'])]})"
+        f"period {_number(period.amount)} {period.unit}, "
+        f"first read {_number(phase.amount)} {phase.unit}{word}"
     )
 
 

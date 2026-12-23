@@ -321,7 +321,7 @@ build/time/backbone_tunnels.run.json
 timed: lost 621800 Gb/s·ms, stable from 31050 ms
   gold: lost 621000 Gb/s·ms
   x1: lost 800 Gb/s·ms
-  controller: reads every 30000 ms, first at 30000 ms (phase worst: a failure at 0 waits a whole period for a read, the longest wait)
+  controller: period 30000 ms, first read 30000 ms (controller_phase: worst)
   0 ms: link P1-E1 broke wan/bulk E1 to R over P1-E1, R-P1; wan/gold E1 to R over P1-E1, R-P1, weight 2; wan/gold R to E1 over R-P1, P1-E1
   31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3
   out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0
@@ -339,8 +339,8 @@ noticed, at 20 ms, and `gold` would have lost 400.
 reads. `worst`, the default, is a whole period after zero: a failure at zero has
 just missed a read and waits the longest. `mean` is half a period, the average
 wait of a failure that is equally likely at any moment of the cycle, and costs
-`gold` 321000 here. A number is that time. The `controller` line repeats what
-the question chose. Both words are about a failure at zero: one that starts later
+`gold` 321000 here. A number is that time. The `controller` line names the word
+that the question chose. Both words are about a failure at zero: one that starts later
 waits for the next read after it, whatever the word.
 
 `mean` is one run at the average wait, not the average of the losses over all

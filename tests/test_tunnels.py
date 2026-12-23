@@ -32,13 +32,6 @@ def answer(model, **options):
     return result, result["timed"].time_studies[0].runs[-1]
 
 
-WORST = "phase worst: a failure at 0 waits a whole period for a read, the longest wait"
-MEAN = (
-    "phase mean: a failure at 0 waits half a period for a read, the average wait; "
-    "the loss at that wait can differ from the average loss"
-)
-
-
 def lost(timed):
     return tuple(timed.lost_by_demand[name].amount for name in ("x1", "gold", "bulk"))
 
@@ -74,20 +67,20 @@ def test_what_each_class_loses(failure, volumes):
 @pytest.mark.parametrize(
     ("written", "read", "text"),
     [
-        ("worst", 30000, WORST),
-        ("mean", 15000, MEAN),
-        (20, 20, "phase given"),
+        ("worst", 30000, " (controller_phase: worst)"),
+        ("mean", 15000, " (controller_phase: mean)"),
+        (20, 20, ""),
         # The IGP does not know of the failure at 19. The next read finds it.
-        (19, 30019, "phase given"),
-        (15000, 15000, "phase given"),
-        (30000, 30000, "phase given"),
+        (19, 30019, ""),
+        (15000, 15000, ""),
+        (30000, 30000, ""),
     ],
 )
 def test_the_phase_sets_the_loss_and_the_answer_says_who_chose_it(written, read, text):
     result, timed = answer(backbone({"links": "P1-E1"}, controller_phase=written))
     assert lost(timed)[1] == 20 * (read + 1050)
     first = read % 30000 or 30000
-    text = f"reads every 30000 ms, first at {first} ms ({text})"
+    text = f"period 30000 ms, first read {first} ms{text}"
     assert f"controller: {text}" in list(_tunnel_lines(timed))
     clock = timeline_view(result["timed"], 0, 1)["controller"]
     assert clock["text"] == text
@@ -120,7 +113,7 @@ def test_the_documented_average_over_phases(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out == output
 
 
-def test_the_phase_text_holds_for_a_failure_that_is_not_at_zero():
+def test_the_phase_is_the_first_read_also_for_a_failure_that_is_not_at_zero():
     document = yaml.safe_load((MODELS / "backbone_tunnels.yaml").read_text())
     question = document["questions"]["timed"]
     del question["failures"]
@@ -128,8 +121,8 @@ def test_the_phase_text_holds_for_a_failure_that_is_not_at_zero():
     _, timed = answer(nm.build_model(document))
     # The read at 30000 is 20000 after the failure, not the whole period.
     assert lost(timed)[1] == 20 * 21050
-    (line,) = [text for text in _tunnel_lines(timed) if "controller" in text]
-    assert line.endswith(f"({WORST})") and "a failure at 0 waits" in line
+    text = "period 30000 ms, first read 30000 ms (controller_phase: worst)"
+    assert f"controller: {text}" in list(_tunnel_lines(timed))
 
 
 def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
@@ -140,7 +133,7 @@ def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
         "timed: lost 621800 Gb/s·ms, stable from 31050 ms",
         "  gold: lost 621000 Gb/s·ms",
         "  x1: lost 800 Gb/s·ms",
-        f"  controller: reads every 30000 ms, first at 30000 ms ({WORST})",
+        "  controller: period 30000 ms, first read 30000 ms (controller_phase: worst)",
         "  0 ms: link P1-E1 broke "
         "wan/bulk E1 to R over P1-E1, R-P1; "
         "wan/gold E1 to R over P1-E1, R-P1, weight 2; "
