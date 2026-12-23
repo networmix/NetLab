@@ -21,6 +21,7 @@ from netlab_model import (
     State,
     bind_sections,
     build_model,
+    model_document,
     read_document,
     valid_name,
 )
@@ -32,11 +33,12 @@ from .jobs import Coordinate, ModelJob, _plain
 from .pipeline import (
     InputError,
     _entry_error,
+    _field,
     _map_recipe_files,
     preview,
 )
 from .results import StaticSelection, TimeSelection
-from .run_record import _digest, _row_limit
+from .run_record import _digest, _row_limit, _same_typed
 from .study import (
     _REQUIRED,
     _STUDY,
@@ -467,16 +469,41 @@ class StudyFile:
         return _resolve_report(self.document, self.settings, model)
 
 
-class _StudyOrigins(Origins):
-    """Recover earlier declarations in errors from the merged add document."""
+def _kept(value: object, final: object, path: _Path = ()) -> Iterator[_Path]:
+    """List the paths of a value that are unchanged in another document."""
+    same = value is final or _same_typed(value, final)
+    if same:
+        yield path
+        final = value
+    if isinstance(value, dict) and isinstance(final, dict):
+        for key in value.keys() & final.keys():
+            yield from _kept(value[key], final[key], (*path, key))
+    elif isinstance(value, list) and isinstance(final, list):
+        for index, (item, other) in enumerate(zip(value, final, strict=False)):
+            yield from _kept(item, other, (*path, Index(index)))
 
-    def __init__(self, start: Model, doc: Document):
+
+class _StudyOrigins(Origins):
+    """Recover the declarations of added records, in errors and in the final model.
+
+    A recipe given as Python steps has no document. Only records that its steps
+    add from a file have a line then.
+    """
+
+    def __init__(self, start: Model, doc: Document | None):
         super().__init__(start)
         self.doc = doc
+        self.added: dict[tuple, tuple[Place | Document, tuple, object]] = {}
+
+    def copy(self) -> _StudyOrigins:
+        other = cast(_StudyOrigins, super().copy())
+        other.added = self.added.copy()
+        return other
 
     def remember(
         self, before: Mapping, after: Mapping, step: Place, file: object
     ) -> None:
+        known = set(self.places)
         super().remember(before, after, step, file)
         offset = len(before.get("rules", ()))
         for i in range(offset, len(after.get("rules", ()))):
@@ -486,10 +513,40 @@ class _StudyOrigins(Origins):
                 if isinstance(file, Document)
                 else replace(step, key_path=(*step.key_path, *path))
             )
+        if step.key_path[-1] == "add":
+            origin = file if isinstance(file, Document) else step
+            for record in self.places.keys() - known:
+                path = record
+                if record[0] == "rules":
+                    path = ("rules", Index(record[1].position - offset))
+                self.added[record] = origin, path, _field(after, record)
+
+    def declared(self, model: Model) -> Iterator[tuple[_Path, Place]]:
+        """Pair paths of the final model with the declarations that added them.
+
+        A value that a later step changed has no declaration.
+        """
+        if not self.added:
+            return
+        final = model_document(model)
+        for key, (origin, record, value) in self.added.items():
+            if isinstance(origin, Document):
+                doc, start = origin, record
+            elif self.doc is not None:
+                doc, start = self.doc, (*origin.key_path, *record)
+            else:
+                continue
+            for rest in _kept(value, _field(final, key)):
+                yield (*key, *rest), _place(doc, (*start, *rest))
 
     def locate(
         self, error: Refused, step: Place, file: object, skip_rules: int
     ) -> Refused:
+        located = super().locate(error, step, file, skip_rules)
+        doc = self.doc
+        if doc is None:
+            return located
+
         def original(raw: Place, current: Place) -> Place:
             path = raw.key_path
             if raw.source != "<records#1>" or len(path) < 2:
@@ -497,14 +554,13 @@ class _StudyOrigins(Origins):
             n = 3 if path[0] == "network" else 2
             if prior := self.places.get(path[:n]):
                 if prior.source == "<recipe>":
-                    return _place(self.doc, (*prior.key_path, *path[n:]))
+                    return _place(doc, (*prior.key_path, *path[n:]))
                 return prior
             try:
-                return self.doc.place(*path)
+                return doc.place(*path)
             except KeyError:
                 return current
 
-        located = super().locate(error, step, file, skip_rules)
         issues = []
         for raw, issue in zip(error.refusals, located.refusals, strict=True):
             places = tuple(

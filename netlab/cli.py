@@ -554,6 +554,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     from ._view_summary import _same_model_lines
     from .pipeline import InputError, preview
+    from .results import _warning_message
     from .run_record import _digest
     from .study import _same_model_rows
     from .study_file import _FilePairs, _label, read_study_file
@@ -566,6 +567,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     traces = {}
     digests = {}
     lines = []
+    messages = []
     try:
         file = read_study_file(
             source, output_dir=Path(), inputs=grants, max_rows=args.max_rows
@@ -576,9 +578,16 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
             else None
         )
         for job in file.jobs:
+            warnings: list[dict] = []
             model = preview(
-                job, build_timeout=args.deadline, inputs=grants, _traces=traces
+                job,
+                build_timeout=args.deadline,
+                inputs=grants,
+                _traces=traces,
+                _warnings=warnings,
             )
+            warnings = [{**row, "message": _warning_message(row)} for row in warnings]
+            messages.extend(row["message"] for row in warnings)
             if trace := traces.pop(job.row, None):
                 if pairs is not None:
                     pairs.check(job, trace)
@@ -591,6 +600,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
                 {
                     "questions": questions,
                     "topology": topology_view(topology(model)),
+                    "warnings": warnings,
                     **(
                         {"coordinates": dict(job.coordinates)}
                         if job.coordinates
@@ -611,7 +621,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
         return _problem(1, "execution", str(error))
     data = rows[0] if len(rows) == 1 else {"rows": rows, **_same_model_rows(digests)}
     lines.extend(_same_model_lines(data))
-    return _Reply(data=data, text="\n".join(lines))
+    return _Reply(data=data, text="\n".join(lines), warnings=messages)
 
 
 def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:

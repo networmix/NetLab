@@ -3,11 +3,14 @@
 import json
 import subprocess
 import sys
+import textwrap
 from copy import copy
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from netlab_model import build_model, model_document
+from netlab_topogen import Step
 
 from netlab import (
     ModelJob,
@@ -18,7 +21,9 @@ from netlab import (
     run_jobs,
     write_plan,
 )
+from netlab.pipeline import builtin_steps
 from netlab.run_record import _content_digest
+from netlab.study_file import read_study_file
 
 _MODEL = """network:
   nodes: {a: {count: 3}, b: {count: 2}}
@@ -206,3 +211,101 @@ study: {vars: {cap: [10, 20]}, metrics: [delivered], baseline: {cap: 10}}
         assert warning["place"]["source"] == str(source)
         assert (warning["place"]["line"], warning["place"]["column"]) == (4, 16)
     assert result.stderr.count(f"Warning: {warning['message']}") == 2
+
+
+_LATE = """network:
+  links:
+    w: {ends: ['a[$i]', 'b[$i]'], capacity: 10}
+domains:
+  net:
+    nodes: '**'
+    forwarding:
+      routing: shortest_paths
+      admission: none
+      allocation: weighted
+      edge_weights: t
+      weights: {t: {entries: [{router: 'a[1]', link: x, value: 1}]}}
+demands: {d: {source: 'a[1]', destination: 'b[1]', rate: 1}}
+questions: {q: {type: placement, demands: d}}
+"""
+_START = """network:
+  nodes: {a: {count: 3}, b: {count: 2}}
+  links: {x: {ends: ['a[1]', 'b[1]'], capacity: 10}, y: {ends: ['a[1]', 'b[1]'], capacity: 10}}
+"""
+
+
+def _added_study(folder: Path, name: str, external: bool, lead: str = "") -> Path:
+    source = folder / f"{name}.yaml"
+    if external:
+        (folder / "late.yaml").write_text(_LATE)
+        step = "  - add: {file: late.yaml}\n"
+    else:
+        step = "  - add:\n" + textwrap.indent(_LATE, "      ")
+    source.write_text(f"{lead}{_START}recipe:\n{step}")
+    return source
+
+
+def _pointed(place: dict) -> tuple[str, str]:
+    line = Path(place["source"]).read_text().splitlines()[place["line"] - 1]
+    return Path(place["source"]).name, line[place["column"] - 1 :]
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_added_records_are_named_at_their_declaration(tmp_path, external):
+    source = _added_study(tmp_path, "study", external)
+    declared = "late.yaml" if external else "study.yaml"
+    inputs = [part for path in tmp_path.glob("*.yaml") for part in ("--input", path)]
+    checked = json.loads(_cli(tmp_path, "check", source, *inputs, "--json").stdout)
+    (warning,) = checked["data"]["warnings"]
+    assert _pointed(warning["place"]) == (declared, "'a[$i]', 'b[$i]'], capacity: 10}")
+    assert (
+        f"Warning: {warning['message']}"
+        in _cli(tmp_path, "check", source, *inputs).stderr
+    )
+
+    (job,) = read_study_file(source, output_dir=tmp_path).jobs
+    run = run_jobs([job])[job.row]
+    assert list(run.warnings) == [warning]
+    (issue,) = run["q"].issues
+    assert "none for its next hop" in issue["message"]
+    (place,) = issue["places"]
+    assert _pointed(place) == (
+        declared,
+        "{entries: [{router: 'a[1]', link: x, value: 1}]}}",
+    )
+
+
+def test_files_that_share_a_prefix_name_their_own_lines(tmp_path):
+    jobs = [
+        replace(job, row=name, output=tmp_path / f"{name}.run.json")
+        for name, lead in (("first", ""), ("second", "# One more line\n"))
+        for job in read_study_file(
+            _added_study(tmp_path, name, False, lead), output_dir=tmp_path
+        ).jobs
+    ]
+    batch = run_jobs(jobs, processes=1)
+    lines = []
+    for name in ("first", "second"):
+        (warning,) = batch[name].warnings
+        assert _pointed(warning["place"])[0] == f"{name}.yaml"
+        lines.append(warning["place"]["line"])
+    assert lines[1] == lines[0] + 1
+
+
+def _swap_ends(model):
+    document = model_document(model)
+    document["network"]["links"]["w"]["ends"].reverse()
+    return build_model(document)
+
+
+def test_a_record_that_a_later_step_changed_has_no_declaration(tmp_path):
+    source = _added_study(tmp_path, "study", False)
+    source.write_text(source.read_text() + "  - swap: {}\n")
+    steps = {**builtin_steps(), "swap": Step(_swap_ends, writes=("network",))}
+    file = read_study_file(source, output_dir=tmp_path, steps=steps)
+    batch = run_jobs(file.jobs, steps=steps)
+    (row,) = batch
+    (warning,) = batch[row].warnings
+    assert (warning["place"]["source"], warning["place"]["line"]) == ("<records#1>", 0)
+    (issue,) = batch[row]["q"].issues
+    assert _pointed(issue["places"][0])[0] == "study.yaml"
