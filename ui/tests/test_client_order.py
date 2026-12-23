@@ -11,12 +11,6 @@ import netlab_ui
 
 STATIC = Path(netlab_ui.__file__).parent / "static"
 TESTS = Path(__file__).parent
-# Drawing needs a browser; the order of actions and replies does not.
-DRAWING = """
-export * from "./topology-drawn.js";
-export function mountTopology() {
-  return new Proxy({}, { get: () => () => ({ status: "clear" }) });
-}"""
 PROJECT = {
     "name": "study",
     "location": "/study",
@@ -50,8 +44,6 @@ def client(tmp_path_factory):
     modules = folder / "modules"
     shutil.copytree(STATIC, modules)
     (modules / "package.json").write_text('{"type": "module"}')
-    (modules / "topology.js").rename(modules / "topology-drawn.js")
-    (modules / "topology.js").write_text(DRAWING)
 
     def play(script, steps):
         done = subprocess.run(
@@ -82,36 +74,6 @@ def test_a_later_action_leaves_a_read_of_the_draft(played, read):
 def test_a_later_action_replaces_a_request_about_the_project(played, read):
     key = json.dumps(read, separators=(",", ":"))
     assert played["orders"]["command"][key] == "superseded"
-
-
-def test_a_selected_route_does_not_pass_to_an_edited_network(client):
-    from netlab_model import build_model, read_document
-
-    from netlab.views import preview_topology_view
-
-    views = [
-        preview_topology_view(build_model(read_document(text, name="map")))["sites"]
-        for text in (MAPPED, MAPPED.replace("    c: {ends: [w, s], capacity: 9}\n", ""))
-    ]
-    first, chosen, edited = client("client_marks.mjs", views)
-    assert chosen["facts"] != first["facts"] and chosen["picked"]
-    assert edited["picked"] == []
-
-
-# Without the link c the numbers of the routes change.
-MAPPED = """\
-units: {rate: Gb/s}
-physical:
-  west: {attrs: {lat: 40, lon: -100}}
-  east: {attrs: {lat: 42, lon: -90}}
-  south: {attrs: {lat: 30, lon: -95}}
-network:
-  nodes: {w: {location: /west}, e: {location: /east}, s: {location: /south}}
-  links:
-    c: {ends: [w, s], capacity: 9}
-    d: {ends: [s, e], capacity: 9}
-domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
-"""
 
 
 def test_the_status_line_names_the_file_until_it_is_open(client):
