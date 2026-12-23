@@ -1,5 +1,4 @@
 import { element, exactText } from "./dom.js";
-import { sameInputs } from "./project-evidence.js";
 import { createSiteMap } from "./sites.js";
 import { linkName, matchesObject } from "./topology-objects.js";
 import { keyRef, mountTopology, objectIndex, objectKey, projectDrawing, refKey } from "./topology.js";
@@ -11,6 +10,14 @@ const exact = value => value == null ? null : [value.exact, value.unit];
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const wireName = ([name, from, to]) => `${linkName(name)} · ${from} ↔ ${to}`;
 const list = (items, display) => items.map(display).join(", ") || "None";
+
+export function sameInputs(left, right) {
+  return ["inputs", "libraries", "results"].every(role =>
+    left[role].length === right[role].length && left[role].every((item, index) => {
+      const other = right[role][index];
+      return item.id === other.id && item.revision === other.revision;
+    }));
+}
 
 function change(changes, object, label, before, after, format = String) {
   if (!equal(before, after)) changes.push(`${object} · ${label}: ${format(before)} → ${format(after)}`);

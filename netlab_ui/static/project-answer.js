@@ -26,7 +26,7 @@ export function createAnswer(context) {
     if (label.textContent !== text) label.textContent = text;
   }
 
-  context.onDraftEvidence(draw);
+  context.on("draft-evidence", draw);
   context.signal.addEventListener("abort", () => screen?.close(), { once: true });
   return {
     root,

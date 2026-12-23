@@ -1,7 +1,6 @@
 import { chooser, element } from "./dom.js";
 import { createAnswer } from "./project-answer.js";
-import { sameInputs } from "./project-evidence.js";
-import { createPreview, previewDelta } from "./project-preview.js";
+import { createPreview, previewDelta, sameInputs } from "./project-preview.js";
 
 export function auxiliaryPayload({ inputs, libraries, results }) {
   return { inputs: [...inputs.values()], libraries: [...libraries.values()], results: [...results.values()] };
@@ -266,23 +265,20 @@ export function createEditor(context, {
     visit(sameSource);
   }
 
-  function publishEvidence(savedOnly = false) {
+  function publishEvidence() {
     if (context.signal.aborted) return;
     if (!source?.id) {
       if (context.draftEvidence) context.setDraftEvidence(null);
       return;
     }
-    const { id, kind, source: path, revision, sha256 } = source;
-    const previewEvidence = savedOnly ? undefined : accepted?.response.provenance;
-    const unsaved = !savedOnly && dirty();
+    const { id, sha256 } = source;
+    const unsaved = dirty();
     const prior = context.draftEvidence;
-    if (prior?.saved.id === id && prior.saved.revision === revision &&
-      prior.preview === previewEvidence && prior.dirty === unsaved) return;
-    context.setDraftEvidence({ saved: { id, kind, source: path, revision, sha256 },
-      preview: previewEvidence, dirty: unsaved });
+    if (prior?.saved.id === id && prior.saved.sha256 === sha256 && prior.dirty === unsaved) return;
+    context.setDraftEvidence({ saved: { id, sha256 }, dirty: unsaved });
   }
 
-  function clearCheck({ cancelActive = false, reset = false, keepEvidence = false } = {}) {
+  function clearCheck({ cancelActive = false, reset = false } = {}) {
     clearTimeout(timer);
     pending = undefined;
     if (active && (cancelActive || !active.sent)) active.controller.abort();
@@ -293,7 +289,7 @@ export function createEditor(context, {
     errorBox.hidden = true;
     if (loaded) editor.setSDK({ snapshot: editor.getSnapshot() });
     preview.hide({ reset });
-    if (!keepEvidence) publishEvidence();
+    publishEvidence();
   }
 
   function capture() {
@@ -463,7 +459,7 @@ export function createEditor(context, {
     }
   }
 
-  async function open(next, { keepMode = false, keepEvidence = false } = {}) {
+  async function open(next, { keepMode = false } = {}) {
     if (source?.id !== next?.id) {
       row = 0;
       rows = undefined;
@@ -473,7 +469,7 @@ export function createEditor(context, {
     }
     source = next;
     loaded = false;
-    clearCheck({ cancelActive: true, reset: true, keepEvidence });
+    clearCheck({ cancelActive: true, reset: true });
     preview.describeEmpty("Opening the source…");
     conflict = false;
     name.value = "";
@@ -611,7 +607,7 @@ export function createEditor(context, {
   function setMoving(value, invalidate = false) {
     moving = value;
     if (invalidate && source && loaded) {
-      clearCheck({ cancelActive: true, keepEvidence: true });
+      clearCheck({ cancelActive: true });
       phase = "unverified";
       message = "Opening source…";
     } else if (!moving && phase === "unverified" && source?.id) {
@@ -700,9 +696,6 @@ export function createEditor(context, {
     },
     setBlocked(value) { blocked = value; update(); },
     setBatchVisible(value) { batchVisible = value; root.hidden = !source && !value; },
-    discardDraftEvidence() {
-      if (source?.id && dirty()) publishEvidence(true);
-    },
     resetProject() {
       baselines.clear();
       open(null);

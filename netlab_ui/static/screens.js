@@ -109,7 +109,7 @@ export function openScreens(root, transport, screens) {
   const heading = element("h1", { class: "visually-hidden" });
   const links = linker();
   const outlet = element("div", { class: "screen" });
-  const edit = element("a", { class: "action", hidden: true }, "Edit study");
+  const edit = element("a", { class: "action", href: `${window.location.pathname}#edit` }, "Files");
   const copy = element("button", { class: "action", type: "button" }, "Copy link");
   let shown;
   let lifetime;
@@ -154,8 +154,9 @@ export function openScreens(root, transport, screens) {
         const answer = await transport.request(`/screens/${path}`, body, { signal });
         if (!signal.aborted) {
           links.seen(answer);
-          edit.hidden = !answer.source?.id;
-          if (answer.source?.id) edit.href = `${window.location.pathname}#edit=${answer.source.id}`;
+          const file = answer.source?.id;
+          edit.textContent = file ? "Edit study" : "Files";
+          edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
         }
         return answer;
       },
