@@ -244,6 +244,32 @@ class SiteMap:
             wires = [*self._between.get((a, b), []), *self._between.get((b, a), [])]
         yield from (("wire", key) for key in wires)
 
+    def wires_drawn(self, view: Mapping[str, Any]) -> dict[str, list]:
+        """The links behind each line, route and inner bundle of a view."""
+        routes = () if self._map is None else self._map.routes[:MAX_ROUTES]
+        insets = []
+        for inset in view["insets"]:
+            place = inset["ref"]["id"]
+            parts = [
+                (part["ref"]["kind"], part["ref"]["id"]) for part in inset["parts"]
+            ]
+            joined = self._between if inset["ref"]["kind"] == "city" else {}
+            if not joined:
+                for key in self._inside.get((inset["ref"]["kind"], place), ()):
+                    a, b = sorted(key[1:])
+                    joined.setdefault((("node", a), ("node", b)), []).append(key)
+            pairs = [[parts[end] for end in item["ends"]] for item in inset["bundles"]]
+            insets.append([joined[a, b] for a, b in pairs])
+        sites = [(site["ref"]["kind"], site["ref"]["id"]) for site in view["sites"]]
+        return {
+            "lines": [
+                self._between[sites[a], sites[b]]
+                for a, b in (line["ends"] for line in view["lines"])
+            ],
+            "routes": [list(route.wires) for route in routes],
+            "insets": insets,
+        }
+
     def map_view(self) -> dict[str, Any]:
         """Return what does not change with a case: outline, routes and counts."""
         if self._map is None:

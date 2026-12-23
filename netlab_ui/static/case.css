@@ -26,7 +26,7 @@
 .case-sign { inline-size: 20px; block-size: 14px; }
 
 .case-losses h2 { margin-block-end: 6px; }
-.case-losses .screen-scroll { max-block-size: 560px; }
+.case-losses .screen-scroll { max-block-size: max(560px, 100dvh - 220px); }
 .case-losses > p { margin-block-start: 10px; }
 .case-rows thead { position: sticky; inset-block-start: 0; background: var(--surface); }
 .case-rows :is(td, th)[data-kind="metric"] { white-space: nowrap; }
@@ -63,12 +63,22 @@ circle.net-hit { stroke: none; }
 .net-course { stroke: var(--wire); }
 .net-route:not([data-source="stated"]) .net-course { stroke-dasharray: 5 4; stroke-linecap: butt; }
 .net-route[data-state="reduced"] .net-course { stroke: var(--lost); }
-.net-route:is(:hover, [data-picked]) .net-course { stroke: var(--select); }
 .net-ground .net-break { stroke: var(--failed); stroke-width: 3; pointer-events: none; }
 .net-cross { fill: none; stroke: var(--failed); stroke-width: 2.75; stroke-linecap: round; }
 .net-wire { fill: none; stroke: #8fa6ae; }
-.net-line[data-state="reduced"] .net-wire, .net-part { fill: none; stroke: var(--lost); stroke-width: 2.5; }
+.net-line[data-state="reduced"]:not([data-load]) .net-wire, .net-part { fill: none; stroke: var(--lost); stroke-width: 2.5; }
 .net-line[data-state="down"] .net-wire { stroke: var(--failed); stroke-width: 2.5; stroke-dasharray: 5 4; }
+/* The color of a load goes from pale to dark; failure, loss and choice have their own. */
+[data-load="0"] { --load: #a3cbc3; }
+[data-load="1"] { --load: #66ada3; }
+[data-load="2"] { --load: #308a7f; }
+[data-load="3"] { --load: #0f625a; }
+[data-load="4"] { --load: #02302c; }
+.net-route[data-load] .net-course, .net-line[data-load]:not([data-state="down"]) .net-wire { stroke: var(--load); }
+.net-route:is(:hover, [data-picked]) .net-course { stroke: var(--select); }
+.net-edge { fill: none; stroke: var(--lost); }
+.case-loads span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.case-key .case-loads { flex-wrap: wrap; gap: 4px 10px; }
 .net-line:is(:hover, [data-picked]) .net-wire { stroke-width: 4; }
 .net-line[data-state="up"]:is(:hover, [data-picked]) .net-wire { stroke: var(--select); }
 .net-guess { fill: none; stroke: var(--wire); stroke-width: 2; stroke-dasharray: 5 4; }

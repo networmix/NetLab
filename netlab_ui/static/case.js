@@ -5,11 +5,14 @@ import { chooser, element, redraw, svgElement } from "./dom.js";
 import { createDrawing, routeText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
-// A connection has the load of its fullest link and direction.
-const withLoads = (view, { lines = [] }) => {
-  const said = new Map(lines.filter(({ utilization }) => !absent(utilization)).map(({ line, load, capacity, utilization }) =>
-    [line, `fullest link: ${quantityText(load)} of ${quantityText(capacity, "number", true)} (${quantityText(utilization, "percent")})`]));
-  return { ...view, lines: view.lines.map((line, i) => said.has(i) ? { ...line, text: [...line.text, said.get(i)] } : line) };
+// A connection has the load of its fullest link and direction, in words and as a step of its color.
+const withLoads = (view, loads) => {
+  if (!loads.steps) return view;
+  const loaded = (item, reading) => reading ? { ...item, load: reading.step, text: [...item.text,
+    `fullest link: ${quantityText(reading.load)} of ${quantityText(reading.capacity, "number", true)} (${quantityText(reading.utilization, "percent")})`] } : item;
+  const all = (items, readings) => items.map((item, i) => loaded(item, readings[i]));
+  return { ...view, lines: all(view.lines, loads.lines), routeLoads: loads.routes.map(reading => reading && loaded({ text: [] }, reading)),
+    insets: view.insets.map((inset, i) => ({ ...inset, bundles: all(inset.bundles, loads.insets[i]) })) };
 };
 const names = ends => ends.map(end => end.name).join(", ");
 const casesListed = 500;
@@ -144,7 +147,7 @@ export function mount(outlet, context) {
   }
 
   function drawLosses() {
-    const { losses: page } = facts, timed = facts.timeline != null;
+    const { losses: page } = facts, timed = facts.timed;
     const unit = unitText(pages.find(row => !absent(row.lost))?.lost.unit);
     const columns = [{ key: "demand", label: "Demand", note: unit, kind: "dimension" }, ...(timed
       ? [{ key: "lost", label: "Lost", kind: "metric", display: "number" }]
@@ -183,9 +186,10 @@ export function mount(outlet, context) {
     const sign = (className, text, ...shapes) => element("li", {}, svgElement("svg", { class: `case-sign ${className}`, viewBox: "0 0 20 14", "aria-hidden": "true" }, ...shapes), text);
     const states = [...view.sites, ...view.lines, ...view.insets.flatMap(({ parts, bundles }) => [...parts, ...bundles])].map(item => item.state);
     const failed = [
-      (view.breaks.length || states.includes("down")) && sign("net-sign-down", "failed", svgElement("path", { class: "net-cross", d: "M5 2l10 10m0 -10l-10 10" })),
+      (view.breaks.length || states.includes("down")) && sign("net-sign-down", "failed", svgElement("g", { class: "net-line", "data-state": "down" }, svgElement("path", { class: "net-wire", d: "M0 7h20" })),
+        svgElement("path", { class: "net-cross", d: "M6 3l8 8m0 -8l-8 8" })),
       (view.routes.length || states.includes("reduced")) && sign("net-sign-reduced", "some of the links failed", svgElement("path", { class: "net-part", d: "M1 7h18" })),
-      view.losses?.total && sign("net-sign-lost", "lost on the way here, all demands", svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
+      view.losses?.total && sign("net-sign-lost", `lost on the way here${facts.timeline ? ` in ${facts.timeline.intervals[facts.timeline.interval].period}` : ""}, all demands`, svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
     const demand = view.demand ? [sign("net-sign-from", "from", svgElement("circle", { class: "net-from", cx: 10, cy: 7, r: 4.5 })),
       sign("net-sign-to", "to", svgElement("circle", { class: "net-to", cx: 10, cy: 7, r: 5.5 }))] : [];
     const estimated = mapped && (view.map.routes.some(route => route.source !== "stated") || view.sites.some(site => site.source === "estimated"))
@@ -206,17 +210,20 @@ export function mount(outlet, context) {
     const undrawn = [[view.omitted.sites, "sites"], [view.omitted.lines, "connections"]].filter(([count]) => count);
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       undrawn.length ? `not drawn: ${undrawn.map(([count, name]) => `${count} ${name}`).join(", ")}` : ""].filter(Boolean);
-    const { source, reason, message, table_query: rows } = facts.loads;
+    const { source, reason, message, table_query: rows, steps } = facts.loads;
+    const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link:", ...steps.map((text, i) => element("span", {},
+      svgElement("svg", { class: "case-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
+        svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 4 }))), text)))] : [];
     const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");
     measure.addEventListener("click", () => {
       measure.disabled = true;
       measure.textContent = "Recomputing link loads…";
       context.change({ loads: true }, { replace: true });
     });
-    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated),
+    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated, ...loads),
       element("div", { class: "case-tools" }, find, mapped ? layers : "")),
     element("p", { class: "screen-note" }, view.text[1], ...(facts.healthy ? [] : [" · ", all]), hidden.length ? ` · ${hidden.join(" · ")}` : "",
-      " · ", rows ? element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads") : reason === "loads-unpublished" ? measure : message));
+      " · ", rows ? element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads") : steps ? "" : reason === "loads-unpublished" ? measure : message));
   }
 
   function drawDetails() {

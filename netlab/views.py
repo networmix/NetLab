@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
     from ._view_cases import CaseRows
     from ._view_groups import Groups
+    from ._view_moment import Moment, Moments
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
@@ -2033,6 +2034,7 @@ class RunExplorer:
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
         self._largest_loss: Fraction | None = None
+        self._moments: tuple[tuple, Moments] | None = None
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -2049,6 +2051,92 @@ class RunExplorer:
         if overlay is None or overlay.case is not case:
             overlay = self._overlay = graph.base.with_case(case)
         return graph, overlay
+
+    def _moment(
+        self, question: str, study: int, position: int, instant: Fraction
+    ) -> tuple[Graph, Topology, Moment, Fraction]:
+        """Return the state of a run in time, and the largest loss in the run."""
+        from ._view_moment import Moments
+        from .topology import topology
+
+        if self._graph is None:
+            model = self._run.model
+            assert model is not None
+            self._graph = Graph(topology(model))
+        graph, place = self._graph, (question, study, position)
+        if self._moments is None or self._moments[0] != place:
+            run = self._outcome(question).time_studies[study].runs[position]
+            moments = Moments(self._run, question, run)
+            moments.largest_loss = graph.sites.largest_loss(
+                cast("Iterable[Case]", moments.all())
+            )
+            self._moments = place, moments
+        moments = self._moments[1]
+        moment = moments.at(instant)
+        overlay = self._overlay
+        if overlay is None or overlay.case is not moment:
+            overlay = self._overlay = moment.overlay(graph.base)
+        return graph, overlay, moment, moments.largest_loss
+
+    def sites_at(
+        self,
+        question: str,
+        study: int,
+        position: int,
+        instant: Fraction,
+        *,
+        demand: str | None = None,
+        opened: Sequence[dict] | None = None,
+    ) -> dict:
+        """Return what ``sites`` does with its map, for one instant of a run in time.
+
+        What is down follows from the recorded events, and what arrives from the
+        recorded delivery. The scale of losses is that of the run.
+        """
+        graph, overlay, moment, largest = self._moment(
+            question, study, position, instant
+        )
+        state = graph.state(overlay)
+        assert state is not None
+        view = graph.sites.view(
+            cast("Case", moment), position, state, largest, demand, opened
+        )
+        return {**view, "map": graph.sites.map_view()}
+
+    def objects_at(
+        self,
+        question: str,
+        study: int,
+        position: int,
+        instant: Fraction,
+        *,
+        query: str = "",
+        sites: Sequence | None = None,
+        route: int | None = None,
+        down: bool = False,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Page checked objects like ``objects``, for one instant of a run in time."""
+        graph, overlay, _, _ = self._moment(question, study, position, instant)
+        state = graph.state(overlay)
+        return _objects(
+            graph,
+            state,
+            lambda ref: graph.frame(ref, full=False, state=state),
+            kind="all",
+            query=query,
+            focus=None,
+            ends=None,
+            group=None,
+            sites=sites,
+            route=route,
+            affected=False,
+            down=down,
+            frame_focus=None,
+            offset=offset,
+            limit=limit,
+        )
 
     def row(self) -> dict:
         """Return row detail with bounded static case previews."""
