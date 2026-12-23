@@ -1,5 +1,6 @@
 """The map under a network: projection, simplified lines, routes and failures."""
 
+from functools import partial
 from math import hypot, pi, radians, sin
 
 import numpy as np
@@ -12,7 +13,7 @@ from netlab._map import Plane, bend, labels, outline, simplified, vectors
 from netlab._view_graph import Graph
 from netlab._view_map import Geography
 from netlab.topology import topology
-from netlab.views import RunExplorer, preview_topology_view
+from netlab.views import RunExplorer, objects, preview_topology_view
 
 
 def _plane(*places):
@@ -536,6 +537,95 @@ def test_a_failed_link_or_node_stands_on_its_route_or_city(shared):
     view = _case(shared, "c")
     (node,) = view["breaks"]
     assert view["cities"][node["city"]]["name"] == "c"
+
+
+def _pages(read, limit=1):
+    """All rows of a list that is read in pages."""
+    rows, total = [], 1
+    while len(rows) < total:
+        page = read(offset=len(rows), limit=limit)
+        total = page["total"]
+        rows += page["items"]
+    return rows
+
+
+def test_a_route_lists_all_its_links_in_pages(shared):
+    view = shared.sites("q", 0, with_map=True)
+    for index, route in enumerate(view["map"]["routes"]):
+        rows = _pages(partial(shared.objects, "q", 0, route=index))
+        assert len(rows) == route["links"]
+        over = {name for name, *_ in (row["ref"]["id"] for row in rows)}
+        lines = [line for line in view["lines"] if index in line["routes"]]
+        assert over == {
+            item["name"].split()[0] for ln in lines for item in ln["objects"]
+        }
+    common = next(i for i, r in enumerate(view["map"]["routes"]) if r["links"] == 2)
+    # The filters combine, and the rows tell what the case did to each link.
+    (offset,) = [
+        row["ref"]["offset"]
+        for row in shared.case_rows("q", order="case")["items"]
+        if row["names"] == ["jb"]
+    ]
+    down = shared.objects("q", offset, route=common, down=True)["items"]
+    assert [row["ref"]["id"][0] for row in down] == ["ab"]
+    assert down[0]["effects"] == [["down"], ["down"]]
+    whole = shared.objects("q", offset, route=common)["items"]
+    assert [row["effects"] for row in whole] == [[["down"], ["down"]], [[], []]]
+    for wrong in (-1, len(view["map"]["routes"]), True, "0"):
+        with pytest.raises(ValueError, match="route"):
+            shared.objects("q", 0, route=wrong)
+
+
+def test_sites_list_their_nodes_and_links_in_pages(shared):
+    one, two, b = ({"kind": "physical", "id": name} for name in ("a/one", "a/two", "b"))
+
+    def ids(*sites, **options):
+        rows = _pages(
+            lambda **page: shared.objects("q", 0, sites=sites, **options, **page)
+        )
+        return [row["ref"]["id"] for row in rows]
+
+    assert ids(one) == ["a"]
+    assert ids(one, b) == ids(b, one) == [["ab", "a", "b"]]
+    assert ids(one, two, kind="wire") == [["az", "a", "z"]]
+    assert shared.objects("q", 0, sites=[two, b]) == {
+        "offset": 0,
+        "total": 0,
+        "items": [],
+    }
+    for wrong in (
+        [],
+        [one, two, b],
+        [one, one],
+        [{"kind": "node", "id": "a"}],
+        "a/one",
+    ):
+        with pytest.raises(ValueError, match="site"):
+            shared.objects("q", 0, sites=wrong)
+
+
+def test_a_route_says_what_its_place_rests_on(shared, model_from):
+    routes = _link_sets(shared)
+    assert {tuple(sorted(ends)): route["source"] for ends, route in routes.items()} == {
+        # The junction is estimated, and nothing says how the link bc runs.
+        ("ab", "ac"): "estimated",
+        ("ab",): "estimated",
+        ("ac",): "estimated",
+        ("bc",): "straight",
+    }
+    text = """\
+physical:
+  a: {attrs: {lat: 0, lon: 0}}
+  b: {attrs: {lat: 0, lon: 9}}
+  ab: {ends: [a, b], length: 1500}
+network:
+  nodes: {a: {location: /a}, b: {location: /b}}
+  links: {ab: {ends: [a, b], capacity: 1, via: ab}}
+"""
+    model = model_from(text)
+    (route,) = preview_topology_view(model)["sites"]["map"]["routes"]
+    assert route["source"] == "stated"
+    assert objects(model, route=0)["total"] == 1
 
 
 def test_routes_beyond_the_limit_are_counted(shared, monkeypatch):

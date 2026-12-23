@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
     from ._view_cases import CaseRows
     from ._view_groups import Groups
-    from ._view_sites import SiteMap
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
@@ -1259,14 +1258,13 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     ``RunExplorer.sites`` without a case; it is null with a focus. Places describe authored declarations in the model's sources. A
     shared place can affect multiple objects.
     """
-    from ._view_sites import SiteMap
     from .topology import topology
 
     graph = Graph(topology(model))
     view = _frame_view(
         graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
     )
-    sites = SiteMap(graph) if focus is None else None
+    sites = graph.sites if focus is None else None
     return _bounded(
         {
             **view,
@@ -1749,6 +1747,8 @@ def objects(
     focus: dict | None = None,
     ends: Sequence | None = None,
     group: dict | None = None,
+    sites: Sequence | None = None,
+    route: int | None = None,
     affected: bool = False,
     down: bool = False,
     frame_focus: dict | None = None,
@@ -1762,6 +1762,9 @@ def objects(
     to one object; ``group`` keeps the model's members of a group key;
     ``ends`` keeps wires between two ends, each a node or a group key, in
     either order, or physical objects between two physical places.
+    ``sites`` keeps the nodes of one site and the links inside it, or the links
+    between two sites, and ``route`` the links that follow a route, by its
+    position in the map of ``RunExplorer.sites``.
     ``affected`` keeps objects with any case effect and ``down`` wires whose
     state is down; both need a case. ``query`` matches names and endpoints.
     Rows keep model order and name the object, its ends, its wire state and
@@ -1779,6 +1782,8 @@ def objects(
         "focus": focus,
         "ends": ends,
         "group": group,
+        "sites": sites,
+        "route": route,
         "affected": affected,
         "down": down,
         "frame_focus": frame_focus,
@@ -1857,6 +1862,22 @@ def _ends(graph: Graph, value: object) -> tuple[str, Callable[[Ref], bool]]:
     return "physical", carrier
 
 
+def _located(graph: Graph, sites: object, route: object) -> set[Ref] | None:
+    """The objects that the sites and the route of a request allow, if it has any."""
+    allowed: set[Ref] | None = None
+    if route is not None:
+        allowed = {("wire", key) for key in graph.sites.wires_of(route)}
+    if sites is not None:
+        if not isinstance(sites, (list, tuple)) or len(sites) not in (1, 2):
+            raise ValueError("sites needs one site or two")
+        chosen = [cast(Ref, graph.focus(site)) for site in sites]
+        if None in chosen or len(set(chosen)) < len(chosen):
+            raise ValueError("sites needs one site or two different ones")
+        found = set(graph.sites.objects_of(cast(Any, chosen)))
+        allowed = found if allowed is None else allowed & found
+    return allowed
+
+
 def _objects(
     graph: Graph,
     state: CaseState | None,
@@ -1867,6 +1888,8 @@ def _objects(
     focus: object,
     ends: object,
     group: object,
+    sites: object,
+    route: object,
     affected: object,
     down: object,
     frame_focus: object,
@@ -1893,11 +1916,13 @@ def _objects(
     table = table if kind == "all" else kind
     frame = frame_of(graph.focus(frame_focus))
     impacted = cast(CaseState, state).affected if affected else None
+    allowed = _located(graph, sites, route)
     term = query.strip().casefold()
 
     def matches(ref: Ref) -> bool:
         return (
             (kind == "all" or ref[0] == kind)
+            and (allowed is None or ref in allowed)
             and (impacted is None or ref in impacted)
             and (
                 not down or (ref[0] == "wire" and ref[1] in cast(CaseState, state).down)
@@ -1930,6 +1955,8 @@ def _objects(
         graph.in_model_order(graph.related(origin))
         if origin is not None
         else graph.refs(table)
+        if allowed is None
+        else graph.in_model_order(allowed)
     )
     for ref in filter(matches, refs):
         if offset <= total and len(items) < limit and pending is None:
@@ -1955,9 +1982,12 @@ def _objects(
 
 def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -> dict:
     kind, address = ref
-    ends = None
+    ends = effects = None
     if kind == "wire":
         ends = list(cast(WireKey, address)[1:])
+        if state is not None:
+            sides = state.directions.get(cast(WireKey, address), ((), ()))
+            effects = [list(side) for side in sides]
     elif kind == "physical":
         pair = graph.base.physical[cast(str, address)].ends
         ends = None if pair is None else list(pair)
@@ -1968,6 +1998,7 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
         "state": state.state(cast(WireKey, address))
         if state is not None and kind == "wire"
         else None,
+        "effects": effects,
         "in_frame": frame.shows(kind, address),
     }
 
@@ -1984,7 +2015,6 @@ class RunExplorer:
         self._graph: Graph | None = None
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
-        self._sites: SiteMap | None = None
         self._largest_loss: Fraction | None = None
 
     def _outcome(self, question: str) -> Outcome:
@@ -2067,6 +2097,8 @@ class RunExplorer:
         focus: dict | None = None,
         ends: Sequence | None = None,
         group: dict | None = None,
+        sites: Sequence | None = None,
+        route: int | None = None,
         affected: bool = False,
         down: bool = False,
         frame_focus: dict | None = None,
@@ -2088,6 +2120,8 @@ class RunExplorer:
             focus=focus,
             ends=ends,
             group=group,
+            sites=sites,
+            route=route,
             affected=affected,
             down=down,
             frame_focus=frame_focus,
@@ -2116,20 +2150,16 @@ class RunExplorer:
         graph, overlay = self._topology(case)
         state = graph.state(overlay)
         assert state is not None
-        if self._sites is None:
-            from ._view_sites import SiteMap
-
-            self._sites = SiteMap(graph)
         if self._largest_loss is None:
             outcomes = (self._run[name] for name in self._run)
-            self._largest_loss = self._sites.largest_loss(
+            self._largest_loss = graph.sites.largest_loss(
                 case
                 for asked in outcomes
                 if asked.type == "placement"
                 for case in asked.cases
             )
-        view = self._sites.view(case, case_index, state, self._largest_loss)
-        return {**view, "map": self._sites.map_view()} if with_map else view
+        view = graph.sites.view(case, case_index, state, self._largest_loss)
+        return {**view, "map": graph.sites.map_view()} if with_map else view
 
     def facts(
         self,

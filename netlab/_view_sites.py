@@ -193,6 +193,26 @@ class SiteMap:
                 return place.inherited_from or site[1]
         return sites[0][1]
 
+    def wires_of(self, route: object) -> Collection[WireID]:
+        """The links that follow a route, by its position on the map."""
+        routes = [] if self._map is None else self._map.routes
+        if type(route) is not int or not 0 <= route < len(routes):
+            raise ValueError(f"A route is its position among the map's {len(routes)}")
+        return routes[route].wires
+
+    def objects_of(self, sites: Sequence[Site]) -> Iterator[Ref]:
+        """The nodes of a site and the links inside it, or the links between two."""
+        for site in sites:
+            if site not in self._nodes:
+                raise ValueError(f"The network has no site {site[1]!r}")
+        if len(sites) == 1:
+            yield from (("node", address) for address in self._nodes[sites[0]])
+            wires = self._inside.get(sites[0], [])
+        else:
+            a, b = sites
+            wires = [*self._between.get((a, b), []), *self._between.get((b, a), [])]
+        yield from (("wire", key) for key in wires)
+
     def map_view(self) -> dict[str, Any]:
         """Return what does not change with a case: outline, routes and counts."""
         if self._map is None:

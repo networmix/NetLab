@@ -13,6 +13,7 @@ from ._view_attributes import Attributes
 from ._view_groups import Groups
 
 if TYPE_CHECKING:
+    from ._view_sites import SiteMap
     from .results import Case
     from .topology import CaseEffects, Topology, _WireTable
 
@@ -189,6 +190,13 @@ class Graph:
     def groups(self) -> Groups:
         """Read the group keys and parallel wires of the whole model once."""
         return Groups(self.base)
+
+    @cached_property
+    def sites(self) -> SiteMap:
+        """Read the sites of the whole model, their map and its routes once."""
+        from ._view_sites import SiteMap
+
+        return SiteMap(self)
 
     def _small(self) -> bool:
         if sum(self.counts.values()) > 1024:

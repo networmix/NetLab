@@ -4429,6 +4429,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "label": spine_label,
         "ends": None,
         "state": None,
+        "effects": None,
         "in_frame": False,
     }
     expect(results.get_by_role("listitem").first).to_contain_text("Outside the frame")
@@ -4498,6 +4499,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "label": wire_label,
         "ends": [left, right],
         "state": "up",
+        "effects": [[], []],
         "in_frame": wire["ref"]["id"] in spine_wires,
     }
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")

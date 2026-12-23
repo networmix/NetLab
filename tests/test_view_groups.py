@@ -344,7 +344,8 @@ def test_group_rows_and_pair_expansion_keep_the_frame(clos, monkeypatch):
     assert pair == explorer.objects("probe", 1, ends=[plane, pod])
     assert pair["total"] == 2
     for item in pair["items"]:
-        assert set(item) == {"ref", "label", "ends", "state", "in_frame"}
+        assert set(item) == {"ref", "label", "ends", "state", "effects", "in_frame"}
+        assert item["effects"] == [["down"], ["down"]]
         assert (item["state"], item["in_frame"]) == ("down", True)
         assert item["ends"] == item["ref"]["id"][1:]
     spine = {"kind": "node", "id": "plane/pod[1]/spine[1]"}
@@ -449,6 +450,7 @@ def test_parallel_wires_sum_capacity_by_sender_and_mark_incompleteness(monkeypat
             "label": f"q ({_A} ↔ {_B})",
             "ends": [_A, _B],
             "state": "up",
+            "effects": [[], []],
             "in_frame": False,
         }
     ]
@@ -924,9 +926,13 @@ def _page_size(page):
     return views._encoded_size(page, 2**40)
 
 
-def test_object_pages_fit_the_whole_response_limit():
+def test_object_pages_fit_the_whole_response_limit(monkeypatch):
     """Condition 13: the whole page, not only its rows, fits in exactly 768 KiB."""
-    limit = 768 * 1024
+    assert views._PAGE_BYTES == 768 * 1024
+    # A page grows by two bytes at a time and has an odd size, so it can fill
+    # exactly an odd limit.
+    limit = views._PAGE_BYTES - 1
+    monkeypatch.setattr(views, "_PAGE_BYTES", limit)
 
     def single(length):
         return objects(build_model({"network": {"nodes": {"x" * length: {}}}}))

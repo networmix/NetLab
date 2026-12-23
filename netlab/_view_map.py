@@ -297,6 +297,19 @@ class Geography:
 
     # Routes
 
+    def source(self, lines: Iterable[Iterable[str | Point]]) -> str:
+        """Say what the course of lines rests on, by its least certain place."""
+        estimated = False
+        for item in (place for line in lines for place in line):
+            if not isinstance(item, str):
+                return "straight"
+            if self._attributes.places[item] is None:
+                at = self._estimated(item)
+                if at is None or not self._estimates.fixed(at):
+                    return "unplaced"
+                estimated = True
+        return "estimated" if estimated else "stated"
+
     def course(self, address: str) -> list[tuple[str, str, str]]:
         """Follow a carrier: each element with the places it leads from and to."""
         address = self.carrier(address)
@@ -485,6 +498,7 @@ class NetworkMap:
                     "paths": [self._flat(line) for line in lines],
                     "links": len(route.wires),
                     "capacity": float(self.capacity(route.wires)),
+                    "source": self.geography.source(route.lines),
                 }
                 for route, lines in zip(routes, self._lines, strict=False)
             ],

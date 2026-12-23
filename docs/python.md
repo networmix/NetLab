@@ -517,17 +517,32 @@ cases can share one scale.
 equal-area plane in km to the east and south of its center:
 
 - `routes` are the courses of the links. A part that several links share is one
-  route with their number in `links` and the sum of their `capacity`.
+  route with their number in `links` and the sum of their `capacity`. `source`
+  says what its place rests on: `stated` coordinates, some place `estimated`
+  from lengths or `unplaced`, or `straight` when nothing says how the links run.
+  The position of a route in this list is its number in `lines` and in the
+  `routes` of a case, the same for every case of the run.
 - `points` counts the places by source: `stated`, `inherited` from the place
   around them, `estimated` from lengths, or `unplaced`. A site has the same
   `source`, and its `city` is a position in `cities`.
 - `conflicts` lists elements shorter than the distance between their ends, with
   `length_km` and `distance_km`. An element without a length has the one that
-  follows from its `delay` and `delay_per_length`. `assumed_lengths` counts elements that state no
-  length and share what is left of their chain equally.
+  follows from its `delay` and `delay_per_length`. `assumed_lengths` counts
+  elements that state no length and share what is left of their chain equally.
 
 With the map, `breaks` of a case says where each failed thing stands, and
 `routes` which routes lost capacity.
+
+The lists of a site, a line and a route are short. `objects()` pages them in
+full, with the state of each link and the `effects` on each of its directions:
+
+```python
+view = explorer.sites(question, offset, with_map=True)
+over = explorer.objects(question, offset, route=0)
+a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
+between = explorer.objects(question, offset, sites=[a, b])
+inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
+```
 
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
 with `navigation`. A case gets the full mode only if its readings without

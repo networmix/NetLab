@@ -55,6 +55,8 @@ _OBJECT_OPTIONS = _PAGE | {
     "focus",
     "ends",
     "group",
+    "sites",
+    "route",
     "affected",
     "down",
     "frame_focus",
