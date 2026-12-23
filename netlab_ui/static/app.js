@@ -1,4 +1,5 @@
 import { element, issueDetails } from "./dom.js";
+import { mount as mountCase } from "./case.js";
 import { mount as mountCases } from "./cases.js";
 import { mount as mountCompare } from "./compare.js";
 import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
@@ -19,6 +20,7 @@ const views = [
 const screens = [
   { id: "study", mount: mountStudy },
   { id: "tables", mount: mountTables },
+  { id: "case", mount: mountCase },
 ];
 
 const emptySelection = Object.freeze({
@@ -27,14 +29,19 @@ const emptySelection = Object.freeze({
 const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Reads whose refusal means the shown project may be out of date. Refused commands keep their own diagnostics.
-const reads = /^\/(?:project|source|input|run-summary|cases?|objects|facts|time|rows\/[\w-]+)$/;
+const reads = /^\/(?:project|source|input|run-summary|cases?|sites|objects|facts|time|rows\/[\w-]+)$/;
+// Reads of a checked record or of the exact accepted draft. What they return does not depend on later actions, so
+// only the reader ends them, through its signal.
+const evidencePath = /^\/(?:run-summary|cases?|sites|objects|facts|time|focus|preview\/(?:objects|facts)|rows\/[\w-]+)$/;
+const readsEvidence = (path, body) => evidencePath.test(path) || path === "/preview" && Boolean(body.focus);
 const superseded = () => Object.assign(new Error("A later action replaced this request."), { superseded: true });
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
-  ["/source", true], ["/input", true], ["/run-summary", true], ["/case", true], ["/cases", true], ["/facts", true],
+  ["/source", true], ["/input", true], ["/run-summary", true], ["/case", true], ["/cases", true], ["/sites", true],
+  ["/facts", true],
   ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
   ["/preview/objects", true], ["/preview/facts", true],
-  ["/open", false], ["/save", false], ["/jobs", false],
+  ["/files", false], ["/open", false], ["/save", false], ["/jobs", false],
 ]);
 
 function planStatusText(plan) {
@@ -60,7 +67,7 @@ export function createWorkspace(root, views, transport, requestedSource) {
   let projectOpen;
   let projectRoot;
   let project;
-  // Each accepted command takes the next number; a reply to an older number is not applied.
+  // Each accepted command takes the next number; a reply to an older number is not applied, except to a read of evidence.
   let epoch = 0;
   let opening = false;
   let foreign = false;
@@ -69,6 +76,7 @@ export function createWorkspace(root, views, transport, requestedSource) {
   let projectLifetime = new AbortController();
   let exampleLifetime;
   let exampleJob;
+  let progressTimer;
 
   const entries = new Map(views.map(view => [
     view.id,
@@ -115,9 +123,23 @@ export function createWorkspace(root, views, transport, requestedSource) {
   }
 
   function status(message, { error = false } = {}) {
+    clearInterval(progressTimer);
+    progressTimer = undefined;
     statusLine.textContent = message;
     statusLine.hidden = !message;
     statusLine.classList.toggle("is-error", error);
+  }
+
+  // Shows a wait and its seconds at once; the returned function clears it unless another status replaced it.
+  function progress(message) {
+    status(message);
+    const started = performance.now();
+    const seconds = element("span", { "aria-hidden": "true" });
+    statusLine.append(seconds);
+    const timer = progressTimer = setInterval(() => {
+      seconds.textContent = ` ${Math.round((performance.now() - started) / 1000)} s`;
+    }, 1000);
+    return () => { if (progressTimer === timer) status(""); };
   }
 
   async function syncPlanStatus(number, location, expected) {
@@ -147,17 +169,18 @@ export function createWorkspace(root, views, transport, requestedSource) {
     return opening ? epoch : ++epoch;
   }
 
-  // Every request takes this path: a reply to an older command is not applied, and a lost reply or a
+  // Every request takes this path: a reply to an older command is not applied unless it is evidence, and a lost reply or a
   // refused read shows the banner and reads the project once.
   async function call(path, body, options) {
     const number = epoch;
     const { location, plan } = project ?? {};
+    const evidence = readsEvidence(path, body);
     const verifies = rowPath.test(path) || verificationPaths.has(path);
     let response;
     try {
       response = await transport.request(path, body, options);
     } catch (error) {
-      if (number !== epoch) throw superseded();
+      if (number !== epoch) throw evidence ? error : superseded();
       // No reply arrived: the server may still have carried out the request.
       const dropped = !error.status && error.name !== "AbortError";
       if (dropped || error.status < 500 && reads.test(path)) {
@@ -170,7 +193,7 @@ export function createWorkspace(root, views, transport, requestedSource) {
       throw error;
     }
     if (verifies && verificationPaths.get(path) !== false) await syncPlanStatus(number, location, plan);
-    if (number !== epoch) throw superseded();
+    if (number !== epoch && !evidence) throw superseded();
     return response;
   }
 
@@ -360,6 +383,7 @@ export function createWorkspace(root, views, transport, requestedSource) {
       openSelectedView,
       hasView: name => entries.has(name),
       status,
+      progress,
       async request(path, body, options = {}) {
         const requestSignal = lifetimeSignal(options.signal);
         try {
@@ -629,7 +653,7 @@ export function createWorkspace(root, views, transport, requestedSource) {
 
 export function createTransport(token) {
   const readerSlotPaths = new Set([
-    "/case", "/cases", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
+    "/case", "/cases", "/sites", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
     "/open", "/source", "/compare", "/save", "/run-summary",
   ]);
   const cancellablePaths = new Set(["/open", "/source", "/compare"]);

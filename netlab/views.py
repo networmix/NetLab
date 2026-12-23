@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
     from ._screen_study import ScreenStudy
+    from ._view_cases import CaseRows
     from ._view_groups import Groups
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
@@ -1269,7 +1270,8 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     A neighborhood shows a bounded selection around the focus. Its relations
     can be incomplete and its wire delays are deferred. Wire states and the
     down and partial counts of groups and parallels are null because no case
-    applies. Places describe authored declarations in the model's sources. A
+    applies. ``sites`` is the whole network by site with its map, like
+    ``RunExplorer.sites`` without a case; it is null with a focus. Places describe authored declarations in the model's sources. A
     shared place can affect multiple objects.
     """
     from .topology import topology
@@ -1278,7 +1280,14 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     view = _frame_view(
         graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
     )
-    return _bounded({**view, "locations": _preview_locations(model, view["topology"])})
+    sites = graph.sites if focus is None else None
+    return _bounded(
+        {
+            **view,
+            "sites": sites and {**sites.plain_view(), "map": sites.map_view()},
+            "locations": _preview_locations(model, view["topology"]),
+        }
+    )
 
 
 def questions_view(model: Model) -> list[dict]:
@@ -1647,8 +1656,10 @@ def _object_label(ref: Ref) -> str:
     kind, address = ref
     if isinstance(address, str):
         return f"{kind.title()}: {address}"
+    from ._view_cases import link_name
+
     link, left, right = address
-    return f"{link} ({left} ↔ {right})"
+    return f"{link_name(link)} ({left} ↔ {right})"
 
 
 def _case_choice(
@@ -1752,6 +1763,8 @@ def objects(
     focus: dict | None = None,
     ends: Sequence | None = None,
     group: dict | None = None,
+    sites: Sequence | None = None,
+    route: int | None = None,
     affected: bool = False,
     down: bool = False,
     frame_focus: dict | None = None,
@@ -1765,11 +1778,14 @@ def objects(
     to one object; ``group`` keeps the model's members of a group key;
     ``ends`` keeps wires between two ends, each a node or a group key, in
     either order, or physical objects between two physical places.
+    ``sites`` keeps the nodes of one site and the links inside it, or the links
+    between two sites, and ``route`` the links that follow a route, by its
+    position in the map of ``RunExplorer.sites``.
     ``affected`` keeps objects with any case effect and ``down`` wires whose
     state is down; both need a case. ``query`` matches names and endpoints.
-    Rows keep model order and name the object, its ends, its wire state and
-    whether the frame with ``frame_focus`` shows it. Reading rows never
-    changes a frame.
+    Rows keep model order and name the object, its ends, its wire state, the
+    ``effects`` on the direction from each of its ends and whether the frame
+    with ``frame_focus`` shows it. Reading rows never changes a frame.
     """
     from netlab_model import Model
 
@@ -1782,6 +1798,8 @@ def objects(
         "focus": focus,
         "ends": ends,
         "group": group,
+        "sites": sites,
+        "route": route,
         "affected": affected,
         "down": down,
         "frame_focus": frame_focus,
@@ -1860,6 +1878,22 @@ def _ends(graph: Graph, value: object) -> tuple[str, Callable[[Ref], bool]]:
     return "physical", carrier
 
 
+def _located(graph: Graph, sites: object, route: object) -> set[Ref] | None:
+    """The objects that the sites and the route of a request allow, if it has any."""
+    allowed: set[Ref] | None = None
+    if route is not None:
+        allowed = {("wire", key) for key in graph.sites.wires_of(route)}
+    if sites is not None:
+        if not isinstance(sites, (list, tuple)) or len(sites) not in (1, 2):
+            raise ValueError("sites needs one site or two")
+        chosen = [cast(Ref, graph.focus(site)) for site in sites]
+        if None in chosen or len(set(chosen)) < len(chosen):
+            raise ValueError("sites needs one site or two different ones")
+        found = set(graph.sites.objects_of(cast(Any, chosen)))
+        allowed = found if allowed is None else allowed & found
+    return allowed
+
+
 def _objects(
     graph: Graph,
     state: CaseState | None,
@@ -1870,6 +1904,8 @@ def _objects(
     focus: object,
     ends: object,
     group: object,
+    sites: object,
+    route: object,
     affected: object,
     down: object,
     frame_focus: object,
@@ -1896,11 +1932,13 @@ def _objects(
     table = table if kind == "all" else kind
     frame = frame_of(graph.focus(frame_focus))
     impacted = cast(CaseState, state).affected if affected else None
+    allowed = _located(graph, sites, route)
     term = query.strip().casefold()
 
     def matches(ref: Ref) -> bool:
         return (
             (kind == "all" or ref[0] == kind)
+            and (allowed is None or ref in allowed)
             and (impacted is None or ref in impacted)
             and (
                 not down or (ref[0] == "wire" and ref[1] in cast(CaseState, state).down)
@@ -1933,6 +1971,8 @@ def _objects(
         graph.in_model_order(graph.related(origin))
         if origin is not None
         else graph.refs(table)
+        if allowed is None
+        else graph.in_model_order(allowed)
     )
     for ref in filter(matches, refs):
         if offset <= total and len(items) < limit and pending is None:
@@ -1958,9 +1998,12 @@ def _objects(
 
 def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -> dict:
     kind, address = ref
-    ends = None
+    ends = effects = None
     if kind == "wire":
         ends = list(cast(WireKey, address)[1:])
+        if state is not None:
+            sides = state.directions.get(cast(WireKey, address), ((), ()))
+            effects = [list(side) for side in sides]
     elif kind == "physical":
         pair = graph.base.physical[cast(str, address)].ends
         ends = None if pair is None else list(pair)
@@ -1971,6 +2014,8 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
         "state": state.state(cast(WireKey, address))
         if state is not None and kind == "wire"
         else None,
+        "effects": effects,
+        "text": [] if state is None else state.words(ref),
         "in_frame": frame.shows(kind, address),
     }
 
@@ -1986,6 +2031,8 @@ class RunExplorer:
         self._run = run
         self._graph: Graph | None = None
         self._overlay: Topology | None = None
+        self._case_rows: dict[str, CaseRows] = {}
+        self._largest_loss: Fraction | None = None
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -2013,16 +2060,29 @@ class RunExplorer:
 
         return focus_context(self, self._run, selection, find_time=find_time)
 
-    def cases(self, question: str, *, offset: int = 0, limit: int = 32) -> dict:
-        """Return one page in the question's original case order."""
-        _check_page(offset, limit)
-        cases = self._outcome(question).cases
-        _select(cases, offset, "Case offset")
-        return {
-            "offset": offset,
-            "total": len(cases),
-            "items": _case_items(cases, offset, limit, preview=True),
-        }
+    def case_rows(
+        self,
+        question: str,
+        *,
+        order: str | None = None,
+        case_index: int | None = None,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Return one page of cases with their answers, the greatest loss first.
+
+        Each row gives its answer as numbers in ``delivery`` and as ``text``.
+        ``order`` is ``loss`` or ``case``, and ``orders`` in the reply lists
+        those of this question: only a placement has a loss. ``offset`` counts
+        rows in that order. With ``case_index``, the page holds that case.
+        """
+        from ._view_cases import CaseRows
+
+        outcome = self._outcome(question)
+        rows = self._case_rows.get(question)
+        if rows is None:
+            rows = self._case_rows[question] = CaseRows(outcome)
+        return rows.page(order, case_index, offset, limit)
 
     def case(
         self,
@@ -2054,6 +2114,8 @@ class RunExplorer:
         focus: dict | None = None,
         ends: Sequence | None = None,
         group: dict | None = None,
+        sites: Sequence | None = None,
+        route: int | None = None,
         affected: bool = False,
         down: bool = False,
         frame_focus: dict | None = None,
@@ -2075,12 +2137,72 @@ class RunExplorer:
             focus=focus,
             ends=ends,
             group=group,
+            sites=sites,
+            route=route,
             affected=affected,
             down=down,
             frame_focus=frame_focus,
             offset=offset,
             limit=limit,
         )
+
+    def sites(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        with_map: bool = False,
+        demand: str | None = None,
+        opened: Sequence[dict] | None = None,
+    ) -> dict:
+        """Return the whole network by site, with what a case took down and lost.
+
+        A site is the physical place of its nodes. A node without one stands
+        with its holder. Links between two sites are one line. ``losses`` lists
+        the demands that lose traffic, the greatest loss first.
+
+        ``with_map`` adds ``map``, which is the same for every case. Its
+        ``layout`` is ``map`` when a place states coordinates. Then ``routes``
+        are the courses of the links on an equal-area plane in km, each part
+        that links share drawn once, and ``points`` counts the places by source:
+        ``stated``, ``inherited`` from the place around them, ``estimated`` from
+        the lengths of the elements that lead to them, or ``unplaced``.
+        ``conflicts`` lists elements shorter than the distance between their ends.
+        ``cities``, ``breaks`` and ``routes`` of the case stand on that plane.
+        Without a map, ``row`` of a site counts the links from the nearest end
+        of a demand, within its ``network``.
+
+        ``insets`` show the inside of cities and sites: their ``parts`` and the
+        ``bundles`` of links between these. ``opened`` names them by ``ref``;
+        without it they are the places with a failure inside, of which there are
+        ``insets_total``. ``demand`` names a demand whose ends are marked there
+        and given in ``demand``, whether or not it lost anything.
+        """
+        outcome = self._outcome(question)
+        case = _select(outcome.cases, case_index, "Case offset")
+        graph, overlay = self._topology(case)
+        state = graph.state(overlay)
+        assert state is not None
+        if self._largest_loss is None:
+            outcomes = (self._run[name] for name in self._run)
+            self._largest_loss = graph.sites.largest_loss(
+                case
+                for asked in outcomes
+                if asked.type == "placement"
+                for case in asked.cases
+            )
+        view = graph.sites.view(
+            case, case_index, state, self._largest_loss, demand, opened
+        )
+        return {**view, "map": graph.sites.map_view()} if with_map else view
+
+    def demand_ends(
+        self, question: str, case_index: int, demands: Sequence[str]
+    ) -> dict[str, dict]:
+        """Name the sites where each of some demands starts and ends."""
+        case = _select(self._outcome(question).cases, case_index, "Case offset")
+        graph, _ = self._topology(case)
+        return graph.sites.ends_of(demands)
 
     def facts(
         self,

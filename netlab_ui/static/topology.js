@@ -1,5 +1,5 @@
-import { createInspection, keyRef, objectKey, refKey } from "./topology-objects.js";
-export { keyRef, lineName, objectKey, refKey } from "./topology-objects.js";
+import { createInspection, keyRef, linkName, objectKey, refKey } from "./topology-objects.js";
+export { keyRef, lineName, linkName, objectKey, refKey } from "./topology-objects.js";
 import { element, svgElement } from "./dom.js";
 import { compose, endOf, groupBand, heldNodes, isGroup, lineText, memberText, overviewLimit, relatedCount, selectionNeighbours, signMarks } from "./topology-groups.js";
 import { createTopologyList } from "./topology-list.js";
@@ -737,12 +737,16 @@ function drawGroupBand(item, unit) {
   return { ...item, fill, svg: svgElement("g", { transform: place(centre, unit) }, caption, lined) };
 }
 
+// Labels with the ends of a link, where its address alone repeats, is escaped or belongs to a partial drawing.
 export function wireDisplayLabels(wires, qualifyAll = false) {
   const counts = new Map();
   for (const { identity: [address] } of wires) counts.set(address, (counts.get(address) ?? 0) + 1);
   const labels = new Map();
   for (const { identity: [address, a, b] } of wires) {
-    if (qualifyAll || counts.get(address) > 1) labels.set(objectKey("wire", address, a, b), `${address} · ${a} ↔ ${b}`);
+    const name = linkName(address);
+    if (qualifyAll || name !== address || counts.get(address) > 1) {
+      labels.set(objectKey("wire", address, a, b), `${name} · ${a} ↔ ${b}`);
+    }
   }
   return labels;
 }

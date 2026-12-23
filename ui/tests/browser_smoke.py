@@ -231,6 +231,14 @@ def fact(scope: Locator, term: str) -> Locator:
     return scope.locator(f"dt:text-is({label}) + dd")
 
 
+def open_healthy(page: Page) -> None:
+    """Leave the case that a question opens on, its greatest loss."""
+    healthy = page.get_by_role("radio", name="Case 0 · No failure", exact=True)
+    expect(healthy).not_to_be_checked()
+    healthy.press("Space")
+    expect(healthy).to_be_checked()
+
+
 def demand_detail(page: Page, name: str, offered: int, delivered: int) -> None:
     details = page.get_by_role("complementary", name="Case details").locator("section")
     demand = details.filter(has=page.get_by_role("heading", name=name, exact=True))
@@ -3185,6 +3193,7 @@ def group_overview(page: Page) -> None:
     nodes = figure.locator("circle.topology-node")
     heading = "pod[2] (6)"
     groups = PODS + PLANES
+    open_healthy(page)
     expect(signs).to_have_count(groups)
     expect(nodes).to_have_count(0)
     # Four links join every pod and plane, so one band stands for the eight lines, which
@@ -4045,16 +4054,146 @@ def publish_paged_timed_cut(project: Path) -> Path:
     return publication
 
 
+def publish_study(project: Path) -> Path:
+    """Three sites with coordinates, one without, and cuts that lose traffic."""
+    project.mkdir()
+    source = project / "study.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s}
+physical:
+  west: {attrs: {lat: 47.6, lon: -122.3}}
+  mid: {attrs: {lat: 41.9, lon: -87.6}}
+  east: {attrs: {lat: 25.8, lon: -80.2}}
+  depot: {}
+network:
+  nodes:
+    w: {location: west}
+    m: {location: mid}
+    e: {location: east}
+    d: {location: depot}
+  links:
+    wm: {ends: [w, m], capacity: 100}
+    me: {ends: [m, e], capacity: 100}
+    md: {ends: [m, d], capacity: 40}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  far: {source: w, destination: e, rate: 60}
+  near: {source: m, destination: d, rate: 10}
+failures:
+  cuts: {links: [md, wm], any: 1}
+questions:
+  placed: {type: placement, demands: [far, near], failures: cuts}
+""",
+        encoding="utf-8",
+    )
+    publication = project / "study.run.json"
+    run_jobs(
+        (ModelJob("study", source, publication, workers=1, timeout=30),),
+        inputs=(source,),
+    )
+    return publication
+
+
+def study_answers(page: Page, publication: Path) -> None:
+    """From the summary of a record to its worst case and the place of the loss."""
+    files = project_files(page)
+    late = publication.with_name("late.run.json")
+    shutil.copyfile(publication, late)
+    refresh = files.get_by_role("button", name="Refresh files", exact=True)
+    expect(files.get_by_role("button", name=late.name, exact=True)).to_have_count(0)
+    refresh.click()
+    record = files.get_by_role("button", name=late.name, exact=True)
+    expect(record).to_be_enabled()
+    expect(refresh).to_be_focused()
+
+    held: list[Route] = []
+
+    def hold_open(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/open", hold_open)
+    with page.expect_request("**/api/v1/open"):
+        record.click()
+    progress = page.locator("#workspace-status").filter(
+        has_text=f"Opening {late.name}…"
+    )
+    expect(progress).to_be_visible()
+    expect(progress).to_contain_text(re.compile(r"\d s$"))
+    held.pop().continue_()
+    page.unroute("**/api/v1/open", hold_open)
+    expect(progress).to_have_count(0)
+
+    run = read_run(late)
+    cases = run["placed"].cases
+    worst = min(
+        range(len(cases)),
+        key=lambda i: sum(rate.amount for rate in cases[i].delivered.values()),
+    )
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    expect(panel).to_contain_text("worst 10 (lost 86%)")
+    panel.get_by_role("button", name=re.compile(rf"^Open case {worst} of ")).click()
+    case = page.get_by_role("region", name="Case explorer", exact=True)
+    rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
+    # The list opens on the greatest loss, which is the chosen case.
+    first = rail.get_by_role("radio").first
+    expect(first).to_have_accessible_name(f"Case {worst} · wm")
+    expect(first).to_be_checked()
+    expect(first).to_have_accessible_description(re.compile(r"\(lost 86%\)"))
+
+    sites = open_disclosure(case, "Network by site")
+    canvas = sites.get_by_role("img", name=re.compile("^Network by site"))
+    expect(canvas).to_have_accessible_name(re.compile("delivered 10 of 70"))
+    expect(sites).to_contain_text("1 of 2 demands loses traffic: no path")
+    expect(sites).to_contain_text("Sites in the row below the map have no place.")
+    expect(sites).to_contain_text("3 with coordinates")
+    # The failed link is red along its route, on the outline of the land.
+    expect(canvas.locator(".site-break")).to_have_count(1)
+    expect(canvas.locator(".site-cross")).to_have_count(1)
+    expect(canvas.locator('.site-route[data-state="reduced"]')).to_have_count(1)
+    assert canvas.locator(".site-land").bounding_box(), "The outline is missing."
+    expect(canvas.locator(".site-label").filter(has_text=" km")).to_have_count(1)
+    expect(canvas.locator(".site-lost")).to_have_count(1)
+    points = canvas.evaluate("""svg => Object.fromEntries(
+        [...svg.querySelectorAll(".site-place")].map(place => {
+            const { x, y } = place.querySelector(".site-dot").getBoundingClientRect();
+            return [place.querySelector("title").textContent.split("\\n")[0], [x, y]];
+        }))""")
+    # West stands to the left of east, north above south, and the depot below them.
+    assert points["west"][0] < points["mid"][0] < points["east"][0], points
+    assert points["west"][1] < points["mid"][1] < points["east"][1], points
+    assert points["depot"][1] > points["east"][1], points
+    sites.get_by_role("button", name="west → east", exact=True).click()
+    expect(canvas.locator(".site-loss")).to_have_count(1)
+    sites.get_by_role("combobox", name="Site or connection").select_option(
+        label="mid ↔ west · 1 link, 1 down"
+    )
+    sites.get_by_role("button", name="wm · m ↔ w", exact=True).click()
+    details = case.get_by_role("complementary", name="Case details")
+    expect(details).to_contain_text("wm · m ↔ w")
+
+
 def paged_disclosure_priority(page: Page) -> None:
     case = page.get_by_role("region", name="Case explorer", exact=True)
     rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
     focus = case.get_by_role("region", name="Case focus", exact=True)
     offset = rail.get_by_role("spinbutton", name="Case offset", exact=True)
     next_page = rail.get_by_role("button", name="Next cases", exact=True)
-    picked = rail.get_by_role("combobox", name="Case", exact=True)
-    picked.select_option(value="1")
+    order = rail.get_by_role("combobox", name="Order", exact=True)
+    options = rail.get_by_role("radio")
+    # No case loses traffic, and the healthy one has no weight, so the cut leads.
+    expect(options.first).to_have_accessible_name("Case 1 · duct")
+    expect(options.first).to_have_accessible_description(re.compile("80 Gb/s"))
+    expect(options.first).to_be_checked()
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "cases", order="case")
+    ):
+        order.select_option(label="Case number")
+    expect(options.first).to_have_accessible_name("Case 0 · No failure")
+    options.nth(1).press("Space")
     expect(offset).to_have_value("1")
-    expect(rail).to_contain_text("Offsets 0–31 · 69 cases")
+    expect(rail).to_contain_text("Cases 1–32 of 69")
     case.get_by_role("combobox", name="Topology objects", exact=True).select_option(
         label="b"
     )
@@ -4149,6 +4288,7 @@ def greatest_loss_first(page: Page) -> None:
 
 def paged_duct_marker(page: Page, publication: Path) -> None:
     explorer = page.get_by_role("region", name="Case explorer", exact=True)
+    open_healthy(page)
     demand_detail(page, "sync", 80, 80)
     cut = explorer.get_by_role("radio", name="Case 1 · duct", exact=True)
     with page.expect_response(
@@ -4221,6 +4361,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     question = evidence.get_by_role("combobox", name="Question", exact=True)
     selected_option(question, "replication")
     cases = evidence.get_by_role("group", name="Case", exact=True)
+    open_healthy(page)
     demand_detail(page, "replication", 80, 80)
     with page.expect_response(
         lambda reply: inspection_reply(reply, "case", case_index=1)
@@ -4286,6 +4427,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "label": spine_label,
         "ends": None,
         "state": None,
+        "effects": None,
         "in_frame": False,
     }
     expect(results.get_by_role("listitem").first).to_contain_text("Outside the frame")
@@ -4355,6 +4497,7 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
         "label": wire_label,
         "ends": [left, right],
         "state": "up",
+        "effects": [[], []],
         "in_frame": wire["ref"]["id"] in spine_wires,
     }
     results.get_by_role("button", name=wire_label, exact=True).press("Enter")
@@ -4635,6 +4778,11 @@ def main() -> None:
         print("PASS branches of a star apart, with the selected tail named", flush=True)
         print("PASS selected lines named on their own axes", flush=True)
         print("PASS wires go round the nodes they do not end at", flush=True)
+
+        study = publish_study(root / "study-project")
+        with workspace(browser, entrypoint, root / "study", study.parent) as page:
+            study_answers(page, study)
+        print("PASS summary, worst case, network by site and file refresh", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

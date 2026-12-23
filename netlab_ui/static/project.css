@@ -188,6 +188,9 @@
   align-items: baseline;
 }
 
+.project-view .project-answer { flex-basis: 100%; min-width: 0; }
+.project-view .project-answer p { margin: 2px 0; }
+
 .project-view .project-job-rows li {
   justify-content: space-between;
   overflow-wrap: anywhere;
@@ -476,10 +479,4 @@
   }
   .project-source-host .model-editor-input { flex: 1 1 auto; min-height: 0; }
   .project-source-host .model-editor-input .cm-editor { height: 100%; max-height: none; }
-}
-
-.project-run-summary {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }

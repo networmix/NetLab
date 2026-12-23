@@ -60,7 +60,7 @@ Independent questions can still answer.
 
 For placement, `case.offered`, `case.delivered` and `case.excused` are
 keyed by demand address. Each quantity has an exact `Fraction` amount and
-a unit. `case.leaves` identifies the expanded deliveries. `case.pairs`
+a unit. `case.leaves` gives the rates of each expanded flow. `case.pairs`
 gives independent source and destination pairs for a maximum-flow answer.
 A maximum-scale multiplier is dimensionless. The answer's `q` is the
 solver's rate quantum. The quantities already include it. For example, a
@@ -293,6 +293,10 @@ case fields are null in a preview. The response also has `groups` and
 `parallels`. `topology_view(topology(model))` keeps the unbounded form
 without the frame fields. `netlab --json check` prints that form.
 
+Without `focus`, the preview also has `sites`: the whole network by site with
+its map, as `RunExplorer.sites(question, offset, with_map=True)` returns it for
+a case. `ref` and `losses` are `None`, and nothing is down.
+
 #### Role, tier and geographic location
 
 NetLab reads three conventions from model `attrs`. They do not change any
@@ -468,7 +472,7 @@ from netlab.views import RunExplorer
 
 explorer = RunExplorer(read_run("records/shared.run.json"))
 question = "duct-cut"
-cases = explorer.cases(question, offset=1)
+cases = explorer.case_rows(question)  # the greatest loss first
 offset = cases["items"][0]["ref"]["offset"]
 wires = explorer.objects(question, offset, kind="wire", query="DC1")
 wire = next(
@@ -480,10 +484,137 @@ case = explorer.case(question, offset, focus=wire)
 ```
 
 `row()` returns the checked row view and marks questions with paged case lists.
-`cases()` and `objects()` return a page with `offset`, `total` and `items`.
-Case offsets are zero-based in the question's full case list. Use the
+`case_rows()` and `objects()` return a page with `offset`, `total` and `items`.
+Case offsets are zero-based in the question's full case list.
+`case_rows()` returns a page of cases with their answers. A placement starts
+with the greatest loss, as `summary_view` judges it, and `order="case"` gives
+the record's order. Here `offset` counts rows in that order, and
+`case_index=178` gives the page that holds case 178. Each row has `ref`,
+`names` of what failed, `size`, `text` and, for an answered placement,
+`delivery` with the exact amounts. Use the
 returned object reference for `focus`. A wire reference includes the
 link address and both endpoints.
+
+`sites(question, offset)` returns the whole network by site for one case. A
+site is the physical place of its nodes, and a node without one stands with
+its holder. A row of `lines` joins two positions in `sites` and names its links
+by their ends. `omitted` counts sites and lines beyond 1000 of each.
+
+Each of `sites` has its `state` and the `delivery` of the demands to it. Each of
+`cities`, the points where sites stand, has the same `delivery`, which also
+counts flows to several sites of the city at once. A flow counts once, so the
+cities, the sites outside a city and `losses.several`, the flows to more than
+one of these at once, add up to `losses.delivery`. `several` of a city is the
+part that goes to more than one of its sites at once, which none of them counts.
+
+`losses` is `None` without a delivery. Its `items` are up to 32 demands that
+lose traffic, the greatest loss first, and `total` counts them all. `from` and
+`to` of an item are the sites of its ends with their `ref`. Each item,
+and `losses` for all of them, has `lost_path`, what found no path, and
+`lost_capacity`, what found a path without room, with `cause` in words. A
+replayed table has no causes. `scale` is the most that one city, or a site
+outside a city, loses in any case of the run, so that drawings of different
+cases can share one scale.
+
+`with_map=True` adds `map`, which is the same for every case of the run. Its
+`layout` is `plain` if no place states coordinates. Otherwise it is `map`, on an
+equal-area plane in km to the east and south of its center:
+
+- `routes` are the courses of the links. A part that several links share is one
+  route with their number in `links` and the sum of their `capacity`, in the
+  `unit` of the view. `source`
+  says what its place rests on: `stated` coordinates, some place `estimated`
+  from lengths or `unplaced`, or `straight` when nothing says how the links run.
+  The position of a route in this list is its number in `lines` and in the
+  `routes` of a case, the same for every case of the run.
+- `points` counts the places by source: `stated`, `inherited` from the place
+  around them, `estimated` from lengths, or `unplaced`. A site has the same
+  `source`, and its `city` is a position in `cities`.
+- `conflicts` lists elements shorter than the distance between their ends, with
+  `length_km` and `distance_km`. An element without a length has the one that
+  follows from its `delay` and `delay_per_length`. `assumed_lengths` counts
+  elements whose length nothing states.
+
+##### Places on the map
+
+A place without coordinates is estimated from the elements that lead to it:
+
+- **Place**: it stands with the outermost place around it that is an end of an
+  element, or at the coordinates of a place around it.
+- **Course**: an element, what holds it and what it holds follow one course,
+  that of the nearest chain (`segments`) around it, or else of the only chain
+  inside; an element that holds several follows none of them. A chain unfolds
+  through the chains in it.
+- **Length of a course**: the outermost element that states a length says it, or
+  else the shortest length stated inside. Only where no element of a course
+  states one, `delay` divided by `delay_per_length` counts, in the same order.
+- **Measured lengths**: a length says how far apart two points of a chain are.
+  All of them hold together, so what follows from their sums and differences is
+  exact, in whatever order or nesting they are written. Lengths that miss
+  agreement by no more than a billionth of the longest, as rounded numbers do,
+  move to the nearest that agree. This is judged for all lengths tied to one
+  another at once.
+- **Order**: a stated length comes before one from a delay, and a longer chain,
+  like a holder, before what it leads through.
+- **Contradiction**: a length is left out if those before it rule it out, or
+  would leave a length below zero. If lengths of the same standing contradict
+  each other, all tied to them by common sums are left out. If they only leave a
+  length below zero together, so are all of that standing that share elements
+  with them or with a longer course around them: with 1000 km around two
+  separate chains of 600 km and one of 50, all three are left out. An element
+  without its own length has a share of the remainder, and its place is
+  `estimated`.
+- **No length**: an element between two places with coordinates is as long as the
+  straight way. So is a chain, if this is longer than what is known in it.
+- **Remainder**: elements that share a remainder get equal parts. Where chains
+  overlap and none of their lengths follows, sums alone do not say which point
+  comes first. The lengths are then as near to the usual one as the sums allow
+  and never below zero. The usual length is the mean of those known on the ways
+  between places with coordinates, or else of the chains there. A length that is
+  left out does not count.
+- **Way**: a point on a way between two known places stands at its share of the
+  length along the great circle.
+- **Fork**: of several ways between the same two points the shortest counts. A
+  fork then stands in the direction of the mean of the points around it, each
+  weighted by 1/length.
+- **Dead end**: a point that no second known place lies behind moves nothing. It
+  is `unplaced` and drawn where its branch leaves.
+- **No direction**: a way between opposite points of the globe has none, so a
+  point is `unplaced` if only two such points lead to it, or if the known places
+  around it cancel out.
+
+With the map, `breaks` of a case says where each failed thing stands, and
+`routes` which routes lost capacity.
+
+##### Inside a city or a site
+
+`insets` show what stands inside a place: its `parts`, the sites of a city or
+the nodes of a site, and the `bundles` of links between them. `opened` names the
+places by `ref`, a city as `{"kind": "city", "id": 3}` by its position in
+`cities`. Without `opened` these are up to four places with a failure inside,
+the greatest loss first; `insets_total` counts them all. `demand` names a demand
+whose ends are given in `demand` and marked in the parts, even if it lost
+nothing:
+
+```python
+view = explorer.sites(question, offset, demand="east", opened=[{"kind": "city", "id": 3}])
+```
+
+Without coordinates, sites and parts have a `row`: how many links they are from
+the nearest end of a demand, within their `network`. Networks that the demands
+of the question do not use are left out and counted in `text`.
+
+The lists of a site, a line and a route are short. `objects()` pages them in
+full, with the state of each link and the `effects` on the direction from each
+of its `ends`:
+
+```python
+view = explorer.sites(question, offset, with_map=True)
+over = explorer.objects(question, offset, route=0)
+a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
+between = explorer.objects(question, offset, sites=[a, b])
+inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
+```
 
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)
 with `navigation`. A case gets the full mode only if its readings without

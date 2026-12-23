@@ -149,8 +149,11 @@ def _total(rates: Mapping) -> Fraction:
 
 def _delivery(case: Case) -> dict:
     """What one case offered, delivered and lost over all its demands."""
-    offered, delivered = _total(case.offered), _total(case.delivered)
-    lost, unit = offered - delivered, case.rate_unit
+    return delivery_view(_total(case.offered), _total(case.delivered), case.rate_unit)
+
+
+def delivery_view(offered: Fraction, delivered: Fraction, unit: str) -> dict:
+    lost = offered - delivered
     return {
         "offered": _exact(offered, unit),
         "delivered": _exact(delivered, unit),
@@ -177,6 +180,25 @@ def _delivery_texts(readings: Sequence[Mapping]) -> list[tuple[str, str]]:
 def _delivered_text(reading: Mapping, delivered: str, offered: str) -> str:
     of = f" of {offered}" if _amount(reading["lost"]) else ""
     return f"{delivered}{of} {reading['delivered']['unit']}"
+
+
+def delivery_lines(readings: Sequence[Mapping]) -> list[str]:
+    """Write what cases, sites or demands that stand in one list delivered."""
+    lines = []
+    for reading, texts in zip(readings, _delivery_texts(readings), strict=True):
+        line = f"delivered {_delivered_text(reading, *texts)}"
+        if _amount(reading["lost"]):
+            line += f" (lost {_percent(_amount(reading['lost_share']))})"
+        lines.append(line)
+    return lines
+
+
+def loss_cause(path: Fraction, capacity: Fraction, unit: str) -> str | None:
+    """Say why traffic was lost: for lack of a path, of capacity, or how much for each."""
+    if path and capacity:
+        first, second = _in_order([path, capacity], 6)
+        return f"{first} {unit} without a path, {second} {unit} for lack of capacity"
+    return "no path" if path else "not enough capacity" if capacity else None
 
 
 def _verdict_text(study: StaticStudy) -> str:
@@ -1019,37 +1041,39 @@ def summary_lines(summary: Mapping) -> list[str]:
 # One case or time run
 
 
+def size_text(case: Case) -> str:
+    """How much of its study one static case stands for."""
+    weight = Fraction(case.weight)
+    if case.weight_kind == "occurrences":
+        return f"{weight} of {case.iterations} draws"
+    return f"chance {_in_order([weight, 1], 6)[0]}"
+
+
+def answer_lines(case: Case) -> list[str]:
+    """Give the answer of one static case; a flow has a line for each pair."""
+    if case.failure is not None:
+        return [f"no answer: {case.failure.message}"]
+    if case.kind == "max_scale":
+        return [_scale_text(case)]
+    if case.kind == "max_flow":
+        flows = _in_order([pair.flow.amount for pair in case.pairs], 6)
+        return [
+            f"{', '.join(pair.sources)} to {', '.join(pair.destinations)}: "
+            f"{flow} {pair.flow.unit}"
+            for pair, flow in zip(case.pairs, flows, strict=True)
+        ]
+    return delivery_lines([_delivery(case)])
+
+
 def case_lines(outcome: Outcome, offset: int) -> list[str]:
     """Describe one static case: its size, its answer and what failed."""
     case = outcome.cases[offset]
-    weight = Fraction(case.weight)
-    size = (
-        f"{weight} of {case.iterations} draws"
-        if case.weight_kind == "occurrences"
-        else f"chance {_in_order([weight, 1], 6)[0]}"
-    )
-    lines = [
-        f"{outcome.name} case {offset}{_study_label(case.study, case.state)}, {size}"
+    label = _study_label(case.study, case.state)
+    return [
+        f"{outcome.name} case {offset}{label}, {size_text(case)}",
+        *(f"  {line}" for line in answer_lines(case)),
+        *(f"  {name}" for name in _cause_names(case.causes) or ["no failure"]),
     ]
-    if case.failure is not None:
-        lines.append(f"  no answer: {case.failure.message}")
-    elif case.kind == "max_scale":
-        lines.append(f"  {_scale_text(case)}")
-    elif case.kind == "max_flow":
-        flows = _in_order([pair.flow.amount for pair in case.pairs], 6)
-        lines.extend(
-            f"  {', '.join(pair.sources)} to {', '.join(pair.destinations)}: "
-            f"{flow} {pair.flow.unit}"
-            for pair, flow in zip(case.pairs, flows, strict=True)
-        )
-    else:
-        reading = _delivery(case)
-        text = f"delivered {_delivered_text(reading, *_delivery_texts([reading])[0])}"
-        if _amount(reading["lost"]):
-            text += f" (lost {_percent(_amount(reading['lost_share']))})"
-        lines.append(f"  {text}")
-    lines.extend(f"  {name}" for name in _cause_names(case.causes) or ["no failure"])
-    return lines
 
 
 def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[str]:

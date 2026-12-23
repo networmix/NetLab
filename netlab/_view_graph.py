@@ -13,6 +13,7 @@ from ._view_attributes import Attributes
 from ._view_groups import Groups
 
 if TYPE_CHECKING:
+    from ._view_sites import SiteMap
     from .results import Case
     from .topology import CaseEffects, Topology, _WireTable
 
@@ -29,6 +30,12 @@ _BUDGET = {"physical": 18, "node": 18, "wire": 24, "demand": 8}
 _FULL_TOPOLOGY_BUDGET = 3 * 1024**2
 _FULL_INCIDENCE = 8192
 _EFFECTS = ("down", "drop", "hard_drain", "soft_drain")
+_WORDS = {
+    "down": "down",
+    "drop": "drops traffic",
+    "hard_drain": "drained, carries nothing",
+    "soft_drain": "drained, the last choice",
+}
 
 
 def ref_json(ref: Ref) -> dict:
@@ -143,6 +150,27 @@ class CaseState:
         down = ["down" in side for side in self.directions.get(key, ((), ()))]
         return "down" if all(down) else "partial" if any(down) else "up"
 
+    def words(self, ref: Ref) -> list[str]:
+        """Say what the case did to an object, for each direction if they differ."""
+        kind, key = ref
+        if kind != "wire":
+            down = self.nodes_down if kind == "node" else self.physical_down
+            return ["down"] if kind in ("node", "physical") and key in down else []
+        _, a, b = key
+        sides = self.directions.get(cast("WireKey", key), ((), ()))
+        if set(sides[0]) == set(sides[1]):
+            words = [_WORDS[effect] for effect in sides[0]]
+        else:
+            words = [
+                f"{_WORDS[effect]} from {start} to {end}"
+                for side, (start, end) in zip(sides, ((a, b), (b, a)), strict=True)
+                for effect in side
+            ]
+        circuits = sum(down for _, down in self.losses.get(cast("WireKey", key), ()))
+        if circuits:
+            words.append(f"{circuits} circuit{'' if circuits == 1 else 's'} down")
+        return words
+
     def outage(self, key: WireKey) -> bool:
         return key in self.down or key in self.partial
 
@@ -189,6 +217,13 @@ class Graph:
     def groups(self) -> Groups:
         """Read the group keys and parallel wires of the whole model once."""
         return Groups(self.base)
+
+    @cached_property
+    def sites(self) -> SiteMap:
+        """Read the sites of the whole model, their map and its routes once."""
+        from ._view_sites import SiteMap
+
+        return SiteMap(self)
 
     def _small(self) -> bool:
         if sum(self.counts.values()) > 1024:

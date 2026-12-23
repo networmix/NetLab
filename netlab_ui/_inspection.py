@@ -33,7 +33,7 @@ COMPARE_MEMORY = 12 * 1024**3
 COMPARE_SECONDS = 300
 COMPARE_PROCESSES = 6
 _MAX_COMMAND_BYTES = 64 * 1024
-_EXPLORER_OPERATIONS = {"case", "cases", "facts", "objects", "row"}
+_EXPLORER_OPERATIONS = {"case", "case_rows", "facts", "objects", "row", "sites"}
 _PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
 
 
@@ -102,6 +102,32 @@ def _read_run(path: Path) -> Any:
         return read_run(path)
     finally:
         gc.set_threshold(*thresholds)
+
+
+def record_row(run: Any) -> dict:
+    """The row of one run in the project: its header and its short answer.
+
+    What does not fit in a row is left out: the model warnings, which the
+    details of the run carry, then the answer, then the header.
+    """
+    views = import_module("netlab.views")
+    listing = views.run_view(run)
+    totals = {"questions_total": len(run), "warnings_total": len(listing["warnings"])}
+    whole = {**listing, **totals, "summary": views.summary_view(run)}
+    left_out = "The summary is too long for this list. Open the run to read it."
+    row = dict(whole)
+    if row["warnings"]:
+        del row["warnings"]
+    for choice in (whole, row, {**row, "summary": {"reason": left_out}}):
+        # The receipt of an opening takes a part of the same frame.
+        if len(_encode(choice)) <= MAX_ROW_SUMMARY - 512:
+            return choice
+    return {
+        "row": run.row[:512],
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        **totals,
+    }
 
 
 def _snapshot(artifact: Artifact, target: Path) -> str:
@@ -544,27 +570,6 @@ def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> di
     raise WorkspaceError("Unknown run view.")
 
 
-def _run_listing(run: Any) -> dict:
-    views = import_module("netlab.views")
-    listing = views.run_view(run)
-    totals = {"questions_total": len(run), "warnings_total": len(listing["warnings"])}
-    listing.update(totals)
-    # Reserve room for the opening receipt in the same frame.
-    limit = MAX_ROW_SUMMARY - 512
-    if len(_encode(listing)) <= limit:
-        return listing
-    # Row details carry every warning, so the rest of the listing goes first.
-    del listing["warnings"]
-    if len(_encode(listing)) <= limit:
-        return listing
-    return {
-        "row": run.row[:512],
-        "status": run.status,
-        "content_sha256": run.content_sha256,
-        **totals,
-    }
-
-
 def _read_record(
     receive: Connection,
     send: Connection,
@@ -594,10 +599,11 @@ def _read_record(
             else:
                 revision = None
                 run = _read_run(path)
+            # The record stays until the worker ends: collections leave it out.
+            gc.freeze()
             explorer = views.RunExplorer(run)
-            if revision is None:
-                return views.run_view(run)
-            return {**_run_listing(run), "_file_sha256": revision}
+            row = record_row(run)
+            return row if revision is None else {**row, "_file_sha256": revision}
 
         if not _send_result(send, open_record, MAX_ROW_SUMMARY, memory=memory):
             return

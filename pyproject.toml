@@ -86,6 +86,7 @@ include-package-data = false
 include = ["netlab", "netlab.*", "netlab_ui"]
 
 [tool.setuptools.package-data]
+netlab = ["world.npz"]
 netlab_ui = [
     "static/index.html",
     "static/*.css",

@@ -13,14 +13,19 @@ export function keyRef(key) {
   return { kind, id: kind === "wire" ? id : id[0] };
 }
 
+// The address of a generated link repeats its ends in escaped form. Its last segment is enough beside them.
+export function linkName(address) {
+  return address.includes("%") ? address.slice(address.lastIndexOf("/") + 1) : address;
+}
+
 // Full name for an answer or a pinned row, even when the drawing uses a shorter, unique caption.
 export function lineName(object) {
   if (object?.kind === "Physical" && object.value.ends) return `${object.label} · ${object.value.ends.join(" ↔ ")}`;
   if (object?.kind !== "Link") return null;
   const { identity: [name, a, b], directions } = object.value;
-  if (directions.length !== 1) return `${name} · ${a} ↔ ${b}`;
+  if (directions.length !== 1) return `${linkName(name)} · ${a} ↔ ${b}`;
   const [, from, to] = directions[0].identity;
-  return `${name} · ${from} → ${to}`;
+  return `${linkName(name)} · ${from} → ${to}`;
 }
 
 export function scopeName({ kind, address }) {
