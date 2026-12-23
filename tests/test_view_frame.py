@@ -214,6 +214,8 @@ def test_one_failed_direction_is_partial_and_keeps_both_directions():
         (["p", "A", "B"], []),
         (["p", "B", "A"], ["down"]),
     ]
+    (row,) = views.objects(outcome, 1, kind="wire", affected=True)["items"]
+    assert (row["ends"], row["effects"]) == (["A", "B"], [[], ["down"]])
     assert [d["capacity"]["exact"] for d in p["directions"]] == ["10/1", "4/1"]
     assert [d["capacity"]["exact"] for d in q["directions"]] == ["2/1", "7/1"]
     effects = view["navigation"]["effects"]

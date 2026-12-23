@@ -534,7 +534,8 @@ With the map, `breaks` of a case says where each failed thing stands, and
 `routes` which routes lost capacity.
 
 The lists of a site, a line and a route are short. `objects()` pages them in
-full, with the state of each link and the `effects` on each of its directions:
+full, with the state of each link and the `effects` on the direction from each
+of its `ends`:
 
 ```python
 view = explorer.sites(question, offset, with_map=True)

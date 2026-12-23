@@ -1767,9 +1767,9 @@ def objects(
     position in the map of ``RunExplorer.sites``.
     ``affected`` keeps objects with any case effect and ``down`` wires whose
     state is down; both need a case. ``query`` matches names and endpoints.
-    Rows keep model order and name the object, its ends, its wire state and
-    whether the frame with ``frame_focus`` shows it. Reading rows never
-    changes a frame.
+    Rows keep model order and name the object, its ends, its wire state, the
+    ``effects`` on the direction from each of its ends and whether the frame
+    with ``frame_focus`` shows it. Reading rows never changes a frame.
     """
     from netlab_model import Model
 
