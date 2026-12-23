@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
@@ -220,6 +220,35 @@ def _issue(refusal: Refusal) -> Issue:
         "missing_rule": refusal.missing_rule,
         "places": [_issue_place(place, refusal.rule) for place in refusal.places],
     }
+
+
+def _warning_records(
+    model: Model, locate: Callable[[ModelPlace], ModelPlace]
+) -> list[_Data]:
+    records = []
+    # Older supported Model builds do not supply diagnostics.
+    for warning in getattr(model, "warnings", ()):
+        warning = replace(warning, place=locate(warning.place))
+        records.append(
+            {
+                "code": warning.code,
+                "place": _issue_place(warning.place, warning.code),
+                "record": warning.record,
+                "variables": list(warning.variables),
+                "instances": warning.instances,
+                "ends": [
+                    {
+                        "end": end.end,
+                        "unmatched": end.unmatched,
+                        "total": end.total,
+                        "examples": list(end.examples),
+                    }
+                    for end in warning.ends
+                ],
+                "message": str(warning),
+            }
+        )
+    return records
 
 
 def _rejected_field(issue: Issue, row: str) -> str | None:
@@ -1663,6 +1692,17 @@ class Run(Mapping[str, Outcome]):
 
     def __contains__(self, key: object) -> bool:
         return self.get(key) is not None
+
+    @property
+    def warnings(self) -> tuple[_Data, ...]:
+        """Warnings recorded when this run's effective model was built."""
+        if self._record is None:
+            return ()
+        return tuple(
+            deepcopy(
+                self._record.get("provenance", {}).get("model", {}).get("warnings", ())
+            )
+        )
 
     @property
     def issues(self) -> tuple[Issue, ...]:

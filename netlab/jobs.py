@@ -346,6 +346,15 @@ def _located_issues(issues: Iterable[Issue], names: Mapping[str, str]) -> list[I
     return result
 
 
+def _model_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
+    from .results import _warning_records
+
+    return _warning_records(
+        model,
+        lambda place: replace(place, source=names.get(place.source, place.source)),
+    )
+
+
 def _prepare_model(
     job: ModelJob, *, cache: dict[tuple[Path, bool], bytes] | None = None
 ) -> tuple[Model, str, list[dict]]:
@@ -465,6 +474,11 @@ def _run_job(
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
+        warnings = (
+            checked.warnings if checked is not None else _model_warnings(model, names)
+        )
+        if warnings:
+            provenance["model"]["warnings"] = warnings
         law_records = {}
         if job.failure_laws:
             from netlab_model import model_document
@@ -1283,7 +1297,9 @@ def _solve_and_seal(
     if expected is not None and source_files is not None:
         name = str(job.model) if isinstance(job.model, Path) else "<records#1>"
         model = _checked_model({"model": expected}, job.max_rows, name=name)
-        checked = _CheckedModel(expected["document"], job.max_rows, model)
+        checked = _CheckedModel(
+            expected["document"], job.max_rows, model, expected.get("warnings", [])
+        )
         record = solve(job, checked=checked, source_files=source_files)
     else:
         record = solve(job)
@@ -1501,11 +1517,13 @@ def _prepare_study_model(
             and len(model.sources) == 1
             and model.sources[0].data == data
         )
-        evidence = {
+        evidence: dict = {
             "document": document,
             "sha256": digest,
             "view_digest": view,
         }
+        if warnings := _model_warnings(model, _source_names(model.sources, files)):
+            evidence["warnings"] = warnings
         return evidence, files if same_source else None
     except Exception as error:
         return _finish_worker_record(
@@ -1746,15 +1764,17 @@ def _execute_jobs(
                         raise ValueError(f"Malformed build result for row {job.row!r}")
                     document, reason, step, places, evidence = value
                     metadata["step"] = step
-                    prepared = None
+                    prepared: dict | None = None
                     if reason is None:
-                        text, view = evidence.pop("prepared_model")
+                        text, view, warnings = evidence.pop("prepared_model")
                         digest = _digest(text.encode())
                         prepared = {
                             "document": text,
                             "sha256": digest,
                             "view_digest": view,
                         }
+                        if warnings:
+                            prepared["warnings"] = warnings
                         reason = _refuse_changed_study_model(
                             job, digest, view, duration or 0.0
                         )

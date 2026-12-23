@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -942,6 +943,7 @@ class _CheckedModel:
     document: str
     max_rows: int | None
     model: Model
+    warnings: list[dict] = dataclass_field(default_factory=list)
 
 
 def _checked_model(
@@ -956,6 +958,17 @@ def _checked_model(
     data = provenance["model"]
     if not isinstance(data, dict) or not isinstance(text := data.get("document"), str):
         raise ValueError("provenance.model.document must be text")
+    warnings = data.get("warnings", [])
+    if not isinstance(warnings, list) or any(
+        not isinstance(warning, dict)
+        or not _input_name(warning.get("code"))
+        or not _input_name(warning.get("message"))
+        or not _readable_issue(
+            {"rule": warning["code"], "places": [warning.get("place")]}
+        )
+        for warning in warnings
+    ):
+        raise ValueError("provenance.model.warnings has an invalid entry")
     with _located("provenance.model.document"):
         document = text.encode("utf-8")
         if _digest(document) != data.get("sha256"):

@@ -346,6 +346,7 @@ def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
             "reuse_refusal",
         ),
         "issues": issues_view(run.issues),
+        "warnings": list(run.warnings),
         "coordinates": {
             name: _coordinate(value) for name, value in run.coordinates.items()
         },

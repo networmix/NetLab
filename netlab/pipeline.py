@@ -540,11 +540,29 @@ def _build_document(
             }
             for parameter, digest in trace["input_digests"].items()
         )
+    from .results import _warning_records
+
+    authored: dict[tuple, Place] | None = None
+
+    def locate(place: Place) -> Place:
+        nonlocal authored
+        if place.source == "<records#1>":
+            if authored is None:
+                authored = {item.key_path: item for item in places}
+            place = authored.get(place.key_path, place)
+        return _file_place(
+            replace(place, source=names.get(place.source, place.source)), inline_source
+        )
+
     written = write_model(model, compact=True)
     evidence = {
         "start_digest": start_digest,
         "model_digest": _digest(written.encode("utf-8")),
-        "prepared_model": (written, view_digest(model)),
+        "prepared_model": (
+            written,
+            view_digest(model),
+            _warning_records(model, locate),
+        ),
         "input_files": inputs,
         "packages": packages,
         "steps": [
