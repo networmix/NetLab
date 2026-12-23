@@ -39,7 +39,7 @@ python -m pip install netlab
 Install `'netlab[sim]'` instead to run questions about loss over time.
 
 NetLab includes the local workspace. Run `netlab ui` to open the duct-cut
-example, or follow the [workspace quickstart](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#install-and-open)
+example, or follow the [workspace quickstart](https://github.com/networmix/NetLab/blob/v0.10.0/ui/README.md#install-and-open)
 to open your project.
 
 If you also use ipSpace's `networklab`, keep it in a separate environment.
@@ -167,14 +167,14 @@ Each delivery has an exact `amount` and the model's rate `unit`.
 - [Run model jobs in Python][python] to publish records from separate worker processes.
 - [Compare designs in a study][studies] with [metrics][metrics] for delivery,
   equipment cost, power and the largest demand multiplier the routing policy can support.
-- [Save and reopen a checked comparison](https://github.com/networmix/NetLab/blob/v0.9.0/docs/study_plan.md) with its original
+- [Save and reopen a checked comparison](https://github.com/networmix/NetLab/blob/v0.10.0/docs/study_plan.md) with its original
   inputs, published runs and independently retained plan digest.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
-- Try [Static and timed cut](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#compare-a-case-with-recorded-delivery)
+- Try [Static and timed cut](https://github.com/networmix/NetLab/blob/v0.10.0/ui/README.md#compare-a-case-with-recorded-delivery)
   in the local workspace to compare a static case with recorded delivery in each
   interval. Running the example requires NetLab-Sim. The base
   installation can open saved results.
-- [External-client skill](https://github.com/networmix/NetLab/blob/v0.9.0/skills/netlab/SKILL.md) shows the same public commands
+- [External-client skill](https://github.com/networmix/NetLab/blob/v0.10.0/skills/netlab/SKILL.md) shows the same public commands
   and Python calls for automation.
 
 [NetLab-Model][model] defines the model and its questions. [NetGraph][graph]
@@ -191,9 +191,9 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [studies]: docs/studies.md
 [metrics]: metrics.md
 [time]: docs/time_runs.md
-[model]: https://github.com/networmix/NetLab-Model/blob/v0.4.0/README.md
+[model]: https://github.com/networmix/NetLab-Model/blob/v0.4.1/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/v0.29.0/README.md
-[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/README.md
+[topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.10.1/README.md
 [sim]: https://github.com/networmix/NetLab-Sim/blob/v0.3.0/README.md
 [development]: docs/development.md
 [fixtures]: tests/data/README.md

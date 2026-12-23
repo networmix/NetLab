@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
 ### Added
 
 - **Studies in the workspace**. The editor previews, saves and runs a file with
@@ -45,6 +47,7 @@
 
 ### Changed
 
+- **Installation**: Require `netlab-model>=0.4.1,<0.5` and `netlab-topogen>=0.10.1,<0.11`.
 - **Recipe batches**. Matching prefixes on a worker share a checkpoint and
   every row retains its full trace. With three or more processes, NetLab
   can build separate groups in parallel. Shared custom steps keep a single
