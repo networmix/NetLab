@@ -1,5 +1,6 @@
 """Process timeouts and worker recovery with engine-free callables."""
 
+import gc
 import os
 import time
 from pathlib import Path
@@ -16,6 +17,15 @@ def _late_write(path: Path) -> None:
 
 def _crash() -> None:
     os._exit(3)
+
+
+def test_old_generation_threshold_is_local_to_worker():
+    original = gc.get_threshold()
+    with TaskQueue() as queue:
+        threshold = queue.submit(gc.get_threshold).result(timeout=10)
+        assert threshold[2] == 200
+        assert gc.get_threshold() == original
+    assert gc.get_threshold() == original
 
 
 def test_timeout_stops_work_and_queue_recovers(tmp_path):

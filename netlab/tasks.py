@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import math
 import multiprocessing
 import os
@@ -31,6 +32,9 @@ def _respond(
 
 
 def _serve(channel: Connection, initializer: Callable | None, initargs: tuple) -> None:
+    # Large model tables survive many young collections. Scan the oldest
+    # generation less often in this spawned worker, leaving the caller alone.
+    gc.set_threshold(*gc.get_threshold()[:2], 200)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     if hasattr(os, "register_at_fork"):
         # A fork during a task must not keep a partial reply open in recv().
