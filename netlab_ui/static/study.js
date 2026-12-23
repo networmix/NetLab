@@ -225,7 +225,8 @@ export function mount(outlet, context) {
         return { control, bar: cell.share.approx / longest, tone: tone(item), current };
       } });
     return element("section", { "aria-label": "Failure kinds" }, element("h2", {}, distribution.past.label),
-      distribution.past.metric === distribution.metric ? ""
+      // Without a limit the breakdown is about lost traffic, which only these two curves show.
+      distribution.limit != null || ["delivery", "loss"].includes(distribution.metric) ? ""
         : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
       element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
       rows.length ? table : element("p", {}, "None."));

@@ -1494,13 +1494,14 @@ class Workspace:
             self._require_idle()
             entry = self._entry(request["id"], "model", "recipe")
             study, inputs, _ = self._editor_job(request, entry, self._project)
-            rows = inspect(
+            declared = inspect(
                 "study_rows",
                 study,
                 inputs,
                 source=study.output,
                 closing=self._closing,
-            )["rows"]
+            )
+            rows = declared["rows"]
             if rows is None:
                 raise WorkspaceError("This file declares no study or recipe.")
             if len(rows) > MAX_ROWS:
@@ -1513,7 +1514,13 @@ class Workspace:
                 ModelJob(row["name"], study.model, study.output) for row in rows
             )
             result = self._launch(
-                jobs, inputs, None, build_timeout, {}, None, study=study
+                jobs,
+                inputs,
+                declared["report"],
+                build_timeout,
+                {},
+                None,
+                study=study,
             )
             session, self._run_session = self._run_session, None
         if session is not None:
@@ -1674,7 +1681,8 @@ class Workspace:
                 view,
                 jobs,
                 inputs,
-                report,
+                # Each row of a study resolves the report of its own file.
+                report if study is None else None,
                 build_timeout,
                 selection,
                 submitted_settings,

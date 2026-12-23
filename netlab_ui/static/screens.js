@@ -32,11 +32,20 @@ function failure(error, state, open) {
     issueDetails(error.issues), next];
 }
 
+// While rows are still being added every answer has a new snapshot, so a link made from it would soon be refused.
+// Such links name no snapshot and open the current records.
+function linker() {
+  let growing = false;
+  const settle = (screen, state) => writeLink(screen, growing ? { ...state, snapshot: undefined } : state);
+  return { link: settle, seen(answer) { growing = Boolean(answer.progress?.running); } };
+}
+
 // A screen inside another page. It keeps its own state, stays on the records it first showed, and opens its links
 // in a new tab, because following them here would leave the page.
 export function embedScreen(root, transport, screen, onAnswer) {
   const notice = element("div", { class: "screen-notice", role: "alert" });
   const outlet = element("div");
+  const links = linker();
   let state = {};
   let lifetime;
   let timer;
@@ -64,7 +73,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
   }
 
   const shown = screen.mount(outlet, {
-    link: writeLink,
+    link: links.link,
     go(id, target) {
       outlet.replaceChildren(element("a", { href: writeLink(id, target) }, "Open the answer"));
     },
@@ -72,6 +81,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
     async request(path, body, signal) {
       const answer = await transport.request(`/screens/${path}`, body, { signal });
       if (!signal.aborted) {
+        links.seen(answer);
         if (!answer.progress?.running) state = { ...state, snapshot: answer.snapshot };
         onAnswer(answer);
       }
@@ -97,6 +107,7 @@ export function openScreens(root, transport, screens) {
   const actions = element("div", { class: "screen-actions" });
   const notice = element("div", { class: "screen-notice", role: "alert" });
   const heading = element("h1", { class: "visually-hidden" });
+  const links = linker();
   const outlet = element("div", { class: "screen" });
   const edit = element("a", { class: "action", hidden: true }, "Edit study");
   const copy = element("button", { class: "action", type: "button" }, "Copy link");
@@ -136,12 +147,13 @@ export function openScreens(root, transport, screens) {
 
   function context(id) {
     return {
-      link: writeLink,
+      link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
       async request(path, body, signal) {
         const answer = await transport.request(`/screens/${path}`, body, { signal });
         if (!signal.aborted) {
+          links.seen(answer);
           edit.hidden = !answer.source?.id;
           if (answer.source?.id) edit.href = `${window.location.pathname}#edit=${answer.source.id}`;
         }

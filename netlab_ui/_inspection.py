@@ -283,7 +283,9 @@ def _declares_study(text: bytes, name: str) -> bool:
 
 def _render(operation: str, values: tuple) -> dict:
     if operation == "study_rows":
-        return _rows_view(study_rows(*values))
+        rows = study_rows(*values)
+        settings = rows[0]._study["settings"] if rows else {}
+        return {**_rows_view(rows), "report": settings}
     if operation in ("validate", "preview", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
