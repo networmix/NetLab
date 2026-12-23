@@ -88,3 +88,40 @@ def test_the_first_listed_case_is_the_worst_of_the_summary(records):
     assert first["delivery"]["delivered"] == study["worst"]["delivered"]
     assert second["items"] == page["items"][2:4]
     assert [row["ref"]["offset"] for row in numbered["items"]] == list(range(8))
+
+
+def test_refreshing_the_files_lists_the_shown_folder_again(records, tmp_path):
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "gone.yaml").write_text("{}", encoding="utf-8")
+    workspace = open_workspace(tmp_path)
+
+    def names():
+        return [file["name"] for file in workspace.refresh_files({})["files"]]
+
+    try:
+        before = {file["name"]: file for file in workspace.project_view()["files"]}
+        (tmp_path / "gone.yaml").unlink()
+        record = (records / "failover.run.json").read_bytes()
+        (tmp_path / "new.run.json").write_bytes(record)
+        assert "new.run.json" not in {
+            file["name"] for file in workspace.project_view()["files"]
+        }
+        assert names() == ["runs", "new.run.json"]
+        opened = _open(workspace, "new.run.json")
+
+        workspace.open_file({"id": before["runs"]["id"]})
+        (tmp_path / "runs" / "inner.run.json").write_bytes(record)
+        assert names() == ["..", "inner.run.json"]
+        # What was opened stays open.
+        assert [row["id"] for row in workspace.project_view()["rows"]] == [opened["id"]]
+    finally:
+        workspace.close()
+
+
+def test_a_project_of_one_file_keeps_its_file(records):
+    workspace = open_workspace(records / "failover.run.json")
+    try:
+        listed = workspace.project_view()["files"]
+        assert workspace.refresh_files({})["files"] == listed
+    finally:
+        workspace.close()

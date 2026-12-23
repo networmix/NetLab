@@ -4031,6 +4031,122 @@ def publish_paged_timed_cut(project: Path) -> Path:
     return publication
 
 
+def publish_study(project: Path) -> Path:
+    """Three sites with coordinates, one without, and cuts that lose traffic."""
+    project.mkdir()
+    source = project / "study.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s}
+physical:
+  west: {attrs: {lat: 47.6, lon: -122.3}}
+  mid: {attrs: {lat: 41.9, lon: -87.6}}
+  east: {attrs: {lat: 40.7, lon: -74.0}}
+  depot: {}
+network:
+  nodes:
+    w: {location: west}
+    m: {location: mid}
+    e: {location: east}
+    d: {location: depot}
+  links:
+    wm: {ends: [w, m], capacity: 100}
+    me: {ends: [m, e], capacity: 100}
+    md: {ends: [m, d], capacity: 40}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  far: {source: w, destination: e, rate: 60}
+  near: {source: m, destination: d, rate: 10}
+failures:
+  cuts: {links: [md, wm], any: 1}
+questions:
+  placed: {type: placement, demands: [far, near], failures: cuts}
+""",
+        encoding="utf-8",
+    )
+    publication = project / "study.run.json"
+    run_jobs(
+        (ModelJob("study", source, publication, workers=1, timeout=30),),
+        inputs=(source,),
+    )
+    return publication
+
+
+def study_answers(page: Page, publication: Path) -> None:
+    """From the summary of a record to its worst case and the place of the loss."""
+    files = project_files(page)
+    late = publication.with_name("late.run.json")
+    shutil.copyfile(publication, late)
+    refresh = files.get_by_role("button", name="Refresh files", exact=True)
+    expect(files.get_by_role("button", name=late.name, exact=True)).to_have_count(0)
+    refresh.click()
+    record = files.get_by_role("button", name=late.name, exact=True)
+    expect(record).to_be_enabled()
+    expect(refresh).to_be_focused()
+
+    held: list[Route] = []
+
+    def hold_open(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/open", hold_open)
+    with page.expect_request("**/api/v1/open"):
+        record.click()
+    progress = page.locator("#workspace-status").filter(
+        has_text=f"Opening {late.name}…"
+    )
+    expect(progress).to_be_visible()
+    expect(progress).to_contain_text(re.compile(r"\d s$"))
+    held.pop().continue_()
+    page.unroute("**/api/v1/open", hold_open)
+    expect(progress).to_have_count(0)
+
+    run = read_run(late)
+    cases = run["placed"].cases
+    worst = min(
+        range(len(cases)),
+        key=lambda i: sum(rate.amount for rate in cases[i].delivered.values()),
+    )
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    expect(panel).to_contain_text("worst 10 (lost 86%)")
+    panel.get_by_role("button", name=re.compile(rf"^Open case {worst} of ")).click()
+    case = page.get_by_role("region", name="Case explorer", exact=True)
+    rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
+    expect(
+        rail.get_by_role("spinbutton", name="Case offset", exact=True)
+    ).to_have_value(str(worst))
+    # The list opens on the greatest loss, which is the chosen case.
+    first = rail.get_by_role("radio").first
+    expect(first).to_be_checked()
+    expect(first).to_have_accessible_description(re.compile(r"\(lost 86%\)"))
+
+    sites = open_disclosure(case, "Network by site")
+    canvas = sites.get_by_role("img", name=re.compile("^Network by site"))
+    expect(canvas).to_have_accessible_name(re.compile("delivered 10 of 70"))
+    expect(sites).to_contain_text("1 of 2 demands loses traffic")
+    expect(sites).to_contain_text("Sites in the bottom row have no coordinates.")
+    expect(canvas.locator('.site-line[data-state="down"]')).to_have_count(1)
+    expect(canvas.locator(".site-lost")).to_have_count(2)
+    points = canvas.evaluate("""svg => Object.fromEntries(
+        [...svg.querySelectorAll(".site-place")].map(place => {
+            const { x, y } = place.querySelector(".site-dot").getBoundingClientRect();
+            return [place.querySelector("title").textContent.split("\\n")[0], [x, y]];
+        }))""")
+    # West stands to the left of east, north above south, and the depot below them.
+    assert points["west"][0] < points["mid"][0] < points["east"][0], points
+    assert points["west"][1] < points["mid"][1] < points["east"][1], points
+    assert points["depot"][1] > points["east"][1], points
+    sites.get_by_role("button", name="west → east", exact=True).click()
+    expect(canvas.locator(".site-loss")).to_have_count(1)
+    sites.get_by_role("combobox", name="Site or connection").select_option(
+        label="mid ↔ west · 1 link, 1 down"
+    )
+    sites.get_by_role("button", name="wm · m ↔ w", exact=True).click()
+    details = case.get_by_role("complementary", name="Case details")
+    expect(details).to_contain_text("wm · m ↔ w")
+
+
 def paged_disclosure_priority(page: Page) -> None:
     case = page.get_by_role("region", name="Case explorer", exact=True)
     rail = case.get_by_role("complementary", name="Questions and cases", exact=True)
@@ -4630,6 +4746,11 @@ def main() -> None:
         print("PASS branches of a star apart, with the selected tail named", flush=True)
         print("PASS selected lines named on their own axes", flush=True)
         print("PASS wires go round the nodes they do not end at", flush=True)
+
+        study = publish_study(root / "study-project")
+        with workspace(browser, entrypoint, root / "study", study.parent) as page:
+            study_answers(page, study)
+        print("PASS summary, worst case, network by site and file refresh", flush=True)
 
         paged_time = publish_paged_timed_cut(root / "paged-timed-cut-project")
         with workspace(

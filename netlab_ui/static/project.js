@@ -233,11 +233,12 @@ export function mount(root, context) {
       editor.open({ kind: "model", text: "" });
     }
   });
+  const refreshList = button("Refresh files", refreshFiles);
   const newModelHint = element("p", { class: "project-muted", hidden: true },
     "Launch NetLab with a writable project folder to create a model.");
   const problem = element("div", { class: "project-error", role: "alert", hidden: true });
   const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
-    locationDetails, newModel, newModelHint, batchColumn, files,
+    locationDetails, element("div", { class: "project-actions" }, newModel, refreshList), newModelHint, batchColumn, files,
     field("Examples", examples), openExample, problem);
   const fileDisclosure = details("Project files", sidebar);
   fileDisclosure.className = "project-files-disclosure";
@@ -673,6 +674,7 @@ export function mount(root, context) {
       inputControlsDisabled = locked;
       for (const input of root.querySelectorAll("input[data-auxiliary]")) input.disabled = locked;
       for (const button of files.querySelectorAll("button[data-file-open]")) button.disabled = locked;
+      refreshList.disabled = locked;
     }
     const shown = editor.source;
     const selectedSource = batchSources.get(shown?.id);
@@ -1033,12 +1035,28 @@ export function mount(root, context) {
     if (!context.signal.aborted) target?.focus();
   }
 
+  // Lists the shown folder again. What is open and selected stays.
+  async function refreshFiles() {
+    if (inputsLocked()) return;
+    const listed = context.progress("Reading the folder…");
+    await context.open(async () => {
+      problem.hidden = true;
+      try {
+        updateProject(await context.request("/files", {}));
+      } catch (error) {
+        if (!context.signal.aborted) report(error);
+      }
+    });
+    listed();
+    if (!context.signal.aborted) refreshList.focus({ preventScroll: true });
+  }
+
   async function openEntry(body, file, control, menu) {
     const example = Object.hasOwn(body, "example");
     const record = file?.kind === "run";
     const switchesSelection = example || record;
     if (inputsLocked() || switchesSelection && !editor.leave()) return;
-    if (menu) context.status("Opening…");
+    const opened = context.progress(`Opening ${file?.name ?? "example"}…`);
     const target = await context.open(async () => {
       if (switchesSelection) editor.setMoving(true, true);
       if (!example) followDemo = false;
@@ -1053,7 +1071,6 @@ export function mount(root, context) {
         }
         updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
         if (menu && switchesSelection) {
-          context.status("");
           context.openSelectedView(true);
           menu.focusMenu();
           return undefined;
@@ -1071,10 +1088,7 @@ export function mount(root, context) {
           if (row) inspectRow(row, data.selection.question);
           else showResults(root.querySelector("#project-results-heading"));
         }
-        if (menu) {
-          context.status("");
-          menu.focusMenu();
-        }
+        menu?.focusMenu();
         return undefined;
       } catch (error) {
         if (context.signal.aborted) return undefined;
@@ -1083,6 +1097,7 @@ export function mount(root, context) {
         return control;
       }
     });
+    opened();
     if (!context.signal.aborted) target?.focus();
   }
 

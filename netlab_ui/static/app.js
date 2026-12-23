@@ -25,7 +25,7 @@ const verificationPaths = new Map([
   ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/sites", true], ["/facts", true],
   ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
   ["/preview/objects", true], ["/preview/facts", true],
-  ["/open", false], ["/save", false], ["/jobs", false],
+  ["/files", false], ["/open", false], ["/save", false], ["/jobs", false],
 ]);
 
 function planStatusText(plan) {
@@ -60,6 +60,7 @@ export function createWorkspace(root, views, transport) {
   let projectLifetime = new AbortController();
   let exampleLifetime;
   let exampleJob;
+  let progressTimer;
 
   const entries = new Map(views.map(view => [
     view.id,
@@ -106,9 +107,23 @@ export function createWorkspace(root, views, transport) {
   }
 
   function status(message, { error = false } = {}) {
+    clearInterval(progressTimer);
+    progressTimer = undefined;
     statusLine.textContent = message;
     statusLine.hidden = !message;
     statusLine.classList.toggle("is-error", error);
+  }
+
+  // Shows a wait and its seconds at once; the returned function clears it unless another status replaced it.
+  function progress(message) {
+    status(message);
+    const started = performance.now();
+    const seconds = element("span", { "aria-hidden": "true" });
+    statusLine.append(seconds);
+    const timer = progressTimer = setInterval(() => {
+      seconds.textContent = ` ${Math.round((performance.now() - started) / 1000)} s`;
+    }, 1000);
+    return () => { if (progressTimer === timer) status(""); };
   }
 
   async function syncPlanStatus(number, location, expected) {
@@ -348,6 +363,7 @@ export function createWorkspace(root, views, transport) {
       openSelectedView,
       hasView: name => entries.has(name),
       status,
+      progress,
       async request(path, body, options = {}) {
         const requestSignal = lifetimeSignal(options.signal);
         try {

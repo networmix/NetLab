@@ -652,6 +652,14 @@ class Workspace:
                 if project is self._project:
                     self._invalidate_changed_file(path, current)
 
+    def refresh_files(self, body: object) -> dict:
+        """List the shown folder again; a project of one file has no list."""
+        _body(body, frozenset())
+        with self._changed:
+            if self._single is None:
+                self._list(self._folder)
+        return self.project_view()
+
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
             request = _body(body, {"example"})

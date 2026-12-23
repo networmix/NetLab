@@ -51,6 +51,7 @@ _POST_ROUTES = {
     "/api/v1/facts": "facts_view",
     "/api/v1/time": "time_view",
     "/api/v1/focus": "focus_view",
+    "/api/v1/files": "refresh_files",
     "/api/v1/open": "open_file",
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
