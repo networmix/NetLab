@@ -105,50 +105,14 @@ class _Course:
         self._sums = _Sums()
 
     def _agreed(self, now: Sequence[_Measure]) -> list[_Measure]:
-        """Leave out the measures that take part in a contradiction.
+        """Make measures agree with each other, then with those met before.
 
-        Sums depend on one another in minimal sets, and groups of measures tied by
-        such sets agree or not as a whole. If a group is only as far from
-        agreement as rounding leaves it, its lengths move to the nearest that agree.
+        Those that contradict each other are left out. Those that contradict only
+        what is met change in proportion.
         """
-        # What several measures say alike counts once.
-        said: dict[tuple[frozenset[int], Fraction], int] = {}
-        numbers = [said.setdefault(item[:2], -2 - len(said)) for item in now]
-        rows = {
-            number: self._sums.rest(_sum(path, length))
-            for (path, length), number in said.items()
-        }
-        found, ties = _Sums(), _Groups()
-        loops: list[tuple[_Sum, Fraction]] = []
-        # Each row carries its number, below _ONE, to tell what it is made of.
-        for number, row in rows.items():
-            rest = found.rest({**row, number: Fraction(1)})
-            at = next((at for at in rest if at >= 0), None)
-            if at is None:
-                error = rest.pop(_ONE, Fraction(0))
-                loops.append((rest, error))
-                ties.join(rest)
-            else:
-                found.add(rest, at)
-        groups: dict[int, list[tuple[_Sum, Fraction]]] = {}
-        for loop, error in loops:
-            groups.setdefault(ties.of(next(iter(loop))), []).append((loop, error))
         longest = max((item.length for item in (*self.met, *now)), default=0)
-        close = Fraction(_CLOSE) * longest
-        moves: dict[int, Fraction] = {}
-        refused = set()
-        for group, members in groups.items():
-            if any(error for _, error in members):
-                off = _nearest_move(members, close)
-                if off is None:
-                    refused.add(group)
-                else:
-                    moves |= off
-        return [
-            _Measure(item.path, item.length + moves.get(number, 0), item.chain)
-            for number, item in zip(numbers, now, strict=True)
-            if ties.of(number) not in refused
-        ]
+        now = _reconciled(now, _Sums(), Fraction(_CLOSE) * longest)
+        return _reconciled(now, self._sums, None)
 
     def _possible(self, measures: Sequence[_Measure]) -> bool:
         """Whether lengths that are not negative have all these sums."""
@@ -259,10 +223,6 @@ class _Course:
                 straight.append(_Measure(path, chain.straight, chain))
         self._meet(straight)
 
-    def own(self, index: int) -> bool:
-        """Whether the elements of a part keep the lengths that they had."""
-        return any(item.path == {index} and item.chain is None for item in self.met)
-
     def even_out(self, usual: float) -> list[float]:
         """Give all parts lengths that are as near to the usual as the sums allow."""
         import numpy as np
@@ -297,35 +257,89 @@ class _Course:
         return (np.maximum(away + wide * usual, 0) * wide * size).tolist()
 
 
-def _nearest_move(
-    loops: Sequence[tuple[_Sum, Fraction]], close: Fraction
-) -> dict[int, Fraction] | None:
-    """Find the least change of lengths that closes loops of sums.
+def _reconciled(
+    now: Sequence[_Measure], before: _Sums, close: Fraction | None
+) -> list[_Measure]:
+    """Change measures so that they agree with each other and with sums before them.
 
-    Each loop says how often it takes each length, and by how much it misses. The
-    answer does not depend on which loops describe a group. It is None if the
-    changes are further apart than ``close``.
+    Sums depend on one another in minimal sets, and measures tied by such sets
+    change together. If they cannot agree, or only by changes further apart than
+    ``close``, all of them are left out.
     """
-    for loop, error in loops:
-        if abs(error) > close * sum(map(abs, loop.values())):
-            return None
-    # The change is a sum of loops, each taken so often that all of them close.
-    sums = _Sums()
-    for loop, error in loops:
-        row = {
-            other: value
-            for other, (against, _) in enumerate(loops)
-            if (value := sum(loop[at] * against[at] for at in loop.keys() & against))
-        }
-        rest = sums.rest({**row, _ONE: -error})
-        sums.add(rest, next(at for at in rest if at >= 0))
-    moves: dict[int, Fraction] = {}
-    for index, (loop, _) in enumerate(loops):
-        often = sums.rest({index: Fraction(1)}).get(_ONE, Fraction(0))
-        for at, value in loop.items():
-            moves[at] = moves.get(at, Fraction(0)) + often * value
-    apart = max(0, *moves.values()) - min(0, *moves.values())
-    return None if apart > close else moves
+    # What several measures say alike counts once.
+    said: dict[tuple[frozenset[int], Fraction], int] = {}
+    numbers = [said.setdefault(item[:2], -2 - len(said)) for item in now]
+    found, ties = _Sums(), _Groups()
+    loops: list[tuple[int, _Sum, Fraction]] = []
+    # Each row carries its number, below _ONE, to tell what it is made of.
+    for (path, length), number in said.items():
+        row = before.rest(_sum(path, length))
+        rest = found.rest({**row, number: Fraction(1)})
+        at = next((at for at in rest if at >= 0), None)
+        if at is None:
+            error = rest.pop(_ONE, Fraction(0))
+            loops.append((number, rest, error))
+            ties.join(rest)
+        else:
+            found.add(rest, at)
+    groups: dict[int, list[tuple[int, _Sum, Fraction]]] = {}
+    for item in loops:
+        groups.setdefault(ties.of(item[0]), []).append(item)
+    lengths = {number: length for (_, length), number in said.items()}
+    refused = set()
+    for group, members in groups.items():
+        if any(error for *_, error in members):
+            changed = _closed(members, lengths, close)
+            if changed is None:
+                refused.add(group)
+            else:
+                lengths |= changed
+    return [
+        _Measure(item.path, lengths[number], item.chain)
+        for number, item in zip(numbers, now, strict=True)
+        if ties.of(number) not in refused
+    ]
+
+
+def _closed(
+    loops: Sequence[tuple[int, _Sum, Fraction]],
+    lengths: Mapping[int, Fraction],
+    close: Fraction | None,
+) -> dict[int, Fraction] | None:
+    """Change lengths as little as loops of sums need to close.
+
+    Each loop has a length that no other one takes, and says how often it takes
+    each length and by how much it falls short. The longer a length, the more it
+    changes, so parts that miss a whole change in proportion. The answer does not
+    depend on which loops describe a group. It is None if some length would be
+    below zero. With ``close`` all change alike, and it is None if the changes are
+    further apart than that.
+    """
+    import numpy as np
+
+    number = {
+        at: index for index, at in enumerate({at for _, x, _ in loops for at in x})
+    }
+    most = max(max(lengths[at] for at in number), *(abs(miss) for *_, miss in loops))
+    rows = np.zeros((len(loops), len(number)))
+    for row, (_, loop, _) in zip(rows, loops, strict=True):
+        row[[number[at] for at in loop]] = [float(value) for value in loop.values()]
+    goals = np.array([float(miss / most) for *_, miss in loops])
+    share = np.ones(len(number))
+    if close is None:
+        share = np.sqrt([float(lengths[at] / most) for at in number])
+    least = share * np.linalg.lstsq(rows * share, goals, rcond=1e-12)[0]
+    if np.abs(rows @ least - goals).max() > _CLOSE:
+        # Only lengths of zero, which have no proportion.
+        return None
+    if close is not None and np.ptp([0, *least]) > close / most:
+        return None
+    moves = {at: Fraction(least[index]) * most for at, index in number.items()}
+    # Close each loop exactly.
+    for own, loop, miss in loops:
+        moves[own] += miss - sum(value * moves[at] for at, value in loop.items())
+    changed = {at: lengths[at] + move for at, move in moves.items()}
+    return None if min(changed.values()) < -Fraction(_CLOSE) * most else changed
 
 
 def _sum(path: Iterable[int], length: Fraction) -> _Sum:
@@ -366,19 +380,20 @@ def _courses(
 def lengths(
     elements: Mapping[str, Known | None],
     chains: Sequence[Chain],
-    usual: Callable[[Mapping[str, float], Sequence[Chain]], float],
+    usual: Callable[[Mapping[str, float], Sequence[tuple[Fraction, Chain]]], float],
 ) -> dict[str, float]:
     """Find the length of every element.
 
     A known length says how far apart two points of a course are, so all of
     them are met together, exactly. A lower rank comes before a higher one, and
-    a chain before what it leads through. What contradicts these is left out.
-    So are all lengths that contradict each other.
+    a chain before what it leads through. Lengths of one standing that contradict
+    each other are left out. Those that contradict only what comes before them
+    change in proportion.
 
     A chain without a length then takes that of the straight way, if this is
     longer than what is known in it. What still is open comes as near to the
     usual length as the chains allow. ``usual`` is asked for it only then, with
-    the lengths found so far and the chains whose length is met.
+    the lengths found so far and those met of whole chains.
     """
     found = {
         at: float(known.length) for at, known in elements.items() if known is not None
@@ -390,21 +405,19 @@ def lengths(
         left = []
         for index, total in enumerate(course.settled()):
             part = course.parts[index]
-            if course.own(index):
-                continue
             if total is None:
                 left.append(index)
             for at in part.elements:
                 if total is None:
                     found.pop(at, None)
                 else:
-                    found[at] = float(total / len(part.elements))
+                    found[at] = max(float(total / len(part.elements)), 0.0)
         if left:
             open_.append((course, left))
     if len(found) == len(elements):
         return found
-    met = [item.chain for course in courses for item in course.met]
-    length = usual(found, [chain for chain in met if chain is not None])
+    met = [item for course in courses for item in course.met]
+    length = usual(found, [(item.length, item.chain) for item in met if item.chain])
     for course, left in open_:
         totals = course.even_out(length)
         for index in left:
