@@ -697,6 +697,10 @@ def _build_request(
                     facts.append({"kind": "model", "path": str(chosen_start)})
             elif isinstance(value, Mapping):
                 chosen_start = {}
+        elif job.model == {} and job._inputs is not None and job._inputs.recipe_source:
+            raise ValueError(
+                "The study plan does not retain the recipe's starting model"
+            )
 
     def reference(index: int, parameter: str, path: str | Path) -> str:
         relative = Path(path) if recipe_path is None else recipe_path.parent / path
