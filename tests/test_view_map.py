@@ -401,6 +401,47 @@ def test_lengths_that_contradict_each_other_are_left_out_together(between, name)
     assert places["y"].source == "estimated"
 
 
+@pytest.mark.parametrize("name", ["J", "L", "N"])
+@pytest.mark.parametrize(
+    ("last", "x", "y"),
+    [("600.0000003", 8 / 7, 32 / 7), ("600.000001", 8 / 3, 16 / 3)],
+)
+def test_lengths_count_as_equal_by_all_that_they_differ(between, name, last, x, y):
+    # A billionth of 600 km is 6e-7 km, and the length in the middle is that near.
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 100}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            "K: {ends: [x, b], segments: [xy, yb], length: 600}",
+            f"{name}: {{ends: [x, b], segments: [xy, yb], length: 600.0000005}}",
+            f"M: {{ends: [x, b], segments: [xy, yb], length: {last}}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, x))
+    assert places["y"].point == pytest.approx((0, y))
+
+
+@pytest.mark.parametrize("wrong", [1000, 3400])
+def test_a_length_that_is_left_out_says_nothing_of_the_usual_one(between, wrong):
+    _, places = _places(
+        between(
+            "z: {}",
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yz: {ends: [y, z]}",
+            "zb: {ends: [z, b]}",
+            "J: {ends: [a, y], segments: [ax, xy], length: 600}",
+            "K: {ends: [x, z], segments: [xy, yz], length: 1000}",
+            "L: {ends: [y, b], segments: [yz, zb], length: 600}",
+            f"M: {{ends: [y, b], segments: [yz, zb], length: {wrong}}}",
+        )
+    )
+    # The usual length is 400 km, so the four are 200, 400, 600 and 400 km long.
+    assert places["x"].point == pytest.approx((0, 1))
+    assert places["y"].point == pytest.approx((0, 3))
+
+
 def test_parts_without_a_delay_share_the_length_around_them(between):
     none = "delay: 0, delay_per_length: 1"
     _, places = _places(
