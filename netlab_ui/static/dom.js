@@ -55,6 +55,13 @@ export function chooser(label, focus, options, chosen, onChoose) {
 export function redraw(node, ...children) {
   const before = node.ownerDocument.activeElement;
   const key = node.contains(before) ? before.dataset.focus : undefined;
+  // Text nobody has sent yet moves to the new field; the browser reports a change of the field that goes away.
+  const typed = key !== undefined && before.matches("input[type=text]") && before.value !== before.defaultValue
+    && before.dataset.sent !== before.value;
+  if (typed) {
+    before.dataset.sent = before.value;
+    before.addEventListener("change", event => event.stopImmediatePropagation(), { capture: true });
+  }
   const regions = () => [...node.querySelectorAll("[role=region][aria-label]")];
   const scrolled = new Map(regions().map(item => [item.getAttribute("aria-label"), [item.scrollLeft, item.scrollTop]]));
   node.replaceChildren(...children);
@@ -62,9 +69,17 @@ export function redraw(node, ...children) {
   if (key === undefined) return;
   const after = [...node.querySelectorAll("[data-focus]")].find(item => item.dataset.focus === key);
   if (!after) return;
-  if (before.matches("input[type=text]") && before.dataset.sent !== before.value) {
+  if (typed) {
     after.value = before.value;
     after.setSelectionRange(before.selectionStart, before.selectionEnd);
+    // The browser reports no change of a value that a script has set.
+    const send = event => {
+      if ((event.type === "blur" || event.key === "Enter") && after.dataset.sent !== after.value) {
+        after.dispatchEvent(new Event("change"));
+      }
+    };
+    after.addEventListener("keyup", send);
+    after.addEventListener("blur", send);
   }
   after.focus({ preventScroll: true });
 }

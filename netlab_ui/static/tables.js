@@ -34,7 +34,7 @@ export function mount(outlet, context) {
     const tabs = element("nav", { class: "screen-tabs", "aria-label": "Tables" }, ...tables.map(item => item.available
       ? element("a", { href: context.link("tables", { snapshot: state.snapshot, selection: state.selection, table: item.key }),
         "aria-current": item.key === answer.table ? "page" : null, "data-focus": `table:${item.key}` }, item.label)
-      : element("span", { class: "screen-note", title: item.reason }, `${item.label}: ${item.reason}`)));
+      : element("span", { class: "screen-note" }, `${item.label}: ${item.message}`)));
 
     const dimensions = every.filter(item => item.kind === "dimension" && item.groupable !== false);
     const groups = element("fieldset", {}, element("legend", {}, "Group by"), ...dimensions.map(item => {

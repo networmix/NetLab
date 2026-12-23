@@ -9,7 +9,7 @@ const whole = grouped({ maximumFractionDigits: 0 });
 const short = grouped({ minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
 const hundredths = grouped({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export const absent = value => value == null || typeof value === "object" && !Object.hasOwn(value, "exact");
+export const absent = value => value == null || typeof value === "object" && !Object.hasOwn(value, "exact") && !Object.hasOwn(value, "approx");
 
 function percent(value) {
   const share = 100 * value;

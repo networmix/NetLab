@@ -34,6 +34,7 @@ test("numbers keep their unit, their absence and their exact form", () => {
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "s"]), "number", true), "12 Gb/s × s");
   assert.equal(quantityText({ status: "unavailable", reason: "no-delivered-paths" }), "–");
   assert.equal(quantityText(null), "–");
+  assert.equal(quantityText({ approx: 1.375, unit: null }, "ratio"), "1.375×");
   assert.equal(quantityText(quantity("9007199254740993/1", null)), "9007199254740993");
   assert.equal(nameText({ design: "Clos", ports: 16 }), "design Clos · ports 16");
   assert.equal(nameText(0), "0");
