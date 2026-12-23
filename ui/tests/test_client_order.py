@@ -3,12 +3,14 @@
 import json
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 import netlab
 import netlab_ui
+from netlab.views import RunExplorer
 from netlab_ui.examples import make_example
 from netlab_ui.workspace import open_workspace
 
@@ -168,6 +170,114 @@ def test_the_site_map_never_shows_one_case_beside_another(client):
         "fail": [True, False, False],
         "same": [True],
     }
+
+
+# One demand goes to both sites of a city at once and loses 50, one to each loses less.
+CITY = """\
+units: {rate: Gb/s}
+physical:
+  west: {attrs: {lat: 40, lon: -100}}
+  city: {attrs: {lat: 42, lon: -90}, physical: {one: {}, two: {}}}
+  south: {attrs: {lat: 30, lon: -95}}
+network:
+  nodes:
+    w: {location: /west}
+    one: {location: /city/one}
+    two: {location: /city/two}
+    s: {location: /south}
+  links:
+    a: {ends: [w, one], capacity: 50}
+    b: {ends: [w, two], capacity: 50}
+    c: {ends: [w, s], capacity: 100}
+    d: {ends: [s, two], capacity: 100}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  both: {source: w, destination: [one, two], rate: 150, mode: combine}
+failures:
+  cuts: {links: '**', any: 1}
+questions:
+  q: {type: placement, demands: '**', failures: cuts}
+"""
+
+
+@pytest.fixture(scope="module")
+def cities(tmp_path_factory):
+    """The site views of two records with the same sites and other links."""
+    folder = tmp_path_factory.mktemp("cities")
+    fewer = "".join(line for line in CITY.splitlines(True) if "d: {" not in line)
+    views = []
+    for name, text in {"whole": CITY, "fewer": fewer}.items():
+        source, record = folder / f"{name}.yaml", folder / f"{name}.run.json"
+        source.write_text(text, encoding="utf-8")
+        netlab.run_jobs((netlab.ModelJob(name, source, record, workers=1),))
+        run = netlab.read_run(record)
+        explorer = RunExplorer(run)
+        listed = []
+        for offset in range(len(run["q"].cases)):
+            view = explorer.sites("q", offset, with_map=True)
+            view["map"]["outline"] = None
+            listed.append(view)
+        views.append(listed)
+    assert len(views[1][0]["map"]["routes"]) < len(views[0][0]["map"]["routes"])
+    return views
+
+
+def _play_marks(client, *plays):
+    return client[0](
+        "client_marks.mjs",
+        [{"views": views, "steps": steps} for views, steps in plays],
+    )
+
+
+def test_an_open_city_keeps_the_loss_that_has_no_single_site(client, cities):
+    view = cities[0][0]
+    (city,) = (city for city in view["cities"] if city["several"])
+    index = view["cities"].index(city)
+    sites = [site for site in view["sites"] if site["city"] == index]
+    assert Fraction(city["several"]["lost"]["exact"]) > 0
+    assert {site["delivery"] for site in sites} == {None}
+    (steps,) = _play_marks(
+        client,
+        ([view], [["present", 0], ["click", f"city:{index}"], ["width", 130]]),
+    )
+    (mark,), (closed,) = steps[0]["lost"], steps[2]["lost"]
+    assert mark["name"].startswith("city\n") and "at once" in mark["name"]
+    assert mark["radius"] == closed["radius"] > 0
+    assert "to several of its sites at once" in steps[1]["facts"]
+
+
+def test_a_selection_belongs_to_a_part_of_one_record(client, cities):
+    whole, fewer = cities
+    last = len(whole[0]["map"]["routes"]) - 1
+    # A bounded view of the next case leaves out the first site and its lines.
+    less = json.loads(json.dumps(whole[1]))
+    del less["sites"][0]
+    less["lines"] = [
+        {**line, "ends": [end - 1 for end in line["ends"]]}
+        for line in less["lines"]
+        if 0 not in line["ends"]
+    ]
+    views = [whole[0], fewer[0], less]
+    kept = [site["name"] for site in whole[0]["sites"]][2]
+    line = less["lines"][0]
+    pair = " ↔ ".join(less["sites"][end]["name"] for end in line["ends"])
+    route, first, site, joined, demand, edited = _play_marks(
+        client,
+        (views, [["show", 0, "A"], ["click", f"route:{last}"], ["show", 1, "B"]]),
+        (views, [["show", 0, "A"], ["click", "route:0"], ["show", 1, "B"]]),
+        (views, [["show", 0, "A"], ["choose", kept], ["show", 2, "A"]]),
+        (views, [["show", 0, "A"], ["choose", pair], ["show", 2, "A"]]),
+        (views, [["show", 0, "A"], ["demand", 0], ["show", 1, "B"]]),
+        (views, [["present", 0], ["click", "route:0"], ["present", 1]]),
+    )
+    for steps in (route, first, edited):
+        assert steps[1]["facts"] != steps[0]["facts"]
+    for steps in (route, first, demand, edited):
+        assert steps[2]["facts"].startswith(fewer[0]["text"][0])
+        assert steps[2]["picked"] == [] and not steps[2]["waiting"]
+    assert site[1]["picked"] == site[2]["picked"] == [kept]
+    assert joined[1]["facts"].startswith(pair) and joined[2]["facts"].startswith(pair)
 
 
 def test_a_drawing_shown_in_full_stands_above_the_closed_site_map(played):

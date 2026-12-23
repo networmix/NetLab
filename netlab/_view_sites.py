@@ -84,13 +84,15 @@ def _keep(items: Collection[_T], limit: int, first: Collection[_T]) -> list[_T]:
 class Received:
     """What one case offered to each receiver and delivered there, each flow once.
 
-    ``spots`` are cities by their position, and sites outside every city. A
-    flow to more than one of them at once is in ``several`` alone.
+    ``spots`` are cities by their position, and sites outside every city. What
+    goes to several sites of a spot at once is also in ``within``. A flow to
+    several spots at once is in ``several`` alone.
     """
 
     def __init__(self) -> None:
         self.sites: dict[Site, Rates] = {}
         self.spots: dict[int | Site, Rates] = {}
+        self.within: dict[int | Site, Rates] = {}
         self.several: Rates = _NONE
 
     def add(self, sites: set[Site], spots: set[int | Site], rates: Rates) -> None:
@@ -103,6 +105,8 @@ class Received:
         if len(spots) == 1:
             (spot,) = spots
             self.spots[spot] = with_these(self.spots.get(spot, _NONE))
+            if len(sites) > 1:
+                self.within[spot] = with_these(self.within.get(spot, _NONE))
         else:
             self.several = with_these(self.several)
 
@@ -305,12 +309,21 @@ class SiteMap:
         }
 
     def _cities_view(self, received: Received | None, unit: str) -> list[dict]:
-        rates = {} if received is None else received.spots
-        views = [] if self._map is None else self._city_views
-        return [
-            {**view, **self._received_view(rates.get(index), unit, "city")}
-            for index, view in enumerate(views)
-        ]
+        cities = []
+        for index, view in enumerate([] if self._map is None else self._city_views):
+            rates = within = None
+            if received is not None:
+                rates, within = received.spots.get(index), received.within.get(index)
+            city = {**view, **self._received_view(rates, unit, "city")}
+            city["several"] = None
+            if within is not None:
+                city["several"] = delivery_view(*within, unit)
+                line = delivery_lines([city["several"]])[0]
+                city["text"].append(
+                    f"of these, to several of its sites at once: {line}"
+                )
+            cities.append(city)
+        return cities
 
     @staticmethod
     def _received_view(rates: Rates | None, unit: str, place: str) -> dict[str, Any]:

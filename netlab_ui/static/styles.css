@@ -337,6 +337,7 @@ a { color: var(--accent); }
 .site-place[data-state="down"] .site-dot { fill: var(--danger); stroke: var(--danger); }
 .site-place:is(:hover, [data-selected]) .site-dot { stroke: var(--accent); stroke-width: 3.5; }
 .site-lost { fill: var(--danger); fill-opacity: .2; stroke: var(--danger); stroke-opacity: .55; pointer-events: none; }
+.site-lost[data-key] { cursor: pointer; pointer-events: auto; }
 .site-loss { fill: none; stroke: var(--danger); stroke-width: 2; pointer-events: none; }
 .site-label {
   font: 550 11px system-ui, sans-serif;

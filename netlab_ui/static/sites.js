@@ -113,12 +113,16 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     element("div", { class: "site-tools" }, picker, ...zoom), canvas, legend, facts);
   // The case that a person asked for, and the one that the section shows; while they differ, it shows nothing.
   let view, wanted, loaded, request, selected, touched = false;
-  // What stays from case to case: the map of a run, and the sites that the selection and the camera belong to.
-  let known, drawn;
+  // What stays from case to case of one opened record: its map, the camera and the selection.
+  let known, drawn, numbered;
   let camera = { x: 0, y: 0, scale: 1 };
   // The part of the drawing that only moves with the camera, and what it was drawn for.
   let ground;
 
+  // A selected part is named by what it is. Cities and routes have only their number on one map.
+  const siteKey = site => `site:${JSON.stringify(site.ref)}`;
+  const lineKey = line => `line:${JSON.stringify(line.ends.map(i => view.sites[i].ref))}`;
+  const lossKey = item => `loss:${item.demand}`;
   const lineName = line => line.ends.map(i => view.sites[i].name).join(" ↔ ");
   const mapped = () => view.map.layout === "map";
 
@@ -133,10 +137,11 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   }
 
   function parts() {
-    const [kind, index] = selected?.split(":") ?? [];
-    return { site: kind === "site" ? view.sites[index] : null, line: kind === "line" ? view.lines[index] : null,
-      loss: kind === "loss" ? view.losses.items[index] : null, city: kind === "city" ? Number(index) : null,
-      route: kind === "route" ? Number(index) : null };
+    const kind = selected?.slice(0, selected.indexOf(":")), index = Number(selected?.slice(kind.length + 1));
+    const named = (of, items, key) => kind === of ? items?.find(item => key(item) === selected) : undefined;
+    return { site: named("site", view.sites, siteKey), line: named("line", view.lines, lineKey),
+      loss: named("loss", view.losses?.items, lossKey), city: kind === "city" ? index : null,
+      route: kind === "route" ? index : null };
   }
 
   function drawGround() {
@@ -187,28 +192,30 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     }
 
     // Losses lie under the lines, each where its demands go. One scale serves all cases of a run.
+    // What goes to several sites of an open city at once stays at the middle of the city.
     const receivers = marks.flatMap(mark => mark.open
-      ? mark.sites.map(i => [at[i], view.sites[i].delivery])
+      ? [...mark.sites.map(i => [at[i], view.sites[i].delivery]), [mark, view.cities[mark.city]?.several, mark.city]]
       : [[mark, view.cities[mark.city].delivery]]);
-    for (const [{ x, y }, delivery] of receivers) {
+    for (const [{ x, y }, delivery, city] of receivers) {
       const lost = delivery?.lost.approx;
       if (!lost) continue;
       const r = Math.max(3, 24 * Math.sqrt(lost / view.losses.scale.approx));
-      canvas.append(svgElement("circle", { class: "site-lost", cx: x, cy: y, r: r.toFixed(1) }));
+      const own = city == null ? null : view.cities[city];
+      canvas.append(svgElement("circle", { class: "site-lost", cx: x, cy: y, r: r.toFixed(1), "data-key": own && `city:${city}` },
+        ...(own ? [svgElement("title", {}, [own.name, ...own.text].join("\n"))] : [])));
     }
 
-    const lines = view.lines.map((line, i) => [line, i]).sort(([a], [b]) => worse[a.state] - worse[b.state]);
-    for (const [line, i] of lines) {
+    const { site: chosen, line: picked, loss } = parts();
+    for (const line of [...view.lines].sort((a, b) => worse[a.state] - worse[b.state])) {
       const [a, b] = line.ends.map(end => at[end]);
       // The map draws a connection between cities along its routes.
       if (line.routes.length || a.x === b.x && a.y === b.y) continue;
       const ends = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
-      canvas.append(svgElement("g", { class: "site-line", "data-key": `line:${i}`, "data-state": line.state,
-        "data-selected": selected === `line:${i}` ? "" : null },
+      canvas.append(svgElement("g", { class: "site-line", "data-key": lineKey(line), "data-state": line.state,
+        "data-selected": line === picked ? "" : null },
       svgElement("title", {}, [lineName(line), ...line.text].join("\n")),
       svgElement("line", { class: "site-hit", ...ends }), svgElement("line", { class: "site-wire", ...ends })));
     }
-    const { loss } = parts();
     if (loss) {
       const spot = name => at[view.sites.findIndex(site => site.name === name)];
       for (const a of loss.from.map(spot).filter(Boolean)) {
@@ -218,7 +225,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
         }
       }
     }
-    for (const mark of marks) drawMark(mark, at);
+    for (const mark of marks) drawMark(mark, at, chosen);
     // A break can be shorter than a pixel, so its middle has a mark of a fixed size.
     if (place) {
       for (const { name, paths, city } of view.breaks) {
@@ -247,12 +254,12 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     }
   }
 
-  function drawMark(mark, at) {
+  function drawMark(mark, at, chosen) {
     if (mark.open) {
       for (const i of mark.sites) {
         const site = view.sites[i], { x, y } = at[i];
-        canvas.append(svgElement("g", { class: "site-place", "data-key": `site:${i}`, "data-state": site.state,
-          "data-source": site.source, "data-selected": selected === `site:${i}` ? "" : null },
+        canvas.append(svgElement("g", { class: "site-place", "data-key": siteKey(site), "data-state": site.state,
+          "data-source": site.source, "data-selected": site === chosen ? "" : null },
         svgElement("title", {}, [site.name, ...site.text].join("\n")),
         svgElement("circle", { class: "site-dot", cx: x, cy: y, r: 5 })));
       }
@@ -293,11 +300,11 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     if (site) facts.replaceChildren(element("h3", {}, site.name), ...lines(site.text), objectRow(site));
     else if (line) facts.replaceChildren(element("h3", {}, lineName(line)), ...lines(line.text), objectRow(line));
     else if (city != null) {
-      const inside = view.sites.map((item, i) => ({ ...item, key: `site:${i}` })).filter(item => item.city === city);
+      const inside = view.sites.filter(item => item.city === city).map(item => ({ ...item, key: siteKey(item) }));
       facts.replaceChildren(element("h3", {}, view.cities[city].name), ...lines(view.cities[city].text), choices(inside));
     } else if (route != null) {
-      const over = view.lines.map((item, i) => ({ ...item, key: `line:${i}`, name: lineName(item) }))
-        .filter(item => item.routes.includes(route));
+      const over = view.lines.filter(item => item.routes.includes(route))
+        .map(item => ({ ...item, key: lineKey(item), name: lineName(item) }));
       facts.replaceChildren(element("h3", {}, "Shared route"), ...lines(routeText(route)), choices(over));
     } else facts.replaceChildren(...lines(view.text));
     const { omitted, losses } = view;
@@ -320,8 +327,8 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
         const show = element("button", { class: "object-link", type: "button", title: item.demand,
           "aria-pressed": String(item === loss) }, `${item.from.join(", ")} → ${item.to.join(", ")}`);
         show.addEventListener("click", () => {
-          select(item === loss ? null : `loss:${i}`);
-          facts.querySelectorAll("ol button")[i]?.focus({ preventScroll: true });
+          select(item === loss ? null : lossKey(item));
+          facts.querySelector(".site-losses")?.querySelectorAll("button")[i]?.focus({ preventScroll: true });
         });
         return element("li", {}, show, element("span", { class: "value" },
           [` ${item.text}`, ...(item.cause ? [item.cause] : [])].join(" · ")));
@@ -361,18 +368,25 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     canvas.setAttribute("aria-label", "Network by site");
   }
 
-  function fill(next) {
-    const names = JSON.stringify(next.sites.map(site => site.name)), same = names === drawn;
-    drawn = names;
+  // Another network starts afresh. In the same one, a part stays selected if the next view still has it.
+  function fill(next, network) {
+    if (network !== drawn) {
+      camera = { x: 0, y: 0, scale: 1 };
+      selected = undefined;
+    } else if (next.map !== numbered && /^(city|route):/.test(selected)) {
+      selected = undefined;
+    }
+    drawn = network;
+    numbered = next.map;
     view = next;
-    if (!same) camera = { x: 0, y: 0, scale: 1 };
-    if (!same || selected?.startsWith("loss:")) selected = undefined;
+    const { site, line, city, route } = parts();
+    if (!site && !line && city == null && route == null) selected = undefined;
     const reached = item => item.state !== "up" ? ` · ${item.text[0]}` : "";
     picker.replaceChildren(element("option", { value: "" }, "Choose a site or a connection"),
-      element("optgroup", { label: "Sites" }, ...view.sites.map((site, i) =>
-        element("option", { value: `site:${i}` }, site.name + reached(site)))),
-      element("optgroup", { label: "Connections" }, ...view.lines.map((line, i) =>
-        element("option", { value: `line:${i}` }, lineName(line) + reached(line)))));
+      element("optgroup", { label: "Sites" }, ...view.sites.map(site =>
+        element("option", { value: siteKey(site) }, site.name + reached(site)))),
+      element("optgroup", { label: "Connections" }, ...view.lines.map(line =>
+        element("option", { value: lineKey(line) }, lineName(line) + reached(line)))));
     explain();
     canvas.setAttribute("aria-label", ["Network by site", ...view.text].join(". "));
     select(selected);
@@ -394,7 +408,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
       loaded = key;
       known = { row: target.row, map: map ?? next.map };
       message.hidden = true;
-      fill({ ...next, map: known.map });
+      fill({ ...next, map: known.map }, target.row);
     } catch (error) {
       if (operation.signal.aborted) return;
       message.replaceChildren(error.message, issueDetails(error.issues));
@@ -448,7 +462,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     // Shows a network that is already read, before any case.
     present(next, leads) {
       lead(leads);
-      fill(next);
+      fill(next, JSON.stringify(next.sites.map(site => site.ref)));
     },
     clear() {
       request?.abort();

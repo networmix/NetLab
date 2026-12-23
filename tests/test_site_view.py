@@ -202,6 +202,7 @@ def test_the_losses_of_all_receivers_add_up_to_the_loss_of_the_case(receivers):
         assert sum(cities.values()) + several == total
         assert sum(sites.values()) + several == total
         assert cities["city"] == sites["city/one"] + sites["city/two"]
+        assert {city["several"] for city in view["cities"]} == {None}
         assert Fraction(view["losses"]["delivery"]["lost"]["exact"]) == total
         most.append(max(cities.values()))
     assert max(most) == 40
@@ -267,3 +268,23 @@ def test_a_loss_at_several_cities_alone_has_no_place(tmp_path):
     assert view["text"][1] == (
         "demands to several cities at once: delivered 1000 of 1100 Gb/s (lost 9%)"
     )
+
+
+def test_a_city_keeps_what_goes_to_several_of_its_sites_at_once(tmp_path):
+    source, path = tmp_path / "both.yaml", tmp_path / "both.run.json"
+    text = RECEIVERS.replace("[two, t], rate: 8", "[one, two], rate: 1100")
+    source.write_text(text, encoding="utf-8")
+    run_jobs((ModelJob("both", source, path, names="q", workers=1),))
+    explorer = RunExplorer(read_run(path))
+    for offset in range(5):
+        view = explorer.sites("q", offset)
+        (city,) = [city for city in view["cities"] if city["several"]]
+        apart, sites = city["several"], _amounts(view["sites"])
+        assert city["name"] == "city" and apart["offered"]["exact"] == "1100/1"
+        whole, shared = (
+            Fraction(item["lost"]["exact"]) for item in (city["delivery"], apart)
+        )
+        assert shared > 0
+        assert whole == shared + sites["city/one"] + sites["city/two"]
+        assert city["text"][1].startswith("of these, to several of its sites at once")
+        assert view["losses"]["several"] is None
