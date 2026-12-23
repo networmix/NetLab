@@ -70,6 +70,11 @@ def _changed_run() -> WorkspaceError:
     )
 
 
+class _ScreenSelectionChanged(WorkspaceError):
+    def __init__(self) -> None:
+        super().__init__("Records changed", code="conflict", status=409)
+
+
 def _busy() -> WorkspaceError:
     return WorkspaceError(
         "A workspace operation is in progress.", code="busy", status=409
@@ -373,6 +378,7 @@ class Workspace:
         self._screen_plan: dict | None = None
         # The person opened records after the last run, so the study is of them.
         self._screen_opened = False
+        self._screen_selection = 0
         self._screen_current: _ScreenState | None = None
         self._screen_previous: _ScreenState | None = None
         self._screen_rows: dict[Artifact, dict] = {}
@@ -533,6 +539,8 @@ class Workspace:
     def _wait_for_case_reader(
         self, inspection: _Inspection, abandoned: Callable[[], bool] | None
     ) -> None:
+        if not self._waiting_cases and self._reader.acquire(False):
+            return
         self._waiting_cases.append(inspection)
         try:
             while True:
@@ -637,6 +645,7 @@ class Workspace:
         *,
         case_check: Callable[[], None] | None = None,
         abandoned: Callable[[], bool] | None = None,
+        remember_open: bool = False,
     ):
         """Give the reader of one record, checked before and after its use."""
         from ._inspection import RunReader
@@ -660,6 +669,7 @@ class Workspace:
                         ).for_file(artifact.path)
                     session = self._run_session
                 key = project, artifact
+                completed = False
                 try:
                     if session is None or session.key != key:
                         self._close_run_reader()
@@ -683,11 +693,18 @@ class Workspace:
                     if revision is not None and session.revision != revision:
                         raise _changed_run().for_file(artifact.path)
                     yield session
+                    completed = True
                 finally:
                     with self._changed:
                         self._check_run_grant(project, job)
                         self._check_artifact(project, artifact, run=True)
-                _check_cancelled(stop)
+                        if completed:
+                            _check_cancelled(stop)
+                            if remember_open:
+                                assert session is not None
+                                self._remember_opened_run(
+                                    path, parent, session.summary, session.revision
+                                )
             except WorkspaceError as error:
                 if error.status != 400:
                     self._close_run_reader()
@@ -727,12 +744,9 @@ class Workspace:
                 entry.relative,
                 parent,
                 cancellation=request.get("operation"),
-            ) as session:
-                opened = session.summary, session.revision
-            with self._changed:
-                if project is not self._project:
-                    raise _unknown("file")
-                self._remember_opened_run(entry.relative, parent, *opened)
+                remember_open=True,
+            ):
+                pass
         return self.project_view()
 
     def _remember_opened_run(
@@ -758,6 +772,13 @@ class Workspace:
         key = key or token_urlsafe()
         if key not in self._rows and len(self._rows) >= MAX_ROWS:
             raise WorkspaceError("Too many open run records.")
+        opened = key not in self._job_rows()
+        if (
+            key not in self._rows
+            or self._screen_plan is not None
+            or opened != self._screen_opened
+        ):
+            self._screen_selection += 1
         self._rows[key] = _Row(
             path,
             summary["row"] or path[-1],
@@ -767,7 +788,7 @@ class Workspace:
             parent,
         )
         self._screen_plan = None
-        self._screen_opened = key not in self._job_rows()
+        self._screen_opened = opened
 
     def _job_rows(self) -> set[str]:
         job = self._job
@@ -861,7 +882,16 @@ class Workspace:
             request = check_screen_request(action, body)
         except ValueError as error:
             raise WorkspaceError(str(error)) from error
-        _check_cancelled(abandoned=abandoned)
+        while True:
+            try:
+                return self._screen_answer(action, request, abandoned)
+            except _ScreenSelectionChanged:
+                if request.get("snapshot") is not None:
+                    raise
+
+    def _screen_answer(
+        self, action: str, request: dict, abandoned: Callable[[], bool] | None
+    ) -> dict:
         revision = request["ref"]["record_revision"] if action == "case" else None
         while True:
             with self._changed, self._progress:
@@ -869,6 +899,7 @@ class Workspace:
                 job = self._job
                 screen_plan = self._screen_plan
                 previous = self._screen_previous
+                selection = self._screen_selection
                 if (
                     previous is not None
                     and request.get("snapshot") == previous.snapshot
@@ -894,11 +925,15 @@ class Workspace:
 
         def check_current() -> None:
             if project is not self._project or (
-                previous is not self._screen_previous
-                if archived
-                else screen_plan is not self._screen_plan or job is not self._job
+                archived and previous is not self._screen_previous
             ):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
+            if not archived and (
+                screen_plan is not self._screen_plan
+                or job is not self._job
+                or selection != self._screen_selection
+            ):
+                raise _ScreenSelectionChanged()
 
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from json import dumps, loads
 from threading import Event
 from unittest.mock import Mock
@@ -422,6 +423,61 @@ def test_queued_case_rechecks_snapshot_after_start(saved_run, readers, monkeypat
             assert error.value.code == "conflict"
         (reader,) = readers
         assert reader.closed
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_queued_case_rechecks_open_record_set(saved_run, readers, monkeypatch, pinned):
+    second = saved_run.parent / "second"
+    second.mkdir()
+    example = make_example("shared", second)
+    other = replace(
+        example.jobs[0], row="other", output=saved_run.with_name("other.run.json")
+    )
+    run_jobs((other,), inputs=example.inputs)
+    workspace = service.open_workspace(saved_run.parent)
+    opening, queued, release = Event(), Event(), Event()
+    read_record = _inspection.RunReader.open
+    wait_for_case = workspace._wait_for_case_reader
+
+    def open_record(reader, artifact, **options):
+        record = read_record(reader, artifact, **options)
+        if artifact.path == other.output:
+            opening.set()
+            assert release.wait(10)
+        return record
+
+    def wait(*args):
+        queued.set()
+        wait_for_case(*args)
+
+    monkeypatch.setattr(_inspection.RunReader, "open", open_record)
+    monkeypatch.setattr(workspace, "_wait_for_case_reader", wait)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        workspace.open_file({"id": files[saved_run.name]})
+        request = case_request(workspace)
+        if not pinned:
+            request.pop("snapshot")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            opened = pool.submit(workspace.open_file, {"id": files[other.output.name]})
+            try:
+                assert opening.wait(10)
+                pending = pool.submit(workspace.screen_case, request)
+                assert queued.wait(10)
+            finally:
+                release.set()
+            assert len(opened.result(10)["rows"]) == 2
+            if pinned:
+                with pytest.raises(WorkspaceError) as error:
+                    pending.result(10)
+                assert error.value.code == "conflict"
+            else:
+                reply = pending.result(10)
+                assert reply["ref"] == request["ref"]
+                assert reply["progress"]["total"] == 2
+                assert len(workspace._screen_current.expected) == 2
     finally:
         workspace.close()
 

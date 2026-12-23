@@ -180,6 +180,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile = self.connection.makefile("wb")
         self._started = False
 
+    def finish(self) -> None:
+        try:
+            super().finish()
+        except OSError:
+            # A disconnected peer may reject the buffered response on close.
+            self.rfile.close()
+
     def log_message(self, format: str, *args: Any) -> None:
         # Request targets and unexpected client data are never written to logs.
         pass
@@ -398,14 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "screen_study":
                 self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
             elif action == "screen_case":
-                try:
-                    result = workspace.screen_case(body, abandoned=self._client_left)
-                except WorkspaceError:
-                    if self._client_left():
-                        return
-                    raise
-                if not self._client_left():
-                    self._json(200, result)
+                result = workspace.screen_case(body, abandoned=self._client_left)
+                self._json(200, result)
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:

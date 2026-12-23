@@ -12,7 +12,7 @@ from contextlib import nullcontext
 from importlib.resources import files
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
-from socket import socket, socketpair
+from socket import SHUT_WR, socket, socketpair
 from subprocess import PIPE, Popen
 from types import SimpleNamespace
 from typing import cast
@@ -151,7 +151,8 @@ def post(service, path, body=b"{}", origin=ORIGIN, content_type="application/jso
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
-def test_case_notices_when_its_client_leaves(service, cancelled):
+@pytest.mark.parametrize("can_read", [False, True])
+def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read):
     entered, peer_closed = threading.Event(), threading.Event()
     observed = []
 
@@ -185,9 +186,16 @@ def test_case_notices_when_its_client_leaves(service, cancelled):
             )
             assert entered.wait(10)
         finally:
-            peer.close()
+            if can_read:
+                peer.shutdown(SHUT_WR)
+            else:
+                peer.close()
             peer_closed.set()
         handler.result(10)
+        if can_read:
+            peer.settimeout(10)
+            response = peer.recv(4096)
+            assert response.split(b" ", 2)[1] == (b"409" if cancelled else b"200")
     assert observed == [False, True]
 
 

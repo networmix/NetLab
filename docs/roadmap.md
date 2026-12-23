@@ -58,6 +58,11 @@ available until its row says so.
 
 Not scheduled. One entry per item: what it is, and why it is not scheduled or what would make it worth doing.
 
+- **Case in two tabs on different records.** Opening facts and then the map
+  can make the single reader open one record twice when another tab's facts
+  run between the two requests. Measure two tabs opening different portfolio
+  records together. Keep the early facts and bound how long another tab waits
+  while testing a way to reuse the open record for the map.
 - **Large models on real geography**. Exercise geography generation from Census and road data
   on large models. Retain the inputs for reproducible failure and path analyses on a real
   backbone. Small saved graphs do not exercise this path. The full run needs the data and
