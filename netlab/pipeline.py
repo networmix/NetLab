@@ -547,6 +547,7 @@ def _build_document(
 
         return model, None, None, authored_places, {"trace": _trace_from_steps(build)}
     assert start_digest is not None and packages is not None
+    written_paths = _written_step_paths(binding)
     for index, (entry, trace) in enumerate(zip(recipe, build, strict=True)):
         parameters = entry[trace["name"]]
         inputs.extend(
@@ -556,6 +557,7 @@ def _build_document(
                 "parameter": parameter,
                 "path": str(parameters[parameter]),
                 "sha256": digest,
+                **_written_path_fact(written_paths, index, parameter),
             }
             for parameter, digest in trace["input_digests"].items()
         )
@@ -656,7 +658,14 @@ def _declared_files(job: ModelJob) -> list[_Fact]:
             facts.append(
                 {
                     key: value
-                    for key in ("kind", "path", "step", "parameter", "sha256")
+                    for key in (
+                        "kind",
+                        "path",
+                        "step",
+                        "parameter",
+                        "sha256",
+                        "written_path",
+                    )
                     if isinstance(value := supplied.get(key), (int, str))
                 }
             )
@@ -671,6 +680,23 @@ def _declared_files(job: ModelJob) -> list[_Fact]:
 
 def _fact_path(fact: Mapping[str, str | int | None]) -> Path:
     return Path(cast(str, fact["path"]))
+
+
+def _written_step_paths(binding: _Inputs | None) -> dict[tuple[int, str], str]:
+    return {
+        (cast(int, fact["step"]), cast(str, fact["parameter"])): cast(
+            str, fact["written_path"]
+        )
+        for fact in (() if binding is None else binding.files)
+        if fact["kind"] == "step" and "written_path" in fact
+    }
+
+
+def _written_path_fact(
+    paths: Mapping[tuple[int, str], str], index: int, parameter: str
+) -> dict[str, str]:
+    written = paths.get((index, parameter))
+    return {} if written is None else {"written_path": written}
 
 
 def _build_request(
@@ -721,7 +747,12 @@ def _build_request(
                 "sha256": file.sha256,
             }
             facts[:] = [recipe_file, *_declared_files(replace(job, recipe=()))]
-            job = replace(job, recipe=row.recipe, _document=file.document)
+            job = replace(
+                job,
+                recipe=row.recipe,
+                _document=file.document,
+                _written_step_paths=row._written_step_paths,
+            )
         else:
             job = replace(
                 job,
@@ -729,6 +760,7 @@ def _build_request(
                 recipe=row.recipe,
                 _document=row._document,
                 _study=row._study,
+                _written_step_paths=row._written_step_paths,
                 coordinates=row.coordinates or job.coordinates,
             )
             if job._study is not None:
@@ -759,6 +791,7 @@ def _build_request(
         return job, None
     steps = builtin_steps() if defined is None else defined
     document = job._document
+    written_paths = job._written_step_paths or _written_step_paths(job._inputs)
 
     def reference(index: int, parameter: str, path: str | Path) -> str:
         relative = Path(path)
@@ -768,6 +801,7 @@ def _build_request(
             "step": index,
             "parameter": parameter,
             "path": str(relative),
+            **_written_path_fact(written_paths, index, parameter),
         }
         references.append(source)
         facts.append(source)

@@ -883,6 +883,12 @@ def _check_build_inputs(
     for index, item in enumerate(checked):
         if not _text_keys(item):
             raise ValueError(f"build.input_files[{index}] must have text-only keys")
+        if "written_path" in item and (
+            item["kind"] != "step"
+            or not _input_name(item["written_path"])
+            or "\0" in item["written_path"]
+        ):
+            raise ValueError(f"build.input_files[{index}] has an invalid written_path")
         if item["kind"] != "step":
             continue
         step, parameter = item.get("step"), item.get("parameter")

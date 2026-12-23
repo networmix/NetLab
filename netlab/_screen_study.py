@@ -9,7 +9,6 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
-from os.path import dirname, isabs, normpath, relpath
 from statistics import median
 from typing import Any, NoReturn
 
@@ -170,7 +169,10 @@ def _check_declared_sources(
         )
     ):
         return
-    inputs: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
+    paths: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
+    written_paths: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
+    step_versions: dict[tuple, dict[str, Mapping[str, Any]]] = defaultdict(dict)
+    legacy_versions: dict[tuple, dict[str, Mapping[str, Any]]] = defaultdict(dict)
     for row in records:
         if row["identity"]["kind"] != "study":
             _require_study_receipts(
@@ -187,25 +189,50 @@ def _check_declared_sources(
                 row,
                 "come from different versions or sources of a declared study",
             )
-        base = dirname(source["path"])
         for fact in row["identity"]["inputs"]:
-            path = fact["path"]
-            # A mixed pair of path forms lacks a shared recorded base.
-            relative = (
-                relpath(path, base) if isabs(path) == isabs(base) else normpath(path)
-            )
-            key = (
+            path, digest = fact["path"], fact["sha256"]
+            slot = (
                 fact["kind"],
                 fact.get("step"),
                 fact.get("parameter"),
                 fact.get("input"),
-                relative,
             )
-            previous_sha, previous_row = inputs.setdefault(key, (fact["sha256"], row))
-            if previous_sha != fact["sha256"]:
+            previous_sha, previous_row = paths.setdefault((*slot, path), (digest, row))
+            if previous_sha != digest:
                 _require_study_receipts(
-                    previous_row, row, f"have different sealed inputs at {relative!r}"
+                    previous_row, row, f"have different sealed inputs at {path!r}"
                 )
+            if fact["kind"] != "step":
+                continue
+
+            written = fact.get("written_path")
+            if written is not None:
+                previous_sha, previous_row = written_paths.setdefault(
+                    (*slot, written), (digest, row)
+                )
+                if previous_sha != digest:
+                    _require_study_receipts(
+                        previous_row,
+                        row,
+                        f"have different sealed inputs at {written!r}",
+                    )
+                versions = legacy_versions[slot]
+            else:
+                versions = step_versions[slot]
+
+            # At most the first two distinct digests are needed to find a mismatch.
+            for previous_sha, previous_row in versions.items():
+                if previous_sha != digest:
+                    _require_study_receipts(
+                        previous_row,
+                        row,
+                        "have different sealed step inputs at different paths "
+                        "and lack an original path needed to match them",
+                    )
+
+            step_versions[slot].setdefault(digest, row)
+            if written is None:
+                legacy_versions[slot].setdefault(digest, row)
 
 
 def check_screen_records(

@@ -244,7 +244,7 @@ def _expand(
     sources: dict,
     limit: int | None,
     owners: dict[str, _Path] | None,
-) -> tuple[dict, list]:
+) -> tuple[dict, list, dict[tuple[int, str], str]]:
     with _section_places(doc, (), sources):
         start = bind_sections({**root, "vars": values})
     introduced = set(cast(dict[str, object], start.get("vars", {})))
@@ -294,7 +294,10 @@ def _expand(
     with _section_places(doc, (), sources):
         build_model(start, **_row_limit(limit))
 
+    written_paths: dict[tuple[int, str], str] = {}
+
     def reference(index: int, key: str, value: str) -> str:
+        written_paths[index, key] = value
         target = Path(doc.place().source).parent / value
         try:
             return str(binding.require(target))
@@ -320,7 +323,8 @@ def _expand(
                 )
             ) from exc
 
-    return start, _map_recipe_files(entries, steps, reference)
+    resolved = _map_recipe_files(entries, steps, reference)
+    return start, resolved, written_paths
 
 
 def _settings(
@@ -758,6 +762,7 @@ def read_study_file(
                         "step": index,
                         "parameter": key,
                         "path": str(target),
+                        "written_path": arg,
                     }
                 )
             return arg
@@ -789,7 +794,6 @@ def read_study_file(
 
     source_settings = _report_record(cast(StudyReport, settings))
     sha = _digest(data)
-    study_path = str(binding.require(path))
 
     def rows() -> Iterator[ModelJob]:
         for number, choices in enumerate(product(*axes.values()), 1):
@@ -804,9 +808,9 @@ def read_study_file(
             row = f"{path.stem}-{number}" if axes else path.stem
             try:
                 if plain:
-                    start, entries = path, []
+                    start, entries, written_paths = path, [], {}
                 else:
-                    start, entries = _expand(
+                    start, entries, written_paths = _expand(
                         doc,
                         root,
                         recipe,
@@ -837,10 +841,11 @@ def read_study_file(
                 recipe=tuple(entries),
                 max_rows=max_rows,
                 _document=None if plain else doc,
+                _written_step_paths=written_paths,
                 _study=None
                 if plain
                 else {
-                    "path": study_path,
+                    "path": str(path),
                     "sha256": sha,
                     "settings": deepcopy(source_settings),
                     "coordinates": dict(coordinates),

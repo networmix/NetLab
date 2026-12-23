@@ -38,7 +38,8 @@ if TYPE_CHECKING:
     from .inputs import _Inputs
     from .study import StudyReport
 
-_SCHEMA = "netlab-plan/2"
+_SCHEMA = "netlab-plan/3"
+_LEGACY_SCHEMA = "netlab-plan/2"
 _JOB_FIELDS = (
     "row",
     "model",
@@ -445,7 +446,11 @@ def _file_facts(value: object) -> list[dict]:
         extras = {"results": ("input",), "step": ("step", "parameter")}
         if kind not in ("model", "library", "recipe", "results", "step", "study"):
             raise ValueError("unknown plan source kind")
-        item = _object(fact, ("kind", "path", "sha256", *extras.get(kind, ())))
+        item = _object(
+            fact,
+            ("kind", "path", "sha256", *extras.get(kind, ())),
+            ("written_path",) if kind == "step" else (),
+        )
         _path(item["path"])
         if item["sha256"] is not None and not _SOURCE_DIGEST(_text(item["sha256"])):
             raise ValueError("invalid source SHA-256")
@@ -453,6 +458,10 @@ def _file_facts(value: object) -> list[dict]:
             raise ValueError("invalid results slot")
         if kind == "step":
             _text(item["parameter"])
+            if "written_path" in item:
+                written = item["written_path"]
+                if type(written) is not str or not written or "\0" in written:
+                    raise ValueError("invalid written step path")
             if _integer(item["step"]) < 0:
                 raise ValueError("invalid step index")
     return facts
@@ -969,7 +978,7 @@ def read_plan(
             ),
             ("schema", "report", "rows", "receipts"),
         )
-        if data["schema"] != _SCHEMA:
+        if data["schema"] not in (_SCHEMA, _LEGACY_SCHEMA):
             raise ValueError("unsupported study plan schema")
         jobs = []
         unavailable = []

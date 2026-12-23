@@ -4,7 +4,9 @@ A declared study records which models, settings and claims you meant to
 compare. Before each solve it binds the row to its original files, coordinates,
 parameters, build trace and effective model digests. Publication adds the
 receipt. The run carries the effective model, including on a failed solve
-after successful preparation. Save the current `netlab-plan/2` schema. In the
+after successful preparation. New plans use `netlab-plan/3` and also retain
+the file paths written in study recipe steps after variable substitution.
+Saved `netlab-plan/2` plans remain readable. In the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line),
 the sole failure gives bandwidth availability areas of 0, 0 and 1.
 The bypass pair shows a gain of 1 in area and leaves the statistical claim

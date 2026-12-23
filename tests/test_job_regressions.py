@@ -753,7 +753,7 @@ def test_study_plan_does_not_take_model_from_solver_result(tmp_path, monkeypatch
     path = tmp_path / "plan.json"
     digest = write_plan(path, batch.study)
     plan = json.loads(path.read_bytes())
-    assert plan["schema"] == "netlab-plan/2"
+    assert plan["schema"] == "netlab-plan/3"
     assert set(plan["rows"][0]["effective"]) == {"sha256", "view_digest"}
     assert (
         read_plan(path, inputs=[DIAMOND], expected_sha256=digest).receipts

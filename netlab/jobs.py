@@ -104,6 +104,9 @@ class ModelJob:
     max_rows: int | None = None
     _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
     _study: dict | None = field(default=None, kw_only=True, repr=False)
+    _written_step_paths: Mapping[tuple[int, str], str] = field(
+        default_factory=dict, kw_only=True, repr=False
+    )
     _document: Any = field(default=None, kw_only=True, repr=False, compare=False)
     _inputs: _Inputs | None = field(
         default=None, kw_only=True, repr=False, compare=False

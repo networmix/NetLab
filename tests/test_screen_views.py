@@ -563,22 +563,46 @@ def test_study_compares_sealed_recipe_inputs_by_content(
         ):
             build_screen_study([first, changed], report=report)
 
-    (tmp_path / "second.yaml").write_text(part)
+    (tmp_path / "second.yaml").write_text(part.replace("rate: 10", "rate: 14"))
     source.write_text(
         model + "\nrecipe: [{add: {file: $src}}]\n"
-        "study: {vars: {src: [inputs.yaml, second.yaml]}}\n"
+        "study: {vars: {src: [./inputs.yaml, second.yaml]}}\n"
     )
     choices = [publish(source, i, f"choice-{i}") for i in range(2)]
+    for run, filename in zip(choices, ("./inputs.yaml", "second.yaml"), strict=True):
+        assert run.build["input_files"][0]["written_path"] == filename
+        assert run.build["input_files"][0]["path"] == str(tmp_path / filename)
     study = build_screen_study(choices)
     answer = study_view(study, selection={"question": "placed", "axis": "src"})
-    assert [row["key"] for row in answer["variants"]] == ["inputs.yaml", "second.yaml"]
+    assert [row["key"] for row in answer["variants"]] == [
+        "./inputs.yaml",
+        "second.yaml",
+    ]
     table = table_view(
         study,
-        selection={"question": "placed", "coordinates": {"src": ["inputs.yaml"]}},
+        selection={"question": "placed", "coordinates": {"src": ["./inputs.yaml"]}},
         table="cases",
         group_by=["kind"],
     )
     assert table["rows"]
+
+    first_summary, second_summary = [screen_summary(run) for run in choices]
+    second_summary["identity"]["inputs"][0].pop("written_path")
+    receipts = {
+        summary["row"]: summary["revision"]
+        for summary in (first_summary, second_summary)
+    }
+    for summaries in ([first_summary, second_summary], [second_summary, first_summary]):
+        with pytest.raises(
+            ScreenRecordConflict, match=r"lack an original path.*--plan"
+        ):
+            ScreenStudy.from_summaries(summaries)
+        assert (
+            ScreenStudy.from_summaries(summaries, plan_receipts=receipts).progress[
+                "ready"
+            ]
+            == 2
+        )
 
 
 def test_declared_set_requires_receipts_for_every_publication(
