@@ -344,3 +344,90 @@ def test_the_settled_delivery_is_what_netgraph_answers():
         lossy += between < before
         moved += between != after
     assert lossy > 10 and moved > 10
+
+
+def test_a_mesh_and_a_weight_vector_do_not_change_each_other():
+    # S reaches T over A or over B at one cost. rest takes the domain's vector, gold the mesh.
+    def square(entries):
+        return nm.build_model(
+            {
+                "units": {"time": "ms", "resolution": 1},
+                "network": {
+                    "nodes": {
+                        name: {
+                            "detection_time": 20,
+                            "fib_update_time": 50,
+                            "local_repair": True,
+                            "switchover": False,
+                        }
+                        for name in "SABT"
+                    },
+                    "links": {
+                        a + b: {"ends": [a, b], "capacity": 100, "delay": 1}
+                        for a, b in ("SA", "SB", "AT", "BT")
+                    },
+                },
+                "domains": {
+                    "net": {
+                        "nodes": "**",
+                        "spf_delay": 10,
+                        "controller_delay": 1000,
+                        "forwarding": {
+                            "routing": "shortest_paths",
+                            "admission": "none",
+                            "allocation": "weighted",
+                            "edge_weights": "w",
+                            "weights": {
+                                "w": {
+                                    "entries": [
+                                        {"router": "S", "link": link, "value": value}
+                                        for link, value in entries.items()
+                                    ]
+                                }
+                            },
+                        },
+                        "meshes": {
+                            "gold": {
+                                "demands": "gold",
+                                "count": 2,
+                                "routing": "centralized_te",
+                                "admission": "none",
+                            }
+                        },
+                    }
+                },
+                "demands": {
+                    "gold": {"source": "S", "destination": "T", "rate": 6},
+                    "rest": {"source": "S", "destination": "T", "rate": 8},
+                },
+                "failures": {"cut": {"links": "AT", "effect": "down"}},
+                "questions": {
+                    "timed": {
+                        "type": "loss_over_time",
+                        "demands": "**",
+                        "failures": "cut",
+                        "horizon": 40000,
+                    },
+                    "gold": {
+                        "type": "loss_over_time",
+                        "demands": "gold",
+                        "failures": "cut",
+                        "horizon": 40000,
+                    },
+                },
+            }
+        )
+
+    _, timed = answer(square({"SA": 3, "SB": 1}))
+    # The IGP moves the 6 of rest on A at 20 + 10 + 50, the controller all of gold at 31050.
+    losses = {name: loss.amount for name, loss in timed.lost_by_demand.items()}
+    assert losses == {"rest": 6 * 80, "gold": 6 * 31050}
+    # A gap in the vector stops the questions that use it, not the mesh.
+    gap = square({"SA": 3})
+    refused = run(gap, names="timed", workers=1)["timed"]
+    assert refused.status == "refused"
+    assert "router 'S' has weights but none for its next hop 'SB'" in str(
+        refused.issues
+    )
+    alone = run(gap, names="gold", workers=1)["gold"].time_studies[0].runs[-1]
+    assert alone.lost_by_demand["gold"].amount == 6 * 31050

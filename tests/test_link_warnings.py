@@ -9,7 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from netlab import ModelJob, read_run, run_jobs
+from netlab import (
+    ModelJob,
+    compare,
+    read_plan,
+    read_run,
+    readings,
+    run_jobs,
+    write_plan,
+)
 from netlab.run_record import _content_digest
 
 _MODEL = """network:
@@ -132,3 +140,45 @@ def test_recipe_warning_comes_from_final_model(tmp_path):
         output.write_text(json.dumps(valid))
         with pytest.raises(ValueError, match=r"provenance\.model\.warnings"):
             read_run(output)
+
+
+def test_saved_study_compares_rows_whose_models_have_warnings(tmp_path):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "q",
+        "axis": "design",
+        "baseline": "thin",
+    }
+    question = """demands: {d: {source: 'a[1]', destination: 'b[1]', rate: 16}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+questions: {q: {type: placement, demands: d}}
+"""
+    sources = {}
+    for design, capacity in (("thin", 10), ("wide", 20)):
+        sources[design] = tmp_path / f"{design}.yaml"
+        sources[design].write_text(
+            _MODEL.replace("capacity: 10", f"capacity: {capacity}") + question
+        )
+    jobs = [
+        ModelJob(
+            f"{design}-{seed}",
+            source,
+            tmp_path / f"{design}-{seed}.run.json",
+            coordinates={"design": design, "seed": seed},
+            workers=1,
+            **readings(report),
+        )
+        for design, source in sources.items()
+        for seed in (1, 2)
+    ]
+    files = list(sources.values())
+    batch = run_jobs(jobs, report=report, inputs=files)
+    digest = write_plan(tmp_path / "plan.json", batch.study)
+    plan = read_plan(tmp_path / "plan.json", inputs=files, expected_sha256=digest)
+    result = compare(plan, [job.output for job in jobs])
+    delivered = {
+        row: values["delivered"]["value"]["amount"]
+        for row, values in result["rows"].items()
+    }
+    assert delivered == {"thin-1": 10, "thin-2": 10, "wide-1": 16, "wide-2": 16}
+    assert all(len(read_run(job.output).warnings) == 1 for job in jobs)
