@@ -11,6 +11,7 @@ from dataclasses import replace
 from fractions import Fraction
 from importlib.metadata import version
 from math import ceil
+from pathlib import Path
 
 import netlab_model as nm
 import pytest
@@ -508,7 +509,12 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     healthy = document["answers"][0]["result"]["studies"][0]["cases"][0]
     del healthy["rows"], healthy["totals"]
     healthy.update(
-        scale=None, stop_reason="unbounded", bound=None, best_probe=None, history=[]
+        scale=None,
+        stop_reason="unbounded",
+        bound=None,
+        best_probe=None,
+        history=[],
+        selected_loads={"unavailable": "unbounded"},
     )
     outcome["expected"]["answer_sha256"] = fingerprint(document)
     del wire["content_sha256"]
@@ -1065,13 +1071,23 @@ def test_same_path_replacement_breaks_plan_binding_but_preserves_the_saved_run(
     assert read_run(old.output)["/send"].cases[1].delivered["d"].amount == 0
     script = """
 import sys
+sys.path[:0] = sys.argv[2:]
 from netlab import read_run
 run = read_run(sys.argv[1])
 assert run['/send'].cases[1].delivered['d'].amount == 0
 assert not {'ngraph.frontend', 'netlab_sim.frontend'} & sys.modules.keys()
 """
     opened = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", script, str(old.output)],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            script,
+            str(old.output),
+            str(Path(netlab.__file__).resolve().parents[1]),
+            str(Path(nm.__file__).resolve().parents[1]),
+        ],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -1222,8 +1238,6 @@ def test_scale_links_reject_an_intact_answer_from_another_run(tmp_path):
 
 
 def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
-    from ngraph import Outputs
-
     model = yaml.safe_load(DIAMOND.read_text())
     model["questions"].update(
         most={"type": "max_scale", "demands": "d", "resolution": 0.01},
@@ -1234,14 +1248,33 @@ def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
         model,
         tmp_path / "partial.json",
         names=("/scaled", "healthy"),
-        outputs=Outputs(loads=True),
         workers=1,
     )
-    result = run_jobs([job])[job.row]
-    assert result["healthy"].cases[0].delivered["d"].amount == 10
-    assert result["most"].issues[0]["rule"] == "unpublishable-output"
-    assert result["scaled"].missing_inputs == ("most",)
+    run_jobs([job])
     original = json.loads(job.output.read_text())
+    _, search, dependent = original["questions"]
+    search.update(
+        status="refused",
+        observation=None,
+        expected=None,
+        issues=[
+            {
+                "rule": "placement-refused",
+                "message": "The scale search could not run",
+                "elements": ["most"],
+                "places": [],
+                "missing_rule": None,
+            }
+        ],
+    )
+    dependent.update(
+        status="not_answered", observation=None, expected=None, missing_inputs=["most"]
+    )
+    published = replace(job, output=tmp_path / "refused.json")
+    _publish(published, original)
+    result = read_run(published.output)
+    assert result["healthy"].cases[0].delivered["d"].amount == 10
+    assert result["scaled"].missing_inputs == ("most",)
     wrong_missing = deepcopy(original)
     wrong_missing["questions"][-1]["missing_inputs"] = ["healthy"]
     job.output.write_text(json.dumps(wrong_missing))
@@ -1258,3 +1291,32 @@ def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
         job.output.write_text(json.dumps(damaged))
         with pytest.raises(ValueError, match="must match model order"):
             read_run(job.output)
+
+
+def test_explicit_scale_loads_at_the_best_placement(scale_job):
+    job = replace(scale_job, outputs=Outputs(loads=True))
+    run_jobs([job])
+    record = json.loads(job.output.read_text())
+    assert record["settings"]["outputs"]["loads"] is True
+    reopened = read_run(job.output)
+    healthy, limited = _cases(_answer(record, "none"))
+    assert healthy["scale"] == "5/2"
+    assert healthy["selected_loads"] == [
+        {
+            "scope": {"kind": "domain", "address": "net"},
+            "loads": {
+                "large": {"A": 6, "D": 0},
+                "small": {"A": 4, "D": 0},
+            },
+        },
+    ]
+    assert limited["scale"] is None
+    assert limited["selected_loads"]["unavailable"]
+    first, last = reopened["none"].cases
+    assert (
+        first.has_loads
+        and first.loads[("domain", "net")][("large", "A", None)].amount == 6
+    )
+    assert not last.has_loads
+    with pytest.raises(ValueError, match="no feasible scale"):
+        _ = last.loads
