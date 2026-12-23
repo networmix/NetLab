@@ -252,8 +252,8 @@ When switching runs, select the case yourself if either cause preview
 is incomplete. Automatic matching requires the full causes on both runs.
 
 **Network by site** draws the whole network with one mark for each site and
-the links between them. It opens by itself for a network too large to draw in
-full. The colors show what the case took down, and a circle shows how much the
+the links between them. It opens by itself above the topology for a network too
+large to draw in full, and otherwise is closed below it. The colors show what the case took down, and a circle shows how much the
 demands that end at a site lost. The list below names those demands, the
 greatest loss first, and a click draws one. Select a site or a line for its
 nodes or for the ends of its links, and choose one to open it in the topology

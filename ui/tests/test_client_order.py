@@ -160,3 +160,7 @@ def test_the_site_map_never_shows_one_case_beside_another(client):
         "fail": [True, False, False],
         "same": [True],
     }
+
+
+def test_a_drawing_shown_in_full_stands_above_the_closed_site_map(played):
+    assert played["case"]["leads"] is False

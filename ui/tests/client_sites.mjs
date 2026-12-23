@@ -17,6 +17,7 @@ async function played(steps) {
     signal: life.signal,
     read: (target, withMap) => { asked.push([target.row, target.offset, withMap]); return transport.request("/sites", { ...target, withMap }); },
     onSelect: ref => opened.push(ref),
+    stand() {},
   });
   const part = name => sites.root.querySelector(name);
   const seen = () => ({

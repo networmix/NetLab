@@ -307,8 +307,8 @@ export function mount(root, context) {
       cancelCasePage();
       selectObject(refKey(ref), trigger);
     },
+    stand: leads => leads ? diagrams.prepend(siteMap.root) : diagrams.append(siteMap.root),
   });
-  diagrams.prepend(siteMap.root);
   const legend = element("p", { class: "topology-legend case-muted" });
   diagrams.append(legend);
   let project;

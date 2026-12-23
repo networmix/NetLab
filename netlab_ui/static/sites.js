@@ -87,7 +87,9 @@ const path = ({ paths }) => paths.map(line => `M${line.join(" ")}`).join("");
 const closed = lines => lines.map(line => `M${line.join(" ")}Z`).join("");
 const worse = { up: 0, reduced: 1, down: 2 };
 
-export function createSiteMap({ signal, read, onSelect }) {
+// The section leads, open and above the drawing, when the drawing cannot show the whole network.
+// Otherwise it is closed below, so that the drawing keeps its place on a small screen. stand(leads) puts it there.
+export function createSiteMap({ signal, read, onSelect, stand }) {
   const canvas = svgElement("svg", { class: "site-canvas", role: "img", "aria-label": "Network by site" });
   const picker = element("select", { class: "object-picker", "aria-label": "Site or connection" });
   const facts = element("div", { class: "site-facts" });
@@ -400,6 +402,13 @@ export function createSiteMap({ signal, read, onSelect }) {
     }
   }
 
+  let leading;
+  function lead(leads) {
+    if (!touched) root.open = leads;
+    // Moving the section takes the focus from what is inside, so it moves only when it has to.
+    if (leading !== leads) stand(leading = leads);
+  }
+
   summary.addEventListener("click", () => { touched = true; });
   root.addEventListener("toggle", load);
   picker.addEventListener("change", () => select(picker.value || undefined));
@@ -428,16 +437,16 @@ export function createSiteMap({ signal, read, onSelect }) {
 
   return {
     root,
-    // Shows a case. The section opens by itself when asked, until the person opens or closes it.
-    show(target, open) {
+    // Shows a case. A leading section opens by itself, until the person opens or closes it.
+    show(target, leads) {
       wanted = target;
       if (loaded !== JSON.stringify(target)) empty();
-      if (!touched) root.open = open;
+      lead(leads);
       load();
     },
     // Shows a network that is already read, before any case.
-    present(next, open) {
-      if (!touched) root.open = open;
+    present(next, leads) {
+      lead(leads);
       fill(next);
     },
     clear() {

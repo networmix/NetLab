@@ -24,6 +24,11 @@ function explorer() {
   return { transport, context };
 }
 
+// Whether the site map stands before the drawing of a case, which is the one with a legend at its end.
+const mapLeads = () => {
+  const parts = main.querySelector(".case-diagrams").children;
+  return parts.indexOf(main.querySelector(".site-map")) < parts.indexOf(main.querySelector(".topology-legend"));
+};
 const shown = () => main.querySelector(".case-result").textContent;
 const picker = () => document.getElementById("case-selection");
 const atCase = ({ path }) => path === "/case";
@@ -35,7 +40,7 @@ async function pickedAgain() {
   picker().value = String(opened.ref.offset);
   change(picker());
   await transport.release();
-  return { shown: shown(), reads: transport.sent.filter(path => path === "/case").length };
+  return { shown: shown(), leads: mapLeads(), reads: transport.sent.filter(path => path === "/case").length };
 }
 
 // A person picks the run that the page is already opening.

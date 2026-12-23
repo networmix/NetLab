@@ -133,8 +133,9 @@ export function createPreview({ button, signal, reveal }) {
   const questionsBar = element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions);
   const groupLists = element("div");
   changes.append(selection, leadingRoute, frameBar, groupLists, diagrams, objectDetails, totals, coverage, comparison);
-  const siteMap = createSiteMap({ signal, onSelect: openObject });
-  const content = element("div", { hidden: "" }, siteMap.root, searchTools, changes, questionsBar);
+  const siteMap = createSiteMap({ signal, onSelect: openObject,
+    stand: leads => leads ? searchTools.before(siteMap.root) : diagrams.after(siteMap.root) });
+  const content = element("div", { hidden: "" }, searchTools, changes, questionsBar);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" }, title, waiting, content);
   const scene = mountTopology(diagrams, {
     owner: root, groupLists,
