@@ -10,6 +10,8 @@
   can include rows retained from an earlier version of its source.
 - **Loss that was not recorded**. A time run whose load series says `"loss": null`
   opens with its places of loss unknown. Before, reading them raised a `TypeError`.
+- **Cases in several browser tabs**. A case waits for its turn when another tab is
+  opening one. Before, the second tab showed an error.
 
 ## [0.10.0] - 2026-12-23
 
