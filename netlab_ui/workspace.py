@@ -302,6 +302,7 @@ class _Job:
     reason: str | None = None
     stop: Event = field(default_factory=Event)
     previous_rows: tuple[_Row, ...] = ()
+    screen_report: dict = field(default_factory=dict)
 
     def snapshot(self) -> dict:
         return {
@@ -364,6 +365,9 @@ class Workspace:
         self._selection: dict | None = None
         self._plan: dict | None = None
         self._plan_stamp: FileStamp | None = None
+        self._screen_plan: dict | None = None
+        self._screen_rows: dict[Artifact, dict] = {}
+        self._screen_reader: Thread | None = None
         self._verified_files: dict[Relative, FileStamp] = {}
         self._inspection: _Inspection | None = None
         self._cancelled_inspections: dict[str, None] = {}
@@ -392,6 +396,8 @@ class Workspace:
             self._entry_ids.clear()
             self._rows.clear()
             self._selection = self._plan = None
+            self._screen_plan = None
+            self._screen_rows.clear()
             self._plan_stamp = None
             self._verified_files.clear()
             self._pins.clear()
@@ -576,6 +582,7 @@ class Workspace:
                     assert self._plan is not None
                     self._remember_plan_stamp(artifact, result["revision"])
                     self._plan["summary"] = result["summary"]
+                    self._screen_plan = {"artifact": artifact, **result["screen"]}
             except WorkspaceError as error:
                 self._plan_error(project, plan_id, error)
                 raise
@@ -763,6 +770,207 @@ class Workspace:
     def run_summary(self, body: object) -> dict:
         request = _body(body, {"row_id"})
         return self._view_run(request["row_id"], "run_summary")
+
+    def _prepare_screen_rows(
+        self,
+        project: ProjectFiles,
+        entries: tuple[tuple[str, Artifact, str | None, str | None, dict], ...],
+    ) -> None:
+        from ._inspection import PROCESS_MEMORY
+
+        for name, artifact, revision, receipt, coordinates in entries:
+            with self._changed:
+                if self._closing.is_set() or project is not self._project:
+                    return
+                if artifact in self._screen_rows:
+                    continue
+            try:
+                row = inspect(
+                    "screen_summary",
+                    artifact,
+                    revision,
+                    receipt,
+                    closing=self._closing,
+                    seconds=60,
+                    memory=PROCESS_MEMORY,
+                )
+                if row["row"] != name:
+                    raise WorkspaceError(
+                        "Published row does not match the selected plan row."
+                    )
+            except (WorkspaceError, OSError) as error:
+                row = dict(
+                    row=name,
+                    coordinates=coordinates,
+                    revision=None,
+                    status="refused",
+                    issues=[
+                        dict(
+                            rule=getattr(error, "code", "record"),
+                            message=str(error),
+                            places=[],
+                        )
+                    ],
+                    warnings=[],
+                    questions=[],
+                    nodes=None,
+                    observations=[],
+                    cost=None,
+                )
+            with self._changed:
+                if self._closing.is_set() or project is not self._project:
+                    return
+                self._screen_rows[artifact] = row
+
+    def _screen_view(self, action: str, body: object) -> dict:
+        options = {
+            "study": {"snapshot", "axis", "metric", "limits", "limit", "focus"},
+            "table": {
+                "table",
+                "snapshot",
+                "filters",
+                "sort",
+                "group_by",
+                "pivot",
+                "value",
+                "cursor",
+                "limit",
+                "format",
+            },
+        }
+        request = _body(
+            body,
+            {"selection"},
+            options[action],
+        )
+        if not isinstance(request["selection"], dict):
+            raise WorkspaceError("Choose a screen selection object.")
+        with self._changed, self._progress:
+            project = self._project
+            job = self._job
+            screen_plan = self._screen_plan
+            report: dict = {}
+            entries = []
+            if screen_plan is not None:
+                self._check_artifact(project, screen_plan["artifact"])
+                report = dict(screen_plan["report"])
+                report["title"] = screen_plan["artifact"].path.parent.name
+                expected = tuple(name for name, *_ in screen_plan["records"])
+                report["coordinates"] = {
+                    name: coordinates
+                    for name, _, _, coordinates in screen_plan["records"]
+                }
+                for name, location, receipt, coordinates in screen_plan["records"]:
+                    path = Path(normpath(location))
+                    if not path.is_relative_to(project.path) or receipt is None:
+                        continue
+                    try:
+                        artifact = self._artifact(
+                            project, path.relative_to(project.path).parts
+                        )
+                    except (WorkspaceError, OSError):
+                        continue
+                    entries.append((name, artifact, None, receipt, coordinates))
+            else:
+                selected_job = job is not None and bool(job.rows)
+                if selected_job:
+                    report = dict(job.screen_report)
+                    expected = tuple(job.rows)
+                    opened = [
+                        self._rows[row["id"]]
+                        for row in job.rows.values()
+                        if row["id"] in self._rows
+                    ]
+                else:
+                    opened = list(self._rows.values())
+                    expected = tuple(dict.fromkeys(row.name for row in opened))
+                for row in opened:
+                    try:
+                        artifact = self._artifact(project, row.path)
+                    except (WorkspaceError, OSError):
+                        continue
+                    if artifact.parent == row.parent and row.revision is not None:
+                        entries.append(
+                            (
+                                row.name,
+                                artifact,
+                                row.revision,
+                                row.summary.get("content_sha256"),
+                                {},
+                            )
+                        )
+            if not self._screen_reader or not self._screen_reader.is_alive():
+                active = {entry[1] for entry in entries}
+                self._screen_rows = {
+                    key: value
+                    for key, value in self._screen_rows.items()
+                    if key in active
+                }
+                pending = tuple(
+                    entry for entry in entries if entry[1] not in self._screen_rows
+                )
+                if pending:
+                    thread = Thread(
+                        target=self._prepare_screen_rows,
+                        args=(project, pending),
+                        daemon=True,
+                    )
+                    thread.start()
+                    self._screen_reader = thread
+            summaries = {}
+            artifacts = {}
+            for name, artifact, revision, _, _ in entries:
+                if (row := self._screen_rows.get(artifact)) is not None:
+                    summaries[name] = (
+                        row
+                        if row["revision"] is not None
+                        else {
+                            **row,
+                            "revision": self._revision(
+                                artifact.relative, digest(repr(artifact.stamp).encode())
+                            ),
+                        }
+                    )
+                    if row["revision"] is not None:
+                        artifacts[row["revision"]] = (
+                            artifact,
+                            revision or row["_file_sha256"],
+                        )
+            reading = any(
+                artifact not in self._screen_rows for _, artifact, *_ in entries
+            )
+            running = reading or (
+                job is not None and job.status in {"running", "cancelling"}
+            )
+        reply = inspect(
+            "screen_view",
+            action,
+            request,
+            tuple(summaries.values()),
+            expected,
+            report,
+            running,
+            artifacts,
+            closing=self._closing,
+            seconds=COMPARE_SECONDS,
+            memory=COMPARE_MEMORY,
+        )
+        with self._changed:
+            if (
+                project is not self._project
+                or screen_plan is not self._screen_plan
+                or job is not self._job
+            ):
+                raise WorkspaceError("Records changed", code="conflict", status=409)
+            for artifact, _ in artifacts.values():
+                self._check_artifact(project, artifact, run=True)
+        return reply
+
+    def screen_study(self, body: object) -> dict:
+        return self._screen_view("study", body)
+
+    def screen_table(self, body: object) -> dict:
+        return self._screen_view("table", body)
 
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""
@@ -1385,9 +1593,22 @@ class Workspace:
                 for row in self._rows.values()
                 if row.parent is not None and row.revision is not None
             ),
+            screen_report={
+                key: (report or {})[key]
+                for key in (
+                    "metrics",
+                    "axis",
+                    "baseline",
+                    "placement",
+                    "failure_study",
+                    "bw_levels",
+                )
+                if key in (report or {})
+            },
         )
         self._rows.clear()
         self._selection = self._plan = None
+        self._screen_plan = None
         self._plan_stamp = None
         self._verified_files.clear()
         with self._progress:
@@ -1654,6 +1875,7 @@ class Workspace:
             "files_consistent": False,
             "independent_sha256_matched": None,
         }
+        self._screen_plan = None
         self._verified_files.clear()
 
     def _remember_plan_stamp(self, artifact: Artifact, revision: str) -> None:
@@ -1800,6 +2022,8 @@ class Workspace:
             self._progress.notify_all()
         if self._thread is not None:
             self._thread.join()
+        if self._screen_reader is not None:
+            self._screen_reader.join()
         with self._reader:
             self._close_run_reader()
             if project := getattr(self, "_project", None):

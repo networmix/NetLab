@@ -65,9 +65,9 @@ def _exact(value: float) -> Fraction:
     return Fraction(int(n), int(d))
 
 
-def _tails(
+def _portions(
     paths: list[PathObservation], references: Mapping[Hashable, float]
-) -> dict[str, float] | None:
+) -> list[tuple[Fraction, Fraction]] | None:
     # Exact ratios: a path at the reference cost has stretch exactly 1.
     portions = []
     for path in paths:
@@ -79,21 +79,47 @@ def _tails(
             (_exact(path.cost) / _exact(denominator), Fraction(str(path.delivered)))
         )
 
-    portions.sort()
-    total = sum((weight for _, weight in portions), Fraction())
-    if not total:
-        return None
-    targets = iter(
-        (("p50", total / 2), ("p95", total * 95 / 100), ("p99", total * 99 / 100))
-    )
-    target = next(targets, None)
+    return sorted(portions)
+
+
+def _quantiles(
+    portions: list[tuple[Fraction, Fraction]], targets: Iterable[tuple[str, Fraction]]
+) -> dict[str, Fraction]:
+    remaining = iter(targets)
+    target = next(remaining, None)
     out = {}
     seen = Fraction()
     for stretch, weight in portions:
         seen += weight
         while target is not None and seen >= target[1]:
-            out[target[0]] = float(stretch)
-            target = next(targets, None)
+            out[target[0]] = stretch
+            target = next(remaining, None)
+        if target is None:
+            break
+    return out
+
+
+def case_p99(
+    paths: Iterable[PathObservation], references: Mapping[Hashable, float]
+) -> Fraction | None:
+    """Return one case's exact 99th percentile over delivered volume."""
+    positive = _positive(paths)
+    portions = _portions(positive, references) if positive else None
+    if not portions:
+        return None
+    total = sum((weight for _, weight in portions), Fraction())
+    return _quantiles(portions, (("p99", total * 99 / 100),))["p99"]
+
+
+def _tails(
+    paths: list[PathObservation], references: Mapping[Hashable, float]
+) -> dict[str, float] | None:
+    portions = _portions(paths, references)
+    if not portions:
+        return None
+    total = sum((weight for _, weight in portions), Fraction())
+    targets = (("p50", total / 2), ("p95", total * 95 / 100), ("p99", total * 99 / 100))
+    out = {key: float(value) for key, value in _quantiles(portions, targets).items()}
     for name, bound in (("SLO_1_2", Fraction(6, 5)), ("SLO_1_5", Fraction(3, 2))):
         out[name] = float(
             sum(weight for stretch, weight in portions if stretch <= bound) / total
