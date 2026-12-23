@@ -9,8 +9,6 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
-from netlab_model import model_cost
-
 from ..run_record import priced_totals
 from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
@@ -253,6 +251,8 @@ def equipment_totals(record: Run) -> EquipmentTotals:
     totals = (record._record or {}).get("provenance", {}).get("equipment_totals")
     if totals is not None:
         return EquipmentTotals(**priced_totals(totals))
+    from netlab_model import model_cost
+
     cost = model_cost(record.model)
     return EquipmentTotals(Fraction(cost.capex), Fraction(cost.power))
 
