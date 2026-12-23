@@ -181,7 +181,7 @@ export function createPreview({ button, signal, reveal }) {
     layers.setAttribute("aria-pressed", String(layered));
     layers.textContent = layered ? "Back to map" : "Layers";
     key.replaceChildren(...drawingKey(view));
-    said.textContent = [...view.text, undrawnText(view)].filter(Boolean).join(" · ");
+    said.textContent = [...view.text, ...view.map.text ?? [], undrawnText(view)].filter(Boolean).join(" · ");
   }
 
   // The network with the places a person opened and the ends of the selected demand.

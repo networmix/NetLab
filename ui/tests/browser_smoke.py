@@ -1048,7 +1048,7 @@ physical:
   b: {attrs: {lat: 44, lon: -90}}
   c: {attrs: {lat: 36, lon: -90}}
   j: {attrs: {lat: 40, lon: -94}}
-  aj: {ends: [a, j]}
+  aj: {ends: [a, j], length: 1}
   jb: {ends: [j, b]}
   jc: {ends: [j, c]}
   ab: {ends: [a, b], segments: [aj, jb]}
@@ -1082,6 +1082,7 @@ def draft_map(browser: Browser, entrypoint: Path, root: Path) -> None:
         routes = graph.locator(".net-ground .net-route")
         expect(routes).to_have_count(3)
         expect(graph).to_contain_text("3 links · 4 sites and 3 connections between")
+        expect(graph).to_contain_text("1 elements are shorter than the distance")
 
         # A city opens; the one link between its sites is chosen without a list.
         graph.locator(".net-place", has_text="2 sites").click()

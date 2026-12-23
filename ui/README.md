@@ -219,10 +219,10 @@ between places on opposite sides of the globe has no estimate, because every way
 is as short. A line follows the route of its links, and a part that several
 links share is one line.
 
-**Network by site** in the editor draws the same map for a draft. The lines
-under it count the points with coordinates, estimated and without a place. They
-also name elements shorter than the distance between their ends, by their length
-or their delay, which often means a wrong unit.
+The editor draws the same map for a draft. The line under it counts the points
+with coordinates, estimated and without a place. It also counts the elements
+shorter than the distance between their ends, by their length or their delay,
+which often means a wrong unit.
 
 The viewer reuses a checked run within its session and verifies the file's exact
 bytes. A change on disk, even in JSON formatting alone, stops answers from that
