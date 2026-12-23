@@ -3,7 +3,6 @@ prune ui
 include ui/README.md
 include ui/editor/README.md
 include ui/editor/build.mjs
-include ui/tests/client_order.mjs ui/tests/client_page.mjs
 include ui/editor/deps.js
 include ui/editor/package.json
 include ui/editor/package-lock.json
