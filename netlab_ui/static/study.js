@@ -39,9 +39,9 @@ export function mount(outlet, context) {
     if (members?.of !== of) {
       members = unfolded && { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
     }
-    if (whole?.group !== unfolded?.key) whole = undefined;
+    if (whole?.of !== of) whole = undefined;
     draw(state, answer);
-    if (unfolded && whole?.of !== of) compose(state, answer, unfolded, of, signal);
+    if (unfolded && !whole) compose(state, answer, unfolded, of, signal);
   }
 
   // The whole group is read from the records, which can take a while, so the screen does not wait for it.
@@ -49,7 +49,7 @@ export function mount(outlet, context) {
     const added = await context.more("study", row.composition_query);
     if (signal.aborted) return;
     // Without an answer the next update asks again.
-    whole = { of: added && of, group: row.key, note: added?.failure_composition.note };
+    whole = { of: added && of, note: added?.failure_composition.note };
     draw(state, answer);
   }
 
@@ -64,18 +64,29 @@ export function mount(outlet, context) {
     const view = { state, answer, variants, base, selected, tone };
     const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
       : distribution?.series.length ? [curves(view), breakdown(view)] : [];
-    redraw(outlet, choices(view), progress(view), summary(view), claims(answer),
+    redraw(outlet, choices(view), progress(view), summary(view), claims(view),
       lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
       lower.length > 1 ? involved(view) : "",
       answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
         element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
   }
 
-  // What the author claimed of this study, with the verdict the answer gives.
-  function claims(answer) {
-    if (!answer.claims.length) return "";
-    return element("ul", { class: "study-claims", "aria-label": "Claims" },
-      ...answer.claims.map(item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`)));
+  // What the author claimed of this study, with the verdict the answer gives. A verdict waits for the rows of its
+  // variant and of the baseline. Claims with the same verdict for the same reason are one line that unfolds.
+  function claims({ answer, variants, base }) {
+    const complete = key => variants.some(item => same(item.key, key) && item.rows.ready === item.rows.total);
+    const given = answer.claims.filter(item => !answer.progress.running || complete(item.variant) && complete(base?.key));
+    if (!given.length) return "";
+    const lines = new Map();
+    for (const item of given) {
+      const key = JSON.stringify([item.conclusion, item.reason]);
+      lines.set(key, [...lines.get(key) ?? [], item]);
+    }
+    const line = item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`);
+    return element("ul", { class: "study-claims", "aria-label": "Claims" }, ...[...lines].map(([key, items]) => items.length === 1
+      ? line(items[0]) : element("li", {}, element("details", {}, element("summary", { "data-focus": `claims:${key}` },
+        element("strong", {}, `${items.length} claims`), ` ${[items[0].conclusion, items[0].reason].filter(Boolean).join(" · ")}`),
+      element("ul", {}, ...items.map(line))))));
   }
 
   // The question, the filters by an axis of a large study and nothing where there is nothing to choose.
@@ -107,7 +118,7 @@ export function mount(outlet, context) {
     const { ready, total, running } = answer.progress;
     const parts = [];
     if (ready < total) {
-      parts.push(element("p", { role: "status" }, `${ready} of ${total} rows ready${running ? ", the rest are being computed" : ""}`));
+      parts.push(element("p", { role: "status" }, `${ready} of ${total} rows ready${running ? " so far" : ""}`));
     }
     for (const [key, one, many] of [["issues", "problem", "problems"], ["warnings", "warning", "warnings"]]) {
       const found = variants.filter(item => item[key].length);

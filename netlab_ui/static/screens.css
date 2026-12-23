@@ -71,6 +71,7 @@
 .tables-missing summary { font-weight: 640; }
 .tables-missing ul { margin: 4px 0 0; padding-inline-start: 20px; }
 .study-claims { margin: 10px 0 0; padding: 0; list-style: none; }
+.study-claims summary { cursor: pointer; }
 .study-details { margin-block-start: 22px; }
 .study-details summary { cursor: pointer; }
 .study-details code { overflow-wrap: anywhere; }

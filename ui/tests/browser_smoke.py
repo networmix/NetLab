@@ -379,6 +379,12 @@ def open_disclosure(scope: Locator, name: str) -> Locator:
     return disclosure
 
 
+def press(control: Locator, key: str = "Enter") -> None:
+    """A key does not wait for its control to be enabled, as a click does."""
+    expect(control).to_be_enabled()
+    control.press(key)
+
+
 def directory_input(scope: Locator, name: str, root: Path) -> Path:
     path = scope.get_by_role("textbox", name=name, exact=True)
     expect(path).to_have_value(re.compile(rf"^{re.escape(str(root))}/"))
@@ -732,7 +738,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     old_id = validation.get_attribute("data-source-id")
     files = project_files(page)
     page.once("dialog", lambda dialog: dialog.accept())
-    files.get_by_role("button", name="trial.yaml", exact=True).press("Enter")
+    press(files.get_by_role("button", name="trial.yaml", exact=True))
     expect(validation).not_to_have_attribute("data-source-id", old_id or "")
     with page.expect_request("**/api/v1/preview"):
         held.pop(0).continue_()
@@ -784,7 +790,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
         )
 
     page.route("**/api/v1/jobs", refuse_run)
-    button("Run batch").press("Enter")
+    press(button("Run batch"))
     expect(
         panel.get_by_role("alert").filter(has_text="The selected source changed.")
     ).to_be_visible()
@@ -801,7 +807,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     trial_id = validation.get_attribute("data-source-id") or ""
     files = project_files(page)
     page.once("dialog", lambda dialog: dialog.accept())
-    files.get_by_role("button", name=duct.name, exact=True).press("Enter")
+    press(files.get_by_role("button", name=duct.name, exact=True))
     expect(validation).not_to_have_attribute("data-source-id", trial_id)
     hold_texts.clear()
     held.pop(0).continue_()
@@ -832,7 +838,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
     def check_preview() -> None:
         expect(validation).to_have_attribute("data-preview-state", "accepted")
 
-    button(files, model.name).press("Enter")
+    press(button(files, model.name))
     check_preview()
     files = project_files(page)
     files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
@@ -859,7 +865,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
         (local, batch, False),
     ):
         with page.expect_response("**/api/v1/preview") as preview:
-            changed.press("Space")
+            press(changed, "Space")
         assert preview.value.ok
         assert bool(preview.value.request.post_data_json["libraries"]) is selected
         expect(changed).to_be_checked(checked=selected)
@@ -873,7 +879,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
     with page.expect_response(
         lambda response: inspection_reply(response, "save", text=commented)
     ) as saved:
-        button(panel, "Save").press("Enter")
+        press(button(panel, "Save"))
     assert saved.value.ok and saved.value.request.post_data_json["libraries"] == []
 
     def refuse_job(route: Route) -> None:
@@ -886,7 +892,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
 
     page.route("**/api/v1/jobs", refuse_job)
     with page.expect_response("**/api/v1/jobs") as refused:
-        button(panel, "Run batch").press("Enter")
+        press(button(panel, "Run batch"))
     sent = {
         row["name"]: row["libraries"]
         for row in refused.value.request.post_data_json["rows"]
@@ -907,7 +913,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
     version = validation.get_attribute("data-draft-version") or ""
     record = button(project_files(page), publication.name)
     page.once("dialog", lambda dialog: dialog.dismiss())
-    record.press("Enter")
+    press(record)
     expect(editor).to_be_editable()
     expect(validation).to_have_attribute("data-draft-version", version)
 
@@ -919,7 +925,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
     page.route("**/api/v1/open", hold_open)
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_request("**/api/v1/open"):
-        record.press("Enter")
+        press(record)
     expect(editor).not_to_be_editable()
     held.pop().fulfill(
         status=409,
@@ -935,7 +941,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
 
     # Released once, the draft gives way to the record without a second question.
     page.once("dialog", lambda dialog: dialog.accept())
-    record.press("Enter")
+    press(record)
     settled(page)
     expect(page.get_by_role("main").get_by_role("heading", level=2).first).to_have_text(
         "No traffic is lost"
@@ -976,7 +982,7 @@ def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
             with page.expect_response(
                 lambda response: inspection_reply(response, "preview")
             ) as preview:
-                control.press(key)
+                press(control, key)
             assert preview.value.ok
             expect(status).to_have_attribute("data-preview-state", "accepted")
             return preview.value.request.post_data_json["text"]
@@ -1476,6 +1482,15 @@ questions:
   placed: {type: placement, demands: '*', failures: one, seed: 1, iterations: $draws}
 study:
   vars: {draws: [20, 1000000000, 30]}
+  metrics: [delivered, bac]
+  bw_levels: [0.5, 0.9]
+  baseline: {draws: 20}
+  significance: 0.05
+  family: per_metric
+  claims:
+    area: {variant: 1000000000, metric: bac.area, normalization: difference}
+    half: {variant: 1000000000, metric: bac.bw_at_50, normalization: difference}
+    ready: {variant: 30, metric: bac.area, normalization: difference}
 """
 
 # Two cuts at once among six pieces of three routes: 15 equal pairs. The pieces of one route
@@ -1535,7 +1550,7 @@ physical:
   north1: {}
   e1: {ends: [Denver, east1], length: 300}
   e2: {ends: [east1, east2], length: 300}
-  e3: {ends: [east2, Topeka], length: 300}
+  e3: {ends: [east2, Topeka], length: $last}
   n1: {ends: [Denver, north1], length: 400}
   n2: {ends: [north1, Omaha], length: 450}
   k1: {ends: [Topeka, Omaha], length: 270}
@@ -1559,10 +1574,13 @@ failures:
 questions:
   placed: {type: placement, demands: '*', failures: cut}
 study:
-  vars: {cap: [10, 40]}
+  vars:
+    design:
+      small: {cap: 10, last: 100}
+      large: {cap: 40, last: 300}
   metrics: [delivered, bac]
   bw_levels: [0.9]
-  baseline: {cap: 10}
+  baseline: {design: small}
 """
 
 
@@ -1917,6 +1935,11 @@ def running_study(page: Page) -> None:
         timeout=JOB_WAIT
     )
     panel.get_by_role("link", name="Open study", exact=True).click()
+    # No verdict stands on rows that are still to come.
+    main = page.get_by_role("main")
+    expect(main).to_contain_text("1 of 3 rows ready so far")
+    claims = main.get_by_role("list", name="Claims", exact=True)
+    expect(claims).to_have_count(0)
     page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
     cases = page.get_by_role("table", name="Cases", exact=True)
     rows = cases.locator("tbody").get_by_role("row")
@@ -1965,6 +1988,18 @@ def running_study(page: Page) -> None:
         expect(demand).to_have_attribute("aria-pressed", "true")
         expect(search).to_have_value("b")
 
+    # Claims without a verdict for one reason are one line, which has each of them.
+    page.goto(page.url.partition("#")[0] + "#/study", wait_until="domcontentloaded")
+    expect(claims.locator(":scope > li")).to_have_count(2)
+    common = claims.locator("summary")
+    expect(common).to_have_text(
+        "2 claims not established · Some planned pairs are unavailable in this selection."
+    )
+    common.click()
+    expect(claims.locator("details").get_by_role("listitem")).to_have_text(
+        [re.compile("^area .*0 of 1 pairs"), re.compile("^half .*0 of 1 pairs")]
+    )
+
 
 def grouped_failures(page: Page) -> None:
     """From a group of failures to its cases, to one of them on the map, and back."""
@@ -2005,6 +2040,18 @@ def grouped_failures(page: Page) -> None:
     held[0].abort()
     page.unroute("**/api/v1/screens/study", hold_composition)
     page.go_back()
+    expect(involved).to_contain_text("3 elements, 700 km, 3 failed")
+
+    # The same group of another variant has a length of its own, never the one read before.
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    held.clear()
+    page.route("**/api/v1/screens/study", hold_composition)
+    kinds.get_by_role("button", name=re.compile("^cut, large")).click()
+    expect(elements).to_contain_text("e3 · 300 km")
+    expect(involved).to_contain_text("Reading the whole group…")
+    expect(involved).not_to_contain_text("700 km")
+    held.pop().continue_()
+    page.unroute("**/api/v1/screens/study", hold_composition)
     expect(involved).to_contain_text("3 elements, 900 km, 3 failed")
 
     count = page.get_by_role("main").get_by_role("status").first

@@ -29,6 +29,9 @@
 - **Shares of several seeds**. A share of the probability is taken over all the
   selected records, so it no longer passes 100%. A variant that has both exact
   probabilities and draws shows them apart.
+- **Claims of a study**. A claim is judged on the screen once the rows of its
+  variant and of the baseline are read. Claims with the same verdict for the same
+  reason are one line that unfolds.
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
   the records it was made from once the run has ended.
