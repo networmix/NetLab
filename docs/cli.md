@@ -131,7 +131,7 @@ The `two_sets` question of `tests/data/models/backup_path.yaml` prints these lin
   two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
             healthy scale 1.25 · bottleneck not established
             nearest: M, out: 190 Gb/s of capacity allow 2.37
-            at 1.25: 100 must cross, 100 crosses
+            at 1.25: 100 must cross, 100 cross
             under mb-down: scale 1.12
             under mc-down: scale 1.25
 ```
@@ -149,7 +149,7 @@ site that stands in none. A corridor is all links between two places.
 | `66 Gb/s of capacity, 66.6016 needed at 1.11` | Traffic whose sources are all inside and whose destinations are all outside, or the reverse for `in`, needs more than the links carry. Both numbers are whole units of the answer's `quantum`, rounded as in a placement. With this quantum no routing delivers all of it, so a change of routing cannot help. |
 | `bottleneck not established` | No such boundary was found. The search joins places by spare capacity and does not try every group, so there can still be one. |
 | `nearest: M, out: 190 Gb/s of capacity allow 2.37` | The boundary found that is closest to its limit, and the last step of the search that it allows. Something else stops the network before it, such as the split over equal paths. |
-| `at 1.25: 100 must cross, 100 crosses` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
+| `at 1.25: 100 must cross, 100 cross` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
 
 A search that ends at `up_to` or fits every multiple names no bottleneck.
 

@@ -11,13 +11,21 @@ import pytest
 import yaml
 
 import netlab
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab._bottleneck import _places, bottleneck
 from netlab._map import labels
 from netlab._view_graph import Graph
 from netlab._view_sites import SiteMap, city_name
+from netlab._view_summary import _load_rows
 from netlab.topology import topology
-from netlab.views import ScreenStudy, screen_summary, study_view, summary_view
+from netlab.views import (
+    ScreenStudy,
+    comparison_report,
+    screen_summary,
+    study_view,
+    summary_text,
+    summary_view,
+)
 
 
 def _document(links, demands, *, resolution=0.5, routing="shortest_paths", **changes):
@@ -392,11 +400,29 @@ def test_places_are_those_of_the_map(change):
     assert len(names) == len(groups)
 
 
+_REPORT = {
+    "metrics": ["bac"],
+    "axis": "design",
+    "baseline": "old",
+    "placement": "placed",
+    "failure_study": "one",
+    "bw_levels": [0.9],
+}
+_CLAIMS = {
+    "claims": {
+        name: {"metric": "bac.area", "normalization": "difference", "variant": name}
+        for name in ("new", "same")
+    },
+    "family": "per_metric",
+    "significance": 0.05,
+}
+
+
 @pytest.fixture(scope="module")
-def studies(tmp_path_factory):
+def batch(tmp_path_factory):
     """Rows of two designs whose offers have equal medians and differ by seed."""
     folder = tmp_path_factory.mktemp("offers")
-    paths = {}
+    jobs = []
     for design, rates in (("old", (10, 20)), ("new", (20, 10)), ("same", (10, 20))):
         for seed, rate in enumerate(rates, 1):
             demand = {"source": "A", "destination": "B", "rate": rate}
@@ -410,26 +436,22 @@ def studies(tmp_path_factory):
             name = f"{design}-{seed}"
             source, path = folder / f"{name}.yaml", folder / f"{name}.run.json"
             source.write_text(yaml.safe_dump(document), encoding="utf-8")
-            job = ModelJob(
-                name,
-                source,
-                path,
-                workers=1,
-                coordinates={"design": design, "seed": seed},
+            jobs.append(
+                ModelJob(
+                    name,
+                    source,
+                    path,
+                    workers=1,
+                    coordinates={"design": design, "seed": seed},
+                    **readings(_REPORT | _CLAIMS),
+                )
             )
-            paths[name] = job, path
-    run_jobs(tuple(job for job, _ in paths.values()))
-    return {name: path for name, (_, path) in paths.items()}
+    return run_jobs(jobs, report=_REPORT | _CLAIMS)
 
 
-_REPORT = {
-    "metrics": ["bac"],
-    "axis": "design",
-    "baseline": "old",
-    "placement": "placed",
-    "failure_study": "one",
-    "bw_levels": [0.9],
-}
+@pytest.fixture(scope="module")
+def studies(batch):
+    return {job.row: job.output for job in batch.study.rows}
 
 
 def _study(studies, *names, **changes):
@@ -509,20 +531,75 @@ def test_a_pair_without_a_reading_leaves_the_comparison_unknown(studies):
 
 
 def test_a_claim_about_reliability_names_the_different_loads(studies):
-    claim = {"metric": "bac.area", "normalization": "difference"}
-    study = _study(
-        studies,
-        claims={
-            "new": claim | {"variant": "new"},
-            "same": claim | {"variant": "same"},
-        },
-        family="per_metric",
-        significance=0.05,
-    )
+    study = _study(studies, **_CLAIMS)
     new, same = study_view(study, selection={})["claims"]
     assert new["load_comparison"]["status"] == "different"
     assert "At different offered loads in 2 of 2 pairs: new 20 Gb/s" in new["text"]
     assert "offered load" not in same["text"]
+
+
+def test_a_comparison_shows_the_healthy_loads_and_where_they_differ(batch, studies):
+    plan = batch.study
+    result = compare(plan, batch)
+    from_files = compare(plan, list(studies.values()))
+    assert from_files["healthy_loads"] == result["healthy_loads"]
+    data = json.loads(json.dumps(comparison_report(result, plan=plan)))
+    assert [pair["offered_load"] for pair in data["pairs"]] == [
+        "different",
+        "different",
+        "same_total",
+        "same_total",
+    ]
+    assert data["rows"][0]["healthy_load"]["offered"]["exact"] == "10/1"
+    summary = data["summary"]
+    assert summary["load_comparison"]["pairs"] == {
+        "total": 4,
+        "different": 2,
+        "unknown": 0,
+    }
+    lines = summary_text(summary).splitlines()
+    assert lines[0].split() == ["median,", "2", "pairs", "old", "new", "same"]
+    assert lines[1].split("  ", 2)[1:] == [
+        "healthy offered and delivered, Gb/s",
+        "10 to 20  10 to 20  10 to 20",
+    ]
+    assert lines[2].startswith("  BAC ")
+    assert lines[4] == (
+        "  BAC and BW@: at different offered loads in 2 of 4 pairs: "
+        "old 10 Gb/s, new 20 Gb/s at seed=1"
+    )
+
+
+def test_a_compared_claim_names_the_loads_of_its_own_pairs(batch):
+    plan = batch.study
+    result = compare(plan, batch)
+    claims = summary_view(result, rows=plan.rows, report=plan.report)["claims"]
+    assert claims["new"]["load_comparison"]["status"] == "different"
+    assert claims["new"]["text"].endswith(
+        "; at different offered loads in 2 of 2 pairs: "
+        "old 10 Gb/s, new 20 Gb/s at seed=1"
+    )
+    assert "offered" not in claims["same"]["text"]
+
+
+def test_loads_in_a_table_show_a_missing_reading_and_a_shortfall():
+    def load(low, high, unit="Gb/s"):
+        return {
+            side: {"exact": f"{value}/1", "unit": unit}
+            for side, value in (("low", low), ("high", high))
+        }
+
+    short = {"offered": load(10, 20), "delivered": load(9, 20)}
+    missing = {"offered": None, "delivered": None}
+    assert _load_rows([short, missing]) == [
+        ["healthy offered, Gb/s", "10 to 20", "none"],
+        ["healthy delivered, Gb/s", "9 to 20", "none"],
+    ]
+    mixed = {"offered": load(1, 1, "Tb/s"), "delivered": load(1, 1, "Tb/s")}
+    whole = {"offered": load(10, 10), "delivered": load(10, 10)}
+    assert _load_rows([whole, mixed]) == [
+        ["healthy offered and delivered", "10 Gb/s", "1 Tb/s"]
+    ]
 
 
 def test_a_reopened_record_names_the_same_boundary(tmp_path):

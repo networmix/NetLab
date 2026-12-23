@@ -440,7 +440,7 @@ def bottleneck_lines(view: Mapping) -> list[str]:
         needed, *load = _in_order(map(amount, crossing), 6)
         lines.append(
             f"at {_number(amount(view['scale']))}: {needed} must cross"
-            + "".join(f", {text} crosses" for text in load)
+            + "".join(f", {text} cross" for text in load)
         )
     return lines
 
@@ -1067,12 +1067,68 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
     return text
 
 
+def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) -> dict:
+    """What each variant's rows offer and deliver with nothing failed."""
+    from ._offers import load_range
+
+    if "healthy_loads" not in result:
+        return {}
+    variants = []
+    for (_, variant), jobs in groups.items():
+        loads = [
+            load
+            for job in jobs
+            if (load := result["healthy_loads"][job.row]) is not None
+        ]
+        variants.append(
+            {
+                "variant": _coordinate(variant),
+                "count": len(loads),
+                "planned": len(jobs),
+                **{
+                    name: load_range([load[name] for load in loads])
+                    for name in ("offered", "delivered")
+                },
+            }
+        )
+    return {"healthy_load": variants}
+
+
+def _compared_offers(
+    result: Mapping,
+    plan: Iterable[ModelJob],
+    pairs: Iterable[tuple[str, str]],
+    report: StudyReport,
+) -> dict | None:
+    from ._offers import compare_offers
+
+    if "healthy_loads" not in result:
+        return None
+    axis = report.get("axis")
+    assert axis is not None
+    coordinates = {job.row: job.coordinates for job in plan}
+    loads = result["healthy_loads"]
+    return compare_offers(
+        (
+            {key: value for key, value in coordinates[pair[0]].items() if key != axis},
+            [
+                (
+                    coordinates[row][axis],
+                    None if loads[row] is None else loads[row]["offered"],
+                )
+                for row in pair
+            ],
+        )
+        for pair in pairs
+    )
+
+
 def comparison_summary(
     result: Mapping, *, rows: Iterable[ModelJob], report: StudyReport
 ) -> dict:
     from .study import _comparison_grid, _scalar_metrics, _validate
 
-    plan, keys, _, _ = _comparison_grid(rows, report)
+    plan, keys, pairs, claim_pairs = _comparison_grid(rows, report)
     levels = _validate(report)[1]
     groups: dict[tuple, list[ModelJob]] = {}
     baseline = next(
@@ -1092,6 +1148,12 @@ def comparison_summary(
     for name, claim in result["claims"].items():
         view = _claim_view(claim, report.get("claims", {})[name]["variant"])
         view["text"] = _claim_text(name, view, labels[claim["metric"]])
+        if claim["metric"].startswith("bac."):
+            compared = _compared_offers(result, plan, claim_pairs[name], report)
+            if compared is not None:
+                view["load_comparison"] = compared
+                if compared["status"] != "same_total":
+                    view["text"] += f"; {compared['text']}"
         claims[name] = view
     return {
         "axis": report.get("axis"),
@@ -1100,6 +1162,12 @@ def comparison_summary(
         "pairs_per_variant": len(groups[baseline]),
         **_items(result, "same_model_rows"),
         "metrics": metrics,
+        **_healthy_loads(result, groups),
+        **(
+            {"load_comparison": _compared_offers(result, plan, pairs, report)}
+            if "healthy_loads" in result
+            else {}
+        ),
         "claims": claims,
         "descriptive": all("post_hoc" in claim for claim in claims.values()),
     }
@@ -1126,19 +1194,47 @@ def _same_model_lines(summary: Mapping) -> list[str]:
     ]
 
 
+def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
+    """Write the healthy load of each variant: a range where its rows differ."""
+
+    def row(label: str, name: str) -> list[str]:
+        ranges = [item[name] for item in variants]
+        ends = [view[side] for view in ranges if view for side in ("low", "high")]
+        units = list(dict.fromkeys(end["unit"] for end in ends))
+        texts = iter(_in_order([Fraction(end["exact"]) for end in ends], 6))
+        cells = []
+        for view in ranges:
+            if view is None:
+                cells.append("none")
+                continue
+            cell = " to ".join(dict.fromkeys((next(texts), next(texts))))
+            cells.append(cell if len(units) == 1 else f"{cell} {view['low']['unit']}")
+        return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
+
+    if all(item["offered"] == item["delivered"] for item in variants):
+        return [row("healthy offered and delivered", "offered")]
+    return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
+
+
 def _comparison_lines(summary: Mapping) -> list[str]:
     count = summary["pairs_per_variant"]
     names = [str(variant["value"]) for variant in summary["variants"]]
     whole = [item for item in summary["metrics"] if "reason" not in item]
+    shares = [item["metric"].startswith("bac.") for item in whole]
+    # The load goes with the shares that depend on it.
+    first = shares.index(True) if True in shares else len(whole)
+    rows = [
+        [item["label"], *(cell["text"] for cell in item["variants"])] for item in whole
+    ]
+    if "healthy_load" in summary:
+        rows[first:first] = _load_rows(summary["healthy_load"])
     lines = _table(
-        [
-            [f"median, {count} pair{'' if count == 1 else 's'}", *names],
-            *(
-                [item["label"], *(cell["text"] for cell in item["variants"])]
-                for item in whole
-            ),
-        ]
+        [[f"median, {count} pair{'' if count == 1 else 's'}", *names], *rows]
     )
+    compared = summary.get("load_comparison")
+    if compared is not None and compared["status"] != "same_total":
+        subject = "BAC and BW@: " if True in shares else ""
+        lines.append(f"  {subject}{compared['text']}")
     for item in summary["metrics"]:
         if "reason" in item:
             lines.append(f"  {item['label']}: no median, {item['reason']}")

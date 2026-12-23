@@ -422,7 +422,7 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
         "scale 1.12 (worst: case 1 under mb-down, link mb down)",
         "healthy scale 1.25 · bottleneck not established",
         "nearest: M, out: 190 Gb/s of capacity allow 2.37",
-        "at 1.25: 100 must cross, 100 crosses",
+        "at 1.25: 100 must cross, 100 cross",
         "under mb-down: scale 1.12",
         "under mc-down: scale 1.25",
     ]

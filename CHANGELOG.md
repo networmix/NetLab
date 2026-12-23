@@ -9,10 +9,12 @@
   them at the next step, with the capacity, the traffic and the corridors. With
   the same rounding, no routing delivers that traffic. If no such boundary is
   found, the answer says so and gives the closest one.
-- **Offered load beside reliability**. The answer of Study gives the healthy load
-  of each variant, joins the rows held by one boundary, and marks variants and
-  `BAC` claims that compare rows `at different offered loads`. The Study screen
-  does not show the first two yet.
+- **Offered load beside reliability**. The table of `netlab run` and
+  `netlab compare` gives the healthy load of each variant beside `BAC` and `BW@`
+  and says when they compare rows `at different offered loads`, also in the text
+  of a claim. The numbers are in `--json` and `summary_view`. The answer of Study
+  has them too, with the rows held by one boundary joined, and the Study screen
+  shows only the text of a claim so far.
 
 ### Fixed
 

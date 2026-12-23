@@ -1,9 +1,4 @@
-"""What each variant offers in the healthy case, and whether a comparison shares it.
-
-Reliability is a share of the offered traffic, so the shares of two variants
-answer one question only if both carry one load. Loads are compared pair by
-pair, at the same coordinates: equal medians can hide pairs that differ.
-"""
+"""The healthy load of each variant in Study, and the rows one boundary holds."""
 
 from __future__ import annotations
 
@@ -12,14 +7,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from ._offers import compare_offers, load_range
 from ._screen_data import Object, Observation, Reading, ScreenRow
-from ._view_summary import load_comparison_text, load_text
+from ._view_summary import load_text
+from .results import Quantity
 
 if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
-
-_EXAMPLES = 20
-"""The most differing pairs that one comparison lists."""
 
 Member = tuple[Any, Observation | None]
 """A variant and its healthy case, if the record has one with a measured offer."""
@@ -53,59 +47,23 @@ def _planned(report: Mapping[str, Any]) -> Object | None:
     return choice
 
 
-def _range(readings: Sequence[Reading]) -> Object | None:
-    """The least and the greatest of readings in one unit."""
-    values = [item.value for item in readings if item.value is not None]
-    units = {item.unit for item in readings}
-    if len(units) != 1 or len(values) != len(readings):
-        return None
-    (unit,) = units
-    return {
-        "low": Reading(min(values), unit).view(),
-        "high": Reading(max(values), unit).view(),
-    }
+def _load(entry: Observation, name: str) -> Quantity:
+    reading = entry.readings[f"{name}_rate"]
+    assert reading.value is not None and reading.unit is not None
+    return Quantity(reading.value, reading.unit)
 
 
 def _compare(pairs: Iterable[tuple[Object, Sequence[Member]]]) -> Object | None:
-    """Compare the offers inside each pair; None if there is nothing to compare."""
-    total = different = unknown = 0
-    examples = []
-    for coordinates, members in pairs:
-        if len(members) < 2:
-            continue
-        total += 1
-        offers = [
-            None if entry is None else entry.readings["offered_rate"]
-            for _, entry in members
-        ]
-        known = [item for item in offers if item is not None]
-        if len({(item.value, item.unit) for item in known}) > 1 and (
-            len({item.unit for item in known}) == 1
-        ):
-            different += 1
-            if len(examples) < _EXAMPLES:
-                examples.append(
-                    {
-                        "coordinates": coordinates,
-                        "offered": [
-                            {
-                                "variant": variant,
-                                "value": None if item is None else item.view(),
-                            }
-                            for (variant, _), item in zip(members, offers, strict=True)
-                        ],
-                    }
-                )
-        elif len(known) < len(offers) or len({item.unit for item in known}) > 1:
-            unknown += 1
-    if not total:
-        return None
-    view: Object = {
-        "status": "different" if different else "unknown" if unknown else "same_total",
-        "pairs": {"total": total, "different": different, "unknown": unknown},
-        "examples": examples,
-    }
-    return {**view, "text": load_comparison_text(view)}
+    return compare_offers(
+        (
+            coordinates,
+            [
+                (variant, None if entry is None else _load(entry, "offered"))
+                for variant, entry in members
+            ],
+        )
+        for coordinates, members in pairs
+    )
 
 
 def apply_offers(
@@ -164,7 +122,7 @@ def apply_offers(
                 "study": entries[0].study,
                 "state": entries[0].state,
                 **{
-                    name: _range([entry.readings[f"{name}_rate"] for entry in entries])
+                    name: load_range([_load(entry, name) for entry in entries])
                     for name in ("offered", "delivered")
                 },
             }
