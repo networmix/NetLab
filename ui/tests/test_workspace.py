@@ -1183,18 +1183,25 @@ def test_fresh_demo_reopens_plan_with_automatic_files_and_optional_pin(
             "metrics": ["delivered", "bac"],
         }
         assert reopened.compare(request) == compared
+        assert compared["files_consistent"] is True
+        assert compared["independent_sha256_matched"] is None
         pinned = {**request, "expected_sha256": pin}
-        assert reopened.compare(pinned) == compared
+        pinned_result = {**compared, "independent_sha256_matched": True}
+        assert reopened.compare(pinned) == pinned_result
         verified = reopened.project_view()["plan"]
         assert verified["status"] == "verified"
+        assert verified["files_consistent"] is True
+        assert verified["independent_sha256_matched"] is True
         assert verified["summary"] == selected_plan["summary"]
         assert "sha256" not in verified
         with pytest.raises(WorkspaceError, match="SHA-256"):
             reopened.compare({**request, "expected_sha256": "0" * 64})
         stale = reopened.project_view()["plan"]
         assert stale["status"] == "unverified"
+        assert stale["files_consistent"] is False
+        assert stale["independent_sha256_matched"] is False
         assert stale["summary"] == verified["summary"]
-        assert reopened.compare(pinned) == compared
+        assert reopened.compare(pinned) == pinned_result
         model_id = next(
             item["id"] for item in view["inventory"] if item["kind"] == "model"
         )

@@ -39,7 +39,8 @@
 }
 
 .compare-view .compare-submit { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.compare-view .compare-form > .compare-plan-structure { grid-column: 1 / -1; margin: 0; }
+.compare-view .compare-plan-card { grid-column: 1 / -1; }
+.compare-view .compare-plan-card > .compare-plan-structure { margin: 0; }
 .compare-view .compare-summary {
   margin: 0;
   white-space: pre-wrap;

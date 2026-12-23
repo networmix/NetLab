@@ -1461,6 +1461,8 @@ class Workspace:
                 "name": "/".join(path),
                 "status": "published",
                 "reason": None,
+                "files_consistent": False,
+                "independent_sha256_matched": None,
                 "sha256": sha256,
                 "record_ids": [
                     self._entry_view(_Entry(row.path, "run"))["id"]
@@ -1484,12 +1486,16 @@ class Workspace:
 
     def _unverify_plan(self, reason: str) -> None:
         if self._plan is not None and self._plan["status"] == "verified":
-            self._plan = {**self._plan, "status": "unverified", "reason": reason}
+            self._plan.update(
+                status="unverified", reason=reason, files_consistent=False
+            )
         self._verified_files.clear()
 
     def _invalidate_changed_file(self, path: Relative, stamp: FileStamp | None) -> None:
         expected = self._verified_files.get(path)
         if expected is not None and stamp != expected:
+            if self._plan is not None and self._plan["name"] == "/".join(path):
+                self._plan["independent_sha256_matched"] = None
             change = "changed" if stamp is not None else "could not be read"
             self._unverify_plan(
                 f"Checked file {'/'.join(path)!r} {change}. Verify the plan again."
@@ -1538,6 +1544,8 @@ class Workspace:
             "name": "/".join(path),
             "status": "unverified",
             "reason": None,
+            "files_consistent": False,
+            "independent_sha256_matched": None,
         }
         self._verified_files.clear()
 
@@ -1557,7 +1565,12 @@ class Workspace:
             self._plan.pop("sha256", None)
 
     def _plan_error(
-        self, project: ProjectFiles, plan_id: str, error: WorkspaceError
+        self,
+        project: ProjectFiles,
+        plan_id: str,
+        error: WorkspaceError,
+        *,
+        independent: bool = False,
     ) -> None:
         with self._changed:
             if (
@@ -1566,9 +1579,12 @@ class Workspace:
                 and self._plan["plan_id"] == plan_id
             ):
                 self._plan["reason"] = error.message
+                if independent and error.code == "plan_digest_mismatch":
+                    self._plan["independent_sha256_matched"] = False
 
     def compare(self, body: object) -> dict:
         request = _body(body, {"plan_id"}, {"expected_sha256", "operation"})
+        independent = "expected_sha256" in request
         with self._reading(request.get("operation")) as stop:
             self._close_run_reader()
             with self._changed:
@@ -1587,7 +1603,7 @@ class Workspace:
                 with self._changed:
                     artifact = self._artifact(project, entry.relative)
                     self._forget_stale_plan(artifact.stamp)
-                if expected is not None and (
+                if (independent or expected is not None) and (
                     not isinstance(expected, str)
                     or fullmatch("[0-9a-f]{64}", expected) is None
                 ):
@@ -1607,7 +1623,11 @@ class Workspace:
                     self._check_artifact(project, artifact)
                     assert self._plan is not None
                     self._plan.update(
-                        summary=result["plan"], status="verified", reason=None
+                        summary=result["plan"],
+                        status="verified",
+                        reason=None,
+                        files_consistent=True,
+                        independent_sha256_matched=True if independent else None,
                     )
                     self._remember_plan_stamp(artifact, result["revision"])
                     self._verified_files = {
@@ -1618,9 +1638,17 @@ class Workspace:
                         raise WorkspaceError(
                             self._plan["reason"], code="conflict", status=409
                         )
-                return result["comparison"]
+                    return {
+                        **result["comparison"],
+                        "files_consistent": self._plan["files_consistent"],
+                        "independent_sha256_matched": self._plan[
+                            "independent_sha256_matched"
+                        ],
+                    }
             except WorkspaceError as error:
-                self._plan_error(project, request["plan_id"], error)
+                self._plan_error(
+                    project, request["plan_id"], error, independent=independent
+                )
                 raise
 
     def job_snapshot(

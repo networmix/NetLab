@@ -164,7 +164,8 @@ def _compare(artifact: Artifact, staging: Path, expected: str | None) -> dict:
     revision = _snapshot(artifact, plan_path)
     if expected is not None and revision != expected:
         raise WorkspaceError(
-            f"{artifact.path}: plan SHA-256 does not match the independently supplied digest."
+            f"{artifact.path}: plan SHA-256 does not match the expected digest.",
+            code="plan_digest_mismatch",
         )
     structure = read_plan(plan_path)
     files = ProjectFiles(artifact.root)

@@ -963,6 +963,9 @@ def compare_reopened(
     response = automatic.value.json()
     assert (response["record_count"], response["input_count"]) == (3, 3)
     assert result.locator("pre.compare-summary").text_content() == response["text"]
+    card = panel.locator(".compare-plan-card")
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Confirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Unchecked")
     expect(fact(result, "Axis")).to_have_text("design")
     expect(fact(result, "Baseline")).to_have_text(re.compile(r"^shared\b"))
     delivery_rate = re.compile(r"(?:^|\s)80 Gb/s(?:\s|$)")
@@ -1009,6 +1012,8 @@ def compare_reopened(
     submit.click()
     expect(refused).to_contain_text(re.compile(r"digest|SHA-?256", re.I))
     expect(study).to_have_count(0)
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Unconfirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Mismatch")
     digest.fill(receipt)
     source = sources[0]
     content = source.read_bytes()
@@ -1022,6 +1027,8 @@ def compare_reopened(
         source.write_bytes(content)
     submit.click()
     expect(study).to_be_visible(timeout=JOB_WAIT)
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Confirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Matched")
 
     comparison = compare(
         read_plan(plan_path, inputs=sources, expected_sha256=receipt),
