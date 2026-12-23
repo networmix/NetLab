@@ -550,21 +550,28 @@ A place without coordinates is estimated from the elements that lead to it:
   states one, `delay` divided by `delay_per_length` counts, in the same order.
 - **Measured lengths**: a length says how far apart two points of a chain are.
   All of them hold together, so what follows from their sums and differences is
-  exact, in whatever order or nesting they are written.
+  exact, in whatever order or nesting they are written. Lengths that miss
+  agreement by no more than a billionth of the longest, as rounded numbers do,
+  move to the nearest that agree. This is judged for all lengths tied to one
+  another at once.
 - **Order**: a stated length comes before one from a delay, and a longer chain,
   like a holder, before what it leads through.
 - **Contradiction**: a length is left out if those before it rule it out, or
   would leave a length below zero. If lengths of the same standing contradict
-  each other, all that take part are left out. If they only leave a length below
-  zero together, so are all that share elements with them. An element without
-  its own length has a share of the remainder, and its place is `estimated`.
+  each other, all tied to them by common sums are left out. If they only leave a
+  length below zero together, so are all of that standing that share elements
+  with them or with a longer course around them: with 1000 km around two
+  separate chains of 600 km and one of 50, all three are left out. An element
+  without its own length has a share of the remainder, and its place is
+  `estimated`.
 - **No length**: an element between two places with coordinates is as long as the
   straight way. So is a chain, if this is longer than what is known in it.
 - **Remainder**: elements that share a remainder get equal parts. Where chains
   overlap and none of their lengths follows, sums alone do not say which point
   comes first. The lengths are then as near to the usual one as the sums allow
   and never below zero. The usual length is the mean of those known on the ways
-  between places with coordinates.
+  between places with coordinates, or else of the chains there. A length that is
+  left out does not count.
 - **Way**: a point on a way between two known places stands at its share of the
   length along the great circle.
 - **Fork**: of several ways between the same two points the shortest counts. A
