@@ -663,7 +663,13 @@ questions:
   placed: {type: placement, demands: d, failures: [cut]}
   sampled: {type: placement, demands: d, failures: [single], iterations: 1, seed: 1}
 """)
-    job = ModelJob("tiny", source, tmp_path / "groups.run.json", workers=1)
+    job = ModelJob(
+        "tiny",
+        source,
+        tmp_path / "groups.run.json",
+        workers=1,
+        coordinates={"design": "tiny", "seed": 1},
+    )
     run = _publish(job, _run_job(job))
     assert run.status == "completed", run.issues
     study = ScreenStudy.from_runs([run], report={"bw_levels": [0.95]})
@@ -758,6 +764,26 @@ questions:
         len(opened["failed_members"]),
         opened["length"],
     ) == (2, 1, page["length"])
+
+    changed = tmp_path / "changed.yaml"
+    changed.write_text(source.read_text().replace("length: 2", "length: 4"))
+    changed_job = ModelJob(
+        "tiny-2",
+        changed,
+        tmp_path / "changed.run.json",
+        workers=1,
+        coordinates={"design": "tiny", "seed": 2},
+    )
+    changed_run = _publish(changed_job, _run_job(changed_job))
+    cohort = ScreenStudy.from_runs([run, changed_run], report={"bw_levels": [0.95]})
+    sampled = study_view(cohort, selection={"question": "sampled", "study": "single"})
+    (sampled_group,) = sampled["participants"]["rows"]
+    page = study_view(cohort, **sampled_group["members_query"])["failure_members"]
+    assert (page["member_count"], page["member_count_range"], page["length"]) == (
+        None,
+        [2, 2],
+        None,
+    )
 
     groups = FailureGroups(run.model)
 
