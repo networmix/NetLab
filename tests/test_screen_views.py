@@ -91,6 +91,11 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert result["cases"]["rows"][0]["label"] == "No failure"
     assert result["cases"]["largest"] == case["case_ref"]
     assert "map" not in result and "loads" not in result
+    healthy = case_screen_view(
+        study, ref=result["cases"]["rows"][0]["ref"], load=lambda _: run, map=False
+    )
+    assert healthy["statement"]["text"] == "No traffic is lost"
+    assert healthy["losses"]["text"] == "No demand loses traffic"
     reopened = table_view(study, **result["cases"]["table_query"])
     assert case["case_ref"] in [row["case_ref"] for row in reopened["rows"]]
     no_threshold = study_view(study, selection=selection, limits=[])
@@ -423,6 +428,8 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
         study, ref=participant["worst"]["case_ref"], load=lambda _: run, map=False
     )
     assert not case["healthy"] and case["statement"]["lost"]["exact"] == "4/1"
+    assert case["statement"]["text"] == "4 Gb lost over the measured window"
+    assert case["losses"]["rows"][0]["lost"]["unit"] == "Gb"
     assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
     assert case["timed"] and case["timeline"] is None
     assert (
