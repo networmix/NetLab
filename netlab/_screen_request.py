@@ -211,6 +211,7 @@ _REQUESTS = {
                         route=_optional(_WHOLE),
                         through=_optional(_MAP),
                         down=_FLAG,
+                        failed=_FLAG,
                         query=_TEXT,
                     )
                 )

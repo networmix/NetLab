@@ -737,12 +737,12 @@ def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
     """Where a group of failures stands in the drawing of its case."""
     graph = explorer._graph
     assert graph is not None
-    refs = [graph.focus(ref) for ref in group["members"] if ref["kind"] != "link"]
-    return graph.marks(
-        view,
-        [ref for ref in refs if ref is not None],
-        {(address, a, b) for address, a, b in group["wires"]},
-    )
+    members = group["members"]
+    refs = [graph.focus(ref) for ref in members if ref["kind"] != "link"]
+    wires = {(address, a, b) for address, a, b in group["wires"]}
+    if any(ref["kind"] == "link" for ref in members):
+        refs.extend(("wire", wire) for wire in wires)
+    return graph.marks(view, [ref for ref in refs if ref is not None], wires)
 
 
 def _without_loads(measured: Object) -> Object:

@@ -1203,6 +1203,7 @@ def test_study_groups_whole_links_across_seeds_and_composes_present_models(tmp_p
 def test_case_links_from_study_and_tables_open_every_failure_target(
     tmp_path, monkeypatch
 ):
+    from netlab._screen_request import check_request
     from netlab.views import RunExplorer
 
     model = yaml.safe_load("""
@@ -1264,25 +1265,29 @@ questions:
         by_study.setdefault(kind, set()).update(text)
         if kind in {"link-holder", "bundle-direction"}:
             assert group["wires"]
+            assert len(group["marks"]["routes"]) == 1
             assert all(member["kind"] == "link" for member in group["members"])
             assert {tuple(mark["ref"]["id"]) for mark in drawing["breaks"]} == {
                 tuple(wire) for wire in group["wires"]
             }
             assert drawing["breaks_omitted"] == 0
+        page = check_request(
+            "case",
+            {**request, "map": False, "page": {"block": "objects", "failed": True}},
+        )
+        failed = case_screen_view(study, load=lambda _: run, **page)["objects"]
         if kind in {"direction", "bundle-direction"}:
             assert all("down from A" in cause for cause in text)
-            failed = case_screen_view(
-                study,
-                load=lambda _: run,
-                map=False,
-                page={"block": "objects", "failed": True},
-                **request,
-            )["objects"]
             assert failed["total"] == len(group["wires"])
             assert all(row["state"] == "partial" for row in failed["rows"])
             assert all("down from A" in row["text"][0] for row in failed["rows"])
             offset = result["map"]["ref"]["offset"]
             assert explorer.objects("q", offset, down=True)["total"] == 0
+        elif kind == "link-holder":
+            assert failed["total"] == len(group["wires"])
+            assert all(row["state"] == "down" for row in failed["rows"])
+        elif kind == "drop":
+            assert failed["total"] == 0
 
     for kind in model["failures"]:
         answer = study_view(
