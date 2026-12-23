@@ -194,9 +194,8 @@ Job options use the same typed selections. Set `price_equipment=True`
 to keep CAPEX and watts in the record. Set `max_rows` to change the
 [row limit](cli.md#raise-the-row-limit) of the row's model builds.
 An unsupported publication flag refuses the row. A supported flag can
-still refuse one question. For example, jobs can
-publish `edge_flows` on a maximum-scale search, while `loads` on that
-search gives `unpublishable-output`.
+still refuse one question with `unpublishable-output`. A maximum-scale
+search publishes `loads` and `edge_flows` at the scale that it found.
 
 `read_run` checks the whole file and opens it without solving or reading
 the original inputs. Use the outcome's `evidence` for published diagnostic

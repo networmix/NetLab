@@ -467,16 +467,13 @@ def test_scale_diagnostics_and_batch_order(tmp_path):
     assert batch.plan[0].model["demands"]["d"]["rate"] == 10
 
     loads = read_run(jobs[0].output)
-    refusal = loads["most"]
-    assert (
-        refusal.status == "refused"
-        and refusal.issues[0]["rule"] == "unpublishable-output"
-    )
-    assert refusal.issues[0]["places"][0]["key_path"] == ["outputs", "loads"]
-    assert loads["placed"].missing_inputs == ("most",)
+    assert loads["most"].cases[0].scale == Fraction(11, 5)
+    (answer,) = loads["most"].evidence["document"]["answers"]
+    (case,) = answer["result"]["studies"][0]["cases"]
+    (reading,) = case["selected_loads"]
+    assert reading["loads"]["ab"] == {"A": 11, "B": 0}
+    assert loads["placed"].status == "answered"
     assert loads["healthy"].cases[0].delivered["d"].amount == 10
-    refusal.issues[0]["places"][0]["key_path"].clear()
-    assert refusal.issues[0]["places"][0]["key_path"] == ["outputs", "loads"]
 
     for result in (batch["flows"], read_run(jobs[1].output)):
         most = result["most"]

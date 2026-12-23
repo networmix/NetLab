@@ -25,6 +25,7 @@
   every row retains its full trace. With three or more processes, NetLab
   can build separate groups in parallel. Shared custom steps keep a single
   builder.
+- **Load readings**: A `max_scale` question run with `loads` records them at the scale that it found. Before, that question was refused.
 - **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. The editor draws a draft as the case does, in place of the **Logical**, **Physical**, **Isometric** and **Network by site** drawings, pinned objects and the neighborhood view. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
 
 ### Fixed
