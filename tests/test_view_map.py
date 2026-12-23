@@ -1,5 +1,6 @@
 """The map under a network: projection, simplified lines, routes and failures."""
 
+from fractions import Fraction
 from functools import partial
 from math import hypot, pi, radians, sin
 
@@ -363,9 +364,9 @@ def test_lengths_of_overlapping_chains_are_met_together(between, left, right):
         ("attrs: {}", "length: 600", "length: 400,", 4 / 3, 4),
         ("attrs: {}", "length: 400", "length: 600,", 1.6, 3.2),
         ("attrs: {}", "delay: 6, delay_per_length: 0.01", "", 4 / 3, 4),
-        # Parts of 200 and 400 km contradict the holder, so they share its length.
-        ("length: 400", "length: 400", "", 1.6, 3.2),
-        ("length: 400", "length: 900", "", 2.4, 4.8),
+        # The measured parts, 200 and 400 km, follow the holder in proportion.
+        ("length: 400", "length: 400", "", 16 / 15, 3.2),
+        ("length: 400", "length: 900", "", 1.6, 4.8),
     ],
 )
 def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
@@ -382,6 +383,61 @@ def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
     assert places["x"].point == pytest.approx((0, x))
     assert places["y"].point == pytest.approx((0, y))
     assert {place.source for place in places.values()} == {"estimated"}
+
+
+@pytest.mark.parametrize("name", ["cy", "zy"])
+def test_rounded_parts_fill_what_holds_them(between, name):
+    # The parts miss the 1000 km around them by the 0.1 km that they were rounded.
+    _, places = _places(
+        between(
+            f"{name}: {{ends: [a, b], length: 1000, "
+            "physical: {f: {segments: [/ax, /xy, /yb]}}}",
+            "ax: {ends: [a, x], length: 500}",
+            "xy: {ends: [x, y], length: 200}",
+            "yb: {ends: [y, b], length: 299.9}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8 * 500 / 999.9))
+    assert places["y"].point == pytest.approx((0, 8 * 700 / 999.9))
+
+
+@pytest.mark.parametrize("inner", ["cy", "zy"])
+def test_parts_follow_what_holds_them_level_by_level(between, inner):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 100}",
+            "xy: {ends: [x, y], length: 300}",
+            "yb: {ends: [y, b], length: 500}",
+            f"{inner}: {{ends: [a, y], length: 600, "
+            "physical: {f: {segments: [/ax, /xy]}}}",
+            "whole: {ends: [a, b], length: 2200, "
+            "physical: {f: {segments: [/ay, /yb]}}}",
+            f"ay: {{ends: [a, y], segments: [{inner}]}}",
+        )
+    )
+    # 600 and 500 km fill 2200 as 1200 and 1000, and 100 and 300 fill 1200.
+    assert places["x"].point == pytest.approx((0, 8 * 300 / 2200))
+    assert places["y"].point == pytest.approx((0, 8 * 1200 / 2200))
+
+
+def test_parts_of_two_chains_at_once_follow_both(between):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 700}",
+            "xy: {ends: [x, y], length: 300}",
+            "yb: {ends: [y, b], length: 499}",
+            "ay: {ends: [a, y], length: 1000, physical: {f: {segments: [/ax, /xy]}}}",
+            "xb: {ends: [x, b], length: 800, physical: {f: {segments: [/xy, /yb]}}}",
+        )
+    )
+    # Each length changes by its share of what the chains around it miss: the
+    # 300 km in both and the 499 km of one fill 800 km, and 700 km give way.
+    longer = Fraction(1) / (499 + 300 - Fraction(300 * 300, 1000))
+    xy = 300 + 300 * longer * (1 - Fraction(300, 1000))
+    ax = 1000 - xy
+    whole = 1000 + 800 - xy
+    assert places["x"].point == pytest.approx((0, float(8 * ax / whole)))
+    assert places["y"].point == pytest.approx((0, float(8 * 1000 / whole)))
 
 
 @pytest.mark.parametrize("name", ["cy", "zy"])

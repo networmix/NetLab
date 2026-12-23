@@ -556,14 +556,17 @@ A place without coordinates is estimated from the elements that lead to it:
   another at once.
 - **Order**: a stated length comes before one from a delay, and a longer chain,
   like a holder, before what it leads through.
-- **Contradiction**: a length is left out if those before it rule it out, or
-  would leave a length below zero. If lengths of the same standing contradict
-  each other, all tied to them by common sums are left out. If they only leave a
-  length below zero together, so are all of that standing that share elements
-  with them or with a longer course around them: with 1000 km around two
-  separate chains of 600 km and one of 50, all three are left out. An element
-  without its own length has a share of the remainder, and its place is
-  `estimated`.
+- **Proportion**: lengths that agree with each other but not with those before
+  them change to agree, a longer one by more. Parts that fill a holder keep their
+  proportions: 700 and 299.9 km in a holder of 1000 are 700.07 and 299.93. A part
+  of several longer courses follows them all.
+- **Contradiction**: lengths of the same standing that contradict each other, as
+  two for the same way do, are left out with all tied to them by common sums. So
+  are lengths that leave one below zero, together with all of that standing that
+  share elements with them or with a longer course around them: with 1000 km
+  around separate chains of 600, 600 and 50 km and a part of unknown length, all
+  three are left out. An element without its own length has a share of the
+  remainder, and its place is `estimated`.
 - **No length**: an element between two places with coordinates is as long as the
   straight way. So is a chain, if this is longer than what is known in it.
 - **Remainder**: elements that share a remainder get equal parts. Where chains
@@ -614,6 +617,19 @@ over = explorer.objects(question, offset, route=0)
 a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
 between = explorer.objects(question, offset, sites=[a, b])
 inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
+```
+
+For a run in time, `sites_at(question, study, run, instant)` returns the same
+view with its map. The events up to that instant say what is down or drained,
+and the recorded delivery says what arrived. The largest loss within the run
+scales the losses. `objects_at` takes the same address and pages the objects
+with the state that they have then:
+
+```python
+from fractions import Fraction
+
+then = explorer.sites_at("timed", 0, 0, Fraction(3, 2))
+down = explorer.objects_at("timed", 0, 0, Fraction(3, 2), down=True)
 ```
 
 `case()` returns the case readings and a [frame](#inspect-a-prepared-topology)

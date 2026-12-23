@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
+from collections.abc import Mapping
 from fractions import Fraction
 from itertools import groupby, islice
 from re import fullmatch
 from typing import TYPE_CHECKING, NamedTuple, cast
 
+from ._view_moment import steps
 from .results import TimeRun, _facts
 from .run_record import _same_typed
 from .views import (
@@ -253,7 +255,7 @@ def _settings(model: Model, question: str, *fields: str) -> dict:
     }
 
 
-def _cause_key(cause: dict) -> tuple:
+def _cause_key(cause: Mapping) -> tuple:
     return cause["failure"], cause["effect"], tuple(sorted(cause["element"].items()))
 
 
@@ -745,26 +747,6 @@ def _search(
     return {"status": "accepted", "selection": selection, "comparison": comparison}
 
 
-def _periods(timed: TimeRun) -> list[tuple[Fraction, Fraction, frozenset]]:
-    """List the periods of a run with the causes that hold in each."""
-    active = Counter(map(_cause_key, timed.causes))
-    left, periods = Fraction(0), []
-    for at, batch in groupby(
-        timed.events, key=lambda event: cast("Quantity", event["instant"]).amount
-    ):
-        if left < at:
-            periods.append((left, at, frozenset(active)))
-        left = at
-        for event in batch:
-            if event["kind"] in ("outage_start", "outage_end"):
-                key = _cause_key(event["cause"]["cause"])
-                active[key] += 1 if event["kind"] == "outage_start" else -1
-        active = +active
-    if left < timed.horizon.amount:
-        periods.append((left, timed.horizon.amount, frozenset(active)))
-    return periods
-
-
 def static_case(
     run: Run, question: str, study: int, position: int, start: Fraction, stop: Fraction
 ) -> tuple[str, int, tuple[Fraction, Fraction]] | None:
@@ -775,9 +757,12 @@ def static_case(
     """
     timed = run[question].time_studies[study].runs[position]
     instants: dict[frozenset, Fraction] = {}
-    for left, right, causes in _periods(timed):
-        if causes and left < stop and start < right:
-            instants.setdefault(causes, max(left, start))
+    held = steps(timed)
+    ends = [*(step.start for step in held[1:]), timed.horizon.amount]
+    for step, right in zip(held, ends, strict=True):
+        if step.causes and step.start < stop and start < right:
+            causes = frozenset(map(_cause_key, step.causes))
+            instants.setdefault(causes, max(step.start, start))
     if not instants:
         return None
     for outcome in run.values():

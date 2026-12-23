@@ -2083,10 +2083,13 @@ def outage_study(page: Page) -> None:
     settled(page)
     time = page.get_by_role("main").get_by_role("group", name="Time", exact=True)
     expect(
-        time.get_by_role("button", name=re.compile(r"^1–3 s, 1 Gb.s lost$"))
+        time.get_by_role("button", name=re.compile(r"^\[1, 3\) s, 1 Gb.s lost$"))
     ).to_have_attribute("aria-pressed", "true")
-    time.get_by_role("button", name=re.compile(r"^0–1 s, 0 ")).click()
+    drawing = page.get_by_role("img", name=re.compile("^Network"))
+    expect(drawing).to_have_accessible_name(re.compile(r"2 links, 1 down"))
+    time.get_by_role("button", name=re.compile(r"^\[0, 1\) s, 0 ")).click()
     settled(page)
+    expect(drawing).not_to_have_accessible_name(re.compile("down"))
     fits(page)
 
 

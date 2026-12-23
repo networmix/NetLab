@@ -16,8 +16,10 @@ from ._screen_data import (
     study_source_fact,
     time_causes,
 )
+from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
-from .results import Case, Quantity, Run, TimeRun
+from ._view_moment import steps
+from .results import Quantity, Run, TimeRun
 from .views import RunExplorer, _number, _unit_text
 
 
@@ -210,6 +212,11 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
             delta[0] += sign * row.offered.amount
             delta[1] += sign * row.delivered.amount
             delta[2] += sign
+    # What is down holds for a whole interval as well as every rate does.
+    last = max(changes)
+    for step in steps(run):
+        if step.start < last:
+            changes[step.start]
     boundaries = sorted(changes)
     offered = delivered = present = Fraction()
     intervals = []
@@ -243,6 +250,12 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
     return dict(unit=run.time_unit, interval=index, intervals=intervals)
 
 
+def _bounds(timeline: Object) -> tuple[Fraction, Fraction]:
+    """The bounds of the shown interval."""
+    shown = timeline["intervals"][timeline["interval"]]
+    return Fraction(shown["start"]["exact"]), Fraction(shown["stop"]["exact"])
+
+
 def _reference(ref: Object, revision: str) -> tuple[str, int, int, bool]:
     if not isinstance(ref, dict) or ref.get("record_revision") != revision:
         raise ScreenConflict("The selected record changed")
@@ -263,7 +276,7 @@ def _reference(ref: Object, revision: str) -> tuple[str, int, int, bool]:
     return ref["question"], ref["study_index"], ref[field], timed
 
 
-def _unavailable_map(message: str) -> Object:
+def _unavailable_map(message: str | None) -> Object:
     return dict(status="unavailable", message=message)
 
 
@@ -282,8 +295,6 @@ def record_case_view(
     loads: bool = False,
 ) -> Object:
     """Use the already checked run and explorer for both the facts and the map."""
-    from ._screen_loads import case_loads
-
     if (
         type(map) is not bool
         or type(loads) is not bool
@@ -341,16 +352,23 @@ def record_case_view(
             window, _key([context, block, options]), maximum=64
         )
         if offset is None:
-            return {
-                **common,
-                "objects": dict(
-                    rows=[],
-                    total=0,
-                    next=None,
-                    message="Objects are unavailable for this time interval.",
-                ),
-            }
-        found = explorer.objects(question, offset, offset=start, limit=limit, **options)
+            chosen = outcome.time_studies[index].runs[position]
+            timeline = _time_intervals(chosen, ref.get("interval"))
+            if timeline is None:
+                raise ValueError("This run has no intervals to search")
+            found = explorer.objects_at(
+                question,
+                index,
+                position,
+                _bounds(timeline)[0],
+                offset=start,
+                limit=limit,
+                **options,
+            )
+        else:
+            found = explorer.objects(
+                question, offset, offset=start, limit=limit, **options
+            )
         rows = found.get("rows", found.get("items", ()))
         stop = start + len(rows)
         return {
@@ -362,7 +380,7 @@ def record_case_view(
             ),
         }
 
-    timeline = None
+    timeline = chosen = None
     if timed:
         runs = outcome.time_studies[index].runs
         chosen = runs[position]
@@ -526,36 +544,29 @@ def record_case_view(
         "losses": losses_page,
         "timeline": timeline,
     }
-    if timed and timeline is None:
-        response["timeline_message"] = (
+    message = None
+    if chosen is not None and timeline is None:
+        message = response["timeline_message"] = (
             "Delivery over time was not recorded for this run."
             if chosen._row.get("delivery") is None
             else "The recorded delivery does not cover all demands over time."
         )
     if not map:
         return response
-    sites = getattr(explorer, "sites", None)
-    if offset is not None and sites is not None:
-        map_view = sites(question, offset, with_map=True, demand=demand, opened=opened)
-    elif timed:
-        map_view = _unavailable_map(
-            "The map cannot show the checked topology at this time interval."
+    if offset is not None:
+        map_view = explorer.sites(
+            question, offset, with_map=True, demand=demand, opened=opened
         )
-    else:
-        map_view = _unavailable_map("The site map is unavailable for this record.")
-    response["map"] = map_view
-    if timed:
-        response["loads"] = dict(
-            source="unavailable",
-            message="The map has no measured load for this interval.",
-            lines=[],
-        )
-    else:
         measured = case_loads(run, answer, index, position, replay=loads)
-        response["loads"] = _map_loads(
-            explorer, outcome._published_cases(index)[position], map_view, measured
-        )
-        if "scopes" in measured:
+        if "scopes" not in measured:
+            response["loads"] = _without_loads(measured)
+        else:
+            response["loads"] = {
+                "source": measured["source"],
+                **_map_loads(
+                    explorer, map_view, _case_readings(measured), measured["unit"]
+                ),
+            }
             response["loads"]["table_query"] = {
                 **cases_page["table_query"],
                 "table": "link_loads",
@@ -569,7 +580,33 @@ def record_case_view(
                     dict(key="case", op="eq", value=position),
                 ],
             }
+    elif chosen is None or timeline is None:
+        map_view = _unavailable_map(message)
+        response["loads"] = dict(source="unavailable", message=message)
+    else:
+        start, stop = _bounds(timeline)
+        map_view = explorer.sites_at(
+            question, index, position, start, demand=demand, opened=opened
+        )
+        if chosen.loads.status == "observed":
+            readings = _interval_readings(chosen, start, stop)
+            response["loads"] = {
+                "source": "recorded",
+                **_map_loads(explorer, map_view, readings, chosen.rate_unit),
+            }
+        else:
+            response["loads"] = dict(
+                source="unavailable",
+                reason=chosen.loads.status,
+                message="Link loads were not recorded for this run.",
+            )
+    response["map"] = map_view
     return response
+
+
+def _without_loads(measured: Object) -> Object:
+    reason = measured.get("reason", "No loads are available for this case.")
+    return {**measured, "message": measured.get("message", reason)}
 
 
 def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
@@ -597,71 +634,76 @@ def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
     }
 
 
-def _map_loads(
-    explorer: RunExplorer, case: Case, view: Object, measured: Object
-) -> Object:
-    from ._screen_loads import load_readings
+# The shares of its capacity by which a link is drawn; the last is a full link.
+_LOAD_STEPS = ("under 25%", "25–50%", "50–75%", "75–100%", "full")
+_Direction = tuple[str, str | None, str | None]
 
-    if "scopes" not in measured:
-        return {
-            **measured,
-            "message": measured.get(
-                "message",
-                measured.get("reason", "No loads are available for this case."),
-            ),
-            "lines": [],
-        }
-    lines = view.get("lines", ())
-    if not lines:
-        return dict(source=measured["source"], lines=[])
-    graph, _ = explorer._topology(case)
-    base = graph.base
-    sites = getattr(graph, "sites", None)
-    if sites is None:
-        return dict(source=measured["source"], lines=[])
-    readings = {}
+
+def _case_readings(measured: Object) -> dict[_Direction, tuple[Fraction, None]]:
+    """The greatest load of each direction over the scopes of a static case."""
+    readings: dict[_Direction, tuple[Fraction, None]] = {}
     for row in load_readings({"selected_loads": measured["scopes"]}):
         key = row["link"], row["from"], row["to"]
-        readings[key] = max(readings.get(key, Fraction(0)), Fraction(row["load"]))
-    site_refs = [(item["ref"]["kind"], item["ref"]["id"]) for item in view["sites"]]
-    result = []
-    for i, line in enumerate(lines):
-        ends = tuple(site_refs[end] for end in line["ends"])
-        wires = sites._between.get(ends, sites._between.get(ends[::-1], ()))
-        values = []
+        load = Fraction(row["load"])
+        if key not in readings or load > readings[key][0]:
+            readings[key] = load, None
+    return readings
+
+
+def _interval_readings(
+    run: TimeRun, start: Fraction, stop: Fraction
+) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    """The load and capacity of each direction where it is fullest in an interval."""
+    readings = {}
+    for key, periods in run.loads.directions.items():
+        held = [
+            (row.value.amount, row.capacity.amount)
+            for row in periods
+            if row.interval[0].amount < stop and start < row.interval[1].amount
+        ]
+        usable = [row for row in held if row[1]]
+        if usable:
+            readings[key] = max(usable, key=lambda row: row[0] / row[1])
+    return readings
+
+
+def _map_loads(
+    explorer: RunExplorer,
+    view: Object,
+    readings: Mapping[_Direction, tuple[Fraction, Fraction | None]],
+    unit: str,
+) -> Object:
+    """Give each line, route and inner bundle the load of its fullest direction."""
+    graph = explorer._graph
+    assert graph is not None
+
+    def fullest(wires: Sequence) -> Object | None:
+        found = []
         for wire in wires:
-            for direction in base.wire_summary(wire).directions:
-                key = direction.identity
-                load = readings.get(key, readings.get((*key[:2], None)))
-                if load is not None and direction.capacity.unit == measured["unit"]:
-                    capacity = direction.capacity.amount
-                    values.append(
-                        (
-                            load / capacity if capacity else Fraction(-1),
-                            load,
-                            capacity,
-                            key,
-                        )
-                    )
-        if not values:
-            result.append(
-                dict(
-                    line=i,
-                    load=Reading(None).view(),
-                    capacity=Reading(None).view(),
-                    utilization=Reading(None).view(),
-                    direction=None,
-                )
-            )
-            continue
-        utilization, load, capacity, direction = max(values)
-        result.append(
-            dict(
-                line=i,
-                load=_quantity(load, measured["unit"]),
-                capacity=_quantity(capacity, measured["unit"]),
-                utilization=Reading(utilization if capacity else None).view(),
-                direction=list(direction),
-            )
+            for side in graph.base.wire_summary(wire).directions:
+                key = side.identity
+                reading = readings.get(key, readings.get((*key[:2], None)))
+                if reading is None or side.capacity.unit != unit:
+                    continue
+                load, capacity = reading
+                capacity = side.capacity.amount if capacity is None else capacity
+                if capacity:
+                    found.append((load / capacity, load, capacity, key))
+        if not found:
+            return None
+        share, load, capacity, direction = max(found)
+        return dict(
+            load=_quantity(load, unit),
+            capacity=_quantity(capacity, unit),
+            utilization=_quantity(share),
+            step=min(int(4 * share), 4),
+            direction=list(direction),
         )
-    return dict(source=measured["source"], lines=result)
+
+    drawn = graph.sites.wires_drawn(view)
+    return dict(
+        steps=list(_LOAD_STEPS),
+        lines=[fullest(wires) for wires in drawn["lines"]],
+        routes=[fullest(wires) for wires in drawn["routes"]],
+        insets=[[fullest(wires) for wires in inset] for inset in drawn["insets"]],
+    )

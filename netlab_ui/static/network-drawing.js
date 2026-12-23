@@ -11,8 +11,14 @@ const worse = { up: 0, reduced: 1, down: 2 };
 
 const path = ({ paths }) => paths.map(line => `M${line.join(" ")}`).join("");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// What failed has a cross: a line has its own, unless it is down only because its end is.
+const failed = (line, ends, x, y) => line.state === "down" && !ends.some(end => end.state === "down") ? [cross(x, y)] : [];
 const tooltip = (...lines) => svgElement("title", {}, lines.flat().join("\n"));
 const cross = (x, y, r = 5) => svgElement("path", { class: "net-cross", d: `M${x - r} ${y - r}l${2 * r} ${2 * r}m0 ${-2 * r}l${-2 * r} ${2 * r}` });
+// A line that lost only some of its links keeps that color as an edge around the color of its load.
+const wire = (className, { state, load }, d, width) => [
+  ...(state === "reduced" && load !== undefined ? [svgElement("path", { class: "net-edge", d, "stroke-width": Number(width) + 4 })] : []),
+  svgElement("path", { class: className, d, "stroke-width": width })];
 const wide = (capacity, most, span = 4) => most ? 1 + span * Math.sqrt(capacity / most) : 1.5;
 const titleOf = ({ label, text, omitted: { parts, bundles } }) => [label, ...text,
   ...(parts + bundles ? [`${parts} nodes and ${bundles} connections not drawn`] : [])].join(" · ");
@@ -56,11 +62,11 @@ export function createDrawing({ signal, onPick, onOpen }) {
     return svgElement("g", { class: "net-ground" }, svgElement("g", { class: "net-outline" }, ...(outline ? [
       svgElement("path", { class: "net-land", d: outline.land.map(ring => `M${ring.join(" ")}Z`).join("") }),
       svgElement("path", { class: "net-state", d: outline.states.map(arc => `M${arc.join(" ")}`).join("") })] : [])),
-    ...order.map(i => active(svgElement("g", { class: "net-route", "data-state": lost.has(i) ? "reduced" : "up",
+    ...order.map(i => active(svgElement("g", { class: "net-route", "data-state": lost.has(i) ? "reduced" : "up", "data-load": view.routeLoads?.[i]?.load,
       "data-source": routes[i].source, "data-picked": marked.has(i) ? "" : null },
     tooltip(routeText(view, i)),
     svgElement("path", { class: "net-hit", d: path(routes[i]) }),
-    svgElement("path", { class: "net-course", d: path(routes[i]), "stroke-width": wide(routes[i].capacity, most).toFixed(2) })),
+    ...wire("net-course", { state: lost.has(i) ? "reduced" : "up", load: view.routeLoads?.[i]?.load }, path(routes[i]), wide(routes[i].capacity, most).toFixed(2))),
     () => onPick({ route: i }))),
     ...view.breaks.map(item => svgElement("path", { class: "net-break", d: path(item) })));
   }
@@ -151,10 +157,11 @@ export function createDrawing({ signal, onPick, onOpen }) {
       // Sites of one row that do not stand side by side are joined by an arc.
       const arc = a.row != null && a.row === b.row && a.network === b.network && Math.abs(a.y - b.y) < 1;
       const d = arc ? `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${a.y - Math.min(46, Math.abs(a.x - b.x) / 4)} ${b.x} ${b.y}` : `M${a.x} ${a.y}L${b.x} ${b.y}`;
-      return [active(svgElement("g", { class: "net-line", "data-state": line.state, "data-picked": picked ? "" : null },
+      return [active(svgElement("g", { class: "net-line", "data-state": line.state, "data-load": line.load, "data-picked": picked ? "" : null },
         tooltip(line.ends.map(i => view.sites[i].name).join(" ↔ "), line.text),
         svgElement("path", { class: "net-hit", d }),
-        svgElement("path", { class: "net-wire", d, "stroke-width": wide(line.capacity ?? 0, most, 2).toFixed(2) })),
+        ...wire("net-wire", line, d, wide(line.capacity ?? 0, most, 2).toFixed(2)),
+        ...failed(line, line.ends.map(i => view.sites[i]), (a.x + b.x) / 2, (a.y + b.y) / 2 - (arc ? Math.min(46, Math.abs(a.x - b.x) / 4) / 2 : 0))),
       () => onPick({ sites: refsOf(line) }))];
     });
   }
@@ -255,10 +262,10 @@ export function createDrawing({ signal, onPick, onOpen }) {
       const lift = arc ? Math.min(30, Math.abs(a.x - b.x) / 4) : 0;
       const d = `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${(a.y + b.y) / 2 - lift} ${b.x} ${b.y}`;
       const pick = { sites: bundle.ends.map(end => parts[end].ref) };
-      return active(svgElement("g", { class: "net-line", "data-state": bundle.state, "data-picked": same(pick, chosen.picked) ? "" : null },
+      return active(svgElement("g", { class: "net-line", "data-state": bundle.state, "data-load": bundle.load, "data-picked": same(pick, chosen.picked) ? "" : null },
         tooltip(bundle.ends.map(end => parts[end].label).join(" ↔ "), bundle.text), svgElement("path", { class: "net-hit", d }),
-        svgElement("path", { class: "net-wire", d, "stroke-width": (wide(bundle.capacity, most) * .6 + .6).toFixed(2) }),
-        ...(bundle.state === "down" ? [cross((a.x + b.x) / 2, (a.y + b.y) / 2 - lift / 2)] : [])),
+        ...wire("net-wire", bundle, d, (wide(bundle.capacity, most) * .6 + .6).toFixed(2)),
+        ...failed(bundle, bundle.ends.map(end => parts[end]), (a.x + b.x) / 2, (a.y + b.y) / 2 - lift / 2)),
       () => onPick(ref.kind === "city" ? pick : { sites: [ref] }));
     });
     const dots = parts.map((part, i) => {
@@ -340,5 +347,6 @@ export function routeText(view, index) {
   const lost = view.routes.find(item => item.route === index);
   const rate = amount => quantityText({ exact: null, approx: amount, unit: view.unit }, "number", true);
   return [...(lost ? lost.text ? [lost.text].flat() : [] : [`${links} ${links === 1 ? "link" : "links"}`]),
-    lost?.down ? `capacity ${rate(capacity)}, ${rate(lost.down)} of it down` : `capacity ${rate(capacity)}`];
+    lost?.down ? `capacity ${rate(capacity)}, ${rate(lost.down)} of it down` : `capacity ${rate(capacity)}`,
+    ...(view.routeLoads?.[index]?.text ?? [])];
 }

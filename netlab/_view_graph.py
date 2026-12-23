@@ -110,6 +110,8 @@ class CaseState:
         for loss in effects.circuit_losses:
             self.losses.setdefault(loss.wire, []).append((loss.carrier, loss.down))
         self.nodes_down = dict.fromkeys(effects.down.nodes)
+        drained = (*effects.hard_drain.nodes, *effects.soft_drain.nodes)
+        self.nodes_drained = dict.fromkeys(drained)
         self.causes = cast("Case", overlay.case).causes
         self.physical_down = dict.fromkeys(
             cause["element"]["physical"]

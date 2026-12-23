@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection, read_run, run_jobs
+from netlab._screen_case import _period_text, record_case_view
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
 from netlab.views import RunExplorer, timeline_view
@@ -579,3 +580,50 @@ def test_focus_needs_a_recorded_healthy_state_after_the_cause_ends(tmp_path):
     assert (
         reply["comparison"]["loss"]["after"] is reply["comparison"]["recovery"] is None
     )
+
+
+def _shown(run, **interval):
+    ref = {
+        "record_revision": run.content_sha256,
+        "question": "timed",
+        "study_index": 0,
+        "run_index": 0,
+        **interval,
+    }
+    return record_case_view(
+        run, RunExplorer(run), ref=ref, snapshot="s", title="t", variant=None, map=False
+    )["timeline"]
+
+
+def test_an_interval_names_the_static_case_with_its_failure(tmp_path):
+    pytest.importorskip("netlab_sim")
+    _, run = _publish(tmp_path, _model())
+    timeline = _shown(run)
+    periods = [item["period"] for item in timeline["intervals"]]
+    assert periods == ["[0, 1) s", "[1, 3) s", "[3, 4) s"]
+    assert timeline["interval"] == 1
+    assert timeline["static"] == {
+        "label": "static · Case 1",
+        "text": "2 of 2 Gb/s lost (100%), with the same failure as on [1, 3) s",
+        "ref": {
+            "record_revision": run.content_sha256,
+            "question": "static",
+            "study_index": 0,
+            "case_index": 1,
+        },
+    }
+    assert _shown(run, interval=0)["static"] is None
+    assert _shown(run, interval=2)["static"] is None
+
+
+def test_an_interval_has_no_static_case_if_the_record_has_none(tmp_path):
+    pytest.importorskip("netlab_sim")
+    model = _model()
+    del model["questions"]["static"]["failures"]
+    _, run = _publish(tmp_path, model)
+    assert _shown(run)["static"] is None
+
+
+def test_an_interval_shows_exact_bounds():
+    assert _period_text(Fraction(0), Fraction(11, 10), "s") == "[0, 1.1) s"
+    assert _period_text(Fraction(1, 3), Fraction(2), "ms") == "[1/3, 2) ms"

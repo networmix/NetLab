@@ -38,6 +38,7 @@ _NONE: Rates = (Fraction(0), Fraction(0))
 
 _MAX_SITES = 1000
 _MAX_LINES = 1000
+_MAX_NAMED = 3
 _MAX_OBJECTS = 8
 _MAX_LOSSES = 32
 _MAX_BREAKS = 64
@@ -78,6 +79,13 @@ def _delivers(case: Case) -> bool:
     return case.failure is None and case.kind in ("placement", "replay")
 
 
+def _drained_text(nodes: Sequence[str]) -> str:
+    """Name the first nodes that maintenance keeps traffic away from."""
+    more = len(nodes) - _MAX_NAMED
+    names = ", ".join(nodes[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+    return f"drained: {names}"
+
+
 def _short_names(names: Sequence[str]) -> list[str]:
     """Leave out the path that several names share."""
     if len(names) < 2:
@@ -89,11 +97,18 @@ def _short_names(names: Sequence[str]) -> list[str]:
     return ["/".join(path[shared:]) or path[-1] for path in paths]
 
 
-def _keep(items: Collection[_T], limit: int, first: Collection[_T]) -> list[_T]:
-    """Bound a list and keep its order; what the case reached is dropped last."""
+def _keep(
+    items: Collection[_T],
+    limit: int,
+    first: Collection[_T],
+    second: Collection[_T] = (),
+) -> list[_T]:
+    """Bound a list and keep its order; ``first`` is dropped last, ``second`` before it."""
     if len(items) <= limit:
         return list(items)
-    kept = set(sorted(items, key=lambda item: item not in first)[:limit])
+    kept = set(
+        sorted(items, key=lambda item: (item not in first, item not in second))[:limit]
+    )
     return [item for item in items if item in kept]
 
 
@@ -237,6 +252,32 @@ class SiteMap:
             wires = [*self._between.get((a, b), []), *self._between.get((b, a), [])]
         yield from (("wire", key) for key in wires)
 
+    def wires_drawn(self, view: Mapping[str, Any]) -> dict[str, list]:
+        """The links behind each line, route and inner bundle of a view."""
+        routes = () if self._map is None else self._map.routes[:MAX_ROUTES]
+        insets = []
+        for inset in view["insets"]:
+            place = inset["ref"]["id"]
+            parts = [
+                (part["ref"]["kind"], part["ref"]["id"]) for part in inset["parts"]
+            ]
+            joined = self._between if inset["ref"]["kind"] == "city" else {}
+            if not joined:
+                for key in self._inside.get((inset["ref"]["kind"], place), ()):
+                    a, b = sorted(key[1:])
+                    joined.setdefault((("node", a), ("node", b)), []).append(key)
+            pairs = [[parts[end] for end in item["ends"]] for item in inset["bundles"]]
+            insets.append([joined[a, b] for a, b in pairs])
+        sites = [(site["ref"]["kind"], site["ref"]["id"]) for site in view["sites"]]
+        return {
+            "lines": [
+                self._between[sites[a], sites[b]]
+                for a, b in (line["ends"] for line in view["lines"])
+            ],
+            "routes": [list(route.wires) for route in routes],
+            "insets": insets,
+        }
+
     def map_view(self) -> dict[str, Any]:
         """Return what does not change with a case: outline, routes and counts."""
         if self._map is None:
@@ -312,20 +353,25 @@ class SiteMap:
             line = delivery_lines([delivery_view(*received.several, unit)])[0]
             answer = [*answer, f"demands to several cities at once: {line}"]
         drawn = self._drawn(asked)
-        sites = _keep(drawn, _MAX_SITES, hurt)
+        ends = {self._site.get(node, ("node", node)) for node in asked}
+        sites = _keep(drawn, _MAX_SITES, hurt, ends)
         position = {site: index for index, site in enumerate(sites)}
         between = {
             pair: wires for pair, wires in self._between.items() if pair[0] in drawn
         }
         pairs = [pair for pair in between if position.keys() >= set(pair)]
-        lines = _keep(pairs, _MAX_LINES, reached)
+        leaving = {pair for pair in pairs if not ends.isdisjoint(pair)}
+        lines = _keep(pairs, _MAX_LINES, reached, leaving)
         inside = [self._inside[site] for site in drawn if site in self._inside]
         wires = [key for keys in (*between.values(), *inside) for key in keys]
+        links = self._wires_text(wires, state)
+        if state is not None and state.nodes_drained:
+            links += f", {_drained_text(tuple(state.nodes_drained))}"
         apart = len(self._nodes) - len(drawn)
         return {
             "text": [
                 *answer,
-                self._wires_text(wires, state),
+                links,
                 f"{_count(len(drawn), 'site')} and "
                 f"{_count(len(between), 'connection')} between them",
                 *(
@@ -591,6 +637,10 @@ class SiteMap:
         place = self._place[site]
         received = self._received_view(rates, unit, "site")
         text = [_count(len(nodes), "node") + (f", {len(down)} down" if down else "")]
+        drains = () if state is None else state.nodes_drained
+        drained = [address for address in nodes if address in drains]
+        if drained:
+            text[0] += f", {_drained_text(drained)}"
         if inside:
             text.append(f"{self._wires_text(inside, state)}, inside the site")
         text += received["text"]

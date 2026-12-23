@@ -195,7 +195,7 @@ class Rule:
         if len(known) == len(self.lines):
             return known
         usual = self._usual(
-            known, [(paths[at], said[at]) for at in chains if at in self.met]
+            known, [self.met[at] for at in chains if at in self.met and said[at]]
         )
         return self._nearest(usual) | known
 
@@ -237,36 +237,55 @@ class Rule:
         ).reshape(-1, len(self.lines) + 1)
 
     def _agreed(self, now):
-        """The measures that need no contradiction, moved so that they agree.
+        """The measures that agree with each other, changed to agree with what is met."""
+        now = self._reconciled(now, {}, rounding=True)
+        return self._reconciled(now, self.met, rounding=False)
+
+    def _reconciled(self, now, met, rounding):
+        """Change measures as little as agreement needs, a longer one more.
 
         The combinations of rows that leave no element fall apart into independent
-        blocks, and the projection onto them shows the blocks. What it leaves of the
-        lengths is how far each is from the nearest that agree.
+        blocks, and the projection onto them shows the blocks. One that does not
+        agree within rounding, or only with a length below zero, is left out.
         """
         if not now:
             return now
         # What several of them say alike counts once.
         said = list(dict.fromkeys(now.values()))
-        before = self._rows([*self.met.values(), *said])
-        size = max(length for _, length in [*self.met.values(), *now.values()])
+        size = max(length for _, length in [*self.met.values(), *said])
         size = max(size, SHORTEST)
-        before, rows = before[: len(self.met)], before[len(self.met) :]
+        both = self._rows([*self.met.values(), *said])
+        before, rows = both[: len(self.met)], both[len(self.met) :]
         rows, lengths = rows[:, :-1], rows[:, -1]
-        if self.met:
+        goals = lengths
+        if met:
             # What is met holds, so only what it leaves open counts.
             back = np.linalg.pinv(before[:, :-1], rcond=1e-10)
-            lengths = lengths - rows @ back @ before[:, -1]
+            goals = goals - rows @ back @ before[:, -1]
             rows = rows - rows @ back @ before[:, :-1]
         loops = np.eye(len(rows)) - rows @ np.linalg.pinv(rows, rcond=1e-9)
-        off, ties = loops @ lengths, np.abs(loops) > 1e-9
+        ties = np.abs(loops) > 1e-9
+        # Least squares with a weight of one over each length.
+        scale = 1 / np.sqrt(np.maximum(lengths, 1e-9))[:, None]
+        inside = np.linalg.pinv(rows * scale, rcond=1e-9)
+        moves = rows @ inside @ (goals * scale[:, 0]) - goals
         kept = {}
         for at, (path, length) in now.items():
             index = said.index((path, length))
             tied = np.arange(len(rows)) == index
             while (more := ties[tied].any(axis=0) | tied).sum() > tied.sum():
                 tied = more
-            if max(off[tied].max(), 0) - min(off[tied].min(), 0) <= 1e-9:
-                kept[at] = path, length - off[index] * size
+            move, own = moves[tied], lengths[tied]
+            if np.abs(loops[tied] @ goals).max() < 1e-12:
+                kept[at] = path, length
+                continue
+            if rounding:
+                fits = max(move.max(), 0) - min(move.min(), 0) <= 1e-9
+            else:
+                nothing = (own == 0) & (np.abs(move) > 1e-12)
+                fits = (own + move).min() > -1e-12 and not nothing.any()
+            if fits:
+                kept[at] = path, max(length + moves[index] * size, 0.0)
         return kept
 
     def _possible(self, measures):
@@ -338,7 +357,7 @@ class Rule:
         lengths = [known[at] for at in known.keys() & on]
         if lengths:
             return sum(lengths) / len(lengths)
-        said = [(found[1], len(path)) for path, found in chains if found and path & on]
+        said = [(length, len(path)) for path, length in chains if path & on]
         return sum(s for s, _ in said) / sum(n for _, n in said) if said else 1.0
 
     # Places
