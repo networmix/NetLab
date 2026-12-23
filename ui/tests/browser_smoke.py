@@ -1512,21 +1512,16 @@ domains:
     forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
 demands: {d: {source: A, destination: B, rate: $rate}}
 failures: {cut: {links: L}}
-recipe:
-- add: {file: $questions}
+questions: {probe: $probe}
 study:
   vars:
     seed:
-      one: {questions: exact.yaml}
-      two: {questions: drawn.yaml}
+      one:
+        probe: {type: placement, demands: d, failures: [cut]}
+      two:
+        probe: {type: placement, demands: d, failures: [cut], iterations: 7, seed: 2}
     design: {V: {rate: 5}}
   metrics: [delivered]
-"""
-EXACT_QUESTION = """\
-questions: {probe: {type: placement, demands: d, failures: [cut]}}
-"""
-DRAWN_QUESTION = """\
-questions: {probe: {type: placement, demands: d, failures: [cut], iterations: 7, seed: 2}}
 """
 
 GROUPED_STUDY = """\
@@ -2033,8 +2028,16 @@ def weighed_failures(page: Page) -> None:
     involved.get_by_role("link").first.click()
     expect(count).to_have_text(re.compile("^2 rows from 2 of "))
 
-    page.goto(page.url.partition("#")[0], wait_until="domcontentloaded")
+    page.get_by_role("banner").get_by_role(
+        "link", name="Edit study", exact=True
+    ).click()
     run_study(page, "mixed.yaml", rows=2)
+    # Their means stand apart as well.
+    variants = page.get_by_role("table", name="Variants", exact=True)
+    for unit in ("by probability", "by draws"):
+        expect(
+            variants.get_by_role("button", name=re.compile(f"^Delivered.*{unit}"))
+        ).to_be_visible()
     kinds = page.get_by_role("region", name="Failure kinds", exact=True)
     cells = kinds.get_by_role("button", name=re.compile("^cut, .*: 100%$"))
     expect(cells).to_have_count(2)
@@ -2186,8 +2189,6 @@ def main() -> None:
         for name, text in (
             ("pooled.yaml", POOLED_STUDY),
             ("mixed.yaml", MIXED_STUDY),
-            ("exact.yaml", EXACT_QUESTION),
-            ("drawn.yaml", DRAWN_QUESTION),
         ):
             (weighed / name).write_text(text, encoding="utf-8")
         with workspace(browser, entrypoint, root / "weighed-run", weighed) as page:

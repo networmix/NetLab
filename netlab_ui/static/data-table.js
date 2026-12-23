@@ -49,7 +49,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const value = row[column.key];
     const extra = cell?.(row, column, index) ?? {};
     const text = extra.text ?? cellText(value, column);
-    const reason = column.kind === "metric" && absent(value) ? value?.reason : undefined;
+    const reason = column.kind === "metric" && absent(value) ? value?.message ?? value?.reason : undefined;
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
       extra.note ? element("small", {}, extra.note) : "",

@@ -8,8 +8,8 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const weights = {
-  occurrences: { share: "Share of draws", many: "draws" },
-  chance: { share: "Probability", many: "of the probability" },
+  occurrences: { share: "Share of draws", many: "draws", mean: "by draws", display: "number" },
+  chance: { share: "Probability", many: "of the probability", mean: "by probability", display: "percent" },
 };
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
@@ -129,12 +129,17 @@ export function mount(outlet, context) {
       control.addEventListener("click", () => context.change({ limit: undefined, ...choice, focus: undefined }));
       columns.push({ kind: "metric", ...column, control, value, current });
     }
-    for (const metric of answer.metrics) {
-      add({ key: metric.key, label: metric.label, note: [metric.note, unitText(metric.unit)].filter(Boolean).join(", "),
-        display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
-      item => item.values[metric.key] ?? {});
-    }
     const kinds = [...new Set(variants.flatMap(item => item.within.map(entry => entry.weight_kind)))];
+    for (const metric of answer.metrics) {
+      // A mean over draws and one over probabilities do not mix. Without a distribution there is nothing to weigh.
+      const apart = metric.distribution && kinds.length > 1 ? kinds : [undefined];
+      for (const kind of apart) {
+        add({ key: kind ? `${metric.key}:${kind}` : metric.key, label: metric.label,
+          note: [metric.note, kind && (weights[kind]?.mean ?? kind), unitText(metric.unit)].filter(Boolean).join(", "),
+          display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
+        item => (kind ? item.values_by_weight_kind[kind] : item.values)?.[metric.key] ?? {});
+      }
+    }
     for (const kind of kinds) {
       const note = kinds.length > 1 ? weights[kind]?.share ?? kind : answer.pooled;
       const within = item => item.within.find(entry => entry.weight_kind === kind);
@@ -161,9 +166,9 @@ export function mount(outlet, context) {
           "aria-pressed": String(item === selected) }, swatch, name);
         control.addEventListener("click", () => {
           // The same kind of failure when this variant has it; otherwise the answer picks its most frequent one.
-          const kinds = answer.participants.focus?.kinds;
-          const has = answer.failure_kinds.some(found => same(found.variant, item.key) && same(found.kinds, kinds));
-          context.change({ variant: item.key, focus: { variant: item.key, ...has ? { kinds } : {} } });
+          const { kinds, weight_kind } = answer.participants.focus ?? {};
+          const has = answer.failure_kinds.some(found => same(found.variant, item.key) && same(found.kinds, kinds) && found.weight_kind === weight_kind);
+          context.change({ variant: item.key, focus: { variant: item.key, ...has ? { kinds, weight_kind } : {} } });
         });
         return { control, note };
       }
@@ -278,10 +283,12 @@ export function mount(outlet, context) {
     if (participants.status === "unavailable") {
       return participants.reason ? element("p", { class: "screen-note" }, `Failures involved: ${participants.message ?? participants.reason}`) : "";
     }
-    const { display } = participants;
+    const { display, many } = weights[participants.weight_kind];
+    // Probabilities are shares of the whole weight of the selected records, draws are counted.
+    const weighed = item => display === "percent" ? { ...item, ...item.shares, weight: item.share } : item;
     const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
     const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
-    const rows = shown.flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
+    const rows = shown.map(weighed).flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
       ...(row.key === state.group ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
@@ -300,7 +307,7 @@ export function mount(outlet, context) {
     return element("section", { class: "study-involved", "aria-label": "Failures involved" },
       element("h2", {}, `Failures involved · ${participants.label}`),
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
-        `${quantityText(participants.weight, display)} ${weights[participants.weight_kind]?.many ?? ""}`.trim())) : "",
+        `${quantityText(weighed(participants).weight, display)} ${many}`)) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
         if (column.key === "label") {
           const open = row.key === state.group;
@@ -309,7 +316,7 @@ export function mount(outlet, context) {
           return { control, note: row.note ?? undefined };
         }
         const query = row[queries[column.key]];
-        if (query && absent(row[column.key])) return { note: row[column.key].message };
+        if (query === null) return { note: row[column.key].message };
         if (query) {
           return { href: context.link("tables", query), note: column.key === "past_share" ? `of ${quantityText(row.exposed, display)}` : undefined };
         }
