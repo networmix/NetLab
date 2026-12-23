@@ -1053,3 +1053,38 @@ def test_published_callback_keeps_original_value_error_and_committed_record(tmp_
         run_jobs([job], inputs=(job.model,), on_event=fail_after_publish)
     assert caught.value is error
     assert read_run(job.output).status == "completed"
+
+
+def _synchronize_then_crash(job, *args):
+    if job.row != "following":
+        job.output.with_suffix(".ready").touch()
+        for _ in range(500):
+            if len(list(job.output.parent.glob("*.ready"))) == 4:
+                break
+            Event().wait(0.02)
+        else:
+            raise AssertionError("Four solves did not start")
+        if job.row.startswith("lost"):
+            os.kill(os.getpid(), signal.SIGKILL)
+    return _SOLVE_AND_SEAL(job, *args)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 4])
+def test_simultaneous_deaths_leave_other_rows_intact(tmp_path, monkeypatch, count):
+    monkeypatch.setattr(jobs, "_solve_and_seal", _synchronize_then_crash)
+    rows = [f"lost{i}" if i < count else f"kept{i}" for i in range(4)]
+    batch_jobs = [_job(tmp_path, name) for name in [*rows, "following"]]
+    events = []
+    before = _children()
+    batch = run_jobs(batch_jobs, processes=4, on_event=events.append)
+    assert _children() <= before
+    published = [event.row for event in events if event.kind == "published"]
+    assert sorted(published) == sorted([*rows, "following"])
+    for job in batch_jobs:
+        run = read_run(job.output)
+        assert batch[job.row].status == run.status
+        if job.row.startswith("lost"):
+            assert run.status == "failed"
+            assert "ProcessExpired" in str(run.issues)
+        else:
+            assert run.status == "completed"

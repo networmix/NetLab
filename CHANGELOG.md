@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Recipe batches**. Matching prefixes on a worker share a checkpoint and
+  every row retains its full trace. With three or more processes, NetLab
+  can build separate groups in parallel. Shared custom steps keep a single
+  builder.
+
+### Fixed
+
+- `netlab run` reports the stage of a fatal model build mismatch in text and JSON.
+- A worker can die while receiving a task without blocking the batch.
+  If several workers die together, only their current rows fail.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

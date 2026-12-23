@@ -75,6 +75,37 @@ def test_cli_publishes_and_reads_an_absolute_question_selector(tmp_path):
     assert healthy.delivered["d"].amount == 10
 
 
+@pytest.mark.parametrize("machine", [False, True])
+def test_run_reports_fatal_build_mismatch(tmp_path, monkeypatch, capsys, machine):
+    from netlab_model import BuildMismatch
+
+    import netlab.jobs as jobs
+
+    message = "model build mismatch in compact JSON"
+
+    def mismatch(*args, **kwargs):
+        raise BuildMismatch(message)
+
+    monkeypatch.setattr(jobs, "run_jobs", mismatch)
+    out = tmp_path / "out"
+    args = ["run", str(DIAMOND), "--output-dir", str(out)]
+    if machine:
+        args.append("--json")
+    with pytest.raises(SystemExit) as failure:
+        main(args)
+    assert failure.value.code == 1
+    output = capsys.readouterr()
+    assert message in output.err and "Traceback" not in output.err
+    assert not list(out.glob("*.run.json"))
+    if machine:
+        reply = json.loads(output.out)
+        assert reply["command"] == "run" and not reply["ok"]
+        assert reply["issues"][0]["rule"] == "execution"
+        assert reply["issues"][0]["message"] == message
+    else:
+        assert not output.out
+
+
 def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     tmp_path, monkeypatch, capsys
 ):

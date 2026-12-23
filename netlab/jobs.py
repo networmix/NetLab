@@ -1514,7 +1514,7 @@ class _PendingStage:
     started: float | None = None
     preparing: bool = False
     sealing: bool = False
-    build_lane: bool = False
+    lane: int = 0
     expected: dict | None = None
 
     @property
@@ -1631,7 +1631,7 @@ def _execute_jobs(
     from pebble import ProcessExpired
 
     from .inputs import _init_input_staging
-    from .pipeline import _shared_prefixes
+    from .pipeline import _build_groups
     from .plan import _forget_model, _remember_model
 
     pairs = None
@@ -1644,28 +1644,25 @@ def _execute_jobs(
 
         pairs = _FilePairs(preparation.report)
 
-    shared = _shared_prefixes(ready, builds)
+    count = min(processes, len(ready))
+    shared, lanes = _build_groups(ready, builds, count)
+    width = max(lanes.values(), default=0)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     with TemporaryDirectory(prefix="netlab-stage-") as staging, ExitStack() as workers:
-        count = min(processes, len(ready))
-        separate = bool(shared) and count > 1
-        solve_slots = count - separate
-        queue = workers.enter_context(
-            TaskQueue(solve_slots, initializer=_init_input_staging, initargs=(staging,))
-        )
-        build_queue = (
+        solve_slots = count - width
+        queues = [
             workers.enter_context(
-                TaskQueue(1, initializer=_init_input_staging, initargs=(staging,))
+                TaskQueue(size, initializer=_init_input_staging, initargs=(staging,))
             )
-            if separate
-            else queue
-        )
+            for size in [solve_slots] + [1] * width
+        ]
         clock_index = 0
         queued: deque[tuple[Callable, tuple, float | None, _PendingStage]] = deque()
-        active = 0
-        build_active = 0
-        shared_remaining = len(shared) if separate else 0
+        active = [0] * len(queues)
+        # Keep the original single builder dedicated until its last submission.
+        # It may hold a custom step that must not be replayed after a solve dies.
+        protected = len(lanes) if width == 1 else 0
 
         def start_stage(
             function: Callable,
@@ -1673,15 +1670,10 @@ def _execute_jobs(
             limit: float | None,
             stage: _PendingStage,
         ) -> None:
-            nonlocal active, build_active
             check_cancelled()
-            lane = build_queue if stage.build_lane else queue
-            future = lane.submit(function, *arguments, timeout=limit)
+            future = queues[stage.lane].submit(function, *arguments, timeout=limit)
             pending[future] = stage
-            if stage.build_lane:
-                build_active += 1
-            else:
-                active += 1
+            active[stage.lane] += 1
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
             )
@@ -1694,7 +1686,7 @@ def _execute_jobs(
             expected: dict | None = None,
             source_files: list[dict] | None = None,
         ) -> None:
-            nonlocal clock_index, shared_remaining
+            nonlocal clock_index, protected
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
@@ -1732,14 +1724,13 @@ def _execute_jobs(
                 places,
                 clock,
                 preparing=preparing,
-                build_lane=bool(prefixes) and separate,
+                lane=lanes.get(job.row, 0) if building else 0,
                 expected=expected,
             )
             task = (_timed, (function, arguments, clock), limit, stage)
-            if stage.build_lane:
-                shared_remaining -= 1
-                start_stage(*task)
-            elif active < solve_slots and not queued:
+            if protected and stage.lane:
+                protected -= 1
+            if stage.lane or (active[0] < solve_slots and not queued):
                 start_stage(*task)
             else:
                 queued.append(task)
@@ -1750,18 +1741,35 @@ def _execute_jobs(
                 emit(JobEvent("started", stage.job.row, stage.kind, None))
                 check_cancelled()
 
+        # A long run of adjacent siblings must not fill the admission window.
+        # Keep FIFO order per worker, including the last use of each prefix.
+        if width > 1:
+            rounds = [0] * len(queues)
+            rank = {}
+            for job in ready:
+                lane = lanes.get(job.row, 0)
+                rank[job.row] = rounds[lane]
+                rounds[lane] += 1
+            ready.sort(key=lambda job: rank[job.row])
         waiting = iter(ready)
-        for _ in range(min(processes, len(ready))):
+        for _ in range(count):
             job = next(waiting)
             submit(job, builds.get(job.row))
 
         while pending or queued:
             check_cancelled()
-            while queued and active < solve_slots:
+            while queued and active[0] < solve_slots:
                 start_stage(*queued.popleft())
-            if queued and separate and shared_remaining == 0 and build_active == 0:
-                function, arguments, limit, stage = queued.popleft()
-                start_stage(function, arguments, limit, replace(stage, build_lane=True))
+            # Idle build workers can solve rows without losing their prefixes.
+            if queued and not protected:
+                for lane in range(1, len(queues)):
+                    if not active[lane]:
+                        function, arguments, limit, stage = queued.popleft()
+                        start_stage(
+                            function, arguments, limit, replace(stage, lane=lane)
+                        )
+                        if not queued:
+                            break
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)
@@ -1773,10 +1781,7 @@ def _execute_jobs(
                 continue
             check_cancelled()
             stage = pending.pop(future)
-            if stage.build_lane:
-                build_active -= 1
-            else:
-                active -= 1
+            active[stage.lane] -= 1
             if (
                 stage.expected is not None
                 and not future.cancelled()

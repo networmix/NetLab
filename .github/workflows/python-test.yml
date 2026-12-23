@@ -3,6 +3,9 @@ name: CI
 
 on: [push, pull_request]
 
+env:
+  NETLAB_CHECK_EVERY_BUILD: "1"
+
 jobs:
   test:
     runs-on: ubuntu-24.04
