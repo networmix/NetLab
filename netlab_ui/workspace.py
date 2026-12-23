@@ -1049,6 +1049,7 @@ class Workspace:
     def _screen_case(
         self, project: ProjectFiles, request: dict, state: _ScreenState
     ) -> dict:
+        from netlab._screen_data import unpack_failure_group
         from netlab._screen_study import screen_title, screen_variant
 
         revision = _text(request["ref"].get("record_revision"), limit=128)
@@ -1079,8 +1080,13 @@ class Workspace:
                 None,
             )
             if entry is not None:
+                saved = summary["failure_groups"].get(group)
                 context = dict(
-                    group=summary["failure_groups"].get(group),
+                    group=(
+                        unpack_failure_group(saved, summary["failure_wires"])
+                        if saved is not None
+                        else None
+                    ),
                     keys=entry.get("group_keys", ()),
                 )
         options = {
