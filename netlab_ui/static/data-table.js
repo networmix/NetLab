@@ -9,7 +9,10 @@ function cellText(value, column) {
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
-// cell(row, column, index) may add { text, href, bar, tone, note, current, control } to the text of a cell:
+// A long name breaks after its separators.
+const breakable = text => String(text).split(/(?<=[_/-])/).flatMap((part, index) => index ? [element("wbr"), part] : [part]);
+
+// cell(row, column, index) may add { text, title, href, bar, tone, note, current, control } to the text of a cell:
 // words for the value, a link to follow, the length of a bar from 0 to 1 and its tone, a second line, the selected cell, or a control in its place.
 // A row { inside } is one cell across the table, for what the row above it holds.
 export function dataTable({ label, columns, rows, sort, onSort, filters, onFilter, cell, className = "", footer }) {
@@ -17,7 +20,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const order = sort?.key === column.key ? sort.order : undefined;
     const unit = unitText(column.unit);
     const content = [
-      element("span", {}, column.label, order ? element("span", { "aria-hidden": "true" }, order === "asc" ? " ↑" : " ↓") : ""),
+      element("span", {}, ...breakable(column.label), order ? element("span", { "aria-hidden": "true" }, order === "asc" ? " ↑" : " ↓") : ""),
       column.note || unit ? element("small", {}, column.note ?? unit) : "",
     ];
     let control;
@@ -61,7 +64,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     }
     const lead = index === 0 && column.kind !== "metric";
     return element(lead ? "th" : "td", {
-      scope: lead ? "row" : null, "data-kind": column.kind, title: reason ?? null,
+      scope: lead ? "row" : null, "data-kind": column.kind, title: extra.title ?? reason,
       "aria-current": extra.current ? "true" : null, "data-tone": extra.tone,
     }, ...content);
   }

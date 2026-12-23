@@ -88,6 +88,7 @@
 .study-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
 .study-kinds { margin-block-start: 8px; table-layout: fixed; }
 .study-kinds tr > :first-child { inline-size: 26%; }
+.study-kinds thead th { overflow-wrap: anywhere; }
 .study-cell { inline-size: 100%; padding: 0; border: 0; background: none; text-align: end; }
 .study-kinds tbody td[aria-current] { box-shadow: inset 0 0 0 2px var(--select); background: none; }
 .study-involved { margin-block-start: 22px; }

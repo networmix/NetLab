@@ -1806,6 +1806,11 @@ def edited_study(page: Page) -> None:
     label = panel.get_by_text(re.compile(r"^Answer of triangle\.yaml, version \w{8}\."))
     expect(label).to_be_visible()
     expect(panel.get_by_role("table", name="Variants", exact=True)).to_be_visible()
+    # A group of failures unfolds here as on its own screen.
+    involved = panel.get_by_role("table", name="Failures involved", exact=True)
+    involved.locator("tbody").get_by_role("button").first.click()
+    expect(involved.get_by_role("listitem")).to_have_count(1)
+    expect(involved).not_to_contain_text("Reading the whole group…")
     editor = panel.get_by_role("textbox", name="Source text", exact=True)
     editor.press("ControlOrMeta+End")
     page.keyboard.insert_text("# note\n")
@@ -1927,7 +1932,7 @@ def running_study(page: Page) -> None:
     page.keyboard.press("Escape")
     panel_tab(page, "Run").click()
     panel = project_panel(page)
-    panel.get_by_role("textbox", name="Solve deadline (s)", exact=True).fill("15")
+    panel.get_by_role("textbox", name="Solve deadline (s)", exact=True).fill("25")
     panel.get_by_role("button", name="Run study", exact=True).click()
     expect(panel.get_by_text("1 of 3 published", exact=True)).to_be_visible(
         timeout=JOB_WAIT
@@ -1938,6 +1943,40 @@ def running_study(page: Page) -> None:
     expect(main).to_contain_text("1 of 3 rows ready so far")
     claims = main.get_by_role("list", name="Claims", exact=True)
     expect(claims).to_have_count(0)
+    # Each variant has a row of its own from the start, with the readings of its own rows.
+    variants = main.get_by_role("table", name="Variants", exact=True)
+    expect(variants.locator("tbody").get_by_role("rowheader")).to_have_text(
+        [
+            re.compile(r"^20 · baseline$"),
+            re.compile("^1000000000.*0 of 1 rows$"),
+            re.compile("^30.*0 of 1 rows$"),
+        ]
+    )
+    ready = table_row(variants, re.compile("^20 · baseline$")).get_by_role("cell")
+    expect(ready.first).to_contain_text("54.29%")
+
+    # The screen asks for its answer again and again. The group is read once meanwhile.
+    held: list[Route] = []
+
+    def hold_composition(route: Route) -> None:
+        if "failure_composition" in (route.request.post_data or ""):
+            held.append(route)
+        else:
+            route.fallback()
+
+    page.route("**/api/v1/screens/study", hold_composition)
+    involved = main.get_by_role("table", name="Failures involved", exact=True)
+    involved.locator("tbody").get_by_role("button").first.click()
+    expect(involved.get_by_role("listitem")).to_have_count(1)
+    for _ in range(2):
+        with page.expect_response("**/api/v1/screens/study"):
+            pass
+    expect(involved).to_contain_text("Reading the whole group…")
+    assert len(held) == 1, held
+    held.pop().continue_()
+    expect(involved).not_to_contain_text("Reading the whole group…")
+    expect(main).to_contain_text("1 of 3 rows ready so far")
+    page.unroute("**/api/v1/screens/study", hold_composition)
     page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
     cases = page.get_by_role("table", name="Cases", exact=True)
     rows = cases.locator("tbody").get_by_role("row")

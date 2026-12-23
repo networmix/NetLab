@@ -21,9 +21,12 @@ const queries = { past: "table_query", alone: "alone_query", with_others: "with_
 export function mount(outlet, context) {
   const tables = element("a", { class: "action" }, "Tables");
   let everyParticipant;
-  // The failed elements of the group that is unfolded and what the whole group is, each with the answer it belongs to.
+  // The failed elements of the group that is unfolded, with the answer they belong to, and what the whole group is,
+  // with the records it is read from.
   let members;
   let whole;
+  // What the screen shows now.
+  let drawn;
 
   async function update(state, signal) {
     const { variant, group, ...choice } = state;
@@ -37,20 +40,36 @@ export function mount(outlet, context) {
     const unfolded = answer.participants.rows?.find(row => row.key === group);
     const of = unfolded && JSON.stringify([answer.snapshot, unfolded.members_query]);
     if (members?.of !== of) {
-      members = unfolded && { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
+      const page = unfolded && await context.request("study", listed(unfolded), signal).catch(error => {
+        // The records of a growing answer changed meanwhile. The next update has the current ones.
+        if (!answer.progress.running || error.code !== "conflict") throw error;
+      });
+      if (unfolded && !page) return;
+      members = unfolded && { of, ...page.failure_members };
     }
-    if (whole?.of !== of) whole = undefined;
+    const { snapshot, ...query } = unfolded?.composition_query ?? {};
+    const records = unfolded && JSON.stringify([rowsOf(answer).key, query]);
+    if (whole?.records !== records) {
+      whole?.reading.abort();
+      whole = undefined;
+    }
+    drawn = { state, answer };
     draw(state, answer);
-    if (unfolded && !whole) compose(state, answer, unfolded, of, signal);
+    if (unfolded && !whole) compose(unfolded.composition_query, records);
   }
 
-  // The whole group is read from the records, which can take a while, so the screen does not wait for it.
-  async function compose(state, answer, row, of, signal) {
-    const added = await context.more("study", row.composition_query);
-    if (signal.aborted) return;
+  const rowsOf = ({ variants, participants }) => variants.find(item => same(item.key, participants.focus.variant)).rows;
+
+  // The whole group is read from the records, which can take a while, so the screen does not wait for it. The reading
+  // outlives the updates of a growing answer until the records of the variant change.
+  async function compose(query, records) {
+    const current = whole = { records, reading: new AbortController() };
+    const added = await context.more("study", query, current.reading.signal);
+    if (whole !== current) return;
+    current.note = added?.failure_composition.note;
     // Without an answer the next update asks again.
-    whole = { of: added && of, note: added?.failure_composition.note };
-    draw(state, answer);
+    if (!added) current.records = undefined;
+    draw(drawn.state, drawn.answer);
   }
 
   const listed = ({ members_query: query }, cursor) => ({ ...query, page: { ...query.page, limit: membersListed, cursor } });
@@ -64,21 +83,19 @@ export function mount(outlet, context) {
     const view = { state, answer, variants, base, selected, tone };
     const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
       : distribution?.series.length ? [curves(view), breakdown(view)] : [];
-    redraw(outlet, choices(view), progress(view), summary(view), claims(view),
+    redraw(outlet, choices(view), progress(view), summary(view), claims(answer),
       lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
       lower.length > 1 ? involved(view) : "",
       answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
         element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
   }
 
-  // What the author claimed of this study, with the verdict the answer gives. A verdict waits for the rows of its
-  // variant and of the baseline. Claims with the same verdict for the same reason are one line that unfolds.
-  function claims({ answer, variants, base }) {
-    const complete = key => variants.some(item => same(item.key, key) && item.rows.ready === item.rows.total);
-    const given = answer.claims.filter(item => !answer.progress.running || complete(item.variant) && complete(base?.key));
-    if (!given.length) return "";
+  // What the author claimed of this study, with the verdict the answer gives. Claims with the same verdict for
+  // the same reason are one line that unfolds.
+  function claims(answer) {
+    if (!answer.claims.length) return "";
     const lines = new Map();
-    for (const item of given) {
+    for (const item of answer.claims) {
       const key = JSON.stringify([item.conclusion, item.reason]);
       lines.set(key, [...lines.get(key) ?? [], item]);
     }
@@ -183,13 +200,14 @@ export function mount(outlet, context) {
         });
         return { control, note };
       }
-      const { ratio, interval, pairs, table_query: query } = column.value(item);
-      const note = ratio && [
+      const { ratio, interval, pairs, comparison, table_query: query } = column.value(item);
+      // Why there is no comparison stands in its place; why it has no interval shows on hover.
+      const note = !ratio ? comparison?.message : [
         `×${quantityText(ratio, "ratio").slice(0, -1)}`,
         interval ? `[${[interval.low, interval.high].map(end => quantityText(end, "ratio").slice(0, -1)).join("; ")}]` : "",
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
-      return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, current: column.current };
+      return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
   }
 
@@ -263,7 +281,7 @@ export function mount(outlet, context) {
       const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
         footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
         cell(row, column, index) {
-          if (!index) return {};
+          if (!index) return { title: rule(row.key) };
           const item = shown[index - 1];
           if (row.id === "all") {
             const query = total(item)?.table_query;
@@ -288,6 +306,9 @@ export function mount(outlet, context) {
         : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
       element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."), ...tables);
   }
+
+  // The rules of failure behind a kind, as they are addressed in the model.
+  const rule = kinds => kinds?.join(" + ");
 
   function involved({ state, answer }) {
     const { participants } = answer;
@@ -316,7 +337,7 @@ export function mount(outlet, context) {
       draw(state, answer);
     });
     return element("section", { class: "study-involved", "aria-label": "Failures involved" },
-      element("h2", {}, `Failures involved · ${participants.label}`),
+      element("h2", { title: rule(participants.focus.kinds) }, `Failures involved · ${participants.label}`),
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
         `${quantityText(weighed(participants).weight, display)} ${many}`)) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
@@ -348,7 +369,9 @@ export function mount(outlet, context) {
       members = { of, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
       draw(state, answer);
     });
-    const size = whole ? whole.note : "Reading the whole group…";
+    const { ready, total } = rowsOf(answer);
+    const size = whole && "note" in whole ? whole.note : answer.progress.running && ready < total
+      ? `The whole group waits for the records: ${ready} of ${total} rows ready` : "Reading the whole group…";
     return [size ? element("p", {}, size) : "", element("ul", { "aria-label": `Failed elements of ${row.label}` }, ...members.rows.map(item =>
       element("li", { title: item.address }, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
     members.next ? more : ""];
