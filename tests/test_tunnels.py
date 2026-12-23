@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from netlab import TimeSelection, run
+from netlab._screen_time import timeline_facts
 from netlab.cli import main
 from netlab.results import Quantity
 from netlab.views import summary_view, timeline_view
@@ -227,6 +228,19 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
     gold = cycle["added"][-1]
     assert (gold["head"], gold["tail"], gold["weight"]) == ("R", "E1", 2)
     assert [link["link"] for link in gold["links"]] == ["R-P2", "P2-E1"]
+    events, _ = timeline_facts(timed)
+    *broken, installed = [
+        event for event in events if event["kind"].startswith("tunnel")
+    ]
+    assert (
+        broken[0]["text"]
+        == "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1"
+    )
+    assert installed["instant"]["exact"] == cycle["instant"]["exact"] == "31050/1"
+    assert installed["text"] == (
+        "Controller cycle 1 installed in wan. Read at 30000 ms, "
+        "4 tunnels removed and 3 added"
+    )
 
 
 def test_a_run_without_meshes_has_no_controller():

@@ -131,7 +131,16 @@ def test_missing_delivery_leaves_the_recorded_total_and_explains_the_missing_map
     run = _publish(tmp_path, model, delivery=False)
     view = _shown(run, "timed")
     assert view["statement"]["lost"]["exact"] == "4/1"
-    assert view["timeline"] is None
+    assert view["timeline"]["unit"] == "s"
+    assert view["timeline"]["interval"] is None
+    assert not view["timeline"]["intervals"]
+    assert [
+        (event["kind"], event["instant"]["exact"], event["text"])
+        for event in view["timeline"]["events"]
+    ] == [
+        ("outage_start", "1/1", "Outage starts for link wire"),
+        ("outage_end", "3/1", "Outage ends for link wire"),
+    ]
     message = "Delivery over time was not recorded for this run."
     assert view["timeline_message"] == message
     assert view["map"] == {"status": "unavailable", "message": message}

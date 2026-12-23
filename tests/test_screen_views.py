@@ -252,7 +252,11 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
         == Fraction(case["statement"]["lost"]["exact"])
         == 250
     )
-    assert case["source"] is None
+    assert case["source"] == {
+        "id": None,
+        "name": MODEL.name,
+        "sha256": f"sha256:{sha256(MODEL.read_bytes()).hexdigest()}",
+    }
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
@@ -533,7 +537,11 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert case["statement"]["text"] == "4 Gb lost over the measured window"
     assert case["losses"]["rows"][0]["lost"]["unit"] == "Gb"
     assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
-    assert case["timed"] and case["timeline"] is None
+    assert case["timed"] and case["timeline"]["interval"] is None
+    assert [event["kind"] for event in case["timeline"]["events"]] == [
+        "outage_start",
+        "outage_end",
+    ]
     assert (
         case["timeline_message"] == "Delivery over time was not recorded for this run."
     )

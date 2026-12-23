@@ -12,12 +12,13 @@ from ._screen_data import (
     CaseRef,
     Object,
     Reading,
+    screen_source_fact,
     source_view,
-    study_source_fact,
     time_causes,
 )
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
+from ._screen_time import timeline_facts
 from ._view_moment import steps
 from .results import Quantity, Run, TimeRun
 from .views import RunExplorer, _number, _unit_text
@@ -344,7 +345,7 @@ def record_case_view(
     common = dict(
         status="ready",
         snapshot=snapshot,
-        source=source_view(study_source_fact(run)),
+        source=source_view(screen_source_fact(run)),
         title=title,
         variant=variant,
         variant_label=variant_label(variant),
@@ -390,7 +391,7 @@ def record_case_view(
             ),
         }
 
-    timeline = chosen = None
+    timeline = chosen = time_view = None
     if timed:
         runs = outcome.time_studies[index].runs
         chosen = runs[position]
@@ -402,7 +403,13 @@ def record_case_view(
         unit = rate[:-2] if time == "s" and rate.endswith("/s") else (rate, time)
         lost = chosen.lost
         by_demand = chosen.lost_by_demand if lost is not None else {}
-        loss_rows = [
+        events, details = timeline_facts(chosen)
+        if timeline is not None or events:
+            time_view = {
+                **(timeline or dict(unit=time, interval=None, intervals=[])),
+                "events": events,
+            }
+        loss_rows: list[Object] = [
             dict(demand=name, lost=_quantity(value.amount, unit))
             for name, value in sorted(
                 by_demand.items(),
@@ -416,9 +423,9 @@ def record_case_view(
             text = "No traffic is lost"
         else:
             text = f"{_traffic_text(lost.amount)} {_unit_text(unit)} lost over the measured window"
-        statement = dict(
+        statement: Object = dict(
             text=text,
-            details=[],
+            details=details,
             lost=Reading(None, reason="loss-unavailable").view()
             if lost is None
             else _quantity(lost.amount, unit),
@@ -561,7 +568,7 @@ def record_case_view(
         "same_loss": dict(total=len(peers), next=next_peer),
         "cases": cases_page,
         "losses": losses_page,
-        "timeline": timeline,
+        "timeline": time_view,
     }
     message = None
     if chosen is not None and timeline is None:

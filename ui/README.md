@@ -67,6 +67,14 @@ case with the same failure, offers and forwarding, the line under the bars gives
 its answer and leads to it. For `rerouted` the static case loses nothing, so the
 10 Gb are lost while forwarding still follows the old routes.
 
+Open **Events over time** to see recorded outages, maintenance, tunnel
+breaks and controller cycles. The case summary includes maintenance gate
+decisions with their observed values and limits, any certified stability
+start, and the measured interval when coverage is incomplete. Recorded events
+are available even when delivery intervals were not saved. Use
+`netlab inspect --question timed --timeline 0 0 RECORD` for directional load
+series and forwarding table snapshots.
+
 Saved records open with the base installation. To publish delivery
 observations after an edit, select **Timeline delivery** when you run the batch.
 

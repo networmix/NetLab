@@ -837,14 +837,11 @@ class Workspace:
             job = self._job
             screen_plan = self._screen_plan
             previous = self._screen_previous
-            archived = (
-                previous is not None and request.get("snapshot") == previous.snapshot
-            )
-            state = (
-                previous
-                if archived
-                else self._collect_screen(project, job, screen_plan)
-            )
+            if previous is not None and request.get("snapshot") == previous.snapshot:
+                state = previous
+            else:
+                state = self._collect_screen(project, job, screen_plan)
+            archived = state is previous
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
             if archived:
