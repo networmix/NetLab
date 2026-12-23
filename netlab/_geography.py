@@ -183,18 +183,20 @@ def _between(ways: Sequence[_Way], known: int) -> list[bool]:
     return found
 
 
+# A way so far: its length, its first end and the ways that it is made of.
+_Course = tuple[float, int, list[tuple[_Way, bool]]]
+
+
 def _reduce(ways: Iterable[_Way], known: int) -> tuple[list[_Way], list[_Way]]:
     """Leave the shortest way between two points, and join what then has no fork.
 
     Also returns the longer ways in the order that they were left out. The ends
     of one can lie along a way that remains or that was left out after it.
     """
-    # Each way so far is its length, its first end and the ways that it is made of.
-    Run = tuple[float, int, list[tuple[_Way, bool]]]
-    near: dict[int, dict[int, Run]] = {}
-    longer: list[tuple[int, int, Run]] = []
+    near: dict[int, dict[int, _Course]] = {}
+    longer: list[tuple[int, int, _Course]] = []
 
-    def add(a: int, b: int, run: Run) -> None:
+    def add(a: int, b: int, run: _Course) -> None:
         other = near.setdefault(a, {}).get(b)
         if other is not None:
             run, over = (other, run) if other[0] <= run[0] else (run, other)
@@ -202,12 +204,12 @@ def _reduce(ways: Iterable[_Way], known: int) -> tuple[list[_Way], list[_Way]]:
         near[a][b] = run
         near.setdefault(b, {})[a] = run
 
-    def leaving(start: int, run: Run) -> list[tuple[_Way, bool]]:
+    def leaving(start: int, run: _Course) -> list[tuple[_Way, bool]]:
         if run[1] == start:
             return run[2]
         return [(way, not forward) for way, forward in reversed(run[2])]
 
-    def whole(a: int, b: int, run: Run) -> _Way:
+    def whole(a: int, b: int, run: _Course) -> _Way:
         return _joined(a, b, leaving(a, run))
 
     for way in ways:

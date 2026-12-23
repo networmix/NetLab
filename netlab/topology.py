@@ -9,21 +9,32 @@ from fractions import Fraction
 from itertools import chain, pairwise
 from threading import Lock
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from .results import Case, Quantity
 
 if TYPE_CHECKING:
+    import numpy as np
     from netlab_model import (
         Column,
         DirectionalColumns,
         Model,
         NumericColumn,
-        PhysicalEndsColumn,
         ReferenceColumn,
         RequestNetwork,
         State,
     )
+    from numpy.typing import NDArray
+
+    class _PhysicalEnds(Protocol):
+        """The ends column: a row of each end, -1 where the end is absent."""
+
+        state: NDArray[np.uint8]
+        first: NDArray[np.int64]
+        second: NDArray[np.int64]
+
+        def value_at(self, row: int) -> object: ...
+
 
 WireID = tuple[str, str, str]
 DirectionID = tuple[str, str, str]
@@ -303,7 +314,7 @@ def _physical(
     found_ends = table.get_effective("ends")
     ends: list[tuple[str, str] | None] = [None] * len(addresses)
     if found_ends is not None:
-        column = cast("PhysicalEndsColumn", found_ends.value)
+        column = cast("_PhysicalEnds", found_ends.value)
         first, second = column.first.tolist(), column.second.tolist()
         for row in (column.state == stated).nonzero()[0].tolist():
             a, b = first[row], second[row]
