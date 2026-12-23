@@ -23,6 +23,7 @@ from .inputs import (
     _logical_message,
     _logical_refusal,
     _read_model_files,
+    _SourceVersions,
     _staged,
 )
 from .jobs import (
@@ -850,7 +851,7 @@ def _prepare_jobs(
         locate_source=binding.location if binding.allowed is not None else None,
         output_check=output_check,
     )
-    versions: dict[Path, tuple[str, str]] = {}
+    versions = _SourceVersions()
     for index, job in enumerate(ready):
         previous = prior.get(job.row)
         facts = []
@@ -893,18 +894,17 @@ def _prepare_jobs(
                     error_step = step
                 digest = None
             if digest is not None:
-                location = binding.version_path(path)
-                expected, first = versions.setdefault(location, (digest, job.row))
-                if digest != expected:
+                first = versions.retain(binding, path, job.row, digest)
+                if first is not None:
                     if error is None:
                         error = _located(
                             path,
                             "input-changed",
-                            f"Input {path} changed since preparation of row {first!r}",
+                            f"Input {path} changed since preparation of row {first.row!r} ({first.path})",
                         )
                         error_step = step
                     # The failed row stays bound to the version used by the study.
-                    digest = expected
+                    digest = first.digest
             facts.append({**declared, "sha256": digest})
         bound = binding.with_files(facts)
         if previous is not None and previous.model_evidence is not None:

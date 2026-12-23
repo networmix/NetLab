@@ -43,7 +43,8 @@ For directly named models, `compare` checks the original file against the
 record. For recipe rows, it verifies the planned model through the plan's
 SHA-256 and the digests of the original inputs. All rows that share a source
 are checked against the same version. A plan that names different digests
-for one authorized path is rejected before any records are opened.
+for one authorized path or for two names of the same file is rejected before
+any records are opened.
 The plan also records the model's admitted row limit. If a reader has a lower
 default limit than the one applied to an implicit-limit row, opening the plan
 requires the original default or a higher default.

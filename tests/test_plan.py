@@ -353,13 +353,16 @@ def test_compare_reads_each_named_source_once_per_row(study, monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("alias", ["nested/../base.yaml", "hardlink.yaml"])
 def test_comparison_rejects_conflicting_versions_before_opening_runs(
-    study, monkeypatch
+    study, monkeypatch, alias
 ):
     target, jobs, grants, batch, _ = study
     document = json.loads(target.read_bytes())
     later = document["rows"][1]
-    alias = "nested/../base.yaml"
+    if alias == "hardlink.yaml":
+        Path(alias).hardlink_to(jobs[0].model)
+        grants.append(Path(alias).absolute())
     later["job"]["model"]["path"] = alias
     later["files"][0]["path"] = alias
     encoded = json.dumps(document).encode()
@@ -372,14 +375,16 @@ def test_comparison_rejects_conflicting_versions_before_opening_runs(
     monkeypatch.setattr(study_module, "TaskQueue", no_pool)
     message = r"Input .*base.yaml has different versions in rows 'base' and 'repair'"
     for processes in (1, 2, 6):
-        with pytest.raises(ValueError, match=message):
+        with pytest.raises(ValueError, match=message) as error:
             compare(plan, [job.output for job in jobs], processes=processes)
+        assert alias in str(error.value)
     with pytest.raises(ValueError, match=message):
         compare(plan, batch)
 
 
 @pytest.mark.parametrize(
-    ("kind", "restricted"), [("model", True), ("model", False), ("results", True)]
+    ("kind", "restricted"),
+    [("model", True), ("model", False), ("results", True), ("hardlink", False)],
 )
 def test_run_jobs_fails_the_row_that_reads_another_shared_version(
     study, monkeypatch, kind, restricted
@@ -391,17 +396,21 @@ def test_run_jobs_fails_the_row_that_reads_another_shared_version(
     table.write_text("results: {}\n")
     grants.append(table.absolute())
     jobs = [replace(job, model=jobs[0].model, results=(table,)) for job in jobs]
-    source = jobs[0].model if kind == "model" else table
+    source = table if kind == "results" else jobs[0].model
     if kind == "model":
         Path("nested").mkdir()
         jobs[1] = replace(jobs[1], model=Path("nested/../base.yaml"))
+    elif kind == "hardlink":
+        alias = Path("hardlink.yaml")
+        alias.hardlink_to(source)
+        jobs[1] = replace(jobs[1], model=alias)
     original = source.read_bytes()
     read = _Inputs.read
     observed = []
 
     def change_after_read(binding, path):
         data = read(binding, path)
-        if binding.version_path(path) == source.absolute():
+        if source.samefile(path):
             observed.append(data)
             if len(observed) == 1:
                 source.write_bytes(original + b"# another version\n")
@@ -420,6 +429,12 @@ def test_run_jobs_fails_the_row_that_reads_another_shared_version(
     assert batch["repair"].issues[0]["rule"] == "input-changed"
     assert "changed since preparation of row 'base'" in batch["repair"].reason
     digest = write_plan(target, batch.study)
+    if kind == "hardlink":
+        assert "hardlink.yaml" in batch["repair"].reason
+        assert compare(
+            batch.study, [job.output for job in jobs], processes=2
+        ) == compare(batch.study, batch)
+        return
     plan = read_plan(target, inputs=grants, expected_sha256=digest)
     assert compare(plan, [job.output for job in jobs], processes=2) == compare(
         plan, batch

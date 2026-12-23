@@ -148,6 +148,22 @@ class _Inputs:
             return absolute.parent.resolve() / absolute.name
         return absolute
 
+    def version_identity(self, absolute: Path) -> tuple[int, int] | None:
+        """Find the current regular file without reading its contents."""
+        try:
+            if self.allowed is None:
+                info = absolute.stat()
+            else:
+                with _parent(absolute) as (directory, _, tail):
+                    if len(tail) != 1:
+                        return None
+                    info = os.stat(tail[0], dir_fd=directory, follow_symlinks=False)
+        except (OSError, _AccessError):
+            # Missing or inaccessible files still have a path version. The
+            # authorized read reports the underlying refusal if required.
+            return None
+        return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
+
     @property
     def files(self) -> tuple[_Fact, ...]:
         return tuple(dict(record) for record in self._files)
@@ -283,6 +299,45 @@ class _Inputs:
             if location not in checked and (record["sha256"] is not None or pinned):
                 self.read_cached(path, cache)
                 checked.add(location)
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceVersion:
+    path: Path
+    row: str
+    digest: str
+
+
+class _SourceVersions:
+    def __init__(self) -> None:
+        self._paths: dict[Path, _SourceVersion] = {}
+        self._identities: dict[tuple[int, int], _SourceVersion] = {}
+
+    def retain(
+        self, binding: _Inputs, path: Path, row: str, digest: str
+    ) -> _SourceVersion | None:
+        absolute = binding.version_path(path)
+        identity = binding.version_identity(absolute)
+        prior_path = self._paths.get(absolute)
+        prior_file = None if identity is None else self._identities.get(identity)
+        conflict = next(
+            (
+                version
+                for version in (prior_path, prior_file)
+                if version is not None and version.digest != digest
+            ),
+            None,
+        )
+        first = (
+            conflict
+            or prior_path
+            or prior_file
+            or _SourceVersion(absolute, row, digest)
+        )
+        self._paths.setdefault(absolute, first)
+        if identity is not None:
+            self._identities.setdefault(identity, first)
+        return conflict
 
 
 @contextmanager

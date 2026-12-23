@@ -15,7 +15,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from .failure_law import _resolved_law
-from .inputs import _init_input_staging
+from .inputs import _init_input_staging, _SourceVersions
 from .jobs import (
     Coordinate,
     ModelJob,
@@ -1205,7 +1205,7 @@ _ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
 
 
 def _check_source_versions(rows: Iterable[ModelJob]) -> None:
-    versions: dict[Path, tuple[str, str]] = {}
+    versions = _SourceVersions()
     for row in rows:
         binding = row._inputs
         assert binding is not None
@@ -1213,11 +1213,11 @@ def _check_source_versions(rows: Iterable[ModelJob]) -> None:
             digest = fact["sha256"]
             if not isinstance(digest, str):
                 continue
-            path = binding.version_path(Path(cast(str, fact["path"])))
-            expected, first = versions.setdefault(path, (digest, row.row))
-            if digest != expected:
+            path = Path(cast(str, fact["path"]))
+            first = versions.retain(binding, path, row.row, digest)
+            if first is not None:
                 raise ValueError(
-                    f"Input {path} has different versions in rows {first!r} and {row.row!r}"
+                    f"Input {first.path} has different versions in rows {first.row!r} and {row.row!r} ({binding.base / path})"
                 )
 
 
