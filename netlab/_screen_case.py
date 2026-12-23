@@ -20,7 +20,24 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._view_moment import steps
 from .results import Quantity, Run, TimeRun
-from .views import RunExplorer, _number
+from .views import RunExplorer, _number, _unit_text
+
+
+def _traffic_text(amount: Fraction) -> str:
+    if amount < 1000:
+        return _number(amount)
+    rounded = int(amount + Fraction(1, 2))
+    return f"{rounded:,}".replace(",", "\u202f")
+
+
+def _percent_text(share: Fraction) -> str:
+    percent = 100 * share
+    rounded = int(percent + Fraction(1, 2))
+    if not rounded and percent:
+        return "<1%"
+    if rounded == 100 and percent < 100:
+        return ">99%"
+    return f"{rounded}%"
 
 
 def _position(
@@ -120,12 +137,19 @@ def _static_losses(
         )
     offered = totals["offered"]
     lost = offered - totals["delivered"]
+    if not offered:
+        text = "No traffic was offered."
+    elif not lost:
+        text = "No traffic is lost"
+    else:
+        text = (
+            f"{_traffic_text(lost)} of {_traffic_text(offered)} "
+            f"{unit} lost ({_percent_text(lost / offered)})"
+        )
     statement = dict(
-        text=f"{_number(lost)} of {_number(offered)} {unit} lost ({float(100 * lost / offered):.3g}%)"
-        if offered
-        else "No traffic was offered.",
+        text=text,
         details=[
-            f"{name} {_number(totals[key])}"
+            f"{name} {_traffic_text(totals[key])}"
             for key, name in (
                 ("lost_path", "No path"),
                 ("lost_capacity", "Not enough capacity"),
@@ -364,10 +388,11 @@ def record_case_view(
         if timeline is not None:
             shown = timeline["intervals"][timeline["interval"]]
             timeline["static"] = _static_line(run, question, index, position, shown)
-        unit = (chosen.rate_unit, chosen.time_unit)
+        rate, time = chosen.rate_unit, chosen.time_unit
+        unit = rate[:-2] if time == "s" and rate.endswith("/s") else (rate, time)
         by_demand = chosen.lost_by_demand
         loss_rows = [
-            dict(demand=name, lost=_quantity(value.amount, value.unit))
+            dict(demand=name, lost=_quantity(value.amount, unit))
             for name, value in sorted(
                 by_demand.items(),
                 key=lambda item: (item[0] != demand, -item[1].amount, item[0]),
@@ -375,10 +400,14 @@ def record_case_view(
             if value.amount or name == demand
         ]
         lost = chosen.lost
+        if lost is None:
+            text = "Loss over the measured window is unavailable."
+        elif not lost.amount:
+            text = "No traffic is lost"
+        else:
+            text = f"{_traffic_text(lost.amount)} {_unit_text(unit)} lost over the measured window"
         statement = dict(
-            text=f"{_number(lost.amount)} {unit[0]} × {unit[1]} lost over the measured window"
-            if lost is not None
-            else "Loss over the measured window is unavailable.",
+            text=text,
             details=[],
             lost=Reading(None if lost is None else lost.amount, unit).view(),
         )
@@ -497,7 +526,11 @@ def record_case_view(
     for row in losses_page["rows"]:
         row.update(ends.get(row["demand"], {"from": [], "to": []}))
     count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
-    losses_page["text"] = f"{count_losing} of {total_demands} demands lose traffic"
+    losses_page["text"] = (
+        f"{count_losing} of {total_demands} demands lose traffic"
+        if count_losing
+        else "No demand loses traffic"
+    )
     response = {
         **common,
         "label": labels[position],

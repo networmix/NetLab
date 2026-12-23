@@ -17,6 +17,7 @@ from ._screen_data import (
     METRICS,
     Object,
     Reading,
+    Unit,
     demand_address,
     demand_units,
 )
@@ -31,6 +32,7 @@ from ._screen_study import (
 from .results import Run
 
 LoadRun = Callable[[str], Run]
+DemandCase = tuple[Object, Unit, Fraction, list]
 _SUMMARY_LABELS = {
     "count": "count",
     "max": "max",
@@ -408,9 +410,9 @@ def _record_case(load: LoadRun, ref: Mapping[str, Any]) -> tuple[Run, Object, Ob
     return run, answer, study["cases"][ref["case_index"]]
 
 
-def _demand_rows(
+def _demand_cases(
     bases: Iterable[Object], study: ScreenStudy, load: LoadRun | None
-) -> Iterable[Object]:
+) -> Iterable[DemandCase]:
     published = {row.row: row.demand_readings for row in study.rows}
     for base in bases:
         ref = base["case_ref"]
@@ -428,22 +430,76 @@ def _demand_rows(
                 answer["q"],
                 demand_units(case),
             )
-        quantum = Fraction(quantity)
+        if demands:
+            yield base, unit, Fraction(quantity), demands
+
+
+def _demand_rows(cases: Iterable[DemandCase]) -> Iterable[Object]:
+    unseen_loss = Reading(Fraction())
+    seen = Reading(Fraction(1))
+    for base, unit, quantum, demands in cases:
         for name, sender, receiver, offer, delivery in demands:
             offered, delivered = offer * quantum, delivery * quantum
+            loss = Reading(offered - delivered, unit)
             yield {
                 **base,
                 "id": _key([base["id"], name]),
                 "demand": name,
                 "from": sender,
                 "to": receiver,
-                "hit": base["weight"] if offered > delivered else Reading(Fraction()),
-                "most": Reading(offered - delivered, unit),
-                "seen": Reading(Fraction(1)),
+                "hit": base["weight"] if offered > delivered else unseen_loss,
+                "most": loss,
+                "seen": seen,
                 "offered": Reading(offered, unit),
                 "delivered": Reading(delivered, unit),
-                "loss": Reading(offered - delivered, unit),
+                "loss": loss,
             }
+
+
+def _demand_case_totals(cases: Iterable[DemandCase]) -> Iterable[Object]:
+    """Reduce only within a case, where all demand rows share one weight."""
+    for base, unit, quantum, demands in cases:
+        count = len(demands)
+        weight = base["weight"].value
+        offered = delivered = hit = 0
+        most = demands[0][3] - demands[0][4]
+        for _, _, _, offer, delivery in demands:
+            loss = offer - delivery
+            offered += offer
+            delivered += delivery
+            hit += loss > 0
+            most = max(most, loss)
+        yield {
+            **base,
+            "hit": Reading(weight * hit),
+            "most": Reading(most * quantum, unit),
+            "seen": Reading(Fraction(1)),
+            "weight": Reading(weight * count),
+            "offered": Reading(offered * quantum / count, unit),
+            "delivered": Reading(delivered * quantum / count, unit),
+            "loss": Reading((offered - delivered) * quantum / count, unit),
+        }
+
+
+def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[Object]:
+    # Row IDs are JSON pairs of the case ID and demand name. Skip whole cases
+    # in that order, then expand only the demands returned on this page.
+    selected = []
+    for base, unit, quantum, demands in sorted(
+        cases, key=lambda case: _key(case[0]["id"])
+    ):
+        if offset >= len(demands):
+            offset -= len(demands)
+            continue
+        page = sorted(demands, key=lambda demand: _key(demand[0]))[
+            offset : offset + limit
+        ]
+        selected.extend(_demand_rows([(base, unit, quantum, page)]))
+        limit -= len(page)
+        if not limit:
+            break
+        offset = 0
+    return selected
 
 
 def _load_rows(
@@ -785,8 +841,14 @@ def table_view(
         if not bases:
             raise ScreenConflict("The selected case changed")
     selected_runs = len({row["row"] for row in bases})
+    demand_cases = None
     if table == "demands":
-        sources = _demand_rows(bases, study, load)
+        cases = _demand_cases(bases, study, load)
+        if format == "json" and not (filters or sort or group_by or pivot is not None):
+            demand_cases = list(cases)
+            sources = _demand_case_totals(demand_cases)
+        else:
+            sources = _demand_rows(cases)
     elif table == "link_loads":
         expanded = (
             bases
@@ -825,7 +887,11 @@ def table_view(
         for row in raw_rows
         if all(_predicate(row, expression) for expression in pre)
     ]
-    available = len(raw_rows)
+    available = (
+        len(raw_rows)
+        if demand_cases is None
+        else sum(len(demands) for _, _, _, demands in demand_cases)
+    )
     source_columns = columns
     matched = rows
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
@@ -875,6 +941,11 @@ def table_view(
             raise ScreenConflict("This cursor belongs to another table selection")
         offset = int(number)
     stop = offset + limit
+    if demand_cases is None:
+        page, total, matched_count = rows[offset:stop], len(rows), len(matched)
+    else:
+        page = _demand_page(demand_cases, offset, limit)
+        total = matched_count = available
     status = (
         "partial"
         if len(study.rows) != len(study.expected)
@@ -930,7 +1001,7 @@ def table_view(
         tables=tables,
         available_columns=available_columns,
         filters=filters,
-        matched=len(matched),
+        matched=matched_count,
         **(
             {"message": "No link loads were recorded for the selected cases."}
             if table == "link_loads" and not available
@@ -938,8 +1009,8 @@ def table_view(
         ),
         available=available,
         columns=[column.view(rows) for column in columns],
-        rows=[_wire(row) for row in rows[offset:stop]],
+        rows=[_wire(row) for row in page],
         summary=_wire(_summary(matched, source_columns, selected_runs)),
-        total=len(rows),
-        next=f"{tag}:{stop}" if stop < len(rows) else None,
+        total=total,
+        next=f"{tag}:{stop}" if stop < total else None,
     )

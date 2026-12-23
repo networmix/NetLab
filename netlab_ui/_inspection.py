@@ -396,12 +396,22 @@ def _screen(operation: str, values: tuple) -> dict:
 
     try:
         if operation == "screen_summary":
+            from ._screen_cache import read_summary, write_summary
+
             artifact, revision, receipt, report = args
+            settings = digest(
+                json.dumps(report, sort_keys=True, ensure_ascii=True).encode()
+            )
+            cached = read_summary(artifact, settings, revision, receipt)
+            if cached is not None:
+                return cached
             run, file_sha256 = checked(artifact, revision, receipt)
-            return {
+            packed = {
                 **pack_summary(summarize(run, report=report)),
                 "_file_sha256": file_sha256,
             }
+            write_summary(artifact, settings, _encode(packed, ascii_only=False))
+            return packed
         action, request, rows, expected, report, running, artifacts = args
         study = ScreenStudy.from_rows(
             tuple(map(unpack_summary, rows)),

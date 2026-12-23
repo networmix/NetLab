@@ -344,6 +344,7 @@ class ProjectFiles:
         revision: str | None,
         *,
         parent: tuple[int, int],
+        existing_limit: int = MAX_SOURCE,
     ) -> None:
         name = relative[-1]
         if not simple_name(name):
@@ -378,7 +379,7 @@ class ProjectFiles:
                             status=409,
                         ) from error
                 else:
-                    current = _read_at(folder, name, MAX_SOURCE)
+                    current = _read_at(folder, name, existing_limit)
                     if digest(current) != revision:
                         raise WorkspaceError(
                             "The source changed. Reopen it before saving.",
