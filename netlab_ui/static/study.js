@@ -283,11 +283,11 @@ export function mount(outlet, context) {
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
         `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
-        if (column.key === "label" && row.member_count > 1) {
+        if (column.key === "label" && row.note) {
           const open = row.key === state.group;
           const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}` }, row.label);
           control.addEventListener("click", () => context.change({ group: open ? undefined : row.key }, { replace: true }));
-          return { control, note: [`${row.member_count} elements`, absent(row.length) ? "" : quantityText(row.length, "number", true)].filter(Boolean).join(" · ") };
+          return { control, note: row.note };
         }
         const query = row[queries[column.key]];
         if (query) {

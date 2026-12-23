@@ -285,11 +285,11 @@ export function mount(outlet, context) {
 
   // The whole stretch is on the drawing; here is what of it failed. A case stands for all draws with one outcome,
   // so not all of these failed at once.
-  function describeGroup({ label, members, failed_members: failed }) {
+  function describeGroup({ label, note, failed_members: failed }) {
     const named = failed.slice(0, failedNamed).map(({ id }) => [id].flat().join(" · "));
     const rest = failed.length - named.length;
-    return { title: label, parts: [], text: members.length > 1
-      ? [`${members.length} elements`, `failed in the draws of this case: ${named.join(", ")}${rest ? ` and ${rest} more` : ""}`] : [] };
+    return { title: label, parts: [], text: note
+      ? [note, `failed in the draws of this case: ${named.join(", ")}${rest ? ` and ${rest} more` : ""}`] : [] };
   }
 
   function link({ name, text, picked }) {

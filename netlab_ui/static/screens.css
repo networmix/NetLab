@@ -92,7 +92,8 @@
 .study-involved { margin-block-start: 22px; }
 .study-involved .action { margin-block-start: 10px; }
 .screen-table .screen-inside td { text-align: start; }
-.screen-inside ul { columns: 18em; margin: 0; padding-inline-start: 16px; list-style: none; color: var(--muted); }
+.screen-inside li { break-inside: avoid; }
+.screen-inside ul { columns: 26em; margin: 0; padding-inline-start: 16px; list-style: none; color: var(--muted); }
 
 .curve { display: block; inline-size: 100%; block-size: auto; touch-action: none; cursor: ew-resize; }
 .curve:focus-visible { outline-offset: -2px; }
