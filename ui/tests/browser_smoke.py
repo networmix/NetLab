@@ -1669,9 +1669,24 @@ def fits(page: Page) -> None:
     """A narrow window scrolls no page sideways, and paper gets the whole answer."""
     size = page.viewport_size
     assert size is not None
-    for width in (320, 375):
-        page.set_viewport_size({"width": width, "height": 780})
-        assert page.evaluate("document.documentElement.scrollWidth") == width
+    # Machines differ in the width of their letters. Those of a typewriter are
+    # wider than in the usual fonts and about the same on every machine.
+    for font in (None, '"Courier New", monospace'):
+        if font:
+            page.evaluate(
+                """font => {
+                    const sheet = new CSSStyleSheet();
+                    sheet.replaceSync(`* { font-family: ${font} !important; }`);
+                    document.adoptedStyleSheets.push(sheet);
+                }""",
+                font,
+            )
+        for width in (320, 375):
+            page.set_viewport_size({"width": width, "height": 780})
+            taken = page.evaluate("document.documentElement.scrollWidth")
+            where = urlsplit(page.url).fragment.partition("?")[0]
+            assert taken == width, f"{where} is {taken}px in {width}px, font: {font}"
+    page.evaluate("document.adoptedStyleSheets.pop()")
     page.set_viewport_size(size)
     page.emulate_media(media="print")
     cut = page.evaluate("""() => [document.body, ...document.querySelectorAll(

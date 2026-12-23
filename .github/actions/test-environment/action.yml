@@ -22,8 +22,4 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libcairo2
-        python -m venv venv
-        venv/bin/python -m pip install --upgrade "$CI_PIP_REQUIREMENT"
-        venv/bin/python -m pip install --no-index "$RUNNER_TEMP"/packages/wheels/*.whl
-        venv/bin/python -m pip check
-        venv/bin/python -I -c 'import netlab_sim.frontend'
+        bash dev/check_installed.sh "$RUNNER_TEMP" environment
