@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 
     from .results import Run, StaticSelection, TimeSelection
 
-RUN_SCHEMA = "netlab-run/3"
+RUN_SCHEMA = "netlab-run/5"
 # The form of a record that holds at least one question's load series.
-LOAD_RUN_SCHEMA = "netlab-run/4"
+LOAD_RUN_SCHEMA = "netlab-run/6"
 # The statuses run_jobs publishes; only a completed row has answers.
 STATUSES = ("completed", "timeout", "failed", "refused", "not_answered")
 # The readings a job may ask NetGraph to keep, as NetGraph's output flags.
@@ -574,6 +574,7 @@ def _check_loads(
     record: dict,
     answer: dict,
     network: RequestNetwork,
+    answer_model: Mapping[str, str],
     loads: bool | tuple[str, ...],
 ) -> None:
     """Check that an answer has exactly the series selected, or its size limit."""
@@ -586,7 +587,7 @@ def _check_loads(
             raise _invalid(
                 question, "provenance.loads", "gives a size limit beside load series"
             )
-        _check_load_limit(question, record, answer, limits[question["name"]])
+        _check_load_limit(question, answer_model, answer, limits[question["name"]])
         return
     if series != (rosters is not None):
         raise _invalid(
@@ -613,7 +614,7 @@ def _check_loads(
 
 
 def _check_load_limit(
-    question: dict, record: dict, answer: dict, limit: object
+    question: dict, answer_model: Mapping[str, str], answer: dict, limit: object
 ) -> None:
     from netlab_model import LoadSizeLimit
 
@@ -634,13 +635,9 @@ def _check_load_limit(
         raise _invalid(question, f"{label}.reason")
     if limit["answer_sha256"] != question["expected"]["answer_sha256"]:
         raise _invalid(question, label, "belongs to another answer")
-    model = record["provenance"]["model"]
     contexts = [
         {
-            "model": {
-                "digest": model["view_digest"],
-                "document_digest": model["sha256"],
-            },
+            "model": answer_model,
             "question": question["name"],
         },
         *(
@@ -661,6 +658,7 @@ def _check_time_answer(
     units: RequestUnits,
     time_outputs: TimeSelection | None,
     timing: Mapping[str, Fraction],
+    answer_model: Mapping[str, str],
 ) -> tuple[dict, list, bool]:
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
@@ -687,7 +685,6 @@ def _check_time_answer(
         raise _invalid(
             question, "observation.time_metrics", "does not match the answer"
         )
-    model = record["provenance"]["model"]
     offsets = (
         [] if time_outputs is None else [Fraction(at) for at in time_outputs.tables_at]
     )
@@ -711,10 +708,7 @@ def _check_time_answer(
                     f"observation.document run.{field}",
                     f"must be {expected_unit!r}",
                 )
-        if row["context"]["model"] != {
-            "digest": model["view_digest"],
-            "document_digest": model["sha256"],
-        }:
+        if row["context"]["model"] != answer_model:
             raise _invalid(
                 question,
                 "observation.document context.model",
@@ -1126,6 +1120,7 @@ def _check_answers(
         question_dependencies,
         question_order,
         resolved_network,
+        write_model,
     )
 
     table = model.questions
@@ -1149,6 +1144,7 @@ def _check_answers(
     prior: dict[str, dict] = {}
     captures: list[dict] = []
     complete, timed = bool(order), False
+    answer_model = None
 
     def references(name: str) -> tuple[str | None, str | None]:
         return (
@@ -1296,6 +1292,11 @@ def _check_answers(
                     raise _invalid(question, "observation.reference_cost")
                 if "reference_cost_sha256" in question["expected"]:
                     raise _invalid(question, "expected.reference_cost_sha256")
+                if answer_model is None:
+                    answer_model = {
+                        "digest": record["provenance"]["model"]["view_digest"],
+                        "document_digest": _digest(write_model(model).encode()),
+                    }
                 answer, observed, covered = _check_time_answer(
                     question,
                     record,
@@ -1306,12 +1307,14 @@ def _check_answers(
                         "quiet_time": time_setting(question, "quiet_time", default=0),
                         "precision": Fraction(units.precision),
                     },
+                    answer_model,
                 )
                 _check_loads(
                     question,
                     record,
                     answer,
                     network,
+                    answer_model,
                     False if time_outputs is None else time_outputs.loads,
                 )
                 captures.extend(observed)

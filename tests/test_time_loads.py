@@ -78,7 +78,7 @@ def test_live_and_recorded_loads_agree_without_netlab_sim(tmp_path, monkeypatch)
     reopened = read_run(tmp_path / "run.json")
     monkeypatch.undo()
 
-    assert record["schema"] == "netlab-run/4"
+    assert record["schema"] == "netlab-run/6"
     assert record["settings"]["time_outputs"]["loads"] is True
     assert "loads" not in record["provenance"]
     assert "size limit" not in record.get("reuse_refusal", "")
@@ -146,7 +146,7 @@ def test_stopped_run_reports_its_boundary(tmp_path, monkeypatch):
             ),
         )
         _, sealed, record = published(tmp_path / f"{budget}.json", ("A-C",))
-        assert record["schema"] == "netlab-run/4"
+        assert record["schema"] == "netlab-run/6"
         timed = cut_run(sealed)
         assert (timed.status, timed.covered[1].amount) == ("budget_exceeded", covered)
         outside = timed.loads.at(*AC, covered)
@@ -201,7 +201,7 @@ def test_unanswered_selection_stays_in_the_record(tmp_path):
     assert batch["late"].status == "timeout" and batch["broken"].status == "refused"
     for job in (typo, late, broken):
         record = json.loads(job.output.read_text())
-        assert record["schema"] == "netlab-run/3"
+        assert record["schema"] == "netlab-run/5"
         assert record["settings"]["time_outputs"] == {
             "delivery": False,
             "tables_at": [],
@@ -278,7 +278,7 @@ def test_size_limit_replaces_loads_and_keeps_the_rest(
     limited(monkeypatch, limit)
     job, sealed, record = published(tmp_path / "limited.json", ("A-C",))
     live = run(nm.read_model(MODEL), workers=1, time_outputs=job.time_outputs)
-    assert record["schema"] == "netlab-run/3"
+    assert record["schema"] == "netlab-run/5"
     assert "loads" not in record["settings"]["time_outputs"]
     assert record["reuse_key"] is None
     assert "load series exceeded their size limit" in record["reuse_refusal"]
@@ -355,7 +355,7 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
     document["failures"]["other"] = {"links": "A-C"}
     limited(monkeypatch, 700)
     job, sealed, record = published(tmp_path / "mixed.json", ("A-C",), model=document)
-    assert record["schema"] == "netlab-run/4"
+    assert record["schema"] == "netlab-run/6"
     assert record["settings"]["time_outputs"]["loads"] == ["A-C"]
     assert record["provenance"]["loads"]["selection"] == ["A-C"]
     assert set(record["provenance"]["loads"]["questions"]) == {"whole"}
@@ -419,8 +419,8 @@ def test_a_record_with_version_3_answers_keeps_its_readings(tmp_path):
 
 CHANGES = {
     "old version": (
-        lambda r: r.update(schema="netlab-run/3"),
-        r"loads does not belong in a netlab-run/3 record",
+        lambda r: r.update(schema="netlab-run/5"),
+        r"loads does not belong in a netlab-run/5 record",
     ),
     "smaller selection": (
         lambda r: r["settings"]["time_outputs"].update(loads=["A-C"]),
@@ -428,7 +428,7 @@ CHANGES = {
     ),
     "no selection": (
         lambda r: r["settings"]["time_outputs"].pop("loads"),
-        r"loads is required in a netlab-run/4 record",
+        r"loads is required in a netlab-run/6 record",
     ),
     "written off": (
         lambda r: r["settings"]["time_outputs"].update(loads=False),
@@ -543,8 +543,8 @@ LIMIT_CHANGES = {
         "no wire has the link address 'A-X'",
     ),
     "newer version": (
-        lambda r: r.update(schema="netlab-run/4"),
-        "is required in a netlab-run/4 record",
+        lambda r: r.update(schema="netlab-run/6"),
+        "is required in a netlab-run/6 record",
     ),
 }
 

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.
+
 - **Model documents**: Run records and recipe trace digests use compact JSON.
 
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.

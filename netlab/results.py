@@ -25,6 +25,8 @@ from typing import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from netlab_model import (
         Answer,
         ForwardingFailure,
@@ -1710,17 +1712,33 @@ class Run(Mapping[str, Outcome]):
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _PublishedRow:
+    path: Path
+    row: str
+    status: str
+    content_sha256: str
+
+    def open(self) -> Run:
+        from .run_record import read_run
+
+        run = read_run(self.path)
+        if run.row != self.row or run.content_sha256 != self.content_sha256:
+            raise ValueError(f"{self.path}: run does not match its publication receipt")
+        return run
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Batch(Mapping[str, Run]):
     """Published runs and an independent plan in submission order."""
 
-    _runs: Mapping[str, Run] = field(repr=False)
+    _runs: Mapping[str, Run | _PublishedRow] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)
     study: StudyPlan | None
 
     def __init__(
         self,
-        runs: dict[str, Run],
+        runs: Mapping[str, Run | _PublishedRow],
         plan: tuple[ModelJob, ...],
         *,
         study: StudyPlan | None = None,
@@ -1743,7 +1761,8 @@ class Batch(Mapping[str, Run]):
         return deepcopy(self._plan)
 
     def __getitem__(self, name: str) -> Run:
-        return self._runs[name]
+        run = self._runs[name]
+        return run.open() if isinstance(run, _PublishedRow) else run
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._runs)

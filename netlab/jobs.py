@@ -38,10 +38,13 @@ from .artifacts import (
 from .failure_law import DesignFailurePolicy, _resolved_law
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
+    PublicationError,
     _check_build_inputs,
     _check_build_steps,
+    _content_digest,
     _digest,
     _row_limit,
+    _same_typed,
     _seal_record,
     _time_captures,
 )
@@ -57,7 +60,14 @@ if TYPE_CHECKING:
     from .artifacts import _OutputParent
     from .inputs import _Inputs, _Location
     from .plan import _Preparation
-    from .results import Batch, Issue, Run, StaticSelection, TimeSelection
+    from .results import (
+        Batch,
+        Issue,
+        Run,
+        StaticSelection,
+        TimeSelection,
+        _PublishedRow,
+    )
     from .study import StudyReport
 
 Document = Mapping[str, object]
@@ -1168,13 +1178,7 @@ def _prebuilt(job: ModelJob) -> dict:
     }
 
 
-def _publish(
-    job: ModelJob,
-    record: _JobRecord,
-    *,
-    before_replace: Callable[[], None] | None = None,
-    target: _AtomicTarget | None = None,
-) -> Run:
+def _seal_job(job: ModelJob, record: _JobRecord) -> Run:
     if job.build_steps and "model" in record.get("provenance", {}):
         record["build"] = _prebuilt(job)
     if record["status"] == "completed":
@@ -1205,28 +1209,121 @@ def _publish(
             record["reuse_refusal"] = "; ".join(reasons)
         packages = {**build_packages, **packages}
         record["provenance"] = {**record["provenance"], "packages": packages}
-    run = _seal_record(record)
-    text = json.dumps(record, allow_nan=False, separators=(",", ":"))
-    if target is None:
-        with (
-            atomic_path(job.output, before_replace=before_replace) as temporary,
-            temporary.open("w", encoding="utf-8") as file,
-        ):
-            file.write(text)
-            file.write("\n")
+    return _seal_record(record)
+
+
+@dataclass(frozen=True, slots=True)
+class _SealedJob:
+    record: _JobRecord
+    model: tuple[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _InvalidPublication:
+    message: str
+
+
+def _solve_and_seal(
+    job: ModelJob,
+    solve: Callable,
+    info: dict | None,
+    places: dict | None,
+) -> _SealedJob | _InvalidPublication:
+    from .pipeline import _restore_places
+
+    start = perf_counter()
+    if solve is _study_solve:
+        record, expected = solve(job)
     else:
+        record, expected = solve(job), None
+    record["duration"] = perf_counter() - start
+    if info is not None:
+        record["build"] = {**info, "status": "completed"}
+    if places:
+        _restore_places(
+            [
+                *record["issues"],
+                *(issue for item in record["questions"] for issue in item["issues"]),
+            ],
+            places,
+        )
+    try:
+        _seal_job(job, record)
+    except PublicationError as error:
+        return _InvalidPublication(str(error))
+    return _SealedJob(record, expected)
 
-        def validate_sources() -> None:
-            if record["status"] == "completed":
-                assert job._inputs is not None
+
+def _publish(
+    job: ModelJob,
+    result: _JobRecord | _SealedJob,
+    *,
+    before_replace: Callable[[], None] | None = None,
+    target: _AtomicTarget | None = None,
+) -> Run | _PublishedRow:
+    from hashlib import file_digest
+
+    from .results import _PublishedRow
+
+    worker_sealed = isinstance(result, _SealedJob)
+    record = result.record if isinstance(result, _SealedJob) else result
+    run = None if worker_sealed else _seal_job(job, record)
+    if record["row"] != job.row or not _same_typed(
+        record["coordinates"], dict(job.coordinates)
+    ):
+        raise PublicationError(
+            f"Worker result for row {job.row!r} does not match its row and coordinates"
+        )
+    digest = record["content_sha256"]
+    if worker_sealed and digest != _content_digest(record):
+        raise PublicationError(
+            f"Worker result for row {job.row!r} does not match its content_sha256"
+        )
+
+    def verify() -> None:
+        if record["status"] == "completed" and (worker_sealed or target is not None):
+            if job._inputs is not None:
                 job._inputs.verify()
+            if worker_sealed:
+                provenance = record["provenance"]
+                if job._inputs is not None:
+                    frozen = job._inputs.files
+                    reported = provenance["input_files"] + record.get("build", {}).get(
+                        "input_files", []
+                    )
+                    if any(fact not in frozen for fact in reported):
+                        raise PublicationError(
+                            f"Worker result for row {job.row!r} has different input files"
+                        )
+                expected = provenance["packages"]
+                problems = recheck_run_packages(expected)
+                if problems:
+                    raise PublicationError("; ".join(problems))
 
-        with target.open(
-            validate=validate_sources, before_replace=before_replace
-        ) as file:
-            file.write(text.encode("utf-8"))
-            file.write(b"\n")
-    return run
+    data = (json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    if target is None:
+
+        def check() -> None:
+            with temporary.open("rb") as stream:
+                if "sha256:" + file_digest(stream, "sha256").hexdigest() != _digest(
+                    data
+                ):
+                    raise PublicationError(f"Temporary output changed: {job.output}")
+            verify()
+            if before_replace is not None:
+                before_replace()
+
+        with atomic_path(job.output, before_replace=check) as temporary:
+            with temporary.open("wb") as stream:
+                stream.write(data)
+    else:
+        with target.open(validate=verify, before_replace=before_replace) as file:
+            file.write(data)
+    return (
+        run
+        if run is not None
+        else _PublishedRow(job.output.absolute(), job.row, record["status"], digest)
+    )
 
 
 @dataclass(frozen=True)
@@ -1312,13 +1409,12 @@ def _execute_jobs(
     plan: dict[str, ModelJob],
     preparation: _Preparation | None,
     *,
-    publish: Callable[[ModelJob, _JobRecord], None],
+    publish: Callable[[ModelJob, _JobRecord | _SealedJob], None],
     emit: Callable[[JobEvent], None],
     check_cancelled: Callable[[], None],
     watch_starts: bool,
     poll_cancel: bool,
 ) -> None:
-    from .pipeline import _restore_places
     from .plan import _remember_model
 
     pending: dict[Future, _PendingStage] = {}
@@ -1353,7 +1449,11 @@ def _execute_jobs(
                     if preparation is not None and info is None
                     else _run_job
                 )
-                arguments, limit = (job,), job.timeout
+                function, arguments, limit = (
+                    _solve_and_seal,
+                    (job, function, info, places),
+                    job.timeout,
+                )
             clock = None
             if clock_directory is not None and (building or watch_starts):
                 clock = Path(clock_directory) / str(clock_index)
@@ -1468,55 +1568,27 @@ def _execute_jobs(
                     metadata.update(evidence)
                 metadata["status"] = reason["status"]
                 reason["build"] = metadata
-            else:
-                if reason is None:
-                    if preparation is not None and info is None:
-                        if not isinstance(value, tuple) or len(value) != 2:
-                            raise ValueError(
-                                f"Malformed study result for row {job.row!r}"
-                            )
-                        value, model = value
-                        if model is not None:
-                            _remember_model(preparation, job.row, *model)
-                    if not isinstance(value, dict) or value.get("row") != job.row:
-                        raise ValueError(f"Malformed worker result for row {job.row!r}")
-                    reason = value
-                    reason["duration"] = duration
-                    if places:
-                        issues = [
-                            *reason["issues"],
-                            *(
-                                issue
-                                for item in reason["questions"]
-                                for issue in item["issues"]
-                            ),
-                        ]
-                        _restore_places(issues, places)
-                if info is not None:
-                    reason["build"] = {**info, "status": "completed"}
+            elif reason is None:
+                if isinstance(value, _InvalidPublication):
+                    raise PublicationError(value.message)
+                if not isinstance(value, _SealedJob):
+                    raise PublicationError(
+                        f"Malformed worker result for row {job.row!r}"
+                    )
+                if preparation is not None and value.model is not None:
+                    _remember_model(preparation, job.row, *value.model)
+                reason = value.record
+            elif info is not None:
+                reason["build"] = {**info, "status": "completed"}
             if start is not None:
                 emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
             check_cancelled()
-            if reason["status"] == "completed":
-                stages = (
-                    reason["provenance"]["packages"],
-                    reason.get("build", {}).get("packages", {}),
-                )
-                if all(
-                    identity["record_sha256"]
-                    for stage in stages
-                    for identity in stage.values()
-                ):
-                    problems = recheck_run_packages(
-                        {
-                            name: identity["record_sha256"]
-                            for stage in stages
-                            for name, identity in stage.items()
-                        }
-                    )
-                    if problems:
-                        reason["reuse_refusal"] = "; ".join(problems)
-            publish(job, reason)
+            publish(
+                job,
+                value
+                if isinstance(value, _SealedJob) and reason is value.record
+                else reason,
+            )
             if job := next(waiting, None):
                 submit(job, builds.get(job.row))
 
@@ -1535,9 +1607,9 @@ def _run_jobs(
     targets: Mapping[str, _AtomicTarget],
 ) -> Batch:
     from .plan import _bind_study, _finish_study, _prepare_study, _require_model
-    from .results import Batch
+    from .results import Batch, _PublishedRow
 
-    records: dict[str, Run] = {}
+    records: dict[str, Run | _PublishedRow] = {}
     preparation = (
         _prepare_study(
             submitted,
@@ -1563,14 +1635,25 @@ def _run_jobs(
 
     receipts: dict[str, str] = {}
 
-    def publish(job: ModelJob, record: _JobRecord) -> None:
+    def publish(job: ModelJob, record: _JobRecord | _SealedJob) -> None:
         check_cancelled()
         target = targets.get(job.row)
-        if preparation is not None and record["status"] == "completed":
+        status = (
+            record.record["status"]
+            if isinstance(record, _SealedJob)
+            else record["status"]
+        )
+        if preparation is not None and status == "completed":
             _require_model(preparation, job.row)
         run = _publish(job, record, before_replace=check_cancelled, target=target)
-        records[job.row] = run
         digest = run.content_sha256
+        records[job.row] = (
+            run
+            if isinstance(run, _PublishedRow)
+            else _PublishedRow(
+                job.output.absolute(), job.row, run.status, cast(str, digest)
+            )
+        )
         assert digest is not None
         if preparation is not None:
             receipts[job.row] = digest

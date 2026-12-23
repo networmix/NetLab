@@ -238,7 +238,7 @@ def test_refused_run_and_invalid_artifact_have_different_exit_status(tmp_path):
     )
     assert literal.returncode == 0, literal.stderr
     assert json.loads(literal.stdout)["status"] == "refused"
-    path.write_text('{"schema":"netlab-run/3"}')
+    path.write_text('{"schema":"netlab-run/5"}')
     assert _call(tmp_path, 2, "inspect", "inspect", path, "--json")["data"] is None
 
 

@@ -587,13 +587,23 @@ def run_packages(
     }
 
 
-def recheck_run_packages(expected: Mapping[str, str | None]) -> list[str]:
+def recheck_run_packages(expected: Mapping[str, Mapping[str, str | None]]) -> list[str]:
     """Verify the installation still matches the producers just before publication."""
+    from . import _IMPORTED_RECORDS
+
     reasons = []
-    for package in sorted(expected):
-        identity = _installed_identity(
-            package, _RUN_MODULES[package], expected=expected
-        )
-        if reason := identity.get("reuse_refusal"):
-            reasons.append(f"{package}: {reason}")
+    digests = {
+        name: identity["record_sha256"] or _IMPORTED_RECORDS[name]
+        for name, identity in expected.items()
+    }
+    for package, produced in expected.items():
+        identity = _installed_identity(package, _RUN_MODULES[package], expected=digests)
+        if (
+            identity["version"] != produced["version"]
+            or identity["record_sha256"] != produced["record_sha256"]
+            or identity.get("reuse_refusal") == _INSTALLATION_CHANGED
+        ):
+            reasons.append(
+                f"{package}: installed package identity changed before publication"
+            )
     return reasons

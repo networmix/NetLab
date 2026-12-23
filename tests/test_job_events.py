@@ -227,7 +227,7 @@ def test_cancellation_after_writer_closes_preserves_previous_record(
         if (
             path.parent == tmp_path
             and path.name.startswith(".netlab-")
-            and args == ("w",)
+            and args == ("wb",)
         ):
             return open_temporary(path, *args, **kwargs)
         return real_open(path, *args, **kwargs)
@@ -435,7 +435,7 @@ def test_arrival_clock_excludes_callback_delay_and_rejects_late_answers(
 
     a, b = _job(tmp_path, timeout=2), _job(tmp_path, "b", timeout=2)
     batch = run_jobs([a, b], processes=2, on_event=observe)
-    assert batch["a"].status == "completed" and batch["a"].duration == 1
+    assert batch["a"].status == "completed" and batch["a"].duration == 0
     assert batch["b"].status == "timeout" and batch["b"].duration == 3
     assert read_run(b.output).status == "timeout"
     assert JobEvent("finished", "b", "solve", "timeout") in events

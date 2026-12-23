@@ -625,7 +625,7 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
         if (
             path.parent == tmp_path
             and path.name.startswith(".netlab-")
-            and args == ("w",)
+            and args == ("wb",)
         ):
             return interrupting_stream(path, *args, **kwargs)
         return real_open(path, *args, **kwargs)
@@ -636,3 +636,44 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
     assert list(tmp_path.iterdir()) == [job.output]
     assert job.output.read_bytes() == original
     assert _amounts(prior, "healthy") == [10]
+
+
+def _wrong_coordinates(job):
+    return _run_job(replace(job, coordinates={"cap": 20}))
+
+
+def _wrong_model_bytes(job):
+    record = _run_job(job)
+    model = record["provenance"]["model"]
+    document = json.loads(model["document"])
+    document["network"]["links"]["ab"]["capacity"] = 20
+    text = nm.write_model(nm.build_model(document), compact=True)
+    model.update(document=text, sha256=jobs._digest(text.encode()))
+    return record
+
+
+def _wrong_package_version(job):
+    record = _run_job(job)
+    record["provenance"]["packages"]["netlab"]["version"] = "1900.1"
+    return record
+
+
+@pytest.mark.parametrize(
+    ("solve", "message"),
+    [
+        (_wrong_coordinates, "row and coordinates"),
+        (_wrong_model_bytes, "view_digest"),
+        (_wrong_package_version, "package identity changed"),
+    ],
+)
+def test_worker_evidence_cannot_replace_the_previous_record(
+    tmp_path, monkeypatch, solve, message
+):
+    job = _row(tmp_path, "same", names="healthy", workers=1, coordinates={"cap": 10})
+    run_jobs([job])
+    previous = job.output.read_bytes()
+
+    monkeypatch.setattr(jobs, "_run_job", solve)
+    with pytest.raises(ValueError, match=message):
+        run_jobs([job])
+    assert job.output.read_bytes() == previous

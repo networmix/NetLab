@@ -182,8 +182,7 @@ reference honours transit restrictions and exclusions. It ignores failures
 and drains. The record stores one list for the question, shared across cases,
 and its digest in `expected.reference_cost_sha256`.
 
-Publication and `read_run` use the same decoder. It checks every outcome
-before returning a `Run`. It accepts valid refusals, named missing inputs
+The row worker checks every outcome against a model built from the embedded document and seals the record. The publishing process checks the seal, sources, installed packages and row identity before replacing the output. `read_run` fully verifies each external record. It accepts valid refusals, named missing inputs
 and partial time windows. Malformed JSON or evidence raises `ValueError`
 with the file, question and field where available. Opening uses the
 embedded effective model and requires neither the original files nor a
@@ -193,7 +192,7 @@ including the checked Model answer and its optional diagnostics.
 
 Job, build, step and question durations and timeouts use wall-clock seconds,
 independent of the model's time unit. The record check first
-requires the record's current form: the `netlab-run/3` or `netlab-run/4`
+requires the record's current form: the `netlab-run/5` or `netlab-run/6`
 schema and a run status, then `duration` on the row, its build and each
 question, and `settings.timeout` on the row and `timeout` on its build. Each
 is a number of seconds or `null`. NetLab records `duration` for the steps it runs. The
@@ -215,12 +214,9 @@ content digest and view options. Jobs always execute when submitted.
 ### Link loads in a record
 
 Sealing a record chooses its schema. A record with a load series in any
-answer is `netlab-run/4` and keeps the selection in
-`settings.time_outputs.loads`. Every other record is `netlab-run/3`, and
-without a request for loads its bytes are those of earlier versions. A
-`netlab-run/3` record that asked for loads and holds no series keeps the
-selection in `provenance.loads.selection`, so an earlier client can still
-open it.
+answer is `netlab-run/6` and keeps the selection in
+`settings.time_outputs.loads`. Every other record is `netlab-run/5`, and
+a row that asked for loads and captured no series keeps the selection in `provenance.loads.selection`. Reading requires the current schema.
 
 `provenance.loads.questions` holds NetLab-Sim's size-limit diagnostic for
 each question that exceeded the limit, tied to its answer by
