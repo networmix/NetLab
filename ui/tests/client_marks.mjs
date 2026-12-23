@@ -30,7 +30,9 @@ async function played({ views, steps }) {
       facts: sites.root.querySelector(".site-facts").textContent,
       picked: canvas.querySelectorAll("[data-selected]").map(item => item.querySelector("title").textContent.split("\n")[0]),
       waiting: !sites.root.querySelector("[role=\"status\"]").hidden,
+      demands: canvas.querySelectorAll(".site-loss").map(item => item.getAttribute("d")),
       lost: canvas.querySelectorAll(".site-lost").map(item => ({ radius: Number(item.getAttribute("r")),
+        at: [item.getAttribute("cx"), item.getAttribute("cy")].join(" "),
         name: item.querySelector("title")?.textContent ?? null })),
     });
   }

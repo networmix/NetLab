@@ -96,7 +96,11 @@ def test_sites_carry_their_place_and_the_loss_of_the_demands_to_them(explorer):
         [f"demands to this city: {text}"],
     ]
     (loss,) = view["losses"]["items"]
-    assert (loss["demand"], loss["from"], loss["to"]) == ("long", ["city/a"], ["far"])
+    assert loss["demand"] == "long"
+    ends = [
+        [(end["ref"]["kind"], end["name"]) for end in loss[to]] for to in ("from", "to")
+    ]
+    assert ends == [[("physical", "city/a")], [("physical", "far")]]
     assert view["losses"]["text"] == "1 of 2 demands loses traffic: no path"
     # The case view states the same delivery for the demand.
     (reading,) = [row for row in case["demands"]["value"] if row["demand"] == "long"]

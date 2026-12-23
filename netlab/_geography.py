@@ -90,12 +90,22 @@ class _Way:
     length: float
     inside: list[tuple[int, float]]
 
-    def leaving(self, vertex: int) -> _Way:
-        """The same way, read from one of its ends."""
-        if vertex == self.a:
-            return self
-        inside = [(at, self.length - passed) for at, passed in reversed(self.inside)]
-        return _Way(self.b, self.a, self.length, inside)
+
+def _joined(a: int, b: int, parts: Sequence[tuple[_Way, bool]]) -> _Way:
+    """Make one way of others that follow one another, some of them backwards."""
+    if len(parts) == 1 and parts[0][1]:
+        return parts[0][0]
+    length, inside = 0.0, []
+    for way, forward in parts:
+        if length:
+            inside.append((way.a if forward else way.b, length))
+        if forward:
+            inside += [(at, length + passed) for at, passed in way.inside]
+        else:
+            back = length + way.length
+            inside += [(at, back - passed) for at, passed in reversed(way.inside)]
+        length += way.length
+    return _Way(a, b, length, inside)
 
 
 def _join(
@@ -124,23 +134,22 @@ def _join(
     return ways
 
 
-def _between(ways: Sequence[_Way], known: int, count: int) -> list[bool]:
+def _between(ways: Sequence[_Way], known: int) -> list[bool]:
     """Tell which ways are on some path between two different known points.
 
     With one more vertex joined to every known point, these are the ways in one
     biconnected component with that vertex.
     """
-    root = count
+    root = -1
     found = [False] * len(ways)
-    links: list[list[tuple[int, int]]] = [[] for _ in range(count + 1)]
+    links: dict[int, list[tuple[int, int]]] = {root: []}
     ends = [(item.a, item.b) for item in ways]
     ends += [(root, vertex) for vertex in range(known)]
     for edge, (a, b) in enumerate(ends):
         if a != b:
-            links[a].append((edge, b))
-            links[b].append((edge, a))
-    depth, low = [-1] * (count + 1), [0] * (count + 1)
-    depth[root], time = 0, 1
+            links.setdefault(a, []).append((edge, b))
+            links.setdefault(b, []).append((edge, a))
+    depth, low, time = {root: 0}, {root: 0}, 1
     passed: list[int] = []
     stack = [(root, -1, iter(links[root]))]
     while stack:
@@ -148,7 +157,7 @@ def _between(ways: Sequence[_Way], known: int, count: int) -> list[bool]:
         for edge, other in rest:
             if edge == arrival:
                 continue
-            if depth[other] < 0:
+            if other not in depth:
                 depth[other] = low[other] = time
                 time += 1
                 passed.append(edge)
@@ -180,33 +189,44 @@ def _reduce(ways: Iterable[_Way], known: int) -> tuple[list[_Way], list[_Way]]:
     Also returns the longer ways in the order that they were left out. The ends
     of one can lie along a way that remains or that was left out after it.
     """
-    near: dict[int, dict[int, _Way]] = {}
-    longer: list[_Way] = []
+    # Each way so far is its length, its first end and the ways that it is made of.
+    Run = tuple[float, int, list[tuple[_Way, bool]]]
+    near: dict[int, dict[int, Run]] = {}
+    longer: list[tuple[int, int, Run]] = []
 
-    def add(way: _Way) -> None:
-        other = near.setdefault(way.a, {}).get(way.b)
+    def add(a: int, b: int, run: Run) -> None:
+        other = near.setdefault(a, {}).get(b)
         if other is not None:
-            way, over = sorted((other, way), key=lambda item: item.length)
-            longer.append(over)
-        near[way.a][way.b] = way
-        near.setdefault(way.b, {})[way.a] = way
+            run, over = (other, run) if other[0] <= run[0] else (run, other)
+            longer.append((a, b, over))
+        near[a][b] = run
+        near.setdefault(b, {})[a] = run
+
+    def leaving(start: int, run: Run) -> list[tuple[_Way, bool]]:
+        if run[1] == start:
+            return run[2]
+        return [(way, not forward) for way, forward in reversed(run[2])]
+
+    def whole(a: int, b: int, run: Run) -> _Way:
+        return _joined(a, b, leaving(a, run))
 
     for way in ways:
-        add(way)
+        add(way.a, way.b, (way.length, way.a, [(way, True)]))
     pending = [at for at, met in near.items() if at >= known and len(met) == 2]
     while pending:
         vertex = pending.pop()
         if len(near.get(vertex, ())) != 2:
             continue
         (a, first), (b, second) = near.pop(vertex).items()
-        first, second = first.leaving(a), second.leaving(vertex)
-        onward = [(at, first.length + passed) for at, passed in second.inside]
-        inside = [*first.inside, (vertex, first.length), *onward]
         del near[a][vertex], near[b][vertex]
-        add(_Way(a, b, first.length + second.length, inside))
+        parts = [*leaving(a, first), *leaving(vertex, second)]
+        add(a, b, (first[0] + second[0], a, parts))
         # A parallel way that went out can leave its end without a fork.
         pending += [end for end in (a, b) if end >= known and len(near[end]) == 2]
-    return [way for a, met in near.items() for b, way in met.items() if a < b], longer
+    shortest = [
+        whole(a, b, run) for a, met in near.items() for b, run in met.items() if a < b
+    ]
+    return shortest, [whole(*item) for item in longer]
 
 
 def _forks(
@@ -345,7 +365,41 @@ class Estimates:
         return Estimate(point(self.vectors[number].tolist()), self._fixed[number])
 
 
-def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
+def _read(
+    known: Mapping[str, Point], pairs: Iterable[tuple[str, str]]
+) -> tuple[dict[Point, int], dict[str, int], list[tuple[int, int]]]:
+    """Number the known places, then the other points that elements join."""
+    vertices: dict[Point, int] = {}
+    # Known points at one place are one point: a loop between them has no direction.
+    for place in known.values():
+        vertices.setdefault(one_name(place), len(vertices))
+    numbers = {name: vertices[one_name(place)] for name, place in known.items()}
+    count, found = len(vertices), []
+    for a, b in pairs:
+        first, second = numbers.get(a), numbers.get(b)
+        if first is None:
+            first = numbers[a] = count
+            count += 1
+            second = first if a == b else second
+        if second is None:
+            second = numbers[b] = count
+            count += 1
+        found.append((first, second))
+    return vertices, numbers, found
+
+
+def _count(vertices: Mapping[Point, int], pairs: Iterable[tuple[int, int]]) -> int:
+    return max(len(vertices) - 1, *map(max, pairs), -1) + 1
+
+
+def leading(known: Mapping[str, Point], pairs: Iterable[tuple[str, str]]) -> list[bool]:
+    """Tell which elements are on a way between two different known places."""
+    vertices, _, joints = _read(known, pairs)
+    ways = [_Way(a, b, 0.0, []) for a, b in joints]
+    return _between(ways, len(vertices))
+
+
+def estimate(known: Mapping[str, Point], edges: Sequence[Edge]) -> Estimates:
     """Place the points that elements of a given length join to known ones.
 
     A point on a way between two known points stands at its share of the
@@ -360,32 +414,17 @@ def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
     """
     import numpy as np
 
-    vertices: dict[Point, int] = {}
-    # Known points at one place are one point: a loop between them has no direction.
-    for place in known.values():
-        vertices.setdefault(one_name(place), len(vertices))
-    numbers = {name: vertices[one_name(place)] for name, place in known.items()}
-    links: list[list[tuple[int, int]]] = [[] for _ in vertices]
-    lengths: list[float] = []
-    for a, b, length in edges:
-        first, second = numbers.get(a), numbers.get(b)
-        if first is None:
-            first = numbers[a] = len(links)
-            links.append([])
-        if second is None:
-            second = first if a == b else len(links)
-            if a != b:
-                numbers[b] = second
-                links.append([])
+    vertices, numbers, pairs = _read(known, ((a, b) for a, b, _ in edges))
+    links: list[list[tuple[int, int]]] = [[] for _ in range(_count(vertices, pairs))]
+    for number, (first, second) in enumerate(pairs):
         if first != second:
-            number = len(lengths)
             links[first].append((number, second))
             links[second].append((number, first))
-            lengths.append(length if length > _SHORT else _SHORT)
+    lengths = [max(length, _SHORT) for _, _, length in edges]
 
     known_count, count = len(vertices), len(links)
     ways = _join(links, lengths, known_count)
-    marks = _between(ways, known_count, count)
+    marks = _between(ways, known_count)
     leading = [way for way, mark in zip(ways, marks, strict=True) if mark]
     shortest, longer = _reduce(leading, known_count)
     anchors = np.array([vector(place) for place in vertices]).reshape(-1, 3)

@@ -123,6 +123,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   const siteKey = site => `site:${JSON.stringify(site.ref)}`;
   const lineKey = line => `line:${JSON.stringify(line.ends.map(i => view.sites[i].ref))}`;
   const lossKey = item => `loss:${item.demand}`;
+  const names = ends => ends.map(end => end.name).join(", ");
   const lineName = line => line.ends.map(i => view.sites[i].name).join(" ↔ ");
   const mapped = () => view.map.layout === "map";
 
@@ -217,7 +218,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
       svgElement("line", { class: "site-hit", ...ends }), svgElement("line", { class: "site-wire", ...ends })));
     }
     if (loss) {
-      const spot = name => at[view.sites.findIndex(site => site.name === name)];
+      const spot = end => at[view.sites.findIndex(site => siteKey(site) === siteKey(end))];
       for (const a of loss.from.map(spot).filter(Boolean)) {
         for (const b of loss.to.map(spot).filter(Boolean)) {
           const bend = { x: (a.x + b.x) / 2 - (b.y - a.y) / 5, y: (a.y + b.y) / 2 + (b.x - a.x) / 5 };
@@ -325,7 +326,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     facts.append(element("h3", {}, losses.text), element("ol", { class: "site-losses", tabindex: losses.items.length ? "0" : null },
       ...losses.items.map((item, i) => {
         const show = element("button", { class: "object-link", type: "button", title: item.demand,
-          "aria-pressed": String(item === loss) }, `${item.from.join(", ")} → ${item.to.join(", ")}`);
+          "aria-pressed": String(item === loss) }, `${names(item.from)} → ${names(item.to)}`);
         show.addEventListener("click", () => {
           select(item === loss ? null : lossKey(item));
           facts.querySelector(".site-losses")?.querySelectorAll("button")[i]?.focus({ preventScroll: true });
@@ -369,6 +370,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   }
 
   // Another network starts afresh. In the same one, a part stays selected if the next view still has it.
+  // A demand stays selected in any case, and shows again in the next one where it loses traffic.
   function fill(next, network) {
     if (network !== drawn) {
       camera = { x: 0, y: 0, scale: 1 };
@@ -380,7 +382,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     numbered = next.map;
     view = next;
     const { site, line, city, route } = parts();
-    if (!site && !line && city == null && route == null) selected = undefined;
+    if (!site && !line && city == null && route == null && !selected?.startsWith("loss:")) selected = undefined;
     const reached = item => item.state !== "up" ? ` · ${item.text[0]}` : "";
     picker.replaceChildren(element("option", { value: "" }, "Choose a site or a connection"),
       element("optgroup", { label: "Sites" }, ...view.sites.map(site =>

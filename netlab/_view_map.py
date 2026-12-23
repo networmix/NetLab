@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
-from heapq import heapify, heappop, heappush
 from typing import TYPE_CHECKING, Any, cast
 
-from ._geography import Point, distance_km, estimate, vector
+from ._geography import Point, distance_km, estimate, leading, vector
+from ._lengths import Chain, Known, lengths
 from ._map import Plane, bend, outline, simplified
 from ._view_graph import ref_json
 
@@ -69,70 +69,81 @@ class Geography:
         self.conflicts: list[dict] = []
         self._ends: set[str] = set()
         self._unfolded: dict[str, list[str]] = {}
-        self._inner: dict[str, str] = {}
         if self._attributes.located:
             self._read_elements()
 
     # Lengths
 
-    def _around(self, address: str) -> str:
-        """The nearest chain among an element and those that hold it, or the outermost."""
-        while not self._physical[address].segments:
-            holder = self._physical[address].holder
-            if holder is None or self._physical[holder].ends is None:
-                break
-            address = holder
-        return address
+    @cached_property
+    def _around(self) -> dict[str, str]:
+        """The nearest chain among each element and its holders, or the outermost."""
+        found: dict[str, str] = {}
+        for address, item in self._physical.items():
+            passed = []
+            while item.ends is not None and address not in found:
+                passed.append(address)
+                holder = item.holder
+                if item.segments or holder is None:
+                    break
+                if self._physical[holder].ends is None:
+                    break
+                address, item = holder, self._physical[holder]
+            if passed:
+                found.update(dict.fromkeys(passed, found.get(address, address)))
+        return found
 
-    def carrier(self, address: str) -> str:
-        """The element whose course an element follows.
+    @cached_property
+    def _courses(self) -> dict[str, str]:
+        """The element whose course each element follows.
 
         What an element holds lies inside it, so both follow one course: that
         of the nearest chain around, or of the first chain inside.
         """
-        address = self._around(address)
-        return self._inner.get(address, address)
-
-    def _read_inner(self) -> None:
-        """Find the chain inside each element that has none of its own around it."""
-        for address, item in self._physical.items():
-            holder = item.holder
-            if not item.segments or holder is None:
+        physical, around = self._physical, self._around
+        inner: dict[str, str] = {}
+        for address, item in physical.items():
+            if not item.segments or item.holder not in around:
                 continue
-            if self._physical[holder].ends is None:
-                continue
-            outer = self._around(holder)
-            if self._physical[outer].segments or outer in self._inner:
+            outer = around[item.holder]
+            if physical[outer].segments or outer in inner:
                 continue
             # A chain that leads through the element itself does not unfold it.
             pending, passed = [address], {address}
             while pending:
-                for segment in self._physical[pending.pop()].segments or ():
-                    follows = self.carrier(segment)
+                for segment in physical[pending.pop()].segments or ():
+                    follows = around[segment]
+                    follows = inner.get(follows, follows)
                     if follows not in passed:
                         passed.add(follows)
                         pending.append(follows)
             if outer not in passed:
-                self._inner[outer] = address
+                inner[outer] = address
+        if not inner:
+            return around
+        return {address: inner.get(outer, outer) for address, outer in around.items()}
+
+    def carrier(self, address: str) -> str:
+        """The element whose course an element follows."""
+        return self._courses[address]
 
     def _pieces(self, address: str) -> list[str]:
         """Unfold a course into the elements without segments, end to end."""
+        physical, courses = self._physical, self._courses
         unfolded, pending = self._unfolded, [address]
         while pending:
             current = pending[-1]
-            segments = self._physical[current].segments or ()
-            parts = [self.carrier(segment) for segment in segments]
-            missing = [
-                part
-                for part in parts
-                if part not in unfolded and self._physical[part].segments
-            ]
+            segments = physical[current].segments or ()
+            parts = [courses[segment] for segment in segments]
+            chains = [part for part in parts if physical[part].segments]
+            missing = [part for part in chains if part not in unfolded]
             if missing:
                 pending += missing
                 continue
             pending.pop()
-            within = [unfolded.get(part) or [part] for part in parts]
-            unfolded[current] = self._end_to_end(within) if parts else [current]
+            if chains:
+                within = [unfolded.get(part) or [part] for part in parts]
+                parts = self._end_to_end(within)
+            unfolded[current] = parts or [current]
         return unfolded[address]
 
     def _end_to_end(self, parts: Sequence[list[str]]) -> list[str]:
@@ -161,6 +172,10 @@ class Geography:
         Others have that of their holder or the sum of their segments. A chain
         states a length only if one of its segments has none.
         """
+        from netlab_model import State
+
+        table = cast("_WireTable", self._base.wires).model.physical
+        states = table.column("length").state
         physical = self._physical
         found = {}
         for address in elements:
@@ -169,10 +184,13 @@ class Geography:
                 continue
             if item.segments:
                 stated = any(physical[at].length is None for at in item.segments)
+            elif item.holder is None or physical[item.holder].length != item.length:
+                stated = True
+            elif physical[item.holder].segments:
+                (row,) = table.rows((address,))
+                stated = states[row] == State.STATED
             else:
-                stated = (
-                    item.holder is None or physical[item.holder].length != item.length
-                )
+                stated = False
             if stated:
                 found[address] = float(item.length.amount)
         return found
@@ -199,121 +217,118 @@ class Geography:
                 at = self._physical[at].holder
         return found
 
-    def _course_lengths(self, *known: Mapping[str, float]) -> dict[str, float]:
-        """Read the length of each course from what its elements state.
+    @cached_property
+    def _held(self) -> dict[str, str]:
+        """The element around each element that lies in another one."""
+        physical = self._physical
+        return {
+            address: item.holder
+            for address, item in physical.items()
+            if item.ends is not None
+            and item.holder is not None
+            and physical[item.holder].ends is not None
+        }
+
+    def _holders(self, address: str) -> Iterator[str]:
+        """The elements that hold an element, from the inside."""
+        while (holder := self._held.get(address)) is not None:
+            yield holder
+            address = holder
+
+    def _measured(
+        self, courses: Iterable[str], *ranks: Mapping[str, float]
+    ) -> dict[str, Known]:
+        """Read the length of each course from the first rank that has one.
 
         The outermost element says it, or else the shortest length stated
-        inside. Later mappings count where the earlier ones say nothing.
+        inside by an element that no other one holds which states a length.
         """
-        found: dict[str, float] = {}
-        for lengths in known:
-            outer: dict[str, float] = {}
+        found: dict[str, Known] = {}
+        held = self._held
+        for rank, stated in enumerate(ranks):
             inside: dict[str, float] = {}
-            for address, length in lengths.items():
-                around = self._around(address)
-                course = self._inner.get(around, around)
-                if address == around:
-                    outer[course] = length
-                else:
-                    inside[course] = min(length, inside.get(course, length))
-            found = inside | outer | found
+            for address, length in stated.items():
+                if address in held and any(
+                    at in stated for at in self._holders(address)
+                ):
+                    continue
+                course = self._courses[address]
+                inside[course] = min(length, inside.get(course, length))
+            for course in courses if stated else ():
+                if course in found:
+                    continue
+                length = stated.get(course)
+                if course in held:
+                    for holder in self._holders(course):
+                        length = stated.get(holder, length)
+                if length is None:
+                    length = inside.get(course)
+                if length is not None:
+                    found[course] = Known(length, rank)
         return found
-
-    def _share_rest(
-        self,
-        chains: Sequence[str],
-        totals: Mapping[str, float],
-        lengths: dict[str, float | None],
-    ) -> None:
-        """Give what the chains leave over to their pieces without a length.
-
-        The chain with the fewest such pieces goes first, so what follows from
-        the lengths comes before what is shared.
-        """
-        within: dict[str, list[int]] = {}
-        left = {}
-        for index, address in enumerate(chains):
-            open_ = [at for at in self._pieces(address) if lengths[at] is None]
-            if open_:
-                left[index] = len(open_)
-                for piece in open_:
-                    within.setdefault(piece, []).append(index)
-
-        def order(index: int) -> tuple[int, int, int]:
-            return left[index], len(self._pieces(chains[index])), index
-
-        def solve(basis: Mapping[str, float] | None) -> None:
-            queue = [order(i) for i in left if basis is None or chains[i] in basis]
-            heapify(queue)
-            while queue:
-                entry = heappop(queue)
-                index = entry[-1]
-                if index not in left:
-                    continue
-                if entry != order(index):
-                    heappush(queue, order(index))
-                    continue
-                pieces = self._pieces(chains[index])
-                known = [at for piece in pieces if (at := lengths[piece]) is not None]
-                if basis is None:
-                    if not known:
-                        continue
-                    share = sum(known) / len(known)
-                else:
-                    share = (basis[chains[index]] - sum(known)) / left[index]
-                    # A course is longer than the straight way, which can leave nothing.
-                    if share <= 0 and basis is not totals:
-                        continue
-                for piece in pieces:
-                    if lengths[piece] is None:
-                        lengths[piece] = max(share, 0.0)
-                        for other in within[piece]:
-                            left[other] -= 1
-                            if not left[other]:
-                                del left[other]
-
-        solve(totals)
-        solve({at: way for at in chains if (way := self._straight(at)) is not None})
-        solve(None)
 
     def _read_elements(self) -> None:
         physical, places = self._physical, self._attributes.places
         units = cast("_WireTable", self._base.wires).model.units
         self._unit_km = 0.001 if getattr(units.length, "value", "km") == "m" else 1.0
-        self._read_inner()
         elements = [at for at, item in physical.items() if item.ends is not None]
         stated = self._stated_lengths(elements)
         delayed = self._delayed(at for at in elements if physical[at].length is None)
-        totals = self._course_lengths(stated, delayed)
-        courses = [at for at in elements if self.carrier(at) == at]
-        chains = [at for at in courses if physical[at].segments]
-        lengths = {at: totals.get(at) for at in courses if not physical[at].segments}
+        courses = [at for at in elements if self._courses[at] == at]
+        measured = self._measured(courses, stated, delayed)
+        lines = {at: measured.get(at) for at in courses if not physical[at].segments}
+        chains = [
+            Chain(self._pieces(at), measured.get(at), self._straight(at))
+            for at in courses
+            if physical[at].segments
+        ]
         own = stated | delayed
-        for address in chains:
-            pieces = [lengths[piece] for piece in self._pieces(address)]
-            if address not in own and None not in pieces:
-                own[address] = sum(cast("list[float]", pieces))
+        for address in courses:
+            if physical[address].segments and address not in own:
+                known = [lines[piece] for piece in self._pieces(address)]
+                if None not in known:
+                    own[address] = sum(cast(Known, piece).length for piece in known)
         self._find_conflicts(own)
 
-        for address, length in lengths.items():
-            self._ends.update(cast("tuple[str, str]", physical[address].ends))
+        located: dict[str, Point] = {}
+        joints: dict[str, tuple[str, str]] = {}
+        ends = {at: cast("tuple[str, str]", physical[at].ends) for at in lines}
+        self._ends = {end for pair in ends.values() for end in pair}
+        for address, length in lines.items():
             if length is None:
                 self.assumed += 1
-                lengths[address] = self._straight(address)
-        self._share_rest(chains, totals, lengths)
-        known = [length for length in lengths.values() if length is not None]
-        usual = sum(known) / len(known) if known else 1.0
-        located, edges = {}, []
-        for address, length in lengths.items():
-            a, b = cast("tuple[str, str]", physical[address].ends)
-            if places[a] is not None and places[b] is not None:
-                continue
-            joints = []
-            for end in (a, b):
-                if (location := places[end]) is not None:
+                if (straight := self._straight(address)) is not None:
+                    lines[address] = Known(straight, 2)
+            pair = []
+            for end in ends[address]:
+                if (location := places[end]) is None:
+                    pair.append(cast(str, self._point(end)))
+                else:
                     located[end] = location[:2]
-                joints.append(end if location is not None else self._point(end))
-            edges.append((*joints, usual if length is None else length))
+                    pair.append(end)
+            joints[address] = pair[0], pair[1]
+
+        def usual(found: Mapping[str, float]) -> float:
+            """The mean length on the ways between known places."""
+            marks = leading(located, joints.values())
+            aside = {at for at, mark in zip(joints, marks, strict=True) if not mark}
+            known = [length for at, length in found.items() if at not in aside]
+            if known:
+                return sum(known) / len(known)
+            totals = [
+                (chain.known.length, len(chain.elements))
+                for chain in chains
+                if chain.known and not aside.issuperset(chain.elements)
+            ]
+            count = sum(count for _, count in totals)
+            return sum(length for length, _ in totals) / count if count else 1.0
+
+        found = lengths(lines, chains, usual)
+        edges = [
+            (a, b, found[address])
+            for address, (a, b) in joints.items()
+            if places[a] is None or places[b] is None
+        ]
         self._estimates = estimate(located, edges)
 
     def _straight(self, address: str) -> float | None:
@@ -417,12 +432,13 @@ class Geography:
 
     def course(self, address: str) -> list[tuple[str, str, str]]:
         """Follow a carrier: each element with the places it leads from and to."""
-        pieces = self._pieces(self.carrier(address))
-        ends = [cast("tuple[str, str]", self._physical[at].ends) for at in pieces]
+        pieces, physical = self._pieces(self.carrier(address)), self._physical
+        ends = cast("list[tuple[str, str]]", [physical[at].ends for at in pieces])
         steps = []
         for index, (a, b) in enumerate(ends):
             if index + 1 < len(ends):
-                turned = not self._joins(b, ends[index + 1])
+                after = ends[index + 1]
+                turned = b not in after and not self._joins(b, after)
             else:
                 turned = index > 0 and self._joins(b, ends[index - 1])
             steps.append((pieces[index], b, a) if turned else (pieces[index], a, b))

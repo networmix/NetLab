@@ -339,6 +339,64 @@ def test_a_course_leads_from_joint_to_joint(between, chains):
     assert geography.course("whole") == steps
 
 
+@pytest.mark.parametrize(("left", "right"), [("left", "right"), ("right", "left")])
+def test_lengths_of_overlapping_chains_are_met_together(between, left, right):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"{left}: {{ends: [a, y], segments: [ax, xy], length: 600}}",
+            f"{right}: {{ends: [x, b], segments: [xy, yb], length: 1000}}",
+            "whole: {ends: [a, b], segments: [ax, xy, yb], length: 1200}",
+        )
+    )
+    # Only 200, 400 and 600 km give all three sums.
+    assert places["x"].point == pytest.approx((0, 4 / 3))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+@pytest.mark.parametrize(
+    ("xy", "holder", "chain", "x", "y"),
+    [
+        # What remains to the holder is 400 km, whatever the chain inside says.
+        ("attrs: {}", "length: 600", "length: 400,", 4 / 3, 4),
+        ("attrs: {}", "length: 400", "length: 600,", 1.6, 3.2),
+        ("attrs: {}", "delay: 6, delay_per_length: 0.01", "", 4 / 3, 4),
+        # The measured parts, 200 and 400 km, follow the holder in proportion.
+        ("length: 400", "length: 400", "", 16 / 15, 3.2),
+        ("length: 400", "length: 900", "", 1.6, 4.8),
+    ],
+)
+def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 200}",
+            f"xy: {{ends: [x, y], {xy}}}",
+            "yb: {ends: [y, b], length: 600}",
+            f"ay: {{ends: [a, y], {holder}, "
+            f"physical: {{f: {{{chain} segments: [/ax, /xy]}}}}}}",
+            "whole: {ends: [a, b], segments: [ay, yb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, x))
+    assert places["y"].point == pytest.approx((0, y))
+    assert {place.source for place in places.values()} == {"estimated"}
+
+
+@pytest.mark.parametrize("spur", [1, 10000])
+def test_a_dead_end_says_nothing_of_the_usual_length(between, spur):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 400}",
+            "xb: {ends: [x, b]}",
+            f"xy: {{ends: [x, y], length: {spur}}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 4))
+    assert places["y"].source == "unplaced"
+
+
 def test_what_a_chain_leaves_over_can_be_nothing(between):
     _, places = _places(
         between(

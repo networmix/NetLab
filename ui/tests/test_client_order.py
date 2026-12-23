@@ -280,6 +280,47 @@ def test_a_selection_belongs_to_a_part_of_one_record(client, cities):
     assert joined[1]["facts"].startswith(pair) and joined[2]["facts"].startswith(pair)
 
 
+def test_a_demand_stays_selected_in_all_cases_of_a_record(client, cities):
+    whole, _ = cities
+    kept = [i for i, view in enumerate(whole) if view["losses"]["items"]]
+    quiet = json.loads(json.dumps(whole[kept[1]]))
+    quiet["losses"]["items"] = []
+    views = [whole[kept[0]], whole[kept[1]], quiet]
+    steps = [["show", 0, "A"], ["demand", 0], ["show", 1, "A"], ["show", 2, "A"]]
+    (shown,) = _play_marks(client, (views, [*steps, ["show", 0, "A"]]))
+    assert [bool(step["demands"]) for step in shown] == [False, True, True, False, True]
+
+
+# The node x stands far from the place x, where the node a is.
+NAMESAKES = """\
+units: {rate: Gb/s}
+physical:
+  home: {attrs: {lat: 0, lon: 0}}
+  x: {attrs: {lat: 0, lon: 6}}
+network:
+  nodes: {h: {location: /home}, a: {location: /x}, x: {attrs: {lat: 0, lon: 9}}}
+  links: {a: {ends: [h, a], capacity: 1}, x: {ends: [h, x], capacity: 1}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {far: {source: h, destination: x, rate: 20}}
+questions: {q: {type: placement, demands: '**'}}
+"""
+
+
+def test_a_demand_leads_to_its_own_site_among_namesakes(client, tmp_path):
+    source, record = tmp_path / "names.yaml", tmp_path / "names.run.json"
+    source.write_text(NAMESAKES, encoding="utf-8")
+    netlab.run_jobs((netlab.ModelJob("names", source, record, workers=1),))
+    view = RunExplorer(netlab.read_run(record)).sites("q", 0, with_map=True)
+    (item,) = view["losses"]["items"]
+    assert [end["ref"]["kind"] for end in (*item["from"], *item["to"])] == [
+        "physical",
+        "node",
+    ]
+    (steps,) = _play_marks(client, ([view], [["show", 0, "A"], ["demand", 0]]))
+    (circle,), (demand,) = steps[1]["lost"], steps[1]["demands"]
+    assert demand.endswith(f" {circle['at']}")
+
+
 def test_a_drawing_shown_in_full_stands_above_the_closed_site_map(played):
     assert played["case"]["leads"] is False
 

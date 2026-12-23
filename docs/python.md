@@ -508,7 +508,8 @@ one of these at once, add up to `losses.delivery`. `several` of a city is the
 part that goes to more than one of its sites at once, which none of them counts.
 
 `losses` is `None` without a delivery. Its `items` are up to 32 demands that
-lose traffic, the greatest loss first, and `total` counts them all. Each item,
+lose traffic, the greatest loss first, and `total` counts them all. `from` and
+`to` of an item are the sites of its ends with their `ref`. Each item,
 and `losses` for all of them, has `lost_path`, what found no path, and
 `lost_capacity`, what found a path without room, with `cause` in words. A
 replayed table has no causes. `scale` is the most that one city, or a site
@@ -542,17 +543,21 @@ A place without coordinates is estimated from the elements that lead to it:
 - **Course**: an element, what holds it and what it holds follow one course,
   that of the nearest chain (`segments`) around it, or else of the first chain
   inside. A chain unfolds through the chains in it.
-- **Stated length**: a course is as long as its outermost element states, or else
-  as the shortest length stated inside.
-- **Delay**: where a course states no length, its `delay` divided by
-  `delay_per_length` is the length, in the same order.
-- **Remainder**: what a chain leaves over its known lengths, never less than
-  zero, is shared equally by its elements without one. The chain with the fewest
-  such elements goes first, then the one with fewer elements, then by name.
+- **Length of a course**: the outermost element that states a length says it, or
+  else the shortest length stated inside. Only where no element of a course
+  states one, `delay` divided by `delay_per_length` counts, in the same order.
+- **Measured lengths**: a length says how far apart two points of a chain are.
+  All of them are met together, so what follows from their sums and differences
+  is exact, in whatever order or nesting they are written.
+- **Disagreement**: a stated length comes before one from a delay, and a longer
+  chain, like a holder, before what it leads through. The lengths inside then
+  stretch or shrink in proportion. Chains that only overlap give way to one
+  another. The place is still `estimated`.
 - **No length**: an element between two places with coordinates is as long as the
-  straight way, and so is a chain. If that leaves nothing or an end has no
-  coordinates, its elements get the mean of the known lengths in the chain, or
-  else in the network.
+  straight way. So is a chain, if this is longer than what is known in it.
+- **Remainder**: what is still open is as near to the usual length as the chains
+  allow, so elements that share a remainder get equal parts. The usual length is
+  the mean of those known on the ways between places with coordinates.
 - **Way**: a point on a way between two known places stands at its share of the
   length along the great circle.
 - **Fork**: of several ways between the same two points the shortest counts. A

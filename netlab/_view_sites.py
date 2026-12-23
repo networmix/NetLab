@@ -395,10 +395,10 @@ class SiteMap:
         shown = breaks[:_MAX_BREAKS]
         return shown, len(failed) - len(shown)
 
-    def _names(self, nodes: Iterable[str]) -> list[str]:
-        """Name the sites of a demand's ends, or an end that has none."""
-        sites = (self._site.get(node, ("node", node)) for node in nodes)
-        return list(dict.fromkeys(address for _, address in sites))
+    def _ends_view(self, nodes: Iterable[str]) -> list[dict]:
+        """List the sites of a demand's ends, or an end that has none."""
+        sites = dict.fromkeys(self._site.get(node, ("node", node)) for node in nodes)
+        return [{"ref": ref_json(site), "name": site[1]} for site in sites]
 
     def _stand(self, nodes: tuple[str, ...]) -> tuple[set[Site], set[int | Site]]:
         """The sites of some nodes, and their cities or the sites outside a city."""
@@ -478,8 +478,8 @@ class SiteMap:
         items = [
             {
                 "demand": name,
-                "from": self._names(self._demands[name].sources),
-                "to": self._names(self._demands[name].destinations),
+                "from": self._ends_view(self._demands[name].sources),
+                "to": self._ends_view(self._demands[name].destinations),
                 "delivery": delivery,
                 **causes([name]),
                 "text": text,

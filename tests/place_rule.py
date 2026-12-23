@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import acos, asin, atan2, cos, degrees, hypot, radians, sin, sqrt
 
 import numpy as np
+from scipy.optimize import nnls
 
 EARTH_KM = 6371.0088
 SHORTEST = 1e-6
@@ -55,12 +56,7 @@ class Rule:
         self.items = dict(sorted(self.items.items()))
         self.elements = [at for at in self.items if self.ends(at)]
         self.courses = {at: self._course(at) for at in self.elements}
-        lengths = self._lengths()
-        self.lines = {
-            at: length
-            for at, length in lengths.items()
-            if not self.items[at].get("segments")
-        }
+        self.lines = self._lengths()
         self.ends_used = {end for at in self.lines for end in self.ends(at)}
         self._solve()
 
@@ -126,67 +122,149 @@ class Rule:
                 return Fraction(self.items[address]["delay"]) / Fraction(rate)
         return None
 
-    def _stated(self, course):
-        """What the elements of a course say of its length."""
-        same = [at for at in self.elements if self.courses[at] == course]
-        same.sort(key=lambda at: len(list(self._outward(at))))
-        for read in (lambda at: self.items[at].get("length"), self._delay_length):
-            said = [(at, value) for at in same if (value := read(at)) is not None]
-            if said and said[0][0] == same[0]:
-                return Fraction(said[0][1])
+    def _said(self, course):
+        """What the elements of a course say of its length, a length before a delay."""
+        inside = [at for at in self.elements if self.courses[at] == course]
+        for rank, read in enumerate((self._length, self._delay_length)):
+            around = [at for at in self._outward(course) if self.ends(at)]
+            for at in reversed(around):
+                if read(at) is not None:
+                    return rank, float(read(at))
+            said = [
+                float(read(at))
+                for at in inside
+                if read(at) is not None
+                and not any(
+                    self.ends(holder) and read(holder) is not None
+                    for holder in list(self._outward(at))[1:]
+                )
+            ]
             if said:
-                return min(Fraction(value) for _, value in said)
+                return rank, min(said)
         return None
+
+    def _length(self, address):
+        return self.items[address].get("length")
 
     def _straight(self, address):
         a, b = map(self.coordinates, self.ends(address))
-        return (
-            None
-            if a is None or b is None
-            else Fraction(kilometers(a, b) / self.unit_km)
-        )
+        return None if a is None or b is None else kilometers(a, b) / self.unit_km
 
     def _lengths(self):
+        """Give each element without segments the length that all measurements allow."""
         courses = list(dict.fromkeys(self.courses.values()))
-        length = {at: self._stated(at) for at in courses}
-        chains = [at for at in courses if self.items[at].get("segments")]
-        lines = [at for at in courses if at not in chains]
-        for at in lines:
-            if length[at] is None:
-                length[at] = self._straight(at)
-        for basis in ("stated", "straight", "mean"):
-            passed = set()
-            while True:
-                waiting = []
-                for order, chain in enumerate(chains):
-                    parts = self.lines_of(chain)
-                    left = [at for at in parts if length[at] is None]
-                    whole = {
-                        "stated": length[chain],
-                        "straight": self._straight(chain),
-                        "mean": 0,
-                    }[basis]
-                    if left and whole is not None and chain not in passed:
-                        waiting.append((len(left), len(parts), order, whole))
-                if not waiting:
-                    break
-                _, _, order, whole = min(waiting)
-                parts = self.lines_of(chains[order])
-                left = [at for at in parts if length[at] is None]
-                known = [length[at] for at in parts if length[at] is not None]
-                share = max(whole - sum(known), 0) / Fraction(len(left))
-                if basis == "straight" and share == 0:
-                    share = None
-                if basis == "mean":
-                    share = sum(known) / len(known) if known else None
-                if share is None:
-                    passed.add(chains[order])
-                    continue
-                for at in left:
-                    length[at] = share
-        known = [length[at] for at in lines if length[at] is not None]
-        usual = sum(known) / len(known) if known else Fraction(1)
-        return length | {at: usual for at in lines if length[at] is None}
+        chains = {
+            at: frozenset(self.lines_of(at))
+            for at in courses
+            if self.items[at].get("segments")
+        }
+        self.lines = [at for at in courses if at not in chains]
+        paths = {at: frozenset([at]) for at in self.lines} | chains
+        self.length = dict.fromkeys(self.lines, 0.0)
+        self.met = []
+        said = {at: self._said(at) for at in courses}
+        for at, path in paths.items():
+            same = [said[other] for other in paths if paths[other] == path]
+            said[at] = min((found for found in same if found), default=None)
+        for rank in 0, 1:
+            self._meet(
+                (paths[at], found[1])
+                for at, found in said.items()
+                if found and found[0] == rank
+            )
+        ways = {at: self._straight(at) for at in courses if said[at] is None}
+        ways = {at: way for at, way in ways.items() if way is not None}
+        said |= {at: (2, way) for at, way in ways.items() if at not in chains}
+        self._meet((paths[at], way) for at, way in ways.items() if at not in chains)
+        known = self._settled(said)
+        self._meet(
+            [
+                (paths[at], way)
+                for at, way in ways.items()
+                if at in chains
+                and not paths[at] <= known.keys()
+                and way > sum(known[line] for line in paths[at] & known.keys())
+            ]
+        )
+        known = self._settled(said)
+        opened = [at for at in self.lines if said[at] is None]
+        if opened:
+            usual = self._usual(known, [(paths[at], said[at]) for at in chains])
+            rows = [frozenset([at]) for at in opened]
+            self._nearest(rows, [usual] * len(rows), [1.0] * len(rows))
+        return self.length
+
+    def _meet(self, measures):
+        """Meet lengths, those of a path before those of paths inside it."""
+        measures = list(dict(measures).items())
+
+        def level(path):
+            return max(
+                (1 + level(other) for other, _ in measures if other > path), default=0
+            )
+
+        levels = [level(path) for path, _ in measures]
+        for depth in sorted(set(levels)):
+            now = [m for m, at in zip(measures, levels, strict=True) if at == depth]
+            rows, goals = [path for path, _ in now], [length for _, length in now]
+            self._nearest(rows, goals, [1 / max(goal, SHORTEST) for goal in goals])
+
+    def _row(self, path):
+        return [float(at in path) for at in self.lines]
+
+    def _nearest(self, paths, goals, weights):
+        """Least squares without negative lengths, with all that is met kept so."""
+        rows = np.array([self._row(path) for path in paths])
+        root = np.sqrt(weights) / np.sqrt(max(weights))
+        goals = np.array(goals)
+        if self.met:
+            kept = np.array([self._row(path) for path in self.met])
+            totals = kept @ np.array([self.length[at] for at in self.lines])
+            rows = np.vstack([kept * 1e6, rows * root[:, None]])
+            goals = np.concatenate([totals * 1e6, goals * root])
+        else:
+            rows, goals = rows * root[:, None], goals * root
+        size = max(goals.max(), 1.0)
+        found, _ = nnls(rows, goals / size, maxiter=10000)
+        self.length = dict(zip(self.lines, (found * size).tolist(), strict=True))
+        self.met += paths
+
+    def _settled(self, said):
+        """The lengths that follow from what is met.
+
+        Elements without a length that everything met treats alike share equally.
+        """
+        if not self.met:
+            return {}
+        rows = np.array([self._row(path) for path in self.met])
+        follows = np.linalg.pinv(rows, rcond=1e-10) @ rows
+        found = {}
+        for at in self.lines:
+            alike = {at}
+            if said[at] is None:
+                alike = {
+                    line
+                    for line in self.lines
+                    if said[line] is None
+                    and all((at in path) == (line in path) for path in self.met)
+                }
+            row = np.array(self._row(alike))
+            if np.abs(row @ follows - row).max() < 1e-8:
+                found[at] = sum(self.length[line] for line in alike) / len(alike)
+        return found
+
+    def _usual(self, known, chains):
+        """The mean length on the ways between known places."""
+        self.ends_used = {end for at in self.lines for end in self.ends(at)}
+        joints = {at: tuple(map(self.point, self.ends(at))) for at in self.lines}
+        edges = [(a, b, at) for at, (a, b) in joints.items() if a != b]
+        starts = {p for a, b, _ in edges for p in (a, b) if p[0] == "known"}
+        on = {at for _, _, at in self._leading(edges, starts)}
+        lengths = [known[at] for at in known.keys() & on]
+        if lengths:
+            return sum(lengths) / len(lengths)
+        said = [(found[1], len(path)) for path, found in chains if found and path & on]
+        return sum(s for s, _ in said) / sum(n for _, n in said) if said else 1.0
 
     # Places
 
@@ -206,7 +284,7 @@ class Rule:
         self.at = {p: p[1:] for a, b, *_ in edges for p in (a, b) if p[0] == "known"}
         self.at = {p: _unit(v) for p, v in self.at.items()}
         self.sure = set(self.at)
-        ways, dropped = self._reduced(self._leading(edges))
+        ways, dropped = self._reduced(self._leading(edges, self.at))
         self._place_forks(ways)
         self._place_inside(ways)
         for way in reversed(dropped):
@@ -220,7 +298,7 @@ class Rule:
                         self.at[q] = self.at[p]
                         moved = True
 
-    def _leading(self, edges):
+    def _leading(self, edges, starts):
         """The elements on some path between two different known points."""
         found = set()
 
@@ -236,7 +314,7 @@ class Rule:
                 else:
                     walk(start, onward, seen | {onward}, [*path, number])
 
-        for point in [p for p in self.at]:
+        for point in starts:
             walk(point, point, {point}, [])
         return [edges[number] for number in sorted(found)]
 

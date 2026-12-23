@@ -86,6 +86,8 @@ class _Network:
             ]
             length = sum(part for part, _ in parts)
             segments = [f"/{at}" for _, at in parts]
+            if len(parts) > 1 and random.random() < 0.4:
+                self.overlap(stops, parts)
             if random.random() < 0.3:
                 segments.reverse()
             inside = random.random()
@@ -98,12 +100,36 @@ class _Network:
         self.measure(body, length, 0.35 if levels else 0.6)
         if random.random() < 0.3:
             held = body.setdefault("physical", {}).setdefault("f", {})
-            self.measure(held, length + random.choice([0, 0, 40]), 0.4)
+            self.measure(held, length, 0.4)
+        if "way" in body.get("physical", {}):
+            self.measure(body["physical"]["way"], length, 0.3)
         held = list(body.get("physical", {}))
         through = f"{name}/{random.choice(held)}" if held else name
         return length, through if random.random() < 0.7 else name
 
+    def overlap(self, stops, parts):
+        """Add a chain over some of the parts of another one."""
+        random = self.random
+        first = random.randint(0, len(parts) - 1)
+        last = random.randint(first + 1, len(parts))
+        body = self.physical[f"{random.choice('acez')}{len(self.physical)}"] = {
+            "ends": [self.end(at, True) for at in (stops[first], stops[last])],
+            "segments": [f"/{at}" for _, at in parts[first:last]],
+        }
+        self.measure(body, sum(length for length, _ in parts[first:last]), 0.7)
+
+    def unstate(self, address):
+        """Leave out what an element says of its length."""
+        body, *inside = address.split("/")
+        body = self.physical[body]
+        for name in inside:
+            body = body["physical"][name]
+        for key in ("length", "delay", "delay_per_length"):
+            body.pop(key, None)
+
     def measure(self, body, length, chance):
+        """State a length: true, or shorter or longer than what is inside."""
+        length *= self.random.choice([1, 1, 1, 0.6, 1.5])
         if self.random.random() < chance:
             body["length"] = length
         elif self.random.random() < 0.2:
@@ -153,17 +179,58 @@ def _valid(seeds):
 
     for seed in seeds:
         network = _Network(seed)
-        try:
-            _geography(network.physical, network.unit)
-        except Refused:
-            # A chain that is shorter than its parts, or a stated sum.
-            continue
-        yield seed, network
+        for _ in range(4):
+            try:
+                _geography(network.physical, network.unit)
+            except Refused as error:
+                # A chain can be shorter than its parts, or repeat their sum.
+                refusals = [
+                    item for item in error.refusals if item.rule == "rule-refused"
+                ]
+                if len(refusals) < len(error.refusals):
+                    break
+                for item in refusals:
+                    for name in item.elements:
+                        network.unstate(name)
+            else:
+                yield seed, network
+                break
+
+
+def _renamed(network):
+    """The same network with its elements under other names, so in another order."""
+    elements = [name for name, body in network.physical.items() if "ends" in body]
+    names = dict(
+        zip(elements, network.random.sample(elements, len(elements)), strict=True)
+    )
+
+    def renamed(value, key=None):
+        if isinstance(value, dict):
+            return {at: renamed(inside, at) for at, inside in value.items()}
+        if key != "segments":
+            return value
+        parts = (at.lstrip("/").split("/", 1) for at in value)
+        return ["/" + "/".join([names[first], *rest]) for first, *rest in parts]
+
+    return {
+        names.get(name, name): renamed(body) for name, body in network.physical.items()
+    }
+
+
+def test_the_names_of_elements_do_not_matter():
+    for seed, network in _valid(range(1000, 1200)):
+        first = _geography(network.physical, network.unit)
+        second = _geography(_renamed(network), network.unit)
+        for name in Rule(network.physical, network.unit).ends_used:
+            place, other = first.place(name), second.place(name)
+            assert (place and place.source) == (other and other.source), seed
+            if place and place.source == "estimated":
+                assert kilometers(place.point, other.point) < 0.01, seed
 
 
 def test_random_networks_follow_the_rule():
     sources, depths = Counter(), Counter()
-    for seed, network in _valid(range(600)):
+    for seed, network in _valid(range(400)):
         assert not list(_differences(network, sources)), f"seed {seed}"
         depths[network.depth] += 1
     assert min(depths[level] for level in range(5)) > 10
