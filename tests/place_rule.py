@@ -39,11 +39,8 @@ def _opposite(a, b):
 
 def kilometers(a, b):
     a, b = _xyz(a), _xyz(b)
-    return (
-        2
-        * EARTH_KM
-        * asin(sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=False))) / 2)
-    )
+    chord = sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=True)))
+    return 2 * EARTH_KM * asin(min(chord / 2, 1))
 
 
 class Rule:
