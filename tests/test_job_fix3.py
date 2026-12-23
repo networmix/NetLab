@@ -120,6 +120,7 @@ def _read_parameter(model, *, data):
 
 def test_unreadable_input_and_unrenderable_value_refuse_only_their_rows(tmp_path):
     good = _job(tmp_path, "good-file-neighbor", names="healthy")
+    build_neighbor = replace(good, output=tmp_path / "build-file-neighbor")
     restricted = tmp_path / "restricted"
     restricted.mkdir()
     source = restricted / "model.yaml"
@@ -140,7 +141,7 @@ def test_unreadable_input_and_unrenderable_value_refuse_only_their_rows(tmp_path
         recipe_job = _job(tmp_path, "denied-recipe")
         recipe = ({"read": {"data": str(denied.model)}},)
         build = run_jobs(
-            (replace(recipe_job, recipe=recipe), good),
+            (replace(recipe_job, recipe=recipe), build_neighbor),
             steps={"read": Step(_read_parameter, files=("data",))},
             processes=2,
         )

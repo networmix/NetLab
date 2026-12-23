@@ -679,10 +679,54 @@ def test_worker_evidence_cannot_replace_the_previous_record(
     assert job.output.read_bytes() == previous
 
 
+def test_temporary_run_changed_after_writing_cannot_replace_previous_bytes(
+    tmp_path, monkeypatch
+):
+    from netlab.artifacts import _AtomicTarget
+
+    job = _row(tmp_path, "sealed-file", names="healthy", workers=1)
+    run_jobs([job])
+    previous = job.output.read_bytes()
+    open_target = _AtomicTarget.open
+
+    def open_and_change(target, *, validate=None, **options):
+        def change_temporary():
+            assert validate is not None
+            validate()
+            (temporary,) = tmp_path.glob(".netlab-*")
+            temporary.write_bytes(b"changed after verification")
+
+        return open_target(target, validate=change_temporary, **options)
+
+    monkeypatch.setattr(_AtomicTarget, "open", open_and_change)
+    directory = tmp_path.stat()
+    with pytest.raises(OSError, match="Temporary output changed"):
+        run_jobs([job], output_parent=(directory.st_dev, directory.st_ino))
+    assert job.output.read_bytes() == previous
+    assert set(tmp_path.iterdir()) == {job.output}
+
+
 def _solve_other_model(job, **kwargs):
     document = yaml.safe_load(DIAMOND.read_bytes())
     document["network"]["links"]["ab"]["capacity"] = 20
     return _run_job(replace(job, model=document))
+
+
+def _crash_after_preparation(job, **kwargs):
+    raise RuntimeError("solve failed after build")
+
+
+def test_solve_failure_keeps_the_prepared_model_and_build(tmp_path, monkeypatch):
+    job = replace(
+        _row(tmp_path, "prepared", names="healthy", workers=1),
+        recipe=({"keep": {}},),
+    )
+    monkeypatch.setattr(jobs, "_run_job", _crash_after_preparation)
+    record = run_jobs([job], steps={"keep": Step(_identity)})[job.row]
+    assert record.status == "failed"
+    assert record.build["status"] == "completed"
+    assert record.model == nm.read_model(DIAMOND)
+    assert read_run(job.output).model == record.model
 
 
 def test_study_plan_does_not_take_model_from_solver_result(tmp_path, monkeypatch):
@@ -721,3 +765,40 @@ def test_study_plan_does_not_take_model_from_solver_result(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="independently prepared model"):
         run_jobs([job, sibling], report=report)
     assert job.output.read_bytes() == original
+
+
+def test_recipe_runs_a_common_prefix_once_with_full_row_traces(tmp_path):
+    source = tmp_path / "source.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    data = tmp_path / "rate.txt"
+    data.write_bytes(b"7\n")
+    other = tmp_path / "other.txt"
+    other.write_bytes(b"8\n")
+    calls = tmp_path / "calls"
+    steps = {
+        "rate": Step(_counted_rate, files=("data",), writes=("demands",)),
+        "final": Step(_identity),
+    }
+    rows = [
+        replace(
+            _row(tmp_path, row, names="healthy", workers=1),
+            model=source,
+            recipe=({"rate": {"data": str(path), "calls": str(calls)}}, *tail),
+        )
+        for row, path, tail in (
+            ("a", data, ({"final": {}},)),
+            ("b", data, ()),
+            ("c", other, ({"final": {}},)),
+        )
+    ]
+    outputs = run_jobs(rows, steps=steps, processes=3, inputs=[source, data, other])
+    assert sorted(calls.read_text().splitlines()) == ["7", "8"]
+    assert [_amounts(outputs[name], "healthy") for name in outputs] == [[7], [7], [8]]
+    a, b, c = (outputs[row.row].build["steps"] for row in rows)
+    assert [step["name"] for step in a] == ["rate", "final"]
+    assert [step["name"] for step in b] == ["rate"]
+    assert [step["name"] for step in c] == ["rate", "final"]
+    assert a[0]["output_digest"] == b[0]["output_digest"] == a[1]["input_digest"]
+    assert a[0]["input_digests"] == b[0]["input_digests"] != c[0]["input_digests"]
+    assert b[0]["duration"] == 0
+    assert "failure_pools" in b[0] and "failure_pools" not in a[0]

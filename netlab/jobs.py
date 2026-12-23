@@ -9,7 +9,7 @@ import stat
 import struct
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError, Future
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
@@ -374,12 +374,6 @@ def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
                 raise _logical_refusal(error, names) from None
             raise
     return model, write_model(model, compact=True), files
-
-
-def _written_model(job: ModelJob) -> tuple[Model, str]:
-    """The row's model and the document NetLab-Model writes for it."""
-    model, document, _ = _prepare_model(job)
-    return model, document
 
 
 def _table_inputs(
@@ -1273,13 +1267,13 @@ def _solve_and_seal(
     record["duration"] = perf_counter() - start
     if info is not None:
         record["build"] = {**info, "status": "completed"}
-    if places:
         _restore_places(
             [
                 *record["issues"],
                 *(issue for item in record["questions"] for issue in item["issues"]),
             ],
-            places,
+            places or {},
+            generated=checked is not None,
         )
     try:
         _with_prepared_model(record, expected)
@@ -1302,8 +1296,9 @@ def _publish(
     worker_sealed = isinstance(result, _SealedJob)
     record = result.record if isinstance(result, _SealedJob) else result
     run = None if worker_sealed else _seal_job(job, record)
-    if record["row"] != job.row or not _same_typed(
-        record["coordinates"], dict(job.coordinates)
+    if worker_sealed and (
+        record["row"] != job.row
+        or not _same_typed(record["coordinates"], dict(job.coordinates))
     ):
         raise PublicationError(
             f"Worker result for row {job.row!r} does not match its row and coordinates"
@@ -1353,7 +1348,11 @@ def _publish(
                     raise PublicationError(
                         f"Worker result for row {job.row!r} used different build package identities"
                     )
-                problems = recheck_run_packages(expected)
+                problems = recheck_run_packages(
+                    expected,
+                    built=bool(build_packages),
+                    timed="time_captures" in provenance,
+                )
                 if problems:
                     raise PublicationError("; ".join(problems))
 
@@ -1362,13 +1361,13 @@ def _publish(
     if target is None:
 
         def check() -> None:
+            verify()
             with temporary.open("rb") as stream:
                 if (
                     "sha256:" + file_digest(stream, "sha256").hexdigest()
                     != bytes_digest
                 ):
                     raise PublicationError(f"Temporary output changed: {job.output}")
-            verify()
             if before_replace is not None:
                 before_replace()
 
@@ -1505,8 +1504,10 @@ def _execute_jobs(
     watch_starts: bool,
     poll_cancel: bool,
 ) -> None:
+    from .pipeline import _shared_prefixes
     from .plan import _remember_model
 
+    shared = _shared_prefixes(ready, builds)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     clocks = (
@@ -1515,7 +1516,11 @@ def _execute_jobs(
         else nullcontext()
     )
 
-    with clocks as clock_directory, TaskQueue(min(processes, len(ready))) as queue:
+    with clocks as clock_directory, ExitStack() as workers:
+        count = min(processes, len(ready))
+        separate = bool(shared) and count > 1
+        queue = workers.enter_context(TaskQueue(count - separate))
+        build_queue = workers.enter_context(TaskQueue(1)) if separate else queue
         clock_index = 0
 
         def submit(
@@ -1530,10 +1535,11 @@ def _execute_jobs(
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
+            prefixes = shared.get(job.row) if building else None
             if build is not None and building:
                 function, arguments, limit = (
                     build.function,
-                    (job, *build.arguments),
+                    (job, *build.arguments, *((prefixes,) if prefixes else ())),
                     build.timeout,
                 )
             elif preparing:
@@ -1552,7 +1558,8 @@ def _execute_jobs(
             ):
                 clock = Path(clock_directory) / str(clock_index)
                 clock_index += 1
-            future = queue.submit(_timed, function, arguments, clock, timeout=limit)
+            lane = build_queue if prefixes else queue
+            future = lane.submit(_timed, function, arguments, clock, timeout=limit)
             pending[future] = _PendingStage(
                 job, build, info, places, clock, preparing=preparing, expected=expected
             )
@@ -1617,7 +1624,7 @@ def _execute_jobs(
             if stage.preparing and reason is None and isinstance(value, tuple):
                 assert preparation is not None
                 expected, source_files = value
-                _remember_model(preparation, job.row, expected)
+                _remember_model(preparation, job, expected)
                 submit(job, expected=expected, source_files=source_files)
                 continue
 
@@ -1642,6 +1649,23 @@ def _execute_jobs(
                             raise ValueError(
                                 "First build step input digest does not match the starting model"
                             )
+                        assert job._inputs is not None
+                        expected_files = [
+                            fact
+                            for fact in job._inputs.files
+                            if fact["kind"] in {"recipe", "step"}
+                            or (
+                                fact["kind"] == "model"
+                                and fact["path"] == str(job.model)
+                            )
+                        ]
+                        reported_files = evidence["input_files"]
+                        if len(reported_files) != len(expected_files) or any(
+                            fact not in reported_files for fact in expected_files
+                        ):
+                            raise PublicationError(
+                                f"Worker build for row {job.row!r} has different input files"
+                            )
                         plan[job.row] = replace(
                             job,
                             model={},
@@ -1665,7 +1689,7 @@ def _execute_jobs(
                             "view_digest": view,
                         }
                         if preparation is not None:
-                            _remember_model(preparation, job.row, expected)
+                            _remember_model(preparation, job, expected)
                         emit(JobEvent("finished", job.row, "build", "completed"))
                         submit(
                             replace(job, model=document),
@@ -1673,7 +1697,7 @@ def _execute_jobs(
                             {**metadata, **evidence},
                             places,
                             expected,
-                            [] if job.time_seed is None else None,
+                            [],
                         )
                         continue
                     metadata.update(evidence)
@@ -1687,6 +1711,12 @@ def _execute_jobs(
                         f"Malformed worker result for row {job.row!r}"
                     )
                 reason = value.record
+                if info is not None and not _same_typed(
+                    reason.get("build"), {**info, "status": "completed"}
+                ):
+                    raise PublicationError(
+                        f"Worker solve for row {job.row!r} has different build evidence"
+                    )
             elif info is not None:
                 reason["build"] = {**info, "status": "completed"}
             if stage.expected is not None and not (

@@ -340,6 +340,7 @@ def test_structure_only_open_does_not_probe_ungranted_sources(study, monkeypatch
     from netlab.inputs import _Inputs
 
     target, _, grants, batch, digest = study
+    record = batch["base"]
     opener = Path.open
 
     def open_only_plan(path, *args, **kwargs):
@@ -356,9 +357,9 @@ def test_structure_only_open_does_not_probe_ungranted_sources(study, monkeypatch
     assert plan.report["axis"] == "design"
     assert plan.report["baseline"] is True
     assert [row.row for row in plan.rows] == ["base", "repair"]
-    assert plan.receipts["base"] == batch["base"].content_sha256
+    assert plan.receipts["base"] == record.content_sha256
     with pytest.raises(ValueError, match="authorized"):
-        check_row(plan.rows[0], batch["base"])
+        check_row(plan.rows[0], record)
     with pytest.raises(ValueError, match="trust|digest"):
         compare(plan, batch)
     with pytest.raises(ValueError, match="authorized"):

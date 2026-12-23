@@ -90,14 +90,14 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     publish = jobs._publish
 
     def incomplete(job, worker, **kwargs):
-        del answer_of(worker, "healthy")["q"]
+        del answer_of(worker.record, "healthy")["q"]
         return publish(job, worker, **kwargs)
 
     monkeypatch.setattr(jobs, "_publish", incomplete)
     with pytest.raises(SystemExit) as failure:
         main(arguments)
     assert failure.value.code == 1
-    assert "Question 'healthy': answers /answers/0/q" in capsys.readouterr().err
+    assert "does not match its content_sha256" in capsys.readouterr().err
     assert path.read_bytes() == previous
 
 

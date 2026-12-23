@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import pickle
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -48,6 +50,7 @@ from .run_record import _digest, _file_inputs, _row_limit, _same_typed
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
     from netlab_topogen import Step
+    from netlab_topogen._recipe import _StepRecord
 
     from .jobs import _OutputCheck
     from .results import Issue
@@ -158,15 +161,18 @@ def _place_index(
 
 
 def _restore_places(
-    issues: Iterable[Issue], authored: Mapping[str, IssuePlace]
+    issues: Iterable[Issue],
+    authored: Mapping[str, IssuePlace],
+    *,
+    generated: bool = False,
 ) -> None:
     for issue in issues:
         for place in issue.get("places", ()):
-            if (
-                place["source"] == "<records#1>"
-                and (match := authored.get(repr(place["key_path"]))) is not None
-            ):
-                place.update(match)
+            if place["source"] == "<records#1>":
+                if (match := authored.get(repr(place["key_path"]))) is not None:
+                    place.update(match)
+                elif generated:
+                    place.update(line=0, column=0)
 
 
 def _used_steps(recipe: Iterable[object], steps: Mapping[str, Step]) -> dict[str, Step]:
@@ -227,6 +233,88 @@ def _entry_error(
     return None
 
 
+_SharedPrefixes = dict[int, tuple[str, bool]]
+
+
+@dataclass(frozen=True, slots=True)
+class _RecipePrefix:
+    model: Model
+    steps: tuple[_StepRecord, ...]
+    places: tuple[Place, ...]
+    inline_source: str | None
+    names: dict[str, str]
+    model_inputs: tuple[dict, ...]
+
+
+# Shared builds for one command run on one worker. Its process lifetime owns
+# the checkpoints, and each checkpoint is dropped after its last scheduled row.
+_recipe_prefixes: dict[tuple[str, str], _RecipePrefix] = {}
+
+
+def _shared_prefixes(
+    jobs: Sequence[ModelJob], builds: Mapping[str, _Build]
+) -> dict[str, _SharedPrefixes]:
+    def digest(value: object) -> str:
+        return _digest(pickle.dumps(value))
+
+    paths: dict[str, list[str]] = {}
+    counts: Counter[str] = Counter()
+    last_use = {}
+    for job in jobs:
+        build = builds.get(job.row)
+        if build is None or build.function is not _build_document:
+            continue
+        entries, definitions, _, recipe_document, _ = build.arguments
+        binding = job._inputs
+        assert binding is not None
+        start = job.model
+        facts = binding.files
+        if isinstance(start, Path):
+            source = next(
+                (
+                    fact
+                    for fact in facts
+                    if fact["kind"] == "model" and fact["path"] == str(start)
+                ),
+                None,
+            )
+            if source is None:
+                continue
+            start = ["file", source]
+        elif recipe_document is not None:
+            try:
+                inline = recipe_document.part("model")
+            except KeyError:
+                pass
+            else:
+                start = ["inline", inline.place().source, inline.data()]
+        key = digest([binding.base, start, job.max_rows])
+        chain = []
+        for index, entry in enumerate(entries):
+            ((name, parameters),) = entry.items()
+            files = [
+                fact
+                for fact in facts
+                if fact.get("step") == index and fact["kind"] == "step"
+            ]
+            step = _digest(pickle.dumps(definitions[name]))
+            key = digest([key, name, parameters, files, step])
+            chain.append(key)
+            last_use[key] = job.row
+        paths[job.row] = chain
+        counts.update(chain)
+    shared = {
+        row: {
+            index + 1: (key, last_use[key] == row)
+            for index, key in enumerate(chain)
+            if counts[key] > 1
+            and (index + 1 == len(chain) or counts[chain[index + 1]] != counts[key])
+        }
+        for row, chain in paths.items()
+    }
+    return {row: prefix for row, prefix in shared.items() if prefix}
+
+
 def _build_document(
     job: ModelJob,
     recipe: Sequence[Mapping[str, Mapping[str, object]]],
@@ -234,6 +322,7 @@ def _build_document(
     file_inputs: tuple[Path, ...],
     recipe_document: Document | None = None,
     recipe_file: dict | None = None,
+    shared: _SharedPrefixes | None = None,
     *,
     preview_model: bool = False,
     source_override: bytes | None = None,
@@ -247,7 +336,8 @@ def _build_document(
         view_digest,
         write_model,
     )
-    from netlab_topogen import RecipePosition, run
+    from netlab_topogen import RecipePosition
+    from netlab_topogen._recipe import _run_steps
 
     places: tuple[Place, ...] = ()
     previous: Mapping[str, object] | None = None
@@ -328,15 +418,61 @@ def _build_document(
         names.update((str(copy), str(original)) for original, copy in copies.items())
         return _stage_recipe(recipe, steps, copies)
 
+    package_key = json.dumps(packages, sort_keys=True) if shared else ""
+    checkpoints = {} if shared is None else shared
+    resume = None
+    for key, last in checkpoints.values():
+        cached = _recipe_prefixes.get((package_key, key))
+        if cached is not None:
+            resume = cached
+            if last:
+                _recipe_prefixes.pop((package_key, key))
+
+    def checkpoint(model: Model, trace: list[_StepRecord]) -> None:
+        slot = checkpoints.get(len(trace))
+        if slot is not None and not slot[1]:
+            _recipe_prefixes[package_key, slot[0]] = _RecipePrefix(
+                model,
+                tuple(step.copy() for step in trace),
+                places,
+                inline_source,
+                names.copy(),
+                tuple(fact for fact in inputs if fact["kind"] == "model"),
+            )
+
     try:
         tracked = {
             name: replace(step, function=track(name, step.function))
             for name, step in steps.items()
         }
         with ExitStack() as staging:
-            # Pass the start directly so TopoGen can release it after replacement.
-            model, build = run(
-                start=prepare_start(), recipe=prepare_recipe(staging), steps=tracked
+            if resume is None:
+                start_model = [prepare_start()]
+                prefix = ()
+            else:
+                # The start and step files still have to match the frozen sources.
+                if isinstance(start, Path):
+                    assert binding is not None
+                    binding.read(start)
+                start_model, prefix = [resume.model], resume.steps
+                places, inline_source = resume.places, resume.inline_source
+                previous = model_document(resume.model) if places else None
+                names.update(resume.names)
+                inputs.extend(resume.model_inputs)
+                start_digest = prefix[0]["input_digest"]
+                returned = len(prefix)
+                timings.extend(
+                    {"name": step["name"], "duration": 0.0} for step in prefix
+                )
+                starting = False
+                resume = None
+            staged_recipe = prepare_recipe(staging)
+            model, build = _run_steps(
+                staged_recipe[len(prefix) :],
+                steps=tracked,
+                start=start_model.pop(),
+                prefix=prefix,
+                checkpoint=checkpoint if checkpoints else None,
             )
     except Exception as error:
         if starting and inline_source is not None and isinstance(error, Refused):

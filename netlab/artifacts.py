@@ -46,6 +46,8 @@ _RUN_MODULES = {
     "netgraph-core": ("netgraph_core",),
 }
 _INSTALLATION_CHANGED = "installation changed during the run"
+_SOLVE_PACKAGES = ("netlab", "netlab-model", "ngraph", "netgraph-core")
+_BUILD_PACKAGES = ("netlab", "netlab-model", "netlab-topogen")
 
 
 @contextmanager
@@ -581,11 +583,7 @@ def run_packages(
     """Check a producer's installation against the manifests seen at import."""
     from . import _IMPORTED_RECORDS
 
-    required = (
-        ("netlab", "netlab-model", "netlab-topogen")
-        if built
-        else ("netlab", "netlab-model", "ngraph", "netgraph-core")
-    )
+    required = _BUILD_PACKAGES if built else _SOLVE_PACKAGES
     if timed:
         required += ("netlab-sim",)
     return {
@@ -596,20 +594,31 @@ def run_packages(
     }
 
 
-def recheck_run_packages(expected: Mapping[str, Mapping[str, str | None]]) -> list[str]:
+def recheck_run_packages(
+    expected: Mapping[str, Mapping[str, str | None]], *, built: bool, timed: bool
+) -> list[str]:
     """Verify the installation still matches the producers just before publication."""
     from . import _IMPORTED_RECORDS
 
+    required: set[str] = set(_SOLVE_PACKAGES)
+    if built:
+        required.update(_BUILD_PACKAGES)
+    if timed:
+        required.add("netlab-sim")
+    if required != expected.keys():
+        return [
+            "Worker result has different package identities than its stages require"
+        ]
     reasons = []
     digests = {
-        name: identity["record_sha256"] or _IMPORTED_RECORDS[name]
+        name: identity.get("record_sha256") or _IMPORTED_RECORDS[name]
         for name, identity in expected.items()
     }
     for package, produced in expected.items():
         identity = _installed_identity(package, _RUN_MODULES[package], expected=digests)
         if (
             identity["version"] != produced["version"]
-            or identity["record_sha256"] != produced["record_sha256"]
+            or identity["record_sha256"] != produced.get("record_sha256")
             or identity.get("reuse_refusal") == _INSTALLATION_CHANGED
         ):
             reasons.append(

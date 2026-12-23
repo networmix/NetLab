@@ -7,6 +7,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from inspect import signature
 from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -60,6 +61,12 @@ _JOB_FIELDS = (
 )
 
 
+def _default_model_limit() -> int:
+    from netlab_model import build_model
+
+    return cast(int, signature(build_model).parameters["max_rows"].default)
+
+
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class StudyPlan:
     """Independent expected jobs, report and receipts of their publications."""
@@ -101,7 +108,15 @@ class StudyPlan:
     @property
     def rows(self) -> tuple[ModelJob, ...]:
         """Detached effective jobs in submission order, with bound inputs."""
-        return deepcopy(self._jobs)
+        rows = []
+        for job in deepcopy(self._jobs):
+            if job.model == {} and job._inputs is not None:
+                binding = replace(
+                    job._inputs, model_evidence=self._row_evidence(job.row)
+                )
+                job = replace(job, _inputs=binding)
+            rows.append(job)
+        return tuple(rows)
 
     @property
     def report(self) -> StudyReport:
@@ -669,13 +684,15 @@ def _prepare_study(
             "build_timeout": build_timeout if submitted_job.recipe else None,
             "files": files,
             "effective": None,
+            "model_limit": None,
             "steps": None,
         }
         frozen.append(submitted_job)
     return _Preparation(report_record, rows, tuple(frozen), tuple(unrepresentable))
 
 
-def _remember_model(preparation: _Preparation, row: str, model: dict) -> None:
+def _remember_model(preparation: _Preparation, job: ModelJob, model: dict) -> None:
+    row = job.row
     evidence = _read_effective({key: model[key] for key in ("sha256", "view_digest")})
     if model["sha256"] != _digest(model["document"].encode()):
         raise ValueError(f"Row {row!r} has an inconsistent prepared model digest")
@@ -684,6 +701,7 @@ def _remember_model(preparation: _Preparation, row: str, model: dict) -> None:
             f"Row {row!r} already has independently prepared model evidence"
         )
     preparation.rows[row]["effective"] = evidence
+    preparation.rows[row]["model_limit"] = job.max_rows or _default_model_limit()
 
 
 def _require_model(preparation: _Preparation, row: str, record: dict) -> None:
@@ -866,9 +884,11 @@ def read_plan(
         jobs = []
         unavailable = []
         originals = {}
+        default_limit = _default_model_limit()
         for value in _array(data["rows"]):
             row = _object(
-                value, ("job", "build_timeout", "files", "effective", "steps")
+                value,
+                ("job", "build_timeout", "files", "effective", "model_limit", "steps"),
             )
             base = _path(_mapping(row["job"]).get("base"))
             if not base.is_absolute() or ".." in base.parts:
@@ -898,8 +918,23 @@ def read_plan(
                     if not structure_only:
                         binding.require(_path(item["path"]))
             effective = _read_effective(row["effective"])
+            limit = row["model_limit"]
             if effective is None:
+                if limit is not None:
+                    raise ValueError(
+                        f"Row {job.row!r} has a model limit without model evidence"
+                    )
                 unavailable.append(job.row)
+            elif (
+                type(limit) is not int
+                or limit < 1
+                or (job.max_rows is not None and job.max_rows != limit)
+            ):
+                raise ValueError(f"Row {job.row!r} has an inconsistent model limit")
+            elif job.max_rows is None and default_limit < limit:
+                raise ValueError(
+                    f"Row {job.row!r} was checked with max_rows={limit}, above the current default max_rows={default_limit}"
+                )
             if row["steps"] is not None:
                 job = _built_job(job, row["steps"], effective)
             elif effective is not None and job.recipe:

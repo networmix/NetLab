@@ -72,6 +72,7 @@ class _Inputs:
     max_bytes: int | None = None
     declared_study: bool = False
     imported: bool = False
+    model_evidence: tuple[tuple[str, str] | None, float | None] | None = None
     _revisions: tuple[tuple[Path, str], ...] = ()
     _files: tuple[tuple[tuple[str, str | int | None], ...], ...] = ()
 

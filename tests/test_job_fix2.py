@@ -123,11 +123,22 @@ def _wait_for_edit(model, *, opened, edited):
     return model
 
 
-def test_build_refusals_use_unchanged_fields_from_the_version_actually_read(tmp_path):
+def test_build_rejects_an_edited_source_and_maps_refusals_from_each_revision(tmp_path):
     source = tmp_path / "study.yaml"
     contents = DIAMOND.read_text() + "  bad: {type: placement}\n"
     source.write_text(contents)
     opened, edited = tmp_path / "opened", tmp_path / "edited"
+    job = replace(
+        _job(tmp_path, "during-edit", names=("bad", "generated", "healthy")),
+        model=source,
+    )
+    steps = {
+        "wait": Step(_wait_for_edit),
+        "append": Step(_add_bad_sibling, writes=("questions",)),
+    }
+    initial = replace(job, recipe=({"append": {}},))
+    record = run_jobs((initial,), steps=steps)[job.row]
+    previous = job.output.read_bytes()
 
     def editor():
         deadline = time.monotonic() + 8
@@ -140,22 +151,16 @@ def test_build_refusals_use_unchanged_fields_from_the_version_actually_read(tmp_
     edit = Thread(target=editor)
     edit.start()
     try:
-        job = replace(
-            _job(tmp_path, "during-edit", names=("bad", "generated", "healthy")),
-            model=source,
-        )
         recipe = (
             {"wait": {"opened": str(opened), "edited": str(edited)}},
             {"append": {}},
         )
-        steps = {
-            "wait": Step(_wait_for_edit),
-            "append": Step(_add_bad_sibling, writes=("questions",)),
-        }
-        record = run_jobs((replace(job, recipe=recipe),), steps=steps)[job.row]
+        with pytest.raises(ValueError, match="changed since preparation"):
+            run_jobs((replace(job, recipe=recipe),), steps=steps)
     finally:
         edit.join(9)
     assert edited.exists()
+    assert job.output.read_bytes() == previous
     authored, generated = record["bad"], record["generated"]
     assert authored.status == generated.status == "refused"
     assert authored.issues[0]["places"] == [

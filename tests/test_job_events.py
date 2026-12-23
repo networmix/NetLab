@@ -771,15 +771,13 @@ def test_create_only_cancellation_before_installation_discards_temporary(
     cancel = Event()
     events = []
 
-    def open_and_cancel(self, *, validate=None, before_replace=None):
+    def open_and_cancel(self, *, before_replace=None, **kwargs):
         def cancel_before_installation():
             cancel.set()
             assert before_replace is not None
             before_replace()
 
-        return real_open(
-            self, validate=validate, before_replace=cancel_before_installation
-        )
+        return real_open(self, before_replace=cancel_before_installation, **kwargs)
 
     monkeypatch.setattr(_AtomicTarget, "open", open_and_cancel)
     with pytest.raises(CancelledError):

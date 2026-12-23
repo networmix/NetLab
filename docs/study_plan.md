@@ -38,6 +38,15 @@ In Python, pass those original paths to
 record with `read_run`, map them by row name and call `compare(plan, runs)`.
 The report comes from the independently saved plan. The checked run supplies
 the model whose document and view digests must match the plan.
+The plan also records the model's admitted row limit. If a reader has a lower
+default limit than the one applied to an implicit-limit row, opening the plan
+requires the original default or a higher default.
+
+When several rows build the same start with the same initial recipe steps,
+the build worker reuses the resulting model. The step definitions, ordered
+parameters, granted file bytes, row limits and producer versions must match.
+Each row retains its complete trace, including the input and output digest
+of every reused step. Reused steps have zero build duration for that row.
 
 For the files produced by the skill, replace `DIGEST` with the separately
 saved SHA-256 and run:

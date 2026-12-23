@@ -826,6 +826,8 @@ def _check_row(
         else (model_facts["sha256"], model_facts["view_digest"])
     )
     build = payload.get("build")
+    if evidence is None and row.model == {} and row._inputs is not None:
+        evidence = row._inputs.model_evidence
     if evidence is not None:
         expected_model, build_timeout = evidence
         if actual_model != expected_model:

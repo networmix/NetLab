@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.
+
 - **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.
 
 - **Study plans**: `netlab-plan/2` binds each row to model digests before solving. Run records retain the effective model after preparation.

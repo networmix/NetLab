@@ -822,6 +822,7 @@ if __name__ == "__main__":
 from netlab import artifacts
 from netlab.jobs import ModelJob, run_jobs
 from netlab import read_run
+from netlab.run_record import PublicationError
 
 # Isolate the package under replacement. The other ledger entries keep
 # their installed versions, which the answers state, with a stable record.
@@ -857,19 +858,26 @@ def solve(label):
 
 if __name__ == "__main__":
     old_record = sha256(RECORD.read_bytes()).hexdigest()
-    _, clean, original = solve("clean")
+    clean_path, clean, original = solve("clean")
     assert not original and clean["reuse_key"]
     assert clean["provenance"]["packages"]["netlab"]["record_sha256"] == old_record
+    old_path = ROOT / "loaded.json"
+    old_bytes = clean_path.read_bytes()
+    old_path.write_bytes(old_bytes)
     MARKER.touch()
-    old_path, loaded, before = solve("loaded")
+    try:
+        solve("loaded")
+    except PublicationError as error:
+        assert "package identity changed before publication" in str(error)
+    else:
+        raise AssertionError("the changed package was allowed to publish")
+    assert old_path.read_bytes() == old_bytes
     new_path, fresh, after = solve("fresh")
-    assert (before, after) == (False, True)
+    assert after
     latest = sha256(RECORD.read_bytes()).hexdigest()
     assert fresh["reuse_key"] and fresh["reuse_key"] != clean["reuse_key"]
     assert fresh["provenance"]["packages"]["netlab"]["record_sha256"] == latest != old_record
     assert json.loads(new_path.read_text()) == fresh and read_run(new_path).reuse_key == fresh["reuse_key"]
-    assert loaded["reuse_key"] is None and "installation changed during the run" in loaded["reuse_refusal"]
-    assert read_run(old_path).reuse_key is None
 """.lstrip()
     )
     result = subprocess.run(
