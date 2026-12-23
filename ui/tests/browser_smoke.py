@@ -4569,6 +4569,320 @@ def dense_record(page: Page, publication: Path, replacement: Path) -> None:
     demand_detail(page, "trial", 7, 7)
 
 
+STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: $cap}
+    ac: {ends: [a, c], capacity: $cap}
+    bc: {ends: [b, c], capacity: $cap}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands:
+  east: {source: a, destination: c, rate: 10}
+  west: {source: b, destination: c, rate: 4}
+failures:
+  works:
+    modes:
+      - {weight: 3, failures: [{links: ab}]}
+      - {weight: 1, failures: [{links: [ab, bc], any: all}]}
+      - {weight: 2, failures: [{links: ac}]}
+questions:
+  placed: {type: placement, demands: '*', failures: works}
+study:
+  vars: {cap: [6, 9, 14]}
+  metrics: [delivered, bac]
+  bw_levels: [0.9, 0.99]
+  baseline: {cap: 6}
+  significance: 0.05
+  family: [gain]
+  claims:
+    gain: {variant: 14, metric: bac.area, normalization: ratio}
+"""
+OUTAGE_STUDY = """\
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+    spare: {ends: [A, B], capacity: $spare, metric: 5}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+demands:
+  gold: {source: A, destination: B, rate: 2}
+failures:
+  cut: {links: wire}
+questions:
+  timed:
+    type: loss_over_time
+    demands: gold
+    horizon: 4
+    outages:
+      - {failures: cut, start: 1, end: 3}
+study:
+  vars: {spare: [1, 2]}
+  time_outputs: {delivery: true}
+"""
+
+
+def run_study(page: Page, name: str, rows: int) -> None:
+    """Run every row of a study file from the editor and open its answer."""
+    project_files(page).get_by_role("button", name=name, exact=True).click()
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    state = panel.get_by_role("status", name="Source validation", exact=True)
+    expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
+    expect(
+        panel.get_by_role("combobox", name="Previewed row", exact=True).locator(
+            "option"
+        )
+    ).to_have_count(rows)
+    panel.get_by_role("button", name="Run study", exact=True).click()
+    expect(panel.get_by_text(f"{rows} of {rows} published", exact=True)).to_be_visible(
+        timeout=JOB_WAIT
+    )
+    panel.get_by_role("link", name="Open study", exact=True).click()
+    settled(page)
+
+
+def settled(page: Page) -> None:
+    """The screen shows the answer of its link."""
+    expect(page.locator("#workspace-main")).to_have_attribute(
+        "aria-busy", "false", timeout=JOB_WAIT
+    )
+
+
+def table_row(table: Locator, name: str | re.Pattern[str]) -> Locator:
+    return table.get_by_role("row").filter(
+        has=table.page.get_by_role("rowheader", name=name)
+    )
+
+
+def fits(page: Page) -> None:
+    """A narrow window scrolls no page sideways, and paper gets the whole answer."""
+    size = page.viewport_size
+    assert size is not None
+    for width in (320, 375):
+        page.set_viewport_size({"width": width, "height": 780})
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+    page.set_viewport_size(size)
+    page.emulate_media(media="print")
+    cut = page.evaluate("""() => [document.body, ...document.querySelectorAll(
+        "#workspace-main, .screen-scroll")].filter(node =>
+        getComputedStyle(node).overflowY !== "visible").map(node => node.className)""")
+    assert cut == [], cut
+    page.emulate_media(media="screen")
+
+
+def study_screen(page: Page) -> str:
+    """From the variants to the limit, the kinds of failure and what took part."""
+    summary = page.get_by_role("table", name="Variants", exact=True)
+    for name, delivered, within in (
+        ("6 · baseline", "57.14%", "0%"),
+        ("9", "78.57%", "50.00%"),
+        ("14", "95.24%", "83.33%"),
+    ):
+        cells = table_row(summary, re.compile(rf"^{name}$")).get_by_role("cell")
+        expect(cells.first).to_contain_text(delivered)
+        expect(cells.filter(has_text=re.compile(rf"^{within}$")).first).to_be_visible()
+    expect(table_row(summary, re.compile("^14$"))).to_contain_text("×1.667")
+    claims = page.get_by_role("list", name="Claims", exact=True)
+    expect(claims.get_by_role("listitem")).to_have_count(1)
+    expect(claims).to_contain_text(re.compile("^gain .*not established"))
+
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    total = kinds.locator("tfoot").get_by_role("cell")
+    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 90%")
+    expect(total).to_have_text(["100%", "50.00%", "16.67%"])
+    limit = page.get_by_role("textbox", name=re.compile("^Limit"))
+    limit.fill("70")
+    limit.press("Enter")
+    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70%")
+    settled(page)
+    # The answer to the moved limit leaves the person where they were.
+    expect(limit).to_be_focused()
+    expect(total).to_have_text(["50.00%", "50.00%", "0%"])
+    line = page.get_by_role("slider", name=re.compile("^Limit on "))
+    line.press("ArrowRight")
+    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70.5%")
+    settled(page)
+    expect(line).to_be_focused()
+    limit.fill("70")
+    limit.press("Enter")
+    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70%")
+    settled(page)
+
+    # Both links of the double cut fail with another one in each of its draws.
+    cell = kinds.get_by_role("button", name=re.compile(r"modes.\[1\].*, 9: 16\.67%$"))
+    cell.click()
+    expect(cell).to_have_attribute("aria-pressed", "true")
+    involved = page.get_by_role("table", name="Failures involved", exact=True)
+    for link in ("ab", "bc"):
+        expect(
+            table_row(involved, re.compile(rf"\b{link}$")).get_by_role("cell").nth(1)
+        ).to_have_text("0%")
+    fits(page)
+
+    # The link alone brings the same answer to another tab of this session.
+    link = page.url
+    with closing(page.context.new_page()) as other:
+        other.goto(link, wait_until="domcontentloaded")
+        settled(other)
+        expect(other.get_by_role("table", name="Variants", exact=True)).to_have_text(
+            summary.inner_text(), use_inner_text=True
+        )
+        expect(
+            other.get_by_role("table", name="Failures involved", exact=True)
+        ).to_have_text(involved.inner_text(), use_inner_text=True)
+    details = open_disclosure(page.get_by_role("main"), "Details")
+    expect(details).to_contain_text(re.compile(r"Plan SHA-256 [0-9a-f]{64}"))
+    return link
+
+
+def table_screen(page: Page) -> str:
+    """The rows behind a number, then filters, groups and a CSV of the same rows."""
+    involved = page.get_by_role("region", name="Failures involved", exact=True).first
+    involved.get_by_role("link", name=re.compile("16.67% of the probability")).click()
+    settled(page)
+    count = page.get_by_role("main").get_by_role("status").first
+    expect(count).to_have_text(re.compile("^1 row from 1 of "))
+    page.go_back()
+    settled(page)
+    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
+    settled(page)
+    expect(count).to_have_text("12 rows from 12 of 12")
+    link = page.url
+    cases = page.get_by_role("table", name="Cases", exact=True)
+    delivered = cases.get_by_role("textbox", name="Filter Delivery", exact=True)
+    delivered.fill("<50%")
+    delivered.press("Enter")
+    expect(count).to_have_text("2 rows from 2 of 12")
+    expect(delivered).to_be_focused()
+    expect(cases.locator("tbody").get_by_role("row")).to_have_count(2)
+
+    # A filter that cannot be read says so and leaves the rows in place.
+    delivered.fill("few")
+    delivered.press("Enter")
+    expect(page.get_by_role("main").get_by_role("alert")).not_to_be_empty()
+    expect(cases.locator("tbody").get_by_role("row")).to_have_count(2)
+    page.go_back()
+    settled(page)
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(count).to_have_text("12 rows from 12 of 12")
+
+    with page.expect_download() as saved:
+        page.get_by_role("button", name="CSV", exact=True).click()
+    assert saved.value.suggested_filename == "cases.csv"
+    lines = saved.value.path().read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 13, lines
+
+    page.get_by_role("group", name="Group by", exact=True).get_by_role(
+        "checkbox", name="Cap", exact=True
+    ).check()
+    expect(count).to_have_text("3 rows from 12 of 12")
+    expect(table_row(cases, re.compile("^14$"))).to_contain_text("95.24%")
+    fits(page)
+    return link
+
+
+def case_screen(page: Page, link: str) -> None:
+    """From the worst failure of a study to its case and back."""
+    page.goto(link, wait_until="domcontentloaded")
+    settled(page)
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    cell = kinds.get_by_role("button", name=re.compile(r"modes.\[1\].*, 6: 16\.67%$"))
+    cell.click()
+    expect(cell).to_have_attribute("aria-pressed", "true")
+    involved = page.get_by_role("table", name="Failures involved", exact=True)
+    involved.get_by_role("link").first.click()
+    settled(page)
+    main = page.get_by_role("main")
+    statement = main.get_by_role("heading", level=2).first
+    expect(statement).to_contain_text("8 of 14 Gb/s lost")
+    losses = main.get_by_role("region", name="Demands that lose traffic", exact=True)
+    expect(losses.get_by_role("button", name="b → c", exact=True)).to_be_visible()
+    losses.get_by_role("button", name="a → c", exact=True).click()
+    settled(page)
+
+    # The demand stays chosen in the case without a failure, where it loses nothing.
+    case = page.get_by_role("combobox", name="Case", exact=True)
+    case.select_option(label="No failure")
+    settled(page)
+    expect(losses.get_by_role("button", name="a → c", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    fits(page)
+    page.go_back()
+    settled(page)
+    expect(statement).to_contain_text("8 of 14 Gb/s lost")
+    path = page.get_by_role("navigation", name="Path", exact=True)
+    path.get_by_role("link").first.click()
+    settled(page)
+    expect(page.get_by_role("table", name="Variants", exact=True)).to_be_visible()
+
+
+def edited_study(page: Page) -> None:
+    """The answer of the last run stays beside the source, signed with its version."""
+    page.get_by_role("banner").get_by_role("link", name="Edit study").click()
+    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
+    state = panel.get_by_role("status", name="Source validation", exact=True)
+    expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
+    panel.get_by_role("button", name="Previous answer", exact=True).click()
+    label = panel.get_by_text(re.compile(r"^Answer of triangle\.yaml, version \w{8}\."))
+    expect(label).to_be_visible()
+    expect(panel.get_by_role("table", name="Variants", exact=True)).to_be_visible()
+    editor = panel.get_by_role("textbox", name="Source text", exact=True)
+    editor.press("ControlOrMeta+End")
+    page.keyboard.insert_text("# note\n")
+    expect(label).to_contain_text("The draft has unsaved changes.")
+    editor.press("ControlOrMeta+z")
+    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
+
+
+def changed_record(page: Page, link: str, project: Path) -> None:
+    """A link to records that have changed since says so and offers the current ones."""
+    record = min(project.rglob("*.run.json"))
+    record.write_bytes(record.read_bytes() + b"\n")
+    page.goto(link, wait_until="domcontentloaded")
+    alert = page.get_by_role("main").get_by_role("alert")
+    expect(alert).to_contain_text("The records changed", timeout=JOB_WAIT)
+    alert.get_by_role("button", name="Show current records", exact=True).click()
+    settled(page)
+    expect(alert).to_be_empty()
+
+
+def outage_study(page: Page) -> None:
+    """Each variant of a time question loses traffic over the horizon, a case in time."""
+    summary = page.get_by_role("table", name="Variants", exact=True)
+    expect(table_row(summary, re.compile(r"\b1$")).get_by_role("cell")).to_have_text(
+        "2"
+    )
+    expect(table_row(summary, re.compile(r"\b2$")).get_by_role("cell")).to_have_text(
+        "0"
+    )
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    expect(kinds).to_contain_text("cut")
+    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
+    settled(page)
+    runs = page.get_by_role("table", name="Runs", exact=True)
+    runs.locator("tbody").get_by_role("link").first.click()
+    settled(page)
+    time = page.get_by_role("main").get_by_role("group", name="Time", exact=True)
+    expect(
+        time.get_by_role("button", name=re.compile(r"^1–3 s, 1 Gb.s lost$"))
+    ).to_have_attribute("aria-pressed", "true")
+    time.get_by_role("button", name=re.compile(r"^0–1 s, 0 ")).click()
+    settled(page)
+    fits(page)
+
+
 def main() -> None:
     for key in ("DEBUG", "PWDEBUG", "NODE_DEBUG"):
         os.environ.pop(key, None)
@@ -4580,6 +4894,31 @@ def main() -> None:
         closing(pw.chromium.launch()) as browser,
     ):
         root = Path(temporary).resolve()
+        studies = root / "studies"
+        studies.mkdir()
+        (studies / "triangle.yaml").write_text(STUDY, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / "screens",
+            studies,
+            refusals=("/api/v1/screens/table",),
+        ) as page:
+            run_study(page, "triangle.yaml", rows=3)
+            link = study_screen(page)
+            table = table_screen(page)
+            case_screen(page, link)
+            edited_study(page)
+            changed_record(page, table, studies)
+        print("PASS study, tables, case and the previous answer", flush=True)
+        outages = root / "outages"
+        outages.mkdir()
+        (outages / "outage.yaml").write_text(OUTAGE_STUDY, encoding="utf-8")
+        with workspace(browser, entrypoint, root / "outage-screens", outages) as page:
+            run_study(page, "outage.yaml", rows=2)
+            outage_study(page)
+        print("PASS study of a time question to its interval", flush=True)
+
         with workspace(browser, entrypoint, root / "demo") as page:
             with closing(page.context.new_page()) as anonymous:
                 anonymous.goto(page.url, wait_until="domcontentloaded")
