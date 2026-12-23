@@ -126,7 +126,7 @@ def screen_source_fact(run: Run) -> Object | None:
     for kind in ("study", "model"):
         for fact in inputs:
             if fact["kind"] == kind:
-                return {"path": fact["path"], "sha256": fact["sha256"]}
+                return {"kind": kind, "path": fact["path"], "sha256": fact["sha256"]}
     return None
 
 

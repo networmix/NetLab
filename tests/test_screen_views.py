@@ -14,10 +14,10 @@ import yaml
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._screen_case import _cause_statement
 from netlab._screen_data import pack_summary, unpack_summary
-from netlab._screen_study import ScreenConflict, ScreenStudy
+from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
-from netlab.views import case_screen_view, study_view, table_view
+from netlab.views import case_screen_view, screen_summary, study_view, table_view
 
 MODEL = Path(__file__).parent / "data/models/timed_loads.yaml"
 EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
@@ -365,7 +365,9 @@ def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
     assert runs["rows"][0]["weight"]["exact"] == "1/1"
     assert runs["rows"][0]["loss"]["exact"] == "4/1"
     (ready,) = study.rows
-    refused = replace(ready, row="refused", status="refused", observations=())
+    refused = replace(
+        ready, row="refused", coordinates={"seed": 2}, status="refused", observations=()
+    )
     partial = ScreenStudy.from_rows([ready, refused])
     assert table_view(partial, selection=selection, table="runs")["status"] == "partial"
     request = dict(
@@ -436,6 +438,72 @@ def test_legacy_combination_can_hide_exposure_outside_the_selected_failures(tmp_
     ):
         assert cell["reason"] == "cause-weights-unpublished"
         assert "exact" not in cell
+
+
+def test_study_checks_coordinate_points_before_aggregating_runs_and_summaries(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+
+    def publish(name, demand, coordinates):
+        model = {**doc, "demands": {"d": {**doc["demands"]["d"], "rate": demand}}}
+        job = ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}-{demand}.run.json",
+            workers=1,
+            coordinates=coordinates,
+        )
+        return _publish(job, _run_job(job))
+
+    left = publish("left", 10, {"design": "A", "seed": 1})
+    conflicting = publish("right", 12, {"seed": 1, "design": "A"})
+    replicate = publish("repeat", 10, {"seed": 2, "design": "A"})
+    revised = publish("left", 12, {"design": "A", "seed": 1})
+    bare = publish("bare", 10, {})
+    another_bare = publish("another-bare", 12, {})
+    for build in (
+        ScreenStudy.from_runs,
+        lambda runs: ScreenStudy.from_summaries(map(screen_summary, runs)),
+    ):
+        with pytest.raises(
+            ScreenRecordConflict, match=r"'left'.*'right'.*same coordinates"
+        ):
+            build([left, conflicting])
+        with pytest.raises(
+            ScreenRecordConflict, match=r"'left'.*'left'.*same row name"
+        ):
+            build([left, revised])
+        assert build([left, left, replicate]) == build([left, replicate])
+        study = build([left, replicate])
+        (variant,) = study_view(study, selection={"question": "placed"})["variants"]
+        assert row_counts(variant) == {"ready": 2, "total": 2}
+        independent = build([bare, another_bare])
+        assert [
+            row["key"] for row in study_view(independent, selection={})["variants"]
+        ] == ["bare", "another-bare"]
+
+
+def test_study_refuses_different_declared_sources_at_disjoint_points(checked):
+    _, _, study, _ = checked
+    (left,) = study.rows
+    assert left.source is not None
+    right = replace(
+        left,
+        row="another",
+        revision="later",
+        coordinates={"design": "other"},
+        source={**left.source, "path": "another.yaml"},
+    )
+    packed = [pack_summary(row) for row in (left, right)]
+    with pytest.raises(
+        ScreenRecordConflict, match=r"another.yaml.*declared study.*--plan"
+    ):
+        ScreenStudy.from_summaries(packed, plan_receipts={left.row: left.revision})
+    receipts = {row.row: row.revision for row in (left, right)}
+    assert ScreenStudy.from_summaries(packed, plan_receipts=receipts).rows == (
+        left,
+        right,
+    )
 
 
 def test_study_weights_use_full_selected_weight_and_keep_units_separate(tmp_path):

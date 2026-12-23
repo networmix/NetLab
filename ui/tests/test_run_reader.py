@@ -165,7 +165,14 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     import netlab
     import netlab.views as views
 
-    run = SimpleNamespace(row="checked", status="completed", content_sha256="ab")
+    source = {"kind": "study", "path": "capacity.yaml", "sha256": "sha256:" + "a" * 64}
+    run = SimpleNamespace(
+        row="checked",
+        status="completed",
+        content_sha256="ab",
+        coordinates={"cap": 8},
+        input_files=(source,),
+    )
     explorer = Mock()
     explorer.case_screen.return_value = {"label": "a"}
     opened = Mock(return_value=run)
@@ -195,7 +202,13 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     assert explorer.case_screen.call_args_list == [
         call({"ref": {"case_index": index}}) for index in (19900, 0)
     ]
-    summary = {"row": "checked", "status": "completed", "content_sha256": "ab"}
+    summary = {
+        "row": "checked",
+        "status": "completed",
+        "content_sha256": "ab",
+        "coordinates": {"cap": 8},
+        "source": source,
+    }
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
         {"value": summary},
         {"value": {"label": "a"}},

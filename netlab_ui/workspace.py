@@ -266,6 +266,8 @@ class _Row:
     content_sha256: str
     revision: str
     parent: tuple[int, int]
+    coordinates: dict = field(default_factory=dict)
+    source: dict | None = None
 
 
 @dataclass
@@ -293,6 +295,7 @@ class _ScreenState:
     artifacts: dict[str, tuple[Artifact, str]]
     running: bool
     plan: str | None
+    plan_receipts: dict[str, str | None] = field(default_factory=dict)
 
     @property
     def progress(self) -> dict:
@@ -314,6 +317,7 @@ class _Job:
     stop: Event = field(default_factory=Event)
     screen_report: dict = field(default_factory=dict)
     plan_sha256: str | None = None
+    plan_receipts: dict[str, str | None] = field(default_factory=dict)
 
     def snapshot(self) -> dict:
         return {
@@ -786,6 +790,8 @@ class Workspace:
             summary["content_sha256"],
             revision,
             parent,
+            summary.get("coordinates", {}),
+            summary.get("source"),
         )
         self._screen_plan = None
         self._screen_opened = opened
@@ -964,6 +970,7 @@ class Workspace:
                 state.report,
                 state.running,
                 state.artifacts,
+                state.plan_receipts,
                 closing=self._closing,
                 seconds=SCREEN_SECONDS,
                 memory=SCREEN_MEMORY,
@@ -991,25 +998,35 @@ class Workspace:
         return reply
 
     def _screen_failure_page(self, request: dict, state: _ScreenState) -> dict:
-        from netlab.views import ScreenConflict, ScreenStudy, study_view
+        from netlab.views import (
+            ScreenConflict,
+            ScreenRecordConflict,
+            ScreenStudy,
+            study_view,
+        )
 
         page = request["page"]
         if not isinstance(page, dict):
             raise WorkspaceError("Choose a failure group to page.")
         group = _text(page.get("group"))
-        study = ScreenStudy.from_summaries(
-            state.summaries.values(),
-            expected=state.expected,
-            report=state.report,
-            running=state.running,
-            failure_group=group,
-        )
         try:
+            study = ScreenStudy.from_summaries(
+                state.summaries.values(),
+                expected=state.expected,
+                report=state.report,
+                plan_receipts=state.plan_receipts,
+                running=state.running,
+                failure_group=group,
+            )
             return study_view(
                 study,
                 populations=lambda keys: self._screen_populations(state, keys),
                 **request,
             )
+        except ScreenRecordConflict as error:
+            raise WorkspaceError(
+                str(error), code="mixed_records", status=409
+            ) from error
         except ScreenConflict as error:
             raise WorkspaceError(str(error), code="conflict", status=409) from error
         except (ValueError, KeyError, TypeError) as error:
@@ -1079,17 +1096,25 @@ class Workspace:
     def _collect_screen(
         self, project: ProjectFiles, job: _Job | None, screen_plan: dict | None
     ) -> _ScreenState:
-        from netlab.views import screen_report, screen_snapshot
+        from netlab.views import (
+            ScreenRecordConflict,
+            check_screen_records,
+            screen_report,
+            screen_snapshot,
+        )
 
         report: dict = {}
         entries = []
+        records = []
         plan = None
+        plan_receipts = {}
         if screen_plan is not None:
             plan = screen_plan["sha256"]
             self._check_artifact(project, screen_plan["artifact"])
             report = screen_plan["report"]
             expected = tuple(name for name, *_ in screen_plan["records"])
             for name, location, receipt, coordinates in screen_plan["records"]:
+                plan_receipts[name] = receipt
                 path = Path(normpath(location))
                 if not path.is_relative_to(project.path) or receipt is None:
                     continue
@@ -1100,10 +1125,21 @@ class Workspace:
                 except (WorkspaceError, OSError):
                     continue
                 entries.append((name, artifact, None, receipt, coordinates))
+                summary = self._screen_rows.get(artifact, {})
+                records.append(
+                    dict(
+                        row=name,
+                        revision=receipt,
+                        coordinates=summary.get("coordinates", coordinates),
+                        source=summary.get("source"),
+                        publication=str(artifact.path),
+                    )
+                )
         else:
             if job is not None and job.rows and not self._screen_opened:
                 report = dict(job.screen_report)
                 plan = job.plan_sha256
+                plan_receipts = job.plan_receipts
                 expected = tuple(job.rows)
                 opened = [
                     self._rows[row["id"]]
@@ -1131,6 +1167,23 @@ class Workspace:
                             report.get("coordinates", {}).get(row.name, {}),
                         )
                     )
+                    summary = self._screen_rows.get(artifact, {})
+                    records.append(
+                        dict(
+                            row=row.name,
+                            revision=row.content_sha256,
+                            coordinates=summary.get("coordinates", row.coordinates),
+                            source=summary.get("source", row.source),
+                            publication=str(artifact.path),
+                        )
+                    )
+        try:
+            check_screen_records(records, plan_receipts=plan_receipts)
+        except ScreenRecordConflict as error:
+            raise WorkspaceError(
+                str(error), code="mixed_records", status=409
+            ) from error
+
         reading_report = screen_report(report)
         if reading_report != self._screen_reading_report:
             self._screen_rows.clear()
@@ -1180,7 +1233,14 @@ class Workspace:
             report,
         )
         return _ScreenState(
-            snapshot, summaries, expected, report, artifacts, running, plan
+            snapshot,
+            summaries,
+            expected,
+            report,
+            artifacts,
+            running,
+            plan,
+            plan_receipts,
         )
 
     def _check_screen_artifacts(
@@ -1978,7 +2038,15 @@ class Workspace:
             assert status is not None and content_sha256 is not None
             assert revision is not None
             path = (folder, outputs[name])
-            published = _Row(path, name, status, content_sha256, revision, parent)
+            published = _Row(
+                path,
+                name,
+                status,
+                content_sha256,
+                revision,
+                parent,
+                coordinates=job.rows[name]["coordinates"],
+            )
         with self._changed, self._progress:
             row = job.rows[name]
             row.update(stage=stage, state=state, status=status)
@@ -2009,6 +2077,9 @@ class Workspace:
             report = result["screen"]["report"]
             job.screen_report = {k: v for k, v in report.items() if k != "title"}
             job.plan_sha256 = sha256
+            job.plan_receipts = {
+                name: receipt for name, _, receipt, _ in result["screen"]["records"]
+            }
 
     def _artifact(self, project: ProjectFiles, path: Relative) -> Artifact:
         try:

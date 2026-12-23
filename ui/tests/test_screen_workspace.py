@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
 from pathlib import Path
+from shutil import copyfile
 from threading import Event
 
 import pytest
@@ -14,6 +15,7 @@ import yaml
 import netlab
 from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
 from netlab.cli import main
+from netlab.jobs import _publish, _run_job
 from netlab_ui import _inspection, _screen_cache, server
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -39,6 +41,85 @@ def ready(workspace):
 def drilldown(study):
     (series,) = study["distribution"]["series"]
     return series["past"]["table_query"]
+
+
+def test_mixed_opened_records_refuse_all_screens_before_loading_summaries(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    jobs = []
+    for name, demand in (("before", 10), ("after", 12)):
+        model = {**doc, "demands": {"d": {**doc["demands"]["d"], "rate": demand}}}
+        job = ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}.run.json",
+            workers=1,
+            coordinates={"capacity": 10},
+        )
+        jobs.append((job, _publish(job, _run_job(job))))
+    (before, run), (after, _) = jobs
+    duplicate = tmp_path / "copy.run.json"
+    copyfile(before.output, duplicate)
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        workspace.open_file({"id": files[before.output.name]})
+        workspace.open_file({"id": files[duplicate.name]})
+        assert ready(workspace)["progress"]["ready"] == 1
+        workspace.open_file({"id": files[after.output.name]})
+        selection = {"selection": {"question": "placed"}}
+        case = {
+            "ref": {
+                "record_revision": run.content_sha256,
+                "question": "placed",
+                "study_index": 0,
+                "case_index": 0,
+            },
+            "map": False,
+        }
+        for screen, body in (
+            (workspace.screen_study, selection),
+            (workspace.screen_table, selection),
+            (workspace.screen_case, case),
+        ):
+            with pytest.raises(
+                WorkspaceError, match=r"before.run.json.*after.run.json"
+            ) as error:
+                screen(body)
+            assert (error.value.status, error.value.code) == (409, "mixed_records")
+    finally:
+        workspace.close()
+
+
+def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    job = ModelJob("design", doc, tmp_path / "design.run.json", workers=1)
+    original = _publish(job, _run_job(job))
+    copyfile(job.output, tmp_path / "retained.run.json")
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        workspace.open_file({"id": files[job.output.name]})
+        assert ready(workspace)["progress"]["ready"] == 1
+        updated_model = yaml.safe_load(STATIC.replace("rate: 10", "rate: 12"))
+        updated_model.pop("study")
+        revised = replace(job, model=updated_model)
+        changed = _publish(revised, _run_job(revised))
+        assert changed.content_sha256 != original.content_sha256
+        reply = workspace.open_file({"id": files[job.output.name]})
+        assert [row["content_sha256"] for row in reply["rows"]] == [
+            changed.content_sha256
+        ]
+        assert ready(workspace)["progress"]["ready"] == 1
+        workspace.open_file({"id": files["retained.run.json"]})
+        with pytest.raises(
+            WorkspaceError, match=r"design.run.json.*retained.run.json.*same row name"
+        ) as error:
+            workspace.screen_study({"selection": {"question": "placed"}})
+        assert (error.value.status, error.value.code) == (409, "mixed_records")
+    finally:
+        workspace.close()
 
 
 @pytest.mark.timeout(240)

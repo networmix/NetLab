@@ -280,6 +280,7 @@ def _render(operation: str, values: tuple) -> dict:
 def _screen(operation: str, values: tuple) -> dict:
     from netlab.views import (
         ScreenConflict,
+        ScreenRecordConflict,
         ScreenStudy,
         failure_population_view,
         screen_summary,
@@ -346,11 +347,14 @@ def _screen(operation: str, values: tuple) -> dict:
                 }
             write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
             return packed
-        action, request, rows, expected, report, running, artifacts = args
+        action, request, rows, expected, report, running, artifacts, plan_receipts = (
+            args
+        )
         study = ScreenStudy.from_summaries(
             rows,
             expected=expected,
             report=report,
+            plan_receipts=plan_receipts,
             running=running,
         )
         current = None
@@ -368,6 +372,8 @@ def _screen(operation: str, values: tuple) -> dict:
             return study_view(study, load=load, **request)
         view = table_view(study, load=load, **request)
         return {"csv": view} if isinstance(view, str) else view
+    except ScreenRecordConflict as error:
+        raise WorkspaceError(str(error), code="mixed_records", status=409) from error
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
     except TypeError as error:
@@ -522,6 +528,8 @@ def _read_record(
                 "row": run.row,
                 "status": run.status,
                 "content_sha256": run.content_sha256,
+                "coordinates": run.coordinates,
+                "source": views.screen_source_fact(run),
             }
             return row if revision is None else {**row, "_file_sha256": revision}
 

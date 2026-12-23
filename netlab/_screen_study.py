@@ -113,6 +113,8 @@ def screen_title(
 
 
 def screen_variant(row: str, coordinates: Mapping[str, Any], axis: str | None) -> Any:
+    if not coordinates:
+        return row
     if axis is not None:
         return coordinates.get(axis)
     return {key: value for key, value in coordinates.items() if key != "seed"} or row
@@ -126,6 +128,75 @@ def variant_label(variant: Any) -> str:
 
 class ScreenConflict(ValueError):
     """The client chose rows from a superseded study snapshot."""
+
+
+class ScreenRecordConflict(ValueError):
+    """The selected records cannot belong to one study snapshot."""
+
+
+def _record_label(record: Mapping[str, Any]) -> str:
+    label = repr(record["row"])
+    if path := record.get("publication"):
+        label += f" ({path})"
+    if revision := record.get("revision"):
+        label += f" revision {revision[:12]}"
+    if source := record.get("source"):
+        if source.get("kind") == "study":
+            label += f" from {source['path']!r} ({source['sha256']})"
+    return label
+
+
+def check_screen_records(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    plan_receipts: Mapping[str, str | None] | None = None,
+) -> None:
+    """Check record identities before grouping the rows of a study."""
+    names: dict[str, Mapping[str, Any]] = {}
+    points: dict[str, Mapping[str, Any]] = {}
+    declared = []
+    for row in rows:
+        name, revision, coordinates = row["row"], row["revision"], row["coordinates"]
+        source = row.get("source")
+        if (previous := names.get(name)) is not None:
+            if (
+                revision == previous["revision"]
+                and _key(coordinates) == _key(previous["coordinates"])
+                and source == previous.get("source")
+            ):
+                continue
+            raise ScreenRecordConflict(
+                f"Records {_record_label(previous)} and {_record_label(row)} "
+                "have the same row name and different publications."
+            )
+        names[name] = row
+        if coordinates:
+            point = _key(coordinates)
+            if (previous := points.get(point)) is not None:
+                raise ScreenRecordConflict(
+                    f"Records {_record_label(previous)} and {_record_label(row)} "
+                    f"have the same coordinates {point} and different publications."
+                )
+            points[point] = row
+        if source is not None and source.get("kind") == "study":
+            declared.append(row)
+    if not declared or (
+        plan_receipts
+        and all(
+            row["revision"] is not None
+            and plan_receipts.get(row["row"]) == row["revision"]
+            for row in declared
+        )
+    ):
+        return
+    first = declared[0]
+    for row in declared[1:]:
+        if first["source"] != row["source"]:
+            raise ScreenRecordConflict(
+                f"Records {_record_label(first)} and {_record_label(row)} "
+                "come from different versions or sources of a declared study. "
+                "Use --plan or open a plan in the workspace with both publication receipts."
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,20 +217,39 @@ class ScreenStudy:
         *,
         expected: Sequence[str] | None = None,
         report: Mapping[str, Any] | None = None,
+        plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
     ) -> ScreenStudy:
-        order = (
-            tuple(expected) if expected is not None else tuple(row.row for row in rows)
-        )
+        headers = [
+            dict(
+                row=row.row,
+                revision=row.revision,
+                coordinates=row.coordinates,
+                source=row.source,
+            )
+            for row in rows
+        ]
+        check_screen_records(headers, plan_receipts=plan_receipts)
         ready = {row.row: row for row in rows}
-        if (
-            len(ready) != len(rows)
-            or len(set(order)) != len(order)
-            or ready.keys() - set(order)
-        ):
+        order = tuple(expected) if expected is not None else tuple(ready)
+        if len(set(order)) != len(order) or ready.keys() - set(order):
             raise ValueError("Snapshot requires distinct planned row addresses")
         ordered = tuple(ready[name] for name in order if name in ready)
         report = {} if report is None else dict(report)
+        if planned := report.get("coordinates"):
+            by_name = {row["row"]: row for row in headers}
+            check_screen_records(
+                (
+                    {
+                        **by_name.get(name, dict(row=name, revision=None)),
+                        "coordinates": planned.get(
+                            name, ready[name].coordinates if name in ready else {}
+                        ),
+                    }
+                    for name in order
+                ),
+                plan_receipts=plan_receipts,
+            )
         revision = screen_snapshot(order, [row.revision for row in ordered], report)
         return cls(ordered, order, report, revision, running)
 
@@ -170,6 +260,7 @@ class ScreenStudy:
         *,
         expected: Sequence[str] | None = None,
         report: Mapping[str, Any] | None = None,
+        plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
         failure_group: str | None = None,
     ) -> ScreenStudy:
@@ -182,6 +273,7 @@ class ScreenStudy:
             tuple(unpack_summary(row, group=failure_group) for row in summaries),
             expected=expected,
             report=report,
+            plan_receipts=plan_receipts,
             running=running,
         )
 
@@ -192,13 +284,15 @@ class ScreenStudy:
         *,
         expected: Sequence[str] | None = None,
         report: Mapping[str, Any] | None = None,
+        plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
         keep_records: bool = True,
     ) -> ScreenStudy:
         """Prepare data for a study from checked run records in plan order.
 
         With keep_records=False, stream the records into summaries and provide a
-        loader to views that need the original record.
+        loader to views that need the original record. Matching plan_receipts
+        establish study membership even if a publication uses an older source.
         """
         records = {}
         rows = []
@@ -207,7 +301,13 @@ class ScreenStudy:
             rows.append(row)
             if keep_records and run.content_sha256:
                 records[run.content_sha256] = run
-        study = cls.from_rows(rows, expected=expected, report=report, running=running)
+        study = cls.from_rows(
+            rows,
+            expected=expected,
+            report=report,
+            plan_receipts=plan_receipts,
+            running=running,
+        )
         return replace(study, _records=records)
 
     def verify(self, snapshot: str | None) -> None:

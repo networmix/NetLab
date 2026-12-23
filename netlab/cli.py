@@ -744,7 +744,11 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
             yield run
 
     study = ScreenStudy.from_runs(
-        runs(), expected=expected, report=report, keep_records=False
+        runs(),
+        expected=expected,
+        report=report,
+        plan_receipts=receipts,
+        keep_records=False,
     )
     retained = None
 

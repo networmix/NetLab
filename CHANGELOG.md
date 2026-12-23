@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Study, Tables and Case refuse records from different declared studies or
+  different publications at the same coordinate point. Opening the same
+  publication twice counts it once. A plan with matching publication receipts
+  can include rows retained from an earlier version of its source.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added
