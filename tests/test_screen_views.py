@@ -144,6 +144,28 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         )
 
 
+def test_case_sentence_rounds_without_changing_loss_amounts():
+    from netlab._screen_case import _static_losses
+
+    offered = 462154 * 32
+    lost = 849277
+    healthy = {"demand": "d", "offered_units": offered, "delivered_units": offered}
+    affected = {
+        **healthy,
+        "delivered_units": offered - lost,
+        "lost_capacity_units": lost,
+    }
+    statement, _, _ = _static_losses(
+        {"q": "1/32", "rate_unit": "Gb/s"},
+        [{"demands": [healthy]}, {"demands": [affected]}],
+        1,
+        None,
+    )
+    assert statement["text"] == "26\u202f540 of 462\u202f154 Gb/s lost (6%)"
+    assert statement["details"] == ["Not enough capacity 26\u202f540"]
+    assert statement["lost"]["exact"] == "849277/32"
+
+
 def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
     from netlab import _screen_loads
 
