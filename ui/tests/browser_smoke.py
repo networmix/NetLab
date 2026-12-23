@@ -1508,6 +1508,41 @@ study:
 
 # Two cuts at once among six pieces of three routes: 15 equal pairs. The pieces of one route
 # take down the same link, so three pieces, two pieces and one piece make three groups.
+# Four links between two sites are held by one, which fails whole or from one end.
+BUNDLED_STUDY = """\
+units: {rate: Gb/s}
+physical:
+  Denver: {attrs: {lat: 39.7, lon: -105.0}}
+  Omaha: {attrs: {lat: 41.3, lon: -95.9}}
+  Topeka: {attrs: {lat: 39.0, lon: -95.7}}
+network:
+  nodes:
+    d: {location: /Denver, nodes: {r: {count: 2}}}
+    o: {location: /Omaha, nodes: {r: {count: 2}}}
+    t: {location: /Topeka}
+  links:
+    side: {ends: ['d/r[1]', t], capacity: 5}
+    trunk: {ends: [d, o], links: {wire: {ends: [d/r, o/r], capacity: $cap}}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths, admission: controlled}
+demands:
+  east: {source: 'd/r[1]', destination: 'o/r[1]', rate: 4}
+  west: {source: 'o/r[1]', destination: 'd/r[1]', rate: 3}
+failures:
+  cut:
+    modes:
+      - {weight: 2, failures: [{links: trunk}]}
+      - {weight: 1, failures: [{links: trunk, from: d}]}
+questions:
+  placed: {type: placement, demands: '*', failures: cut}
+study:
+  vars:
+    design: {small: {cap: 5}, large: {cap: 10}}
+  metrics: [delivered]
+"""
+
 # Two seeds of one variant, each with one certain cut: together the cut is still certain.
 POOLED_STUDY = """\
 units: {rate: Gb/s, resolution: 1}
@@ -2162,6 +2197,54 @@ def grouped_failures(page: Page) -> None:
     expect(elements).to_be_visible()
 
 
+def bundled_failures(page: Page) -> None:
+    """A failed bundle of links opens from the study and from its table of cases."""
+    run_study(page, "bundled.yaml", rows=2)
+    main = page.get_by_role("main")
+    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
+    involved = page.get_by_role("table", name="Failures involved", exact=True)
+    row = involved.locator("tbody").get_by_role("row")
+    cases = page.get_by_role("table", name="Cases", exact=True)
+    details = page.get_by_role("region", name="Details", exact=True)
+    for mode, lost, name, state in (
+        (0, "7 of 7 Gb/s lost", "trunk down", "down"),
+        (1, "4 of 7 Gb/s lost", "trunk down from d", "down from d/r"),
+    ):
+        cell = kinds.get_by_role("button", name=re.compile(rf"modes.\[{mode}\].*small"))
+        cell.click()
+        expect(cell).to_have_attribute("aria-pressed", "true")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text("Denver – Omaha")
+        for table in (involved, cases):
+            if table is cases:
+                row.get_by_role("cell").first.get_by_role("link").click()
+                expect(cases.locator("tbody").get_by_role("row")).to_have_count(1)
+                expect(cases).to_contain_text("trunk")
+            table.locator("tbody").get_by_role("link").last.click()
+            settled(page)
+            expect(main.get_by_role("alert")).to_be_empty()
+            expect(main).to_contain_text(lost)
+            # The case says which bundle failed, and in which direction.
+            expect(main).to_contain_text(name)
+            # Its links are one line of the drawing. The other line stays plain.
+            expect(page.locator(".net-route")).to_have_count(2)
+            expect(page.locator(".net-route[data-picked]")).to_have_count(1)
+            expect(details.get_by_role("heading", level=2)).to_have_text(
+                "Denver – Omaha"
+            )
+            main.get_by_role("button", name="All failed links", exact=True).click()
+            links = details.get_by_role("listitem")
+            expect(links).to_have_count(4)
+            for link in links.all():
+                expect(link).to_contain_text("trunk/wire")
+                expect(link).to_contain_text(state)
+            fits(page)
+            page.go_back()
+            if table is cases:
+                page.go_back()
+            expect(row).to_have_count(1)
+
+
 def weighed_failures(page: Page) -> None:
     """Weights of several seeds make one share, and draws never add up with probabilities."""
     involved = page.get_by_role("region", name="Failures involved", exact=True).first
@@ -2325,9 +2408,17 @@ def main() -> None:
         print("PASS tables and a case opened during a run follow it", flush=True)
         grouped = root / "grouped"
         grouped.mkdir()
-        (grouped / "grouped.yaml").write_text(GROUPED_STUDY, encoding="utf-8")
+        for name, text in (
+            ("grouped.yaml", GROUPED_STUDY),
+            ("bundled.yaml", BUNDLED_STUDY),
+        ):
+            (grouped / name).write_text(text, encoding="utf-8")
         with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
             grouped_failures(page)
+            page.get_by_role("banner").get_by_role(
+                "link", name="Edit study", exact=True
+            ).click()
+            bundled_failures(page)
         print("PASS groups of failures, their cases and their stretch", flush=True)
         weighed = root / "weighed"
         weighed.mkdir()
