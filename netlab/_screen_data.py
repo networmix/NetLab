@@ -11,7 +11,7 @@ from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from ._screen_groups import FailureGroups, object_key
+from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
@@ -118,6 +118,7 @@ class ScreenRow:
     plan_readings: Object = field(default_factory=dict)
     demand_readings: Object | None = None
     failure_groups: Object = field(default_factory=dict)
+    failure_kind_facts: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -355,6 +356,7 @@ def summarize(
         plan_readings(run, report or {}),
         demands,
         failure_groups.groups,
+        failure_kind_facts(run.model),
     )
 
 
@@ -394,6 +396,7 @@ def pack_summary(row: ScreenRow) -> Object:
         demand_readings=row.demand_readings,
         failure_groups=groups,
         failure_wires=wires,
+        failure_kind_facts=row.failure_kind_facts,
         observations=[
             dict(
                 ref=[
@@ -510,4 +513,5 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         row.get("plan_readings", {}),
         row.get("demand_readings"),
         groups,
+        {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
     )

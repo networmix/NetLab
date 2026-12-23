@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 from functools import cached_property
 from hashlib import sha256
@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from ._view_graph import WireKey
 
 
-_Action = tuple[tuple[str, ...], dict[int, tuple[Fraction, Fraction]]]
+_Loss = tuple[Fraction, Fraction]
+_Action = tuple[tuple[int, ...], dict[int, _Loss]]
 _ONE = Fraction(1)
 _ZERO = Fraction()
 
@@ -60,6 +61,91 @@ def _pair_label(a: str, b: str, names: dict[str, str]) -> str:
     if a != b and shown[0] == shown[1]:
         shown = unquote(a), unquote(b)
     return " – ".join(sorted(shown))
+
+
+def _selection_label(value: object) -> str:
+    if isinstance(value, Mapping):
+        return " and ".join(_selection_label(v) for v in value.values())
+    if isinstance(value, (tuple, list)):
+        choices = [_selection_label(v) for v in value]
+        if len(choices) > 1:
+            return f"{', '.join(choices[:-1])} or {choices[-1]}"
+        return "".join(choices)
+    return unquote(str(value))
+
+
+def failure_kind_facts(model: Model | None) -> dict[str, tuple[str, str, bool]]:
+    """Read inline rule labels from the checked effective failure table."""
+    from netlab_model import State
+
+    if model is None:
+        return {}
+    facts = {}
+    table = model.failures
+    selectors = ("nodes", "links", "physical", "domains")
+    modes = table.column("modes")
+    for row, address in enumerate(table.addresses):
+        if modes.state[row] != State.STATED:
+            continue
+        for index, mode in enumerate(
+            cast("Sequence[Mapping[str, Any]]", modes.value_at(row))
+        ):
+            for position, rule in enumerate(mode["failures"]):
+                if not isinstance(rule, Mapping):
+                    continue
+                path = f"{address}/modes/[{index}]/failures/[{position}]"
+                name = rule.get("name") or mode.get("name")
+                match = rule.get("match")
+                selector = next((key for key in selectors if key in rule), None)
+                label = (
+                    _selection_label(name)
+                    if name
+                    else _selection_label(match)
+                    if match
+                    else f"{selector} {_selection_label(rule[selector])}"
+                    if selector
+                    else unquote(path)
+                )
+                pick = next(
+                    (
+                        f"{key} {rule[key]}"
+                        for key in ("any", "probability")
+                        if key in rule
+                    ),
+                    "",
+                )
+                facts[path] = label, pick, bool(name)
+    return facts
+
+
+def failure_kind_labels(
+    recorded: Sequence[Mapping[str, tuple[str, str, bool]]],
+    kinds: set[str],
+) -> dict[str, str]:
+    facts: dict[str, set[tuple[str, str, bool]]] = defaultdict(set)
+    for row in recorded:
+        for path, fact in row.items():
+            facts[path].add(fact)
+    labels, counts = {}, {}
+    duplicates: dict[str, list[str]] = defaultdict(list)
+    for path in sorted(kinds | facts.keys()):
+        options = facts.get(path, {(unquote(path), "", True)})
+        count = " or ".join(sorted({pick for _, pick, _ in options if pick}))
+        selectors = " / ".join(sorted({label for label, _, _ in options}))
+        numbered = count and not any(named for _, _, named in options)
+        labels[path] = f"{selectors}, {count}" if numbered else selectors
+        counts[path] = "" if numbered else count
+        duplicates[labels[path]].append(path)
+    for paths in duplicates.values():
+        if len({counts[path] for path in paths}) > 1:
+            for path in paths:
+                if counts[path]:
+                    labels[path] += f", {counts[path]}"
+    repeated = Counter(labels.values())
+    for path, label in labels.items():
+        if repeated[label] > 1:
+            labels[path] = f"{label} · {path}"
+    return labels
 
 
 def combination_groups(row: Observation, indices: tuple[int, ...]) -> dict[str, Object]:
@@ -129,6 +215,38 @@ def group_id(action: object) -> str:
     return "failure-group:" + sha256(object_key(action).encode()).hexdigest()
 
 
+def _whole_holders(
+    effects: dict[int, _Loss],
+    parent_of: Callable[[int], int],
+    children: Mapping[int, Sequence[int]],
+    align: Callable[[int, int, _Loss], _Loss | None] | None = None,
+) -> dict[int, _Loss]:
+    """Promote uniform effects up the holding tree until no whole holder is left."""
+    remaining = dict(effects)
+    pending = {parent for child in effects if (parent := parent_of(child)) >= 0}
+    while pending:
+        parent = pending.pop()
+        siblings = children[parent]
+        if any(child not in remaining for child in siblings):
+            continue
+        aligned = [
+            remaining[child]
+            if align is None
+            else align(parent, child, remaining[child])
+            for child in siblings
+        ]
+        loss = aligned[0]
+        if loss is None or any(other != loss for other in aligned[1:]):
+            continue
+        for child in siblings:
+            del remaining[child]
+        remaining[parent] = loss
+        above = parent_of(parent)
+        if above >= 0:
+            pending.add(above)
+    return remaining
+
+
 class FailureGroups:
     """Resolve each distinct recorded cause against the checked effective Model."""
 
@@ -142,8 +260,8 @@ class FailureGroups:
             tuple[
                 str,
                 str | None,
-                tuple[str, ...],
-                tuple[tuple[int, tuple[Fraction, Fraction]], ...],
+                tuple[int, ...],
+                tuple[tuple[int, _Loss], ...],
             ],
             str,
         ] = {}
@@ -174,6 +292,33 @@ class FailureGroups:
 
         assert self.model is not None
         return SelectedDirections(self.model.links, self.model.nodes)
+
+    @cached_property
+    def _node_parents(self):
+        from netlab_model import ReferenceColumn
+
+        assert self.model is not None
+        return cast(ReferenceColumn, self.model.nodes.column("holder")).targets
+
+    @cached_property
+    def _wire_parents(self):
+        from netlab_model import NumericColumn
+
+        assert self.model is not None
+        return cast(NumericColumn, self.model.links.column("held_by")).ints
+
+    def _align_loss(self, holder: int, child: int, loss: _Loss) -> _Loss | None:
+        from netlab_model import Place, Refused
+
+        if loss[0] == loss[1]:
+            return loss
+        try:
+            reversed_ends = self.directions.align(
+                holder, child, Place("<failure group>")
+            )
+        except Refused:
+            return None
+        return (loss[1], loss[0]) if reversed_ends else loss
 
     def expands(self, study: str | None) -> bool:
         if study is None or self.model is None:
@@ -271,8 +416,8 @@ class FailureGroups:
     def _identity(
         self,
         cause: Object,
-        nodes: tuple[str, ...],
-        affected: dict[int, tuple[Fraction, Fraction]],
+        nodes: tuple[int, ...],
+        affected: dict[int, _Loss],
     ) -> str:
         if not nodes and not affected:
             return group_id(("singleton", cause))
@@ -285,12 +430,29 @@ class FailureGroups:
         saved = self._action_keys.get(signature)
         if saved is not None:
             return saved
+        assert self.model is not None
+        devices = _whole_holders(
+            {
+                node: (_ONE, _ONE)
+                for node in nodes
+                if node not in self.consequences.children
+            },
+            lambda row: int(self._node_parents[row]),
+            self.consequences.children,
+        )
+        held = _whole_holders(
+            affected,
+            lambda row: int(self._wire_parents[row]),
+            self.consequences.held_links,
+            self._align_loss,
+        )
         action = []
-        for row, loss in affected.items():
+        for row, loss in held.items():
             address, a, b = self._wire(row)
             rates = loss if a <= b else loss[::-1]
             action.append((address, min(a, b), max(a, b), *map(str, rates)))
-        key = group_id((cause["failure"], cause.get("effect"), nodes, sorted(action)))
+        hosts = sorted(self.model.nodes.addresses[node] for node in devices)
+        key = group_id((cause["failure"], cause.get("effect"), hosts, sorted(action)))
         self._action_keys[signature] = key
         return key
 
@@ -298,16 +460,21 @@ class FailureGroups:
         item_key = object_key(cause)
         if (item_key, expand) in self.cache:
             return self.cache[item_key, expand]
-        nodes: tuple[str, ...] = ()
-        affected: dict[int, tuple[Fraction, Fraction]] = {}
+        nodes: tuple[int, ...] = ()
+        affected: dict[int, _Loss] = {}
         member = {"cause": cause, "ref": None, "length_km": None}
         if self.model is not None:
             nodes, affected = self._action(cause, member, expand)
         key = self._identity(cause, nodes, affected)
         if key not in self.groups:
+            addresses = (
+                [self.model.nodes.addresses[node] for node in nodes]
+                if self.model is not None
+                else []
+            )
             self.groups[key] = {
-                "places": self._describe(nodes, affected),
-                "nodes": list(nodes),
+                "places": self._describe(tuple(addresses), affected),
+                "nodes": addresses,
                 "wires": sorted(list(self._wire(row)) for row in affected),
                 "members": {},
             }
@@ -315,9 +482,7 @@ class FailureGroups:
         self.cache[item_key, expand] = key
         return key
 
-    def _action(
-        self, cause: Object, member: Object, expand: bool
-    ) -> tuple[tuple[str, ...], dict[int, tuple[Fraction, Fraction]]]:
+    def _action(self, cause: Object, member: Object, expand: bool) -> _Action:
         from netlab_model import Refused
         from netlab_model._link_directions import DirectedFailure
         from netlab_model._records import Entry, Place
@@ -428,7 +593,7 @@ class FailureGroups:
                     if sender == self.directions.rows(wire)[0]
                     else (left, _ONE)
                 )
-        action = tuple(sorted(model.nodes.addresses[node] for node in nodes)), affected
+        action = nodes, affected
         if (
             physical is not None
             and (family := self._physical_class(physical)) is not None
@@ -449,6 +614,12 @@ class FailureGroups:
                 nodes.update(map(int, model.nodes.rows(address)))
             except Refused:
                 return set()
+        pending = list(nodes)
+        while pending:
+            parent = int(self._node_parents[pending.pop()])
+            if parent >= 0 and parent not in nodes:
+                nodes.add(parent)
+                pending.append(parent)
         if section == "nodes":
             return nodes
         wires = set()

@@ -37,6 +37,10 @@ study: {}
 """
 
 
+def row_counts(variant):
+    return {key: variant["rows"][key] for key in ("ready", "total")}
+
+
 def publish_study(root):
     source = root / "study.yaml"
     source.write_text(STATIC)
@@ -634,6 +638,8 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert "2 of 2 pairs usable" in claim["text"]
     area = all_pairs["variants"][1]["values"]["area"]
     assert area["pairs"] == claim["pairs"]
+    assert "comparison" not in area
+    assert "comparison" not in all_pairs["variants"][0]["values"]["area"]
     assert area["ratio"]["approx"] == pytest.approx(((7 / 5) * (8 / 6)) ** 0.5)
     assert "interval" in area
     without_claims = ScreenStudy.from_rows(study.rows, report={**report, "claims": {}})
@@ -644,7 +650,7 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         == area["ratio"]
     )
     filtered = study_view(study, selection={"seeds": [1]})
-    assert [row["rows"] for row in filtered["variants"]] == [
+    assert [row_counts(row) for row in filtered["variants"]] == [
         {"ready": 1, "total": 1},
         {"ready": 1, "total": 1},
     ]
@@ -653,6 +659,12 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert single["pairs"] == {"used": 1, "total": 2, "missing": 1}
     assert single["ratio"]["approx"] == pytest.approx(7 / 5)
     assert "interval" not in single
+    filtered_variant = filtered["variants"][1]
+    area = filtered_variant["values"]["area"]
+    assert area["ratio"]["approx"] == pytest.approx(7 / 5)
+    assert area["comparison"]["reason"] == "missing-pairs"
+    assert area["comparison"]["message"]
+    assert area == filtered_variant["values_by_weight_kind"]["chance"]["area"]
     old1, new1, old2, new2 = study.rows
     absent = ScreenStudy.from_rows(
         [old1, new1, old2],
@@ -663,10 +675,14 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         },
     )
     candidate = study_view(absent, selection={})["variants"][1]
-    assert (candidate["status"], candidate["rows"]) == (
+    assert (candidate["status"], row_counts(candidate)) == (
         "partial",
         {"ready": 1, "total": 2},
     )
+    assert candidate["values"]["area"]["comparison"]["reason"] == "missing-pairs"
+    reading = study_view(replace(absent, running=True), selection={})
+    assert "comparison" not in reading["variants"][1]["values"]["area"]
+    assert not reading["claims"]
     refused = replace(
         new2,
         status="refused",
@@ -676,7 +692,7 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     with_refusal = ScreenStudy.from_rows([old1, new1, old2, refused], report=report)
     limited = study_view(with_refusal, selection={"coordinates": {"seed": [1]}})
     assert limited["status"] == "ready"
-    assert (limited["variants"][1]["status"], limited["variants"][1]["rows"]) == (
+    assert (limited["variants"][1]["status"], row_counts(limited["variants"][1])) == (
         "completed",
         {"ready": 1, "total": 1},
     )
@@ -696,6 +712,116 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert refused_table["missing"] == [
         {"row": new2.row, "reason": "record-refused", "message": "Run was refused."}
     ]
+
+
+def test_study_waits_for_each_holm_family(checked):
+    _, _, study, _ = checked
+    (sample,) = study.rows
+    rows = [
+        replace(
+            sample,
+            row=f"{variant}-{seed}",
+            coordinates={"design": variant, "seed": seed},
+            observations=(),
+            plan_readings={
+                metric: {"exact": str(value), "unit": "Gb/s", "post_hoc": False}
+                for metric in ("delivered", "loss.overall")
+            },
+        )
+        for variant, values in (
+            ("V", [10] * 4),
+            ("W", [11, 12, 13, 14]),
+            ("X", [11, 12, 12, 12]),
+        )
+        for seed, value in enumerate(values, 1)
+    ]
+    report = {
+        "axis": "design",
+        "baseline": "V",
+        "significance": 0.05,
+        "family": "per_metric",
+        "claims": {
+            name: {"variant": variant, "metric": metric, "normalization": "difference"}
+            for name, variant, metric in (
+                ("gainW", "W", "delivered"),
+                ("gainX", "X", "delivered"),
+                ("separate", "W", "loss.overall"),
+            )
+        },
+        "coordinates": {row.row: row.coordinates for row in rows},
+    }
+    selection = {"variants": ["W"]}
+
+    def snapshot(size, report, *, running=True, selection=selection):
+        current = ScreenStudy.from_rows(
+            rows[:size],
+            expected=[row.row for row in rows],
+            report=report,
+            running=running,
+        )
+        return study_view(current, selection=selection)["claims"]
+
+    for size in (8, 11):
+        assert [row["name"] for row in snapshot(size, report)] == ["separate"]
+    gain, _, _ = snapshot(12, report)
+    assert gain["name"] == "gainW" and gain["conclusion"] == "difference shown"
+    assert gain["p_adj"] == pytest.approx(0.03046629166)
+    assert snapshot(11, report, running=False)[0]["p_adj"] == pytest.approx(
+        2 * gain["p_adj"]
+    )
+    explicit = {**report, "family": list(report["claims"])}
+    assert not snapshot(11, explicit)
+    assert len(snapshot(12, explicit)) == 3
+    assert {
+        row["status"] for row in snapshot(11, report, selection={"seeds": [1]})
+    } == {"not established"}
+
+
+def test_parallel_failure_group_labels_are_shared_by_rows_pivots_and_csv(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["network"]["links"] = {
+        "east": {"ends": ["A", "B"], "capacity": 25},
+        "eastbound": {"ends": ["A", "B"], "capacity": 55},
+    }
+    doc["demands"]["d"]["rate"] = 80
+    doc["failures"]["cable"] = {"links": "**", "any": 1}
+    job = ModelJob("parallel", doc, tmp_path / "parallel.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "completed", run.issues
+    study = ScreenStudy.from_runs([run])
+    request = {"selection": {"question": "placed", "study": "cable"}}
+    labels = {"A – B · east": "11/16", "A – B · eastbound": "5/16"}
+    by_group = {**request, "group_by": ["failure_group"]}
+    grouped = table_view(study, **by_group)
+    rows = {
+        row["failure_group_label"]: row
+        for row in grouped["rows"]
+        if row["failure_group"]
+    }
+    assert {label: row["delivery"]["exact"] for label, row in rows.items()} == labels
+    csv_rows = csv.DictReader(StringIO(table_view(study, **by_group, format="csv")))
+    assert {
+        row["failure_group"] for row in csv_rows if row["failure_group"]
+    } == labels.keys()
+    pivot = {**request, "pivot": "failure_group", "value": "delivery"}
+    headers = {
+        column["label"]
+        for column in table_view(study, **pivot)["columns"]
+        if column["pivot"]["value"] is not None
+    }
+    assert headers == {f"Delivery · {label}" for label in labels}
+    headings = next(csv.reader(StringIO(table_view(study, **pivot, format="csv"))))
+    assert headers <= set(headings)
+    for label, row in rows.items():
+        named = table_view(
+            study, **by_group, filters=[{"key": "failure_group", "text": label}]
+        )
+        assert [item["failure_group"] for item in named["rows"]] == [
+            row["failure_group"]
+        ]
+        by_key = table_view(study, **row["table_query"])
+        assert [item["failure_group_label"] for item in by_key["rows"]] == [label]
 
 
 def test_single_case_redirect_and_authored_timed_outage(tmp_path):
@@ -1023,3 +1149,123 @@ questions:
         expand=False,
     )
     assert drop != down
+
+
+def test_study_groups_whole_links_across_seeds_and_composes_present_models(tmp_path):
+    runs = []
+    for seed, holder, count in ((1, "road", 2), (2, "road", 3), (3, "remote", 2)):
+        doc = yaml.safe_load(STATIC)
+        doc.pop("study")
+        doc["network"]["links"] = {
+            holder: {
+                "ends": ["A", "B"],
+                "links": {f"lane{i}": {"capacity": 4} for i in range(1, count + 1)},
+            }
+        }
+        doc["failures"]["cable"] = {"links": [holder, f"{holder}/lane1"], "any": 1}
+        job = ModelJob(
+            f"seed-{seed}",
+            doc,
+            tmp_path / f"seed-{seed}.run.json",
+            workers=1,
+            coordinates={"design": "W", "seed": seed},
+        )
+        run = _publish(job, _run_job(job))
+        assert run.status == "completed", run.issues
+        runs.append(run)
+
+    study = ScreenStudy.from_runs(runs, report={"axis": "design"})
+    answer = study_view(study, selection={"question": "placed", "study": "cable"})
+    groups = {
+        row["cause"]["element"]["link"]: row for row in answer["participants"]["rows"]
+    }
+    assert groups["road"]["past"]["exact"] == "1/1"
+    assert groups["road/lane1"]["past"]["exact"] == "1/1"
+    assert groups["remote"]["past"]["exact"] == "1/2"
+    assert len({groups[name]["key"] for name in ("road", "road/lane1", "remote")}) == 3
+    assert sum(Fraction(row["past"]["exact"]) for row in groups.values()) == 3
+    whole = groups["road"]
+    composition = study_view(study, **whole["composition_query"])["failure_composition"]
+    assert (composition["member_count"], composition["member_count_range"]) == (1, None)
+    assert composition["note"] == "1 element, 1 failed, present in 2 of 3 seeds"
+    table = table_view(study, **whole["table_query"])
+    assert table["summary"]["weight"]["exact"] == "1/1"
+    case = case_screen_view(
+        study,
+        load=lambda receipt: next(run for run in runs if run.content_sha256 == receipt),
+        map=False,
+        **whole["worst"]["case_query"],
+    )
+    assert case["failure_group"]["key"] == whole["key"]
+    assert len(case["failure_group"]["wires"]) == 2
+
+
+def test_failure_kinds_use_checked_inline_selectors_and_keep_paths(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["network"]["links"] = {
+        side: {"ends": ["A", "B"], "capacity": 5, "attrs": {"side": side}}
+        for side in ("east", "west")
+    }
+    selector = {"links": "**", "match": {"attrs.side": ["east", "west"]}}
+    doc["failures"]["cable"] = {
+        "modes": [
+            {"weight": 1, "failures": [{**selector, "any": 1}]},
+            {"weight": 1, "failures": [{**selector, "any": 2}]},
+            {"weight": 1, "failures": [{**selector, "any": 1}, {"links": "west"}]},
+        ]
+    }
+    job = ModelJob("modes", doc, tmp_path / "modes.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "completed", run.issues
+    study = ScreenStudy.from_runs([run])
+    answer = study_view(study, selection={"question": "placed", "study": "cable"})
+    prefix = "cable/modes/"
+    cells = {tuple(cell["kinds"]): cell for cell in answer["failure_kinds"]}
+    expected = {
+        (
+            prefix + "[0]/failures/[0]",
+        ): f"east or west, any 1 · {prefix}[0]/failures/[0]",
+        (prefix + "[1]/failures/[0]",): "east or west, any 2",
+        (
+            prefix + "[2]/failures/[0]",
+            prefix + "[2]/failures/[1]",
+        ): f"east or west, any 1 · {prefix}[2]/failures/[0] + links west",
+    }
+    assert {keys: cell["label"] for keys, cell in cells.items()} == expected
+    for keys, cell in cells.items():
+        table = table_view(study, **cell["table_query"])
+        assert all(tuple(row["failure_kinds"]) == keys for row in table["rows"])
+
+
+def test_node_holders_use_the_outermost_whole_node_across_models():
+    from netlab_model import build_model
+
+    from netlab._screen_groups import FailureGroups
+
+    signatures = []
+    for count in (2, 3):
+        model = build_model(
+            {
+                "network": {
+                    "nodes": {
+                        "site": {
+                            "nodes": {
+                                "rack": {"nodes": {f"r{i}": {} for i in range(count)}},
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        resolver = FailureGroups(model)
+        candidates = [
+            resolver.add(
+                {"failure": "probe", "element": {"node": address}, "effect": "down"},
+                expand=False,
+            )
+            for address in ("site", "site/rack", "site/rack/r0")
+        ]
+        assert candidates[0] == candidates[1] != candidates[2]
+        signatures.append(candidates[0])
+    assert len(set(signatures)) == 1

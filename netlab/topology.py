@@ -221,6 +221,22 @@ class _WireTable(Mapping[WireID, Wire]):
             return self.summary((link, a, b)).identity
         return self._short_wires[link]
 
+    def forwarding_target(self, reference: Mapping[str, Any]) -> WireID | None:
+        try:
+            return self.wire_id(reference)
+        except KeyError:
+            links = self.model.links
+            address = reference["link"]
+            rows = (
+                links.link_rows([(address, *reference["ends"])])
+                if "ends" in reference
+                else links.rows(address)
+            )
+            # Model publishes a failed holder alongside its forwarding members.
+            if len(rows) == 1 and not links.column("forwards").value_at(int(rows[0])):
+                return None
+            raise
+
     def direction_id(self, reference: Mapping[str, Any]) -> DirectionID:
         return self._directions[
             (reference["link"], reference["from"], reference.get("to"))
@@ -408,7 +424,11 @@ def _case_effects(case: Case, wires: _WireTable) -> CaseEffects:
     def targets(record: Mapping[str, Any]) -> Targets:
         return Targets(
             nodes=tuple(record["nodes"]),
-            wires=tuple(wires.wire_id(link) for link in record["links"]),
+            wires=tuple(
+                wire
+                for link in record["links"]
+                if (wire := wires.forwarding_target(link)) is not None
+            ),
             directions=tuple(wires.direction_id(edge) for edge in record["edges"]),
         )
 

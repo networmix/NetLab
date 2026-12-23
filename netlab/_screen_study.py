@@ -31,6 +31,7 @@ from ._screen_groups import (
     cause_address,
     cause_label,
     combination_groups,
+    failure_kind_labels,
     failure_populations,
     member_label,
     object_key,
@@ -456,8 +457,10 @@ def _kinds(causes: Sequence[Object]) -> tuple[str, ...]:
     return tuple(sorted({cause["failure"] for cause in causes}))
 
 
-def _failure_label(kinds: Sequence[str]) -> str:
-    return " + ".join(kinds) if kinds else "No failure"
+def _failure_label(kinds: Sequence[str], labels: Mapping[str, str]) -> str:
+    return (
+        " + ".join(labels.get(kind, kind) for kind in kinds) if kinds else "No failure"
+    )
 
 
 def _past(row: Observation, limits: Sequence[Limit]) -> bool | None:
@@ -492,6 +495,7 @@ def _attribution(
     limits: Sequence[Limit],
     metric: str,
     focus: Object | None,
+    labels: Mapping[str, str],
     facts: Mapping[str, Object] | None = None,
 ) -> tuple[list[Object], Object, Fraction]:
     groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
@@ -629,7 +633,9 @@ def _attribution(
             variant=variant,
             kinds=keys,
             weight_kind=weight_kind,
-            label="Cause not recorded" if kinds is None else _failure_label(kinds),
+            label="Cause not recorded"
+            if kinds is None
+            else _failure_label(kinds, labels),
             weight=_quantity(weight),
             share=_share(weight, total),
             table_query=_jump(
@@ -717,10 +723,14 @@ def _group_facts(study: ScreenStudy, observations: list[Observation]) -> Object:
 
 
 def _composition(
-    group: str, facts: Object, models: dict, populations: Object
+    group: str,
+    facts: Object,
+    models: dict,
+    populations: Object,
+    seeds: Mapping[str, Any],
 ) -> Object:
     parts = []
-    empty = population_stats({})
+    present = set()
     for revision, contexts in models.items():
         data = populations.get(revision)
         if not data:
@@ -737,27 +747,35 @@ def _composition(
             }
             parts.append(population_stats(members))
         else:
-            parts.append(
-                next(
-                    (
-                        by_context[context][group]
-                        for context in selected
-                        if group in by_context.get(context, {})
-                    ),
-                    empty,
-                )
+            part = next(
+                (
+                    by_context[context][group]
+                    for context in selected
+                    if group in by_context.get(context, {})
+                ),
+                None,
             )
+            if part is None:
+                continue
+            parts.append(part)
+        present.add(revision)
     sizes = [item[0] for item in parts]
     uniform = bool(parts) and all(part[2] == parts[0][2] for part in parts)
     length = Fraction(parts[0][1]) if uniform and parts[0][1] is not None else None
     failed = len(facts["members"])
+    note = size_note(sizes, length, failed, varies=bool(sizes) and not uniform)
+    if parts and models.keys() <= seeds.keys():
+        total_seeds = len({_key(seeds[revision]) for revision in models})
+        present_seeds = len({_key(seeds[revision]) for revision in present})
+        if present_seeds < total_seeds:
+            note += f", present in {present_seeds} of {total_seeds} seeds"
     return dict(
         group=group,
         status="ready" if parts else "unavailable",
         member_count=sizes[0] if uniform else None,
         member_count_range=[min(sizes), max(sizes)] if parts and not uniform else None,
         length=None if length is None else _quantity(length, "km"),
-        note=size_note(sizes, length, failed, varies=bool(sizes) and not uniform),
+        note=note,
     )
 
 
@@ -885,7 +903,15 @@ def failure_page(
                 )
     else:
         data = populations(set(models))
-    return {**reply, "failure_composition": _composition(group, facts, models, data)}
+    seeds = {
+        row.revision: row.coordinates["seed"]
+        for row in study.rows
+        if row.coordinates.get("seed") is not None
+    }
+    return {
+        **reply,
+        "failure_composition": _composition(group, facts, models, data, seeds),
+    }
 
 
 def study_view(
@@ -1032,12 +1058,14 @@ def study_view(
                     key: value for key, value in coordinates.items() if key != "seed"
                 },
                 statuses=[],
+                revisions=[],
                 warnings=[],
                 issues=[],
             ),
         )
         variants[key]["statuses"].append(None if row is None else row.status)
         if row is not None:
+            variants[key]["revisions"].append(row.revision)
             variants[key]["warnings"].extend(row.warnings)
             variants[key]["issues"].extend(row.issues)
 
@@ -1088,6 +1116,14 @@ def study_view(
     }
     attributed = {}
     group_facts: Object = {}
+    labels = (
+        failure_kind_labels(
+            [row.failure_kind_facts for row in study.rows],
+            {cause["failure"] for row in observations for cause in row.causes},
+        )
+        if distributed
+        else {}
+    )
     for key, variant in variants.items():
         narrowed = {**selection, "variants": [variant["key"]]}
         if variant["baseline"]:
@@ -1101,7 +1137,12 @@ def study_view(
             if ready
             else "unavailable"
         )
-        variant["rows"] = dict(ready=ready, total=len(statuses))
+        revisions = sorted(variant.pop("revisions"))
+        variant["rows"] = dict(
+            ready=ready,
+            total=len(statuses),
+            key=sha256(_key(revisions).encode()).hexdigest(),
+        )
         by_kind: dict[str, Object] = {}
         variant["values_by_weight_kind"] = by_kind
         variant["within"] = []
@@ -1150,6 +1191,7 @@ def study_view(
                     active_limits,
                     metric,
                     None,
+                    labels,
                 )
                 groups.extend(breakdown)
                 attributed[key, kind] = narrowed, group
@@ -1194,6 +1236,7 @@ def study_view(
                 active_limits,
                 metric,
                 {key: cell[key] for key in ("variant", "kinds", "weight_kind")},
+                labels,
                 group_facts,
             )
             for entry in participants["rows"]:

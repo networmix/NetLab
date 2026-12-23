@@ -906,7 +906,7 @@ class Workspace:
             ):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
             self._check_screen_artifacts(project, state)
-            if not archived and state.summaries:
+            if not archived and state.summaries and "page" not in request:
                 self._screen_current = state
             if action == "study":
                 reply["plan"] = state.plan and {"sha256": state.plan}
@@ -1054,7 +1054,7 @@ class Workspace:
                             artifact,
                             row.revision,
                             row.content_sha256,
-                            {},
+                            report.get("coordinates", {}).get(row.name, {}),
                         )
                     )
         reading_report = screen_report(report)
@@ -1650,7 +1650,13 @@ class Workspace:
                 )
             study = replace(study, workers=1, timeout=timeout)
             jobs = tuple(
-                ModelJob(row["name"], study.model, study.output) for row in rows
+                ModelJob(
+                    row["name"],
+                    study.model,
+                    study.output,
+                    coordinates=row["coordinates"],
+                )
+                for row in rows
             )
             result = self._launch(
                 jobs,
@@ -1781,6 +1787,7 @@ class Workspace:
                 j.row: {
                     "id": token_urlsafe(),
                     "name": j.row,
+                    "coordinates": dict(j.coordinates),
                     "stage": None,
                     "state": "pending",
                     "status": None,

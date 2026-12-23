@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
@@ -18,6 +19,10 @@ from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_views import STATIC, publish_study
 from ui.tests.test_workspace import _finished
+
+
+def row_counts(variant):
+    return {key: variant["rows"][key] for key in ("ready", "total")}
 
 
 def ready(workspace):
@@ -121,6 +126,97 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
             workspace.screen_table(old_query)
         assert (superseded.value.code, superseded.value.status) == ("conflict", 409)
     finally:
+        workspace.close()
+
+
+def test_running_study_keeps_planned_variants_before_and_after_first_publication(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "study.yaml"
+    source.write_text(
+        STATIC.replace("capacity: 10", "capacity: $capacity")
+        .replace("rate: 10", "rate: $seed")
+        .replace(", failures: [cable]", "")
+        .replace(
+            "study: {}",
+            """study:
+  vars: {design: {V: {capacity: 10}, W: {capacity: 5}}, seed: [10]}
+  metrics: [delivered]
+  baseline: {design: V}
+""".rstrip(),
+        )
+    )
+    workspace = open_workspace(tmp_path)
+    started, published = Event(), Event()
+    begin, finish = Event(), Event()
+    original_run, original_event = workspace._run, workspace._job_event
+
+    def inspect_queue(*args):
+        started.set()
+        assert begin.wait(30)
+        original_run(*args)
+
+    def pause_after_publication(
+        job, outputs, folder, parent, name, stage, state, status, content, revision
+    ):
+        original_event(
+            job, outputs, folder, parent, name, stage, state, status, content, revision
+        )
+        if state == "published" and not published.is_set():
+            published.set()
+            assert finish.wait(30)
+
+    monkeypatch.setattr(workspace, "_run", inspect_queue)
+    monkeypatch.setattr(workspace, "_job_event", pause_after_publication)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        job = workspace.start(
+            {"study": {key: draft[key] for key in ("id", "revision")}}
+        )
+        assert started.wait(30)
+        request = {"selection": {"question": "placed", "study": None}}
+        queued = workspace.screen_study(request)
+        assert queued["progress"] == {"ready": 0, "total": 2, "running": True}
+        assert [(item["key"], row_counts(item)) for item in queued["variants"]] == [
+            ("V", {"ready": 0, "total": 1}),
+            ("W", {"ready": 0, "total": 1}),
+        ]
+        assert (
+            workspace.screen_study(
+                {"selection": {**request["selection"], "seeds": [10]}}
+            )["variants"]
+            == queued["variants"]
+        )
+        assert [row["coordinates"] for row in job["rows"]] == [
+            {"design": "V", "seed": 10},
+            {"design": "W", "seed": 10},
+        ]
+        begin.set()
+        assert published.wait(30)
+        workspace.screen_study(request)
+        workspace._screen_reader.join(timeout=30)
+        partial = workspace.screen_study(request)
+        assert partial["progress"] == {"ready": 1, "total": 2, "running": True}
+        baseline, candidate = partial["variants"]
+        assert baseline["rows"]["key"] != queued["variants"][0]["rows"]["key"]
+        assert candidate["rows"]["key"] == queued["variants"][1]["rows"]["key"]
+        assert (baseline["key"], baseline["baseline"], row_counts(baseline)) == (
+            "V",
+            True,
+            {"ready": 1, "total": 1},
+        )
+        assert baseline["values"]["area"]["value"]["exact"] == "1/1"
+        assert (candidate["key"], row_counts(candidate), candidate["values"]) == (
+            "W",
+            {"ready": 0, "total": 1},
+            {},
+        )
+        finish.set()
+        assert _finished(workspace, job)["status"] == "completed"
+    finally:
+        begin.set()
+        finish.set()
         workspace.close()
 
 

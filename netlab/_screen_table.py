@@ -11,6 +11,7 @@ from hashlib import sha256
 from io import StringIO
 from statistics import median
 from typing import Any
+from urllib.parse import unquote
 
 from ._screen_data import (
     DISPLAY,
@@ -291,6 +292,47 @@ def _operator_text(op: str, value: str) -> str:
         "contains": "",
     }
     return f"{mark[op]} {value}".strip()
+
+
+def _group_labels(rows: Sequence[Object], facts: Object) -> dict[str, str]:
+    labels = {
+        key: label for row in rows for key, label in row["_failure_groups"].items()
+    }
+    labels.update({key: caption(facts[key]) for key in labels.keys() & facts.keys()})
+    counts = Counter(labels.values())
+    for key, label in labels.items():
+        if counts[label] == 1 or key not in facts:
+            continue
+        members = facts[key]["members"]
+        links = {
+            element["link"]
+            for member in members.values()
+            if isinstance(element := member["cause"]["element"], dict)
+            and "link" in element
+        }
+        if len(links) == 1:
+            labels[key] = f"{label} · {unquote(next(iter(links)))}"
+    return labels
+
+
+def _label_group_filters(filters: Sequence[Object], names: Mapping[str, str]) -> None:
+    for item in filters:
+        if "any" in item:
+            _label_group_filters(item["any"], names)
+            item["text"] = " or ".join(part["text"] for part in item["any"])
+        elif item.get("key") == "failure_group" and isinstance(
+            value := item["value"], str
+        ):
+            if value in names:
+                item["text"] = _operator_text(item["op"], names[value])
+            elif item["op"] == "contains":
+                exact = [
+                    label
+                    for label in names.values()
+                    if label.casefold() == value.casefold()
+                ]
+                if len(exact) == 1:
+                    item.update(op="eq", value=exact[0])
 
 
 def _names_group(expression: Mapping[str, Any], key: str, label: str) -> bool:
@@ -908,12 +950,21 @@ def _csv(
             if unit is not None
             else ""
         )
-        headings.append(column.key + suffix)
+        heading = (
+            column.label
+            if column.pivot and column.pivot["key"] == "failure_group"
+            else column.key
+        )
+        headings.append(heading + suffix)
     writer.writerow(headings)
     for row in rows:
         values = []
         for column in columns:
-            value = row.get(column.key)
+            value = (
+                row.get("failure_group_label") or row.get(column.key)
+                if column.key == "failure_group"
+                else row.get(column.key)
+            )
             if isinstance(value, Reading):
                 value = _csv_number(value.value)
             if isinstance(value, (list, dict)):
@@ -1110,16 +1161,11 @@ def table_view(
         columns = tuple(column for column in columns if column.key != "failure_group")
     if grouped_failures:
         observations = [entry for _, _, _, entry in study.select(selection, axis)]
-        names = {
-            key: caption(group)
-            for key, group in _group_facts(study, observations).items()
-        }
+        names = _group_labels(raw_rows, _group_facts(study, observations))
         for entry in raw_rows:
             groups = entry["_failure_groups"]
-            groups.update({key: names.get(key, label) for key, label in groups.items()})
-        for item in filters:
-            if item.get("key") == "failure_group" and item["value"] in names:
-                item["text"] = _operator_text(item["op"], names[item["value"]])
+            groups.update({key: names[key] for key in groups})
+        _label_group_filters(filters, names)
     metric_columns = {column.key for column in columns if column.kind == "metric"}
     post = [
         item
