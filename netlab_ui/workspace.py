@@ -49,6 +49,7 @@ _AUXILIARY = frozenset(_AUXILIARY_ROLES)
 _DRAFT = frozenset({"id", "text", "revision"})
 _CASE = frozenset({"row_id", "question", "case_index"})
 _PAGE = frozenset({"offset", "limit"})
+_ROW_OPTIONS = _PAGE | {"order", "case_index"}
 _CASE_OPTIONS = frozenset({"focus", "scope", "resolve_delay"})
 _OBJECT_OPTIONS = _PAGE | {
     "kind",
@@ -765,12 +766,12 @@ class Workspace:
         return self._view_case(body, "case", _CASE_OPTIONS)
 
     def cases_view(self, body: object) -> dict:
-        request = _body(body, {"row_id", "question"}, _PAGE)
+        request = _body(body, {"row_id", "question"}, _ROW_OPTIONS)
         return self._view_run(
             request["row_id"],
-            "cases",
+            "case_rows",
             _text(request["question"]),
-            _options(request, _PAGE),
+            _options(request, _ROW_OPTIONS),
         )
 
     def objects_view(self, body: object) -> dict:

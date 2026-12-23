@@ -838,36 +838,42 @@ def summary_lines(summary: Mapping) -> list[str]:
 # One case or time run
 
 
+def size_text(case: Case) -> str:
+    """How much of its study one static case stands for."""
+    weight = Fraction(case.weight)
+    if case.weight_kind == "occurrences":
+        return f"{weight} of {case.iterations} draws"
+    return f"chance {_brief(weight)}"
+
+
+def answer_lines(case: Case) -> list[str]:
+    """Give the answer of one static case; a flow has a line for each pair."""
+    if case.failure is not None:
+        return [f"no answer: {case.failure.message}"]
+    if case.kind == "max_scale":
+        return [_scale_text(case)]
+    if case.kind == "max_flow":
+        return [
+            f"{', '.join(pair.sources)} to {', '.join(pair.destinations)}: "
+            f"{_brief(pair.flow.amount)} {pair.flow.unit}"
+            for pair in case.pairs
+        ]
+    reading = _delivery(case)
+    text = f"delivered {_delivered_text(reading)}"
+    if _amount(reading["lost"]):
+        text += f" (lost {_percent(_amount(reading['lost_share']))})"
+    return [text]
+
+
 def case_lines(outcome: Outcome, offset: int) -> list[str]:
     """Describe one static case: its size, its answer and what failed."""
     case = outcome.cases[offset]
-    weight = Fraction(case.weight)
-    size = (
-        f"{weight} of {case.iterations} draws"
-        if case.weight_kind == "occurrences"
-        else f"chance {_brief(weight)}"
-    )
-    lines = [
-        f"{outcome.name} case {offset}{_study_label(case.study, case.state)}, {size}"
+    label = _study_label(case.study, case.state)
+    return [
+        f"{outcome.name} case {offset}{label}, {size_text(case)}",
+        *(f"  {line}" for line in answer_lines(case)),
+        *(f"  {name}" for name in _cause_names(case.causes) or ["no failure"]),
     ]
-    if case.failure is not None:
-        lines.append(f"  no answer: {case.failure.message}")
-    elif case.kind == "max_scale":
-        lines.append(f"  {_scale_text(case)}")
-    elif case.kind == "max_flow":
-        lines.extend(
-            f"  {', '.join(pair.sources)} to {', '.join(pair.destinations)}: "
-            f"{_brief(pair.flow.amount)} {pair.flow.unit}"
-            for pair in case.pairs
-        )
-    else:
-        reading = _delivery(case)
-        text = f"delivered {_delivered_text(reading)}"
-        if _amount(reading["lost"]):
-            text += f" (lost {_percent(_amount(reading['lost_share']))})"
-        lines.append(f"  {text}")
-    lines.extend(f"  {name}" for name in _cause_names(case.causes) or ["no failure"])
-    return lines
 
 
 def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[str]:

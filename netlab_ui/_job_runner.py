@@ -39,7 +39,6 @@ def _execute(
     try:
         enter_worker()
         netlab = import_module("netlab")
-        views = import_module("netlab.views")
         cancel = Event()
 
         def relay() -> None:

@@ -70,31 +70,19 @@ function stateName(state) {
 
 const studyName = study => study == null ? "Default study" : `Study ${study}`;
 
-function caseDescription({ ref, causes }) {
-  return causes.length ? causes.map(({ element }) => element.address).join(", ")
-    : ref.state.length ? "No additional failure" : "No failure";
+// What failed in a listed case. The names come with the list; only the note on an empty one is written here.
+function caseNames({ ref, names, causes_omitted: omitted = 0 }, limit = Infinity) {
+  if (!names.length && !omitted) return ref.state.length ? "No additional failure" : "No failure";
+  const more = Math.max(names.length - limit, 0) + omitted;
+  return [names.slice(0, limit).join(", "), more ? `${more} more` : ""].filter(Boolean).join(" · ");
 }
 
-function caseName(item) {
-  return `Case ${item.ref.index} · ${caseDescription(item)}`;
+function caseName(item, limit) {
+  return `Case ${item.ref.offset} · ${caseNames(item, limit)}`;
 }
 
 export function pageRange({ offset, total, items }) {
   return items.length ? `${offset + 1}–${offset + items.length} of ${total}` : `0 of ${total}`;
-}
-
-function caseOffsetRange({ offset, total, items }) {
-  const count = `${total} ${total === 1 ? "case" : "cases"}`;
-  if (!items.length) return `No offsets shown · ${count}`;
-  if (items.length === 1) return `Offset ${offset} · ${count}`;
-  return `Offsets ${offset}–${offset + items.length - 1} · ${count}`;
-}
-
-function causePreview(item) {
-  const addresses = item.causes.slice(0, 2).map(({ element }) => shortLabel(element.address, 24));
-  const remaining = item.causes.length - addresses.length + (item.causes_omitted ?? 0);
-  return addresses.length ? `${addresses.join(", ")}${remaining ? ` · ${remaining} more` : ""}`
-    : remaining ? `${remaining} causes` : caseDescription(item);
 }
 
 function captions(labels, limit) {
@@ -315,8 +303,11 @@ export function mount(root, context) {
   let row;
   let outcome;
   let pending;
-  let casePageRequest;
+  // The listed page of cases and its order. Reading a page leaves the open case; moving to another page opens a case.
   let casePage;
+  let caseOrder;
+  let caseListRequest;
+  let casePageRequest;
   let casePageError;
   let selectedCase;
   let objectRequest;
@@ -1011,11 +1002,10 @@ export function mount(root, context) {
     const moveFocus = root.contains(document.activeElement);
     revoked = true;
     pending?.abort();
-    cancelCasePage();
     clearCase();
     row = null;
     outcome = null;
-    casePage = null;
+    clearCaseList();
     selectedCase = null;
     currentOffset = null;
     drawingReady = false;
@@ -1041,6 +1031,14 @@ export function mount(root, context) {
     if (!operation || operation !== casePageRequest) return;
     casePageRequest = null;
     rail.removeAttribute("aria-busy");
+  }
+
+  function clearCaseList() {
+    cancelCasePage();
+    caseListRequest?.abort();
+    casePage = null;
+    caseOrder = undefined;
+    casePageError = null;
   }
 
   function sceneIntent() {
@@ -1081,7 +1079,37 @@ export function mount(root, context) {
     (child ? context.select : context.choose)({ case: item ? { row: rowId, ...item } : { row: rowId }, time: null, object: null });
   }
 
-  async function loadCasePage(offset, jump = false, child = false) {
+  function readCases(opening, question, options, signal) {
+    return context.request("/cases", {
+      row_id: opening.id, question, ...(caseOrder ? { order: caseOrder } : {}), ...options,
+    }, { signal, opening });
+  }
+
+  // Lists the first page of an order, or the page that holds a case.
+  async function listCases(options = {}) {
+    caseListRequest?.abort();
+    const operation = new AbortController();
+    caseListRequest = operation;
+    const question = outcome, opening = row;
+    const current = () => !operation.signal.aborted && row === opening && outcome === question;
+    while (current()) {
+      try {
+        const page = await readCases(opening, question.name, options, operation.signal);
+        if (!current()) return;
+        casePage = page;
+        casePageError = null;
+      } catch (error) {
+        if (!current()) return;
+        // Another action overtook this read, and the list is still wanted.
+        if (error.superseded) continue;
+        casePageError = error;
+      }
+      drawRail(question, selectedCase);
+      return;
+    }
+  }
+
+  async function loadCasePage(options, child = false) {
     if (!child) context.command();
     focusController.cancel();
     const question = outcome;
@@ -1093,12 +1121,12 @@ export function mount(root, context) {
     casePageError = null;
     const { signal } = operation;
     try {
-      const page = await context.request("/cases", {
-        row_id: rowId, question: question.name, offset,
-      }, { signal, opening });
+      const page = await readCases(opening, question.name, options, signal);
       if (signal.aborted || casePageRequest !== operation || row !== opening || outcome !== question) return;
-      const chosen = jump ? page.items.find(item => item.ref.offset === offset) : page.items[0];
+      const chosen = options.case_index == null ? page.items[0]
+        : page.items.find(item => item.ref.offset === options.case_index);
       if (!chosen) throw new Error("The requested case was not returned.");
+      caseListRequest?.abort();
       casePage = page;
       finishCasePage(operation);
       if (chosen.ref.offset === currentOffset) drawRail(question, chosen);
@@ -1109,65 +1137,56 @@ export function mount(root, context) {
       drawRail(question, selectedCase);
     } finally {
       finishCasePage(operation);
+      // A cancelled move leaves the list that was there; without one the first page is still wanted.
+      if (signal.aborted && !casePage && row === opening && outcome === question) listCases();
     }
   }
 
-  function drawPagedCaseRail(selected) {
-    const page = casePage;
-    const picks = element("select", { id: "case-selection", class: "case-picker" },
-      element("option", { value: "" }, "Choose a case"),
-      ...page.items.map(item => {
-        const study = studyName(item.ref.study);
-        const cause = causePreview(item);
-        const more = item.causes_omitted ? ` · ${item.causes_omitted} more causes` : "";
-        return element("option", {
-          value: item.ref.offset,
-          title: `${item.ref.offset} · ${study} · ${caseName(item)}${more}`,
-        }, `${item.ref.offset} · ${shortLabel(study, 34)} · Case ${item.ref.index} · ${cause}`);
-      }));
-    picks.value = selected?.ref.offset ?? "";
-    picks.addEventListener("change", () => {
-      const item = page.items.find(item => String(item.ref.offset) === picks.value);
-      if (item) chooseCase(item);
-    });
+  const orderNames = { loss: "Greatest loss first", case: "Case number" };
 
+  function orderPicker(page) {
+    const picker = element("select", { id: "case-order", class: "case-picker" },
+      ...page.orders.map(order => element("option", { value: order }, orderNames[order])));
+    picker.value = page.order;
+    picker.addEventListener("change", () => {
+      context.command();
+      cancelCasePage();
+      caseOrder = picker.value;
+      listCases();
+    });
+    return element("div", { class: "case-order" },
+      element("label", { class: "field-label", for: "case-order" }, "Order"), picker);
+  }
+
+  function pageControls(page, selected) {
     const offset = element("input", {
       id: "case-offset", type: "number", min: 0, max: page.total - 1, step: 1, required: "",
     });
-    offset.value = selected?.ref.offset ?? page.offset;
-    const go = element("button", { id: "case-go", type: "submit", class: "action" }, "Go to case");
+    offset.value = selected?.ref.offset ?? "";
     const jump = element("form", { class: "case-jump" },
-      element("label", { class: "field-label", for: "case-offset" }, "Case offset"), offset, go);
+      element("label", { class: "field-label", for: "case-offset" }, "Case offset"), offset,
+      element("button", { id: "case-go", type: "submit", class: "action" }, "Go to case"));
     jump.addEventListener("submit", event => {
       event.preventDefault();
-      loadCasePage(offset.valueAsNumber, true);
+      loadCasePage({ case_index: offset.valueAsNumber });
     });
-
     const previous = element("button", { id: "case-previous", type: "button", class: "action" }, "Previous cases");
     const next = element("button", { id: "case-next", type: "button", class: "action" }, "Next cases");
     previous.disabled = page.offset === 0;
     next.disabled = page.offset + page.items.length >= page.total;
-    previous.addEventListener("click", () => loadCasePage(Math.max(0, page.offset - 32)));
-    next.addEventListener("click", () => loadCasePage(page.offset + page.items.length));
-    rail.append(
-      element("label", { class: "field-label", for: "case-selection" }, "Case"), picks,
-      selected ? element("p", { class: "case-page-selection" },
-        `Selected offset ${selected.ref.offset}`,
-        selected.ref.index !== selected.ref.offset ? ` · Case ${selected.ref.index}` : "",
-        ` · ${causePreview(selected)}`,
-        selected.ref.study ? ` · ${shortLabel(studyName(selected.ref.study), 32)}` : "",
-        selected.ref.state.length ? ` · ${shortLabel(stateName(selected.ref.state), 38)}` : "") : "",
-      element("p", { class: "case-muted case-page-status", role: "status" }, caseOffsetRange(page)),
+    previous.addEventListener("click", () => loadCasePage({ offset: Math.max(0, page.offset - 32) }));
+    next.addEventListener("click", () => loadCasePage({ offset: page.offset + page.items.length }));
+    return [
+      element("p", { class: "case-muted case-page-status", role: "status" }, `Cases ${pageRange(page)}`),
       element("div", { class: "case-page-actions" }, previous, next), jump,
-    );
-    if (casePageError) rail.append(element("div", { class: "case-page-status", role: "alert" },
-      element("p", {}, casePageError.message), issueDetails(casePageError.issues)));
+    ];
   }
 
   function drawRail(question, selected) {
     const focused = document.activeElement?.id;
     const previousList = rail.querySelector(".case-list-rows");
-    const scrollTop = previousList?.dataset.question === question.name ? previousList.scrollTop : 0;
+    const listKey = casePage && JSON.stringify([question.name, casePage.order, casePage.offset]);
+    const scrollTop = previousList?.dataset.page === listKey ? previousList.scrollTop : null;
     const questions = element("select", { id: "case-question", class: "case-picker" },
       ...row.questions.map(item => element("option", { value: item.name }, item.name)));
     questions.value = question.name;
@@ -1176,68 +1195,55 @@ export function mount(root, context) {
       element("label", { class: "field-label", for: "case-question" }, "Question"),
       questions,
     );
-    if (question.cases_paged) {
-      rail.toggleAttribute("data-paged", true);
-      drawPagedCaseRail(selected);
-      const control = focused && document.getElementById(focused);
-      if (control && rail.contains(control) && !control.disabled) control.focus();
-      else if (focused?.startsWith("case-")) (rail.querySelector("#case-selection") ?? questions).focus();
-      return;
-    }
-    rail.removeAttribute("data-paged");
-    const studies = new Map();
-    for (const item of question.cases) {
-      const group = canonical([item.ref.study, item.ref.state]);
-      if (!studies.has(group)) studies.set(group, []);
-      studies.get(group).push(item);
-    }
-
-    if (studies.size) {
-      const groups = element("div", { class: "case-list-rows" });
+    if (casePage) {
+      const page = casePage;
+      const listed = page.items.find(item => item.ref.offset === selected?.ref.offset);
+      const list = element("ul", { class: "case-options" });
       const picker = element("select", { id: "case-selection", class: "case-picker case-narrow-picker" },
         element("option", { value: "" }, "Choose a case"));
-      for (const items of studies.values()) {
-        const { study, state } = items[0].ref;
-        const name = studyName(study);
-        const studyId = `case-study-${items[0].ref.offset}`;
-        const stateId = `${studyId}-state`;
-        const description = state.length ? `${studyId} ${stateId}` : studyId;
-        const options = element("optgroup", { label: `${name} · ${stateName(state)}` });
-        const list = element("ul", { class: "case-options" });
-        for (const item of items) {
-          const id = `case-option-${item.ref.offset}`;
-          const choice = element("input", {
-            id, type: "radio", name: "evidence-case", "aria-label": caseName(item), class: "visually-hidden",
-            "aria-describedby": description,
-          });
-          choice.checked = selected?.ref.offset === item.ref.offset;
-          choice.addEventListener("change", () => chooseCase(item));
-          list.append(element("li", {},
-            element("label", { class: "case-option", for: id }, choice,
-              element("span", { class: "case-option-name" }, caseDescription(item)),
-              element("span", { class: "case-option-index", "aria-hidden": "true" }, `#${item.ref.index}`),
-            )));
-          options.append(element("option", { value: item.ref.offset }, caseName(item)));
-        }
-        groups.append(element("div", { class: "case-study" },
-          element("h3", { id: studyId }, name),
-          state.length ? element("p", { id: stateId }, stateName(state)) : "", list));
-        picker.append(options);
+      for (const item of page.items) {
+        const id = `case-option-${item.ref.offset}`;
+        const name = caseName(item);
+        const choice = element("input", {
+          id, type: "radio", name: "evidence-case", "aria-label": name, class: "visually-hidden",
+          "aria-describedby": `${id}-answer`,
+        });
+        choice.checked = item === listed;
+        choice.addEventListener("change", () => chooseCase(item));
+        const note = [item.study, item.size].filter(Boolean).join(" · ");
+        list.append(element("li", {},
+          element("label", { class: "case-option", for: id, title: name }, choice,
+            element("span", { class: "case-option-name" }, caseNames(item, 1)),
+            element("span", { class: "case-option-index", "aria-hidden": "true" }, `#${item.ref.offset}`),
+            element("span", { class: "case-option-answer", id: `${id}-answer` },
+              element("span", { class: "value" }, item.text), element("span", { class: "case-muted" }, note)),
+          )));
+        picker.append(element("option", { value: item.ref.offset, title: `${name} · ${item.text}` }, caseName(item, 1)));
       }
-      picker.value = selected?.ref.offset ?? "";
-      picker.addEventListener("change", () => chooseCase(
-        question.cases.find(item => String(item.ref.offset) === picker.value)));
+      picker.value = listed?.ref.offset ?? "";
+      picker.addEventListener("change", () => {
+        const item = page.items.find(item => String(item.ref.offset) === picker.value);
+        if (item) chooseCase(item);
+      });
+      const groups = element("div", { class: "case-list-rows", "data-page": listKey }, list);
       rail.append(
-        element("fieldset", { class: "case-list" },
-          element("legend", { class: "field-label" }, "Case"), groups),
-        element("label", { class: "field-label case-narrow-label", for: "case-selection" }, "Case"),
-        picker,
+        page.orders.length > 1 && page.total > 1 ? orderPicker(page) : "",
+        element("fieldset", { class: "case-list" }, element("legend", { class: "field-label" }, "Case"), groups),
+        element("label", { class: "field-label case-narrow-label", for: "case-selection" }, "Case"), picker,
+        ...(page.items.length < page.total ? pageControls(page, selected) : []),
       );
-      groups.scrollTop = scrollTop;
-      groups.dataset.question = question.name;
+      const chosen = list.querySelector("input:checked")?.closest("li");
+      groups.scrollTop = scrollTop ?? (chosen ? chosen.offsetTop - groups.offsetTop - groups.clientHeight / 2 : 0);
+    } else if (question.cases.length && !casePageError) {
+      rail.append(element("p", { class: "case-muted case-page-status", role: "status" }, "Reading cases…"));
     }
-    if (focused === "case-question" || focused === "case-selection" || focused?.startsWith("case-option-")) {
-      (document.getElementById(focused) ?? questions).focus();
+    if (casePageError) rail.append(element("div", { class: "case-page-status", role: "alert" },
+      element("p", {}, casePageError.message), issueDetails(casePageError.issues)));
+    if (focused?.startsWith("case-")) {
+      const control = document.getElementById(focused);
+      const chosen = [...rail.querySelectorAll("input:checked, #case-selection")].find(item => item.getClientRects().length);
+      if (control && rail.contains(control) && !control.disabled) control.focus();
+      else if (!control || rail.contains(control)) (chosen ?? questions).focus();
     }
   }
 
@@ -1386,12 +1392,12 @@ export function mount(root, context) {
     const nextOutcome = opening.questions.find(item => item.name === question);
     if (!nextOutcome) throw new Error("case_question · The checked question is unavailable.");
     const matches = item => canonical(item.ref) === canonical({ question, ...coordinates });
-    let page = nextOutcome.cases_paged ? link?.page ?? (nextOutcome === outcome ? casePage : null)
-      ?? { offset: 0, total: nextOutcome.case_count, items: nextOutcome.cases } : null;
-    let item = (page?.items ?? nextOutcome.cases).find(matches);
-    if (!item && page) {
+    // A list that is already read stays. Another question gets the page that holds the case.
+    let page = link?.page ?? (nextOutcome === outcome ? casePage : null);
+    let item = [...(page?.items ?? []), ...nextOutcome.cases].find(matches);
+    if (!item || !page) {
       page = await context.request("/cases", {
-        row_id: opening.id, question, offset: coordinates.offset,
+        row_id: opening.id, question, case_index: coordinates.offset,
       }, { signal, opening });
       if (!isCurrent()) return false;
       item = page.items.find(matches);
@@ -1427,11 +1433,12 @@ export function mount(root, context) {
     cancelCasePage();
     objectRequest?.abort();
     causeRequest?.abort();
-    casePageError = null;
+    clearCaseList();
     outcome = nextOutcome;
     selectedCase = item;
     currentOffset = coordinates.offset;
     casePage = page;
+    caseOrder = page.order;
     detail = payload;
     caseRequest = request;
     scopeChoice = scope;
@@ -1485,27 +1492,30 @@ export function mount(root, context) {
         missing ? row.issues.filter(issue => issue.rule !== "missing-sim") : row.issues));
       return;
     }
-    if (priorOutcome !== outcome) {
-      cancelCasePage();
-      casePageError = null;
-      casePage = outcome.cases_paged
-        ? { offset: 0, total: outcome.case_count, items: outcome.cases } : null;
-    }
+    if (priorOutcome !== outcome) clearCaseList();
     let selected;
     const requested = selection.case;
+    // The row holds the first cases of a question, and every case of a short one.
+    const known = [...(casePage?.items ?? []), ...outcome.cases];
+    let wanted;
     if (requested?.row === rowId && requested.ref?.question === outcome.name) {
-      selected = casePage ? requested
-        : outcome.cases.find(item => canonical(item.ref) === canonical(requested.ref));
+      selected = known.find(item => canonical(item.ref) === canonical(requested.ref)) ??
+        (outcome.cases_paged ? requested : undefined);
+      wanted = selected?.ref.offset;
     } else if (requested?.row === rowId && requested.question === outcome.name) {
-      selected = (casePage?.items ?? outcome.cases).find(item => item.ref.offset === requested.offset);
-      if (!selected && casePage && !casePageRequest && priorOutcome !== outcome) {
-        if (requested.offset >= 0 && requested.offset < casePage.total) loadCasePage(requested.offset, true, true);
-      }
+      wanted = requested.offset;
+      selected = known.find(item => item.ref.offset === wanted);
     } else if (requested?.ref) {
-      selected = !casePage && correspondingCase(outcome.cases, requested);
+      selected = !outcome.cases_paged && correspondingCase(outcome.cases, requested);
+      wanted = selected?.ref?.offset;
       if (!selected) notice = "The selected case has no unique match in this variant. Choose a case.";
     } else if (!requested) {
       selected = outcome.cases[0];
+    }
+    if (priorOutcome !== outcome && outcome.cases.length) {
+      const held = wanted >= 0 && wanted < (outcome.case_count ?? outcome.cases.length);
+      if (held && !selected) loadCasePage({ case_index: wanted }, true);
+      else listCases(held ? { case_index: wanted } : {});
     }
     selectedCase = selected;
     if (!selected || priorOutcome !== outcome || currentOffset !== selected.ref.offset) {
@@ -1554,9 +1564,8 @@ export function mount(root, context) {
     rowId = selection.row;
     row = null;
     outcome = null;
-    cancelCasePage();
+    clearCaseList();
     selectedCase = null;
-    casePage = null;
     currentOffset = null;
     drawingReady = false;
     setFlow();
@@ -1619,7 +1628,7 @@ export function mount(root, context) {
   update(context.selection);
   return () => {
     pending?.abort();
-    cancelCasePage();
+    clearCaseList();
     objectRequest?.abort();
   };
 }

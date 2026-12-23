@@ -230,7 +230,9 @@ def test_case_and_object_pages_forward_named_fields_as_sent(tmp_path, monkeypatc
         monkeypatch.setattr(workspace, "_view_run", dispatch)
         base = {"row_id": "row", "question": "placed"}
         assert workspace.cases_view({**base, "offset": 19900}) == {"items": []}
-        dispatch.assert_called_once_with("row", "cases", "placed", {"offset": 19900})
+        dispatch.assert_called_once_with(
+            "row", "case_rows", "placed", {"offset": 19900}
+        )
 
         focus = {"kind": "wire", "id": ["wan", "a", "b"]}
         group = {"holder": "pod[1]", "family": None, "site": None}
@@ -269,7 +271,7 @@ def test_case_and_object_pages_forward_named_fields_as_sent(tmp_path, monkeypatc
         draft = {"id": "model", "text": "", "revision": "r"}
         for route, request in (
             (workspace.cases_view, {**base, "unknown": 1}),
-            (workspace.cases_view, {**base, "case_index": 0}),
+            (workspace.cases_view, {**base, "section": "down"}),
             (workspace.case_view, {**base, "case_index": False}),
             (workspace.case_view, {**base, "case_index": 0, "section": "down"}),
             (workspace.objects_view, {**base, "case_index": 0, "unknown": 1}),

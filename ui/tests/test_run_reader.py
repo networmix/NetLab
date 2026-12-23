@@ -62,7 +62,7 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
             reader.open(Path("snapshot.run.json"), source=Path("study.run.json"))
             == summary
         )
-        assert reader.view("cases", "placed", {"offset": 19900}) == page
+        assert reader.view("case_rows", "placed", {"offset": 19900}) == page
         assert reader.view("case", "placed", 19900, {}) == detail
         assert (
             reader.view("facts", "placed", 19900, {"section": "down", "offset": 1})
@@ -73,7 +73,7 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
         assert [
             json.loads(call.args[0]) for call in send.send_bytes.call_args_list
         ] == [
-            ["cases", ["placed", {"offset": 19900}]],
+            ["case_rows", ["placed", {"offset": 19900}]],
             ["case", ["placed", 19900, {}]],
             ["facts", ["placed", 19900, {"section": "down", "offset": 1}]],
         ]
@@ -93,7 +93,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
 
     run = ("placed",)
     explorer = Mock()
-    explorer.cases.return_value = {"total": 19901}
+    explorer.case_rows.return_value = {"total": 19901}
     explorer.case.return_value = {"ref": {"offset": 19900}}
     explorer.facts.return_value = {"total": 2}
     explorer.focus_context.return_value = {
@@ -111,7 +111,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [
-        b'["cases",["placed",{"offset":19900,"limit":1}]]',
+        b'["case_rows",["placed",{"offset":19900,"limit":1}]]',
         b'["case",["placed",19900,{}]]',
         b'["facts",["placed",19900,{"section":"down"}]]',
         b'["focus",["find_time",{"case_question":false}]]',
@@ -124,7 +124,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     constructor.assert_called_once_with(run)
     assert steps.mock_calls[:5] == [*_relaxed_read(path), call.RunExplorer(run)]
     assert len(steps.gc.mock_calls) == 3
-    explorer.cases.assert_called_once_with("placed", offset=19900, limit=1)
+    explorer.case_rows.assert_called_once_with("placed", offset=19900, limit=1)
     explorer.case.assert_called_once_with("placed", 19900)
     explorer.facts.assert_called_once_with("placed", 19900, section="down")
     explorer.focus_context.assert_called_once_with(

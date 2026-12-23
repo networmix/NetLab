@@ -4037,10 +4037,19 @@ def paged_disclosure_priority(page: Page) -> None:
     focus = case.get_by_role("region", name="Case focus", exact=True)
     offset = rail.get_by_role("spinbutton", name="Case offset", exact=True)
     next_page = rail.get_by_role("button", name="Next cases", exact=True)
-    picked = rail.get_by_role("combobox", name="Case", exact=True)
-    picked.select_option(value="1")
+    order = rail.get_by_role("combobox", name="Order", exact=True)
+    options = rail.get_by_role("radio")
+    # The cut is the only case with a loss, so it leads the first list.
+    expect(options.first).to_have_accessible_name("Case 1 · duct")
+    expect(options.first).to_have_accessible_description(re.compile(r"\(lost "))
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "cases", order="case")
+    ):
+        order.select_option(label="Case number")
+    expect(options.first).to_have_accessible_name("Case 0 · No failure")
+    options.nth(1).press("Space")
     expect(offset).to_have_value("1")
-    expect(rail).to_contain_text("Offsets 0–31 · 69 cases")
+    expect(rail).to_contain_text("Cases 1–32 of 69")
     case.get_by_role("combobox", name="Topology objects", exact=True).select_option(
         label="b"
     )

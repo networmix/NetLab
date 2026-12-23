@@ -234,13 +234,17 @@ first incomplete run. There **Link load** lists where traffic was lost and
 shows a link's traffic and loss over time. To record them, select
 **Timeline link loads (all links)** in the batch settings.
 
-For a paged question in **Project**, use **Open full case explorer**.
-Enter the zero-based **Case offset** and choose **Go to case** or press
-Enter to select that case and show its page. Offset 0 is the first case,
-and offset 19900 is the last in a question with 19,901 cases. The number
-shown within a failure study can differ from its position in the question.
-**Previous cases** and **Next cases** open the first case on the new
-page. The **Case** picker lists the cases on the visible page.
+**Case** lists every case with its answer and its weight in the study.
+For a placement, **Order** starts with the greatest loss, so the first case
+is the worst one of the summary. Choose **Case number** for the order of the
+record. The number is the one that `netlab inspect --case` takes. A list with
+several failure studies names the study of each case.
+
+A long list has pages of 32 cases. **Previous cases** and **Next cases** open
+the first case on the new page. To open a case by number, enter it in **Case
+offset** and choose **Go to case** or press Enter. Offset 0 is the first case,
+and offset 19900 is the last in a question with 19,901 cases.
+In **Project**, a paged question has **Open full case explorer**.
 When switching runs, select the case yourself if either cause preview
 is incomplete. Automatic matching requires the full causes on both runs.
 

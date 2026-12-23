@@ -479,7 +479,13 @@ case = explorer.case(question, offset, focus=wire)
 
 `row()` returns the checked row view and marks questions with paged case lists.
 `cases()` and `objects()` return a page with `offset`, `total` and `items`.
-Case offsets are zero-based in the question's full case list. Use the
+Case offsets are zero-based in the question's full case list.
+`case_rows()` returns a page of cases with their answers. A placement starts
+with the greatest loss, as `summary_view` judges it, and `order="case"` gives
+the record's order. Here `offset` counts rows in that order, and
+`case_index=178` gives the page that holds case 178. Each row has `ref`,
+`names` of what failed, `size`, `text` and, for an answered placement,
+`delivery` with the exact amounts. Use the
 returned object reference for `focus`. A wire reference includes the
 link address and both endpoints.
 

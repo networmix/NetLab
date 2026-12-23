@@ -29,6 +29,7 @@ from .results import Quantity
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
+    from ._view_cases import CaseRows
     from ._view_groups import Groups
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
@@ -1962,6 +1963,7 @@ class RunExplorer:
         self._run = run
         self._graph: Graph | None = None
         self._overlay: Topology | None = None
+        self._case_rows: dict[str, CaseRows] = {}
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -1999,6 +2001,30 @@ class RunExplorer:
             "total": len(cases),
             "items": _case_items(cases, offset, limit, preview=True),
         }
+
+    def case_rows(
+        self,
+        question: str,
+        *,
+        order: str | None = None,
+        case_index: int | None = None,
+        offset: int = 0,
+        limit: int = 32,
+    ) -> dict:
+        """Return one page of cases with their answers, the greatest loss first.
+
+        Each row gives its answer as numbers in ``delivery`` and as ``text``.
+        ``order`` is ``loss`` or ``case``, and ``orders`` in the reply lists
+        those of this question: only a placement has a loss. ``offset`` counts
+        rows in that order. With ``case_index``, the page holds that case.
+        """
+        from ._view_cases import CaseRows
+
+        outcome = self._outcome(question)
+        rows = self._case_rows.get(question)
+        if rows is None:
+            rows = self._case_rows[question] = CaseRows(outcome)
+        return rows.page(order, case_index, offset, limit)
 
     def case(
         self,

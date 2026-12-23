@@ -26,7 +26,7 @@ INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
 _RUN_DELAY_SECONDS = 90
 _MAX_COMMAND_BYTES = 64 * 1024
-_EXPLORER_OPERATIONS = {"case", "cases", "facts", "objects", "row"}
+_EXPLORER_OPERATIONS = {"case", "case_rows", "facts", "objects", "row"}
 _PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
 
 

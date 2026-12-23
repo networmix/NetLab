@@ -66,3 +66,25 @@ def test_a_row_without_room_for_its_summary_still_opens(records, monkeypatch):
         "reason": "The summary exceeds the project response limit."
     }
     assert {**short, "summary": None} == {**whole, "summary": None}
+
+
+def test_the_first_listed_case_is_the_worst_of_the_summary(records):
+    workspace = open_workspace(records)
+    try:
+        row = _open(workspace, "failover.run.json")
+        base = {"row_id": row["id"], "question": "exact_links"}
+        page = workspace.cases_view(base)
+        second = workspace.cases_view({**base, "offset": 2, "limit": 2})
+        numbered = workspace.cases_view({**base, "order": "case", "case_index": 3})
+        worst = workspace.case_view(
+            {**base, "case_index": page["items"][0]["ref"]["offset"]}
+        )
+    finally:
+        workspace.close()
+    (summary,) = [q for q in row["summary"]["questions"] if q["name"] == "exact_links"]
+    (study,) = summary["studies"]
+    first = page["items"][0]
+    assert first["ref"] == study["worst"]["ref"] == worst["ref"]
+    assert first["delivery"]["delivered"] == study["worst"]["delivered"]
+    assert second["items"] == page["items"][2:4]
+    assert [row["ref"]["offset"] for row in numbered["items"]] == list(range(8))
