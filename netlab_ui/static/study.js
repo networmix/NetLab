@@ -21,8 +21,9 @@ const queries = { past: "table_query", alone: "alone_query", with_others: "with_
 export function mount(outlet, context) {
   const tables = element("a", { class: "action" }, "Tables");
   let everyParticipant;
-  // The elements of the group of failures that is unfolded, and the answer they belong to.
+  // The failed elements of the group that is unfolded and what the whole group is, each with the answer it belongs to.
   let members;
+  let whole;
 
   async function update(state, signal) {
     const { variant, group, ...choice } = state;
@@ -36,15 +37,19 @@ export function mount(outlet, context) {
     const unfolded = answer.participants.rows?.find(row => row.key === group);
     const of = unfolded && JSON.stringify([answer.snapshot, unfolded.members_query]);
     if (members?.of !== of) {
-      // The whole of a group is read from the records, which can take a while.
-      if (members?.group !== unfolded?.key) {
-        members = undefined;
-        draw(state, answer);
-      }
-      if (unfolded) {
-        members = { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
-      }
+      members = unfolded && { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
     }
+    if (whole?.group !== unfolded?.key) whole = undefined;
+    draw(state, answer);
+    if (unfolded && whole?.of !== of) compose(state, answer, unfolded, of, signal);
+  }
+
+  // The whole group is read from the records, which can take a while, so the screen does not wait for it.
+  async function compose(state, answer, row, of, signal) {
+    const added = await context.more("study", row.composition_query);
+    if (signal.aborted) return;
+    // Without an answer the next update asks again.
+    whole = { of: added && of, group: row.key, note: added?.failure_composition.note };
     draw(state, answer);
   }
 
@@ -270,7 +275,7 @@ export function mount(outlet, context) {
     const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
     const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
     const rows = shown.flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
-      ...(row.key === state.group ? [{ id: "inside", inside: members ? elements(state, answer, row) : [element("p", {}, "Reading the group…")] }] : [])]);
+      ...(row.key === state.group ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
       { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
@@ -314,10 +319,10 @@ export function mount(outlet, context) {
       const { of, rows } = members;
       const added = await context.more("study", listed(row, members.next));
       if (!added || members?.of !== of) return;
-      members = { ...members, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
+      members = { of, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
       draw(state, answer);
     });
-    const size = [members.label === row.label ? "" : members.label, members.note].filter(Boolean).join(" · ");
+    const size = whole ? whole.note : "Reading the whole group…";
     return [size ? element("p", {}, size) : "", element("ul", { "aria-label": `Failed elements of ${row.label}` }, ...members.rows.map(item =>
       element("li", {}, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
     members.next ? more : ""];

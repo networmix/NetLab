@@ -1916,11 +1916,29 @@ def grouped_failures(page: Page) -> None:
     expect(groups.nth(1)).to_contain_text("Denver – Omaha")
     expect(groups.nth(2)).to_contain_text("k1")
     unfold = groups.nth(0).get_by_role("button", name="Denver – Topeka", exact=True)
+    held: list[Route] = []
+
+    def hold_composition(route: Route) -> None:
+        if "failure_composition" in (route.request.post_data or ""):
+            held.append(route)
+        else:
+            route.fallback()
+
+    page.route("**/api/v1/screens/study", hold_composition)
     unfold.click()
     expect(unfold).to_have_attribute("aria-expanded", "true")
     elements = involved.get_by_role("list", name="Failed elements of Denver – Topeka")
     expect(elements.get_by_role("listitem")).to_have_count(3)
     expect(elements).to_contain_text("e2 · 300 km")
+    # The elements are there before the whole group is read. Leaving gives up the reading.
+    expect(involved).to_contain_text("Reading the whole group…")
+    assert len(held) == 1, held
+    with page.expect_event("requestfailed", lambda request: request == held[0].request):
+        groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
+    settled(page)
+    held[0].abort()
+    page.unroute("**/api/v1/screens/study", hold_composition)
+    page.go_back()
     expect(involved).to_contain_text("3 elements, 900 km, 3 failed")
 
     count = page.get_by_role("main").get_by_role("status").first
