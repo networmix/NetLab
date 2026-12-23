@@ -323,7 +323,11 @@ class FailureGroups:
         assert self.model is not None
         model, section, row = self.model, choice.section, choice.row
         if section == "links":
-            member["ref"] = {"kind": "wire", "id": list(self._wire(row))}
+            member["ref"] = (
+                {"kind": "wire", "id": list(self._wire(row))}
+                if model.links.column("forwards").value_at(row)
+                else {"kind": "link", "id": model.links.addresses[row]}
+            )
             (_, a), (_, b) = self._pair(row)
             member["label"] = _pair_label(a, b, _place_labels([a, b]))
             member["direct"] = True
@@ -348,6 +352,30 @@ class FailureGroups:
         else:
             member["direct"] = False
         return member
+
+    def describe_causes(self, causes: Sequence[Object], study: str | None) -> list[str]:
+        """Name recorded causes, including the ones with no drawing object."""
+        expand = self.expands(study)
+        result = []
+        for cause in causes:
+            element = cause["element"]
+            effect = "drops traffic" if cause["effect"] == "drop" else "down"
+            if "node" in element or "link" in element:
+                name = unquote(element.get("node") or element["link"])
+                if "ends" in element:
+                    a, b = map(unquote, element["ends"])
+                    name += f" ({a} – {b})"
+                if "from" in element:
+                    effect += f" from {unquote(element['from'])}"
+                    if "to" in element:
+                        effect += f" to {unquote(element['to'])}"
+            else:
+                name = cause_label(cause)
+                group = self.groups[self.add(cause, expand=expand)]
+                if group["places"]:
+                    name = f"{', '.join(group['places'])} ({name})"
+            result.append(f"{name} {effect}")
+        return result
 
     def add(self, cause: Object, *, expand: bool) -> str:
         item_key = object_key(cause)

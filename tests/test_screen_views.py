@@ -1200,6 +1200,139 @@ def test_study_groups_whole_links_across_seeds_and_composes_present_models(tmp_p
     assert len(case["failure_group"]["wires"]) == 2
 
 
+def test_case_links_from_study_and_tables_open_every_failure_target(
+    tmp_path, monkeypatch
+):
+    from netlab.views import RunExplorer
+
+    model = yaml.safe_load("""
+units: {rate: Gb/s, resolution: 1}
+physical:
+  West:
+    attrs: {lat: 40, lon: -100}
+    physical:
+      site: {attrs: {lat: 40, lon: -100}}
+  East: {attrs: {lat: 41, lon: -90}}
+  South: {attrs: {lat: 35, lon: -100}}
+network:
+  nodes:
+    A: {location: West/site, nodes: {r: {count: 2}}}
+    B: {location: East, nodes: {r: {count: 2}}}
+    C: {location: South}
+  links:
+    feed: {ends: [C, 'A/r[1]'], capacity: 4}
+    trunk:
+      ends: [A, B]
+      links:
+        bundle:
+          links:
+            lane: {ends: [A/r, B/r], capacity: 4}
+    spare: {ends: ['A/r[1]', 'B/r[1]'], capacity: 1}
+domains:
+  all-links: {links: '**', failure: {}}
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands: {d: {source: C, destination: 'B/r[1]', rate: 1}}
+failures:
+  node-holder: {nodes: A}
+  link-holder: {links: [trunk, trunk/bundle], any: 1}
+  physical-holder: {physical: West}
+  domain: {domains: all-links}
+  single: {links: spare}
+  qualified: {links: trunk/bundle/lane, any: 1}
+  direction: {links: spare, from: 'A/r[1]'}
+  bundle-direction: {links: trunk/bundle, from: A}
+  drop: {links: spare, from: 'A/r[1]', effect: drop}
+questions:
+  q: {type: placement, demands: d, failures: [node-holder, link-holder, physical-holder, domain, single, qualified, direction, bundle-direction, drop]}
+""")
+    job = ModelJob("targets", model, tmp_path / "targets.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "completed", run.issues
+    study = ScreenStudy.from_runs([run])
+    explorer = RunExplorer(run)
+    diagnostic = [{"metric": "delivery", "op": "gt", "exact": "1/1", "unit": None}]
+    by_study = {}
+    bundle_request = None
+
+    def open_case(request, kind):
+        result = case_screen_view(study, load=lambda _: run, **request)
+        drawing, group = result["map"], result["failure_group"]
+        assert drawing["map"]["layout"] == "map"
+        assert group["key"] == request["failure_group"]
+        assert any(group["marks"].values())
+        text = result["statement"]["causes"]
+        by_study.setdefault(kind, set()).update(text)
+        if kind in {"link-holder", "bundle-direction"}:
+            assert group["wires"]
+            assert all(member["kind"] == "link" for member in group["members"])
+            assert {tuple(mark["ref"]["id"]) for mark in drawing["breaks"]} == {
+                tuple(wire) for wire in group["wires"]
+            }
+            assert drawing["breaks_omitted"] == 0
+        if kind in {"direction", "bundle-direction"}:
+            assert all("down from A" in cause for cause in text)
+            failed = case_screen_view(
+                study,
+                load=lambda _: run,
+                map=False,
+                page={"block": "objects", "failed": True},
+                **request,
+            )["objects"]
+            assert failed["total"] == len(group["wires"])
+            assert all(row["state"] == "partial" for row in failed["rows"])
+            assert all("down from A" in row["text"][0] for row in failed["rows"])
+            offset = result["map"]["ref"]["offset"]
+            assert explorer.objects("q", offset, down=True)["total"] == 0
+
+    for kind in model["failures"]:
+        answer = study_view(
+            study, selection={"question": "q", "study": kind}, limits=diagnostic
+        )
+        for cell in answer["failure_kinds"]:
+            if not cell["kinds"]:
+                continue
+            focused = study_view(
+                study,
+                selection=answer["selection"],
+                limits=diagnostic,
+                focus={key: cell[key] for key in ("variant", "kinds", "weight_kind")},
+            )
+            for group in focused["participants"]["rows"]:
+                request = group["worst"]["case_query"]
+                open_case(request, kind)
+                if kind == "link-holder":
+                    bundle_request = request
+                table = table_view(study, **group["table_query"])
+                assert table["rows"] and table["next"] is None
+                for row in table["rows"]:
+                    open_case(
+                        dict(
+                            snapshot=table["snapshot"],
+                            ref=row["case_ref"],
+                            demand=row.get("demand"),
+                            failure_group=row["failure_group"],
+                        ),
+                        kind,
+                    )
+    assert by_study.keys() == model["failures"].keys()
+    assert by_study["node-holder"] == {"A down"}
+    assert by_study["link-holder"] == {"trunk down", "trunk/bundle down"}
+    assert all("(West)" in text for text in by_study["physical-holder"])
+    assert all("(all-links)" in text for text in by_study["domain"])
+    assert by_study["single"] == {"spare down"}
+    assert len(by_study["qualified"]) == 4
+    assert all(
+        text.startswith("trunk/bundle/lane (A/r[") for text in by_study["qualified"]
+    )
+    assert by_study["drop"] == {"spare drops traffic from A/r[1]"}
+
+    assert bundle_request is not None
+    monkeypatch.setattr("netlab._view_sites._MAX_BREAKS", 1)
+    result = case_screen_view(study, load=lambda _: run, **bundle_request)
+    assert len(result["map"]["breaks"]) == 1
+    assert result["map"]["breaks_omitted"] == 3
+
+
 def test_composition_keeps_a_declared_link_on_a_zero_probability_seed(tmp_path):
     runs = []
     for seed, probability in ((1, 1), (2, 0)):

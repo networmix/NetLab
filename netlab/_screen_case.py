@@ -393,7 +393,7 @@ def record_case_view(
     }
     if options and (
         block != "objects"
-        or options.keys() - {"sites", "route", "through", "down", "query"}
+        or options.keys() - {"sites", "route", "through", "down", "failed", "query"}
     ):
         raise ValueError("Choose a known case page filter")
     common = dict(
@@ -407,25 +407,20 @@ def record_case_view(
         ref=ref,
         timed=timed,
     )
+    current = study[f"{kind}s"][position]
+    source_study = current["context"].get("study") if timed else study.get("name")
+    causes = ()
+    if failure_group is not None or block != "objects":
+        causes = time_causes(current) if timed else current["causes"]
     if failure_group is not None:
         if not isinstance(failure_group, str):
             raise ValueError("Choose a failure group key")
-        causes = (
-            time_causes(study["runs"][position])
-            if timed
-            else study["cases"][position]["causes"]
-        )
         saved = group_context or {}
         group, keys = saved.get("group"), saved.get("keys", ())
         if group is None or failure_group not in keys:
             raise ScreenConflict(
                 "The selected failure group does not apply to this case"
             )
-        source_study = (
-            study["runs"][position]["context"].get("study")
-            if timed
-            else study.get("name")
-        )
         scope = (question, source_study, failure_group)
         cached = explorer._failure_group
         if cached is None or cached[0] != scope:
@@ -548,6 +543,10 @@ def record_case_view(
             lost = Quantity(offered - delivered, unit) if "demands" in row else None
             case_data.append((i == 0, kind, Fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])
+    if causes:
+        statement["causes"] = FailureGroups(run.model).describe_causes(
+            causes, source_study
+        )
     healthy, kind, weight, current_loss, control = case_data[position]
     total_weight = sum(
         (
@@ -738,7 +737,7 @@ def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
     """Where a group of failures stands in the drawing of its case."""
     graph = explorer._graph
     assert graph is not None
-    refs = [graph.focus(ref) for ref in group["members"]]
+    refs = [graph.focus(ref) for ref in group["members"] if ref["kind"] != "link"]
     return graph.marks(
         view,
         [ref for ref in refs if ref is not None],

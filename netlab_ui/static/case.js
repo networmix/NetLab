@@ -141,7 +141,8 @@ export function mount(outlet, context) {
   // Links pass a node, a place or an element of a route: the one chosen in the list, or the site picked on the drawing.
   function passing(picked) {
     const [member] = picked?.members ?? [];
-    const through = member?.kind === "wire" ? undefined : member ?? picked?.object ?? (picked?.sites?.length === 1 ? picked.sites[0] : undefined);
+    const through = member ? (member.kind === "node" || member.kind === "physical" ? member : undefined)
+      : picked?.object ?? (picked?.sites?.length === 1 ? picked.sites[0] : undefined);
     return through && { through };
   }
 
@@ -167,7 +168,8 @@ export function mount(outlet, context) {
     const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined, failure_group: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
     redraw(statement, element("h2", {}, said.text),
-      element("p", { class: "screen-note" }, said.details.join(" · "), ...others));
+      element("p", { class: "screen-note" }, said.details.join(" · "), ...others),
+      said.causes?.length ? element("p", { class: "screen-note" }, said.causes.join(" · ")) : "");
     const options = cases.rows.map(row => [JSON.stringify(row.ref), row.label]);
     const now = JSON.stringify(ref);
     if (!options.some(([value]) => value === now)) options.unshift([now, facts.label]);
@@ -225,7 +227,7 @@ export function mount(outlet, context) {
       state.layers ? "Back to map" : "Layers");
     layers.addEventListener("click", () => context.change({ layers: state.layers ? undefined : true }, { replace: true }));
     const all = element("button", { class: "case-link", type: "button", "data-focus": "down" }, "All failed links");
-    all.addEventListener("click", () => context.change({ picked: { down: true } }, { replace: true }));
+    all.addEventListener("click", () => context.change({ picked: { failed: true } }, { replace: true }));
     const find = element("input", { type: "text", "aria-label": "Find a link, node or demand", placeholder: "Find a link, node or demand",
       value: state.picked?.query ?? "", spellcheck: "false", autocomplete: "off", "data-focus": "find" });
     find.addEventListener("change", () => {

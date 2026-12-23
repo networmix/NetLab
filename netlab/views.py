@@ -1948,6 +1948,7 @@ def _objects(
     frame_focus: object,
     offset: int,
     limit: int,
+    failed: bool = False,
 ) -> dict:
     """Find checked objects without materializing all search matches."""
     _check_page(offset, limit)
@@ -1955,10 +1956,10 @@ def _objects(
         raise ValueError("Unknown object kind")
     if not isinstance(query, str) or len(query) > 1024:
         raise ValueError("An object query must be text of at most 1024 characters")
-    for name, flag in (("affected", affected), ("down", down)):
+    for name, flag in (("affected", affected), ("down", down), ("failed", failed)):
         if type(flag) is not bool:
             raise ValueError(f"{name} must be a boolean")
-    if state is None and (affected or down):
+    if state is None and (affected or down or failed):
         raise ValueError("affected and down need a case")
     origin = graph.focus(focus)
     member = None if group is None else graph.groups.parse(group)
@@ -1969,6 +1970,8 @@ def _objects(
     table = table if kind == "all" else kind
     frame = frame_of(graph.focus(frame_focus))
     impacted = cast(CaseState, state).affected if affected else None
+    outages = cast(CaseState, state) if down or failed else None
+    include_partial = failed and not down
     passed = graph.focus(through)
     passing = None if passed is None else graph.through(passed)
     summary = (
@@ -1983,7 +1986,14 @@ def _objects(
             and (allowed is None or ref in allowed)
             and (impacted is None or ref in impacted)
             and (
-                not down or (ref[0] == "wire" and ref[1] in cast(CaseState, state).down)
+                outages is None
+                or (
+                    ref[0] == "wire"
+                    and (
+                        ref[1] in outages.down
+                        or (include_partial and ref[1] in outages.partial)
+                    )
+                )
             )
             and (
                 member is None
@@ -2157,6 +2167,7 @@ class RunExplorer:
         route: int | None = None,
         through: dict | None = None,
         down: bool = False,
+        failed: bool = False,
         offset: int = 0,
         limit: int = 32,
     ) -> dict:
@@ -2177,6 +2188,7 @@ class RunExplorer:
             through=through,
             affected=False,
             down=down,
+            failed=failed,
             frame_focus=None,
             offset=offset,
             limit=limit,
@@ -2251,6 +2263,7 @@ class RunExplorer:
         through: dict | None = None,
         affected: bool = False,
         down: bool = False,
+        failed: bool = False,
         frame_focus: dict | None = None,
         offset: int = 0,
         limit: int = 32,
@@ -2275,6 +2288,7 @@ class RunExplorer:
             through=through,
             affected=affected,
             down=down,
+            failed=failed,
             frame_focus=frame_focus,
             offset=offset,
             limit=limit,

@@ -23,6 +23,8 @@ from ._view_summary import (
 from .views import _case_ref, _exact
 
 if TYPE_CHECKING:
+    from netlab_model import FailureEffects
+
     from ._geography import Point
     from ._view_graph import CaseState, Graph, Ref
     from .results import Case
@@ -351,7 +353,7 @@ class SiteMap:
         asked = self._ends_of_all(case.offered if _delivers(case) else self._demands)
         received = self._received(case)
         losses = received and self._losses(case, received, scale)
-        breaks, omitted = self._breaks(state)
+        breaks, omitted = self._breaks(case, state)
         return {
             "ref": _case_ref(case, offset),
             **self._view(
@@ -512,19 +514,43 @@ class SiteMap:
             for index, wires in sorted(reached.items())
         ]
 
-    def _breaks(self, state: CaseState) -> tuple[list[dict], int]:
+    def _breaks(self, case: Case, state: CaseState) -> tuple[list[dict], int]:
         """Say where each thing that failed by itself stands.
 
         ``city`` is set for a site, a node, or a link inside a city.
         """
-        if self._map is None:
-            return [], 0
         failed: dict[Ref, None] = {}
+        effects: FailureEffects | None = None
+        model = cast("_WireTable", self._base.wires).model
         for cause in state.causes:
-            if cause["effect"] == "down":
-                ref, _ = cause_target(cause["element"], self._base)
-                if ref is not None:
+            if cause["effect"] != "down":
+                continue
+            element = cause["element"]
+            ref, _ = cause_target(element, self._base)
+            if ref is not None:
+                if self._map is not None:
                     failed[ref] = None
+            elif "link" in element:
+                if effects is None:
+                    from netlab_model import FailureEffects
+
+                    effects = FailureEffects(model)
+                choice = effects.resolve(
+                    cause, expand_groups=effects.expands(case.study)
+                )
+                if choice is None:
+                    continue
+                for row, _, _ in choice.action.wire_rows:
+                    a, b = effects.ends(row)
+                    key = (
+                        model.links.addresses[row],
+                        model.nodes.addresses[a],
+                        model.nodes.addresses[b],
+                    )
+                    if state.outage(key):
+                        failed["wire", key] = None
+        if self._map is None:
+            return [], len(failed)
         breaks = []
         for ref in failed:
             kind, key = ref
@@ -532,10 +558,16 @@ class SiteMap:
                 name = _wire_name(cast("WireID", key))
                 paths = self._map.wire_paths(cast("WireID", key))
                 sites = [self._site[node] for node in key[1:]]
+            elif kind == "node":
+                name = cast(str, key)
+                paths = []
+                sites = self.sites_of(ref)
+                if not sites and (place := self._base.nodes[name].site) is not None:
+                    sites = [("physical", place)]
             else:
                 name = cast(str, key)
-                paths = self._map.physical_paths(name) if kind == "physical" else []
-                sites = [self._site[name] if kind == "node" else (kind, name)]
+                paths = self._map.physical_paths(name)
+                sites = [(kind, name)]
             cities = {self._city.get(site) for site in sites}
             city = cities.pop() if len(cities) == 1 else None
             if paths or city is not None:
