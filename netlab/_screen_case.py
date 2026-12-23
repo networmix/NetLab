@@ -684,7 +684,23 @@ def record_case_view(
                 message="Link loads were not recorded for this run.",
             )
     response["map"] = map_view
+    if failure_group is not None and "sites" in map_view:
+        response["failure_group"]["marks"] = _marks(
+            explorer, map_view, response["failure_group"]
+        )
     return response
+
+
+def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
+    """Where a group of failures stands in the drawing of its case."""
+    graph = explorer._graph
+    assert graph is not None
+    refs = [graph.focus(ref) for ref in group["members"]]
+    return graph.marks(
+        view,
+        [ref for ref in refs if ref is not None],
+        {(address, a, b) for address, a, b in group["wires"]},
+    )
 
 
 def _without_loads(measured: Object) -> Object:

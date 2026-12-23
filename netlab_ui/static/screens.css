@@ -77,8 +77,8 @@
 .study-swatch { display: inline-block; inline-size: 18px; margin-inline-end: 8px; border-block-start: 3px solid var(--series); vertical-align: middle; }
 .study-variant, .study-group { padding: 0; border: 0; background: none; font-weight: inherit; text-align: start; }
 .study-group { color: var(--accent); }
-.study-group::before { content: "▸ "; }
-.study-group[aria-expanded="true"]::before { content: "▾ "; }
+.study-group::before { content: "▸ " / ""; }
+.study-group[aria-expanded="true"]::before { content: "▾ " / ""; }
 :is(.study-variant, .study-group):hover { text-decoration: underline; }
 .study-pair { display: grid; grid-template-columns: minmax(0, 640px) minmax(320px, 1fr); gap: 36px; margin-block-start: 24px; align-items: start; }
 .study-pair > :only-child { grid-column: 1 / -1; }

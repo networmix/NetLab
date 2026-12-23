@@ -98,7 +98,7 @@ export function mount(outlet, context) {
     const chips = others.map((filter, index) => {
       const drop = element("button", { type: "button", "aria-label": `Remove the filter ${filter.text}`, "data-focus": `chip:${index}` }, "×");
       drop.addEventListener("click", () => context.change({ filters: without(filter) }));
-      return element("li", {}, filter.text, " ", drop);
+      return element("li", {}, [filter.label, filter.text].filter(Boolean).join(" "), " ", drop);
     });
 
     const pivoted = columns.filter(item => item.pivot);

@@ -697,6 +697,23 @@ questions: {placed: {type: placement, demands: d, failures: [cut]}}
         if row["failure_group"] is not None
     } == {one["key"]: "1/1", two["key"]: "2/3"}
 
+    # A filter shows the name of its group, and a name or a part of it is a filter.
+    chosen = table_view(study, **one["table_query"])
+    shown = {item["key"]: item["text"] for item in chosen["filters"] if "key" in item}
+    assert shown["failure_group"] == f"= {one['label']}"
+    for text in ("=east – west", "WEST"):
+        named = table_view(
+            study,
+            selection=answer["selection"],
+            group_by=["failure_group"],
+            filters=[{"key": "failure_group", "text": text}],
+        )
+        assert [row["failure_group"] for row in named["rows"]] == [one["key"]]
+        assert named["columns"][0]["key"] == "failure_group"
+        (row,) = named["rows"]
+        behind = table_view(study, **row["table_query"])
+        assert behind["summary"]["weight"] == row["weight"]
+
     query = one["members_query"]
     first = study_view(study, **{**query, "page": {**query["page"], "limit": 1}})
     first = first["failure_members"]
@@ -715,6 +732,9 @@ questions: {placed: {type: placement, demands: d, failures: [cut]}}
         {"kind": "physical", "id": "first"},
         {"kind": "physical", "id": "second"},
     ]
+    drawn = case_screen_view(study, load=lambda _: run, **one["worst"]["case_query"])
+    marks = drawn["failure_group"]["marks"]
+    assert marks == {"routes": [], "sites": [], "lines": [0], "insets": []}
 
     groups = FailureGroups(run.model)
 

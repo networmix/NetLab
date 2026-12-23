@@ -291,6 +291,14 @@ def _operator_text(op: str, value: str) -> str:
     return f"{mark[op]} {value}".strip()
 
 
+def _names_group(expression: Mapping[str, Any], key: str, label: str) -> bool:
+    """Whether a filter means a group, by its key, its label or a part of it."""
+    value = expression["value"]
+    if expression["op"] == "contains":
+        return value.casefold() in label.casefold()
+    return value in (key, label)
+
+
 def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
     if "any" in expression:
         return any(_predicate(row, clause) for clause in expression["any"])
@@ -299,19 +307,15 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
         return False
     actual = row[key]
     if key == "failure_group":
-        if op == "contains":
-            return isinstance(expected, str) and any(
-                expected.casefold() in label.casefold()
-                for label in row["_failure_groups"].values()
-            )
-        if op not in {"eq", "ne"}:
+        if op not in {"eq", "ne", "contains"}:
             raise ValueError("Choose =, ≠ or a substring for a failure group")
+        groups = row["_failure_groups"]
         has_group = (
-            expected in row["_failure_groups"]
+            any(_names_group(expression, *group) for group in groups.items())
             if isinstance(expected, str)
-            else (expected is None and not row["_failure_groups"])
+            else (expected is None and not groups)
         )
-        return has_group if op == "eq" else not has_group
+        return has_group if op != "ne" else not has_group
     if op == "contains":
         return (
             isinstance(actual, str)
@@ -1004,7 +1008,10 @@ def table_view(
     group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
     grouped_failures = "failure_group" in failure_dimensions or bool(group_filters)
     if table in {"runs", "cases"}:
-        columns = (*columns, _FAILURE_GROUP)
+        place = 1 + max(
+            i for i, item in enumerate(columns) if item.key in {"seed", "kind"}
+        )
+        columns = (*columns[:place], _FAILURE_GROUP, *columns[place:])
     if axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
@@ -1086,6 +1093,9 @@ def table_view(
         for entry in raw_rows:
             groups = entry["_failure_groups"]
             groups.update({key: names.get(key, label) for key, label in groups.items()})
+        for item in filters:
+            if item.get("key") == "failure_group" and item["value"] in names:
+                item["text"] = _operator_text(item["op"], names[item["value"]])
     metric_columns = {column.key for column in columns if column.kind == "metric"}
     post = [
         item
@@ -1105,28 +1115,33 @@ def table_view(
     )
     source_columns = columns
     matched = rows
-    exact_groups = {
-        item["value"]
+    chosen = [
+        item
         for item in pre
         if item.get("key") == "failure_group"
-        and item.get("op") == "eq"
+        and item["op"] in {"eq", "contains"}
         and isinstance(item["value"], str)
-    }
+    ]
+
+    def groups_of(entry: Object) -> list[tuple[str, str]]:
+        """The groups of a combination that the filters mean."""
+        return [
+            group
+            for group in entry["_failure_groups"].items()
+            if all(_names_group(item, *group) for item in chosen)
+        ]
+
     if "failure_group" in failure_dimensions:
         rows = [
             {**entry, "failure_group": key, "failure_group_label": label}
             for entry in rows
-            for key, label in (entry["_failure_groups"].items() or [(None, None)])
-            if not exact_groups or key in exact_groups
+            for key, label in (groups_of(entry) or [(None, None)])
         ]
-    elif len(exact_groups) == 1:
-        key = next(iter(exact_groups))
+    elif chosen:
         rows = [
-            {
-                **entry,
-                "failure_group": key,
-                "failure_group_label": entry["_failure_groups"][key],
-            }
+            {**entry, "failure_group": found[0][0], "failure_group_label": found[0][1]}
+            if len(found := groups_of(entry)) == 1
+            else entry
             for entry in rows
         ]
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)

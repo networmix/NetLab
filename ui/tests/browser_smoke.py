@@ -1929,6 +1929,8 @@ def grouped_failures(page: Page) -> None:
     for number, rows in ((0, 12), (1, 3), (2, 9)):
         groups.nth(0).get_by_role("cell").nth(number).get_by_role("link").click()
         expect(count).to_have_text(re.compile(f"^{rows} rows from {rows} of "))
+        named = page.get_by_role("textbox", name="Filter Failure group", exact=True)
+        expect(named).to_have_value("= Denver – Topeka")
         page.go_back()
         expect(elements).to_be_visible()
 

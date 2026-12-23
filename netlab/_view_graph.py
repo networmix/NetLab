@@ -524,7 +524,9 @@ class Graph:
         the positions of the bundles of each inset. A route is marked when one
         of the objects lies on it, a line when it has one of the links.
         """
-        nodes = () if refs[0][0] == "wire" else self._reach(refs[0])[0]
+        # Objects with one effect reach the same nodes.
+        first = next((ref for ref in refs if ref[0] != "wire"), None)
+        nodes = () if first is None else self._reach(first)[0]
         return self.sites.marks(view, refs, wires, nodes)
 
     def through(self, ref: Ref) -> dict[WireKey, Fraction]:
