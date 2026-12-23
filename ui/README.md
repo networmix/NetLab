@@ -196,7 +196,8 @@ Open a saved record from **Project files** or from **Artifacts** in the project
 menu. Opening a record or another file asks before discarding an unsaved
 draft; changing the view does not. Canceling or failing to open the record
 leaves that draft available for editing. While a save, an open or a batch
-start is in progress, the view stays until it finishes.
+start is in progress, the view stays until it finishes. When two open runs
+have the same name, the lists add the file of each.
 
 **Run provenance** attributes answers to their checked record. Expand
 **Details** to compare input bytes in role and order, input paths and the

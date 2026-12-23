@@ -7,6 +7,7 @@ from multiprocessing import get_context
 from os import kill, sep
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
+from shutil import copyfile
 from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
@@ -653,6 +654,35 @@ def test_previous_single_file_run_remains_available_until_replaced(
             ) as error:
                 workspace.case_view({"row_id": visible["id"], **selection})
             assert (error.value.code, error.value.status) == ("conflict", 409)
+    finally:
+        workspace.close()
+
+
+def test_runs_of_one_name_show_their_files(tmp_path):
+    make_example("shared", tmp_path)
+    source = tmp_path / "shared.yaml"
+    before, after = tmp_path / "plain.run.json", tmp_path / "after/plain.run.json"
+    after.parent.mkdir()
+    job = netlab.ModelJob("plain", source, before, names="duct-cut", workers=1)
+    netlab.run_jobs([job])
+    copyfile(before, after)
+    workspace = open_workspace(tmp_path)
+
+    def opened(name):
+        files = workspace.project_view()["files"]
+        entry = next(item for item in files if item["name"] == name)
+        rows = workspace.open_file({"id": entry["id"]})["rows"]
+        names = [row["name"] for row in rows]
+        assert [workspace.row_view(row["id"])["name"] for row in rows] == names
+        return names
+
+    try:
+        assert opened("plain.run.json") == ["plain"]
+        assert opened("after") == ["plain"]
+        assert opened("plain.run.json") == [
+            "plain · plain.run.json",
+            "plain · after/plain.run.json",
+        ]
     finally:
         workspace.close()
 

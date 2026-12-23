@@ -42,15 +42,6 @@ NetLab includes the local workspace. Run `netlab ui` to open the duct-cut
 example, or follow the [workspace quickstart](https://github.com/networmix/NetLab/blob/v0.8.0/ui/README.md#install-and-open)
 to open your project.
 
-**Known workspace limitations**
-
-- Runs with the same name can look identical in the workspace. Select the
-  exact record file in **Artifacts** and check its hash in **Details**.
-- Run provenance can incorrectly report a match for a prebuilt model with a
-  build log or a recipe without an explicit `model`. Verify which starting model
-  and inputs the run used independently of the workspace. If you cannot confirm
-  them, treat the run’s provenance as unknown.
-
 If you also use ipSpace's `networklab`, keep it in a separate environment.
 Both packages install a `netlab` command.
 

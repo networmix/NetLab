@@ -431,7 +431,7 @@ class Workspace:
             rows = [
                 {
                     "id": key,
-                    "name": row.name,
+                    "name": self._row_label(row),
                     **deepcopy(row.summary),
                     "record_revision": (
                         None
@@ -730,7 +730,15 @@ class Workspace:
     def row_view(self, row_id: str) -> dict:
         project, row = self._row(row_id)
         detail = self._read_run_artifact(project, row, "row", row_id=row_id)
-        return {"id": row_id, "name": row.name, **detail}
+        with self._changed:
+            name = self._row_label(row)
+        return {"id": row_id, "name": name, **detail}
+
+    def _row_label(self, row: _Row) -> str:
+        """Name an open run, with its file when another open run has the same name."""
+        if sum(other.name == row.name for other in self._rows.values()) < 2:
+            return row.name
+        return f"{row.name} · {'/'.join(row.path)}"
 
     def _view_run(self, row_id: object, operation: str, *selection: Any) -> dict:
         key = _text(row_id)
