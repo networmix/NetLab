@@ -387,6 +387,8 @@ def _settings(
                 raise ValueError(f"Unknown metric {metric!r}")
         field = "bw_levels"
         _levels(settings.get(field, ()))
+        if field in settings and not any(field in _REQUIRED[m] for m in metrics):
+            raise ValueError("bw_levels requires the bac metric")
         field = "reliable_bw_level"
         if field in settings:
             _probability(settings[field], field)

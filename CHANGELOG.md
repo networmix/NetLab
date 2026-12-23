@@ -24,6 +24,7 @@
   stops the run and preserves published rows.
   Repeated numeric coordinates such as `[8, 8.0]` are refused. Conflicts
   with `add` identify earlier declarations and explain external file scope.
+  Only studies measuring `bac` can set `bw_levels`.
 
 - **Study comparisons**. `run` and `build` use the file's metrics, baseline and
   claims. With `--jobs`, comparison workers check each saved record once and

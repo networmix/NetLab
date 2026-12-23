@@ -114,7 +114,7 @@ A list in common `vars` is one value.
 Select [study readings](studies.md) with the report fields, including
 `metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
 comparison as a one-entry `baseline` mapping. The settings expose its axis
-and value separately.
+and value separately. Supply `bw_levels` only when selecting `bac`.
 
 Generated pairs require an explicit `shared_through`. Write
 `shared_through: start` for a common starting model when the first step

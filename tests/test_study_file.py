@@ -220,7 +220,7 @@ study: {metrics: [bac], bw_levels: [0.9]}
     assert report["placement"] == "loaded" and report["failure_study"] == "x"
     for text, field in [
         (base.replace("[x]", "[x, y]"), "failure_study"),
-        (base.replace("bac", "delivered"), "placement"),
+        (base.replace("[bac], bw_levels: [0.9]", "[delivered]"), "placement"),
     ]:
         ambiguous = study(tmp_path, text)
         with pytest.raises(Refused, match=field) as exc:
@@ -782,6 +782,15 @@ def test_repeated_numeric_coordinate(tmp_path):
     with pytest.raises(Refused, match="Repeated coordinate") as exc:
         list(study(tmp_path, "study: {vars: {cap: [8, 8.0]}}").jobs)
     assert len(exc.value.refusals[0].places) == 2
+
+
+@pytest.mark.parametrize(
+    "field", ["metrics: [delivered], bw_levels: [0.9]", "bw_levels: []"]
+)
+def test_unused_levels(tmp_path, field):
+    with pytest.raises(Refused) as exc:
+        list(study(tmp_path, "study: {" + field + "}").jobs)
+    assert exc.value.refusals[0].places[0].key_path == ("study", "bw_levels")
 
 
 def test_add_rule_points_to_original_field(tmp_path):
