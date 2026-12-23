@@ -26,6 +26,9 @@
   model and the elements that failed. Its numbers open the cases behind them, and
   a case shows the whole stretch of the group.
   Tables group and filter by it.
+- **Shares of several seeds**. A share of the probability is taken over all the
+  selected records, so it no longer passes 100%. A variant that has both exact
+  probabilities and draws shows them apart.
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
   the records it was made from once the run has ended.
