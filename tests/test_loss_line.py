@@ -241,10 +241,14 @@ def test_the_line_of_several_runs_states_its_role_and_causes():
     (question,) = summary_view(answered("timed_loads", TWO_FAILURES))["questions"]
     shown, text = question["shown"], question["text"][0]
     assert shown["role"] == "worst" and "(worst: case " in text
-    assert shown["causes"][0] in text
+    assert ", ".join(shown["causes"]) in text
     refused = answered("gated_upgrade", MISSING)
     (question,) = summary_view(refused)["questions"]
     shown = question["shown"]
     assert (shown["covers_time"], shown["complete"]) == (False, False)
     assert shown["role"] == "first_incomplete"
     assert question["text"][0].startswith("no answer: nothing covered")
+    (question,) = summary_view(answered("gated_upgrade", ONE_TASK))["questions"]
+    shown, text = question["shown"], question["text"][0]
+    assert (len(shown["causes"]), shown["causes_omitted"]) == (3, 3)
+    assert f"{', '.join(shown['causes'])} and 3 more)" in text
