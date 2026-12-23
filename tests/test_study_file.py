@@ -337,6 +337,7 @@ def test_external_add_is_a_row_input(tmp_path):
         "parameter": "file",
         "step": 0,
         "path": str(path),
+        "written_path": "questions.yaml",
         "sha256": "sha256:" + sha256(path.read_bytes()).hexdigest(),
     }
 
