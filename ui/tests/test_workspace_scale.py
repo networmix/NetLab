@@ -207,6 +207,73 @@ def test_record_over_old_admission_limit_opens_in_worker(saved_run):
         workspace.close()
 
 
+def test_long_run_summary_does_not_limit_open_or_details(tmp_path):
+    source = tmp_path / "long.yaml"
+    names = [f"question-{index:03d}-" + "x" * 275 for index in range(110)]
+    source.write_text(
+        """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  trial: {source: A, destination: B, rate: 5}
+questions:
+"""
+        + "".join(
+            f"  {name}: {{type: placement, demands: trial, max_loss: 0}}\n"
+            for name in names
+        ),
+        encoding="utf-8",
+    )
+    workspace = service.open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        submitted = workspace.input_revision({"id": file["id"]})
+        job = workspace.start({"rows": [{**submitted, "name": "long"}]})
+        for _ in range(60):
+            if job["status"] in {"completed", "failed", "cancelled"}:
+                break
+            job = (
+                workspace.job_snapshot(job["id"], after=job["revision"], timeout=1)
+                or job
+            )
+        assert job["status"] == "completed", job
+        (batch_row,) = workspace.project_view()["rows"]
+        assert batch_row["questions_total"] == len(names)
+        assert "text" not in batch_row
+        row_id = batch_row["id"]
+        summary = workspace.run_summary({"row_id": row_id})
+        detail = workspace.row_view(row_id)
+        assert [question["name"] for question in detail["questions"]] == names
+        assert all(name in summary["text"] for name in names)
+        assert (
+            len(_inspection._encode({"value": {**batch_row, **summary}}))
+            > _inspection.MAX_ROW_SUMMARY
+        )
+
+        results = next(
+            file
+            for file in workspace.project_view()["files"]
+            if file["kind"] == "folder"
+        )
+        (record,) = [
+            file
+            for file in workspace.open_file({"id": results["id"]})["files"]
+            if file["kind"] == "run"
+        ]
+        workspace._close_run_reader()
+        opened = workspace.open_file({"id": record["id"]})
+        assert opened["selection"]["row_id"] == row_id
+        assert workspace.run_summary({"row_id": row_id}) == summary
+        assert workspace.row_view(row_id) == detail
+    finally:
+        workspace.close()
+
+
 def test_case_and_object_pages_forward_named_fields_as_sent(tmp_path, monkeypatch):
     """Condition 17 in part: the route checks names; NetLab checks the values."""
     workspace = service.open_workspace(tmp_path)

@@ -353,6 +353,9 @@ def _inspect(
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
     if operation == "row":
         return explorer.row()
+    if operation == "run_summary":
+        views = import_module("netlab.views")
+        return {"text": views.summary_text(views.summary_view(run))}
     if operation == "focus":
         mode, value = selection
         if mode not in ("restore", "find_time"):
@@ -369,9 +372,19 @@ def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> di
     raise WorkspaceError("Unknown run view.")
 
 
-def _run_summary(run: Any) -> dict:
+def _run_listing(run: Any) -> dict:
     views = import_module("netlab.views")
-    return {**views.run_view(run), "text": views.summary_text(views.summary_view(run))}
+    listing = views.run_view(run)
+    listing["questions_total"] = len(run)
+    # Reserve room for the opening receipt in the same frame.
+    if len(_encode(listing)) <= MAX_ROW_SUMMARY - 512:
+        return listing
+    return {
+        "row": run.row[:512],
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "questions_total": len(run),
+    }
 
 
 def _read_record(
@@ -406,7 +419,7 @@ def _read_record(
             explorer = views.RunExplorer(run)
             if revision is None:
                 return views.run_view(run)
-            return {**_run_summary(run), "_file_sha256": revision}
+            return {**_run_listing(run), "_file_sha256": revision}
 
         if not _send_result(send, open_record, MAX_ROW_SUMMARY):
             return
@@ -560,7 +573,11 @@ class RunReader:
                 raise
 
     def view(self, operation: str, *selection: Any) -> dict:
-        if operation not in _EXPLORER_OPERATIONS and operation not in ("time", "focus"):
+        if operation not in _EXPLORER_OPERATIONS and operation not in (
+            "time",
+            "focus",
+            "run_summary",
+        ):
             raise WorkspaceError("Unknown run view.")
         payload = _encode([operation, selection], ascii_only=operation != "focus")
         if len(payload) > _MAX_COMMAND_BYTES:

@@ -18,11 +18,11 @@ const emptySelection = Object.freeze({
 const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Reads whose refusal means the shown project may be out of date. Refused commands keep their own diagnostics.
-const reads = /^\/(?:project|source|input|cases?|objects|facts|time|rows\/[\w-]+)$/;
+const reads = /^\/(?:project|source|input|run-summary|cases?|objects|facts|time|rows\/[\w-]+)$/;
 const superseded = () => Object.assign(new Error("A later action replaced this request."), { superseded: true });
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
-  ["/source", true], ["/input", true], ["/case", true], ["/cases", true], ["/facts", true],
+  ["/source", true], ["/input", true], ["/run-summary", true], ["/case", true], ["/cases", true], ["/facts", true],
   ["/objects", true], ["/time", true], ["/focus", true], ["/preview", true],
   ["/preview/objects", true], ["/preview/facts", true],
   ["/open", false], ["/save", false], ["/jobs", false],
@@ -618,7 +618,7 @@ export function createWorkspace(root, views, transport) {
 export function createTransport(token) {
   const readerSlotPaths = new Set([
     "/case", "/cases", "/objects", "/facts", "/time", "/focus", "/preview", "/preview/objects", "/preview/facts",
-    "/open", "/source", "/compare", "/save",
+    "/open", "/source", "/compare", "/save", "/run-summary",
   ]);
   const cancellablePaths = new Set(["/open", "/source", "/compare"]);
   const pendingOperations = [];

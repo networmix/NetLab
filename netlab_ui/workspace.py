@@ -718,6 +718,10 @@ class Workspace:
             name = self._row_label(row)
         return {"id": row_id, "name": name, **detail}
 
+    def run_summary(self, body: object) -> dict:
+        request = _body(body, {"row_id"})
+        return self._view_run(request["row_id"], "run_summary")
+
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""
         if sum(other.name == row.name for other in self._rows.values()) < 2:

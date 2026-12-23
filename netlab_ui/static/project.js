@@ -762,9 +762,10 @@ export function mount(root, context) {
             element("span", { class: "project-coordinate-type" }, ` (${coordinate.type})`)))),
         element("td", {}, statusMark(row.status)),
         element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
-          : element("span", { class: "project-muted" }, row.questions ? "No recorded questions" : "Summary unavailable")),
-        element("td", {}, row.text ? element("pre", { class: "project-run-summary" }, row.text) : "",
-          row.questions ? "" : element("p", { class: "project-muted" }, row.reason ?? ""),
+          : element("span", { class: "project-muted" }, row.questions_total > 0
+            ? `${row.questions_total} recorded questions`
+            : row.questions_total === 0 || row.questions ? "No recorded questions" : "Listing unavailable")),
+        element("td", {}, row.questions ? "" : element("p", { class: "project-muted" }, row.reason ?? ""),
           provenanceDetails(row)));
     });
     const table = element("table", { class: "data-table project-results-table", "aria-labelledby": "project-results-heading" },
@@ -797,9 +798,26 @@ export function mount(root, context) {
     followDemo = false;
     inspected.hidden = false;
     const title = element("h3", { tabindex: "-1" }, row.name);
-    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "");
+    const summary = details("Run summary");
+    const summaryBody = element("div", {});
+    summary.append(summaryBody);
+    summary.addEventListener("toggle", loadSummary, { signal: operation.signal });
+    inspected.replaceChildren(title, element("p", { role: "status" }, "Opening checked result…"), previousEvidence ?? "", summary);
     showResults(title);
     load();
+
+    async function loadSummary() {
+      if (!summary.open || summaryBody.hasChildNodes()) return;
+      summaryBody.replaceChildren(element("p", { role: "status" }, "Loading run summary…"));
+      try {
+        const { text } = await context.request("/run-summary", { row_id: row.id }, { signal: operation.signal });
+        if (operation.signal.aborted) return;
+        summaryBody.replaceChildren(element("pre", { class: "project-run-summary" }, text));
+      } catch (error) {
+        if (operation.signal.aborted) return;
+        summaryBody.replaceChildren(element("div", { role: "alert" }, ...errorMessage(error)));
+      }
+    }
 
     async function load() {
       try {
@@ -811,7 +829,7 @@ export function mount(root, context) {
         evidence.open = previousEvidence?.open ?? false;
         inspectedRecord = detail;
         showRecordNotice(relationship, detail, context.draftEvidence);
-        inspected.replaceChildren(title, relationship, evidence);
+        inspected.replaceChildren(title, relationship, evidence, summary);
         if (!detail.questions.length) {
           inspected.append(element("p", { class: "project-muted" }, detail.reason ?? "No questions to open."));
           return;
@@ -835,7 +853,7 @@ export function mount(root, context) {
         const stale = error.code === "conflict" || error.code === "not_found";
         inspected.replaceChildren(title, element("div", { class: "project-error", role: "alert" }, ...errorMessage(error)),
           stale ? button("Go to Files", () => { fileDisclosure.open = true; fileSummary.focus(); })
-            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "");
+            : button("Retry", () => inspectRow(row, selectedQuestion)), stale ? "" : previousEvidence ?? "", summary);
       }
     }
   }

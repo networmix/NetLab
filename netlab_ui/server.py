@@ -54,6 +54,7 @@ _POST_ROUTES = {
     "/api/v1/open": "open_file",
     "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",
+    "/api/v1/run-summary": "run_summary",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
     "/api/v1/preview/objects": "preview_objects",

@@ -14,7 +14,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import Any
 
-from ._inspection import MAX_ROW_SUMMARY, _encode, _run_summary, local_steps
+from ._inspection import _run_listing, local_steps
 from ._project_files import ProjectFiles
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
@@ -210,17 +210,12 @@ def run_batch(
 
 def _project(run: Any, *, selection: dict) -> dict:
     try:
-        summary = _run_summary(run)
+        summary = _run_listing(run)
         chosen = _selection(run, selection) if run.row == selection.get("row") else None
-        size = len(_encode(summary))
     except MemoryError:
-        return {"error": "The checked summary exceeded the process memory limit."}
+        return {"error": "The run listing exceeded the process memory limit."}
     except Exception as error:
         return {"error": str(error) or type(error).__name__}
-    if size > MAX_ROW_SUMMARY:
-        return {
-            "error": f"The checked summary is {size} bytes. The per-row display limit is {MAX_ROW_SUMMARY} bytes."
-        }
     return {"summary": summary, "selection": chosen}
 
 

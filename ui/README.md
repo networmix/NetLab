@@ -299,9 +299,9 @@ the project folder containing the plan and all its original files to compare.
 The workspace creates runs and plans in a fresh output folder inside
 the project and requires each output name to be unused. If the
 filesystem cannot create the output atomically, publication fails.
-A batch displays summaries made from the verified publications. When a
-row's summary exceeds its display budget, the row shows the reason and
-other rows continue. Opening a published record checks its identity again.
+Results lists the verified publications. Open a row and expand Run summary
+to see its CLI summary. Each view has its own reply limit. Opening a
+published record checks its identity again.
 
 The workspace bounds reply sizes, model expansion, worker
 resources and operation time. It runs one batch and admits one costly

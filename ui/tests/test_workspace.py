@@ -1878,13 +1878,14 @@ def test_batch_uses_producer_projection_and_rejects_replaced_record_on_open(
         assert finished["status"] == "completed", finished["reason"]
         row, oversized = workspace.project_view()["rows"]
         assert row["content_sha256"] != replacement_run.content_sha256
-        assert row["questions"] and row["text"]
+        assert row["questions"] and "text" not in row
         assert "questions" not in oversized
         assert (
             f"2.run.json ({(Path(finished['location']) / '2.run.json').stat().st_size} bytes): "
             "The per-row display limit was exceeded."
         ) in oversized["reason"]
         assert workspace.row_view(oversized["id"])["row"] == "large-summary"
+        assert workspace.run_summary({"row_id": oversized["id"]})["text"]
         with pytest.raises(WorkspaceError, match="The run record changed") as error:
             workspace.row_view(row["id"])
         assert error.value.opening_lost
