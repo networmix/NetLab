@@ -139,8 +139,13 @@ def screen_record_identity(run: Run) -> Object:
     source = screen_source_fact(run)
     return {
         "kind": source["kind"] if source is not None else "standalone",
-        "build_inputs": [
-            dict(fact) for fact in record.get("build", {}).get("input_files", ())
+        "inputs": [
+            dict(fact)
+            for fact in (
+                *run.input_files,
+                *record.get("build", {}).get("input_files", ()),
+            )
+            if fact["kind"] != "study"
         ],
         "model": record.get("provenance", {}).get("model", {}).get("sha256"),
         "questions": (
@@ -483,7 +488,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     if not synthetic and (
         not isinstance(identity, dict)
         or not kind_known
-        or not {"build_inputs", "model", "questions"} <= identity.keys()
+        or not {"inputs", "model", "questions"} <= identity.keys()
     ):
         raise ScreenRecordConflict(
             f"Summary for {row['row']!r} lacks publication provenance. "

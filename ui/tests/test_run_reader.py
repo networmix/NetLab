@@ -177,7 +177,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         "kind": "study",
         "model": "sha256:" + "b" * 64,
         "questions": ["placed"],
-        "build_inputs": [],
+        "inputs": [],
     }
     extract_identity = Mock(return_value=identity)
     explorer = Mock()

@@ -518,14 +518,17 @@ def build_screen_study(request):
     return from_summaries
 
 
-def test_study_compares_sealed_recipe_inputs_by_content(tmp_path, build_screen_study):
+def test_study_compares_sealed_recipe_inputs_by_content(
+    tmp_path, monkeypatch, build_screen_study
+):
+    monkeypatch.chdir(tmp_path)
     model, extra = STATIC.strip().split("\ndemands:", 1)
     part = "demands:" + extra.split("\nstudy:", 1)[0] + "\n"
     source = tmp_path / "study.yaml"
     source.write_text(
         model.replace("capacity: 10", "capacity: $cap, metric: $seed")
         + "\nrecipe: [{add: {file: inputs.yaml}}]\n"
-        "study: {vars: {design: {A: {cap: 10}}, seed: [1, 2]}}\n"
+        "study: {vars: {design: {A: {cap: 10}, B: {cap: 8}}, seed: [1, 2]}}\n"
     )
     inputs = tmp_path / "inputs.yaml"
     inputs.write_text(part)
@@ -534,7 +537,10 @@ def test_study_compares_sealed_recipe_inputs_by_content(tmp_path, build_screen_s
         output = tmp_path / label
         output.mkdir()
         job = replace(
-            list(read_study_file(path, output_dir=output).jobs)[index], workers=1
+            list(read_study_file(path.relative_to(tmp_path), output_dir=output).jobs)[
+                index
+            ],
+            workers=1,
         )
         run = run_jobs([job])[job.row]
         assert run.build is not None and run.build["input_files"]
@@ -549,12 +555,13 @@ def test_study_compares_sealed_recipe_inputs_by_content(tmp_path, build_screen_s
     replica = publish(moved / source.name, 1, "copy")
     assert build_screen_study([first, replica]).progress["ready"] == 2
 
-    inputs.write_text(part.replace("rate: 10", "rate: 12"))
-    changed = publish(source, 1, "changed")
-    with pytest.raises(
-        ScreenRecordConflict, match=r"different sealed build inputs.*inputs.yaml"
-    ):
-        build_screen_study([first, changed])
+    (moved / inputs.name).write_text(part.replace("rate: 10", "rate: 12"))
+    changed = publish(moved / source.name, 3, "changed")
+    for report in ({}, {"axis": "design"}, {"axis": "seed"}):
+        with pytest.raises(
+            ScreenRecordConflict, match=r"different sealed inputs.*inputs.yaml"
+        ):
+            build_screen_study([first, changed], report=report)
 
     (tmp_path / "second.yaml").write_text(part)
     source.write_text(
@@ -565,9 +572,16 @@ def test_study_compares_sealed_recipe_inputs_by_content(tmp_path, build_screen_s
     study = build_screen_study(choices)
     answer = study_view(study, selection={"question": "placed", "axis": "src"})
     assert [row["key"] for row in answer["variants"]] == ["inputs.yaml", "second.yaml"]
+    table = table_view(
+        study,
+        selection={"question": "placed", "coordinates": {"src": ["inputs.yaml"]}},
+        table="cases",
+        group_by=["kind"],
+    )
+    assert table["rows"]
 
 
-def test_declared_variant_requires_receipts_for_every_record(
+def test_declared_set_requires_receipts_for_every_publication(
     tmp_path, build_screen_study
 ):
     source = tmp_path / "stated.yaml"
@@ -597,12 +611,17 @@ def test_declared_variant_requires_receipts_for_every_record(
     standalone_b = standalone("different", "B", 3)
     records = [declared, standalone_a]
     receipts = {run.row: run.content_sha256 for run in records}
-    with pytest.raises(ScreenRecordConflict, match=r"share a variant.*--plan"):
+    with pytest.raises(
+        ScreenRecordConflict, match=r"only one belongs to a declared study.*--plan"
+    ):
         build_screen_study(
             records, plan_receipts={declared.row: declared.content_sha256}
         )
     assert build_screen_study(records, plan_receipts=receipts).progress["ready"] == 2
-    assert build_screen_study([declared, standalone_b]).progress["ready"] == 2
+    with pytest.raises(
+        ScreenRecordConflict, match=r"only one belongs to a declared study"
+    ):
+        build_screen_study([declared, standalone_b])
     study = build_screen_study([standalone_a, standalone("replica", "A", 4)])
     (variant,) = study_view(study, selection={"question": "placed"})["variants"]
     assert row_counts(variant) == {"ready": 2, "total": 2}

@@ -16,6 +16,7 @@ import netlab
 from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
 from netlab.cli import main
 from netlab.jobs import _publish, _run_job
+from netlab.study_file import read_study_file
 from netlab_ui import _inspection, _screen_cache, server
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -478,6 +479,58 @@ def test_cache_platform_directories(tmp_path, monkeypatch):
         assert _screen_cache._cache_root() == tmp_path / "xdg/netlab"
         platform.setenv("XDG_CACHE_HOME", "relative")
         assert _screen_cache._cache_root() == tmp_path / ".cache/netlab"
+
+
+def test_workspace_binds_background_rows_and_refusals_to_each_plan(tmp_path):
+    source = tmp_path / "study.yaml"
+    template = STATIC.replace("capacity: 10", "capacity: $capacity").replace(
+        "study: {}",
+        """study:
+  vars: {design: {A: {capacity: 8}, B: {capacity: 10}}}
+  metrics: [delivered]
+  baseline: {design: A}
+""",
+    )
+    for name, rate in (("old", 12), ("new", 16)):
+        source.write_text(template.replace("rate: 10", f"rate: {rate}"))
+        file = read_study_file(source, output_dir=tmp_path)
+        jobs = [replace(job, workers=1) for job in file.jobs]
+        batch = run_jobs(jobs, report=file.settings, processes=1)
+        write_plan(tmp_path / f"{name}.plan.json", batch.study)
+    jobs[1].output.rename(tmp_path / "held.record")
+    request = {"selection": {"question": "placed", "study": "cable", "state": []}}
+
+    for order in (("new", "old", "new"), ("old", "new", "old")):
+        workspace = open_workspace(tmp_path)
+        try:
+            files = {
+                item["name"]: item["id"] for item in workspace.project_view()["files"]
+            }
+            for name in order:
+                workspace.open_file({"id": files[f"{name}.plan.json"]})
+                screen = workspace.screen_study(request)
+                for _ in range(2):
+                    if not screen["progress"]["running"]:
+                        break
+                    workspace._screen_reader.join(timeout=60)
+                    screen = workspace.screen_study(request)
+                assert screen["progress"] == {"ready": 1, "total": 2, "running": False}
+                current, missing = screen["variants"]
+                assert missing["key"] == "B" and not missing["values"].get("loss")
+                value = current["values"].get("loss", {}).get("value", {}).get("exact")
+                state = workspace._screen_current
+                row = state.summaries[jobs[0].row]
+                if name == "new":
+                    assert value == "16/1" and row["status"] == "completed"
+                    assert row["revision"] == state.plan_receipts[jobs[0].row]
+                else:
+                    assert value is None and row["status"] == "refused"
+                    assert (
+                        "does not match the plan receipt" in row["issues"][0]["message"]
+                    )
+                    assert not state.artifacts
+        finally:
+            workspace.close()
 
 
 def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, capsys):

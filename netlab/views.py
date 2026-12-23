@@ -2949,7 +2949,6 @@ def case_screen_view(
 ) -> dict:
     """Read one case from a checked study snapshot."""
     study.verify(snapshot)
-    study.check_axis(study.axis(options.get("axis")))
     row = next(
         (row for row in study.rows if row.revision == ref.get("record_revision")), None
     )

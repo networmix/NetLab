@@ -789,6 +789,7 @@ def read_study_file(
 
     source_settings = _report_record(cast(StudyReport, settings))
     sha = _digest(data)
+    study_path = str(binding.require(path))
 
     def rows() -> Iterator[ModelJob]:
         for number, choices in enumerate(product(*axes.values()), 1):
@@ -839,7 +840,7 @@ def read_study_file(
                 _study=None
                 if plain
                 else {
-                    "path": str(path),
+                    "path": study_path,
                     "sha256": sha,
                     "settings": deepcopy(source_settings),
                     "coordinates": dict(coordinates),

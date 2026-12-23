@@ -1051,7 +1051,6 @@ def table_view(
     study.verify(snapshot)
     snapshot = study.snapshot
     axis = study.axis(selection.get("axis"))
-    study.check_axis(axis)
     timed = any(
         observation.ref.timed for _, _, _, observation in study.select(selection, axis)
     )

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
+from os.path import dirname, isabs, normpath, relpath
 from statistics import median
 from typing import Any, NoReturn
 
@@ -146,13 +147,6 @@ def _record_label(record: Mapping[str, Any]) -> str:
     return label
 
 
-def _build_inputs(record: Mapping[str, Any]) -> dict[tuple, str]:
-    return {
-        (fact["kind"], fact.get("step"), fact.get("parameter")): fact["sha256"]
-        for fact in record["identity"]["build_inputs"]
-    }
-
-
 def _require_study_receipts(
     first: Mapping[str, Any], other: Mapping[str, Any], reason: str
 ) -> NoReturn:
@@ -162,19 +156,69 @@ def _require_study_receipts(
     )
 
 
+def _check_declared_sources(
+    records: Sequence[Mapping[str, Any]], receipts: Mapping[str, str | None] | None
+) -> None:
+    if len(records) < 2:
+        return
+    first = next((row for row in records if row["identity"]["kind"] == "study"), None)
+    if first is None or (
+        receipts
+        and all(
+            row["revision"] is not None and receipts.get(row["row"]) == row["revision"]
+            for row in records
+        )
+    ):
+        return
+    inputs: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
+    for row in records:
+        if row["identity"]["kind"] != "study":
+            _require_study_receipts(
+                first,
+                row,
+                "cannot be combined because only one belongs to a declared study",
+            )
+        source = row["source"]
+        if source is None or first["source"] is None:
+            _require_study_receipts(first, row, "lack the source of a declared study")
+        if first["source"]["sha256"] != source["sha256"]:
+            _require_study_receipts(
+                first,
+                row,
+                "come from different versions or sources of a declared study",
+            )
+        base = dirname(source["path"])
+        for fact in row["identity"]["inputs"]:
+            path = fact["path"]
+            # A mixed pair of path forms lacks a shared recorded base.
+            relative = (
+                relpath(path, base) if isabs(path) == isabs(base) else normpath(path)
+            )
+            key = (
+                fact["kind"],
+                fact.get("step"),
+                fact.get("parameter"),
+                fact.get("input"),
+                relative,
+            )
+            previous_sha, previous_row = inputs.setdefault(key, (fact["sha256"], row))
+            if previous_sha != fact["sha256"]:
+                _require_study_receipts(
+                    previous_row, row, f"have different sealed inputs at {relative!r}"
+                )
+
+
 def check_screen_records(
     rows: Iterable[Mapping[str, Any]],
     *,
     plan_receipts: Mapping[str, str | None] | None = None,
-    axis: str | None = None,
     coordinates: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> None:
     """Check record identities before grouping the rows of a study."""
     names: dict[str, Mapping[str, Any]] = {}
     published_points: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     planned_points: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    variants: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    declared = []
+    publications = []
     for row in rows:
         name, revision = row["row"], row["revision"]
         published = row["coordinates"]
@@ -191,6 +235,7 @@ def check_screen_records(
         if identity is None:
             # Workspace summaries can be pending or contain a read refusal.
             continue
+        publications.append(row)
         address_sets = ((published, published_points),)
         if coordinates is not None:
             address_sets += ((point, planned_points),)
@@ -216,52 +261,7 @@ def check_screen_records(
                     f"have the same coordinates {key} and {reason}."
                 )
             points[key].append(row)
-        variants[_key(screen_variant(name, point, axis))].append(row)
-        if identity["kind"] == "study":
-            declared.append(row)
-
-    def sealed(records: Sequence[Mapping[str, Any]]) -> bool:
-        return bool(
-            plan_receipts
-            and all(
-                row["revision"] is not None
-                and plan_receipts.get(row["row"]) == row["revision"]
-                for row in records
-            )
-        )
-
-    if not declared:
-        return
-    first = declared[0]
-    if not sealed(declared):
-        for row in declared[1:]:
-            if first["source"]["sha256"] != row["source"]["sha256"]:
-                _require_study_receipts(
-                    first,
-                    row,
-                    "come from different versions or sources of a declared study",
-                )
-    for members in variants.values():
-        study = next(
-            (row for row in members if row["identity"]["kind"] == "study"), None
-        )
-        if study is None or sealed(members):
-            continue
-        inputs = _build_inputs(study)
-        for row in members:
-            if row["identity"]["kind"] != "study":
-                _require_study_receipts(
-                    study,
-                    row,
-                    "share a variant but only one belongs to a declared study",
-                )
-            if inputs != _build_inputs(row):
-                _require_study_receipts(
-                    study,
-                    row,
-                    "have different sealed build inputs "
-                    f"{study['identity']['build_inputs']!r} and {row['identity']['build_inputs']!r}",
-                )
+    _check_declared_sources(publications, plan_receipts)
 
 
 def _record_header(row: ScreenRow) -> Object:
@@ -284,9 +284,6 @@ class ScreenStudy:
     snapshot: str
     running: bool
     _records: Mapping[str, Run] = field(default_factory=dict, repr=False, compare=False)
-    _plan_receipts: Mapping[str, str | None] | None = field(
-        default=None, repr=False, compare=False
-    )
 
     @classmethod
     def from_rows(
@@ -305,17 +302,13 @@ class ScreenStudy:
             raise ValueError("Snapshot requires distinct planned row addresses")
         ordered = tuple(ready[name] for name in order if name in ready)
         report = {} if report is None else dict(report)
-        axis = report.get("axis")
         check_screen_records(
             headers,
             plan_receipts=plan_receipts,
-            axis=axis,
             coordinates=report.get("coordinates"),
         )
         revision = screen_snapshot(order, [row.revision for row in ordered], report)
-        return cls(
-            ordered, order, report, revision, running, _plan_receipts=plan_receipts
-        )
+        return cls(ordered, order, report, revision, running)
 
     @classmethod
     def from_summaries(
@@ -406,15 +399,6 @@ class ScreenStudy:
 
     def axis(self, axis: str | None) -> str | None:
         return axis if axis is not None else self.report.get("axis")
-
-    def check_axis(self, axis: str | None) -> None:
-        if axis != self.report.get("axis"):
-            check_screen_records(
-                map(_record_header, self.rows),
-                plan_receipts=self._plan_receipts,
-                axis=axis,
-                coordinates=self.report.get("coordinates"),
-            )
 
     def variant(self, row: ScreenRow, axis: str | None) -> Any:
         return screen_variant(row.row, row.coordinates, axis)
@@ -1138,7 +1122,6 @@ def study_view(
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
-    study.check_axis(axis)
     if focus is not None:
         if not isinstance(focus, dict) or "variant" not in focus:
             raise ValueError("Choose a variant for the failure selection")
