@@ -345,6 +345,12 @@ def _jump(
     observations: list[Observation],
     filters: list[Object],
 ) -> Object:
+    # Each Study link describes one measurement basis.
+    if observations:
+        filters = [
+            *filters,
+            dict(key="weight_kind", op="eq", value=observations[0].weight_kind),
+        ]
     return {
         "snapshot": snapshot,
         "table": "runs" if any(o.ref.timed for o in observations) else "cases",
@@ -490,11 +496,15 @@ def _attribution(
     unknown = Fraction()
     participant: dict[str, Object] = {}
     exposed: dict[str, Fraction] = defaultdict(Fraction)
+    uncertain: set[str] = set()
+    uncertain_all = False
     worst: dict[str, tuple[Reading, CaseRef]] = {}
     worse = lt if metric in {"delivery", "scale"} else gt
     total = sum((row.weight for row in rows), Fraction())
+    weight_kind = rows[0].weight_kind
     filters = _past_filters(rows, limits)
     focus_kinds = None if focus is None else focus["kinds"]
+    unavailable = Reading(None, reason="cause-weights-unpublished").view()
     for row in rows:
         if not row.weight:
             continue
@@ -503,6 +513,13 @@ def _attribution(
         if weights is None:
             if past:
                 unknown += row.weight
+            if focus_kinds is not None:
+                if row.causes:
+                    uncertain.update(
+                        combination_groups(row, tuple(range(len(row.causes))))
+                    )
+                elif not row.healthy:
+                    uncertain_all = True
             continue
         for indices, weight in weights:
             causes = [row.causes[i] for i in indices]
@@ -542,8 +559,8 @@ def _attribution(
         group = (facts or {}).get(key)
         members = {} if group is None else group["members"]
         failed = max(1, len(members))
-        cohort = [dict(key="weight_kind", op="eq", value=rows[0].weight_kind)]
-        present = [*cohort, dict(key="failure_group", op="eq", value=key)]
+        complete = not uncertain_all and key not in uncertain
+        present = [dict(key="failure_group", op="eq", value=key)]
         beyond = [
             *filters,
             *present,
@@ -559,8 +576,14 @@ def _attribution(
                 "member_count_range": None,
                 "length": None,
                 **{name: _quantity(row[name]) for name in fields},
-                "exposed": _quantity(exposed[key]),
-                "past_share": _share(row["past"], exposed[key]),
+                "shares": {
+                    **{name: _share(row[name], total) for name in fields},
+                    "exposed": _share(exposed[key], total) if complete else unavailable,
+                },
+                "exposed": _quantity(exposed[key]) if complete else unavailable,
+                "past_share": _share(row["past"], exposed[key])
+                if complete
+                else unavailable,
                 "table_query": _jump(snapshot, selection, rows, beyond),
                 "alone_query": _jump(
                     snapshot,
@@ -580,7 +603,9 @@ def _attribution(
                         dict(key="failure_group_alone", op="eq", value=False),
                     ],
                 ),
-                "exposed_query": _jump(snapshot, selection, rows, present),
+                "exposed_query": _jump(snapshot, selection, rows, present)
+                if complete
+                else None,
                 "worst": {
                     "label": METRICS[metric],
                     "value": reading.view(),
@@ -595,49 +620,36 @@ def _attribution(
         )
     part_rows.sort(key=lambda row: (-Fraction(row["past"]["exact"]), row["label"]))
 
-    def cell(kinds: tuple[str, ...], weight: Fraction) -> Object:
+    def cell(kinds: tuple[str, ...] | None, weight: Fraction) -> Object:
+        keys = None if kinds is None else list(kinds)
         return dict(
             variant=variant,
-            kinds=list(kinds),
-            label=_failure_label(kinds),
+            kinds=keys,
+            weight_kind=weight_kind,
+            label="Cause not recorded" if kinds is None else _failure_label(kinds),
             weight=_quantity(weight),
             share=_share(weight, total),
             table_query=_jump(
                 snapshot,
                 selection,
                 rows,
-                [*filters, dict(key="failure_kinds", op="eq", value=list(kinds))],
+                [*filters, dict(key="failure_kinds", op="eq", value=keys)],
             ),
         )
 
     cells = [cell(kinds, weight) for kinds, weight in sorted(groups.items())]
     if unknown:
-        cells.append(
-            dict(
-                variant=variant,
-                kinds=None,
-                label="Cause not recorded",
-                weight=_quantity(unknown),
-                share=_share(unknown, total),
-                table_query=_jump(
-                    snapshot,
-                    selection,
-                    rows,
-                    [
-                        *filters,
-                        dict(key="failure_kinds", op="eq", value=None),
-                    ],
-                ),
-            )
-        )
+        cells.append(cell(None, unknown))
     focused = {}
     if focus is not None:
         if focus["kinds"] is None:
             focused = dict(
+                cell(None, unknown),
                 status="unavailable",
-                reason="cause-weights-unpublished",
-                message="These records do not give the weights of each combination of causes.",
+                reason=unavailable["reason"],
+                message=unavailable["message"],
                 focus=focus,
+                total_weight=_quantity(total),
                 rows=[],
             )
         else:
@@ -645,6 +657,7 @@ def _attribution(
             focused = dict(
                 cell(kinds, groups.get(kinds, Fraction())),
                 focus=focus,
+                total_weight=_quantity(total),
                 rows=part_rows,
             )
             focused["status"] = "ready"
@@ -663,6 +676,7 @@ def _variant_values(
     snapshot: str, selected: Object, observations: list[Observation]
 ) -> Object:
     values: Object = {}
+    query = _jump(snapshot, selected, observations, [])
     for key in METRICS:
         measured = [
             (reading.unit, amount, row.weight)
@@ -680,9 +694,7 @@ def _variant_values(
             total = sum((amount * weight for _, amount, weight in measured), Fraction())
             weight = sum((weight for _, _, weight in measured), Fraction())
             value = _quantity(total / weight, unit)
-        values[key] = dict(
-            value=value, table_query=_jump(snapshot, selected, observations, [])
-        )
+        values[key] = dict(value=value, table_query=query)
     return values
 
 
@@ -756,7 +768,11 @@ def failure_contexts(
 
 
 def _member_page(
-    snapshot: str, selection: Object, options: Object, facts: Object
+    snapshot: str,
+    selection: Object,
+    focus: Object | None,
+    options: Object,
+    facts: Object,
 ) -> Object:
     if (
         not isinstance(options, dict)
@@ -771,7 +787,7 @@ def _member_page(
         raise ValueError("Choose a member page size from 1 to 500")
     members = facts["members"]
     tag = sha256(
-        _key([snapshot, selection, group, sorted(members)]).encode()
+        _key([snapshot, selection, focus, group, sorted(members)]).encode()
     ).hexdigest()
     offset = 0
     cursor = options.get("cursor")
@@ -822,7 +838,14 @@ def failure_page(
     observations = [
         entry
         for _, variant, _, entry in study.select(selection, axis, baseline=True)
-        if entry.basis != "control" and (focus is None or focus["variant"] == variant)
+        if entry.basis != "control"
+        and (
+            focus is None
+            or (
+                focus["variant"] == variant
+                and focus.get("weight_kind", entry.weight_kind) == entry.weight_kind
+            )
+        )
     ]
     facts = _group_facts(study, observations).get(group)
     if facts is None:
@@ -831,7 +854,9 @@ def failure_page(
     if page.get("block") != "failure_composition":
         return {
             **reply,
-            "failure_members": _member_page(study.snapshot, selection, page, facts),
+            "failure_members": _member_page(
+                study.snapshot, selection, focus, page, facts
+            ),
         }
     if set(page) != {"block", "group"}:
         raise ValueError("Choose a failure group for composition")
@@ -879,6 +904,21 @@ def study_view(
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
+    if focus is not None:
+        if not isinstance(focus, dict) or "variant" not in focus:
+            raise ValueError("Choose a variant for the failure selection")
+        if "weight_kind" in focus and focus["weight_kind"] not in (
+            "chance",
+            "occurrences",
+        ):
+            raise ValueError("Choose chance or occurrences for the failure selection")
+        kinds = focus.get("kinds")
+        if kinds is not None:
+            if not isinstance(kinds, list) or not all(
+                isinstance(kind, str) for kind in kinds
+            ):
+                raise ValueError("Choose a set of failure kinds")
+            focus = {**focus, "kinds": sorted(set(kinds))}
     if page is not None:
         selected = {"variants": [], "seeds": [], **selection}
         if axis is not None:
@@ -972,19 +1012,6 @@ def study_view(
     else:
         limit = None
     active_limits = () if limit is None else (requested[limit],)
-    if focus is not None:
-        kinds = focus.get("kinds")
-        if "variant" not in focus or (
-            kinds is not None
-            and (
-                not isinstance(kinds, list)
-                or not all(isinstance(kind, str) for kind in kinds)
-            )
-        ):
-            raise ValueError("Choose a variant and a set of failure kinds")
-        if kinds is not None:
-            focus = {"variant": focus["variant"], "kinds": sorted(set(kinds))}
-
     cohorts: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
     metadata = {}
     variants: dict[str, Object] = {}
@@ -1011,14 +1038,16 @@ def study_view(
             variants[key]["issues"].extend(row.issues)
 
     per_variant: dict[tuple[str, str], list[Observation]] = defaultdict(list)
-    per_run: dict[str, list[Observation]] = defaultdict(list)
+    per_run: dict[str, dict[str, list[Observation]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for run, variant, seed, row in selected:
         if row.basis == "control":
             continue
         tag = _key(variant)
         per_variant[tag, row.weight_kind].append(row)
         if axis is not None and "baseline" in study.report:
-            per_run[run.row].append(row)
+            per_run[run.row][row.weight_kind].append(row)
         for group, coordinate in (
             (("variant", None), ("seed", seed))
             if seed is not None
@@ -1059,12 +1088,6 @@ def study_view(
         narrowed = {**selection, "variants": [variant["key"]]}
         if variant["baseline"]:
             narrowed = {**narrowed, "coordinates": {}}
-        rows = [
-            row
-            for (tag, _), group in per_variant.items()
-            if tag == key
-            for row in group
-        ]
         statuses = variant.pop("statuses")
         ready = sum(status == "completed" for status in statuses)
         variant["status"] = (
@@ -1075,28 +1098,31 @@ def study_view(
             else "unavailable"
         )
         variant["rows"] = dict(ready=ready, total=len(statuses))
-        variant["values"] = _variant_values(study.snapshot, narrowed, rows)
-        if "delivery" in variant["values"]:
-            per_seed = [
-                _variant_values(study.snapshot, narrowed, group)["delivery"]["value"]
-                for (tag, _, kind), group in cohorts.items()
-                if tag == key
-                and metadata[tag, _, kind][1] is not None
-                and any(
-                    row.readings.get("delivery", Reading(None)).value is not None
-                    for row in group
-                )
-            ]
-            value = variant["values"].pop("delivery")
-            if per_seed:
-                value["value"] = _quantity(
-                    median(Fraction(point["exact"]) for point in per_seed)
-                )
-            variant["values"]["area"] = value
+        by_kind: dict[str, Object] = {}
+        variant["values_by_weight_kind"] = by_kind
         variant["within"] = []
         for (tag, kind), group in per_variant.items():
             if tag != key:
                 continue
+            values = _variant_values(study.snapshot, narrowed, group)
+            by_kind[kind] = values
+            if "delivery" in values:
+                delivery = values.pop("delivery")
+                per_seed = []
+                for cohort, seed_rows in cohorts.items():
+                    if (
+                        cohort[0] != tag
+                        or cohort[-1] != kind
+                        or metadata[cohort][1] is None
+                    ):
+                        continue
+                    seed_values = _variant_values(study.snapshot, narrowed, seed_rows)
+                    reading = seed_values.get("delivery", {}).get("value", {})
+                    if "exact" in reading:
+                        per_seed.append(Fraction(reading["exact"]))
+                if per_seed:
+                    delivery["value"] = _quantity(median(per_seed))
+                values["area"] = delivery
             variant["within"].append(
                 dict(
                     weight_kind=kind,
@@ -1121,8 +1147,17 @@ def study_view(
                     metric,
                     None,
                 )
-                groups.extend({**cell, "weight_kind": kind} for cell in breakdown)
+                groups.extend(breakdown)
                 attributed[key, kind] = narrowed, group
+        variant["values"] = (
+            dict(next(iter(by_kind.values())))
+            if len(by_kind) == 1
+            else {
+                metric: dict(value=Reading(None, reason="mixed-weight-kinds").view())
+                for values in by_kind.values()
+                for metric in values
+            }
+        )
 
     if distributed:
         candidates = [
@@ -1130,12 +1165,20 @@ def study_view(
             for cell in groups
             if (focus is None or cell["variant"] == focus["variant"])
             and (
+                focus is None
+                or focus.get("weight_kind", cell["weight_kind"]) == cell["weight_kind"]
+            )
+            and (
                 focus is None or "kinds" not in focus or cell["kinds"] == focus["kinds"]
             )
         ]
-        cell = max(
-            candidates, key=lambda row: Fraction(row["weight"]["exact"]), default=None
-        )
+        cell = None
+        if candidates:
+            kind = candidates[0]["weight_kind"]
+            cell = max(
+                (row for row in candidates if row["weight_kind"] == kind),
+                key=lambda row: Fraction(row["share"]["exact"]),
+            )
         if cell is not None:
             narrowed, group = attributed[_key(cell["variant"]), cell["weight_kind"]]
             group_facts = _group_facts(study, group)
@@ -1146,7 +1189,7 @@ def study_view(
                 group,
                 active_limits,
                 metric,
-                {"variant": cell["variant"], "kinds": cell["kinds"]},
+                {key: cell[key] for key in ("variant", "kinds", "weight_kind")},
                 group_facts,
             )
             for entry in participants["rows"]:
@@ -1216,10 +1259,15 @@ def study_view(
         cost_selection["cost_normalization"] = "healthy_delivery"
     readings = {
         name: {
-            "area" if key == "delivery" else key: entry["value"]
+            "area" if key == "delivery" else key: {
+                **entry["value"],
+                "weight_kind": kind,
+            }
             for key, entry in _variant_values(study.snapshot, {}, rows).items()
         }
-        for name, rows in per_run.items()
+        for name, kinds in per_run.items()
+        if len(kinds) == 1
+        for kind, rows in kinds.items()
     }
     cost = cost_view(study, cost_selection)
     if cost["status"] == "ready":

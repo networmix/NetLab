@@ -105,6 +105,7 @@ _DIMENSIONS = (
     Column("affected", "Affected elements", groupable=False),
 )
 _FAILURE_GROUP = Column("failure_group", "Failure group")
+_WEIGHT_KIND = Column("weight_kind", "Weight type")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _METRICS = tuple(
     Column(key, label, "metric", "max" if key == "p99" else "weighted_mean")
@@ -181,7 +182,7 @@ def _parse_filters(
         row={"label": "Run"},
         healthy={"label": "Healthy"},
         failure_kinds={"label": "Failure"},
-        weight_kind={"label": "Weight type"},
+        weight_kind={"label": _WEIGHT_KIND.label},
         failure_group_alone={"label": "Failure group alone"},
     )
     operators = [
@@ -606,8 +607,9 @@ def _run_rows(
         if "run_index" in row["case_ref"]:
             result.append(row)
         else:
-            by_run[row["row"]].append(row)
-    for name, group in by_run.items():
+            by_run[row["row"], row["weight_kind"]].append(row)
+    by_name = Counter(name for name, _ in by_run)
+    for (name, kind), group in by_run.items():
         first = group[0]
         healthy = next((row for row in group if row["healthy"]), first)
         totals = _summary(
@@ -622,7 +624,7 @@ def _run_rows(
         result.append(
             {
                 **first,
-                "id": name,
+                "id": _key([name, kind]) if by_name[name] > 1 else name,
                 "case_ref": healthy["case_ref"],
                 "offered": healthy["offered"],
                 "weight": totals["weight"],
@@ -659,15 +661,17 @@ def _summary(
         if len(units) != 1:
             output[column.key] = Reading(None, reason="mixed-units")
             continue
+        if (
+            column.aggregate in {"sum", "weighted_mean", "mean_per_run"}
+            and len({row.get("weight_kind") for _, _, row in readings}) > 1
+        ):
+            output[column.key] = Reading(None, reason="mixed-weight-kinds")
+            continue
         unit = next(iter(units))
         values = [amount for _, amount, _ in readings]
         value: Fraction | None
         if column.aggregate == "sum":
-            value = (
-                None
-                if len({row.get("weight_kind") for _, _, row in readings}) > 1
-                else sum(values, Fraction())
-            )
+            value = sum(values, Fraction())
         elif column.aggregate == "max":
             value = max(values)
         elif column.aggregate == "mean":
@@ -675,7 +679,6 @@ def _summary(
         elif column.aggregate == "count":
             value = Fraction(len({row["row"] for _, _, row in readings}))
         elif column.aggregate == "weighted_mean":
-            weight_kinds = {row["weight_kind"] for _, _, row in readings}
             weights: list[Fraction] = [row["weight"].value for _, _, row in readings]
             weight = sum(weights, Fraction())
             value = (
@@ -687,7 +690,7 @@ def _summary(
                     Fraction(),
                 )
                 / weight
-                if len(weight_kinds) == 1 and weight
+                if weight
                 else None
             )
         elif column.aggregate == "mean_per_run":
@@ -1076,8 +1079,15 @@ def table_view(
     measured_bases = (
         [row for row in bases if row["weight"].value] if table == "demands" else bases
     )
-    selected_runs = len({row["row"] for row in measured_bases})
     raw_rows = list(sources)
+    if table != "cost" and (
+        "weight_kind" in failure_dimensions
+        or len({row["weight_kind"] for row in raw_rows}) > 1
+    ):
+        place = next(
+            (i for i, item in enumerate(columns) if item == _WEIGHT), len(columns)
+        )
+        columns = (*columns[:place], _WEIGHT_KIND, *columns[place:])
     if not any(row.get("failed") for row in raw_rows):
         columns = tuple(column for column in columns if column.key != "failed")
     available_columns = [column.view(raw_rows) for column in columns]
@@ -1103,6 +1113,14 @@ def table_view(
         if (group_by or pivot is not None) and item.get("key") in metric_columns
     ]
     pre = [item for item in filters if item not in post]
+    kinds = [item for item in pre if filter_keys([item]) == {"weight_kind"}]
+    if kinds:
+        measured_bases = [
+            row
+            for row in measured_bases
+            if all(_predicate(row, item) for item in kinds)
+        ]
+    selected_runs = len({row["row"] for row in measured_bases})
     rows = [
         row
         for row in raw_rows
@@ -1170,6 +1188,8 @@ def table_view(
         if key not in keys or order not in ("asc", "desc"):
             raise ValueError("Choose a visible column and asc or desc sort")
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
+        if key in {"weight", "hit"}:
+            rows.sort(key=lambda row: row.get("weight_kind", ""))
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
     if format == "csv":
         return _csv(rows, columns, raw_rows, value)

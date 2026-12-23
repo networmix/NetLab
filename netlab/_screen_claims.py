@@ -103,7 +103,17 @@ def apply_value_ratios(
         if key == baseline_key:
             continue
         planned = baseline.keys() & names[key].keys()
-        for column, cell in variant["values"].items():
+        by_kind = variant["values_by_weight_kind"]
+        cells = [
+            (column, cell, kind)
+            for kind, values in by_kind.items()
+            for column, cell in values.items()
+        ] + [
+            (column, cell, None)
+            for column, cell in variant["values"].items()
+            if all(column not in values for values in by_kind.values())
+        ]
+        for column, cell, kind in cells:
             design, before = {}, {}
             for pair in sorted(planned):
                 left = readings.get(names[key][pair], {}).get(column)
@@ -114,6 +124,8 @@ def apply_value_ratios(
                     or left.get("approx") is None
                     or right.get("approx") is None
                     or left["unit"] != right["unit"]
+                    or left.get("weight_kind") != kind
+                    or right.get("weight_kind") != kind
                 ):
                     continue
                 a, b = _amount(left), _amount(right)

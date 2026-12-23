@@ -376,6 +376,116 @@ def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
         assert len(list(csv.reader(StringIO(csv_text)))) == 1
 
 
+def test_legacy_combination_can_hide_exposure_outside_the_selected_failures(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["network"] = {
+        "nodes": {"A": {}, "B": {}, "C": {}},
+        "links": {
+            "left": {"ends": ["A", "C"], "capacity": 10},
+            "right": {"ends": ["C", "B"], "capacity": 10},
+        },
+    }
+    doc["failures"] = {
+        "F": {"links": "left"},
+        "G": {"links": "right"},
+        "H": {"links": ["left", "right"], "any": "all"},
+        "mix": {
+            "modes": [
+                {"weight": 1, "failures": ["F"]},
+                {"weight": 2, "failures": ["F", "G"]},
+                {"weight": 3, "failures": ["H"]},
+            ],
+        },
+    }
+    doc["questions"]["placed"]["failures"] = ["mix"]
+    job = ModelJob("legacy", doc, tmp_path / "legacy.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "completed", run.issues
+    study = ScreenStudy.from_runs([run])
+    query = dict(
+        selection={"question": "placed", "study": "mix"},
+        focus={"variant": "legacy", "kinds": ["F"]},
+    )
+    (known,) = study_view(study, **query)["participants"]["rows"]
+    assert known["exposed"]["exact"] == "1/2"
+    assert known["past_share"]["exact"] == "1/3"
+    (record,) = study.rows
+    legacy = ScreenStudy.from_rows(
+        [
+            replace(
+                record,
+                observations=tuple(
+                    replace(row, cause_weights=None) for row in record.observations
+                ),
+            )
+        ]
+    )
+    (unknown,) = study_view(legacy, **query)["participants"]["rows"]
+    assert known["past"] == unknown["past"]
+    assert unknown["exposed_query"] is None
+    for cell in (
+        unknown["exposed"],
+        unknown["shares"]["exposed"],
+        unknown["past_share"],
+    ):
+        assert cell["reason"] == "cause-weights-unpublished"
+        assert "exact" not in cell
+
+
+def test_study_weights_use_full_selected_weight_and_keep_units_separate(tmp_path):
+    runs = []
+    for seed, iterations in [(1, None), (2, None), (3, 7)]:
+        doc = yaml.safe_load(STATIC)
+        doc.pop("study")
+        if iterations:
+            doc["questions"]["placed"].update(iterations=iterations, seed=seed)
+        job = ModelJob(
+            f"V-{seed}",
+            doc,
+            tmp_path / f"V-{seed}.run.json",
+            workers=1,
+            coordinates={"design": "V", "seed": seed},
+        )
+        run = _publish(job, _run_job(job))
+        assert run.status == "completed", run.issues
+        runs.append(run)
+    study = ScreenStudy.from_runs(runs, report={"axis": "design", "bw_levels": [0.95]})
+    selection = {"question": "placed", "study": "cable"}
+    answer = study_view(study, selection=selection)
+    assert answer["participants"]["focus"]["weight_kind"] == "chance"
+    for kind, raw in [("chance", "2/1"), ("occurrences", "7/1")]:
+        focused = study_view(
+            study, selection=selection, focus={"variant": "V", "weight_kind": kind}
+        )
+        section = focused["participants"]
+        (row,) = section["rows"]
+        assert section["weight"]["exact"] == section["total_weight"]["exact"] == raw
+        assert section["share"]["exact"] == row["shares"]["past"]["exact"] == "1/1"
+        for request in (
+            section["table_query"],
+            row["table_query"],
+            next(
+                series["past"]["table_query"]
+                for series in focused["distribution"]["series"]
+                if series["seed"] is None and series["weight_kind"] == kind
+            ),
+        ):
+            table = table_view(study, **request)
+            assert table["summary"]["weight"]["exact"] == raw
+            assert {entry["weight_kind"] for entry in table["rows"]} == {kind}
+        assert row["members_query"]["focus"]["weight_kind"] == kind
+    (variant,) = answer["variants"]
+    assert variant["values"]["loss"]["value"]["reason"] == "mixed-weight-kinds"
+    assert set(variant["values_by_weight_kind"]) == {"chance", "occurrences"}
+    grouped = table_view(study, selection=selection, group_by=["weight_kind"])
+    assert {row["weight_kind"]: row["weight"]["exact"] for row in grouped["rows"]} == {
+        "chance": "2/1",
+        "occurrences": "7/1",
+    }
+    assert grouped["summary"]["weight"]["reason"] == "mixed-weight-kinds"
+
+
 def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     doc = yaml.safe_load(STATIC)
     doc.pop("study")
