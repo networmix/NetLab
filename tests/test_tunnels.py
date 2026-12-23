@@ -1,0 +1,226 @@
+"""Tunnels that NetGraph places as the controller of a time question."""
+
+import json
+import random
+from fractions import Fraction
+
+import netlab_model as nm
+import pytest
+import yaml
+
+from netlab import TimeSelection, run
+from netlab.cli import _tunnel_lines, main
+from netlab.results import Quantity
+from netlab.views import timeline_view
+from tests.test_loss_line import MODELS
+
+pytest.importorskip("netlab_sim.frontend")
+
+
+def backbone(failure, **question):
+    document = yaml.safe_load((MODELS / "backbone_tunnels.yaml").read_text())
+    document["failures"]["cut"] = {**failure, "effect": "down"}
+    document["questions"]["timed"].update(question)
+    return nm.build_model(document)
+
+
+def answer(model, **options):
+    result = run(model, names="timed", workers=1, **options)
+    assert result["timed"].status == "answered", result["timed"].issues
+    return result, result["timed"].time_studies[0].runs[-1]
+
+
+def lost(timed):
+    return tuple(timed.lost_by_demand[name].amount for name in ("x1", "gold", "bulk"))
+
+
+@pytest.mark.parametrize(
+    ("failure", "volumes"),
+    [
+        # The IGP moves x1 in 20 + 10 + 50. Half of gold is lost until the
+        # cycle that reads at 30000 is in the routers at 31050.
+        ({"links": "P1-E1"}, (10 * 80, 20 * 31050, 0)),
+        # The head takes the tunnel out when its port notices, at 20.
+        ({"links": "R-P1"}, (10 * 80, 20 * 20, 0)),
+        # The one tunnel of bulk is gone, and bulk does not move to gold. All of
+        # gold and x1 want P1-E1 of 35. Gold goes first and is 5 short.
+        (
+            {"links": "R-P2"},
+            (10 * 31030, 20 * 20 + 5 * 31030, 40 * 31050),
+        ),
+        # E1 sends the tunnels' traffic on to E2 from 80. x1 loops between E1 and
+        # P2 until R, which hears at 31, has a new table at 91.
+        ({"links": "E1-X"}, (10 * 91, 40 * 80, 40 * 80)),
+        # The IGP removes E1 at 30, so BGP moves without the controller.
+        ({"nodes": "E1"}, (10 * 80, 40 * 80, 40 * 80)),
+    ],
+    ids=["further on", "at the head", "whole mesh", "external", "egress"],
+)
+def test_what_each_class_loses(failure, volumes):
+    _, timed = answer(backbone(failure))
+    assert lost(timed) == volumes
+    assert timed.status == "converged"
+
+
+@pytest.mark.parametrize(
+    ("phase", "gold"), [(20, 20 * 1070), (15000, 20 * 16050), (30000, 20 * 31050)]
+)
+def test_an_earlier_read_shortens_the_loss(phase, gold):
+    result, timed = answer(backbone({"links": "P1-E1"}, controller_phase=phase))
+    assert lost(timed)[1] == gold
+    line = f"controller: reads every 30000 ms, first at {phase} ms"
+    if phase == 30000:
+        line += ", the longest wait after a failure at 0"
+    assert line in list(_tunnel_lines(timed))
+
+
+def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
+    model = MODELS / "backbone_tunnels.yaml"
+    main(["run", str(model), "--loads", "--output-dir", str(tmp_path)])
+    _, *lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        "timed: lost 621800 Gb/s·ms, stable from 31050 ms",
+        "  gold: lost 621000 Gb/s·ms",
+        "  x1: lost 800 Gb/s·ms",
+        "  controller: reads every 30000 ms, first at 30000 ms, "
+        "the longest wait after a failure at 0",
+        "  0 ms: link P1-E1 broke "
+        "wan/bulk E1 to R over P1-E1, R-P1; "
+        "wan/gold E1 to R over P1-E1, R-P1; "
+        "wan/gold R to E1 over R-P1, P1-E1",
+        "  31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3",
+        "  out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0",
+        "  out P1-E1 from P1 to E1: 800 Gb/s·ms, down, priority 1",
+    ]
+
+
+def test_the_timeline_view_has_the_clock_and_the_tunnels():
+    result, timed = answer(backbone({"links": "P1-E1"}))
+    assert timed.controller == {
+        "period": Quantity(30000, "ms"),
+        "delay": Quantity(1000, "ms"),
+        "phase": Quantity(30000, "ms"),
+    }
+    view = json.loads(json.dumps(timeline_view(result["timed"], 0, 1)))
+    assert view["controller"]["phase"]["exact"] == "30000/1"
+    *down, cycle = [e for e in view["events"] if e["kind"].startswith("tunnel")]
+    assert [event["element"]["tunnel"]["mesh"] for event in down] == [
+        "wan/bulk",
+        "wan/gold",
+        "wan/gold",
+    ]
+    assert (cycle["kind"], cycle["cycle"]) == ("tunnels_installed", 1)
+    assert cycle["read"]["exact"] == "30000/1"
+    gold = cycle["added"][-1]
+    assert (gold["head"], gold["tail"], gold["weight"]) == ("R", "E1", 2)
+    assert [link["link"] for link in gold["links"]] == ["R-P2", "P2-E1"]
+
+
+def test_a_run_without_meshes_has_no_controller():
+    model = nm.read_model(MODELS / "bgp_exits.yaml")
+    _, timed = answer(model)
+    assert timed.controller is None and not list(_tunnel_lines(timed))
+
+
+def small_network(seed):
+    """At most 10 routers and 18 links."""
+    draw = random.Random(seed)
+    count = draw.randint(4, 10)
+    pairs = {(i, draw.randrange(i)) for i in range(1, count)}
+    for _ in range(min(18 - len(pairs), count)):
+        a, b = draw.sample(range(count), 2)
+        pairs.add((max(a, b), min(a, b)))
+    nodes = [f"n{i}" for i in range(count)]
+    links = {
+        f"l{a}-{b}": {
+            "ends": [nodes[a], nodes[b]],
+            "metric": draw.randint(1, 9),
+            "capacity": draw.choice((24, 48, 96, 400)),
+        }
+        for a, b in sorted(pairs)
+    }
+    demands, meshes = {}, {}
+    for priority, mesh in enumerate(("gold", "bulk")):
+        names = [f"{mesh}{i}" for i in range(draw.randint(1, 3))]
+        for name in names:
+            source, destination = draw.sample(nodes, 2)
+            demands[name] = {
+                "source": source,
+                "destination": destination,
+                "rate": draw.randint(5, 50),
+                "priority": priority,
+            }
+        meshes[mesh] = {
+            "demands": names,
+            "count": draw.randint(1, 4),
+            "routing": "centralized_te",
+            "admission": "none",
+        }
+    facts = {
+        "detection_time": 20,
+        "fib_update_time": 50,
+        "local_repair": draw.random() < 0.8,
+        "switchover": False,
+    }
+    placed = {"type": "placement", "demands": "**"}
+    timed = {"type": "loss_over_time", "demands": "**", "horizon": 70000}
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1 / 1024},
+        "network": {"nodes": dict.fromkeys(nodes, {}), "links": links},
+        "rules": [
+            {"nodes": "**", "set": facts},
+            {"links": "**", "set": {"delay": 1}},
+        ],
+        "domains": {
+            "wan": {
+                "nodes": "**",
+                "spf_delay": 10,
+                "controller_delay": 1000,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+                "meshes": meshes,
+            }
+        },
+        "demands": demands,
+        "failures": {"cut": {"links": draw.choice(sorted(links)), "effect": "down"}},
+        "questions": {
+            "before": placed,
+            "between": {**placed, "failures": "cut", "forwarding": {"from": "before"}},
+            "after": {**placed, "failures": "cut"},
+            "timed": {**timed, "outages": [{"failures": "cut", "start": 1000}]},
+        },
+    }
+
+
+def test_the_settled_delivery_is_what_netgraph_answers():
+    """Before the failure, on the tunnels that it broke and after the cycle.
+
+    Tunnels carry all the traffic here. An IGP that has moved its own traffic
+    by the second instant is not what a static question on old tables computes.
+    Sim and NetGraph give the odd units of an equal split to different tunnels,
+    so rates may differ by a few units of 1/1024.
+    """
+    lossy = moved = 0
+    for seed in range(40):
+        result = run(
+            nm.build_model(small_network(seed)),
+            workers=1,
+            time_outputs=TimeSelection(delivery=True),
+        )
+        (timed,) = result["timed"].time_studies[0].runs
+        totals = []
+        for name, instant in (("before", 500), ("between", 20000), ("after", 60000)):
+            simulated = {
+                row.demand: row.delivered.amount
+                for row in timed.delivery
+                if row.interval[0].amount <= instant < row.interval[1].amount
+            }
+            delivered = result[name].cases[-1].delivered
+            assert simulated.keys() == delivered.keys()
+            for demand, rate in delivered.items():
+                apart = abs(simulated[demand] - rate.amount)
+                assert apart <= Fraction(1, 100), (seed, name, demand)
+            totals.append(sum(rate.amount for rate in delivered.values()))
+        before, between, after = totals
+        lossy += between < before
+        moved += between != after
+    assert lossy > 10 and moved > 10

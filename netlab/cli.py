@@ -9,6 +9,7 @@ import math
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
     from .results import Case, Delay, Issue, Outcome, Run, TimeRun
 
 _RECIPE_SUFFIXES = (".recipe.yaml", ".recipe.yml")
+_ROWS = 5
+"""The most demands, and the most tunnel events, that follow an answer line."""
 
 
 class _Usage(Exception):
@@ -260,6 +263,55 @@ def _loss_places(run: TimeRun) -> Iterator[str]:
         yield "{count} more not shown: {volume}".format_map(loss["rest"])
 
 
+def _tunnel_text(tunnel: Mapping[str, Any]) -> str:
+    path = ", ".join(link["link"] for link in tunnel["links"])
+    return f"{tunnel['mesh']} {tunnel['head']} to {tunnel['tail']} over {path}"
+
+
+def _tunnel_lines(run: TimeRun) -> Iterator[str]:
+    """Tell what each demand lost and what happened to the tunnels, cycle by cycle."""
+    from .views import _number
+
+    clock = run.controller
+    if clock is None:
+        return
+    unit = run.time_unit
+    lost = sorted(run.lost_by_demand.items(), key=lambda row: -row[1].amount)
+    lost = [(name, volume.amount) for name, volume in lost if volume.amount]
+    for name, volume in lost[:_ROWS]:
+        yield f"{name}: lost {_number(volume)} {run.rate_unit}·{unit}"
+    if rest := lost[_ROWS:]:
+        volume = _number(sum((volume for _, volume in rest), Fraction(0)))
+        yield f"{len(rest)} more demands: lost {volume} {run.rate_unit}·{unit}"
+    period, phase = clock["period"].amount, clock["phase"].amount
+    wait = ", the longest wait after a failure at 0" if phase == period else ""
+    yield (
+        f"controller: reads every {_number(period)} {unit}, "
+        f"first at {_number(phase)} {unit}{wait}"
+    )
+    steps: dict[tuple[str, str], list[str]] = {}
+    for event in run.events:
+        at = f"{_number(event['instant'].amount)} {unit}: "
+        if event["kind"] == "tunnel_down":
+            tunnels = steps.setdefault((at, _element_text(event["cause"])), [])
+            tunnels.append(_tunnel_text(event["element"]["tunnel"]))
+        elif event["kind"] == "tunnels_installed":
+            text = (
+                f"cycle {event['cycle']} of {event['element']['domain']}, read at "
+                f"{_number(event['read'].amount)} {unit}, removed "
+                f"{len(event['removed'])} tunnels and added {len(event['added'])}"
+            )
+            steps[at, text] = []
+    for (at, text), tunnels in list(steps.items())[:_ROWS]:
+        if tunnels:
+            text += f" broke {'; '.join(tunnels[:_ROWS])}"
+        if len(tunnels) > _ROWS:
+            text += f" and {len(tunnels) - _ROWS} more"
+        yield at + text
+    if len(steps) > _ROWS:
+        yield f"{len(steps) - _ROWS} more tunnel events not shown"
+
+
 def _answer_line(result: Run, name: str) -> str | None:
     """Render a checked placement verdict, scale or loss over time in one line."""
     from .metrics.model import worst_scale_case
@@ -410,7 +462,9 @@ def _show_jobs(
                 print(f"{prefix}{name}: {line}")
                 if outcome.type == "loss_over_time":
                     run, _ = _shown_run(outcome)
-                    for place in _loss_places(run) if run else ():
+                    for place in (
+                        (*_tunnel_lines(run), *_loss_places(run)) if run else ()
+                    ):
                         print(f"  {place}")
     if unsuccessful:
         raise SystemExit(1)

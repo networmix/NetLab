@@ -1136,6 +1136,7 @@ def timeline_view(
             "lost",
             "convergence",
         ),
+        "controller": json_value(run.controller),
         "delivery": _reading("not_requested")
         if delivery is None
         else {
@@ -1175,7 +1176,17 @@ def timeline_view(
         "events": [
             {
                 **_items(
-                    event, "kind", "instant", "position", "element", "cause", "change"
+                    event,
+                    "kind",
+                    "instant",
+                    "position",
+                    "element",
+                    "cause",
+                    "change",
+                    "cycle",
+                    "read",
+                    "removed",
+                    "added",
                 ),
                 **(
                     {"reason": _time_reason(event["reason"], rate_unit)}

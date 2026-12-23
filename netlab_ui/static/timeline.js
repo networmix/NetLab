@@ -11,6 +11,8 @@ const eventNames = {
   task_start: "Maintenance starts",
   task_wait: "Maintenance waits",
   task_end: "Maintenance ends",
+  tunnel_down: "Tunnel breaks",
+  tunnels_installed: "Controller cycle installed",
 };
 
 const instantText = quantity => quantity ? `${timeText(quantity)} ${quantity.unit}` : exactText(quantity);
@@ -32,6 +34,11 @@ function taskText(task) {
   const [maintenance, kind, target] = task;
   const name = { nodes: "node", links: "link", edges: "direction" }[kind] ?? kind;
   return `${maintenance} · ${name} ${evidenceText(target)}`;
+}
+
+function tunnelText({ mesh, head, tail, links, weight }) {
+  const path = links.map(({ link }) => link).join(", ");
+  return `${mesh} · ${head} to ${tail} over ${path}${weight === 1 ? "" : ` · weight ${weight}`}`;
 }
 
 const evidenceFacts = value => Object.entries(value).map(([field, item]) => [words(field), evidenceText(item)]);
@@ -95,7 +102,9 @@ function eventDetails(event) {
   if (event.position != null) entries.push(["Position", String(event.position)]);
   if (event.element != null) {
     const task = event.element.task;
-    entries.push(task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
+    const { tunnel } = event.element;
+    entries.push(tunnel != null ? ["Tunnel", tunnelText(tunnel)]
+      : task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
   }
   if (event.cause && typeof event.cause === "object" && !Array.isArray(event.cause)) {
     const { cause, interval, ...context } = event.cause;
@@ -105,6 +114,10 @@ function eventDetails(event) {
     entries.push(...evidenceFacts(context));
   } else if (event.cause != null) {
     entries.push(["Cause", evidenceText(event.cause)]);
+  }
+  if (event.cycle != null) entries.push(["Cycle", String(event.cycle)], ["Read at", exactText(event.read)]);
+  for (const field of ["removed", "added"]) {
+    if (event[field] != null) entries.push([words(field), event[field].map(tunnelText).join("; ") || "None"]);
   }
   for (const [effect, group] of Object.entries(event.change ?? {})) {
     if (effect === "drained" && group && typeof group === "object") {
@@ -307,6 +320,11 @@ function timelineView(view, study, signal, { confirmed, link, place, runName, re
     ...(view.convergence == null ? [] : [["Certified stable from", instantText(view.convergence)]]),
     [words(view.weight_kind), exactText(view.weight)],
   ];
+  if (view.controller != null) {
+    const { period, phase } = view.controller;
+    const worst = period.exact === phase.exact ? ", the longest wait after a failure at 0" : "";
+    overview.push(["Controller", `Reads every ${exactText(period)}, first at ${exactText(phase)}${worst}`]);
+  }
   if (view.complete === false) overview.push(["Coverage", "Partial window"]);
   if (ref.control) overview.push(["Realization", "Control"]);
   if (ref.occurrence != null) overview.push(["Occurrence", String(ref.occurrence)]);

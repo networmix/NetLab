@@ -1219,6 +1219,35 @@ class TimeRun:
         )
 
     @property
+    def lost_by_demand(self) -> Mapping[str, Quantity]:
+        """Each demand's loss over the covered period, all its expansions together."""
+        run = self._row["run"]
+        volumes: dict[str, Fraction] = {}
+        for leaf in self._row["loss"]:
+            if leaf["period"] == run["covered"]:
+                name = leaf["leaf"]["demand"]
+                volumes[name] = volumes.get(name, Fraction(0)) + Fraction(
+                    leaf["volume"]
+                )
+        unit = (run["rate_unit"], run["time_unit"])
+        return {name: Quantity(volume, unit) for name, volume in volumes.items()}
+
+    @property
+    def controller(self) -> Mapping[str, Quantity] | None:
+        """The clock of the controller of tunnels, or None for a run without meshes.
+
+        ``period`` is the time between its reads, ``phase`` the first read after
+        zero and ``delay`` the time until routers have the answer.
+        """
+        clock = self._row["run"].get("controller")
+        if clock is None:
+            return None
+        return {
+            name: Quantity(Fraction(value), self.time_unit)
+            for name, value in clock.items()
+        }
+
+    @property
     def convergence(self) -> Quantity | None:
         start = self._row["convergence"].get("start")
         return (
@@ -1294,6 +1323,8 @@ class TimeRun:
             cause = event.get("cause")
             if isinstance(cause, dict) and "interval" in cause:
                 cause["interval"] = _period(cause["interval"], unit)
+            if "read" in event:
+                event["read"] = Quantity(Fraction(source["read"]), unit)
             events.append(event)
         return tuple(events)
 
