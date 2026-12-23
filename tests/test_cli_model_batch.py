@@ -384,8 +384,9 @@ def test_cli_guide_run_examples(tmp_path):
     run = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)[0]
     # These examples are followed by the lines they print.
     shown = re.findall(r"```bash\n([^`]*)```\n\n```text\n(.*?)```", examples, re.DOTALL)
-    assert len(shown) == 2
+    assert len(shown) == 5
     shutil.copytree(DIAMOND.parent, tmp_path / "tests/data/models")
+    shutil.copytree(ROOT / "docs/examples", tmp_path / "docs/examples")
     out = tmp_path / "build/cli/records"
     for script, output in ((run, None), *shown):
         result = _shell(tmp_path, script)
@@ -405,7 +406,8 @@ def test_cli_guide_run_examples(tmp_path):
 
 def test_cli_guide_build_example_runs_on_its_own(tmp_path):
     examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
-    *_, build = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)
+    guide = examples.split("## Build and run generated models\n", 1)[1]
+    build = re.findall(r"```bash\n(.*?)```", guide, re.DOTALL)[0]
     fixture = tmp_path / DIAMOND.relative_to(ROOT)
     fixture.parent.mkdir(parents=True)
     shutil.copyfile(DIAMOND, fixture)

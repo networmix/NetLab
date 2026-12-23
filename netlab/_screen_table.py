@@ -11,6 +11,7 @@ from hashlib import sha256
 from io import StringIO
 from statistics import median
 from typing import Any
+from urllib.parse import unquote
 
 from ._screen_data import (
     DISPLAY,
@@ -21,10 +22,17 @@ from ._screen_data import (
     demand_address,
     demand_units,
 )
+from ._screen_groups import (
+    attribution_weights,
+    caption,
+    cause_label,
+    combination_groups,
+)
 from ._screen_study import (
     OPERATORS,
     ScreenConflict,
     ScreenStudy,
+    _group_facts,
     _key,
     screen_title,
     variant_label,
@@ -97,7 +105,10 @@ _DIMENSIONS = (
     Column("case", "Case", groupable=False),
     Column("affected", "Affected elements", groupable=False),
 )
+_FAILURE_GROUP = Column("failure_group", "Failure group")
+_WEIGHT_KIND = Column("weight_kind", "Weight type")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
+_WEIGHT_COLUMNS = {"weight", "hit"}
 _METRICS = tuple(
     Column(key, label, "metric", "max" if key == "p99" else "weighted_mean")
     for key, label in METRICS.items()
@@ -173,7 +184,8 @@ def _parse_filters(
         row={"label": "Run"},
         healthy={"label": "Healthy"},
         failure_kinds={"label": "Failure"},
-        weight_kind={"label": "Weight type"},
+        weight_kind={"label": _WEIGHT_KIND.label},
+        failure_group_alone={"label": "Failure group alone"},
     )
     operators = [
         ("<=", "le"),
@@ -282,6 +294,55 @@ def _operator_text(op: str, value: str) -> str:
     return f"{mark[op]} {value}".strip()
 
 
+def _group_labels(rows: Sequence[Object], facts: Object) -> dict[str, str]:
+    labels = {
+        key: label for row in rows for key, label in row["_failure_groups"].items()
+    }
+    labels.update({key: caption(facts[key]) for key in labels.keys() & facts.keys()})
+    counts = Counter(labels.values())
+    for key, label in labels.items():
+        if counts[label] == 1 or key not in facts:
+            continue
+        members = facts[key]["members"]
+        links = {
+            element["link"]
+            for member in members.values()
+            if isinstance(element := member["cause"]["element"], dict)
+            and "link" in element
+        }
+        if len(links) == 1:
+            labels[key] = f"{label} · {unquote(next(iter(links)))}"
+    return labels
+
+
+def _label_group_filters(filters: Sequence[Object], names: Mapping[str, str]) -> None:
+    for item in filters:
+        if "any" in item:
+            _label_group_filters(item["any"], names)
+            item["text"] = " or ".join(part["text"] for part in item["any"])
+        elif item.get("key") == "failure_group" and isinstance(
+            value := item["value"], str
+        ):
+            if value in names:
+                item["text"] = _operator_text(item["op"], names[value])
+            elif item["op"] == "contains":
+                exact = [
+                    label
+                    for label in names.values()
+                    if label.casefold() == value.casefold()
+                ]
+                if len(exact) == 1:
+                    item.update(op="eq", value=exact[0])
+
+
+def _names_group(expression: Mapping[str, Any], key: str, label: str) -> bool:
+    """Whether a filter means a group, by its key, its label or a part of it."""
+    value = expression["value"]
+    if expression["op"] == "contains":
+        return value.casefold() in label.casefold()
+    return value in (key, label)
+
+
 def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
     if "any" in expression:
         return any(_predicate(row, clause) for clause in expression["any"])
@@ -289,6 +350,16 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
     if key not in row:
         return False
     actual = row[key]
+    if key == "failure_group":
+        if op not in {"eq", "ne", "contains"}:
+            raise ValueError("Choose =, ≠ or a substring for a failure group")
+        groups = row["_failure_groups"]
+        has_group = (
+            any(_names_group(expression, *group) for group in groups.items())
+            if isinstance(expected, str)
+            else (expected is None and not groups)
+        )
+        return has_group if op != "ne" else not has_group
     if op == "contains":
         return (
             isinstance(actual, str)
@@ -319,7 +390,8 @@ def _special_filters(filters: Sequence[Object]) -> bool:
     return any(
         "any" in item
         and _special_filters(item["any"])
-        or item.get("key") in {"kind", "failure_kinds"}
+        or item.get("key")
+        in {"kind", "failure_kinds", "failure_group", "failure_group_alone"}
         for item in filters
     )
 
@@ -338,7 +410,12 @@ def _affected(causes: Sequence[Object]) -> list[str]:
 
 
 def _base_rows(
-    study: ScreenStudy, selection: Object, table: str, *, split: bool
+    study: ScreenStudy,
+    selection: Object,
+    table: str,
+    *,
+    split: bool,
+    grouped_failures: bool,
 ) -> Iterable[Object]:
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
@@ -360,10 +437,9 @@ def _base_rows(
             healthy=observation.healthy,
             weight_kind=observation.weight_kind,
             weight=Reading(observation.weight),
+            coordinates=dict(row.coordinates),
         )
-        base.update(row.coordinates)
         base["_has_loads"] = observation.has_loads
-        base["variant"] = variant
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
         base["kind"] = (
@@ -389,20 +465,35 @@ def _base_rows(
         if not split:
             yield base
             continue
-        if observation.cause_weights is None:
+        if grouped_failures:
+            base.update(
+                failure_group=None, _failure_groups={}, failure_group_alone=None
+            )
+        weights = attribution_weights(observation)
+        if weights is None:
             yield {**base, "kind": "Cause not recorded", "failure_kinds": None}
             continue
-        if not observation.cause_weights:
+        if not weights:
             yield {**base, "failure_kinds": []}
             continue
-        for indices, weight in observation.cause_weights:
+        for indices, weight in weights:
             causes = [observation.causes[index] for index in indices]
             kinds = sorted({cause["failure"] for cause in causes})
+            group_fields: Object = {}
+            if grouped_failures:
+                combination = combination_groups(observation, indices)
+                group_fields = {
+                    "_failure_groups": {
+                        key: cause_label(cause) for key, cause in combination.items()
+                    },
+                    "failure_group_alone": len(combination) == 1
+                    if combination
+                    else None,
+                }
             yield {
                 **base,
-                "id": _key([*address, indices])
-                if len(observation.cause_weights) > 1
-                else row_id,
+                **group_fields,
+                "id": _key([*address, indices]) if len(weights) > 1 else row_id,
                 "failure_kinds": kinds,
                 "kind": " + ".join(kinds) or "No failure",
                 "affected": _affected(causes),
@@ -558,8 +649,9 @@ def _run_rows(
         if "run_index" in row["case_ref"]:
             result.append(row)
         else:
-            by_run[row["row"]].append(row)
-    for name, group in by_run.items():
+            by_run[row["row"], row["weight_kind"]].append(row)
+    by_name = Counter(name for name, _ in by_run)
+    for (name, kind), group in by_run.items():
         first = group[0]
         healthy = next((row for row in group if row["healthy"]), first)
         totals = _summary(
@@ -574,7 +666,7 @@ def _run_rows(
         result.append(
             {
                 **first,
-                "id": name,
+                "id": _key([name, kind]) if by_name[name] > 1 else name,
                 "case_ref": healthy["case_ref"],
                 "offered": healthy["offered"],
                 "weight": totals["weight"],
@@ -611,15 +703,17 @@ def _summary(
         if len(units) != 1:
             output[column.key] = Reading(None, reason="mixed-units")
             continue
+        if (
+            column.aggregate in {"sum", "weighted_mean", "mean_per_run"}
+            and len({row.get("weight_kind") for _, _, row in readings}) > 1
+        ):
+            output[column.key] = Reading(None, reason="mixed-weight-kinds")
+            continue
         unit = next(iter(units))
         values = [amount for _, amount, _ in readings]
         value: Fraction | None
         if column.aggregate == "sum":
-            value = (
-                None
-                if len({row.get("weight_kind") for _, _, row in readings}) > 1
-                else sum(values, Fraction())
-            )
+            value = sum(values, Fraction())
         elif column.aggregate == "max":
             value = max(values)
         elif column.aggregate == "mean":
@@ -627,7 +721,6 @@ def _summary(
         elif column.aggregate == "count":
             value = Fraction(len({row["row"] for _, _, row in readings}))
         elif column.aggregate == "weighted_mean":
-            weight_kinds = {row["weight_kind"] for _, _, row in readings}
             weights: list[Fraction] = [row["weight"].value for _, _, row in readings]
             weight = sum(weights, Fraction())
             value = (
@@ -639,7 +732,7 @@ def _summary(
                     Fraction(),
                 )
                 / weight
-                if len(weight_kinds) == 1 and weight
+                if weight
                 else None
             )
         elif column.aggregate == "mean_per_run":
@@ -672,11 +765,16 @@ def _wire(row: Mapping[str, Any]) -> Object:
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key != "_has_loads"
+        if key not in {"_has_loads", "_failure_groups", "failure_group_alone"}
     }
     if "variant" in row:
         result["variant_label"] = variant_label(row["variant"])
     return result
+
+
+def _weight_kind(rows: Sequence[Object]) -> str | None:
+    kinds = {row.get("weight_kind") for row in rows}
+    return next(iter(kinds)) if len(kinds) == 1 else None
 
 
 def _aggregate(
@@ -704,6 +802,7 @@ def _aggregate(
     run_dimensions = dimensions - {
         "demand",
         "kind",
+        "failure_group",
         "case",
         "link",
         "scope",
@@ -723,8 +822,15 @@ def _aggregate(
 
     def prefix(key: str, group: list[Object]) -> Object:
         values = {field: group[0].get(field) for field in group_by}
+        kind = _weight_kind(group)
         return {
+            **({"weight_kind": kind} if kind is not None else {}),
             **values,
+            **(
+                {"failure_group_label": group[0].get("failure_group_label")}
+                if "failure_group" in group_by
+                else {}
+            ),
             "id": key,
             "table_query": {
                 **query,
@@ -759,6 +865,11 @@ def _aggregate(
             matched,
         )
     categories = {_key(row.get(pivot)): row.get(pivot) for row in rows}
+    labels = (
+        {row.get("failure_group"): row.get("failure_group_label") for row in rows}
+        if pivot == "failure_group"
+        else {}
+    )
     metric = next(
         (col for col in columns if col.kind == "metric" and col.key == value), None
     )
@@ -767,7 +878,7 @@ def _aggregate(
     pivot_columns = [
         Column(
             f"{metric.key}:{key}",
-            f"{metric.label} · {variant_label(category)}",
+            f"{metric.label} · {labels.get(category) or variant_label(category)}",
             "metric",
             metric.aggregate,
             metric.display or DISPLAY.get(metric.key, "number"),
@@ -786,7 +897,14 @@ def _aggregate(
             )[metric.key]
             for category, category_rows in by_pivot.items()
         }
-        result.append({**prefix(key, group), **values})
+        row = {**prefix(key, group), **values}
+        if metric.key in _WEIGHT_COLUMNS:
+            row["weight_kinds"] = {
+                f"{metric.key}:{category}": kind
+                for category, category_rows in by_pivot.items()
+                if (kind := _weight_kind(category_rows)) is not None
+            }
+        result.append(row)
 
     return result, (*[c for c in columns if c.key in group_by], *pivot_columns), matched
 
@@ -832,12 +950,21 @@ def _csv(
             if unit is not None
             else ""
         )
-        headings.append(column.key + suffix)
+        heading = (
+            column.label
+            if column.pivot and column.pivot["key"] == "failure_group"
+            else column.key
+        )
+        headings.append(heading + suffix)
     writer.writerow(headings)
     for row in rows:
         values = []
         for column in columns:
-            value = row.get(column.key)
+            value = (
+                row.get("failure_group_label") or row.get(column.key)
+                if column.key == "failure_group"
+                else row.get(column.key)
+            )
             if isinstance(value, Reading):
                 value = _csv_number(value.value)
             if isinstance(value, (list, dict)):
@@ -934,6 +1061,25 @@ def table_view(
     if format not in {"json", "csv"}:
         raise ValueError("Use JSON or CSV table format")
     columns = _COLUMNS[table]
+    failure_dimensions = {*group_by, pivot}
+
+    def filter_keys(items: Sequence[Object]) -> set[str]:
+        return {
+            key
+            for item in items
+            for key in (
+                filter_keys(item["any"]) if "any" in item else {item.get("key")}
+            )
+            if isinstance(key, str)
+        }
+
+    group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
+    grouped_failures = "failure_group" in failure_dimensions or bool(group_filters)
+    if table in {"runs", "cases"}:
+        place = 1 + max(
+            i for i, item in enumerate(columns) if item.key in {"seed", "kind"}
+        )
+        columns = (*columns[:place], _FAILURE_GROUP, *columns[place:])
     if axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
@@ -943,11 +1089,16 @@ def table_view(
         )
     split = (
         table == "cases"
+        or grouped_failures
         or "kind" in group_by
         or pivot == "kind"
         or _special_filters(filters)
     )
-    bases = list(_base_rows(study, selection, table, split=split))
+    bases = list(
+        _base_rows(
+            study, selection, table, split=split, grouped_failures=grouped_failures
+        )
+    )
     published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
@@ -986,19 +1137,35 @@ def table_view(
         from ._screen_cost import cost_rows
 
         sources = cost_rows(study, selection)
-    elif table == "runs":
+    elif table == "runs" and not grouped_failures:
         sources = _run_rows(bases, study, selection)
     else:
         sources = iter(bases)
     measured_bases = (
         [row for row in bases if row["weight"].value] if table == "demands" else bases
     )
-    selected_runs = len({row["row"] for row in measured_bases})
     raw_rows = list(sources)
+    if table != "cost" and (
+        "weight_kind" in failure_dimensions
+        or len({row["weight_kind"] for row in raw_rows}) > 1
+    ):
+        place = next(
+            (i for i, item in enumerate(columns) if item == _WEIGHT), len(columns)
+        )
+        columns = (*columns[:place], _WEIGHT_KIND, *columns[place:])
     if not any(row.get("failed") for row in raw_rows):
         columns = tuple(column for column in columns if column.key != "failed")
     available_columns = [column.view(raw_rows) for column in columns]
     filters = _parse_filters(filters, available_columns)
+    if not grouped_failures:
+        columns = tuple(column for column in columns if column.key != "failure_group")
+    if grouped_failures:
+        observations = [entry for _, _, _, entry in study.select(selection, axis)]
+        names = _group_labels(raw_rows, _group_facts(study, observations))
+        for entry in raw_rows:
+            groups = entry["_failure_groups"]
+            groups.update({key: names[key] for key in groups})
+        _label_group_filters(filters, names)
     metric_columns = {column.key for column in columns if column.kind == "metric"}
     post = [
         item
@@ -1006,6 +1173,14 @@ def table_view(
         if (group_by or pivot is not None) and item.get("key") in metric_columns
     ]
     pre = [item for item in filters if item not in post]
+    kinds = [item for item in pre if filter_keys([item]) == {"weight_kind"}]
+    if kinds:
+        measured_bases = [
+            row
+            for row in measured_bases
+            if all(_predicate(row, item) for item in kinds)
+        ]
+    selected_runs = len({row["row"] for row in measured_bases})
     rows = [
         row
         for row in raw_rows
@@ -1018,6 +1193,35 @@ def table_view(
     )
     source_columns = columns
     matched = rows
+    chosen = [
+        item
+        for item in pre
+        if item.get("key") == "failure_group"
+        and item["op"] in {"eq", "contains"}
+        and isinstance(item["value"], str)
+    ]
+
+    def groups_of(entry: Object) -> list[tuple[str, str]]:
+        """The groups of a combination that the filters mean."""
+        return [
+            group
+            for group in entry["_failure_groups"].items()
+            if all(_names_group(item, *group) for item in chosen)
+        ]
+
+    if "failure_group" in failure_dimensions:
+        rows = [
+            {**entry, "failure_group": key, "failure_group_label": label}
+            for entry in rows
+            for key, label in (groups_of(entry) or [(None, None)])
+        ]
+    elif chosen:
+        rows = [
+            {**entry, "failure_group": found[0][0], "failure_group_label": found[0][1]}
+            if len(found := groups_of(entry)) == 1
+            else entry
+            for entry in rows
+        ]
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
     if load_ref is not None:
         query["load_ref"] = load_ref
@@ -1028,6 +1232,8 @@ def table_view(
         rows, columns, matched = _aggregate(
             rows, columns, group_by, pivot, value, measured_bases, query, post
         )
+        if "failure_group" in failure_dimensions:
+            matched = list({entry["id"]: entry for entry in matched}.values())
     elif (
         not sort
         and table == "runs"
@@ -1036,12 +1242,16 @@ def table_view(
     ):
         sort = ({"key": "loss", "order": "desc"},)
     rows.sort(key=lambda row: row["id"])
-    keys = {column.key for column in columns}
+    by_key = {column.key: column for column in columns}
     for item in reversed(sort):
         key, order = item["key"], item.get("order", "asc")
-        if key not in keys or order not in ("asc", "desc"):
+        if key not in by_key or order not in ("asc", "desc"):
             raise ValueError("Choose a visible column and asc or desc sort")
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
+        if key in _WEIGHT_COLUMNS:
+            rows.sort(key=lambda row: row.get("weight_kind") or "")
+        elif by_key[key].pivot is not None and value in _WEIGHT_COLUMNS:
+            rows.sort(key=lambda row: row.get("weight_kinds", {}).get(key, ""))
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
     if format == "csv":
         return _csv(rows, columns, raw_rows, value)

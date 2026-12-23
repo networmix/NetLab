@@ -71,12 +71,16 @@
 .tables-missing summary { font-weight: 640; }
 .tables-missing ul { margin: 4px 0 0; padding-inline-start: 20px; }
 .study-claims { margin: 10px 0 0; padding: 0; list-style: none; }
+.study-claims summary { cursor: pointer; }
 .study-details { margin-block-start: 22px; }
 .study-details summary { cursor: pointer; }
 .study-details code { overflow-wrap: anywhere; }
 .study-swatch { display: inline-block; inline-size: 18px; margin-inline-end: 8px; border-block-start: 3px solid var(--series); vertical-align: middle; }
-.study-variant { padding: 0; border: 0; background: none; font-weight: inherit; text-align: start; }
-.study-variant:hover { text-decoration: underline; }
+.study-variant, .study-group { padding: 0; border: 0; background: none; font-weight: inherit; text-align: start; }
+.study-group { color: var(--accent); }
+.study-group::before { content: "▸ " / ""; }
+.study-group[aria-expanded="true"]::before { content: "▾ " / ""; }
+:is(.study-variant, .study-group):hover { text-decoration: underline; }
 .study-pair { display: grid; grid-template-columns: minmax(0, 640px) minmax(320px, 1fr); gap: 36px; margin-block-start: 24px; align-items: start; }
 .study-pair > :only-child { grid-column: 1 / -1; }
 .study-pair h2 { line-height: 30px; }
@@ -84,10 +88,14 @@
 .study-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
 .study-kinds { margin-block-start: 8px; table-layout: fixed; }
 .study-kinds tr > :first-child { inline-size: 26%; }
+.study-kinds thead th { overflow-wrap: anywhere; }
 .study-cell { inline-size: 100%; padding: 0; border: 0; background: none; text-align: end; }
 .study-kinds tbody td[aria-current] { box-shadow: inset 0 0 0 2px var(--select); background: none; }
 .study-involved { margin-block-start: 22px; }
 .study-involved .action { margin-block-start: 10px; }
+.screen-table .screen-inside td { text-align: start; }
+.screen-inside li { break-inside: avoid; }
+.screen-inside ul { columns: 26em; margin: 0; padding-inline-start: 16px; list-style: none; color: var(--muted); }
 
 .curve { display: block; inline-size: 100%; block-size: auto; touch-action: none; cursor: ew-resize; }
 .curve:focus-visible { outline-offset: -2px; }

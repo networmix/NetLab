@@ -8,19 +8,28 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const weights = {
-  occurrences: { share: "Share of draws", many: "draws", display: "number" },
-  chance: { share: "Probability", many: "of the probability", display: "percent" },
+  occurrences: { share: "Share of draws", many: "draws", mean: "by draws", display: "number" },
+  chance: { share: "Probability", many: "of the probability", mean: "by probability", display: "percent" },
 };
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
 const firstRows = 8;
+const membersListed = 50;
+// The rows behind the numbers of a group of failures.
+const queries = { past: "table_query", alone: "alone_query", with_others: "with_others_query", past_share: "exposed_query" };
 
 export function mount(outlet, context) {
   const tables = element("a", { class: "action" }, "Tables");
   let everyParticipant;
+  // The failed elements of the group that is unfolded, with the answer they belong to, and what the whole group is,
+  // with the records it is read from.
+  let members;
+  let whole;
+  // What the screen shows now.
+  let drawn;
 
   async function update(state, signal) {
-    const { variant, ...choice } = state;
+    const { variant, group, ...choice } = state;
     const answer = await context.request("study", { selection: {}, ...choice }, signal);
     if (answer.open_case) {
       context.go("case", { snapshot: answer.snapshot, ref: answer.open_case }, { replace: true });
@@ -28,8 +37,43 @@ export function mount(outlet, context) {
     }
     context.crumbs(answer.title);
     tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
+    const unfolded = answer.participants.rows?.find(row => row.key === group);
+    const of = unfolded && JSON.stringify([answer.snapshot, unfolded.members_query]);
+    if (members?.of !== of) {
+      const page = unfolded && await context.request("study", listed(unfolded), signal).catch(error => {
+        // The records of a growing answer changed meanwhile. The next update has the current ones.
+        if (!answer.progress.running || error.code !== "conflict") throw error;
+      });
+      if (unfolded && !page) return;
+      members = unfolded && { of, ...page.failure_members };
+    }
+    const { snapshot, ...query } = unfolded?.composition_query ?? {};
+    const records = unfolded && JSON.stringify([rowsOf(answer).key, query]);
+    if (whole?.records !== records) {
+      whole?.reading.abort();
+      whole = undefined;
+    }
+    drawn = { state, answer };
     draw(state, answer);
+    if (unfolded && !whole) compose(unfolded.composition_query, records);
   }
+
+  const rowsOf = ({ variants, participants }) => variants.find(item => same(item.key, participants.focus.variant)).rows;
+
+  // The whole group is read from the records, which can take a while, so the screen does not wait for it. The reading
+  // outlives the updates of a growing answer until the records of the variant change.
+  async function compose(query, records) {
+    const current = whole = { records, reading: new AbortController() };
+    const signal = AbortSignal.any([context.signal, current.reading.signal]);
+    const added = await context.more("study", query, signal);
+    if (signal.aborted) return;
+    current.note = added?.failure_composition.note;
+    // Without an answer the next update asks again.
+    if (!added) current.records = undefined;
+    draw(drawn.state, drawn.answer);
+  }
+
+  const listed = ({ members_query: query }, cursor) => ({ ...query, page: { ...query.page, limit: membersListed, cursor } });
 
   function draw(state, answer) {
     const { variants, distribution, participants } = answer;
@@ -47,11 +91,20 @@ export function mount(outlet, context) {
         element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
   }
 
-  // What the author claimed of this study, with the verdict the answer gives.
+  // What the author claimed of this study, with the verdict the answer gives. Claims with the same verdict for
+  // the same reason are one line that unfolds.
   function claims(answer) {
     if (!answer.claims.length) return "";
-    return element("ul", { class: "study-claims", "aria-label": "Claims" },
-      ...answer.claims.map(item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`)));
+    const lines = new Map();
+    for (const item of answer.claims) {
+      const key = JSON.stringify([item.conclusion, item.reason]);
+      lines.set(key, [...lines.get(key) ?? [], item]);
+    }
+    const line = item => element("li", {}, element("strong", {}, item.name), ` ${item.text}`);
+    return element("ul", { class: "study-claims", "aria-label": "Claims" }, ...[...lines].map(([key, items]) => items.length === 1
+      ? line(items[0]) : element("li", {}, element("details", {}, element("summary", { "data-focus": `claims:${key}` },
+        element("strong", {}, `${items.length} claims`), ` ${[items[0].conclusion, items[0].reason].filter(Boolean).join(" · ")}`),
+      element("ul", {}, ...items.map(line))))));
   }
 
   // The question, the filters by an axis of a large study and nothing where there is nothing to choose.
@@ -83,7 +136,7 @@ export function mount(outlet, context) {
     const { ready, total, running } = answer.progress;
     const parts = [];
     if (ready < total) {
-      parts.push(element("p", { role: "status" }, `${ready} of ${total} rows ready${running ? ", the rest are being computed" : ""}`));
+      parts.push(element("p", { role: "status" }, `${ready} of ${total} rows ready${running ? " so far" : ""}`));
     }
     for (const [key, one, many] of [["issues", "problem", "problems"], ["warnings", "warning", "warnings"]]) {
       const found = variants.filter(item => item[key].length);
@@ -105,12 +158,17 @@ export function mount(outlet, context) {
       control.addEventListener("click", () => context.change({ limit: undefined, ...choice, focus: undefined }));
       columns.push({ kind: "metric", ...column, control, value, current });
     }
-    for (const metric of answer.metrics) {
-      add({ key: metric.key, label: metric.label, note: [metric.note, unitText(metric.unit)].filter(Boolean).join(", "),
-        display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
-      item => item.values[metric.key] ?? {});
-    }
     const kinds = [...new Set(variants.flatMap(item => item.within.map(entry => entry.weight_kind)))];
+    for (const metric of answer.metrics) {
+      // A mean over draws and one over probabilities do not mix. Without a distribution there is nothing to weigh.
+      const apart = metric.distribution && kinds.length > 1 ? kinds : [undefined];
+      for (const kind of apart) {
+        add({ key: kind ? `${metric.key}:${kind}` : metric.key, label: metric.label,
+          note: [metric.note, kind && (weights[kind]?.mean ?? kind), unitText(metric.unit)].filter(Boolean).join(", "),
+          display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
+        item => (kind ? item.values_by_weight_kind[kind] : item.values)?.[metric.key] ?? {});
+      }
+    }
     for (const kind of kinds) {
       const note = kinds.length > 1 ? weights[kind]?.share ?? kind : answer.pooled;
       const within = item => item.within.find(entry => entry.weight_kind === kind);
@@ -137,19 +195,20 @@ export function mount(outlet, context) {
           "aria-pressed": String(item === selected) }, swatch, name);
         control.addEventListener("click", () => {
           // The same kind of failure when this variant has it; otherwise the answer picks its most frequent one.
-          const kinds = answer.participants.focus?.kinds;
-          const has = answer.failure_kinds.some(found => same(found.variant, item.key) && same(found.kinds, kinds));
-          context.change({ variant: item.key, focus: { variant: item.key, ...has ? { kinds } : {} } });
+          const { kinds, weight_kind } = answer.participants.focus ?? {};
+          const has = answer.failure_kinds.some(found => same(found.variant, item.key) && same(found.kinds, kinds) && found.weight_kind === weight_kind);
+          context.change({ variant: item.key, focus: { variant: item.key, ...has ? { kinds, weight_kind } : {} } });
         });
         return { control, note };
       }
-      const { ratio, interval, pairs, table_query: query } = column.value(item);
-      const note = ratio && [
+      const { ratio, interval, pairs, comparison, table_query: query } = column.value(item);
+      // Why there is no comparison stands in its place; why it has no interval shows on hover.
+      const note = !ratio ? comparison?.message : [
         `×${quantityText(ratio, "ratio").slice(0, -1)}`,
         interval ? `[${[interval.low, interval.high].map(end => quantityText(end, "ratio").slice(0, -1)).join("; ")}]` : "",
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
-      return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, current: column.current };
+      return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
   }
 
@@ -201,55 +260,69 @@ export function mount(outlet, context) {
 
   function breakdown(view) {
     const { answer, tone } = view;
-    const { distribution, failure_kinds: found, participants } = answer;
+    const { distribution, failure_kinds, participants } = answer;
     const shown = beside(view);
-    const total = item => distribution.series.find(series => series.seed == null && same(series.variant, item.key))?.past;
-    const kinds = [];
-    for (const { kinds: key, label } of found) if (!kinds.some(item => same(item.key, key))) kinds.push({ key, label });
-    const cells = kinds.map(kind => shown.map(item => found.find(row => same(row.variant, item.key) && same(row.kinds, kind.key))));
-    const longest = Math.max(...cells.flat().map(row => row?.share.approx ?? 0), 0) || 1;
-    const columns = [{ key: "kind", label: "Failure", kind: "dimension" },
-      ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
-    const zero = { exact: "0/1", approx: 0, unit: null };
-    const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
-      ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
-        (absent(total(item)?.share) ? undefined : zero)])) }));
-    const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
-      footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
-      cell(row, column, index) {
-        if (!index) return {};
-        const item = shown[index - 1];
-        if (row.id === "all") {
-          const query = total(item)?.table_query;
-          return { href: query && context.link("tables", query) };
-        }
-        const cell = cells[row.id][index - 1];
-        const current = same(participants.focus, { variant: item.key, kinds: row.key });
-        if (!cell) return { current };
-        const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current),
-          "aria-label": `${row.kind}, ${item.label}: ${quantityText(cell.share, "percent")}`, "data-focus": `kind:${row.id}:${JSON.stringify(item.key)}` }, quantityText(cell.share, "percent"));
-        control.addEventListener("click", () => context.change({ focus: { variant: item.key, kinds: row.key },
-          ...tone(item) === "baseline" ? {} : { variant: item.key } }));
-        return { control, bar: cell.share.approx / longest, tone: tone(item), current };
-      } });
+    // Draws and probabilities do not add up, so each has its own table.
+    const units = [...new Set(distribution.series.map(item => item.weight_kind))];
+    const tables = units.map(unit => {
+      const found = failure_kinds.filter(row => row.weight_kind === unit);
+      const total = item => distribution.series.find(series => series.seed == null && series.weight_kind === unit && same(series.variant, item.key))?.past;
+      const kinds = [];
+      for (const { kinds: key, label } of found) if (!kinds.some(item => same(item.key, key))) kinds.push({ key, label });
+      const cells = kinds.map(kind => shown.map(item => found.find(row => same(row.variant, item.key) && same(row.kinds, kind.key))));
+      const longest = Math.max(...cells.flat().map(row => row?.share.approx ?? 0), 0) || 1;
+      const columns = [{ key: "kind", label: "Failure", kind: "dimension" },
+        ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display: "percent" }))];
+      // A kind that is not listed has none of the draws, unless the causes of some are not recorded.
+      const complete = item => !absent(total(item)?.share) && !found.some(row => same(row.variant, item.key) && !row.kinds);
+      const zero = { exact: "0/1", approx: 0, unit: null };
+      const rows = kinds.map((kind, position) => ({ id: position, kind: kind.label, key: kind.key,
+        ...Object.fromEntries(shown.map((item, index) => [`v${index}`, cells[position][index]?.share ??
+          (complete(item) ? zero : undefined)])) }));
+      const table = dataTable({ label: distribution.past.label, columns, rows, className: "study-kinds",
+        footer: { id: "all", kind: "All", ...Object.fromEntries(shown.map((item, index) => [`v${index}`, total(item)?.share])) },
+        cell(row, column, index) {
+          if (!index) return { title: rule(row.key) };
+          const item = shown[index - 1];
+          if (row.id === "all") {
+            const query = total(item)?.table_query;
+            return { href: query && context.link("tables", query) };
+          }
+          const cell = cells[row.id][index - 1];
+          const current = participants.focus?.weight_kind === unit && same(participants.focus.variant, item.key) && same(participants.focus.kinds, row.key);
+          if (!cell) return { current };
+          const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current),
+            "aria-label": `${row.kind}, ${item.label}: ${quantityText(cell.share, "percent")}`, "data-focus": `kind:${unit}:${row.id}:${JSON.stringify(item.key)}` }, quantityText(cell.share, "percent"));
+          control.addEventListener("click", () => context.change({ focus: { variant: item.key, weight_kind: unit, kinds: row.key },
+            ...tone(item) === "baseline" ? {} : { variant: item.key } }));
+          return { control, bar: cell.share.approx / longest, tone: tone(item), current };
+        } });
+      return element("div", {}, units.length > 1 ? element("h3", {}, weights[unit]?.share ?? unit) : "",
+        rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
+          ? "No measured draws match." : "The readings for this breakdown are unavailable."));
+    });
     return element("section", { "aria-label": "Failure kinds" }, element("h2", {}, distribution.past.label),
       // Without a limit the breakdown is about lost traffic, which only these two curves show.
       distribution.limit != null || ["delivery", "loss"].includes(distribution.metric) ? ""
         : element("p", { class: "study-apart" }, "This is not a part of the curve, which has no limit. Set a limit to see the failures past it."),
-      element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."),
-      rows.length ? table : element("p", {}, shown.some(item => !absent(total(item)?.share))
-        ? "No measured draws match." : "The readings for this breakdown are unavailable."));
+      element("p", { class: "screen-note" }, "By the kinds of failure. Choose a number to see its failures."), ...tables);
   }
+
+  // The rules of failure behind a kind, as they are addressed in the model.
+  const rule = kinds => kinds?.join(" + ");
 
   function involved({ state, answer }) {
     const { participants } = answer;
     if (participants.status === "unavailable") {
       return participants.reason ? element("p", { class: "screen-note" }, `Failures involved: ${participants.message ?? participants.reason}`) : "";
     }
-    const kind = weights[answer.distribution.series[0].weight_kind];
-    const display = kind?.display ?? "number";
-    const all = same(everyParticipant, participants.focus);
-    const rows = (all ? participants.rows : participants.rows.slice(0, firstRows)).map(row => ({ ...row, id: row.key, worst_value: row.worst?.value }));
+    const { display, many } = weights[participants.weight_kind];
+    // Probabilities are shares of the whole weight of the selected records, draws are counted.
+    const weighed = item => display === "percent" ? { ...item, ...item.shares, weight: item.share } : item;
+    const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
+    const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
+    const rows = shown.map(weighed).flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
+      ...(row.key === state.group ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
       { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
@@ -265,15 +338,44 @@ export function mount(outlet, context) {
       draw(state, answer);
     });
     return element("section", { class: "study-involved", "aria-label": "Failures involved" },
-      element("h2", {}, `Failures involved · ${participants.label}`),
+      element("h2", { title: rule(participants.focus.kinds) }, `Failures involved · ${participants.label}`),
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
-        `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
+        `${quantityText(weighed(participants).weight, display)} ${many}`)) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
-        if (column.key === "past_share") return { note: `of ${quantityText(row.exposed, display)}` };
+        if (column.key === "label") {
+          const open = row.key === state.group;
+          const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}`, title: row.address }, row.label);
+          control.addEventListener("click", () => context.change({ group: open ? undefined : row.key }, { replace: true }));
+          return { control, note: row.note ?? undefined };
+        }
+        const query = row[queries[column.key]];
+        if (query === null) return { note: row[column.key].message };
+        if (query) {
+          return { href: context.link("tables", query), note: column.key === "past_share" ? `of ${quantityText(row.exposed, display)}` : undefined };
+        }
         if (column.key !== "case" || !row.worst) return {};
-        return { control: element("a", { href: context.link("case", { snapshot: answer.snapshot, ref: row.worst.case_ref }) }, row.worst.label) };
+        return { control: element("a", { href: context.link("case", row.worst.case_query) }, row.worst.label) };
       } }) : element("p", {}, "No failure takes part."),
-      participants.rows.length > rows.length ? more : "");
+      participants.rows.length > shown.length ? more : "");
+  }
+
+  // What a group is in the model, and those of its elements that failed, a page at a time.
+  function elements(state, answer, row) {
+    const more = element("button", { class: "action", type: "button", "data-focus": "members" }, `${members.total - members.rows.length} more`);
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const { of, rows } = members;
+      const added = await context.more("study", listed(row, members.next));
+      if (!added || members?.of !== of) return;
+      members = { of, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
+      draw(state, answer);
+    });
+    const { ready, total } = rowsOf(answer);
+    const size = whole && "note" in whole ? whole.note : answer.progress.running && ready < total
+      ? `The whole group waits for the records: ${ready} of ${total} rows ready` : "Reading the whole group…";
+    return [size ? element("p", {}, size) : "", element("ul", { "aria-label": `Failed elements of ${row.label}` }, ...members.rows.map(item =>
+      element("li", { title: item.address }, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
+    members.next ? more : ""];
   }
 
   function composition(view) {

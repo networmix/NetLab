@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence, Set
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -295,6 +295,38 @@ class SiteMap:
             ],
             "routes": [list(route.wires) for route in routes],
             "insets": insets,
+        }
+
+    def marks(
+        self,
+        view: Mapping[str, Any],
+        refs: Iterable[Ref],
+        wires: Set[WireID],
+        nodes: Iterable[str],
+    ) -> dict[str, list]:
+        """The positions in a view of some objects, their links and their nodes."""
+        routes: set[int] = set()
+        for kind, address in refs if self._map is not None else ():
+            assert self._map is not None
+            if kind == "physical":
+                routes |= self._map.routes_over(cast(str, address))
+            elif kind == "wire":
+                routes.update(self._map.over.get(cast("WireID", address), ()))
+        stand = {self._site[node] for node in nodes if node in self._site}
+        drawn = self.wires_drawn(view)
+
+        def passing(items: Sequence[Collection[WireID]]) -> list[int]:
+            return [i for i, keys in enumerate(items) if not wires.isdisjoint(keys)]
+
+        return {
+            "routes": sorted(index for index in routes if index < MAX_ROUTES),
+            "sites": [
+                index
+                for index, site in enumerate(view["sites"])
+                if (site["ref"]["kind"], site["ref"]["id"]) in stand
+            ],
+            "lines": passing(drawn["lines"]),
+            "insets": [passing(inset) for inset in drawn["insets"]],
         }
 
     def map_view(self) -> dict[str, Any]:

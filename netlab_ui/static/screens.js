@@ -8,13 +8,15 @@
 //   context.go(screen, state)           opens it
 //   context.request(path, body, signal) a POST under /api/v1/screens
 //   context.download(path, body)        the same as a file for the person
-//   context.more(path, body)            a request outside update; a failure is shown and gives undefined
+//   context.more(path, body, signal)    a request outside update; a failure is shown and gives undefined. The next
+//                                       update ends it, unless it has a signal of its own
+//   context.signal                      aborted when the person leaves the screen, which may not draw after that
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 // While the rows of an answer are still being computed, the shell repeats update with the same state. A screen
 // then keeps what the person has done to it.
 // The link of a finished answer names its snapshot, so it keeps its meaning when the study runs again.
 // Every answer names its file in source: { id, name, sha256 }, or null for records without one. The shell offers
-// to edit that file. An update that throws leaves the screen as it was and shows the reason with a way to go on.
+// to edit that file. A page of a part of an answer has no source. An update that throws leaves the screen as it was and shows the reason with a way to go on.
 import { element, issueDetails } from "./dom.js";
 import { readLink, writeLink } from "./link.js";
 
@@ -52,12 +54,17 @@ function linker() {
   };
 }
 
+// While rows are being added, the records may change between an answer and a request for a part of it. The next
+// update brings the current ones.
+const moved = (error, links) => error.code === "conflict" && links.growing();
+
 // A screen inside another page. It keeps its own state, stays on the records it first showed, and opens its links
 // in a new tab, because following them here would leave the page.
 export function embedScreen(root, transport, screen, onAnswer) {
   const notice = element("div", { class: "screen-notice", role: "alert" });
   const outlet = element("div");
   const links = linker();
+  const visit = new AbortController();
   let state = {};
   let lifetime;
   let timer;
@@ -97,9 +104,18 @@ export function embedScreen(root, transport, screen, onAnswer) {
       if (!signal.aborted) {
         links.seen(answer);
         if (!answer.progress.running) state = { ...state, snapshot: answer.snapshot };
-        onAnswer(answer);
+        if (answer.source !== undefined) onAnswer(answer);
       }
       return answer;
+    },
+    signal: visit.signal,
+    async more(path, body, signal = lifetime.signal) {
+      try {
+        return await transport.request(`/screens/${path}`, body, { signal });
+      } catch (error) {
+        if (!signal.aborted && !moved(error, links)) notice.replaceChildren(...failure(error, state, open));
+        return undefined;
+      }
     },
     crumbs() {},
   });
@@ -108,6 +124,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
     close() {
       window.clearTimeout(timer);
       lifetime.abort();
+      visit.abort();
     },
   };
 }
@@ -125,6 +142,7 @@ export function openScreens(root, transport, screens) {
   const edit = element("a", { class: "action", href: `${window.location.pathname}#edit` }, "Files");
   const copy = element("button", { class: "action", type: "button" }, "Copy link");
   let shown;
+  let visit;
   let lifetime;
   let timer;
 
@@ -160,6 +178,7 @@ export function openScreens(root, transport, screens) {
 
   function context(id) {
     return {
+      signal: visit.signal,
       link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
@@ -171,18 +190,19 @@ export function openScreens(root, transport, screens) {
           if (!answer.progress.running && target?.screen === id && target.state.snapshot === undefined) {
             window.history.replaceState(null, "", writeLink(id, { ...target.state, snapshot: answer.snapshot }));
           }
-          const file = answer.source?.id;
-          edit.textContent = file ? "Edit study" : "Files";
-          edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
+          if (answer.source !== undefined) {
+            const file = answer.source?.id;
+            edit.textContent = file ? "Edit study" : "Files";
+            edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
+          }
         }
         return answer;
       },
-      async more(path, body) {
-        const { signal } = lifetime;
+      async more(path, body, signal = lifetime.signal) {
         try {
           return await transport.request(`/screens/${path}`, body, { signal });
         } catch (error) {
-          if (!signal.aborted) explain(error, readLink(window.location.hash));
+          if (!signal.aborted && !moved(error, links)) explain(error, readLink(window.location.hash));
           return undefined;
         }
       },
@@ -225,6 +245,10 @@ export function openScreens(root, transport, screens) {
     const { signal } = lifetime = new AbortController();
     const target = readLink(window.location.hash);
     const screen = target && screens.find(item => item.id === target.screen);
+    if (shown?.id !== screen?.id) {
+      visit?.abort();
+      visit = new AbortController();
+    }
     if (!screen) {
       shown = undefined;
       actions.replaceChildren(edit);
@@ -235,12 +259,12 @@ export function openScreens(root, transport, screens) {
       return;
     }
     if (shown?.id !== screen.id) {
-      const moved = shown !== undefined;
+      const another = shown !== undefined;
       outlet.replaceChildren();
       notice.replaceChildren();
       shown = { id: screen.id, ...screen.mount(outlet, context(screen.id)) };
       actions.replaceChildren(...shown.actions ?? [], copy, edit);
-      if (moved) main.focus({ preventScroll: true });
+      if (another) main.focus({ preventScroll: true });
       main.scrollTo(0, 0);
     }
     main.setAttribute("aria-busy", "true");

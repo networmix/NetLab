@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
+from typing import cast
 
 from ._case_time import static_case
 from ._screen_data import (
@@ -15,6 +16,14 @@ from ._screen_data import (
     screen_source_fact,
     source_view,
     time_causes,
+)
+from ._screen_groups import (
+    FailureGroups,
+    caption,
+    cause_address,
+    member_length,
+    object_key,
+    size_note,
 )
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
@@ -291,6 +300,42 @@ def _unavailable_map(message: str | None) -> Object:
     return dict(status="unavailable", message=message)
 
 
+def _failure_overlay(
+    key: str,
+    group: Object,
+    members: Object,
+    causes: Sequence[Object],
+    keys: Sequence[str],
+) -> Object:
+    failed = {
+        object_key(cause)
+        for cause, cause_group in zip(causes, keys, strict=True)
+        if cause_group == key
+    }
+    length = member_length(members)
+    return dict(
+        key=key,
+        label=caption({**group, "members": members}),
+        address=cause_address(next(iter(members.values()))["cause"])
+        if len(members) == 1
+        else None,
+        member_count=len(members),
+        length=None if length is None else _quantity(length, "km"),
+        note=size_note([len(members)], length) if len(members) > 1 else None,
+        members=[
+            member["ref"]
+            for _, member in sorted(members.items())
+            if member["ref"] is not None
+        ],
+        failed_members=[
+            members[item]["ref"]
+            for item in sorted(failed)
+            if members[item]["ref"] is not None
+        ],
+        wires=group["wires"],
+    )
+
+
 def record_case_view(
     run: Run,
     explorer: RunExplorer,
@@ -304,6 +349,8 @@ def record_case_view(
     opened: Sequence[Object] | None = None,
     page: Object | None = None,
     loads: bool = False,
+    failure_group: str | None = None,
+    group_context: Object | None = None,
 ) -> Object:
     """Use the already checked run and explorer for both the facts and the map."""
     if (
@@ -325,13 +372,18 @@ def record_case_view(
     if answer is None:
         raise ValueError("This question has no checked readings")
     studies = answer["result"]["studies"]
+    if index >= len(studies):
+        raise ValueError(f"ref.study_index: {question} has no study {index}")
     study = studies[index]
+    kind = "run" if timed else "case"
+    if position >= len(study.get(f"{kind}s", ())):
+        raise ValueError(f"ref.{kind}_index: the study has no {kind} {position}")
     if page is not None and not isinstance(page, dict):
         raise ValueError("Choose a case page object")
     window = {} if page is None else page
     block = window.get("block", "cases")
     # The reference names the record, so other records do not move its pages.
-    context = _key([ref, demand])
+    context = _key([ref, demand, failure_group])
     if block not in {"cases", "losses", "objects"}:
         raise ValueError("Choose cases, losses or objects")
     options = {
@@ -355,6 +407,37 @@ def record_case_view(
         ref=ref,
         timed=timed,
     )
+    if failure_group is not None:
+        if not isinstance(failure_group, str):
+            raise ValueError("Choose a failure group key")
+        causes = (
+            time_causes(study["runs"][position])
+            if timed
+            else study["cases"][position]["causes"]
+        )
+        saved = group_context or {}
+        group, keys = saved.get("group"), saved.get("keys", ())
+        if group is None or failure_group not in keys:
+            raise ScreenConflict(
+                "The selected failure group does not apply to this case"
+            )
+        source_study = (
+            study["runs"][position]["context"].get("study")
+            if timed
+            else study.get("name")
+        )
+        scope = (question, source_study, failure_group)
+        cached = explorer._failure_group
+        if cached is None or cached[0] != scope:
+            members = FailureGroups(run.model).complete(
+                failure_group, group, question, source_study, group["members"]
+            )
+            explorer._failure_group = scope, members
+        else:
+            members = cached[1]
+        common["failure_group"] = _failure_overlay(
+            failure_group, group, members, causes, keys
+        )
     offset = (
         None
         if timed
@@ -547,11 +630,14 @@ def record_case_view(
     )
     names = [row["demand"] for row in losses_page["rows"]]
     ends_reader = getattr(explorer, "demand_ends", None)
-    ends = (
-        ends_reader(question, offset, names)
-        if offset is not None and names and ends_reader is not None
-        else _demand_ends(run, names)
-    )
+    if offset is not None and names and ends_reader is not None:
+        ends = None
+        if not map and isinstance(explorer, RunExplorer) and explorer._graph is None:
+            ends = _text_ends(run, names)
+        if ends is None:
+            ends = ends_reader(question, offset, names)
+    else:
+        ends = _demand_ends(run, names)
     for row in losses_page["rows"]:
         row.update(ends.get(row["demand"], {"from": [], "to": []}))
     count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
@@ -641,12 +727,105 @@ def record_case_view(
                 message="Link loads were not recorded for this run.",
             )
     response["map"] = map_view
+    if failure_group is not None and "sites" in map_view:
+        response["failure_group"]["marks"] = _marks(
+            explorer, map_view, response["failure_group"]
+        )
     return response
+
+
+def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
+    """Where a group of failures stands in the drawing of its case."""
+    graph = explorer._graph
+    assert graph is not None
+    refs = [graph.focus(ref) for ref in group["members"]]
+    return graph.marks(
+        view,
+        [ref for ref in refs if ref is not None],
+        {(address, a, b) for address, a, b in group["wires"]},
+    )
 
 
 def _without_loads(measured: Object) -> Object:
     reason = measured.get("reason", "No loads are available for this case.")
     return {**measured, "message": measured.get("message", reason)}
+
+
+def _text_ends(run: Run, names: list[str]) -> Mapping[str, Object] | None:
+    """Read the first loss page without resolving wires or drawing routes."""
+    from netlab_model import ReferenceColumn, State
+
+    from ._geography import one_name
+    from ._map import labels
+    from ._view_attributes import _degrees
+    from ._view_graph import ref_json
+    from .topology import _reference as reference
+
+    model = run.model
+    if model is None:
+        return None
+    nodes, places, demands = model.nodes, model.physical, model.demands
+    location = cast(ReferenceColumn, nodes.effective("location").value)
+    holder, leaf = nodes.column("holder"), nodes.column("is_leaf")
+    parent = cast(ReferenceColumn, places.column("holder"))
+    lat, lon = places.column("attrs.lat"), places.column("attrs.lon")
+    stated = State.STATED
+    located = (lat.state == stated).any()
+    node_coordinates = (nodes.column("attrs.lat").state == stated).any()
+    sites: dict[int, tuple[str, str]] = {}
+    cities: dict[tuple[float, float], str] = {}
+    points: dict[tuple[str, str], tuple[float, float]] = {}
+    # SiteMap labels depend on every city, in first leaf order. A site with
+    # estimated coordinates needs the full geography, even off this page.
+    for row, address in enumerate(nodes.addresses):
+        if not leaf.value_at(row):
+            continue
+        site = reference(location, row, stated)
+        if site is None:
+            container = reference(holder, row, stated)
+            if node_coordinates or (located and container is not None):
+                return None
+            sites[row] = ("node", container or address)
+            continue
+        ref = sites[row] = ("physical", site)
+        if not located or ref in points:
+            continue
+        place = int(location.targets[row])
+        while lat.state[place] != stated and lon.state[place] != stated:
+            if parent.state[place] != stated:
+                return None
+            place = int(parent.targets[place])
+        if lat.state[place] != stated or lon.state[place] != stated:
+            return None
+        x, y = lat.value_at(place), lon.value_at(place)
+        if not _degrees(90)(x) or not _degrees(180)(y):
+            return None
+        point = one_name((round(cast(float, x), 6), round(cast(float, y), 6)))
+        points[ref] = point
+        cities.setdefault(point, places.addresses[place])
+    captions = dict(zip(cities, labels(list(cities.values())), strict=True))
+    by_site = {ref: captions[point] for ref, point in points.items()}
+
+    def ends(row: int, field: str) -> list[Object]:
+        targets = demands.relation(field).targets_at(row)
+        refs = dict.fromkeys(
+            sites.get(int(i), ("node", nodes.addresses[int(i)])) for i in targets
+        )
+        return [
+            dict(ref=ref_json(ref), name=ref[1], label=by_site.get(ref, ref[1]))
+            for ref in refs
+        ]
+
+    rows = {name: i for i, name in enumerate(demands.addresses)}
+    if any(name not in rows for name in names):
+        return None
+    return {
+        name: {
+            "from": ends(rows[name], "source"),
+            "to": ends(rows[name], "destination"),
+        }
+        for name in names
+    }
 
 
 def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:

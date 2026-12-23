@@ -5,7 +5,8 @@ from __future__ import annotations
 import gc
 import json
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from functools import partial
 from importlib import import_module
@@ -88,20 +89,22 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     return reply
 
 
-def _read_run(path: Path) -> Any:
-    """Read one record in a worker with less frequent garbage collection.
-
-    Reading allocates many objects that stay alive, so frequent collections
-    mostly rescan them. The previous thresholds return after each read.
-    """
-    from netlab import read_run
-
+@contextmanager
+def _record_allocations() -> Iterator[None]:
+    """Avoid rescanning a checked record while its objects are still in use."""
     thresholds = gc.get_threshold()
     gc.set_threshold(100_000, 50, 100)
     try:
-        return read_run(path)
+        yield
     finally:
         gc.set_threshold(*thresholds)
+
+
+def _read_run(path: Path) -> Any:
+    from netlab import read_run
+
+    with _record_allocations():
+        return read_run(path)
 
 
 def _snapshot(artifact: Artifact, target: Path) -> str:
@@ -218,7 +221,12 @@ def _render(operation: str, values: tuple) -> dict:
     if operation == "study_rows":
         rows = study_rows(*values)
         settings = rows[0]._study["settings"] if rows else {}
-        return {**_rows_view(rows), "report": settings}
+        return {
+            "rows": [{"name": row.row, "coordinates": row.coordinates} for row in rows]
+            if rows is not None
+            else None,
+            "report": settings,
+        }
     if operation in ("validate", "preview", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
@@ -253,7 +261,7 @@ def _render(operation: str, values: tuple) -> dict:
         }
         artifact.check()
         return {"revision": revision, "screen": screen}
-    if operation in {"screen_summary", "screen_view"}:
+    if operation in {"screen_summary", "screen_view", "screen_composition"}:
         return _screen(operation, values)
     if operation == "source":
         return _source(*values)
@@ -298,6 +306,32 @@ def _screen(operation: str, values: tuple) -> dict:
             target.unlink(missing_ok=True)
 
     try:
+        if operation == "screen_composition":
+            from netlab._screen_data import unpack_failure_group
+            from netlab._screen_groups import failure_populations
+
+            from ._screen_cache import read_composition, write_composition
+
+            artifact, revision, receipt, groups, wires, entries = args
+            cached = read_composition(revision, receipt)
+            if cached is not None:
+                artifact.check()
+                return cached
+            with _record_allocations():
+                run, file_sha256 = checked(artifact, revision, receipt)
+                facts = {
+                    key: unpack_failure_group(group, wires)
+                    for key, group in groups.items()
+                }
+                result = failure_populations(run.model, facts, entries)
+            write_composition(
+                file_sha256,
+                _encode(
+                    dict(_file_sha256=file_sha256, revision=receipt, population=result),
+                    ascii_only=False,
+                ),
+            )
+            return result
         if operation == "screen_summary":
             from ._screen_cache import read_summary, write_summary
 
@@ -311,11 +345,12 @@ def _screen(operation: str, values: tuple) -> dict:
                 if revision is not None and artifact.read() != revision:
                     raise ScreenConflict("Records changed")
                 return cached
-            run, file_sha256 = checked(artifact, file_sha256, receipt)
-            packed = {
-                **pack_summary(summarize(run, report=report)),
-                "_file_sha256": file_sha256,
-            }
+            with _record_allocations():
+                run, file_sha256 = checked(artifact, file_sha256, receipt)
+                packed = {
+                    **pack_summary(summarize(run, report=report)),
+                    "_file_sha256": file_sha256,
+                }
             write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
             return packed
         action, request, rows, expected, report, running, artifacts = args
@@ -337,7 +372,7 @@ def _screen(operation: str, values: tuple) -> dict:
             return current
 
         if action == "study":
-            return study_view(study, **request)
+            return study_view(study, load=load, **request)
         view = table_view(study, load=load, **request)
         return {"csv": view} if isinstance(view, str) else view
     except ScreenConflict as error:
@@ -418,7 +453,7 @@ def _artifact_error(
 
 
 def _inspection_limit(operation: str, values: tuple) -> int | None:
-    if operation == "screen_summary":
+    if operation in {"screen_summary", "screen_composition"}:
         return None
     if operation == "screen_view":
         action, request, *_ = values
@@ -439,7 +474,7 @@ def _inspect(
         tempfile.tempdir = staging
         if operation in {"source", "input", "plan"}:
             values = (values[0], Path(staging), *values[1:])
-        if operation in {"screen_summary", "screen_view"}:
+        if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
         _send_result(
             send,

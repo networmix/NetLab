@@ -19,6 +19,8 @@ const cross = (x, y, r = 5) => svgElement("path", { class: "net-cross", d: `M${x
 const wire = (className, { state, load }, d, width) => [
   ...(state === "reduced" && load !== undefined ? [svgElement("path", { class: "net-edge", d, "stroke-width": Number(width) + 4 })] : []),
   svgElement("path", { class: className, d, "stroke-width": width })];
+// The stretch of a followed group shows around a line whatever became of it.
+const halo = (marked, d, width) => marked ? [svgElement("path", { class: "net-mark", d, "stroke-width": Number(width) + 10 })] : [];
 const wide = (capacity, most, span = 4) => most ? 1 + span * Math.sqrt(capacity / most) : 1.5;
 const titleOf = ({ label, text, omitted: { parts, bundles } }) => [label, ...text,
   ...(parts + bundles ? [`${parts} nodes and ${bundles} connections not drawn`] : [])].join(" · ");
@@ -56,7 +58,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const lost = new Map(view.routes.map(item => [item.route, item]));
     const { picked } = chosen;
     const line = picked?.sites?.length === 2 && view.lines.find(item => same(refsOf(item), picked.sites));
-    const marked = new Set(line ? line.routes : picked?.route === undefined ? [] : [picked.route]);
+    const marked = new Set(chosen.marks?.routes ?? (line ? line.routes : picked?.route === undefined ? [] : [picked.route]));
     const most = Math.max(...routes.map(route => route.capacity));
     const order = routes.map((_, i) => i).sort((a, b) => lost.has(a) - lost.has(b) || marked.has(a) - marked.has(b));
     return svgElement("g", { class: "net-ground" }, svgElement("g", { class: "net-outline" }, ...(outline ? [
@@ -66,6 +68,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
       "data-source": routes[i].source, "data-picked": marked.has(i) ? "" : null },
     tooltip(routeText(view, i)),
     svgElement("path", { class: "net-hit", d: path(routes[i]) }),
+    ...halo(chosen.marks && marked.has(i), path(routes[i]), wide(routes[i].capacity, most)),
     ...wire("net-course", { state: lost.has(i) ? "reduced" : "up", load: view.routeLoads?.[i]?.load }, path(routes[i]), wide(routes[i].capacity, most).toFixed(2))),
     () => onPick({ route: i }))),
     ...view.breaks.map(item => svgElement("path", { class: "net-break", d: path(item) })));
@@ -105,7 +108,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const insets = layered ? [] : standInsets(shown, spots, width, height);
     const filled = new Set(insets.filter(item => item.whole).map(item => item.mark));
 
-    put(...drawLosses(shown), ...drawLines(upper, layered), ...drawDemand(ends, links));
+    put(...drawLosses(shown), ...drawLines(upper, layered, place), ...drawDemand(ends, links));
     if (layered) put(...drawUprights(marks, shown, links, ends));
     for (const [index, mark] of shown.entries()) if (!filled.has(mark)) put(drawMark(mark, ends[index]));
     if (layered) for (const [index, mark] of links.entries()) if (!mark.loose) put(drawMark(mark, ends[index]));
@@ -148,20 +151,23 @@ export function createDrawing({ signal, onPick, onOpen }) {
   }
 
   // On a map a connection between cities follows its routes, unless the links have a plane of their own.
-  function drawLines(points, layered) {
+  function drawLines(points, layered, place) {
     const most = Math.max(...view.lines.map(line => line.capacity ?? 0));
+    const marked = new Set(chosen.marks?.lines.map(i => view.lines[i]));
     return [...view.lines].sort((a, b) => worse[a.state] - worse[b.state]).flatMap(line => {
       const [a, b] = line.ends.map(end => points[end]);
       if (!layered && line.routes.length || a === b || a.x === b.x && a.y === b.y) return [];
-      const picked = same(chosen.picked?.sites, refsOf(line)) || line.routes.includes(chosen.picked?.route);
+      const picked = same(chosen.picked?.sites, refsOf(line)) || line.routes.includes(chosen.picked?.route) || marked.has(line);
       // Sites of one row that do not stand side by side are joined by an arc.
       const arc = a.row != null && a.row === b.row && a.network === b.network && Math.abs(a.y - b.y) < 1;
       const d = arc ? `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${a.y - Math.min(46, Math.abs(a.x - b.x) / 4)} ${b.x} ${b.y}` : `M${a.x} ${a.y}L${b.x} ${b.y}`;
       return [active(svgElement("g", { class: "net-line", "data-state": line.state, "data-load": line.load, "data-picked": picked ? "" : null },
         tooltip(line.ends.map(i => view.sites[i].name).join(" ↔ "), line.text),
         svgElement("path", { class: "net-hit", d }),
+        ...halo(marked.has(line), d, wide(line.capacity ?? 0, most, 2)),
         ...wire("net-wire", line, d, wide(line.capacity ?? 0, most, 2).toFixed(2)),
-        ...failed(line, line.ends.map(i => view.sites[i]), (a.x + b.x) / 2, (a.y + b.y) / 2 - (arc ? Math.min(46, Math.abs(a.x - b.x) / 4) / 2 : 0))),
+        // Without a map a broken piece of the followed group stands on its line, even if other links of it are up.
+        ...failed(marked.has(line) && !place && line.state !== "up" ? { state: "down" } : line, line.ends.map(i => view.sites[i]), (a.x + b.x) / 2, (a.y + b.y) / 2 - (arc ? Math.min(46, Math.abs(a.x - b.x) / 4) / 2 : 0))),
       () => onPick({ sites: refsOf(line) }))];
     });
   }
@@ -191,7 +197,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const sites = mark.sites.length > 1 ? [`${mark.sites.length} sites`] : [];
     const place = source === "estimated" ? ["place estimated from lengths"] : source === "unplaced" ? ["direction unknown"] : [];
     return active(svgElement("g", { class: "net-place", "data-state": state, "data-source": source, "data-ends": ends.join(" ") || null,
-      "data-picked": same(pick, chosen.picked) ? "" : null },
+      "data-picked": same(pick, chosen.picked) || chosen.marks?.sites.some(site => mark.sites.includes(site)) ? "" : null },
     tooltip(mark.name, sites, mark.text, place),
     svgElement("circle", { class: "net-hit", cx: x, cy: y, r: 12 }),
     svgElement("circle", { class: "net-dot", cx: x, cy: y, r: ends.length ? 6 : 4 }),
@@ -204,8 +210,9 @@ export function createDrawing({ signal, onPick, onOpen }) {
       // The inside of a city shows what broke in it.
       if (city != null) return [];
       const line = paths[Math.floor(paths.length / 2)];
-      const middle = 2 * Math.floor((line?.length ?? 0) / 4);
-      const { x, y } = on({ x: place.x + line[middle] * place.perKm, y: place.y + line[middle + 1] * place.perKm });
+      // The middle point, or the middle between two.
+      const [a, b] = [2 * Math.floor((line.length / 2 - 1) / 2), 2 * Math.floor(line.length / 4)];
+      const { x, y } = on({ x: place.x + (line[a] + line[b]) / 2 * place.perKm, y: place.y + (line[a + 1] + line[b + 1]) / 2 * place.perKm });
       return [svgElement("g", {}, tooltip(`${name}: down`), cross(x, y))];
     });
   }
@@ -224,10 +231,10 @@ export function createDrawing({ signal, onPick, onOpen }) {
 
   // Insides stand beside their places and keep that distance while the camera moves.
   function standInsets(marks, points, width, height) {
-    const insets = view.insets.map(inset => {
+    const insets = view.insets.map((inset, index) => {
       const at = inset.city == null ? points[view.sites.findIndex(site => same(site.ref, inset.ref))]
         : marks.find(mark => mark.city === inset.city && !mark.loose);
-      return at && { ...inset, ...insetSize(inset), title: titleOf(inset), x: at.x, y: at.y, mark: at };
+      return at && { ...inset, index, ...insetSize(inset), title: titleOf(inset), x: at.x, y: at.y, mark: at };
     }).filter(Boolean);
     // Sites that no link joins are nothing but their insides, so these take the window.
     if (view.map.layout !== "map" && !view.lines.length) {
@@ -247,7 +254,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
   }
 
   function drawInset(inset) {
-    const { ref, title, parts, bundles, left, top, width, height, round, whole, x, y } = inset;
+    const { ref, title, parts, bundles, index, left, top, width, height, round, whole, x, y } = inset;
     const middle = { x: left + width / 2, y: top + height / 2 };
     const inner = round ? [left + 8, top + 34, left + width - 8, top + height - 38]
       : [left + 22, top + 24, left + width - 22, top + height - 28];
@@ -256,14 +263,16 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const close = active(svgElement("g", { class: "net-close" }, tooltip("Close"),
       svgElement("circle", { cx: round ? left + width - 14 : left + width, cy: round ? top + 14 : top, r: 8 }),
       cross(round ? left + width - 14 : left + width, round ? top + 14 : top, 3)), () => onOpen(ref, false));
+    const marked = new Set(chosen.marks?.insets[index]?.map(i => bundles[i]));
     const lines = [...bundles].sort((a, b) => worse[a.state] - worse[b.state]).map(bundle => {
       const [a, b] = bundle.ends.map(end => at[end]);
       const arc = parts[bundle.ends[0]].row != null && parts[bundle.ends[0]].row === parts[bundle.ends[1]].row && Math.abs(a.x - b.x) > 1.5 * width / parts.length;
       const lift = arc ? Math.min(30, Math.abs(a.x - b.x) / 4) : 0;
       const d = `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${(a.y + b.y) / 2 - lift} ${b.x} ${b.y}`;
       const pick = { sites: bundle.ends.map(end => parts[end].ref) };
-      return active(svgElement("g", { class: "net-line", "data-state": bundle.state, "data-load": bundle.load, "data-picked": same(pick, chosen.picked) ? "" : null },
+      return active(svgElement("g", { class: "net-line", "data-state": bundle.state, "data-load": bundle.load, "data-picked": same(pick, chosen.picked) || marked.has(bundle) ? "" : null },
         tooltip(bundle.ends.map(end => parts[end].label).join(" ↔ "), bundle.text), svgElement("path", { class: "net-hit", d }),
+        ...halo(marked.has(bundle), d, wide(bundle.capacity, most) * .6),
         ...wire("net-wire", bundle, d, (wide(bundle.capacity, most) * .6 + .6).toFixed(2)),
         ...failed(bundle, bundle.ends.map(end => parts[end]), (a.x + b.x) / 2, (a.y + b.y) / 2 - lift / 2)),
       () => onPick(ref.kind === "city" ? pick : { sites: [ref] }));
@@ -324,7 +333,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
 
   return {
     root,
-    // choice is { picked, layered }. fresh starts from the whole network, as for another record.
+    // choice is { picked, marks, layered }, where marks are positions in the view. fresh starts from the whole network, as for another record.
     show(next, choice, fresh) {
       if (fresh) camera = { x: 0, y: 0, scale: 1 };
       view = next;

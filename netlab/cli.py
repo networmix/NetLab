@@ -700,14 +700,16 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     from ._screen_data import summarize
+    from ._screen_request import check_request
     from ._screen_study import ScreenConflict, ScreenStudy, plan_screen_report
     from .plan import read_plan
     from .run_record import read_run
     from .views import case_screen_view, study_view, table_view
 
-    request = json.loads(args.request.read_bytes())
-    if not isinstance(request, dict):
-        raise ValueError("A screen request is a JSON object")
+    try:
+        request = check_request(args.screen, json.loads(args.request.read_bytes()))
+    except ValueError as error:
+        raise ValueError(f"{args.request}: {error}") from error
     report, expected, receipts = {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
@@ -728,21 +730,20 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         rows.append(summary)
         records[summary.revision] = path
     study = ScreenStudy.from_rows(rows, expected=expected, report=report)
-    if args.screen == "study":
-        answer = study_view(study, **request)
-    else:
-        retained = None
+    retained = None
 
-        def load(revision: str) -> Run:
-            nonlocal retained
-            if retained is None or retained.content_sha256 != revision:
-                retained = read_run(records[revision])
-                if retained.content_sha256 != revision:
-                    raise ScreenConflict("The selected record changed")
-            return retained
+    def load(revision: str) -> Run:
+        nonlocal retained
+        if retained is None or retained.content_sha256 != revision:
+            retained = read_run(records[revision])
+            if retained.content_sha256 != revision:
+                raise ScreenConflict("The selected record changed")
+        return retained
 
-        view = case_screen_view if args.screen == "case" else table_view
-        answer = view(study, load=load, **request)
+    view = {"study": study_view, "case": case_screen_view, "table": table_view}[
+        args.screen
+    ]
+    answer = view(study, load=load, **request)
     if isinstance(answer, str):
         return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))

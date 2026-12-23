@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import cache
 from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
@@ -53,6 +55,8 @@ class Reading:
                 "no-measured-draws": "No weighted draws have the required measurements.",
                 "loss-unavailable": "Loss over the measured window is unavailable.",
                 "equipment-prices-unavailable": "This run has no published equipment prices.",
+                "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
+                "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
             }
             return {
                 "status": "unavailable",
@@ -95,6 +99,7 @@ class Observation:
     basis: str = "case"
     failure: str | None = None
     has_loads: bool = False
+    group_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +117,8 @@ class ScreenRow:
     source: Object | None = None
     plan_readings: Object = field(default_factory=dict)
     demand_readings: Object | None = None
+    failure_groups: Object = field(default_factory=dict)
+    failure_kind_facts: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -284,6 +291,7 @@ def summarize(
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
+    failure_groups = FailureGroups(run.model)
     demands = {} if keep_demands else None
     issues = issues_view(run.issues)
     for question in doc["questions"]:
@@ -298,11 +306,33 @@ def summarize(
             timed = "runs" in study
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
-                observations.append(
+                entry = (
                     _timed(ref, study)
                     if timed
                     else _static(answer, observation, ref, study)
                 )
+                if entry.causes:
+                    expand = failure_groups.expands(entry.study)
+                    sampled = (
+                        {
+                            object_key(cause)
+                            for cause in study["runs"][i]["case"]["causes"]
+                        }
+                        if timed and expand
+                        else None
+                    )
+                    entry = replace(
+                        entry,
+                        group_keys=tuple(
+                            failure_groups.add(
+                                cause,
+                                expand=expand
+                                and (sampled is None or object_key(cause) in sampled),
+                            )
+                            for cause in entry.causes
+                        ),
+                    )
+                observations.append(entry)
                 if demands is not None and not timed:
                     demands[demand_address(ref.question, index, i)] = [
                         answer["rate_unit"],
@@ -325,11 +355,33 @@ def summarize(
         screen_source_fact(run),
         plan_readings(run, report or {}),
         demands,
+        failure_groups.groups,
+        failure_kind_facts(run.model),
     )
+
+
+def _pack_failure_groups(groups: Object) -> tuple[Object, list[list[str]]]:
+    index: dict[tuple[str, ...], int] = {}
+    packed: Object = {}
+    for key, group in groups.items():
+        packed[key] = {
+            **group,
+            "wires": [
+                index.setdefault(wire, len(index))
+                for identity in group["wires"]
+                for wire in (tuple(identity),)
+            ],
+        }
+    return packed, [list(wire) for wire in index]
+
+
+def unpack_failure_group(group: Object, wires: Sequence[list[str]]) -> Object:
+    return {**group, "wires": [wires[index] for index in group["wires"]]}
 
 
 def pack_summary(row: ScreenRow) -> Object:
     """Transport a compact summary from the record reader to a screen worker."""
+    groups, wires = _pack_failure_groups(row.failure_groups)
     return dict(
         row=row.row,
         coordinates=row.coordinates,
@@ -342,6 +394,9 @@ def pack_summary(row: ScreenRow) -> Object:
         source=row.source,
         plan_readings=row.plan_readings,
         demand_readings=row.demand_readings,
+        failure_groups=groups,
+        failure_wires=wires,
+        failure_kind_facts=row.failure_kind_facts,
         observations=[
             dict(
                 ref=[
@@ -368,6 +423,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 basis=entry.basis,
                 failure=entry.failure,
                 has_loads=entry.has_loads,
+                **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
                 cause_weights=None
                 if entry.cause_weights is None
                 else [(index, str(weight)) for index, weight in entry.cause_weights],
@@ -386,8 +442,17 @@ def pack_summary(row: ScreenRow) -> Object:
     )
 
 
-def unpack_summary(row: Object) -> ScreenRow:
+def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
+    fraction = cache(Fraction)
+    wires = row.get("failure_wires")
+    groups = row.get("failure_groups", {})
+    if group is not None:
+        groups = {group: groups[group]} if group in groups else {}
+    if wires is not None:
+        groups = {
+            key: unpack_failure_group(value, wires) for key, value in groups.items()
+        }
     return ScreenRow(
         row["row"],
         row["coordinates"],
@@ -402,40 +467,43 @@ def unpack_summary(row: Object) -> ScreenRow:
                 item["study"],
                 item["state"],
                 item["weight_kind"],
-                Fraction(item["weight"]),
-                {
+                fraction(item["weight"] if group is None else "0"),
+                {}
+                if group is not None
+                else {
                     key: Reading(
-                        None if value is None else Fraction(value),
+                        None if value is None else fraction(value),
                         tuple(unit) if isinstance(unit, list) else unit,
                         reason,
                     )
                     for key, (value, unit, reason) in item["readings"].items()
                 },
                 item["healthy"],
-                tuple(item["causes"]),
+                tuple(item["causes"]) if group is None else (),
                 None
-                if item["cause_weights"] is None
+                if group is not None or item["cause_weights"] is None
                 else tuple(
-                    (tuple(indices), Fraction(weight))
+                    (tuple(indices), fraction(weight))
                     for indices, weight in item["cause_weights"]
                 ),
                 item["basis"],
                 item["failure"],
                 item.get("has_loads", False),
+                tuple(item.get("group_keys", ())),
             )
             for item in row["observations"]
         ),
         None
-        if row["cost"] is None
+        if group is not None or row["cost"] is None
         else {
             "totals": {
-                key: Fraction(value) for key, value in row["cost"]["totals"].items()
+                key: fraction(value) for key, value in row["cost"]["totals"].items()
             },
             "parts": [
                 {
                     **part,
-                    "capex": Fraction(part["capex"]),
-                    "power": Fraction(part["power"]),
+                    "capex": fraction(part["capex"]),
+                    "power": fraction(part["power"]),
                 }
                 for part in row["cost"]["parts"]
             ],
@@ -444,4 +512,6 @@ def unpack_summary(row: Object) -> ScreenRow:
         row.get("source"),
         row.get("plan_readings", {}),
         row.get("demand_readings"),
+        groups,
+        {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
     )

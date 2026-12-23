@@ -266,7 +266,7 @@ export function createWorkspace(root, transport, requestedSource) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
+  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save", "/screens/case"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;
@@ -339,6 +339,7 @@ export function createTransport(token) {
     } catch (error) {
       operation.reject(error);
     } finally {
+      operation.dispatched = false;
       operation.detach();
     }
   }
@@ -368,8 +369,12 @@ export function createTransport(token) {
       return requestNow(path, payload, signal);
     }
     return new Promise((resolve, reject) => {
-      const operation = { path, payload, signal, onDispatch, resolve, reject,
-        inspection: preview ? id : null, detach: () => signal?.removeEventListener("abort", abort) };
+      // Leaving a Case update drops its waiter, not the server's work. A pick on the
+      // same drawing can take the reply still in flight. A different demand changes the insets.
+      const sameMap = path === "/screens/case" && body.map && reading?.path === path
+        && reading.dispatched && reading.signal?.aborted && reading.payload === payload;
+      const operation = sameMap ? reading : { path, payload, onDispatch, inspection: preview ? id : null };
+      Object.assign(operation, { signal, resolve, reject, detach: () => signal?.removeEventListener("abort", abort) });
       function abort() {
         const index = pendingOperations.indexOf(operation);
         if (index !== -1) pendingOperations.splice(index, 1);
@@ -380,6 +385,7 @@ export function createTransport(token) {
         reject(signal.reason);
       }
       signal?.addEventListener("abort", abort, { once: true });
+      if (sameMap) return;
       if ((path === "/open" || path === "/source") && reading?.cancellation) {
         // Opening a different file can proceed as soon as the server releases the reader.
         // Keep later inspections ordered with both in-flight requests.

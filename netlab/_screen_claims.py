@@ -81,6 +81,25 @@ def planned_rows(study: ScreenStudy, axis: str | None) -> dict[str, dict[str, st
     return names
 
 
+_COMPARISON_MESSAGES = {
+    "mixed-weight-kinds": "Compare chance and draw counts separately.",
+    "no-planned-pairs": "No rows match the baseline coordinates.",
+    "reading-unavailable": "A paired reading is unavailable.",
+    "different-units": "Paired readings have different units.",
+    "different-weight-kinds": "Paired readings use different kinds of weight.",
+    "ratio-undefined": "The ratio needs two positive readings.",
+    "no-usable-pairs": "No planned pairs have comparable readings.",
+    "missing-pairs": "Some planned pairs are unavailable.",
+    "one-pair": "One matched pair cannot give a confidence interval.",
+    "zero-spread": "Matched ratios have no spread for a confidence interval.",
+    "comparison-unavailable": "The paired comparison could not be calculated.",
+}
+
+
+def _comparison_note(cell: Object, reason: str) -> None:
+    cell["comparison"] = {"reason": reason, "message": _COMPARISON_MESSAGES[reason]}
+
+
 def apply_value_ratios(
     study: ScreenStudy,
     variants: dict[str, Object],
@@ -99,12 +118,31 @@ def apply_value_ratios(
     names = planned_rows(study, axis)
     baseline_key = _key(study.report["baseline"])
     baseline = names[baseline_key]
+    baseline_variant = variants.get(baseline_key)
     for key, variant in variants.items():
         if key == baseline_key:
             continue
+        pending = study.running and any(
+            rows["ready"] < rows["total"]
+            for entry in (variant, baseline_variant)
+            if entry is not None
+            for rows in (entry["rows"],)
+        )
         planned = baseline.keys() & names[key].keys()
+        by_kind = variant["values_by_weight_kind"]
+        cells = [
+            (column, cell, kind)
+            for kind, values in by_kind.items()
+            for column, cell in values.items()
+        ]
         for column, cell in variant["values"].items():
+            if all(column not in values for values in by_kind.values()):
+                cells.append((column, cell, None))
+            elif len(by_kind) > 1 and not pending:
+                _comparison_note(cell, "mixed-weight-kinds")
+        for column, cell, kind in cells:
             design, before = {}, {}
+            reasons = set()
             for pair in sorted(planned):
                 left = readings.get(names[key][pair], {}).get(column)
                 right = readings.get(baseline[pair], {}).get(column)
@@ -113,14 +151,35 @@ def apply_value_ratios(
                     or right is None
                     or left.get("approx") is None
                     or right.get("approx") is None
-                    or left["unit"] != right["unit"]
                 ):
-                    continue
-                a, b = _amount(left), _amount(right)
-                effect, _ = paired_effect(a, b, "log_ratio")
-                if effect is not None:
-                    design[pair], before[pair] = a, b
+                    reasons.add("reading-unavailable")
+                elif (
+                    left.get("weight_kind") != kind or right.get("weight_kind") != kind
+                ):
+                    reasons.add("different-weight-kinds")
+                elif left["unit"] != right["unit"]:
+                    reasons.add("different-units")
+                else:
+                    a, b = _amount(left), _amount(right)
+                    effect, _ = paired_effect(a, b, "log_ratio")
+                    if effect is not None:
+                        design[pair], before[pair] = a, b
+                    else:
+                        reasons.add(
+                            "ratio-undefined"
+                            if a <= 0 or b <= 0
+                            else "comparison-unavailable"
+                        )
             if not design:
+                if not pending:
+                    reason = (
+                        "no-planned-pairs"
+                        if not planned
+                        else next(iter(reasons))
+                        if len(reasons) == 1
+                        else "no-usable-pairs"
+                    )
+                    _comparison_note(cell, reason)
                 continue
             result = paired_comparison(
                 design,
@@ -130,15 +189,13 @@ def apply_value_ratios(
             )
             estimate = result.get("exact_estimate", result.get("estimate"))
             if estimate is None:
+                if not pending:
+                    _comparison_note(cell, "comparison-unavailable")
                 continue
             used, total = len(design), len(planned)
             cell.update(
                 ratio=_effect_view(estimate),
-                pairs=dict(
-                    used=used,
-                    total=total,
-                    missing=total - used,
-                ),
+                pairs=dict(used=used, total=total, missing=total - used),
             )
             if (
                 used == total
@@ -148,6 +205,17 @@ def apply_value_ratios(
                 cell["interval"] = {
                     side: _effect_view(result[f"ci_{side}"]) for side in ("low", "high")
                 }
+            elif not pending:
+                reason = (
+                    "missing-pairs"
+                    if used < total
+                    else "one-pair"
+                    if used == 1
+                    else "zero-spread"
+                    if result["status"] == "zero spread"
+                    else "comparison-unavailable"
+                )
+                _comparison_note(cell, reason)
 
 
 def apply_plan_claims(
@@ -206,20 +274,37 @@ def apply_plan_claims(
     if axis is None or axis != report.get("axis") or not report.get("claims"):
         return ()
     baseline = names[_key(report["baseline"])]
+    claims = report["claims"]
+    family = report["family"]
+    planned_pairs = {}
+    pending_families = set()
+    for name, claim in claims.items():
+        design_rows = names[_key(claim["variant"])]
+        planned = baseline.keys() & design_rows.keys()
+        pairs = {
+            pair: (design_rows[pair], baseline[pair])
+            for pair in sorted(planned)
+            if _eligible(coordinates[design_rows[pair]], selection, axis=axis)
+        }
+        planned_pairs[name] = len(planned), pairs
+        if study.running and any(
+            left not in ready or right not in ready for left, right in pairs.values()
+        ):
+            if family != "per_metric":
+                return ()
+            pending_families.add(claim["metric"])
     paired_results = {}
     complete = {}
     descriptive = {}
     alpha = report["significance"]
-    for name, claim in report["claims"].items():
-        key = _key(claim["variant"])
+    for name, claim in claims.items():
         metric = claim["metric"]
-        planned = baseline.keys() & names[key].keys()
+        if metric in pending_families:
+            continue
+        total, pairs = planned_pairs[name]
         design, before = {}, {}
         post_hoc = False
-        for pair in sorted(planned):
-            current, original = names[key][pair], baseline[pair]
-            if not _eligible(coordinates[current], selection, axis=axis):
-                continue
+        for pair, (current, original) in pairs.items():
             left, right = ready.get(current), ready.get(original)
             if left is None or right is None:
                 continue
@@ -238,9 +323,7 @@ def apply_plan_claims(
             if effect is not None:
                 design[pair], before[pair] = a, b
                 post_hoc |= left_value["post_hoc"] or right_value["post_hoc"]
-        counts = dict(
-            used=len(design), total=len(planned), missing=len(planned) - len(design)
-        )
+        counts = dict(used=len(design), total=total, missing=total - len(design))
         eligible = not post_hoc and counts["missing"] == 0
         complete[name] = PairedClaim(
             metric,
@@ -265,7 +348,7 @@ def apply_plan_claims(
                 normalization=claim["normalization"],
                 alpha=alpha,
             )
-    computed = compare_claims(complete, family=report["family"], alpha=alpha)
+    computed = compare_claims(complete, family=family, alpha=alpha)
     for name, result in paired_results.items():
         claim = computed[name]
         result.update(

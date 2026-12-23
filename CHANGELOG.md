@@ -21,6 +21,21 @@
   does, with layers and the inside of cities and sites. A draft with an error
   keeps the last valid network, marked. `netlab.views.preview_sites` opens
   places and follows a demand without a case.
+- **Groups of failures**. Failures of one kind with the same effect on the
+  network are one row of the study. It unfolds into the size of the group in the
+  model and the elements that failed. Its numbers open the cases behind them, and
+  a case shows the whole stretch of the group.
+  Tables group and filter by it.
+- **Shares of several seeds**. A share of the probability is taken over all the
+  selected records, so it no longer passes 100%. A variant that has both exact
+  probabilities and draws shows them apart.
+- **Claims of a study**. During a run a claim is judged once every row that its
+  verdict depends on is ready. Claims with the same verdict for the same reason
+  are one line that unfolds. A cell without a comparison says why.
+- **`netlab screens`**. The command prints the data of the study, a table or a
+  case from published records as JSON, and a table also as CSV. The format of
+  requests and answers follows the screens and can change between versions. See
+  [the guide](docs/cli.md#export-the-study-tables-and-cases).
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
   the records it was made from once the run has ended.

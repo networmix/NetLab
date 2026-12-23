@@ -761,16 +761,20 @@ export function mount(root, context) {
       try {
         const source = await readOpening("/source", { id: file.id });
         const opening = editor.open(source);
-        fileDisclosure.open = false;
+        // The list has served once a file is chosen in it. A file named by the link leaves the list as it is.
+        if (control) fileDisclosure.open = false;
         await opening;
         return editor;
       } catch (error) {
+        // With no source to show, the list is where to go on.
+        if (!editor.source) fileDisclosure.open = true;
         if (error.name !== "AbortError") report(error);
         return control;
       }
     });
     opened();
-    if (!context.signal.aborted) target?.focus();
+    // Who is in the list by then stays there, unless the file was chosen in it.
+    if (!context.signal.aborted && (control || !fileDisclosure.contains(document.activeElement))) target?.focus();
   }
 
   // Lists the shown folder again. What is open and selected stays.
@@ -979,8 +983,10 @@ export function mount(root, context) {
 
   updateProject(project, { publish: false });
   const requested = knownFiles.get(context.requestedSource);
-  if (requested) openSource(requested);
-  else if (context.requestedSource) report(new Error("The linked file is not in this project."));
+  if (requested) {
+    fileDisclosure.open = false;
+    openSource(requested);
+  } else if (context.requestedSource) report(new Error("The linked file is not in this project."));
   if (active(job)) {
     connect();
     refreshProject();

@@ -256,6 +256,121 @@ With `--json`, `data` is Python `comparison_view`: the rows, each pair's
 readings by metric with `delta` and `usable`, and the claims. Its `summary`
 holds the printed numbers.
 
+## Export the study, tables and cases
+
+`netlab screens study|table|case RUN... --request FILE` prints the data that the
+[workspace](../ui/README.md) shows on its Study, Tables and Case screens. Use it
+to put these numbers into a script, a notebook or a spreadsheet without opening
+a browser. It reads published records and writes no files.
+
+`FILE` holds the request as a JSON object. Pass every record of a study and its
+plan with `--plan`: the plan gives the variants, the baseline, the claims and
+the rows that have no record yet. The format of requests and answers follows the
+screens and can change between versions.
+
+The first example runs a [sweep of three capacities](examples/study/capacity.yaml)
+and prints the delivered share of each and its ratio to the baseline.
+
+```bash
+out=build/cli/capacity
+netlab run docs/examples/study/capacity.yaml --output-dir $out > /dev/null
+echo '{"selection": {"question": "placed"}}' > $out/request.json
+netlab screens study $out/*.run.json --plan $out/capacity.plan.json \
+  --request $out/request.json > $out/study.json
+python - $out/study.json <<'PY'
+import json, sys
+
+answer = json.load(open(sys.argv[1]))
+for variant in answer["variants"]:
+    area = variant["values"]["area"]
+    ratio = area.get("ratio", {}).get("approx", "baseline")
+    print(variant["label"], area["value"]["exact"], ratio)
+PY
+```
+
+```text
+8 2/3 baseline
+10 5/6 1.25
+16 1/1 1.5
+```
+
+A table request with `"format": "csv"` prints every matching row as CSV. Here
+one of the two paths of the [diamond](../tests/data/models/placement_diamond.yaml)
+fails while the routers keep their old tables.
+
+```bash
+out=build/cli/diamond
+netlab run tests/data/models/placement_diamond.yaml --output-dir $out > /dev/null
+cat > $out/request.json <<'JSON'
+{"selection": {"question": "stale"}, "table": "cases", "format": "csv"}
+JSON
+netlab screens table $out/*.run.json --request $out/request.json
+```
+
+```text
+variant,seed,kind,case,affected,weight,delivery,p99,loss (Gb/s),scale,lost (Gb/s),path (Gb/s)
+placement_diamond,,No failure,0,[],0,1,,0,,0,0
+placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,5,,5,5
+```
+
+CSV writes names as they are. A spreadsheet can read a name that starts with `=`
+as a formula, so import such columns as text.
+
+A case request names its case by `ref`. Take it from `case_ref` in a row of the
+JSON table. This example opens the case with the greatest loss.
+
+```bash
+out=build/cli/worst
+netlab run tests/data/models/placement_diamond.yaml --output-dir $out > /dev/null
+cat > $out/table-request.json <<'JSON'
+{"selection": {"question": "stale"}, "table": "cases",
+ "sort": [{"key": "loss", "order": "desc"}], "limit": 1}
+JSON
+netlab screens table $out/*.run.json --request $out/table-request.json > $out/table.json
+python - $out/table.json > $out/case-request.json <<'PY'
+import json, sys
+
+row = json.load(open(sys.argv[1]))["rows"][0]
+print(json.dumps({"ref": row["case_ref"]}))
+PY
+netlab screens case $out/*.run.json --request $out/case-request.json > $out/case.json
+python - $out/case.json <<'PY'
+import json, sys
+
+case = json.load(open(sys.argv[1]))
+print(case["label"], "-", case["statement"]["text"])
+for loss in case["losses"]["rows"]:
+    print(loss["demand"], loss["lost"]["exact"], loss["lost"]["unit"], loss["reason"])
+PY
+```
+
+```text
+Case 1 - 5 of 10 Gb/s lost (50%)
+d 5/1 Gb/s no path
+```
+
+To find a field, save an answer and read it. Study and table answers also list
+what the next request can ask for. A request with a missing, unknown or wrongly
+typed field is refused with exit code 2 and a message that names the field.
+
+| Screen | Request | Where to look in the answer |
+| --- | --- | --- |
+| `study` | `selection` (required), `axis`, `metric`, `limits` | `choices` lists the questions, `axes` the varied coordinates and `metrics` the metric names. `variants[].values` holds the numbers, `claims` the verdicts and `cost` the equipment cost. |
+| `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the column names for filters and grouping. `rows` holds one page, up to `limit` rows, and `next` is the `cursor` of the next page. |
+| `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost, `losses` by which demands and `cases` lists the other cases. `timeline` holds the intervals of a time run, and `map` and `loads` the drawing and the link loads. `"loads": true` solves the case again if the record has no loads. |
+
+A `selection` takes `question`, `study`, `state`, `variants` and `seeds`. With
+`{}`, a table covers every question and a study opens the first one. Each entry
+of `variants[].values` has a `table_query`, a ready table request for the rows
+behind the number. A number has `exact`, `approx` and `unit`. A table cell
+without a reading has a `reason` and a `message` instead.
+
+An answer also carries the `snapshot` of its records. Put it in the next request,
+and the command refuses records that have changed since, with exit code 2.
+
+With `--json`, the answer is in `data` of the [reply](#published-records-and-exit-codes)
+and CSV text is in `data.csv`.
+
 ## Published records and exit codes
 
 `run` and `build` publish one atomic `NAME.run.json` per row. The name comes

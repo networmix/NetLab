@@ -500,6 +500,7 @@ class NetworkMap:
         self.plane = Plane(cities)
         self._counts = geography.counts(sites)
         self._base = graph.base
+        self._under: dict[object, int] = {}
         self.routes = self._share_routes(wires)
         self.over: dict[WireID, list[int]] = {}
         for index, route in enumerate(self.routes):
@@ -562,6 +563,7 @@ class NetworkMap:
                     found = longer[names, name] = (*names, name)
                 over[piece] = found
         routes: dict[tuple, Route] = {}
+        position: dict[tuple, int] = {}
         for name in followers:
             before, line = None, []
             for piece, start, end in courses[name]:
@@ -571,9 +573,11 @@ class NetworkMap:
                     before = shared
                     if shared is not None:
                         line = [start]
+                        position.setdefault(shared, len(position))
                         routes.setdefault(shared, Route()).lines.append(line)
                 if shared is not None:
                     line.append(end)
+                    self._under[piece] = position[shared]
         for shared_by, route in routes.items():
             for name in shared_by:
                 for key, share in followers[name].items():
@@ -594,6 +598,13 @@ class NetworkMap:
             sides = self._base.wire_summary(key).directions
             total += share * max(side.capacity.amount for side in sides)
         return total
+
+    def routes_over(self, address: str) -> set[int]:
+        """The routes that an element lies on, by their position."""
+        if self._base.physical[address].ends is None:
+            return set()
+        pieces = (piece for piece, _, _ in self.geography.course(address))
+        return {self._under[piece] for piece in pieces if piece in self._under}
 
     def physical_paths(self, address: str) -> list[list[float]]:
         """The line of an element, or the point where a place stands."""

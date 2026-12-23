@@ -775,6 +775,29 @@ def test_a_shared_stretch_is_one_route(shared):
         assert branch[:2] == stem[-2:]
 
 
+def test_marks_cover_the_stretch_of_a_failed_element(shared):
+    view = shared.sites("q", 0, with_map=True)
+    graph = shared._graph
+    names = [site["name"] for site in view["sites"]]
+
+    def marked(*refs, wires=None):
+        found = graph.marks(view, refs, wires or set(graph.through(refs[0])))
+        lines = {
+            "".join(names[end][0] for end in view["lines"][i]["ends"])
+            for i in found["lines"]
+        }
+        routes = [view["map"]["routes"][i]["capacity"] for i in found["routes"]]
+        return lines, sorted(routes), [names[i] for i in found["sites"]]
+
+    assert marked(("physical", "aj")) == ({"ab", "ac"}, [400], [])
+    assert marked(("physical", "jb")) == ({"ab"}, [100], [])
+    # A whole route covers its stretches, whatever else runs there.
+    assert marked(("physical", "ab")) == ({"ab"}, [100, 400], [])
+    (wire,) = (key for key in graph.base.wires if key[0] == "bc")
+    assert marked(("wire", wire), wires={wire}) == ({"bc"}, [50], [])
+    assert marked(("node", "c")) == ({"ac", "bc"}, [], ["c"])
+
+
 def test_the_map_is_the_same_for_every_case(shared):
     first, second = (shared.sites("q", i, with_map=True) for i in (0, 1))
     assert first["map"] == second["map"]
