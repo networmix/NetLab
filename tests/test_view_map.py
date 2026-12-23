@@ -285,6 +285,60 @@ def test_an_element_with_segments_keeps_its_own_course_inside_another(between):
     assert geography.course("duct/f") == steps[:2]
 
 
+def test_a_duct_follows_the_chain_inside_it(between):
+    _, places = _places(
+        between(
+            "duct: {ends: [a, x], length: 600, physical: {f: {segments: [/ay, /yx]}}}",
+            "ay: {ends: [a, y], length: 200}",
+            "yx: {ends: [y, x], length: 400}",
+            "xb: {ends: [x, b], length: 1800}",
+            "whole: {ends: [a, b], segments: [duct/f, xb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 2 / 3))
+
+
+@pytest.mark.parametrize(
+    "ay", ["length: 600, physical: {f: {}}", "physical: {f: {length: 600}}"]
+)
+def test_a_chain_is_as_long_as_what_it_holds(between, ay):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 300}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"ay: {{ends: [a, y], segments: [ax, xy], {ay}}}",
+            "ab: {ends: [a, b], segments: [ay/f, yb], length: 1200}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+@pytest.mark.parametrize(
+    "chains",
+    [
+        ["whole: {ends: [a, b], segments: [yb, xy, ax]}"],
+        [
+            "ay: {ends: [a, y], segments: [ax, xy]}",
+            "whole: {ends: [a, b], segments: [yb, ay]}",
+        ],
+    ],
+)
+def test_a_course_leads_from_joint_to_joint(between, chains):
+    geography, _ = _places(
+        between(
+            "ax: {ends: [x, a], length: 1}",
+            "xy: {ends: [x, y], length: 1}",
+            "yb: {ends: [b, y], length: 1}",
+            *chains,
+        )
+    )
+    steps = [("yb", "b", "y"), ("xy", "y", "x"), ("ax", "x", "a")]
+    assert geography.course("whole") == steps
+
+
 def test_what_a_chain_leaves_over_can_be_nothing(between):
     _, places = _places(
         between(
@@ -358,7 +412,7 @@ def test_one_wrong_length_is_one_conflict(between):
 # Edges of the globe
 
 
-def _view_between(model_from, first, second):
+def _view_between(model_from, first, second, more=""):
     text = f"""\
 units: {{length: km}}
 physical:
@@ -367,6 +421,7 @@ physical:
   x: {{}}
   ax: {{ends: [a, x], length: 5000}}
   xb: {{ends: [x, b], length: 15000}}
+{more}
 network:
   nodes: {{a: {{location: /a}}, x: {{location: /x}}, b: {{location: /b}}}}
 """
@@ -387,14 +442,15 @@ def test_a_place_has_one_position_however_it_is_written(model_from, first, secon
 @pytest.mark.parametrize(
     ("first", "second"), [((0, 0), (0, 180)), ((37.1, 20.3), (-37.1, -159.7))]
 )
-def test_opposite_places_have_no_way_between_them(model_from, first, second):
-    view = _view_between(model_from, first, second)
+@pytest.mark.parametrize("more", ["", "  y: {}\n  xy: {ends: [x, y], length: 30}"])
+def test_opposite_places_have_no_way_between_them(model_from, first, second, more):
+    view = _view_between(model_from, first, second, more)
     assert _sources(view) == {"a": "stated", "b": "stated", "x": "unplaced"}
     assert view["map"]["points"] == {
         "stated": 2,
         "inherited": 0,
         "estimated": 0,
-        "unplaced": 1,
+        "unplaced": 2 if more else 1,
     }
 
 

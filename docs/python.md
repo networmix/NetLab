@@ -502,7 +502,8 @@ Each of `sites` has its `state` and the `delivery` of the demands to it. Each of
 `cities`, the points where sites stand, has the same `delivery`, which also
 counts flows to several sites of the city at once. A flow counts once, so the
 cities, the sites outside a city and `losses.several`, the flows to more than
-one of these at once, add up to `losses.delivery`.
+one of these at once, add up to `losses.delivery`. `several` of a city is the
+part that goes to more than one of its sites at once, which none of them counts.
 
 `losses` is `None` without a delivery. Its `items` are up to 32 demands that
 lose traffic, the greatest loss first, and `total` counts them all. Each item,
@@ -528,7 +529,38 @@ equal-area plane in km to the east and south of its center:
 - `conflicts` lists elements shorter than the distance between their ends, with
   `length_km` and `distance_km`. An element without a length has the one that
   follows from its `delay` and `delay_per_length`. `assumed_lengths` counts
-  elements that state no length and share what is left of their chain equally.
+  elements whose length nothing states.
+
+##### Places on the map
+
+A place without coordinates is estimated from the elements that lead to it:
+
+- **Place**: it stands with the outermost place around it that is an end of an
+  element, or at the coordinates of a place around it.
+- **Course**: an element, what holds it and what it holds follow one course,
+  that of the nearest chain (`segments`) around it, or else of the first chain
+  inside. A chain unfolds through the chains in it.
+- **Stated length**: a course is as long as its outermost element states, or else
+  as the shortest length stated inside.
+- **Delay**: where a course states no length, its `delay` divided by
+  `delay_per_length` is the length, in the same order.
+- **Remainder**: what a chain leaves over its known lengths, never less than
+  zero, is shared equally by its elements without one. The chain with the fewest
+  such elements goes first, then the one with fewer elements, then by name.
+- **No length**: an element between two places with coordinates is as long as the
+  straight way, and so is a chain. If that leaves nothing or an end has no
+  coordinates, its elements get the mean of the known lengths in the chain, or
+  else in the network.
+- **Way**: a point on a way between two known places stands at its share of the
+  length along the great circle.
+- **Fork**: of several ways between the same two points the shortest counts. A
+  fork then stands in the direction of the mean of the points around it, each
+  weighted by 1/length.
+- **Dead end**: a point that no second known place lies behind moves nothing. It
+  is `unplaced` and drawn where its branch leaves.
+- **No direction**: a way between opposite points of the globe has none, so a
+  point is `unplaced` if only two such points lead to it, or if the known places
+  around it cancel out.
 
 With the map, `breaks` of a case says where each failed thing stands, and
 `routes` which routes lost capacity.

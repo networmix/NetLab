@@ -72,9 +72,9 @@ def along(a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
 class Estimate:
     """A place found for a point.
 
-    Without ``fixed`` its direction is unknown, because only one known point
-    leads to it. Then ``point`` is that known point, or the last one placed
-    on the way to it.
+    Without ``fixed`` its direction is unknown, because only one known point or
+    two opposite ones lead to it. Then ``point`` is one of these, or the last
+    point placed on the way to it.
     """
 
     point: Point
@@ -82,24 +82,30 @@ class Estimate:
 
 
 @dataclass(slots=True)
-class _Stretch:
-    """A path between two forks or known points, with what lies along it."""
+class _Way:
+    """A path between two points, with what lies along it and how far."""
 
     a: int
     b: int
     length: float
     inside: list[tuple[int, float]]
-    fixed: bool = False
+
+    def leaving(self, vertex: int) -> _Way:
+        """The same way, read from one of its ends."""
+        if vertex == self.a:
+            return self
+        inside = [(at, self.length - passed) for at, passed in reversed(self.inside)]
+        return _Way(self.b, self.a, self.length, inside)
 
 
-def _stretches(
+def _join(
     links: Sequence[Sequence[tuple[int, int]]],
     lengths: Sequence[float],
     known: int,
-) -> list[_Stretch]:
+) -> list[_Way]:
     """Join elements that meet at points where nothing else ends."""
     walked = [False] * len(lengths)
-    stretches = []
+    ways = []
     for start, incident in enumerate(links):
         if start >= known and len(incident) == 2:
             continue
@@ -114,19 +120,20 @@ def _stretches(
                 edge, at = second if walked[first[0]] else first
                 walked[edge] = True
                 total += lengths[edge]
-            stretches.append(_Stretch(start, at, total, inside))
-    return stretches
+            ways.append(_Way(start, at, total, inside))
+    return ways
 
 
-def _mark_fixed(stretches: Sequence[_Stretch], known: int, count: int) -> None:
-    """Mark the stretches on some path between two different known points.
+def _between(ways: Sequence[_Way], known: int, count: int) -> list[bool]:
+    """Tell which ways are on some path between two different known points.
 
-    With one more vertex joined to every known point, these are the stretches
-    in one biconnected component with that vertex.
+    With one more vertex joined to every known point, these are the ways in one
+    biconnected component with that vertex.
     """
     root = count
+    found = [False] * len(ways)
     links: list[list[tuple[int, int]]] = [[] for _ in range(count + 1)]
-    ends = [(item.a, item.b) for item in stretches]
+    ends = [(item.a, item.b) for item in ways]
     ends += [(root, vertex) for vertex in range(known)]
     for edge, (a, b) in enumerate(ends):
         if a != b:
@@ -162,14 +169,55 @@ def _mark_fixed(stretches: Sequence[_Stretch], known: int, count: int) -> None:
                     block.append(passed.pop())
                 if parent == root:
                     for edge in block:
-                        if edge < len(stretches):
-                            stretches[edge].fixed = True
+                        if edge < len(ways):
+                            found[edge] = True
+    return found
+
+
+def _reduce(ways: Iterable[_Way], known: int) -> tuple[list[_Way], list[_Way]]:
+    """Leave the shortest way between two points, and join what then has no fork.
+
+    Also returns the longer ways in the order that they were left out. The ends
+    of one can lie along a way that remains or that was left out after it.
+    """
+    near: dict[int, dict[int, _Way]] = {}
+    longer: list[_Way] = []
+
+    def add(way: _Way) -> None:
+        other = near.setdefault(way.a, {}).get(way.b)
+        if other is not None:
+            way, over = sorted((other, way), key=lambda item: item.length)
+            longer.append(over)
+        near[way.a][way.b] = way
+        near.setdefault(way.b, {})[way.a] = way
+
+    for way in ways:
+        add(way)
+    pending = [at for at, met in near.items() if at >= known and len(met) == 2]
+    while pending:
+        vertex = pending.pop()
+        if len(near.get(vertex, ())) != 2:
+            continue
+        (a, first), (b, second) = near.pop(vertex).items()
+        first, second = first.leaving(a), second.leaving(vertex)
+        onward = [(at, first.length + passed) for at, passed in second.inside]
+        inside = [*first.inside, (vertex, first.length), *onward]
+        del near[a][vertex], near[b][vertex]
+        add(_Way(a, b, first.length + second.length, inside))
+        # A parallel way that went out can leave its end without a fork.
+        pending += [end for end in (a, b) if end >= known and len(near[end]) == 2]
+    return [way for a, met in near.items() for b, way in met.items() if a < b], longer
 
 
 def _forks(
-    anchors: np.ndarray, stretches: Sequence[_Stretch], count: int
-) -> np.ndarray:
-    """Place the forks, each at the mean of its neighbors weighted by 1/length."""
+    anchors: np.ndarray, ways: Sequence[_Way], count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Place the forks, each at the mean of its neighbors weighted by 1/length.
+
+    Also marks the points whose place is defined. A mean without a direction
+    has none, and neither has a fork that only two opposite points lead to.
+    Such a fork stands at one of the known points that lead to it.
+    """
     import numpy as np
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.csgraph import connected_components
@@ -178,47 +226,98 @@ def _forks(
     known = len(anchors)
     places = np.full((count, 3), np.nan)
     places[:known] = anchors
-    edges = [item for item in stretches if item.a != item.b]
-    if not edges or count == known:
-        return places
-    a, b = np.array([(item.a, item.b) for item in edges]).T
-    weight = np.array([1 / item.length for item in edges])
+    defined = np.zeros(count, dtype=bool)
+    defined[:known] = True
+    a, b = np.array([(way.a, way.b) for way in ways], dtype=int).reshape(-1, 2).T
+    ends = np.unique(np.concatenate([a, b]))
+    free = ends[ends >= known]
+    if not len(free):
+        return places, defined
+    weight = np.array([1 / way.length for way in ways])
     joined = coo_matrix((weight, (a, b)), (count, count)).tocsr()
-    joined = joined + joined.T
-    _, part = connected_components(joined, directed=False)
-    reached = np.isin(part, part[:known])
-    free = np.flatnonzero(reached[known:]) + known
-    if len(free):
-        matrix = (diags(joined.sum(axis=1).A1) - joined).tocsr()
-        pull = -(matrix[free][:, :known] @ anchors)
-        places[free] = splu(matrix[free][:, free].tocsc()).solve(pull)
-        size = np.linalg.norm(places[free], axis=1)
-        # Known points opposite each other on the globe cancel out.
-        size[size < _NO_ARC] = np.nan
-        places[free] /= size[:, None]
-    return places
+    joined = (joined + joined.T).tocsr()
+    matrix = (diags(joined.sum(axis=1).A1) - joined).tocsr()[free]
+    pull = -(matrix[:, :known] @ anchors)
+    found = splu(matrix[:, free].tocsc()).solve(pull)
+    size = np.linalg.norm(found, axis=1)
+    _, part = connected_components(joined[free][:, free], directed=False)
+    leads: dict[int, set[int]] = {}
+    reach = coo_matrix(joined[free][:, :known])
+    for number, end in zip(part[reach.row].tolist(), reach.col.tolist(), strict=True):
+        leads.setdefault(number, set()).add(end)
+    astray = np.zeros(len(leads), dtype=bool)
+    for number, ends in leads.items():
+        astray[number] = len(ends) == 2 and _opposite(*anchors[list(ends)])
+    lost = (size < _NO_ARC) | astray[part]
+    first = np.array([min(leads[number]) for number in range(len(leads))])
+    size[lost] = 1
+    places[free] = np.where(lost[:, None], anchors[first[part]], found / size[:, None])
+    defined[free] = ~lost
+    return places, defined
 
 
-def _fill(places: np.ndarray, stretches: Sequence[_Stretch]) -> None:
-    """Place what lies along each stretch at its share of the way.
+def _fill(places: np.ndarray, defined: np.ndarray, ways: Sequence[_Way]) -> None:
+    """Place what lies along each way at its share of the length.
 
-    A stretch between opposite points has no such way and loses its mark.
+    A way between opposite points, or from a point without a defined place, has
+    no such share. What lies along it stands at an end with a defined place.
     """
     import numpy as np
 
-    long = [item for item in stretches if item.inside]
+    long = [way for way in ways if way.inside]
     if not long:
         return
-    inside = [step for item in long for step in item.inside]
+    inside = [step for way in long for step in way.inside]
     vertex = np.array([number for number, _ in inside])
     passed = np.array([length for _, length in inside])
-    ends = np.array([(item.a, item.b) for item in long])
-    for number in np.flatnonzero(_opposite(*places[ends.T])):
-        long[number].fixed = False
-    whole = np.array([item.length if item.fixed else np.inf for item in long])
-    item = np.repeat(np.arange(len(long)), [len(item.inside) for item in long])
-    start, end = places[ends[item, 0]], places[ends[item, 1]]
-    places[vertex] = along(start, end, passed / whole[item])
+    a, b = np.array([(way.a, way.b) for way in long]).T
+    sure = defined[a] & defined[b] & ~_opposite(places[a], places[b])
+    # Without a share, all stands at the start, whatever the offsets.
+    a, b = np.where(defined[a], a, b), np.where(defined[a], b, a)
+    whole = np.where(sure, [way.length for way in long], np.inf)
+    item = np.repeat(np.arange(len(long)), [len(way.inside) for way in long])
+    places[vertex] = along(places[a[item]], places[b[item]], passed / whole[item])
+    defined[vertex] = sure[item]
+
+
+def _fill_longer(
+    places: np.ndarray,
+    defined: np.ndarray,
+    ways: Sequence[_Way],
+    longer: Sequence[_Way],
+) -> None:
+    """Place what lies along all ways, each after its ends."""
+    after = {vertex: 1 for way in ways for vertex, _ in way.inside}
+    levels: list[list[_Way]] = [list(ways)]
+    for way in reversed(longer):
+        level = max(after.get(way.a, 0), after.get(way.b, 0))
+        if level == len(levels):
+            levels.append([])
+        levels[level].append(way)
+        after.update((vertex, level + 1) for vertex, _ in way.inside)
+    for level in levels:
+        _fill(places, defined, level)
+
+
+def _hang(places: np.ndarray, ways: Sequence[_Way]) -> None:
+    """Give what no known point lies behind the place that it hangs from."""
+    from numpy import isnan as missing
+
+    near: dict[int, list[_Way]] = {}
+    for way in ways:
+        near.setdefault(way.a, []).append(way)
+        near.setdefault(way.b, []).append(way)
+    placed = ~missing(places[:, 0])
+    reached = [vertex for vertex in near if placed[vertex]]
+    root = {vertex: vertex for vertex in reached}
+    for vertex in reached:
+        for way in near[vertex]:
+            for at in (*(at for at, _ in way.inside), way.a, way.b):
+                if at not in root and not placed[at]:
+                    root[at] = root[vertex]
+                    if at in near:
+                        reached.append(at)
+    places[list(root)] = places[list(root.values())]
 
 
 class Estimates:
@@ -249,11 +348,15 @@ class Estimates:
 def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
     """Place the points that elements of a given length join to known ones.
 
-    A point on a path between two known points stands at its share of the
-    length, along the great circle. Paths that meet at a fork share one place
-    for it. A point that no such path passes keeps the place it hangs from,
-    and so does one between known points on opposite sides of the globe. A
-    point that no known one leads to is left out.
+    A point on a way between two known points stands at its share of the
+    length, along the great circle. Of several ways between the same two
+    points, the shortest counts. A fork, where three or more ways then meet,
+    stands at the mean of their other ends, each weighted by 1/length.
+
+    A point that is on no such way keeps the place it hangs from and moves
+    nothing. A way between opposite points of the globe has no direction, so
+    what lies along it has no defined place either. A point that no known one
+    leads to is left out.
     """
     import numpy as np
 
@@ -280,15 +383,13 @@ def estimate(known: Mapping[str, Point], edges: Iterable[Edge]) -> Estimates:
             links[second].append((number, first))
             lengths.append(length if length > _SHORT else _SHORT)
 
-    stretches = _stretches(links, lengths, len(vertices))
-    _mark_fixed(stretches, len(vertices), len(links))
+    known_count, count = len(vertices), len(links)
+    ways = _join(links, lengths, known_count)
+    marks = _between(ways, known_count, count)
+    leading = [way for way, mark in zip(ways, marks, strict=True) if mark]
+    shortest, longer = _reduce(leading, known_count)
     anchors = np.array([vector(place) for place in vertices]).reshape(-1, 3)
-    vectors = _forks(anchors, stretches, len(links))
-    _fill(vectors, stretches)
-    fixed = [False] * len(links)
-    for item in stretches:
-        if item.fixed:
-            fixed[item.a] = fixed[item.b] = True
-            for vertex, _ in item.inside:
-                fixed[vertex] = True
-    return Estimates(numbers, vectors, fixed)
+    vectors, defined = _forks(anchors, shortest, count)
+    _fill_longer(vectors, defined, shortest, longer)
+    _hang(vectors, [way for way, mark in zip(ways, marks, strict=True) if not mark])
+    return Estimates(numbers, vectors, defined.tolist())
