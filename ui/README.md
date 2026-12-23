@@ -55,7 +55,8 @@ links and a paired study, **Metro fibre recipe** with a local input, and
 ## Compare a case with recorded delivery
 
 Open **Static and timed cut** from **Examples**. This example requires Sim to
-run. After publication, choose **Open study** and the question `duct-timeline`.
+run. The study opens and fills as the runs finish. Choose the question
+`duct-timeline`.
 Open the run of `rerouted` from **Tables**. It loses 10 Gb over the
 measured window, and the run of `shared` loses 172 Gb.
 
@@ -181,7 +182,7 @@ observations. Use the record digest to verify a reopened publication, for exampl
 ## Inspect a saved run
 
 Open a published record with `netlab ui records/shared.run.json`, or select it
-in an open project and choose **Open study**. The study has a row for each
+in an open project, and the study opens. It has a row for each
 variant with its metrics. Choose a metric to see its distribution over the
 failures. Type a limit or drag it to see the share past it, the kinds of failure
 that take part, and each failed object with its worst case.

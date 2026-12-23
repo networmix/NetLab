@@ -372,10 +372,11 @@
 }
 
 .project-run-pane { display: grid; gap: var(--space-3); min-width: 0; }
-.project-no-source { display: none; }
+.project-no-source, .project-no-batch { display: none; }
 .project-status-fields { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-block: 4px; }
 .project-status-fields > .model-editor-status { margin: 0; }
 
+[data-project-panel="run"] .project-run-pane:not(:has(> .project-panel:not([hidden]))) > .project-no-batch,
 [data-project-panel="network"] .project-view:not(:has(.project-source-panes:not([hidden]))) .project-no-source { display: block; }
 
 /* Beside an open source stands its network or its run. */

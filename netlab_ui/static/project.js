@@ -280,13 +280,14 @@ export function mount(root, context) {
 
   const noSource = element("p", { class: "project-muted project-no-source" },
     "Open a model in Project files to preview its network.");
+  const noBatch = element("p", { class: "project-muted project-no-batch" }, "Check a file in Project files to run it.");
   // The batch in the status line: its state, and a way to its progress.
   const jobLink = button("", () => showRun(root.querySelector("#project-progress-heading")), "project-job-link");
   jobLink.hidden = true;
   context.footer.prepend(jobLink);
 
   root.replaceChildren(fileDisclosure, element("div", { class: "project-work" },
-    editor.root, element("div", { class: "project-run-pane" }, noSource, jobArea, batch)));
+    editor.root, element("div", { class: "project-run-pane" }, noSource, noBatch, jobArea, batch)));
 
   // Changing the view keeps the source; work in flight still holds the workspace.
   context.beforeLeave(({ reason }) => {
