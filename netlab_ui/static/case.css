@@ -102,3 +102,7 @@ circle.net-hit { stroke: none; }
 .net-close circle { fill: var(--surface); stroke: #aab6bb; }
 .net-close .net-cross { stroke: var(--muted); stroke-width: 1.5; }
 @media (max-width: 1000px) { .case-pair { grid-template-columns: minmax(0, 1fr); } }
+@media print {
+  .case-losses .screen-scroll { max-block-size: none; }
+  .case-rows thead { position: static; }
+}

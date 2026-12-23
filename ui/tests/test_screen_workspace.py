@@ -1,6 +1,7 @@
 """Workspace routing keeps drill-downs on their checked answer set."""
 
 from dataclasses import replace
+from hashlib import sha256
 from json import loads
 from pathlib import Path
 
@@ -211,6 +212,9 @@ def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, c
         if screen["progress"]["running"]:
             workspace._screen_reader.join(timeout=15)
             screen = workspace.screen_study({"selection": {}})
+        # The workspace has the file of the plan, so it can name its digest as well.
+        plan = sha256(plan_path.read_bytes()).hexdigest()
+        assert screen.pop("plan") == {"sha256": plan}
         assert screen == cli
         assert screen["progress"]["ready"] == 2
     finally:

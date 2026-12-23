@@ -307,6 +307,7 @@ class _ScreenState:
     report: dict
     artifacts: dict[str, tuple[Artifact, str]]
     running: bool
+    plan: str | None
 
     @property
     def progress(self) -> dict:
@@ -328,6 +329,7 @@ class _Job:
     stop: Event = field(default_factory=Event)
     previous_rows: tuple[_Row, ...] = ()
     screen_report: dict = field(default_factory=dict)
+    plan_sha256: str | None = None
 
     def snapshot(self) -> dict:
         return {
@@ -612,7 +614,11 @@ class Workspace:
                     assert self._plan is not None
                     self._remember_plan_stamp(artifact, result["revision"])
                     self._plan["summary"] = result["summary"]
-                    self._screen_plan = {"artifact": artifact, **result["screen"]}
+                    self._screen_plan = {
+                        "artifact": artifact,
+                        "sha256": result["revision"],
+                        **result["screen"],
+                    }
             except WorkspaceError as error:
                 self._plan_error(project, plan_id, error)
                 raise
@@ -962,6 +968,8 @@ class Workspace:
             self._check_screen_artifacts(project, state)
             if not archived and state.summaries:
                 self._screen_current = state
+            if action == "study":
+                reply["plan"] = state.plan and {"sha256": state.plan}
             if reply.get("source") is not None:
                 records = state.summaries.values()
                 if action == "case":
@@ -981,7 +989,9 @@ class Workspace:
 
         report: dict = {}
         entries = []
+        plan = None
         if screen_plan is not None:
+            plan = screen_plan["sha256"]
             self._check_artifact(project, screen_plan["artifact"])
             report = screen_plan["report"]
             expected = tuple(name for name, *_ in screen_plan["records"])
@@ -1000,6 +1010,7 @@ class Workspace:
             selected_job = job is not None and bool(job.rows)
             if selected_job:
                 report = dict(job.screen_report)
+                plan = job.plan_sha256
                 expected = tuple(job.rows)
                 opened = [
                     self._rows[row["id"]]
@@ -1072,7 +1083,9 @@ class Workspace:
             [summaries[name]["revision"] for name in expected if name in summaries],
             report,
         )
-        return _ScreenState(snapshot, summaries, expected, report, artifacts, running)
+        return _ScreenState(
+            snapshot, summaries, expected, report, artifacts, running, plan
+        )
 
     def _check_screen_artifacts(
         self, project: ProjectFiles, state: _ScreenState
@@ -2007,6 +2020,7 @@ class Workspace:
             # rows. Its folder is no title for a study that was run from its source.
             report = result["screen"]["report"]
             job.screen_report = {k: v for k, v in report.items() if k != "title"}
+            job.plan_sha256 = sha256
             plan = {
                 "plan_id": self._entry_view(_Entry(path, "plan"))["id"],
                 "name": "/".join(path),
