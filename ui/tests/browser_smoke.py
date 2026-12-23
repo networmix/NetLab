@@ -121,6 +121,15 @@ def clean_error(error: Exception, token: str = "") -> str:
     return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
 
 
+def cancelled_preview(response: Response) -> bool:
+    """The editor gave up this preview for another file. A busy reader is an error."""
+    return (
+        urlsplit(response.url).path == "/api/v1/preview"
+        and response.status == 409
+        and response.json()["error"]["code"] == "cancelled"
+    )
+
+
 @contextmanager
 def workspace(
     browser: Browser,
@@ -179,7 +188,11 @@ def workspace(
                     status = response.status
                     if 400 <= status < 500 and path in refusals:
                         rejected.append(path)
-                    elif status >= 400 and (path, status) != ("/favicon.ico", 404):
+                    elif (
+                        status >= 400
+                        and (path, status) != ("/favicon.ico", 404)
+                        and not cancelled_preview(response)
+                    ):
                         errors.append(f"HTTP {status} for {path}")
 
                 def console_seen(message: ConsoleMessage) -> None:
