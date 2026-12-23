@@ -233,6 +233,7 @@ export function mount(root, context) {
       editor.open({ kind: "model", text: "" });
     }
   });
+  const refreshList = button("Refresh files", refreshFiles);
   const newModelHint = element("p", { class: "project-muted", hidden: true },
     "Launch NetLab with a writable project folder to create a model.");
   const problem = element("div", { class: "project-error", role: "alert", hidden: true });
@@ -242,7 +243,8 @@ export function mount(root, context) {
   cancelOpening.hidden = true;
   context.footer.append(cancelOpening);
   const sidebar = element("aside", { class: "project-sidebar", "aria-label": "Files" },
-    locationDetails, newModel, newModelHint, batchColumn, files, folderDepthNotice,
+    locationDetails, element("div", { class: "project-actions" }, newModel, refreshList), newModelHint, batchColumn, files,
+    folderDepthNotice,
     field("Examples", examples), openExample, problem);
   const fileDisclosure = details("Project files", sidebar);
   fileDisclosure.className = "project-files-disclosure";
@@ -690,6 +692,7 @@ export function mount(root, context) {
       inputControlsDisabled = locked;
       for (const input of root.querySelectorAll("input[data-auxiliary]")) input.disabled = locked;
       for (const button of files.querySelectorAll("button[data-file-open]")) button.disabled = locked;
+      refreshList.disabled = locked;
     }
     const shown = editor.source;
     const selectedSource = batchSources.get(shown?.id);
@@ -761,11 +764,13 @@ export function mount(root, context) {
     }
     const tableRows = visible.map(row => {
       const rowQuestions = row.questions ?? [];
+      const answers = new Map(row.summary?.questions?.map(answer => [answer.name, answer]));
       const items = rowQuestions.map(question => element("li", {},
         button(question.name, () => inspectRow(row, question.name)),
         element("span", { class: "project-question-status", "data-tone": tone(question.status) }, readable(question.status)),
         question.verdict ? statusMark(question.verdict) : "",
-        question.time_complete === false ? statusMark("partial", "Partial coverage") : ""));
+        question.time_complete === false ? statusMark("partial", "Partial coverage") : "",
+        answers.has(question.name) ? shortAnswer(row, answers.get(question.name)) : ""));
       return element("tr", { "data-row": row.id },
         element("th", { scope: "row" }, button(row.name, () => inspectRow(row, null))),
         element("td", {}, ...Object.entries(row.coordinates ?? {}).map(([name, coordinate]) =>
@@ -773,7 +778,10 @@ export function mount(root, context) {
             element("span", { class: "project-coordinate-name" }, name), " = ",
             element("code", {}, coordinateValue(coordinate)),
             element("span", { class: "project-coordinate-type" }, ` (${coordinate.type})`)))),
-        element("td", {}, statusMark(row.status)),
+        element("td", {}, statusMark(row.status),
+          // The first line names the run, as the row header does; a run without a full answer adds its reason.
+          ...(row.summary?.text?.slice(1) ?? []).map(line => element("p", { class: "project-muted" }, line)),
+          row.summary?.reason && !row.summary.questions ? element("p", { class: "project-muted" }, row.summary.reason) : ""),
         element("td", {}, items.length ? element("ul", { class: "project-questions" }, ...items)
           : element("span", { class: "project-muted" }, row.questions_total > 0
             ? `${row.questions_total} recorded questions`
@@ -790,6 +798,27 @@ export function mount(root, context) {
       class: "scroll-x", role: "region", "aria-label": "Run results", tabindex: "0",
     }, table));
     markSelectedRun();
+  }
+
+  // The lines of the Python summary, unchanged, and a way to each case or time run they name.
+  function shortAnswer(row, answer) {
+    const { name, text, shown } = answer;
+    const links = [];
+    function link(label, target, type) {
+      if (context.hasView(type)) links.push(button(label, () => openChecked(row.id, name, target, type)));
+    }
+    const named = [answer.worst, ...(answer.studies ?? []).flatMap(study =>
+      [study.loses_traffic === false ? null : study.worst, study.worst_delay])];
+    for (const offset of new Set(named.filter(Boolean).map(({ ref }) => ref.offset))) {
+      link(`Open case ${offset}`, { case: { row: row.id, question: name, offset } }, "cases");
+    }
+    if (shown) {
+      const { study_index, run_index } = shown.ref;
+      link("Open timeline", { time: { study_index, run_index } }, "timeline");
+    }
+    for (const node of links) node.setAttribute("aria-label", `${node.textContent} of ${name}`);
+    return element("div", { class: "project-answer" }, ...text.map(line => element("p", { class: "value" }, line)),
+      links.length ? element("div", { class: "project-actions" }, ...links) : "");
   }
 
   function openChecked(row, question, target, type) {
@@ -1029,18 +1058,18 @@ export function mount(root, context) {
     const current = new AbortController();
     openingRead = current;
     cancelOpening.hidden = false;
-    context.status("Opening…");
     try {
       return await context.request(path, body, { signal: current.signal });
     } finally {
       if (openingRead === current) openingRead = undefined;
       cancelOpening.hidden = true;
-      context.status(current.signal.aborted ? "Opening cancelled." : "");
+      if (current.signal.aborted) context.status("Opening cancelled.");
     }
   }
 
   async function openSource(file, control) {
     if (inputsLocked() || !editor.leave()) return;
+    const opened = context.progress(`Opening ${file.name}…`);
     const target = await context.open(async () => {
       editor.setMoving(true, true);
       followDemo = false;
@@ -1056,7 +1085,24 @@ export function mount(root, context) {
         return control;
       }
     });
+    opened();
     if (!context.signal.aborted) target?.focus();
+  }
+
+  // Lists the shown folder again. What is open and selected stays.
+  async function refreshFiles() {
+    if (inputsLocked()) return;
+    const listed = context.progress("Reading the folder…");
+    await context.open(async () => {
+      problem.hidden = true;
+      try {
+        updateProject(await context.request("/files", {}));
+      } catch (error) {
+        if (!context.signal.aborted) report(error);
+      }
+    });
+    listed();
+    if (!context.signal.aborted) refreshList.focus({ preventScroll: true });
   }
 
   async function openEntry(body, file, control, menu) {
@@ -1064,7 +1110,7 @@ export function mount(root, context) {
     const record = file?.kind === "run";
     const switchesSelection = example || record;
     if (inputsLocked() || switchesSelection && !editor.leave()) return;
-    if (menu) context.status("Opening…");
+    const opened = context.progress(`Opening ${file?.name ?? "example"}…`);
     const target = await context.open(async () => {
       if (switchesSelection) editor.setMoving(true, true);
       if (!example) followDemo = false;
@@ -1081,7 +1127,6 @@ export function mount(root, context) {
         }
         updateProject(data, { preserveSelection: !record, activation: example, followExample: Boolean(menu && example), opened: true });
         if (menu && switchesSelection) {
-          context.status("");
           context.openSelectedView(true);
           menu.focusMenu();
           return undefined;
@@ -1099,10 +1144,7 @@ export function mount(root, context) {
           if (row) inspectRow(row, data.selection.question);
           else showResults(root.querySelector("#project-results-heading"));
         }
-        if (menu) {
-          context.status("");
-          menu.focusMenu();
-        }
+        menu?.focusMenu();
         return undefined;
       } catch (error) {
         if (context.signal.aborted) return undefined;
@@ -1112,6 +1154,7 @@ export function mount(root, context) {
         return control;
       }
     });
+    opened();
     if (!context.signal.aborted) target?.focus();
   }
 

@@ -1,4 +1,5 @@
 import { element, issueDetails, svgElement } from "./dom.js";
+import { linkName } from "./topology-objects.js";
 
 export const words = value => String(value).replaceAll("_", " ");
 
@@ -106,7 +107,7 @@ const same = (a, b) => a.every((part, index) => part === b[index]);
 const reverse = ([link, from, to]) => [link, to, from];
 const sameLink = (a, b) => same(a, b) || same(reverse(a), b);
 const directionName = ([, from, to]) => `${from} → ${to}`;
-const lineName = line => `${line[0]} · ${directionName(line)}`;
+const lineName = line => `${linkName(line[0])} · ${directionName(line)}`;
 const scopeName = ({ kind, address }) => `${kind} ${address}`;
 const observed = side => side.series?.status === "observed";
 const lossText = ({ value, causes }) => `${amountText(value)} · ${causes.map(words).join(", ")}`;
@@ -454,9 +455,9 @@ export function mountLoad({ view, signal, place, read, events, setInstant, onCha
     panels.replaceChildren(...sides.length ? sides.map(side => {
       side.reading = element("div");
       side.plot = element("div", { class: "timeline-load-chart" });
-      return element("section", { class: "timeline-load-panel", "aria-label": `Link ${side.key[0]}, ${directionName(side.key)}` },
+      return element("section", { class: "timeline-load-panel", "aria-label": `Link ${linkName(side.key[0])}, ${directionName(side.key)}` },
         element("div", { class: "timeline-panel-head" },
-          element("h3", { tabindex: "-1" }, directionName(side.key), element("small", {}, `Link ${side.key[0]}`)),
+          element("h3", { tabindex: "-1" }, directionName(side.key), element("small", {}, `Link ${linkName(side.key[0])}`)),
           observed(side) ? side.reading : ""),
         observed(side) ? side.plot : sideNotice(side));
     }) : [emptyNotice()]);

@@ -48,6 +48,7 @@ _AUXILIARY = frozenset(_AUXILIARY_ROLES)
 _DRAFT = frozenset({"id", "text", "revision"})
 _CASE = frozenset({"row_id", "question", "case_index"})
 _PAGE = frozenset({"offset", "limit"})
+_ROW_OPTIONS = _PAGE | {"order", "case_index"}
 _CASE_OPTIONS = frozenset({"focus", "scope", "resolve_delay"})
 _OBJECT_OPTIONS = _PAGE | {
     "kind",
@@ -55,6 +56,8 @@ _OBJECT_OPTIONS = _PAGE | {
     "focus",
     "ends",
     "group",
+    "sites",
+    "route",
     "affected",
     "down",
     "frame_focus",
@@ -688,6 +691,14 @@ class Workspace:
                 self._close_run_reader()
                 raise
 
+    def refresh_files(self, body: object) -> dict:
+        """List the shown folder again; a project of one file has no list."""
+        _body(body, frozenset())
+        with self._changed:
+            if self._single is None:
+                self._list(self._folder)
+        return self.project_view()
+
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
             request = _body(body, {"example"})
@@ -795,13 +806,16 @@ class Workspace:
         return self._view_case(body, "case", _CASE_OPTIONS)
 
     def cases_view(self, body: object) -> dict:
-        request = _body(body, {"row_id", "question"}, _PAGE)
+        request = _body(body, {"row_id", "question"}, _ROW_OPTIONS)
         return self._view_run(
             request["row_id"],
-            "cases",
+            "case_rows",
             _text(request["question"]),
-            _options(request, _PAGE),
+            _options(request, _ROW_OPTIONS),
         )
+
+    def sites_view(self, body: object) -> dict:
+        return self._view_case(body, "sites", frozenset({"with_map"}))
 
     def objects_view(self, body: object) -> dict:
         return self._view_case(body, "objects", _OBJECT_OPTIONS)

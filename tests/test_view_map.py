@@ -1,0 +1,780 @@
+"""The map under a network: projection, simplified lines, routes and failures."""
+
+from functools import partial
+from math import hypot, pi, radians, sin
+
+import numpy as np
+import pytest
+
+from netlab import ModelJob, read_run, run_jobs
+from netlab import _view_map as map_module
+from netlab._geography import EARTH_KM, distance_km
+from netlab._map import Plane, bend, labels, outline, simplified, vectors
+from netlab._view_graph import Graph
+from netlab._view_map import Geography
+from netlab.topology import topology
+from netlab.views import RunExplorer, objects, preview_topology_view
+
+
+def _plane(*places):
+    return Plane(vectors(places))
+
+
+# Projection
+
+
+def test_the_plane_keeps_directions_and_distances_near_its_center():
+    plane = _plane((40, -100), (40, -100))
+    assert plane.center == (pytest.approx(40), pytest.approx(-100))
+    north, east = plane.project(vectors([(41, -100), (40, -99)]))
+    degree = radians(1) * EARTH_KM
+    assert north == pytest.approx([0, -degree], rel=1e-4, abs=1e-6)
+    assert hypot(*east) == pytest.approx(distance_km((40, -100), (40, -99)), rel=1e-4)
+    assert east[0] > 0
+
+
+def test_the_plane_keeps_areas_far_from_its_center():
+    plane = _plane((0, 0))
+    # A cell of the globe that spans 10 by 10 degrees, 60 degrees away.
+    steps = np.linspace(0, 10, 200)
+    ring = [(s, 60) for s in steps] + [(10, 60 + s) for s in steps]
+    ring += [(10 - s, 70) for s in steps] + [(0, 70 - s) for s in steps]
+    x, y = plane.project(vectors(ring)).T
+    area = abs(np.sum(x * np.roll(y, -1) - y * np.roll(x, -1))) / 2
+    assert area == pytest.approx(EARTH_KM**2 * radians(10) * sin(radians(10)), rel=1e-3)
+
+
+def test_the_plane_joins_both_sides_of_the_date_line():
+    plane = _plane((0, 179), (0, -179))
+    assert abs(plane.center[1]) == pytest.approx(180)
+    west, east = plane.project(vectors([(0, 179), (0, -179)]))
+    assert east[0] - west[0] == pytest.approx(2 * radians(1) * EARTH_KM, rel=1e-4)
+
+
+def test_places_all_around_the_globe_still_have_a_plane():
+    plane = _plane((0, 0), (0, 90), (0, 180), (0, -90))
+    points = plane.project(vectors([(0, 0), (0, 180)]))
+    assert np.isfinite(points).all()
+    assert np.hypot(*points.T).max() <= 2 * EARTH_KM * 1.001
+
+
+# Lines
+
+
+def test_a_simplified_line_strays_less_than_the_detail():
+    x = np.linspace(0, 1000, 2000)
+    line = np.column_stack((x, 40 * np.sin(x / 1000 * 4 * pi)))
+    short = simplified(line, 2.0)
+    assert 4 < len(short) < 40
+    assert (short[0] == line[0]).all() and (short[-1] == line[-1]).all()
+    assert abs(np.interp(line[:, 0], *short.T) - line[:, 1]).max() < 2.2
+    assert len(simplified(line, 100.0)) == 2
+    assert len(simplified(line[:1], 1.0)) == 1
+
+
+def test_a_loop_keeps_its_farthest_point():
+    line = np.array([(0, 0), (5, 1), (9, 0), (5, -1), (0, 0)], float)
+    assert simplified(line, 3.0).tolist() == [[0, 0], [9, 0], [0, 0]]
+
+
+def test_a_long_line_follows_the_great_circle():
+    line = bend(vectors([(50, 0), (50, 90)]))
+    assert len(line) > 50
+    assert np.linalg.norm(line, axis=1) == pytest.approx(1)
+    # Halfway, the great circle runs well to the north of the parallel.
+    assert np.degrees(np.arcsin(line[:, 2].max())) == pytest.approx(59.3, abs=0.2)
+    near = vectors([(50, 0), (50.1, 0)])
+    assert bend(near) is near
+
+
+# Outline
+
+
+def test_the_outline_is_the_land_around_the_network():
+    plane = _plane((39, -98))
+    frame = (-2500, -1700, 2500, 1700)
+    coarse, fine = (outline(plane, frame, size) for size in (10, 2))
+    assert 0 < sum(map(len, coarse["land"])) < sum(map(len, fine["land"]))
+    assert coarse["states"]
+    # Texas borders Oklahoma where the 100th meridian meets the Red River.
+    corner = plane.project(vectors([(34.56, -100)]))[0]
+    nearest = min(np.hypot(*(arc - corner).T).min() for arc in fine["states"])
+    assert nearest < 15
+
+
+@pytest.mark.parametrize("center", [(0, -140), (-35, -65)])
+def test_land_at_the_other_side_of_the_globe_does_not_cover_the_map(center):
+    # Kenya and China lie opposite these points.
+    plane = _plane(center)
+    x, y = plane.project(vectors([center]))[0]
+    around = []
+    for ring in outline(plane, (-100, -100, 100, 100), 1)["land"]:
+        turns = np.diff(np.unwrap(np.arctan2(ring[:, 1] - y, ring[:, 0] - x)))
+        around.append(abs(turns.sum()) > pi)
+    # The first point is at sea; the second is inside Argentina alone.
+    assert sum(around) == (center[0] != 0)
+
+
+# Names
+
+
+def test_generated_names_read_as_cities():
+    names = ["metro-new-york-jersey-city-newark-63217", "metro-st-louis-77770"]
+    assert labels(names) == ["New York…", "St Louis"]
+    twins = ["metro-portland-1", "metro-portland-2"]
+    assert labels(twins) == ["Portland 1", "Portland 2"]
+    assert labels(["Paris", "metro-st-louis-77770"]) == [
+        "Paris",
+        "metro-st-louis-77770",
+    ]
+    assert labels([]) == []
+
+
+# Places of a model
+
+ROUTES = """\
+units: {{rate: Gb/s, length: {unit}, time: ms}}
+physical:
+  a: {{attrs: {{lat: 0, lon: 0}}, physical: {{room: {{}}}}}}
+  b: {{attrs: {{lat: 0, lon: 8}}}}
+  x: {{physical: {{hut: {{}}}}}}
+  y: {{}}
+  t: {{}}
+  far: {{}}
+  ax: {{ends: [a, x], {first}}}
+  xy: {{ends: [x, y], {second}}}
+  yb: {{ends: [y, b], {third}}}
+  yt: {{ends: [y, t], length: 5}}
+  whole: {{ends: [a, b], segments: [ax, xy, yb]{total}}}
+network: {{nodes: {{n: {{location: /a}}}}}}
+"""
+
+
+def _geography(model_from, **parts):
+    values = {"unit": "km", "first": "length: 1", "second": "length: 1"}
+    values |= {"third": "length: 2", "total": ""} | parts
+    return Geography(Graph(topology(model_from(ROUTES.format(**values)))))
+
+
+@pytest.fixture
+def model_from():
+    from netlab_model import build_model, read_document
+
+    return lambda text: build_model(read_document(text, name="map.yaml"))
+
+
+def test_a_place_says_what_it_rests_on(model_from):
+    geography = _geography(model_from)
+    places = {name: geography.place(name) for name in ("a", "a/room", "x/hut", "t")}
+    assert {name: place.source for name, place in places.items()} == {
+        "a": "stated",
+        "a/room": "inherited",
+        "x/hut": "estimated",
+        "t": "unplaced",
+    }
+    assert places["a/room"].inherited_from == "a"
+    # x stands at 1 of 4 on the way, and t hangs from y at 2 of 4.
+    assert places["x/hut"].point == pytest.approx((0, 2))
+    assert places["t"].point == pytest.approx((0, 4))
+    assert geography.place("far") is None
+    counts = geography.counts([("physical", "a/room"), ("physical", "far")])
+    assert counts == {"stated": 2, "inherited": 1, "estimated": 2, "unplaced": 2}
+
+
+@pytest.mark.parametrize(
+    ("parts", "x", "assumed"),
+    [
+        # The chain's total leaves 6 of 8 for the piece without a length.
+        ({"third": "attrs: {}", "total": ", length: 8"}, 1, 1),
+        # Two pieces share what is left of 9 equally.
+        (
+            {"first": "attrs: {}", "second": "attrs: {}", "third": "length: 1"}
+            | {"total": ", length: 9"},
+            8 * 4 / 9,
+            2,
+        ),
+        # Nothing states a length, so all pieces are equal.
+        (dict.fromkeys(("first", "second", "third"), "attrs: {}"), 8 / 3, 3),
+        # A delay of 6 at 2 per km is 3 km.
+        ({"first": "delay: 6, delay_per_length: 2", "third": "length: 4"}, 3, 0),
+    ],
+)
+def test_a_missing_length_comes_from_the_chain_or_the_delay(
+    model_from, parts, x, assumed
+):
+    geography = _geography(model_from, **parts)
+    # The branch at y shifts it by some 100 m, as forks are means of chords.
+    assert geography.place("x").point == pytest.approx((0, x), abs=0.002)
+    assert geography.assumed == assumed
+
+
+def test_a_route_shorter_than_its_distance_is_a_conflict(model_from):
+    parts = {"first": "length: 300", "second": "length: 300", "third": "length: 300"}
+    assert not _geography(model_from, **parts).conflicts
+    (conflict,) = _geography(model_from, unit="m", **parts).conflicts
+    assert conflict["name"] == "whole"
+    assert conflict["length_km"] == pytest.approx(0.9)
+    assert conflict["distance_km"] == pytest.approx(distance_km((0, 0), (0, 8)))
+    assert conflict["text"].startswith("whole: length 0.9 km, but its ends are 889.")
+
+
+# a and b are 8 degrees apart; the elements between them follow.
+BETWEEN = """\
+units: {{rate: Gb/s, length: {unit}, time: ms}}
+physical:
+  a: {{attrs: {{lat: 0, lon: 0}}}}
+  b: {{attrs: {{lat: 0, lon: 8}}}}
+  x: {{}}
+  y: {{}}
+{elements}
+network: {{nodes: {{n: {{location: /a}}, m: {{location: /x}}, r: {{location: /b}}}}}}
+"""
+
+
+@pytest.fixture
+def between(model_from):
+    def read(*elements, unit="km"):
+        rows = "\n".join(f"  {row}" for row in elements)
+        return model_from(BETWEEN.format(unit=unit, elements=rows))
+
+    return read
+
+
+def _places(model):
+    geography = Geography(Graph(topology(model)))
+    return geography, {name: geography.place(name) for name in "xy"}
+
+
+def _sources(view):
+    return {site["name"]: site["source"] for site in view["sites"]}
+
+
+@pytest.mark.parametrize(
+    "duct",
+    [
+        "length: 600, physical: {f: {}}",
+        # Only what lies in the duct says how long both are.
+        "physical: {f: {length: 600}}",
+    ],
+)
+def test_a_chain_leads_through_an_element_inside_another(between, duct):
+    model = between(
+        f"duct: {{ends: [a, x], {duct}}}",
+        "xb: {ends: [x, b], length: 1800}",
+        "whole: {ends: [a, b], segments: [duct/f, xb]}",
+    )
+    geography, places = _places(model)
+    assert places["x"].point == pytest.approx((0, 2))
+    assert not geography.conflicts
+    view = preview_topology_view(model)["sites"]
+    assert _sources(view) == {"a": "stated", "x": "estimated", "b": "stated"}
+
+
+def test_an_element_with_segments_keeps_its_own_course_inside_another(between):
+    geography, _ = _places(
+        between(
+            "duct: {ends: [a, x], physical: {f: {segments: [/ay, /yx]}}}",
+            "ay: {ends: [a, y], length: 200}",
+            "yx: {ends: [y, x], length: 400}",
+            "xb: {ends: [x, b], length: 1800}",
+            "whole: {ends: [a, b], segments: [duct/f, xb]}",
+        )
+    )
+    steps = [("ay", "a", "y"), ("yx", "y", "x"), ("xb", "x", "b")]
+    assert geography.course("whole") == steps
+    assert geography.course("duct/f") == steps[:2]
+
+
+def test_a_duct_follows_the_chain_inside_it(between):
+    _, places = _places(
+        between(
+            "duct: {ends: [a, x], length: 600, physical: {f: {segments: [/ay, /yx]}}}",
+            "ay: {ends: [a, y], length: 200}",
+            "yx: {ends: [y, x], length: 400}",
+            "xb: {ends: [x, b], length: 1800}",
+            "whole: {ends: [a, b], segments: [duct/f, xb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 2 / 3))
+
+
+@pytest.mark.parametrize(
+    "ay", ["length: 600, physical: {f: {}}", "physical: {f: {length: 600}}"]
+)
+def test_a_chain_is_as_long_as_what_it_holds(between, ay):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 300}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"ay: {{ends: [a, y], segments: [ax, xy], {ay}}}",
+            "ab: {ends: [a, b], segments: [ay/f, yb], length: 1200}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+@pytest.mark.parametrize(
+    "chains",
+    [
+        ["whole: {ends: [a, b], segments: [yb, xy, ax]}"],
+        [
+            "ay: {ends: [a, y], segments: [ax, xy]}",
+            "whole: {ends: [a, b], segments: [yb, ay]}",
+        ],
+    ],
+)
+def test_a_course_leads_from_joint_to_joint(between, chains):
+    geography, _ = _places(
+        between(
+            "ax: {ends: [x, a], length: 1}",
+            "xy: {ends: [x, y], length: 1}",
+            "yb: {ends: [b, y], length: 1}",
+            *chains,
+        )
+    )
+    steps = [("yb", "b", "y"), ("xy", "y", "x"), ("ax", "x", "a")]
+    assert geography.course("whole") == steps
+
+
+@pytest.mark.parametrize(("left", "right"), [("left", "right"), ("right", "left")])
+def test_lengths_of_overlapping_chains_are_met_together(between, left, right):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"{left}: {{ends: [a, y], segments: [ax, xy], length: 600}}",
+            f"{right}: {{ends: [x, b], segments: [xy, yb], length: 1000}}",
+            "whole: {ends: [a, b], segments: [ax, xy, yb], length: 1200}",
+        )
+    )
+    # Only 200, 400 and 600 km give all three sums.
+    assert places["x"].point == pytest.approx((0, 4 / 3))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+@pytest.mark.parametrize(
+    ("xy", "holder", "chain", "x", "y"),
+    [
+        # What remains to the holder is 400 km, whatever the chain inside says.
+        ("attrs: {}", "length: 600", "length: 400,", 4 / 3, 4),
+        ("attrs: {}", "length: 400", "length: 600,", 1.6, 3.2),
+        ("attrs: {}", "delay: 6, delay_per_length: 0.01", "", 4 / 3, 4),
+        # The measured parts, 200 and 400 km, follow the holder in proportion.
+        ("length: 400", "length: 400", "", 16 / 15, 3.2),
+        ("length: 400", "length: 900", "", 1.6, 4.8),
+    ],
+)
+def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 200}",
+            f"xy: {{ends: [x, y], {xy}}}",
+            "yb: {ends: [y, b], length: 600}",
+            f"ay: {{ends: [a, y], {holder}, "
+            f"physical: {{f: {{{chain} segments: [/ax, /xy]}}}}}}",
+            "whole: {ends: [a, b], segments: [ay, yb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, x))
+    assert places["y"].point == pytest.approx((0, y))
+    assert {place.source for place in places.values()} == {"estimated"}
+
+
+@pytest.mark.parametrize("spur", [1, 10000])
+def test_a_dead_end_says_nothing_of_the_usual_length(between, spur):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 400}",
+            "xb: {ends: [x, b]}",
+            f"xy: {{ends: [x, y], length: {spur}}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 4))
+    assert places["y"].source == "unplaced"
+
+
+def test_what_a_chain_leaves_over_can_be_nothing(between):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 1000}",
+            "xb: {ends: [x, b]}",
+            "whole: {ends: [a, b], segments: [ax, xb], length: 1000}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8))
+
+
+@pytest.mark.parametrize("inner", ["length: 600", "delay: 6, delay_per_length: 0.01"])
+# The model lists elements by name, so the names give either order.
+@pytest.mark.parametrize("outer", ["ab", "whole"])
+def test_a_chain_inside_a_chain_shares_what_it_has_left_first(between, inner, outer):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 300}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            f"ay: {{ends: [a, y], segments: [ax, xy], {inner}}}",
+            f"{outer}: {{ends: [a, b], segments: [ay, yb], length: 1200}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+def test_a_chain_without_a_length_waits_for_the_one_around_it(between):
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x]}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            "ay: {ends: [a, y], segments: [ax, xy]}",
+            "whole: {ends: [a, b], segments: [ay, yb]}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8 / 3))
+    assert places["y"].point == pytest.approx((0, 16 / 3))
+
+
+@pytest.mark.parametrize("unit", ["km", "m"])
+@pytest.mark.parametrize(
+    "elements",
+    [
+        ["ab: {ends: [a, b], delay: 2, delay_per_length: 2}"],
+        [
+            "ax: {ends: [a, x], delay: 1, delay_per_length: 2}",
+            "xb: {ends: [x, b], delay: 1, delay_per_length: 2}",
+            "ab: {ends: [a, b], segments: [ax, xb]}",
+        ],
+    ],
+)
+def test_a_length_from_a_delay_can_be_a_conflict(between, elements, unit):
+    geography, _ = _places(between(*elements, unit=unit))
+    (conflict,) = geography.conflicts
+    assert conflict["name"] == "ab"
+    assert conflict["length_km"] == pytest.approx(1 if unit == "km" else 0.001)
+    assert conflict["distance_km"] == pytest.approx(889.56, abs=0.01)
+
+
+def test_one_wrong_length_is_one_conflict(between):
+    inside = "{f: {}, g: {length: 2}}"
+    geography, _ = _places(
+        between(f"ab: {{ends: [a, b], length: 1, physical: {inside}}}")
+    )
+    assert [row["name"] for row in geography.conflicts] == ["ab", "ab/g"]
+
+
+# Edges of the globe
+
+
+def _view_between(model_from, first, second, more=""):
+    text = f"""\
+units: {{length: km}}
+physical:
+  a: {{attrs: {{lat: {first[0]}, lon: {first[1]}}}}}
+  b: {{attrs: {{lat: {second[0]}, lon: {second[1]}}}}}
+  x: {{}}
+  ax: {{ends: [a, x], length: 5000}}
+  xb: {{ends: [x, b], length: 15000}}
+{more}
+network:
+  nodes: {{a: {{location: /a}}, x: {{location: /x}}, b: {{location: /b}}}}
+"""
+    return preview_topology_view(model_from(text))["sites"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [((0, 180), (0, -180)), ((90, 10), (90, -70))]
+)
+def test_a_place_has_one_position_however_it_is_written(model_from, first, second):
+    view = _view_between(model_from, first, second)
+    # A loop from a place to itself has no direction.
+    assert _sources(view) == {"a": "stated", "b": "stated", "x": "unplaced"}
+    assert len(view["cities"]) == 1
+    assert not view["map"]["conflicts"]["total"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [((0, 0), (0, 180)), ((37.1, 20.3), (-37.1, -159.7))]
+)
+@pytest.mark.parametrize("more", ["", "  y: {}\n  xy: {ends: [x, y], length: 30}"])
+def test_opposite_places_have_no_way_between_them(model_from, first, second, more):
+    view = _view_between(model_from, first, second, more)
+    assert _sources(view) == {"a": "stated", "b": "stated", "x": "unplaced"}
+    assert view["map"]["points"] == {
+        "stated": 2,
+        "inherited": 0,
+        "estimated": 0,
+        "unplaced": 2 if more else 1,
+    }
+
+
+def test_sites_without_a_physical_place_are_counted(model_from):
+    text = """\
+network:
+  nodes:
+    a: {attrs: {lat: 10, lon: 1}}
+    b: {attrs: {lat: 20, lon: 2}}
+    c: {}
+"""
+    drawn = preview_topology_view(model_from(text))["sites"]["map"]
+    assert drawn["points"] == {
+        "stated": 2,
+        "inherited": 0,
+        "estimated": 0,
+        "unplaced": 1,
+    }
+    assert drawn["text"] == ["Points: 2 with coordinates, 1 without a place"]
+
+
+# Routes and failures of a run
+
+# Two routes leave a together and part at the junction j.
+SHARED = """\
+units: {rate: Gb/s}
+physical:
+  a: {attrs: {lat: 40, lon: -100}, physical: {one: {}, two: {}}}
+  b: {attrs: {lat: 44, lon: -90}}
+  c: {attrs: {lat: 36, lon: -90}}
+  j: {}
+  aj: {ends: [a, j], length: 500}
+  jb: {ends: [j, b], length: 700}
+  jc: {ends: [j, c], length: 700}
+  ab: {ends: [a, b], segments: [aj, jb]}
+  ac: {ends: [a, c], segments: [aj, jc]}
+network:
+  nodes:
+    a: {location: /a/one}
+    z: {location: /a/two}
+    b: {location: /b}
+    c: {location: /c}
+  links:
+    ab: {ends: [a, b], capacity: 100, via: ab}
+    ac: {ends: [a, c], capacity: 300, via: ac}
+    bc: {ends: [b, c], capacity: 50}
+    az: {ends: [a, z], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  d: {source: a, destination: b, rate: 10}
+failures:
+  cut: {physical: [aj, jb], any: 1}
+  link: {links: [bc, az], any: 1}
+  node: {nodes: [z, c], any: 1}
+questions:
+  q: {type: placement, demands: d, failures: [cut, link, node]}
+"""
+
+
+@pytest.fixture(scope="module")
+def shared(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("map")
+    source, path = folder / "map.yaml", folder / "map.run.json"
+    source.write_text(SHARED, encoding="utf-8")
+    run_jobs((ModelJob("map", source, path, workers=1),))
+    return RunExplorer(read_run(path))
+
+
+def _case(shared, name):
+    for row in shared.case_rows("q", order="case")["items"]:
+        if row["names"] == [name]:
+            return shared.sites("q", row["ref"]["offset"])
+    raise AssertionError(name)
+
+
+def _link_sets(shared):
+    """The routes of the map by the names of their connections."""
+    view = shared.sites("q", 0, with_map=True)
+    names = [site["name"] for site in view["sites"]]
+    over = {}
+    for line in view["lines"]:
+        for route in line["routes"]:
+            ends = "".join(names[end][0] for end in line["ends"])
+            over.setdefault(route, set()).add(ends)
+    return {frozenset(ends): view["map"]["routes"][i] for i, ends in over.items()}
+
+
+def test_a_shared_stretch_is_one_route(shared):
+    routes = _link_sets(shared)
+    assert set(routes) == {
+        frozenset({"ab", "ac"}),
+        frozenset({"ab"}),
+        frozenset({"ac"}),
+        frozenset({"bc"}),
+    }
+    common = routes[frozenset({"ab", "ac"})]
+    assert (common["links"], common["capacity"]) == (2, 400)
+    # The stretches meet at the junction, wherever it is.
+    (stem,) = common["paths"]
+    for end in ("ab", "ac"):
+        (branch,) = routes[frozenset({end})]["paths"]
+        assert branch[:2] == stem[-2:]
+
+
+def test_the_map_is_the_same_for_every_case(shared):
+    first, second = (shared.sites("q", i, with_map=True) for i in (0, 1))
+    assert first["map"] == second["map"]
+    assert "map" not in shared.sites("q", 1)
+    counts = first["map"]["points"]
+    assert counts == {"stated": 3, "inherited": 2, "estimated": 1, "unplaced": 0}
+    assert first["map"]["text"] == [
+        "Points: 3 with coordinates, 2 at the coordinates of the place around them, "
+        "1 estimated from lengths"
+    ]
+    assert first["map"]["outline"]["land"]
+
+
+def test_a_cut_is_drawn_where_it_is(shared):
+    view = _case(shared, "aj")
+    ((cut,), paths) = view["breaks"], _link_sets(shared)
+    assert (cut["name"], cut["city"]) == ("aj", None)
+    assert cut["ref"] == {"kind": "physical", "id": "aj"}
+    # Only the damaged stretch, while all routes of its links lost capacity.
+    assert cut["paths"] == paths[frozenset({"ab", "ac"})]["paths"]
+    assert sorted(route["down"] for route in view["routes"]) == [100, 300, 400]
+
+    view = _case(shared, "jb")
+    assert view["breaks"][0]["paths"] == paths[frozenset({"ab"})]["paths"]
+    assert sorted(route["down"] for route in view["routes"]) == [100, 100]
+
+
+def test_a_failed_link_or_node_stands_on_its_route_or_city(shared):
+    (link,) = _case(shared, "bc")["breaks"]
+    assert link["paths"] == _link_sets(shared)[frozenset({"bc"})]["paths"]
+    assert link["city"] is None
+    view = _case(shared, "az")
+    (inside,) = view["breaks"]
+    assert (inside["paths"], view["cities"][inside["city"]]["name"]) == ([], "a")
+    view = _case(shared, "c")
+    (node,) = view["breaks"]
+    assert view["cities"][node["city"]]["name"] == "c"
+
+
+def _pages(read, limit=1):
+    """All rows of a list that is read in pages."""
+    rows, total = [], 1
+    while len(rows) < total:
+        page = read(offset=len(rows), limit=limit)
+        total = page["total"]
+        rows += page["items"]
+    return rows
+
+
+def test_a_route_lists_all_its_links_in_pages(shared):
+    view = shared.sites("q", 0, with_map=True)
+    for index, route in enumerate(view["map"]["routes"]):
+        rows = _pages(partial(shared.objects, "q", 0, route=index))
+        assert len(rows) == route["links"]
+        over = {name for name, *_ in (row["ref"]["id"] for row in rows)}
+        lines = [line for line in view["lines"] if index in line["routes"]]
+        assert over == {
+            item["name"].split()[0] for ln in lines for item in ln["objects"]
+        }
+    common = next(i for i, r in enumerate(view["map"]["routes"]) if r["links"] == 2)
+    # The filters combine, and the rows tell what the case did to each link.
+    (offset,) = [
+        row["ref"]["offset"]
+        for row in shared.case_rows("q", order="case")["items"]
+        if row["names"] == ["jb"]
+    ]
+    down = shared.objects("q", offset, route=common, down=True)["items"]
+    assert [row["ref"]["id"][0] for row in down] == ["ab"]
+    assert down[0]["effects"] == [["down"], ["down"]]
+    whole = shared.objects("q", offset, route=common)["items"]
+    assert [row["effects"] for row in whole] == [[["down"], ["down"]], [[], []]]
+    for wrong in (-1, len(view["map"]["routes"]), True, "0"):
+        with pytest.raises(ValueError, match="route"):
+            shared.objects("q", 0, route=wrong)
+
+
+def test_sites_list_their_nodes_and_links_in_pages(shared):
+    one, two, b = ({"kind": "physical", "id": name} for name in ("a/one", "a/two", "b"))
+
+    def ids(*sites, **options):
+        rows = _pages(
+            lambda **page: shared.objects("q", 0, sites=sites, **options, **page)
+        )
+        return [row["ref"]["id"] for row in rows]
+
+    assert ids(one) == ["a"]
+    assert ids(one, b) == ids(b, one) == [["ab", "a", "b"]]
+    assert ids(one, two, kind="wire") == [["az", "a", "z"]]
+    assert shared.objects("q", 0, sites=[two, b]) == {
+        "offset": 0,
+        "total": 0,
+        "items": [],
+    }
+    for wrong in (
+        [],
+        [one, two, b],
+        [one, one],
+        [{"kind": "node", "id": "a"}],
+        "a/one",
+    ):
+        with pytest.raises(ValueError, match="site"):
+            shared.objects("q", 0, sites=wrong)
+
+
+def test_a_route_says_what_its_place_rests_on(shared, model_from):
+    routes = _link_sets(shared)
+    assert {tuple(sorted(ends)): route["source"] for ends, route in routes.items()} == {
+        # The junction is estimated, and nothing says how the link bc runs.
+        ("ab", "ac"): "estimated",
+        ("ab",): "estimated",
+        ("ac",): "estimated",
+        ("bc",): "straight",
+    }
+    text = """\
+physical:
+  a: {attrs: {lat: 0, lon: 0}}
+  b: {attrs: {lat: 0, lon: 9}}
+  ab: {ends: [a, b], length: 1500}
+network:
+  nodes: {a: {location: /a}, b: {location: /b}}
+  links: {ab: {ends: [a, b], capacity: 1, via: ab}}
+"""
+    model = model_from(text)
+    (route,) = preview_topology_view(model)["sites"]["map"]["routes"]
+    assert route["source"] == "stated"
+    assert objects(model, route=0)["total"] == 1
+
+
+def test_routes_beyond_the_limit_are_counted(shared, monkeypatch):
+    monkeypatch.setattr(map_module, "MAX_ROUTES", 2)
+    drawn = shared.sites("q", 0, with_map=True)["map"]
+    assert (len(drawn["routes"]), drawn["routes_omitted"]) == (2, 2)
+
+
+def test_a_preview_shows_the_network_without_a_case(model_from):
+    view = preview_topology_view(model_from(SHARED))["sites"]
+    assert view["ref"] is view["losses"] is None
+    assert view["breaks"] == view["routes"] == []
+    assert {site["state"] for site in view["sites"]} == {"up"}
+    assert len(view["map"]["routes"]) == 4
+    focus = {"kind": "node", "id": "a"}
+    assert preview_topology_view(model_from(SHARED), focus=focus)["sites"] is None
+
+
+def test_a_model_without_coordinates_has_no_map(model_from):
+    text = SHARED.replace("attrs: {lat", "attrs: {x")
+    view = preview_topology_view(model_from(text))["sites"]
+    assert view["map"] == {"layout": "plain"}
+    assert view["cities"] == []
+    assert {site["city"] for site in view["sites"]} == {None}
+
+
+def test_one_city_has_a_scale_but_no_outline(model_from):
+    text = """\
+physical:
+  town: {attrs: {lat: 52, lon: 5}, physical: {a: {}, b: {}}}
+network:
+  nodes: {a: {location: /town/a}, b: {location: /town/b}}
+  links: {ab: {ends: [a, b], capacity: 1}}
+"""
+    drawn = preview_topology_view(model_from(text))["sites"]["map"]
+    assert drawn["outline"] is None
+    west, north, east, south = drawn["extent"]
+    assert east - west == south - north == 20

@@ -116,9 +116,9 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
             "return": _rate(0, unit),
         }
         assert healthy.leaves == (
-            Leaf("branches", 0, ("A",), ("B",), _rate(5, unit)),
-            Leaf("branches", 1, ("A",), ("C",), _rate(branch, unit)),
-            Leaf("return", 0, ("B",), ("A",), _rate("5/2", unit)),
+            Leaf("branches", 0, ("A",), ("B",), _rate(5, unit), _rate(5, unit)),
+            Leaf("branches", 1, ("A",), ("C",), _rate(branch, unit), _rate(5, unit)),
+            Leaf("return", 0, ("B",), ("A",), _rate("5/2", unit), _rate("5/2", unit)),
         )
         assert cut.leaves[0].delivered == _rate(0, unit)
         assert cut.causes == (

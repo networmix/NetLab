@@ -37,6 +37,10 @@
 - **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.
 - **Model documents**: Run records and recipe trace digests use compact JSON.
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
+- **Local workspace**: [**Results**](ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
+- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
+- **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down, which demands lost traffic and why, and how much was lost on the way to each city. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
+- **Local workspace**: **Refresh files** in **Project files** lists the open folder again, and opening a file shows at once what is being opened and for how long.
 - **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.
 - **Claims**: **BREAKING** Only a `StudyPlan` declares a claim before the run. `compare(jobs, records, report=...)` still computes its claims, marks each with `post_hoc: True`, and gives a tested claim the conclusion `descriptive`. Use `run_jobs(jobs, report=report)` and `compare(batch.study, batch)` for a conclusion.
 - **Command line**: **BREAKING** `run`, `build`, `inspect` and `compare` print a [summary](docs/cli.md#read-verdicts) in place of verdict lines and indented JSON. A placement line adds the healthy delivery, the worst case with its loss, BW@90 and BAC. `compare` prints medians by variant and the declared claims. `inspect` and `compare` print the full data only with `--json`, where `data` gains `summary`. Decimal scales replace fractions. The case number in a line is the one `inspect --case` takes.
@@ -45,12 +49,14 @@
 ### Added
 
 - **Model warnings** from shared link ends appear in `run`, `build` and `check`. The run record stores structured warnings from the final model, validates them on read and formats them for `inspect` and JSON clients.
+- **Run cases**: Each of `Case.leaves` gives what the flow [`offered`](docs/python.md) next to what was `delivered`.
 - **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
 - **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
 - **Tunnels**: `loss_over_time` questions run on backbones with `centralized_te` meshes. NetGraph places the tunnels as their controller, every 30 s by default. The answer gives each demand's loss, the tunnels that broke, the cycle that replaced them and when the controller reads: `controller_phase` is `worst` by default, `mean` or a time, and the answer repeats which. See [Run a backbone with tunnels](docs/time_runs.md#run-a-backbone-with-tunnels).
 
 ### Fixed
 
+- **Local workspace**: A run, a case, a list of objects or a time run that is opening still opens when another action comes before its reply.
 - **Study verification**: Comparison checks directly named model sources. Local plan reruns refuse previously refused rows and rows whose effective models cannot be recovered from their sources.
 - **Batch publication**: Timeout records are sealed without waiting for an unrelated solve. Refusals during study model preparation record their duration.
 

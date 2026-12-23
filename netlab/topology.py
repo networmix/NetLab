@@ -6,7 +6,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from itertools import chain
+from itertools import chain, pairwise
 from threading import Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         DirectionalColumns,
         Model,
         NumericColumn,
+        PhysicalEndsColumn,
         ReferenceColumn,
         RequestNetwork,
         State,
@@ -285,11 +286,7 @@ def _reference(column: Column, row: int, stated: State) -> str | None:
     return None
 
 
-def _length(
-    column: NumericColumn, row: int, unit: str, stated: State
-) -> Quantity | None:
-    if column.state[row] != stated:
-        return None
+def _length(column: NumericColumn, row: int, unit: str) -> Quantity:
     value = column.value_at(row)
     return Quantity(Fraction(str(value) if isinstance(value, float) else value), unit)
 
@@ -301,17 +298,33 @@ def _physical(
 
     stated = State.STATED
     table = model.physical
-    addresses = table.addresses
-    ends = table.get_effective("ends")
+    # Each read of a column makes a view of it, so whole columns are read once.
+    addresses = tuple(table.addresses)
+    found_ends = table.get_effective("ends")
+    ends: list[tuple[str, str] | None] = [None] * len(addresses)
+    if found_ends is not None:
+        column = cast("PhysicalEndsColumn", found_ends.value)
+        first, second = column.first.tolist(), column.second.tolist()
+        for row in (column.state == stated).nonzero()[0].tolist():
+            a, b = first[row], second[row]
+            ends[row] = (
+                (addresses[a], addresses[b])
+                if a >= 0 and b >= 0
+                else cast(tuple[str, str], column.value_at(row))
+            )
     length = cast("NumericColumn", table.effective("length").value)
+    measured = (length.state == stated).tolist()
     stated_unit = model.units.length
     unit = str(stated_unit.value) if isinstance(stated_unit, Stated) else "km"
-    holder_column = table.column("holder")
-    segment_relation = table.relation("segments")
-    holders = [_reference(holder_column, row, stated) for row in range(len(table))]
+    holder_column = cast("ReferenceColumn", table.column("holder"))
+    holders: list[str | None] = [None] * len(addresses)
+    for row in (holder_column.state == stated).nonzero()[0].tolist():
+        holders[row] = holder_column.value_at(row)
+    relation = table.relation("segments")
+    offsets, targets = relation.offsets.tolist(), relation.targets.tolist()
     segments = [
-        tuple(table.address(segment_relation.targets_at(row)))
-        for row in range(len(table))
+        tuple([addresses[target] for target in targets[start:end]])
+        for start, end in pairwise(offsets)
     ]
 
     children: dict[str, list[str]] = defaultdict(list)
@@ -325,15 +338,13 @@ def _physical(
     return {
         address: Physical(
             address,
-            cast(tuple[str, str], ends.value.value_at(row))
-            if ends is not None and ends.value.state[row] == stated
-            else None,
+            ends[row],
             holders[row],
             tuple(children.get(address, ())),
             segments[row],
             tuple(segment_of.get(address, ())),
             tuple(nodes_by_site.get(address, ())),
-            _length(length, row, unit, stated),
+            _length(length, row, unit) if measured[row] else None,
         )
         for row, address in enumerate(addresses)
     }
