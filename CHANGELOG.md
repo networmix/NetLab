@@ -32,6 +32,10 @@
 - **Claims of a study**. A claim is judged on the screen once the rows of its
   variant and of the baseline are read. Claims with the same verdict for the same
   reason are one line that unfolds.
+- **`netlab screens`**. The command prints the data of the study, a table or a
+  case from published records as JSON, and a table also as CSV. The format of
+  requests and answers follows the screens and can change between versions. See
+  [the guide](docs/cli.md#export-the-study-tables-and-cases).
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
   the records it was made from once the run has ended.
