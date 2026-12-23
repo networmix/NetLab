@@ -64,7 +64,24 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         start("next")
         new = ready(workspace)
         assert original["snapshot"] != new["snapshot"]
-        assert new["source"] is None
+        new_source = {
+            "id": files[editable.name],
+            "name": editable.name,
+            "sha256": f"sha256:{sha256(editable.read_bytes()).hexdigest()}",
+        }
+        assert new["source"] == new_source
+        new_rows = workspace.screen_table(drilldown(new))
+        assert new_rows["source"] == new_source
+        assert (
+            workspace.screen_case(
+                {
+                    "snapshot": new["snapshot"],
+                    "ref": new_rows["rows"][0]["case_ref"],
+                    "map": False,
+                }
+            )["source"]
+            == new_source
+        )
         assert (
             workspace.screen_study(
                 {"selection": original["selection"], "snapshot": original["snapshot"]}

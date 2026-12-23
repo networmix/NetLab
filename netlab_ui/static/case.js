@@ -189,7 +189,7 @@ export function mount(outlet, context) {
       (view.breaks.length || states.includes("down")) && sign("net-sign-down", "failed", svgElement("g", { class: "net-line", "data-state": "down" }, svgElement("path", { class: "net-wire", d: "M0 7h20" })),
         svgElement("path", { class: "net-cross", d: "M6 3l8 8m0 -8l-8 8" })),
       (view.routes.length || states.includes("reduced")) && sign("net-sign-reduced", "some of the links failed", svgElement("path", { class: "net-part", d: "M1 7h18" })),
-      view.losses?.total && sign("net-sign-lost", `lost on the way here${facts.timeline ? ` in ${facts.timeline.intervals[facts.timeline.interval].period}` : ""}, all demands`, svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
+      view.losses?.total && sign("net-sign-lost", `lost on the way here${facts.timeline?.interval != null ? ` in ${facts.timeline.intervals[facts.timeline.interval].period}` : ""}, all demands`, svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
     const layers = element("button", { class: "action", type: "button", "aria-pressed": String(Boolean(state.layers)), "data-focus": "layers" },
       state.layers ? "Back to map" : "Layers");
     layers.addEventListener("click", () => context.change({ layers: state.layers ? undefined : true }, { replace: true }));
@@ -264,7 +264,12 @@ export function mount(outlet, context) {
   // The measured intervals of a run in time: a bar for each, as high as what was lost in it.
   function drawTime() {
     if (!facts.timeline) return time.replaceChildren();
-    const { intervals, unit, static: still } = facts.timeline;
+    const { intervals, unit, events, static: still } = facts.timeline;
+    const eventList = events?.length ? element("details", {},
+      element("summary", { "data-focus": "time-events" }, "Events over time"),
+      element("ol", {}, ...events.map(({ instant, text }) =>
+        element("li", {}, element("strong", {}, quantityText(instant, "number", true)), " · ", text)))) : "";
+    if (!intervals.length) return redraw(time, eventList);
     const end = intervals.at(-1).stop.approx, start = intervals[0].start.approx;
     const most = Math.max(...intervals.map(item => item.lost.approx));
     const chosen = state.ref.interval ?? facts.timeline.interval;
@@ -282,7 +287,7 @@ export function mount(outlet, context) {
       element("span", {}, quantityText(intervals[0].start)), element("span", {},
         now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
       element("span", {}, `${quantityText(intervals.at(-1).stop)} ${unit}`)),
-      element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref }) }, still.label), `: ${still.text}`] : [])));
+      element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref }) }, still.label), `: ${still.text}`] : [])), eventList);
   }
 
   return { update, actions: [where] };

@@ -1105,10 +1105,7 @@ def test_invalid_batch_cannot_overwrite_model_or_another_output(tmp_path):
     assert _amounts(run_jobs((valid,))["first"], "healthy") == [10]
 
 
-def test_a_scale_search_publishes_edge_flows_and_refuses_loads(tmp_path):
-    # A scale search's best placement publishes its edge flows. Loads are not
-    # published for it: NetGraph refuses that question at the flag, and the
-    # placement question beside it still publishes its loads.
+def test_a_scale_search_publishes_edge_flows_and_loads(tmp_path):
     document = yaml.safe_load(DIAMOND.read_text())
     document["questions"]["most"] = {
         "type": "max_scale",
@@ -1134,22 +1131,12 @@ def test_a_scale_search_publishes_edge_flows_and_refuses_loads(tmp_path):
     records = run_jobs(rows)
     loads, flows = records["loads"], records["edge_flows"]
     assert loads.status == flows.status == "completed"
-    assert loads["scaled"].status == "not_answered"
-    assert tuple(loads["scaled"].missing_inputs) == ("most",)
-    assert _amounts(loads, "healthy") == [10]
-    (case,) = _cases(_read(rows[0].output), "healthy")
-    assert all("loads" in scope for scope in case["scopes"])
-    most = loads["most"]
-    assert most.status == "refused" and most.evidence is None
-    (issue,) = most.issues
-    assert issue["rule"] == "unpublishable-output"
-    assert issue["message"].startswith(
-        "Question 'most': outputs.loads: cannot publish for a scale search"
-    )
-    assert issue["places"][0]["key_path"] == ["outputs", "loads"]
-    assert [flows[name].status for name in flows] == ["answered"] * 3
-    assert flows["most"].cases[0].scale == Fraction(11, 5)
-    assert _amounts(flows, "scaled") == [22]
+    for record in (loads, flows):
+        assert [record[name].status for name in record] == ["answered"] * 3
+        assert record["most"].cases[0].scale == Fraction(11, 5)
+        assert _amounts(record, "healthy") == [10]
+        assert _amounts(record, "scaled") == [22]
+
     # Both 11-unit paths are saturated at the best scale, with no reverse offer.
     expected_flows = {
         "ab": {"A": 11, "B": 0},
@@ -1163,6 +1150,19 @@ def test_a_scale_search_publishes_edge_flows_and_refuses_loads(tmp_path):
         (case,) = study["cases"]
         (row,) = case["rows"]
         return row["edge_flows"]["links"]
+
+    for record in (loads, read_run(rows[0].output)):
+        (answer,) = record["most"].evidence["document"]["answers"]
+        (study,) = answer["result"]["studies"]
+        (case,) = study["cases"]
+        assert case["selected_loads"] == [
+            {"scope": {"kind": "domain", "address": "net"}, "loads": expected_flows}
+        ]
+        (answer,) = record["scaled"].evidence["document"]["answers"]
+        (study,) = answer["result"]["studies"]
+        (case,) = study["cases"]
+        (scope,) = case["scopes"]
+        assert scope["loads"] == expected_flows
 
     assert edge_flows(answer_of(_read(rows[1].output), "most")) == expected_flows
     for result in (flows, read_run(rows[1].output)):

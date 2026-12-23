@@ -20,9 +20,11 @@ from ngraph import Outputs
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs
+from netlab._screen_study import ScreenStudy
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.pipeline import preview
+from netlab.views import case_screen_view
 from tests.record_samples import with_wheel_identities
 
 pytest.importorskip("netlab_sim")
@@ -200,6 +202,43 @@ def test_gate_includes_an_outage_before_any_task():
     assert study.value("lost", 0) == 0
 
 
+def _screen_run(run):
+    study = ScreenStudy.from_runs([run])
+    (observation,) = study.rows[0].observations
+    return case_screen_view(
+        study, ref=observation.ref.view(), load=lambda _: run, map=False
+    )
+
+
+def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path):
+    source = (
+        Path(netlab.__file__).resolve().parents[1]
+        / "netlab_ui/examples/gated_upgrade.yaml"
+    )
+    job = ModelJob("gate", source, tmp_path / "gate.run.json", names="timed", workers=1)
+    run_jobs((job,))
+    case = _screen_run(read_run(job.output))
+    assert case["statement"]["lost"]["exact"] == "0/1"
+    assert case["timeline"]["interval"] is None
+    assert case["timeline"]["intervals"] == []
+    events = case["timeline"]["events"]
+    ends = [event for event in events if event["kind"] == "task_end"]
+    assert [event["instant"]["exact"] for event in ends] == ["60/1", "120/1", "180/1"]
+    assert [event["text"] for event in ends] == [
+        f"Maintenance ends for upgrade on {node}" for node in ("B", "C", "E")
+    ]
+    assert any(
+        event["text"] == "Maintenance waits for upgrade on C" for event in events
+    )
+    details = case["statement"]["details"]
+    assert (
+        "Maintenance gate operating/one-more held for upgrade on C. Observed loss for gold 8 Gb/s, limit 0 Gb/s."
+        in details
+    )
+    assert any(item.startswith("Certified stable from ") for item in details)
+    assert not any(item.startswith("Incomplete window.") for item in details)
+
+
 def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     doc = yaml.safe_load(UPGRADE.read_text())
     plan = doc["maintenance"]["upgrade"]
@@ -240,6 +279,14 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     (study,) = answer["result"]["studies"]
     (saved,) = study["runs"]
     assert saved["run"]["covered"] == [0, 10]
+    case = _screen_run(read_run(job.output))
+    details = case["statement"]["details"]
+    assert "Incomplete window. Covered [0, 10) s of 200 s (gate refused)." in details
+    assert any(
+        item.startswith("Maintenance gate operating/one-more refused.")
+        for item in details
+    )
+    assert not any(item.startswith("Certified stable from ") for item in details)
     assert saved["run"]["reason"]["checks"] == [
         {**reason, "places": [list(path) for path in reason["places"]]}
     ]

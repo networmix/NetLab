@@ -111,10 +111,12 @@ class ScreenRow:
     demand_readings: Object | None = None
 
 
-def study_source_fact(run: Run) -> Object | None:
-    for fact in run.input_files:
-        if fact.get("kind") == "study":
-            return {"path": fact["path"], "sha256": fact["sha256"]}
+def screen_source_fact(run: Run) -> Object | None:
+    inputs = run.input_files
+    for kind in ("study", "model"):
+        for fact in inputs:
+            if fact["kind"] == kind:
+                return {"path": fact["path"], "sha256": fact["sha256"]}
     return None
 
 
@@ -315,7 +317,7 @@ def summarize(
         None
         if run.model is None
         else int(run.model.nodes.column("is_leaf").values.sum()),
-        study_source_fact(run),
+        screen_source_fact(run),
         plan_readings(run, report or {}),
         demands,
     )
