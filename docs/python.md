@@ -125,6 +125,15 @@ batches and exact time readings.
 row's solver. Place script entry points under `if __name__ == "__main__"`
 so the workers can import the module safely.
 
+For recipes with shared steps, NetLab groups rows by their longest
+shared sequence. With three or more processes it can build several
+groups at once while solving finished rows. Each builder keeps its own
+checkpoints, so different groups may repeat the same built-in steps.
+A shared sequence containing a custom step keeps shared builds on one
+worker. If a builder dies, its current row fails and the replacement
+rebuilds missing checkpoints from the checked inputs. Published rows
+remain available. The batch and plan keep submission order.
+
 ```python
 from pathlib import Path
 

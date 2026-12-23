@@ -30,7 +30,10 @@
   claims. With `--jobs`, comparison workers check each saved record once and
   return the readings and row summary together. `compare` reuses the pinned plan.
 
-- **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.
+- **Recipe batches**. Matching prefixes on a worker share a checkpoint and
+  every row retains its full trace. With three or more processes, NetLab
+  can build separate groups in parallel. Shared custom steps keep a single
+  builder.
 - **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.
 - **Study plans**: `netlab-plan/2` binds each row to model digests before solving. Run records retain the effective model after preparation.
 - **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.

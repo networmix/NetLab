@@ -237,20 +237,21 @@ class _RecipePrefix:
     model_inputs: tuple[dict, ...]
 
 
-# Shared builds for one command run on one worker. Its process lifetime owns
-# the checkpoints, and each checkpoint is dropped after its last scheduled row.
+# Each build worker owns its checkpoints until the last local consumer.
+# Its replacement starts cold if the worker dies or a stage times out.
 _recipe_prefixes: dict[tuple[str, str], _RecipePrefix] = {}
 
 
-def _shared_prefixes(
-    jobs: Sequence[ModelJob], builds: Mapping[str, _Build]
-) -> dict[str, _SharedPrefixes]:
+def _build_groups(
+    jobs: Sequence[ModelJob], builds: Mapping[str, _Build], processes: int
+) -> tuple[dict[str, _SharedPrefixes], dict[str, int]]:
+    """Pin each branch to one worker. Reserve queue zero for ordinary work."""
+
     def digest(value: object) -> str:
         return _digest(pickle.dumps(value))
 
     paths: dict[str, list[str]] = {}
     counts: Counter[str] = Counter()
-    last_use = {}
     for job in jobs:
         build = builds.get(job.row)
         if build is None or build.function is not _build_document:
@@ -284,19 +285,49 @@ def _shared_prefixes(
             step = _digest(pickle.dumps(definitions[name]))
             key = digest([key, name, parameters, files, step])
             chain.append(key)
-            last_use[key] = job.row
         paths[job.row] = chain
         counts.update(chain)
-    shared = {
-        row: {
-            index + 1: (key, last_use[key] == row)
+    branches = {}
+    for row, chain in paths.items():
+        keys = {
+            index + 1: key
             for index, key in enumerate(chain)
             if counts[key] > 1
             and (index + 1 == len(chain) or counts[chain[index + 1]] != counts[key])
         }
-        for row, chain in paths.items()
-    }
-    return {row: prefix for row, prefix in shared.items() if prefix}
+        if keys:
+            branches[row] = keys
+
+    # Repeating a custom step on another worker could repeat its side effects.
+    # Check actual definitions, including overrides of built-in names.
+    width = processes - 1
+    if width > 1 and branches:
+        builtins = builtin_steps()
+        for row, keys in branches.items():
+            entries, definitions, *_ = builds[row].arguments
+            if any(
+                definitions[name] is not builtins.get(name)
+                for entry in entries[: max(keys)]
+                for name in entry
+            ):
+                width = 1
+                break
+
+    # The longest shared path groups rows even when their input order is
+    # interleaved. Shorter paths may be common to several such groups.
+    groups: dict[str, int] = {}
+    lanes: dict[str, int] = {}
+    last: dict[tuple[int, str], str] = {}
+    for row, keys in branches.items():
+        branch = keys[max(keys)]
+        lane = groups.setdefault(branch, len(groups) % width + 1) if width else 0
+        lanes[row] = lane
+        for key in keys.values():
+            last[lane, key] = row
+    return {
+        row: {i: (key, last[lanes[row], key] == row) for i, key in keys.items()}
+        for row, keys in branches.items()
+    }, lanes
 
 
 def _build_document(
