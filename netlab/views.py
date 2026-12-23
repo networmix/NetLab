@@ -2176,8 +2176,23 @@ def plan_view(plan: StudyPlan) -> dict:
     """Project the declared structure of a plan using its public properties."""
     report = plan.report
     return {
-        **_plan_header(report),
+        **(_plan_header(report) if "axis" in report else {}),
         "rows": [job.row for job in plan.rows],
+        "coordinates": {
+            job.row: {
+                name: _coordinate(value) for name, value in job.coordinates.items()
+            }
+            for job in plan.rows
+        },
+        "readings": _items(
+            report,
+            "placement",
+            "failure_study",
+            "max_scale",
+            "max_scale_study",
+            "loss_over_time",
+            "time_study",
+        ),
         "metrics": list(report["metrics"]),
     }
 
@@ -2247,6 +2262,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
         )
     return {
         **_plan_header(report),
+        **_items(result, "same_model_rows"),
         "selectors": _items(
             report,
             "placement",

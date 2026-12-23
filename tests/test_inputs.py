@@ -58,8 +58,6 @@ def test_jobs_check_the_original_and_recipe_start_before_opening_dependencies(
     tmp_path, monkeypatch
 ):
     recipe = tmp_path / "metro.recipe.yaml"
-    named = tmp_path / "declared.yaml"
-    start = tmp_path / "start.yaml"
     data = tmp_path / "metro.yaml"
     output = tmp_path / "existing.run.json"
     original_open = _Inputs.read
@@ -70,25 +68,20 @@ def test_jobs_check_the_original_and_recipe_start_before_opening_dependencies(
         return original_open(grant, path)
 
     monkeypatch.setattr(_Inputs, "read", observed)
-    recipe.write_bytes(
-        b"model: start.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
-    )
-    for path in (named, start, data):
-        path.write_bytes(MODEL)
+    recipe.write_bytes(MODEL + b"recipe:\n  - geography: {file: metro.yaml}\n")
+    data.write_bytes(MODEL)
     output.write_bytes(b"prior publication")
-    job = ModelJob("metro", named, output, recipe=recipe)
+    job = ModelJob("metro", {}, output, recipe=recipe)
     for grant, expected_reads in (
-        ((recipe, start, data), []),
-        ((recipe, named, start), [recipe]),
+        ((data,), []),
+        ((recipe,), [recipe]),
     ):
         reads.clear()
         with pytest.raises(ValueError, match="not authorized"):
             run_jobs((job,), inputs=grant)
         assert reads == expected_reads
         assert output.read_bytes() == b"prior publication"
-    model = preview(
-        replace(job, output=tmp_path / "unused"), inputs=(recipe, named, start, data)
-    )
+    model = preview(replace(job, output=tmp_path / "unused"), inputs=(recipe, data))
     assert tuple(model.physical.addresses) == ("A",)
 
 

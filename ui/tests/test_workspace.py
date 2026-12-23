@@ -1138,12 +1138,14 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
         (summary,) = workspace.project_view()["rows"]
         recorded = workspace.row_view(summary["id"])["provenance"]
         assert recorded["model"]["sha256"] == evidence["document_sha256"]
-        assert recorded["build"]["input_files"] == [
+        assert recorded["input_files"] == [
             {
-                "kind": "recipe",
+                "kind": "study",
                 "path": str(recipe),
                 "sha256": evidence["source"]["sha256"],
             },
+        ]
+        assert recorded["build"]["input_files"] == [
             {
                 "kind": "step",
                 "path": str(geography),
@@ -1275,6 +1277,11 @@ def test_fresh_demo_reopens_plan_with_automatic_files_and_optional_pin(
             "axis": "design",
             "baseline": {"type": "str", "value": "shared"},
             "rows": ["shared", "upgraded", "rerouted"],
+            "coordinates": {
+                name: {"design": {"type": "str", "value": name}}
+                for name in ("shared", "upgraded", "rerouted")
+            },
+            "readings": {"failure_study": "duct-down", "placement": "duct-cut"},
             "metrics": ["delivered", "bac"],
         }
         assert reopened.compare(request) == compared

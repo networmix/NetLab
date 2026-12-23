@@ -182,3 +182,29 @@ questions: {q: {type: placement, demands: d}}
     }
     assert delivered == {"thin-1": 10, "thin-2": 10, "wide-1": 16, "wide-2": 16}
     assert all(len(read_run(job.output).warnings) == 1 for job in jobs)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_one_file_study_reports_each_warning_at_its_declaration(tmp_path, directory):
+    folder = tmp_path / "studies"
+    folder.mkdir()
+    source = folder / "sweep.yaml"
+    source.write_text(
+        _MODEL.replace("capacity: 10", "capacity: $cap")
+        + """domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {d: {source: 'a[1]', destination: 'b[1]', rate: 16}}
+questions: {q: {type: placement, demands: d}}
+study: {vars: {cap: [10, 20]}, metrics: [delivered], baseline: {cap: 10}}
+"""
+    )
+    output = tmp_path / "out"
+    result = _cli(
+        tmp_path, "run", folder if directory else source, "--output-dir", output
+    )
+    records = sorted(output.rglob("*.run.json"))
+    assert len(records) == 2
+    for record in records:
+        (warning,) = read_run(record).warnings
+        assert warning["place"]["source"] == str(source)
+        assert (warning["place"]["line"], warning["place"]["column"]) == (4, 16)
+    assert result.stderr.count(f"Warning: {warning['message']}") == 2

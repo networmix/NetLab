@@ -96,28 +96,25 @@ def test_cli_workflow(project):
     check_recipe, build = recipes.splitlines()
     traffic, recipe = _blocks("yaml")
     (project / "metro.yaml").write_text(traffic, encoding="utf-8")
-    (project / "metro.recipe.yaml").write_text(recipe, encoding="utf-8")
+    (project / "metro.yml").write_text(
+        (project / "plans/shared.yaml").read_text() + "\n" + recipe, encoding="utf-8"
+    )
 
     preview = _cli(project, check)["data"]
     assert {q["name"] for q in preview["questions"]} == {"single-link", "duct-cut"}
     primary_only = check_recipe.split(" --input ", 1)[0]
-    with_start = check_recipe.removesuffix(" --input metro.yaml")
-    for command, missing in (
-        (primary_only, "plans/shared.yaml"),
-        (with_start, "metro.yaml"),
-    ):
-        denied = _cli(project, command, status=2)
-        assert denied["data"] is None
-        issue = denied["issues"][0]
-        assert issue["rule"] == "input-access"
-        place = project / issue["places"][0]["source"]
-        assert place.resolve() == (project / missing).resolve()
+    denied = _cli(project, primary_only, status=2)
+    assert denied["data"] is None
+    issue = denied["issues"][0]
+    assert issue["rule"] == "input-access"
+    place = project / issue["places"][-1]["source"]
+    assert place.resolve() == (project / "metro.yaml").resolve()
     generated = _cli(project, check_recipe)["data"]
     assert generated["questions"] == preview["questions"]
     assert not list(project.rglob("*.run.json"))
-    restricted_build = build.replace(" --input metro.yaml", "").replace(
-        "--output-dir records", "--output-dir restricted-records"
-    )
+    restricted_build = build.replace(
+        " --input metro.yaml", " --input plans/shared.yaml"
+    ).replace("--output-dir records", "--output-dir restricted-records")
     denied = _cli(project, restricted_build, status=2)
     assert denied["data"] is None
     assert "metro.yaml" in denied["issues"][0]["message"]

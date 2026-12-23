@@ -1,22 +1,21 @@
-model:
-  units: {rate: Gb/s, length: km, time: ms, resolution: 1}
-  physical:
-    A: {}
-    B: {}
-    span: {ends: [A, B]}
-  rules:
-    - {physical: '**', set: {delay_per_length: 0.005}}
-  network:
-    nodes:
-      a: {location: A}
-      b: {location: B}
-    links:
-      wan: {ends: [a, b], capacity: 10, via: span}
-  domains:
-    net: {nodes: '**', forwarding: {routing: shortest_paths}}
-  demands:
-    transfer: {source: a, destination: b, rate: 8}
-  questions:
-    latency: {type: placement, demands: transfer, max_delay: 1}
+units: {rate: Gb/s, length: km, time: ms, resolution: 1}
+physical:
+  A: {}
+  B: {}
+  span: {ends: [A, B]}
+rules:
+  - {physical: '**', set: {delay_per_length: 0.005}}
+network:
+  nodes:
+    a: {location: A}
+    b: {location: B}
+  links:
+    wan: {ends: [a, b], capacity: 10, via: span}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  transfer: {source: a, destination: b, rate: 8}
+questions:
+  latency: {type: placement, demands: transfer, max_delay: 1}
 recipe:
   - geography: {file: metros.yaml}

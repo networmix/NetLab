@@ -717,6 +717,14 @@ have no `delta`, with reason `unit_mismatch`. Each claim also gives
 `planned` and `usable` pair counts. A record that does not match the plan
 refuses the whole comparison.
 
+## Read one study file
+
+Use [read_study_file](study_file.md) for a model with optional recipe and
+study sections. `study.jobs` yields ordinary jobs with typed coordinates.
+Pass the iterator and `steps=study.steps` to `run_jobs`. Use `batch.study`
+to save the plan when the file declares metrics. The source and step inputs
+must still match when each worker publishes.
+
 ## Compose recipe steps
 
 `run_jobs` uses the built-ins when you omit `steps`. When you supply a

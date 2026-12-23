@@ -11,7 +11,7 @@ Use `netlab check FILE` to validate a model and list its questions. Use
 of Python `topology_view(topology(model))`. Bounded frames, groups and
 attribute fields come from
 [`preview_topology_view`](python.md#inspect-a-prepared-topology).
-Add `--recipe` for a TopoGen recipe. Checking a recipe can run
+The reader expands each row of a [study file](study_file.md). Checking a recipe can run
 its build steps. Checking writes no run record and performs no solve.
 For example, use `netlab check tests/data/models/placement_diamond.yaml`.
 Use `--deadline SECONDS` to bound the recipe build stage.
@@ -20,8 +20,9 @@ Use `--deadline SECONDS` to bound the recipe build stage.
 
 `netlab run MODEL_OR_DIR --output-dir OUT` answers questions in an authored
 NetLab-Model file or in a directory of models. A directory contributes its
-immediate `.yaml`, `.yml` and `.json` files, except recipe files and
-`*.run.json` records. Repeat `--question SELECTOR` to select the same
+immediate `.yaml`, `.yml` and `.json` files, excluding `*.run.json` records and
+`*.plan.json` plans. Keep auxiliary files in another directory or use another
+extension. The output directory defaults to the current directory. Repeat `--question SELECTOR` to select the same
 questions from each model. Each selector must identify one model question,
 such as `/healthy` or `'**/grow'` when there is one matching nested
 question. NetLab runs the selected questions and their prerequisites in
@@ -147,15 +148,24 @@ answer and does not change the exit code. See
 
 ## Build and run generated models
 
-`netlab build RECIPE_OR_DIR --output-dir OUT` generates models with TopoGen
-and answers all their questions. Give it one `NAME.recipe.yaml` or
-`NAME.recipe.yml` file, or a directory containing such files. Recipe files use
-the same YAML reading rules as model files. The file's `recipe` is a nonempty
-list of TopoGen steps. Start from an empty document or set `model` to a
-path or an inline starting document. Paths in the
-recipe, including the starting model and step input files, are relative to
-that recipe file. If a built-in or external step's result is refused, the
-record lists the model places followed by the step's entry in the recipe file.
+The same file works with `netlab run`, `netlab build` and `netlab check`.
+Both run and build execute an optional recipe and answer questions.
+Use `build --save-model FILE` for a single row. The starting declarations
+are at the root, alongside `recipe` and `study`. Each step's input paths are
+relative to the source file. Use `add` for declarations that refer to
+generated objects. The final model and step digests go into the run record.
+
+Use `netlab run docs/examples/study/capacity.yaml` to run a sweep and save
+`capacity.plan.json` beside its records. A file with report metrics selects
+questions from the completed models. Its plan records the selected names,
+the source digest, coordinates and settings. The command prints the plan's
+SHA-256 for reopening it. A baseline requests a comparison. Declare
+`shared_through` for a generated pair. Name the last common step or use
+`shared_through: start` to share only the starting model. NetLab checks
+the boundary as each pair becomes available. A mismatch stops the run and
+keeps already published records. The [study summary](study_file.md) names
+rows with identical models in each `Same model` line.
+The comparison is descriptive unless the file declares claims.
 
 This recipe starts from the supplied placement model in `tests/data/models`.
 
@@ -164,12 +174,12 @@ mkdir -p build/cli/recipes
 cat > build/cli/recipes/metro.yaml <<'YAML'
 physical: {A: {attrs.kind: metro}}
 YAML
-cat > build/cli/recipes/metro.recipe.yaml <<'YAML'
-model: ../../../tests/data/models/placement_diamond.yaml
+cp tests/data/models/placement_diamond.yaml build/cli/recipes/metro.yml
+cat >> build/cli/recipes/metro.yml <<'YAML'
 recipe:
   - geography: {file: metro.yaml}
 YAML
-netlab build build/cli/recipes/metro.recipe.yaml --deadline 15 --output-dir build/cli/records
+netlab build build/cli/recipes/metro.yml --deadline 15 --output-dir build/cli/records
 ```
 
 `build/cli/records/metro.run.json` contains the checked effective model and
@@ -248,8 +258,8 @@ holds the printed numbers.
 ## Published records and exit codes
 
 `run` and `build` publish one atomic `NAME.run.json` per row. The name comes
-from the filename without `.recipe.yaml` or `.recipe.yml` for a recipe,
-and without the final extension for a model. `--jobs N` limits concurrent
+from the filename without its final extension. For a sweep, each name ends
+with a hyphen and the one-based row number. `--jobs N` limits concurrent
 tasks (default 1). `--deadline SECONDS` applies separately to the build
 and solve stages. See [job events and limits](python.md#follow-and-cancel-a-batch).
 

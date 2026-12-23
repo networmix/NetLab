@@ -2,7 +2,33 @@
 
 ## [Unreleased]
 
+- `run`, `check` and `build` read the same model with optional `recipe` and
+  `study` sections. Write the start at the root and use `add` for later
+  declarations. The recipe wrapper and `check --recipe` have been removed.
+  Runs and plans retain the study source and its typed coordinates.
+  Opening a plan with source grants checks the study revision.
+  Directory runs compare each study separately and check output paths
+  across all files before starting.
+
+### Added
+
+- [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
+
 ### Changed
+
+- **Study files**. Each variable assigned on an axis must be read.
+  Summaries identify rows with identical models in `same_model_rows`.
+  Use `shared_through: start` when the first step can differ and
+  `shared_through: {step: start}` for a custom step named `start`.
+  NetLab checks each pair as soon as both builds finish. A mismatch
+  stops the run and preserves published rows.
+  Repeated numeric coordinates such as `[8, 8.0]` are refused. Conflicts
+  with `add` identify earlier declarations and explain external file scope.
+  Only studies measuring `bac` can set `bw_levels`.
+
+- **Study comparisons**. `run` and `build` use the file's metrics, baseline and
+  claims. With `--jobs`, comparison workers check each saved record once and
+  return the readings and row summary together. `compare` reuses the pinned plan.
 
 - **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.
 - **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.

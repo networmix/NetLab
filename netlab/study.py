@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError
 from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal
@@ -182,7 +182,9 @@ def readings(report: StudyReport) -> StudyReadings:
     return _validate(report)[0]
 
 
-def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
+def _validate(
+    report: StudyReport, *, automatic: bool = False
+) -> tuple[StudyReadings, dict[str, float]]:
     """The report's reading options and its BW levels by claim name."""
     if (
         not isinstance(report, Mapping)
@@ -196,6 +198,8 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
         if metric not in _REQUIRED:
             raise ValueError(f"Unknown metric {metric!r}: no reading declared")
         for key in _REQUIRED[metric]:
+            if automatic and (key in _STUDY or key in _STUDY.values()):
+                continue
             if not report.get(key):
                 raise ValueError(f"Metric {metric!r} requires the {key!r} reading")
     for key in ("axis", *_STUDY, *_STUDY.values()):
@@ -204,7 +208,7 @@ def _validate(report: StudyReport) -> tuple[StudyReadings, dict[str, float]]:
     if (boundary := report.get("shared_through")) is not None and not _name(boundary):
         raise ValueError("shared_through must be None or a nonempty step name")
     for question, key in _STUDY.items():
-        if key in report and question not in report:
+        if not automatic and key in report and question not in report:
             raise ValueError(f"{key} names a study of the {question!r} question")
     if ("axis" in report) != ("baseline" in report):
         raise ValueError("A report names its axis and its baseline together")
@@ -297,6 +301,16 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
     )
 
 
+def _pair_key(coordinates: Mapping[str, Coordinate], axis: str):
+    variant = _coordinate(coordinates[axis], axis)
+    unswept = tuple(
+        _coordinate(coordinates[name], name)
+        for name in sorted(coordinates)
+        if name != axis
+    )
+    return variant, unswept
+
+
 def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
     axes = None
     keys, points = {}, {}
@@ -318,9 +332,7 @@ def _pairs(rows: list[ModelJob], axis: str, baseline: tuple[type, Coordinate]):
             raise ValueError(
                 f"Row {name!r} must have the comparison axis {axis!r} and the same finite coordinate axes as all rows"
             )
-        key = {a: _coordinate(v, a) for a, v in coordinates.items()}
-        unswept = tuple(key[a] for a in sorted(axes))
-        variant = key[axis]
+        variant, unswept = _pair_key(coordinates, axis)
         if (variant, unswept) in points:
             raise ValueError(f"Duplicate coordinate point at row {name!r}")
         points[variant, unswept] = name
@@ -375,10 +387,14 @@ def _planned_report(
     *,
     refused: Collection[str] = (),
     authored: Iterable[ModelJob] | None = None,
+    automatic: bool = False,
 ) -> StudyReport:
     """Freeze the report and check the grid and executable jobs before dispatch."""
-    selected, _ = _validate(report)
-    plan, _, pairs, _ = _comparison_grid(prepared, report)
+    selected, _ = _validate(report, automatic=automatic)
+    if automatic and "baseline" not in report:
+        plan, pairs = list(prepared), []
+    else:
+        plan, _, pairs, _ = _comparison_grid(prepared, report)
     _shared_build_pairs(plan if authored is None else authored, pairs, report, refused)
     for row in plan:
         if row.row in refused:
@@ -842,6 +858,8 @@ def _check_row(
                 f"{label} cannot verify its planned input files: {error}"
             ) from error
     provenance = payload.get("provenance", {})
+    if not _same_typed(payload.get("study"), row._study):
+        raise ValueError(f"{label} has different study source or settings")
     model_facts = provenance.get("model")
     actual_model = (
         None
@@ -963,6 +981,8 @@ def _check_row(
         raise ValueError(
             f"{label} has a different number of external results inputs than its planned row"
         )
+    if plan._study is not None:
+        model_files.insert(0, plan._study_fact())
     if not _same_typed(provenance["input_files"], model_files + files):
         raise ValueError(f"{label} input files do not match its planned row")
     if not _same_typed(provenance["tables"], snapshots):
@@ -1149,13 +1169,31 @@ def _shared_build_pairs(
 _Trace = tuple[str, tuple[tuple[str, str], ...]]
 
 
+def _trace_from_steps(steps: Sequence[Mapping]) -> _Trace:
+    return steps[0]["input_digest"], tuple(
+        (step["name"], step["output_digest"]) for step in steps
+    )
+
+
 def _build_trace(record: Run) -> _Trace | None:
     if record.status == "completed" and (build := _published(record).get("build")):
-        steps = build["steps"]
-        return steps[0]["input_digest"], tuple(
-            (step["name"], step["output_digest"]) for step in steps
-        )
+        return _trace_from_steps(build["steps"])
     return None
+
+
+def _model_digest(record: Run) -> str | None:
+    if record.status == "completed":
+        return _published(record)["provenance"]["model"]["sha256"]
+    return None
+
+
+def _same_model_rows(digests: Mapping[str, str | None]) -> dict[str, list[list[str]]]:
+    groups: dict[str, list[str]] = {}
+    for name, digest in digests.items():
+        if digest is not None:
+            groups.setdefault(digest, []).append(name)
+    repeated = [rows for rows in groups.values() if len(rows) > 1]
+    return {"same_model_rows": repeated} if repeated else {}
 
 
 def _check_shared_evidence(
@@ -1184,22 +1222,29 @@ def _check_shared_evidence(
                     prefix = steps[: matches[0] + 1]
                 evidence[name] = (start, prefix)
             if evidence[before][0] != evidence[after][0]:
-                raise ValueError("initial model digests differ")
-            if evidence[before][1] != evidence[after][1]:
-                raise ValueError(f"shared steps differ through {boundary!r}")
+                raise ValueError("initial model digests differ at start")
+            left, right = evidence[before][1], evidence[after][1]
+            for i, (a, b) in enumerate(zip(left, right, strict=True), 1):
+                if a != b:
+                    step = repr(a[0]) if a[0] == b[0] else f"{a[0]!r} vs {b[0]!r}"
+                    raise ValueError(
+                        f"shared steps differ through {boundary!r} at step {i} ({step})"
+                    )
         except ValueError as error:
             raise ValueError(f"Rows {before!r} and {after!r}: {error}") from error
 
 
 @dataclass(frozen=True)
 class _FileReadings:
-    completed: bool
+    model_digest: str | None
     coordinates: Mapping[str, Coordinate]
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
+    projection: Any = None
 
 
+_Project = Callable[["ModelJob", "Run"], Any]
 _ModelEvidence = tuple[tuple[str, str] | None, float | None]
 _ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
 
@@ -1227,6 +1272,7 @@ def _read_comparison_row(
     report: StudyReport,
     selected: StudyReadings,
     probabilities: tuple[float, ...],
+    project: _Project | None = None,
 ) -> tuple[str | None, _FileReadings | ValueError | None]:
     record = read_run(path)
     name = record.row
@@ -1241,11 +1287,12 @@ def _read_comparison_row(
         # plan order. Omit the traceback and any objects retained by it.
         return name, ValueError(str(error))
     return name, _FileReadings(
-        record.status == "completed",
+        _model_digest(record),
         record.coordinates,
         _build_trace(record),
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
+        project(row, record) if project is not None else None,
     )
 
 
@@ -1270,6 +1317,7 @@ def _read_comparison_files(
     probabilities: tuple[float, ...],
     processes: int,
     cancel: Event | None,
+    project: _Project | None,
 ) -> dict[str, _FileReadings]:
     from pebble import ProcessExpired
 
@@ -1295,6 +1343,7 @@ def _read_comparison_files(
                         report,
                         selected,
                         probabilities,
+                        project,
                     )
                 )
             for path, future in zip(paths, tasks, strict=True):
@@ -1345,6 +1394,19 @@ def compare(
     the checked record. Setting ``cancel`` stops the comparison and raises
     concurrent.futures.CancelledError. A mapping supplies already opened runs.
     """
+    return _compare(rows, records, report=report, processes=processes, cancel=cancel)
+
+
+def _compare(
+    rows: StudyPlan | Iterable[ModelJob],
+    records: Mapping[str, Run] | Sequence[str | Path],
+    *,
+    report: StudyReport | None = None,
+    processes: int = 1,
+    cancel: Event | None = None,
+    project: _Project | None = None,
+) -> dict[str, Any]:
+    """Optionally project checked publications in the same workers that measure them."""
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
@@ -1383,6 +1445,7 @@ def compare(
     if study is not None:
         _check_source_versions(plan)
     probabilities = tuple(levels.values())
+    projections = {}
     if isinstance(records, Mapping):
         _require_record_names(keys, records)
         records = {name: records[name] for name in keys}
@@ -1404,9 +1467,8 @@ def compare(
             checks[row.row] = _check_run(
                 record, report, selected, formal=study is not None
             )
-        unavailable = {
-            name for name, record in records.items() if record.status != "completed"
-        }
+        digests = {name: _model_digest(records[name]) for name in keys}
+        unavailable = {name for name, digest in digests.items() if digest is None}
         built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
         traces = {
             name: _build_trace(records[name]) for pair in built_pairs for name in pair
@@ -1422,6 +1484,8 @@ def compare(
             for row in keys
         }
         coordinates = {name: record.coordinates for name, record in records.items()}
+        if project is not None:
+            projections = {row.row: project(row, records[row.row]) for row in plan}
     elif (
         study is not None
         and receipts is not None
@@ -1434,11 +1498,17 @@ def compare(
             for row in plan
         }
         observed = _read_comparison_files(
-            tuple(records), expected, report, selected, probabilities, processes, cancel
+            tuple(records),
+            expected,
+            report,
+            selected,
+            probabilities,
+            processes,
+            cancel,
+            project,
         )
-        unavailable = {
-            name for name, result in observed.items() if not result.completed
-        }
+        digests = {name: observed[name].model_digest for name in keys}
+        unavailable = {name for name, digest in digests.items() if digest is None}
         built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
         _check_shared_evidence(
             {name: result.trace for name, result in observed.items()},
@@ -1452,6 +1522,8 @@ def compare(
         )
         values = {name: result.values for name, result in observed.items()}
         coordinates = {name: result.coordinates for name, result in observed.items()}
+        if project is not None:
+            projections = {name: result.projection for name, result in observed.items()}
     else:
         raise ValueError(
             "Comparison requires a mapping of row names to published Runs "
@@ -1489,4 +1561,10 @@ def compare(
                 if result["status"] == "tested":
                     result["conclusion"] = "descriptive"
     _check_comparison_cancelled(cancel)
-    return {"rows": values, "pairs": tuple(pairs), "claims": results}
+    return {
+        "rows": values,
+        "pairs": tuple(pairs),
+        "claims": results,
+        **_same_model_rows(digests),
+        **({"projections": projections} if project is not None else {}),
+    }

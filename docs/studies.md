@@ -255,6 +255,10 @@ must contain the named step exactly once. Leave the field out of a
 comparison of plain jobs. A completed generated row paired with a plain
 row cannot establish shared build evidence.
 
+When completed rows have identical model documents, `compare` includes
+`same_model_rows`, a list of groups of row names in plan order. These
+rows still contribute to the comparison.
+
 The [two-site experiment](../experiments/two_site/study.py) starts with
 two WAN links and gives each variant a different capacity in the first
 recipe step. A single cut leaves 10 or 20 Gb/s of the 30 Gb/s offer.

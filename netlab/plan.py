@@ -25,6 +25,7 @@ from .run_record import (
     _SOURCE_DIGEST,
     _check_build_inputs,
     _check_build_steps,
+    _check_study_source,
     _digest,
     _json_float,
     _json_object,
@@ -117,8 +118,10 @@ class StudyPlan:
                 stored = self._study_plan_document["rows"][self._positions[job.row]]
                 if self._destinations is not None and stored["steps"] is not None:
                     authored = _read_job(stored["job"], binding)
-                    if isinstance(authored.model, Path) or isinstance(
-                        authored.recipe, Path
+                    if (
+                        authored._study is not None
+                        or isinstance(authored.model, Path)
+                        or isinstance(authored.recipe, Path)
                     ):
                         binding = replace(
                             binding, recipe_source=(authored.model, authored.recipe)
@@ -174,6 +177,7 @@ class _Preparation:
     rows: dict[str, dict]
     submitted: tuple[ModelJob, ...]
     unrepresentable: tuple[str, ...]
+    selected: dict | None = None
 
 
 def _object(
@@ -439,7 +443,7 @@ def _file_facts(value: object) -> list[dict]:
     for fact in facts:
         kind = _mapping(fact).get("kind")
         extras = {"results": ("input",), "step": ("step", "parameter")}
-        if kind not in ("model", "library", "recipe", "results", "step"):
+        if kind not in ("model", "library", "recipe", "results", "step", "study"):
             raise ValueError("unknown plan source kind")
         item = _object(fact, ("kind", "path", "sha256", *extras.get(kind, ())))
         _path(item["path"])
@@ -470,7 +474,14 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
         raise ValueError("failure_laws must map policy names to built failure laws")
     return {
         "row": prepared.row,
-        "model": _source_model(_input(submitted.model, "model", files=True)),
+        **(
+            {"study": deepcopy(submitted._study)}
+            if submitted._study is not None
+            else {}
+        ),
+        "model": _write_document(submitted.model)
+        if submitted._study is not None
+        else _source_model(_input(submitted.model, "model", files=True)),
         "output": str(submitted.output),
         "libraries": [
             _source_model(value)
@@ -506,13 +517,28 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
 def _read_job(value: object, binding: _Inputs) -> ModelJob:
     from .results import _read_time_settings
 
-    data = _object(value, _JOB_FIELDS, ("max_rows",))
-    model = _read_source_model(data["model"])
+    data = _object(value, _JOB_FIELDS, ("max_rows", "study"))
+    model = (
+        _read_model_input(data["model"])
+        if "study" in data
+        else _read_source_model(data["model"])
+    )
     libraries = tuple(map(_read_source_model, _array(data["libraries"])))
     results = tuple(map(_read_model_input, _array(data["results"])))
     recipe = _read_document(data["recipe"], paths=True)
     if not isinstance(recipe, (Path, list)):
         raise ValueError("expected a recipe path or ordered steps")
+    study = None
+    if "study" in data:
+        from .study_file import _expansion
+
+        study = _check_study_source(data["study"], data["coordinates"])
+        if (
+            isinstance(model, Path)
+            or isinstance(recipe, Path)
+            or _expansion(model, recipe) != study["expansion"]
+        ):
+            raise ValueError("study expansion differs from submitted declarations")
     steps = _trace(data["build_steps"])
     files = _file_facts(data["build_input_files"])
     if files:
@@ -553,6 +579,7 @@ def _read_job(value: object, binding: _Inputs) -> ModelJob:
         time_seed=None if data["time_seed"] is None else _integer(data["time_seed"]),
         max_rows=data.get("max_rows"),
         _inputs=binding,
+        _study=study,
     )
 
 
@@ -568,6 +595,13 @@ def _recipe_paths(value: object) -> Iterator[Path]:
 
 
 def _source_references(job: ModelJob, files: Sequence[dict]) -> Iterator[Path]:
+    captured = [fact for fact in files if fact["kind"] == "study"]
+    if job._study is not None:
+        if captured != [job._study_fact()]:
+            raise ValueError("missing or inconsistent study source fact")
+        yield _path(job._study["path"])
+    elif captured:
+        raise ValueError("unbound study source fact")
     for value in (job.model, *job.libraries, *job.results, *_recipe_paths(job.recipe)):
         if isinstance(value, Path):
             yield value
@@ -673,7 +707,13 @@ def _prepare_study(
 
     refused_names = frozenset(refused)
     report_record = _report_record(
-        _planned_report(report, prepared, refused=refused_names, authored=submitted)
+        _planned_report(
+            report,
+            prepared,
+            refused=refused_names,
+            authored=submitted,
+            automatic=all(j._study is not None for j in submitted),
+        )
     )
     rows = {}
     frozen = []
@@ -719,6 +759,20 @@ def _prepare_study(
 
 def _remember_model(preparation: _Preparation, job: ModelJob, model: dict) -> None:
     row = job.row
+    selected = model.pop("report", None)
+    if selected is not None:
+        if preparation.selected is not None and not _same_typed(
+            selected, preparation.selected
+        ):
+            raise ValueError(
+                f"Row {row!r} selects different questions or failure studies"
+            )
+        if not _same_typed(
+            {k: selected.get(k) for k in preparation.report}, preparation.report
+        ):
+            raise ValueError(f"Row {row!r} has different study settings")
+        preparation.selected = selected
+        preparation.report = selected
     evidence = _read_effective({key: model[key] for key in ("sha256", "view_digest")})
     if model["sha256"] != _digest(model["document"].encode()):
         raise ValueError(f"Row {row!r} has an inconsistent prepared model digest")
@@ -920,6 +974,7 @@ def read_plan(
         jobs = []
         unavailable = []
         originals = {}
+        source_cache: dict[tuple[Path, bool], bytes] = {}
         default_limit = _default_model_limit()
         for value in _array(data["rows"]):
             row = _object(
@@ -937,10 +992,18 @@ def read_plan(
                 imported=True,
             )
             job = _read_job(row["job"], binding)
+            if job._study is not None:
+                settings = job._study["settings"]
+                if not _same_typed(
+                    {k: data["report"].get(k) for k in settings}, settings
+                ):
+                    raise ValueError("study settings do not match the report")
             if structure_only:
                 _declared_sources(job, files)
             else:
                 originals.update(_authorize(job, files, binding))
+                if job._study is not None:
+                    binding.read_cached(_path(job._study["path"]), source_cache)
             timeout = row["build_timeout"]
             if timeout is not None and (not job.recipe or not _number(timeout) > 0):
                 raise ValueError("invalid build timeout")
@@ -981,7 +1044,14 @@ def read_plan(
                 _check_build_steps(job.build_steps, model_digest=effective["sha256"])
             jobs.append(job)
         _receipts(data["receipts"], tuple(job.row for job in jobs))
-        _planned_report(_read_report(data["report"]), jobs, refused=unavailable)
+        report = _read_report(data["report"])
+        _planned_report(
+            report,
+            jobs,
+            refused=unavailable,
+            automatic="baseline" not in report
+            and all(job._study is not None for job in jobs),
+        )
         return StudyPlan._checked(
             data, tuple(jobs), originals, None, trusted=expected_sha256 is not None
         )
