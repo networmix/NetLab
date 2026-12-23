@@ -385,3 +385,32 @@ def test_a_network_without_coordinates_stands_in_rows(tmp_path):
         "spine": 2,
     }
     assert "of other networks, without its demands" in view["text"][-1]
+
+
+def test_a_bounded_drawing_keeps_the_links_of_the_demand_ends(tmp_path, monkeypatch):
+    model = """\
+units: {rate: Gb/s}
+network:
+  nodes: {a: {}, b: {}, c: {}, d: {}, z: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+    bc: {ends: [b, c], capacity: 10}
+    cd: {ends: [c, d], capacity: 10}
+    dz: {ends: [d, z], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  only: {source: d, destination: z, rate: 1}
+failures:
+  cut: {links: ab, any: 1}
+questions:
+  q: {type: placement, demands: only, failures: cut}
+"""
+    source, path = tmp_path / "chain.yaml", tmp_path / "chain.run.json"
+    source.write_text(model, encoding="utf-8")
+    run_jobs((ModelJob("chain", source, path, workers=1),))
+    explorer = RunExplorer(read_run(path))
+    monkeypatch.setattr(site_module, "_MAX_LINES", 2)
+    assert set(_lines(explorer.sites("q", 0))) == {("c", "d"), ("d", "z")}
+    monkeypatch.setattr(site_module, "_MAX_LINES", 3)
+    assert set(_lines(explorer.sites("q", 1))) == {("a", "b"), ("c", "d"), ("d", "z")}

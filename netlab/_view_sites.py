@@ -89,11 +89,18 @@ def _short_names(names: Sequence[str]) -> list[str]:
     return ["/".join(path[shared:]) or path[-1] for path in paths]
 
 
-def _keep(items: Collection[_T], limit: int, first: Collection[_T]) -> list[_T]:
-    """Bound a list and keep its order; what the case reached is dropped last."""
+def _keep(
+    items: Collection[_T],
+    limit: int,
+    first: Collection[_T],
+    second: Collection[_T] = (),
+) -> list[_T]:
+    """Bound a list and keep its order; ``first`` is dropped last, ``second`` before it."""
     if len(items) <= limit:
         return list(items)
-    kept = set(sorted(items, key=lambda item: item not in first)[:limit])
+    kept = set(
+        sorted(items, key=lambda item: (item not in first, item not in second))[:limit]
+    )
     return [item for item in items if item in kept]
 
 
@@ -312,13 +319,15 @@ class SiteMap:
             line = delivery_lines([delivery_view(*received.several, unit)])[0]
             answer = [*answer, f"demands to several cities at once: {line}"]
         drawn = self._drawn(asked)
-        sites = _keep(drawn, _MAX_SITES, hurt)
+        ends = {self._site.get(node, ("node", node)) for node in asked}
+        sites = _keep(drawn, _MAX_SITES, hurt, ends)
         position = {site: index for index, site in enumerate(sites)}
         between = {
             pair: wires for pair, wires in self._between.items() if pair[0] in drawn
         }
         pairs = [pair for pair in between if position.keys() >= set(pair)]
-        lines = _keep(pairs, _MAX_LINES, reached)
+        leaving = {pair for pair in pairs if not ends.isdisjoint(pair)}
+        lines = _keep(pairs, _MAX_LINES, reached, leaving)
         inside = [self._inside[site] for site in drawn if site in self._inside]
         wires = [key for keys in (*between.values(), *inside) for key in keys]
         apart = len(self._nodes) - len(drawn)

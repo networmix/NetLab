@@ -203,8 +203,9 @@ export function mount(outlet, context) {
       context.change({ picked: query ? { query } : undefined }, { replace: true });
     });
     const failing = view.insets.filter(({ parts, bundles }) => [...parts, ...bundles].some(item => item.state !== "up")).length;
+    const undrawn = [[view.omitted.sites, "sites"], [view.omitted.lines, "connections"]].filter(([count]) => count);
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
-      view.omitted.sites || view.omitted.lines ? `not drawn: ${view.omitted.sites} sites, ${view.omitted.lines} connections` : ""].filter(Boolean);
+      undrawn.length ? `not drawn: ${undrawn.map(([count, name]) => `${count} ${name}`).join(", ")}` : ""].filter(Boolean);
     const { source, reason, message, table_query: rows } = facts.loads;
     const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");
     measure.addEventListener("click", () => {
