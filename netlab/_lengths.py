@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, NamedTuple
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    import numpy as np
-
-# How much more an earlier measurement weighs than the ones after it.
-_FIRST = 1e6
-# The least length that a measurement is weighed by.
-_LEAST = 1e-6
+# A sum of parts that is zero: the coefficient of each part, and of one under _ONE.
+_Sum = dict[int, Fraction]
+_ONE = -1
+# How far lengths may miss a sum, as a share of the longest: no more than numbers
+# rounded to a computer's precision do.
+_CLOSE = 1e-9
 
 
 class Known(NamedTuple):
     """A length, and how much it counts: a lower rank comes first."""
 
-    length: float
+    length: Fraction
     rank: int
 
 
@@ -28,172 +28,257 @@ class Chain:
 
     elements: Sequence[str]
     known: Known | None
-    straight: float | None
+    straight: Fraction | None
 
 
 class _Part(NamedTuple):
-    """Elements in the same chains, all with a known length or all without one."""
+    """One element with a known length, or all without one in the same chains."""
 
     elements: list[str]
-    rank: int | None
-    length: float
+    known: Known | None
+
+
+class _Measure(NamedTuple):
+    """The length of some parts together, said by a chain or by themselves."""
+
+    path: frozenset[int]
+    length: Fraction
+    chain: bool
+
+
+class _Sums:
+    """Independent sums. Each has a part that no later sum contains."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, tuple[int, _Sum]] = {}
+
+    def rest(self, row: Mapping[int, Fraction]) -> _Sum:
+        """Take out of a sum all that follows from these."""
+        row = dict(row)
+        while own := [at for at in row if at in self.rows]:
+            at = min(own, key=lambda at: self.rows[at][0])
+            share = row[at]
+            for other, value in self.rows[at][1].items():
+                left = row.get(other, 0) - share * value
+                if left:
+                    row[other] = Fraction(left)
+                else:
+                    row.pop(other, None)
+        return row
+
+    def add(self, row: Mapping[int, Fraction], at: int) -> None:
+        """Keep a sum that ``rest`` returned, by one of its parts."""
+        share = row[at]
+        scaled = {other: value / share for other, value in row.items()}
+        self.rows[at] = len(self.rows), scaled
+
+
+class _Groups:
+    """Numbers in groups that can be joined."""
+
+    def __init__(self) -> None:
+        self._up: dict[int, int] = {}
+
+    def of(self, item: int) -> int:
+        while (up := self._up.get(item, item)) != item:
+            self._up[item] = item = self._up.get(up, up)
+        return item
+
+    def join(self, items: Iterable[int]) -> None:
+        first, *others = items
+        for item in others:
+            self._up[self.of(item)] = self.of(first)
 
 
 class _Course:
     """Chains that share elements, and so are measured together."""
 
     def __init__(self, chains: Sequence[Chain], parts: Mapping[tuple, _Part]) -> None:
-        import numpy as np
-
         self.chains, self.parts = chains, list(parts.values())
-        self.within = np.array(
-            [
-                [index in signature for signature, _ in parts]
-                for index in range(len(chains))
-            ]
-        ).astype(float)
-        self.totals = np.zeros(len(self.parts))
-        self._met = np.zeros((0, len(self.parts)))
+        self.within = [
+            frozenset(
+                at for at, (signature, _) in enumerate(parts) if index in signature
+            )
+            for index in range(len(chains))
+        ]
+        self._met: list[_Measure] = []
+        self._sums = _Sums()
 
-    def _level(self, chains: Sequence[int]) -> tuple[dict[int, int], np.ndarray]:
-        """Count what holds each chain, and each part: a longer course goes first."""
-        import numpy as np
+    def _contradictory(self, now: Sequence[_Measure]) -> set[int]:
+        """Find the measures that take part in a contradiction.
 
-        levels: dict[int, int] = {}
-        for index in sorted(chains, key=lambda index: -self.within[index].sum()):
-            row = self.within[index]
-            around = [
-                level + 1
-                for other, level in levels.items()
-                if (self.within[other] >= row).all()
-                and (self.within[other] > row).any()
-            ]
-            levels[index] = max(around, default=0)
-        parts = np.zeros(len(self.parts), dtype=int)
-        for index, level in levels.items():
-            inside = self.within[index] > 0
-            parts[inside] = np.maximum(parts[inside], level + 1)
-        return levels, parts
-
-    def _meet(self, rows: np.ndarray, goals: np.ndarray, weights: np.ndarray) -> None:
-        """Come as near to the goals as what is met already allows."""
-        import numpy as np
-        from scipy.optimize import lsq_linear
-
-        root = np.sqrt(weights)[:, None]
-        scale = float(max(goals.max(), self.totals.max(), _LEAST))
-        first = _FIRST * root.max()
-        found = lsq_linear(
-            np.vstack([first * self._met, root * rows]),
-            np.concatenate([first * (self._met @ self.totals), root[:, 0] * goals])
-            / scale,
-            bounds=(0, np.inf),
-            method="bvls",
-            tol=1e-15,
-        )
-        self.totals = np.maximum(found.x, 0) * scale
-        self._met = np.vstack([self._met, rows])
-
-    def _meet_rank(
-        self, chains: Mapping[int, float], parts: Mapping[int, float]
-    ) -> None:
-        """Meet lengths of one rank, those of longer courses before those inside."""
-        import numpy as np
-
-        levels, inside = self._level(list(chains))
-        goals: dict[int, list[tuple[np.ndarray, float]]] = {}
-        for index, length in chains.items():
-            goals.setdefault(levels[index], []).append((self.within[index], length))
-        for index, length in parts.items():
-            row = np.eye(len(self.parts))[index]
-            goals.setdefault(int(inside[index]), []).append((row, length))
-        for level in sorted(goals):
-            rows, lengths = zip(*goals[level], strict=True)
-            goal = np.array(lengths)
-            self._meet(np.array(rows), goal, 1 / np.maximum(goal, _LEAST))
-
-    def settled(self) -> list[float | None]:
-        """Find the parts whose length together follows from the measurements.
-
-        Those without a known length that all measurements treat alike share
-        theirs equally among their elements.
+        Sums depend on one another in minimal sets. The sum "1 = 0" stands for
+        any contradiction, so these are the sums tied to it by such sets.
         """
-        import numpy as np
-        from scipy.linalg import null_space
+        rows = [self._sums.rest(_sum(item)) for item in now]
+        close = _CLOSE * float(
+            max((item.length for item in (*self._met, *now)), default=0)
+        )
+        found, ties = _Sums(), _Groups()
+        # Each row carries its number, below that of "1 = 0", to tell what it is
+        # made of.
+        for index, row in enumerate(rows):
+            rest = found.rest({**row, -3 - index: Fraction(1)})
+            at = next((at for at in rest if at >= 0), None)
+            if at is None:
+                contradicts = abs(float(rest.pop(_ONE, 0))) > close
+                ties.join([*rest, *([-2] if contradicts else [])])
+            else:
+                found.add(rest, at)
+        return {
+            index for index in range(len(rows)) if ties.of(-3 - index) == ties.of(-2)
+        }
 
-        if not len(self._met):
-            return [None] * len(self.parts)
-        free = null_space(self._met, rcond=1e-9)
+    def _possible(self, measures: Sequence[_Measure]) -> bool:
+        """Whether lengths that are not negative have all these sums."""
+        import numpy as np
+        from scipy.optimize import nnls
+
+        parts = set().union(*(item.path for item in measures))
+        number = {at: index for index, at in enumerate(parts)}
+        rows = np.zeros((len(measures), len(parts)))
+        for row, item in zip(rows, measures, strict=True):
+            row[[number[at] for at in item.path]] = 1
+        most = max(item.length for item in measures) or 1
+        goals = np.array([float(item.length / most) for item in measures])
+        return bool(nnls(rows, goals)[1] <= _CLOSE * len(measures))
+
+    def _impossible(self, now: Sequence[_Measure]) -> set[int]:
+        """Find the measures that would make some length negative.
+
+        These are the ones that do so by themselves, or else all that do so
+        together and are tied by shared parts.
+        """
+        if not now:
+            return set()
+        ties = _Groups()
+        for item in (*self._met, *now):
+            ties.join(item.path)
+        met: dict[int, list[_Measure]] = {}
+        groups: dict[int, list[int]] = {}
+        for item in self._met:
+            met.setdefault(ties.of(min(item.path)), []).append(item)
+        for index, item in enumerate(now):
+            groups.setdefault(ties.of(min(item.path)), []).append(index)
+        wrong: set[int] = set()
+        for group, members in groups.items():
+            before = met.get(group, [])
+            if not self._possible([*before, *(now[i] for i in members)]):
+                alone = {i for i in members if not self._possible([*before, now[i]])}
+                wrong |= alone or {*members}
+        return wrong
+
+    def _meet(self, measured: Sequence[_Measure]) -> None:
+        """Meet lengths of one rank, those of longer courses before those inside."""
+        chains = {item.path for item in measured if item.chain}
+        levels: dict[frozenset[int], int] = {}
+        for path in sorted(chains, key=len, reverse=True):
+            around = (level + 1 for other, level in levels.items() if other > path)
+            levels[path] = max(around, default=0)
+        ranked: dict[int, list[_Measure]] = {}
+        for item in measured:
+            if item.chain:
+                level = levels[item.path]
+            else:
+                around = (at + 1 for path, at in levels.items() if path >= item.path)
+                level = max(around, default=0)
+            ranked.setdefault(level, []).append(item)
+        for level in sorted(ranked):
+            now = ranked[level]
+            for refuse in (self._contradictory, self._impossible, self._impossible):
+                refused = refuse(now)
+                now = [item for i, item in enumerate(now) if i not in refused]
+            for item in now:
+                self._met.append(item)
+                rest = self._sums.rest(_sum(item))
+                at = next((at for at in rest if at >= 0), None)
+                if at is not None:
+                    self._sums.add(rest, at)
+
+    def settled(self) -> list[Fraction | None]:
+        """Find the parts whose length follows from what is met.
+
+        Those that everything met treats alike share theirs equally, unless
+        each has its own.
+        """
         alike: dict[object, list[int]] = {}
-        for index, part in enumerate(self.parts):
-            key = index if part.rank is not None else self._met[:, index].tobytes()
-            alike.setdefault(key, []).append(index)
-        found: list[float | None] = [None] * len(self.parts)
+        for index in range(len(self.parts)):
+            over = tuple(i for i, item in enumerate(self._met) if index in item.path)
+            alike.setdefault(over, []).append(index)
+        found: list[Fraction | None] = [None] * len(self.parts)
         for same in alike.values():
-            if np.linalg.norm(free[same].sum(axis=0)) < 1e-9:
+            rest = self._sums.rest(dict.fromkeys(same, Fraction(1)))
+            if rest.keys() <= {_ONE}:
                 count = sum(len(self.parts[index].elements) for index in same)
-                each = float(self.totals[same].sum()) / count
+                each = rest.get(_ONE, Fraction(0)) / count
                 for index in same:
                     found[index] = each * len(self.parts[index].elements)
         return found
 
     def measure(self) -> None:
         """Meet all known lengths, then the straight ways that leave some room."""
-        import numpy as np
-
-        ranks = {chain.known.rank for chain in self.chains if chain.known}
-        ranks |= {part.rank for part in self.parts if part.rank is not None}
-        for rank in sorted(ranks):
-            chains = {
-                index: chain.known.length
-                for index, chain in enumerate(self.chains)
-                if chain.known and chain.known.rank == rank
-            }
-            parts = {
-                i: part.length for i, part in enumerate(self.parts) if part.rank == rank
-            }
-            self._meet_rank(chains, parts)
+        measured: dict[int, list[_Measure]] = {}
+        for path, chain in zip(self.within, self.chains, strict=True):
+            if chain.known:
+                item = _Measure(path, chain.known.length, True)
+                measured.setdefault(chain.known.rank, []).append(item)
+        for index, part in enumerate(self.parts):
+            if part.known:
+                item = _Measure(frozenset([index]), part.known.length, False)
+                measured.setdefault(part.known.rank, []).append(item)
+        for rank in sorted(measured):
+            self._meet(measured[rank])
         settled = self.settled()
-        straight = {}
-        for index, chain in enumerate(self.chains):
-            known = [settled[part] for part in np.flatnonzero(self.within[index])]
+        straight = []
+        for path, chain in zip(self.within, self.chains, strict=True):
+            known = [settled[part] for part in path]
             if chain.known or chain.straight is None or None not in known:
                 continue
-            if chain.straight > sum(length or 0.0 for length in known):
-                straight[index] = chain.straight
-        if straight:
-            self._meet_rank(straight, {})
+            if chain.straight > sum(length or 0 for length in known):
+                straight.append(_Measure(path, chain.straight, True))
+        self._meet(straight)
 
-    def even_out(self, usual: float) -> None:
-        """Give the parts that are still open lengths as near to the usual as can be."""
+    def own(self, index: int) -> bool:
+        """Whether the elements of a part keep the lengths that they had."""
+        return any(item.path == {index} and not item.chain for item in self._met)
+
+    def even_out(self, usual: float) -> list[float]:
+        """Give all parts lengths that are as near to the usual as the sums allow."""
         import numpy as np
+        from scipy.linalg import null_space
+        from scipy.optimize import nnls
 
-        open_ = [i for i, part in enumerate(self.parts) if part.rank is None]
-        if open_:
-            count = np.array([len(self.parts[i].elements) for i in open_])
-            self._meet(np.eye(len(self.parts))[open_], count * usual, 1 / count)
+        count = np.array([len(part.elements) for part in self.parts], dtype=float)
+        if not self._sums.rows:
+            return (count * usual).tolist()
+        rows = np.zeros((len(self._sums.rows), len(count)))
+        goals = np.zeros(len(rows))
+        for index, (_, row) in enumerate(self._sums.rows.values()):
+            for at, value in row.items():
+                if at == _ONE:
+                    goals[index] = -float(value)
+                else:
+                    rows[index, at] = float(value)
+        size = float(max(np.abs(goals).max(), usual, _CLOSE))
+        wide, goals, usual = np.sqrt(count), goals / size, usual / size
+        rows = rows * wide
+        # Of all lengths with these sums, the nearest to the usual ones.
+        away = np.linalg.lstsq(rows, goals - rows @ (wide * usual), rcond=None)[0]
+        if (away + wide * usual).min() < -_CLOSE:
+            # The nearest of those that are not negative.
+            free = null_space(rows)
+            least = -wide * usual - away - _CLOSE
+            pull = np.vstack([free.T, least])
+            aim = np.zeros(len(pull))
+            aim[-1] = 1
+            left = pull @ nnls(pull, aim)[0] - aim
+            away = away - free @ (left[:-1] / left[-1])
+        return (np.maximum(away + wide * usual, 0) * wide * size).tolist()
 
 
-def _paths(
-    elements: Mapping[str, Known | None], chains: Sequence[Chain]
-) -> tuple[dict[str, Known | None], list[Chain]]:
-    """Keep one length for the same elements: of the first rank, the shortest."""
-    single, paths = dict(elements), {}
-    for chain in chains:
-        path, known = frozenset(chain.elements), chain.known
-        if len(path) == 1:
-            (at,) = path
-            single[at] = _first(single[at], known)
-        elif (other := paths.get(path)) is None:
-            paths[path] = chain
-        elif known is not None:
-            paths[path] = replace(other, known=_first(other.known, known))
-    return single, list(paths.values())
-
-
-def _first(a: Known | None, b: Known | None) -> Known | None:
-    known = [(item.rank, item.length) for item in (a, b) if item is not None]
-    return Known(min(known)[1], min(known)[0]) if known else None
+def _sum(item: _Measure) -> _Sum:
+    row = dict.fromkeys(item.path, Fraction(1))
+    return {**row, _ONE: -item.length} if item.length else row
 
 
 def _courses(
@@ -207,32 +292,21 @@ def _courses(
     ]
     signatures: dict[str, tuple[int, ...]] = {}
     for index, chain in enumerate(chains):
-        for at in chain.elements:
+        for at in dict.fromkeys(chain.elements):
             signatures[at] = (*signatures.get(at, ()), index)
-    first = list(range(len(chains)))
-
-    def root(index: int) -> int:
-        while first[index] != index:
-            first[index] = index = first[first[index]]
-        return index
-
+    ties = _Groups()
     for signature in set(signatures.values()):
-        for index in signature:
-            first[root(index)] = root(signature[0])
+        ties.join(signature)
     members: dict[int, dict[int, int]] = {}
     for index in range(len(chains)):
-        group = members.setdefault(root(index), {})
+        group = members.setdefault(ties.of(index), {})
         group[index] = len(group)
     parts: dict[int, dict[tuple, _Part]] = {number: {} for number in members}
     for at, signature in signatures.items():
-        number, known = root(signature[0]), elements[at]
+        number, known = ties.of(signature[0]), elements[at]
         local = tuple(members[number][index] for index in signature)
-        rank = None if known is None else known.rank
-        found = parts[number].get((local, rank))
-        before = ([], rank, 0.0) if found is None else found
-        before[0].append(at)
-        length = before[2] + (0.0 if known is None else known.length)
-        parts[number][local, rank] = _Part(before[0], rank, length)
+        same = local, None if known is None else at
+        parts[number].setdefault(same, _Part([], known)).elements.append(at)
     for number, group in members.items():
         yield _Course([chains[index] for index in group], parts[number])
 
@@ -245,34 +319,44 @@ def lengths(
     """Find the length of every element.
 
     A known length says how far apart two points of a course are, so all of
-    them are met together. If they disagree, a lower rank comes before a higher
-    one, and a chain before what it leads through, which stretches or shrinks
-    in proportion. Chains that only overlap give way to one another.
+    them are met together, exactly. A lower rank comes before a higher one, and
+    a chain before what it leads through. What contradicts these is left out.
+    So are all lengths that contradict each other.
 
     A chain without a length then takes that of the straight way, if this is
     longer than what is known in it. What still is open comes as near to the
     usual length as the chains allow. ``usual`` is asked for it only then, with
     the lengths found so far.
     """
-    elements, chains = _paths(elements, chains)
-    found = {at: known.length for at, known in elements.items() if known is not None}
+    found = {
+        at: float(known.length) for at, known in elements.items() if known is not None
+    }
     courses = list(_courses(elements, chains))
+    open_: list[tuple[_Course, list[int]]] = []
     for course in courses:
         course.measure()
-        for part, total in zip(course.parts, course.settled(), strict=True):
+        left = []
+        for index, total in enumerate(course.settled()):
+            part = course.parts[index]
+            if course.own(index):
+                continue
+            if total is None:
+                left.append(index)
             for at in part.elements:
                 if total is None:
                     found.pop(at, None)
-                elif part.rank is None:
-                    found[at] = total / len(part.elements)
-                elif part.length:
-                    found[at] = found[at] * total / part.length
+                else:
+                    found[at] = float(total / len(part.elements))
+        if left:
+            open_.append((course, left))
     if len(found) == len(elements):
         return found
     length = usual(found)
-    for course in courses:
-        course.even_out(length)
-        for part, total in zip(course.parts, course.totals.tolist(), strict=True):
-            if part.rank is None:
-                found.update((at, total / len(part.elements)) for at in part.elements)
+    for course, left in open_:
+        totals = course.even_out(length)
+        for index in left:
+            part = course.parts[index]
+            found.update(
+                (at, totals[index] / len(part.elements)) for at in part.elements
+            )
     return {at: found.get(at, length) for at in elements}
