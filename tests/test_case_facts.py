@@ -185,7 +185,7 @@ def test_violations_only_match_the_selected_study_state_and_local_index(records)
     )
 
 
-def test_pair_zero_and_unrequested_loads_remain_distinct(records):
+def test_pair_zero_and_selected_loads_remain_distinct(records):
     assert facts(
         records["failover"]["flow_cut"], 1, section="pairs", offset=1, limit=1
     ) == {
@@ -197,8 +197,10 @@ def test_pair_zero_and_unrequested_loads_remain_distinct(records):
     assert facts(outcome, 1, section="down")["items"] == [
         {"kind": "link", "address": "m2"}
     ]
-    assert facts(outcome, 1, section="load_directions")["total"] == 0
-    assert views.case_view(outcome, 1)["loads"]["status"] == "not_requested"
+    directions = facts(outcome, 1, section="load_directions")
+    assert directions["total"] == 6
+    assert any(line["amount"] == _rate(0) for line in directions["items"])
+    assert views.case_view(outcome, 1)["loads"]["status"] == "observed"
     assert facts(outcome, 1, section="delay_within")["items"] == []
 
 

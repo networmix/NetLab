@@ -346,7 +346,8 @@ def _base_rows(
             ref.timed and table in {"cases", "demands", "link_loads"}
         ) or observation.basis == "control":
             continue
-        row_id = _key([row.row, ref.question, ref.study_index, ref.index])
+        address = [row.row, ref.question, ref.study_index, ref.index]
+        row_id = _key(address)
         base = dict(
             id=row_id,
             variant=variant,
@@ -389,7 +390,9 @@ def _base_rows(
             kinds = sorted({cause["failure"] for cause in causes})
             yield {
                 **base,
-                "id": _key([row_id, indices]),
+                "id": _key([*address, indices])
+                if len(observation.cause_weights) > 1
+                else row_id,
                 "failure_kinds": kinds,
                 "kind": " + ".join(kinds) or "No failure",
                 "affected": _affected(causes),
@@ -829,7 +832,12 @@ def table_view(
             else column
             for column in columns
         )
-    split = "kind" in group_by or pivot == "kind" or _special_filters(filters)
+    split = (
+        table == "cases"
+        or "kind" in group_by
+        or pivot == "kind"
+        or _special_filters(filters)
+    )
     bases = list(_base_rows(study, selection, table, split=split))
     published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
@@ -948,8 +956,10 @@ def table_view(
         total = matched_count = available
     status = (
         "partial"
-        if len(study.rows) != len(study.expected)
-        or any(row.status != "completed" for row in study.rows)
+        if any(
+            row is None or row.status != "completed"
+            for row, _, _, _ in study.selected_rows(selection, axis)
+        )
         else "ready"
     )
     has_demands = load is not None or any(

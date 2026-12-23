@@ -83,33 +83,6 @@ def _selection(kind: str, cases: list[Object], all_cases: bool) -> list[int]:
     return []
 
 
-def _one_case(request: Request, study_index: int, index: int) -> Request:
-    from netlab_model._consequences import pack_cases
-    from netlab_model._table_studies import case_rows
-
-    study = request.studies[study_index]
-    cases = study.cases
-    # Keep the reference at offset zero because the placement pipeline uses it
-    # for its healthy state and installed forwarding.
-    indices = (0,) if index == 0 else (0, index)
-
-    def chosen(values):
-        return tuple(values[i] for i in indices) if values else values
-
-    selected = pack_cases(
-        [case_rows(cases, i) for i in indices],
-        chosen(cases.causes),
-        chances=chosen(cases.chances),
-        occurrences=chosen(cases.occurrences),
-        traces=chosen(cases.traces),
-        cause_rows=chosen(cases.cause_rows),
-        trace_rows=chosen(cases.trace_rows),
-        cause_weights=chosen(cases.cause_weights),
-    )
-    replays = (chosen(request.replays[study_index]),) if request.replays else ()
-    return replace(request, studies=(replace(study, cases=selected),), replays=replays)
-
-
 def _amounts(row: Object, fields: Sequence[str], q: Fraction) -> tuple:
     return tuple(
         row[key] * q if key.endswith("_units") and row[key] is not None else row[key]
@@ -149,12 +122,11 @@ def _agreement(
 def _collect(
     request: Request, answer: Object, study_index: int, index: int
 ) -> list[Object]:
-    from netlab_model import attach
-    from netlab_model._answers import _encode, _Projector
+    from netlab_model import attach, project_placement_case
     from ngraph import Outputs
     from ngraph.frontend import run
 
-    selected = _one_case(request, study_index, index)
+    selected = request.for_case(study_index, index)
     case = answer["result"]["studies"][study_index]["cases"][index]
     search = request.type == "max_scale"
     if search:
@@ -165,12 +137,9 @@ def _collect(
         raise ValueError("The selected case has no computed placement to replay")
     result = run(selected, workers=1, outputs=Outputs(loads=True), evidence=True)
     modeled = attach(request.model, selected, result)
-    # This view of a subset is used only for comparison and loads. It is not
-    # itself the published answer to the original study.
-    encoded = _encode(_Projector(request.model).answer(selected, modeled, ()))
-    recomputed = encoded["result"]["studies"][0]["cases"][-1]
-    if encoded["rate_unit"] != answer["rate_unit"] or not _agreement(
-        case, recomputed, Fraction(answer["q"]), Fraction(encoded["q"]), search
+    recomputed = project_placement_case(modeled, 0, int(index != 0))
+    if modeled.rate_unit != answer["rate_unit"] or not _agreement(
+        case, recomputed, Fraction(answer["q"]), modeled.q, search
     ):
         raise ValueError("Replay disagrees with the recorded placement")
     return [

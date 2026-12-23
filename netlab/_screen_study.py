@@ -200,7 +200,7 @@ class ScreenStudy:
     def is_baseline(self, variant: Any) -> bool:
         return "baseline" in self.report and variant == self.report["baseline"]
 
-    def select(
+    def selected_rows(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
     ):
         variants = set(map(_key, selection.get("variants", ())))
@@ -209,21 +209,33 @@ class ScreenStudy:
             key: set(map(_key, values))
             for key, values in selection.get("coordinates", {}).items()
         }
-        question = selection.get("question")
-        for row in self.rows:
-            variant, seed = self.variant(row, axis), row.coordinates.get("seed")
-            if (
-                variants
-                and _key(variant) not in variants
-                and not (baseline and self.is_baseline(variant))
-            ):
+        ready = {row.row: row for row in self.rows}
+        planned = self.report.get("coordinates", {})
+        for name in self.expected:
+            row = ready.get(name)
+            coordinates = planned.get(name, row.coordinates if row is not None else {})
+            variant = screen_variant(name, coordinates, axis)
+            seed = coordinates.get("seed")
+            is_baseline = baseline and self.is_baseline(variant)
+            if variants and _key(variant) not in variants and not is_baseline:
                 continue
             if seeds and _key(seed) not in seeds:
                 continue
-            if not (baseline and self.is_baseline(variant)) and any(
-                _key(row.coordinates.get(key)) not in values
+            if not is_baseline and any(
+                _key(coordinates.get(key)) not in values
                 for key, values in choices.items()
             ):
+                continue
+            yield row, coordinates, variant, seed
+
+    def select(
+        self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
+    ):
+        question = selection.get("question")
+        for row, _, variant, seed in self.selected_rows(
+            selection, axis, baseline=baseline
+        ):
+            if row is None:
                 continue
             for observation in row.observations:
                 if (
@@ -730,18 +742,9 @@ def study_view(
     cohorts: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
     metadata = {}
     variants: dict[str, Object] = {}
-    for row in study.rows:
-        variant = study.variant(row, axis)
+    selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
+    for row, coordinates, variant, _ in selected_rows:
         key = _key(variant)
-        if not study.is_baseline(variant) and (
-            selection["variants"]
-            and key not in map(_key, selection["variants"])
-            or any(
-                _key(row.coordinates.get(coordinate)) not in map(_key, values)
-                for coordinate, values in selection.get("coordinates", {}).items()
-            )
-        ):
-            continue
         variants.setdefault(
             key,
             dict(
@@ -749,18 +752,17 @@ def study_view(
                 label=variant_label(variant),
                 baseline=study.is_baseline(variant),
                 coordinates={
-                    key: value
-                    for key, value in row.coordinates.items()
-                    if key != "seed"
+                    key: value for key, value in coordinates.items() if key != "seed"
                 },
                 statuses=[],
                 warnings=[],
                 issues=[],
             ),
         )
-        variants[key]["statuses"].append(row.status)
-        variants[key]["warnings"].extend(row.warnings)
-        variants[key]["issues"].extend(row.issues)
+        variants[key]["statuses"].append(None if row is None else row.status)
+        if row is not None:
+            variants[key]["warnings"].extend(row.warnings)
+            variants[key]["issues"].extend(row.issues)
 
     per_variant: dict[tuple[str, str], list[Observation]] = defaultdict(list)
     per_run: dict[str, list[Observation]] = defaultdict(list)
@@ -903,7 +905,7 @@ def study_view(
     pooled = "all seeds together" if seed_count > 1 else None
     status = (
         "partial"
-        if len(study.rows) != len(study.expected)
+        if any(row is None for row, _, _, _ in selected_rows)
         or (
             observations
             and any(variant["status"] != "completed" for variant in variants.values())
