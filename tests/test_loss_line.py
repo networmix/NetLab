@@ -10,7 +10,7 @@ import yaml
 from netlab import run
 from netlab.cli import _answer_line, _loss_text
 from netlab.results import TimeRun
-from netlab.views import _number
+from netlab.views import _number, outcome_view
 
 frontend = pytest.importorskip("netlab_sim.frontend")
 
@@ -141,7 +141,31 @@ def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where)
         frontend, "run", lambda *a, **options: solve(*a, event_budget=budget, **options)
     )
     text = "no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded"
-    assert line("timed_loads", changes) == text + where
+    result = answered("timed_loads", changes)
+    assert _answer_line(result, "timed") == text + where
+    view = outcome_view(result["timed"], detail=True)
+    study, run = view["shown_run"].values()
+    assert not view["time_studies"][study]["runs"][run]["complete"]
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "shown", "by_study"),
+    [
+        # Run 0 of a failure study is its control run.
+        ("timed_loads", {}, (0, 1), [1]),
+        ("timed_loads", DROPS, (1, 1), [1, 1]),
+        ("drawn_time", {}, (0, 1), [1]),
+        # Without draws only the control run is left to open.
+        ("drawn_time", {f"{ASKED}/iterations": 0}, (0, 0), [0]),
+        ("gated_upgrade", ONE_TASK, (0, 0), [0, 0, 0]),
+    ],
+)
+def test_the_workspace_opens_the_run_of_the_loss_line(name, changes, shown, by_study):
+    view = outcome_view(answered(name, changes)["timed"], detail=True)
+    assert tuple(view["shown_run"].values()) == shown
+    assert [study["shown_run"] for study in view["time_studies"]] == [
+        {"study_index": study, "run_index": run} for study, run in enumerate(by_study)
+    ]
 
 
 @pytest.mark.parametrize(

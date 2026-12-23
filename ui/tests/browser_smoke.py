@@ -3995,6 +3995,11 @@ def publish_paged_timed_cut(project: Path) -> Path:
             "failures: duct-down, max_loss: 0",
             "failures: [duct-down, spares], max_loss: 0",
         ),
+        (
+            "\n  duct-timeline:\n",
+            "\n  timed-cut: {type: loss_over_time, demands: sync, horizon: 4,"
+            " failures: duct-down}\n  duct-timeline:\n",
+        ),
     ):
         assert authored.count(before) == 1, f"Timed cut example changed at {before}"
         authored = authored.replace(before, after)
@@ -4100,6 +4105,19 @@ def places_of_loss(page: Page) -> None:
         moment.fill(instant)
         moment.press("Enter")
         expect(fact(panel, "Loss")).to_have_text(loss)
+
+
+def greatest_loss_first(page: Page) -> None:
+    """A time question opens on its greatest loss, not on its control run."""
+    timeline = view(page, "Timeline")
+    timeline.get_by_role("combobox", name="Question", exact=True).select_option(
+        label="timed-cut"
+    )
+    run = timeline.get_by_role("combobox", name="Time run", exact=True)
+    selected_option(run, "Run 2 · case 1")
+    expect(fact(timeline, "Covered loss")).not_to_have_text(re.compile("^0 "))
+    run.select_option(label="Run 1 · case 0 · control")
+    expect(fact(timeline, "Covered loss")).to_have_text(re.compile("^0 "))
 
 
 def paged_duct_marker(page: Page, publication: Path) -> None:
@@ -4597,8 +4615,10 @@ def main() -> None:
         ) as page:
             paged_disclosure_priority(page)
             places_of_loss(page)
+            greatest_loss_first(page)
         print("PASS manual disclosure and page priority on a timed cut", flush=True)
         print("PASS places of loss select their link on the Timeline", flush=True)
+        print("PASS Timeline opens on the greatest loss of a question", flush=True)
     print("PASS installed NetLab UI browser smoke", flush=True)
 
 

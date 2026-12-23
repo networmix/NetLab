@@ -667,12 +667,10 @@ export function mount(root, context) {
     const outcome = questions.find(item => item.name === selection.question)
       ?? (!selection.time ? questions[0] : null);
     const studies = outcome?.time_studies.filter(item => item.runs.length) ?? [];
-    const selectedStudy = selection.time
-      ? studies.find(item => item.study_index === selection.time.study_index)
-      : studies[0];
+    const time = selection.time ?? outcome?.shown_run;
+    const selectedStudy = studies.find(item => item.study_index === time?.study_index);
     const runs = selectedStudy?.runs ?? [];
-    const selectedRun = selection.time
-      ? runs.find(item => item.ref.run_index === selection.time.run_index) : runs[0];
+    const selectedRun = runs.find(item => item.ref.run_index === time.run_index);
     choices(question, questions.map(item => [item.name, item.name]), outcome?.name, "Choose a time question");
     choices(study, studies.map(item => [item.study_index,
       [`Study ${item.study_index + 1}`, item.name].filter(Boolean).join(" · ")]),
@@ -774,10 +772,7 @@ export function mount(root, context) {
     leaveCase();
     const outcome = detail.questions.find(item => item.name === question.value);
     const selected = outcome.time_studies.find(item => String(item.study_index) === study.value);
-    const first = selected.runs[0].ref;
-    context.choose({ question: question.value, case: null, object: null, time: {
-      study_index: selected.study_index, run_index: first.run_index,
-    } });
+    context.choose({ question: question.value, case: null, object: null, time: selected.shown_run });
   }, { signal });
   run.addEventListener("change", () => {
     leaveCase();

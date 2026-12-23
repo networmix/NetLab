@@ -835,11 +835,12 @@ export function mount(root, context) {
   }
 
   function questionDetails(row, question) {
-    function picker(label, options, activate) {
+    function picker(label, options, activate, initial = 0) {
       const select = element("select", {});
       for (const [index, option] of options.entries()) {
         select.append(element("option", { value: index }, option.label));
       }
+      select.value = initial;
       return element("div", { class: "project-actions" }, field(label, select),
         button(`Open ${label.toLowerCase()}`, () => activate(options[select.value].target)));
     }
@@ -865,7 +866,10 @@ export function mount(root, context) {
           .filter(value => value != null && value !== "").join(" · ");
         return { label, target: { time: { study_index, run_index } } };
       }));
-      if (options.length) timelines = picker("Timeline", options, target => openChecked(row, question.name, target, "timeline"));
+      const shown = options.findIndex(({ target: { time } }) => time.study_index === question.shown_run?.study_index
+        && time.run_index === question.shown_run.run_index);
+      if (options.length) timelines = picker("Timeline", options,
+        target => openChecked(row, question.name, target, "timeline"), shown);
     }
     return element("section", { class: "project-question" },
       element("h4", {}, question.name),

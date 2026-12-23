@@ -218,19 +218,15 @@ def _time_causes(run: TimeRun) -> str:
 
 
 def _shown_run(outcome: Outcome) -> tuple[TimeRun | None, str]:
-    """Find an incomplete run or the greatest loss, and name it among several."""
+    """Find the run that tells the answer, and name it among several."""
+    from .views import _telling_run
+
     studies = outcome.time_studies
-    # A control run has no weight and takes no part in the answer.
     runs = [run for study in studies for run in study.runs if run.weight]
-    stopped = [run for run in runs if not run.complete]
-    if not runs:
-        return None, ""
-    run = max(
-        stopped[:1] or runs,
-        key=lambda run: (run.lost.amount if run.lost else 0, run.convergence is None),
-    )
-    if len(runs) == 1:
+    run = _telling_run(runs)
+    if run is None or len(runs) == 1:
         return run, ""
+    stopped = [run for run in runs if not run.complete]
     label = (
         f"{len(stopped)} of {len(runs)} runs incomplete, first" if stopped else "worst"
     )

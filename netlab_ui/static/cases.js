@@ -1529,12 +1529,11 @@ export function mount(root, context) {
       ? "This question records a time study." : "Choose a case to open its evidence.");
     result.replaceChildren(caseError(outcome.name, text,
       missing ? outcome.issues.filter(issue => issue.rule !== "missing-sim") : outcome.issues));
-    const firstTimeRun = outcome.time_studies.find(study => study.runs.length)?.runs[0];
-    if (firstTimeRun && context.hasView("timeline")) {
-      const { study_index, run_index } = firstTimeRun.ref;
+    const time = outcome.shown_run;
+    if (time && context.hasView("timeline")) {
       const timeline = element("button", { class: "action", type: "button" }, "Open timeline");
       timeline.addEventListener("click", () => context.navigate("timeline", {
-        question: outcome.name, case: null, time: { study_index, run_index }, object: null,
+        question: outcome.name, case: null, time, object: null,
       }));
       result.append(timeline);
     }

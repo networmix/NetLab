@@ -33,7 +33,15 @@ if TYPE_CHECKING:
     from .metrics.model import StaticStudy
     from .metrics.paired import Unusable
     from .plan import StudyPlan
-    from .results import Case, LoadPeriod, Outcome, Run, TimeDelivery, TimeRun
+    from .results import (
+        Case,
+        LoadPeriod,
+        Outcome,
+        Run,
+        TimeDelivery,
+        TimeRun,
+        TimeStudy,
+    )
     from .study import StudyReport
     from .topology import Topology
 
@@ -412,6 +420,31 @@ def _time_summary(
     }
 
 
+def _telling_run(runs: Iterable[TimeRun]) -> TimeRun | None:
+    """Choose the first incomplete run, or else the one with the greatest loss."""
+    # A control run has no weight and takes no part in the answer.
+    runs = [run for run in runs if run.weight]
+    stopped = [run for run in runs if not run.complete]
+    return max(
+        stopped[:1] or runs,
+        key=lambda run: (run.lost.amount if run.lost else 0, run.convergence is None),
+        default=None,
+    )
+
+
+def _shown_run(studies: Iterable[tuple[int, TimeStudy]]) -> dict | None:
+    """Locate the run to open first: the one that tells the answer, or any run."""
+    places = [
+        (run, {"study_index": study_index, "run_index": run_index})
+        for study_index, study in studies
+        for run_index, run in enumerate(study.runs)
+    ]
+    telling = _telling_run(run for run, _ in places)
+    return next(
+        (place for run, place in places if telling is None or run is telling), None
+    )
+
+
 def _static_study(
     study: StaticStudy, positions: Mapping[int, int], unit: str | None
 ) -> dict:
@@ -551,6 +584,7 @@ def _outcome_view(outcome: Outcome, *, detail: bool, paged: bool = False) -> dic
         "missing_inputs": list(outcome.missing_inputs),
         "cases": case_items,
         "static_studies": studies,
+        "shown_run": _shown_run(enumerate(time_studies)),
         "time_studies": [
             {
                 "study_index": study_index,
@@ -564,6 +598,7 @@ def _outcome_view(outcome: Outcome, *, detail: bool, paged: bool = False) -> dic
                     "weighted_loss",
                     "largest_convergence",
                 ),
+                "shown_run": _shown_run([(study_index, study)]),
                 "runs": [
                     _time_summary(outcome, run, study_index, run_index)
                     for run_index, run in enumerate(study.runs)
