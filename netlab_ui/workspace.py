@@ -298,6 +298,10 @@ class _ScreenState:
     plan_receipts: dict[str, str | None] = field(default_factory=dict)
 
     @property
+    def identity(self) -> tuple[str, str | None, bool]:
+        return self.snapshot, self.plan, self.running
+
+    @property
     def progress(self) -> dict:
         return {
             "ready": len(self.summaries),
@@ -382,7 +386,6 @@ class Workspace:
         self._screen_plan: dict | None = None
         # The person opened records after the last run, so the study is of them.
         self._screen_opened = False
-        self._screen_selection = 0
         self._screen_current: _ScreenState | None = None
         self._screen_previous: _ScreenState | None = None
         self._screen_rows: dict[Artifact, dict] = {}
@@ -777,12 +780,6 @@ class Workspace:
         if key not in self._rows and len(self._rows) >= MAX_ROWS:
             raise WorkspaceError("Too many open run records.")
         opened = key not in self._job_rows()
-        if (
-            key not in self._rows
-            or self._screen_plan is not None
-            or opened != self._screen_opened
-        ):
-            self._screen_selection += 1
         self._rows[key] = _Row(
             path,
             summary["row"] or path[-1],
@@ -905,7 +902,6 @@ class Workspace:
                 job = self._job
                 screen_plan = self._screen_plan
                 previous = self._screen_previous
-                selection = self._screen_selection
                 if (
                     previous is not None
                     and request.get("snapshot") == previous.snapshot
@@ -934,12 +930,15 @@ class Workspace:
                 archived and previous is not self._screen_previous
             ):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
-            if not archived and (
-                screen_plan is not self._screen_plan
-                or job is not self._job
-                or selection != self._screen_selection
-            ):
-                raise _ScreenSelectionChanged()
+            if not archived:
+                # The caller holds _changed, so selection and publication share
+                # the same lock as updates from the job and the record reader.
+                with self._progress:
+                    current = self._collect_screen(
+                        project, self._job, self._screen_plan
+                    )
+                    if state.identity != current.identity:
+                        raise _ScreenSelectionChanged()
 
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):

@@ -482,6 +482,74 @@ def test_queued_case_rechecks_open_record_set(saved_run, readers, monkeypatch, p
         workspace.close()
 
 
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize("phase", ["queued", "rendering"])
+def test_case_observes_completion_of_same_job(
+    saved_run, readers, monkeypatch, pinned, phase
+):
+    workspace = service.open_workspace(saved_run)
+    blocked, release = Event(), Event()
+    try:
+        request = case_request(workspace)
+        (row,) = workspace.project_view()["rows"]
+        with workspace._changed, workspace._progress:
+            job = service._Job({row["name"]: row}, str(saved_run.parent))
+            workspace._job = job
+            workspace._screen_opened = False
+        before = workspace.screen_study({"selection": {"question": "duct-cut"}})
+        assert before["progress"]["running"]
+        assert before["snapshot"] == request["snapshot"]
+        if not pinned:
+            request.pop("snapshot")
+        if phase == "queued":
+            original = workspace._wait_for_case_reader
+
+            def wait(*args):
+                blocked.set()
+                original(*args)
+
+            monkeypatch.setattr(workspace, "_wait_for_case_reader", wait)
+        else:
+
+            def render():
+                blocked.set()
+                assert release.wait(15)
+
+            readers[-1].before_reply = render
+
+        @contextmanager
+        def block_reader():
+            if phase == "queued":
+                with workspace._reading():
+                    yield
+            else:
+                yield
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with block_reader():
+                pending = pool.submit(workspace.screen_case, request)
+                try:
+                    assert blocked.wait(15)
+                    with workspace._changed, workspace._progress:
+                        job.status = "completed"
+                    latest = workspace.screen_study(
+                        {"selection": {"question": "duct-cut"}}
+                    )
+                    assert latest["snapshot"] == before["snapshot"]
+                    assert not latest["progress"]["running"]
+                finally:
+                    release.set()
+            if pinned:
+                with pytest.raises(WorkspaceError) as error:
+                    pending.result(15)
+                assert (error.value.code, error.value.status) == ("conflict", 409)
+            else:
+                assert pending.result(15)["progress"] == latest["progress"]
+            assert workspace._screen_current.progress == latest["progress"]
+    finally:
+        workspace.close()
+
+
 def test_cancelled_record_open_keeps_the_open_records(saved_run, readers, monkeypatch):
     other = saved_run.with_name("other.run.json")
     other.write_bytes(saved_run.read_bytes())
