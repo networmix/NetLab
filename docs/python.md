@@ -578,6 +578,24 @@ A place without coordinates is estimated from the elements that lead to it:
 With the map, `breaks` of a case says where each failed thing stands, and
 `routes` which routes lost capacity.
 
+##### Inside a city or a site
+
+`insets` show what stands inside a place: its `parts`, the sites of a city or
+the nodes of a site, and the `bundles` of links between them. `opened` names the
+places by `ref`, a city as `{"kind": "city", "id": 3}` by its position in
+`cities`. Without `opened` these are up to four places with a failure inside,
+the greatest loss first; `insets_total` counts them all. `demand` names a demand
+whose ends are given in `demand` and marked in the parts, even if it lost
+nothing:
+
+```python
+view = explorer.sites(question, offset, demand="east", opened=[{"kind": "city", "id": 3}])
+```
+
+Without coordinates, sites and parts have a `row`: how many links they are from
+the nearest end of a demand, within their `network`. Networks that the demands
+of the question do not use are left out and counted in `text`.
+
 The lists of a site, a line and a route are short. `objects()` pages them in
 full, with the state of each link and the `effects` on the direction from each
 of its `ends`:

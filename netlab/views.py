@@ -2014,6 +2014,7 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
         if state is not None and kind == "wire"
         else None,
         "effects": effects,
+        "text": [] if state is None else state.words(ref),
         "in_frame": frame.shows(kind, address),
     }
 
@@ -2144,7 +2145,15 @@ class RunExplorer:
             limit=limit,
         )
 
-    def sites(self, question: str, case_index: int, *, with_map: bool = False) -> dict:
+    def sites(
+        self,
+        question: str,
+        case_index: int,
+        *,
+        with_map: bool = False,
+        demand: str | None = None,
+        opened: Sequence[dict] | None = None,
+    ) -> dict:
         """Return the whole network by site, with what a case took down and lost.
 
         A site is the physical place of its nodes. A node without one stands
@@ -2159,6 +2168,14 @@ class RunExplorer:
         the lengths of the elements that lead to them, or ``unplaced``.
         ``conflicts`` lists elements shorter than the distance between their ends.
         ``cities``, ``breaks`` and ``routes`` of the case stand on that plane.
+        Without a map, ``row`` of a site counts the links from the nearest end
+        of a demand, within its ``network``.
+
+        ``insets`` show the inside of cities and sites: their ``parts`` and the
+        ``bundles`` of links between these. ``opened`` names them by ``ref``;
+        without it they are the places with a failure inside, of which there are
+        ``insets_total``. ``demand`` names a demand whose ends are marked there
+        and given in ``demand``, whether or not it lost anything.
         """
         outcome = self._outcome(question)
         case = _select(outcome.cases, case_index, "Case offset")
@@ -2173,8 +2190,18 @@ class RunExplorer:
                 if asked.type == "placement"
                 for case in asked.cases
             )
-        view = graph.sites.view(case, case_index, state, self._largest_loss)
+        view = graph.sites.view(
+            case, case_index, state, self._largest_loss, demand, opened
+        )
         return {**view, "map": graph.sites.map_view()} if with_map else view
+
+    def demand_ends(
+        self, question: str, case_index: int, demands: Sequence[str]
+    ) -> dict[str, dict]:
+        """Name the sites where each of some demands starts and ends."""
+        case = _select(self._outcome(question).cases, case_index, "Case offset")
+        graph, _ = self._topology(case)
+        return graph.sites.ends_of(demands)
 
     def facts(
         self,
