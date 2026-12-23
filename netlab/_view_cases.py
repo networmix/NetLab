@@ -7,12 +7,13 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._view_summary import (
-    _brief,
     _delivery,
+    _in_order,
     _least_flow,
     _study_label,
     _total,
     answer_lines,
+    delivery_lines,
     size_text,
 )
 from .views import _PAGE_BYTES, _case_ref, _cause_preview, _check_page, _encoded_size
@@ -68,7 +69,9 @@ def _answer_text(case: Case) -> str:
     lines = answer_lines(case)
     if len(lines) > 1:
         flow = _least_flow(case)
-        return f"least of {len(lines)} pairs: {_brief(flow.amount)} {flow.unit}"
+        return (
+            f"least of {len(lines)} pairs: {_in_order([flow.amount], 6)[0]} {flow.unit}"
+        )
     return lines[0] if lines else "no pairs"
 
 
@@ -99,10 +102,9 @@ class CaseRows:
 
         return sorted(range(len(self._cases)), key=key)
 
-    def _row(self, offset: int) -> dict:
+    def _row(self, offset: int, delivery: dict | None, text: str) -> dict:
         case = self._cases[offset]
         causes, omitted = _cause_preview(case.causes)
-        placed = self._outcome.type == "placement" and case.failure is None
         row = {
             "ref": _case_ref(case, offset),
             "causes": causes,
@@ -113,18 +115,25 @@ class CaseRows:
                 _study_label(case.study, case.state).strip() if self._several else None
             ),
             "size": size_text(case),
-            "delivery": _delivery(case) if placed else None,
-            "text": _answer_text(case),
+            "delivery": delivery,
+            "text": text,
         }
         if omitted:
             row["causes_omitted"] = omitted
         return row
 
     def _rows(self, offsets: Sequence[int]) -> list[dict]:
+        placed = {
+            offset: _delivery(self._cases[offset])
+            for offset in offsets
+            if self._outcome.type == "placement" and self._cases[offset].failure is None
+        }
+        texts = dict(zip(placed, delivery_lines(list(placed.values())), strict=True))
         rows: list[dict] = []
         budget = _PAGE_BYTES - 2
         for offset in offsets:
-            row = self._row(offset)
+            text = texts.get(offset) or _answer_text(self._cases[offset])
+            row = self._row(offset, placed.get(offset), text)
             size = _encoded_size(row, budget - bool(rows))
             if size is None:
                 if rows:

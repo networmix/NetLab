@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from ._view_attributes import geo_location
 from ._view_cases import link_name
 from ._view_graph import ref_json
-from ._view_summary import answer_lines, delivery_text, delivery_view
+from ._view_summary import answer_lines, delivery_lines, delivery_view
 from .views import _case_ref
 
 if TYPE_CHECKING:
@@ -157,15 +157,17 @@ class SiteMap:
                 total[0] += offer
                 total[1] += arrived
         ranked = sorted(lost, key=lambda name: -Fraction(lost[name]["lost"]["exact"]))
+        shown = ranked[:_MAX_LOSSES]
+        texts = delivery_lines([lost[name] for name in shown])
         items = [
             {
                 "demand": name,
                 "from": self._names(self._demands[name].sources),
                 "to": self._names(self._demands[name].destinations),
                 "delivery": lost[name],
-                "text": delivery_text(lost[name]),
+                "text": text,
             }
-            for name in ranked[:_MAX_LOSSES]
+            for name, text in zip(shown, texts, strict=True)
         ]
         total = _count(len(case.offered), "demand")
         text = f"{len(lost)} of {total} lose{'s' if len(lost) == 1 else ''} traffic"
@@ -183,7 +185,7 @@ class SiteMap:
         if inside:
             text.append(f"{self._wires_text(inside, state)}, inside the site")
         if delivery is not None:
-            text.append(f"demands that end here: {delivery_text(delivery)}")
+            text.append(f"demands that end here: {delivery_lines([delivery])[0]}")
         ordered = [*down, *(address for address in nodes if address not in down)]
         return {
             "ref": ref_json(site),
