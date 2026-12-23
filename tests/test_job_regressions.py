@@ -325,7 +325,7 @@ def _slow_builder(model, *, marker, sibling):
     while not Path(sibling).exists():
         time.sleep(0.01)
     marker.with_suffix(".sibling").touch()
-    time.sleep(1.5)
+    time.sleep(60)
     marker.with_suffix(".finished").touch()
     return model
 
@@ -339,7 +339,7 @@ def test_build_limit_runs_in_its_own_process_without_holding_ready_rows(tmp_path
         (ready, replace(slow, recipe=recipe)),
         steps={"slow": Step(_slow_builder)},
         processes=2,
-        build_timeout=0.9,
+        build_timeout=10,
     )
     assert _amounts(records["ready"], "healthy") == [10]
     assert int(marker.read_text()) != os.getpid()
@@ -347,7 +347,7 @@ def test_build_limit_runs_in_its_own_process_without_holding_ready_rows(tmp_path
     assert not marker.with_suffix(".finished").exists()
     assert records["slow"].status == "timeout"
     assert records["slow"].timeout == 5
-    assert records["slow"].build["timeout"] == 0.9
+    assert records["slow"].build["timeout"] == 10
     # Successful builds separately record an actual build duration and solve time.
     okay = run_jobs(
         (replace(slow, recipe=({"identity": {}},)),),

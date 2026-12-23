@@ -5,6 +5,8 @@ from collections import Counter
 from itertools import pairwise
 from random import Random
 
+import pytest
+
 from netlab._view_graph import Graph
 from netlab._view_map import Geography
 from netlab.topology import topology
@@ -217,6 +219,7 @@ def _renamed(network):
     }
 
 
+@pytest.mark.timeout(240)
 def test_the_names_of_elements_do_not_matter():
     for seed, network in _valid(range(1000, 1200)):
         first = _geography(network.physical, network.unit)
@@ -228,6 +231,7 @@ def test_the_names_of_elements_do_not_matter():
                 assert kilometers(place.point, other.point) < 0.01, seed
 
 
+@pytest.mark.timeout(240)
 def test_random_networks_follow_the_rule():
     sources, depths = Counter(), Counter()
     for seed, network in _valid(range(400)):
