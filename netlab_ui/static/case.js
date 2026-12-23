@@ -27,7 +27,7 @@ export function mount(outlet, context) {
   const time = element("section", { class: "case-time" });
   const details = element("section", { class: "case-details", "aria-label": "Details" });
   const where = element("div", { class: "case-choice" });
-  outlet.append(statement, element("div", { class: "case-pair" }, element("div", {}, figure, legend, time, details), losses));
+  outlet.append(statement, time, element("div", { class: "case-pair" }, element("div", {}, figure, legend, details), losses));
 
   // What each part shows now, by the request it came from. A new choice asks only for what it changes.
   const shown = { facts: undefined, map: undefined, objects: undefined };
@@ -57,6 +57,7 @@ export function mount(outlet, context) {
       view = map.status === "unavailable" ? undefined : map;
       facts = { ...facts, loads };
       shown.map = mapKey;
+      figure.toggleAttribute("data-empty", !view);
       if (view) drawing.show(view, choice(), fresh);
       else drawing.clear();
     } else if (view) {
@@ -80,6 +81,7 @@ export function mount(outlet, context) {
     shown.facts = shown.map = shown.objects = undefined;
     view = objects = undefined;
     drawing.clear();
+    figure.removeAttribute("data-empty");
     for (const part of [legend, details]) part.replaceChildren();
   }
 
@@ -194,7 +196,8 @@ export function mount(outlet, context) {
       const query = find.value.trim();
       context.change({ picked: query ? { query } : undefined }, { replace: true });
     });
-    const hidden = [view.insets_total > view.insets.length ? `${view.insets.length} of ${view.insets_total} places with a failure inside are open` : "",
+    const failing = view.insets.filter(({ parts, bundles }) => [...parts, ...bundles].some(item => item.state !== "up")).length;
+    const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       view.omitted.sites || view.omitted.lines ? `not drawn: ${view.omitted.sites} sites, ${view.omitted.lines} connections` : ""].filter(Boolean);
     const { source, message, table_query: rows } = facts.loads;
     redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...demand, element("li", {}, "width: capacity"), ...estimated),
@@ -261,9 +264,9 @@ export function mount(outlet, context) {
     const row = element("div", { class: "case-intervals", role: "group", "aria-label": "Time" }, ...intervals.map((item, i) => {
       const text = `${quantityText(item.start)}–${quantityText(item.stop)} ${unit}, ${quantityText(item.lost, "number", true)} lost`;
       const bar = element("button", { type: "button", "aria-pressed": String(i === chosen), "aria-label": text, title: text, "data-focus": `interval:${i}` },
-        element("span", {}));
+        ...(item.lost.approx ? [element("span", {})] : []));
       bar.style.flexGrow = (item.stop.approx - item.start.approx) / (end - start);
-      bar.firstChild.style.blockSize = `${most ? 100 * item.lost.approx / most : 0}%`;
+      if (item.lost.approx) bar.firstChild.style.blockSize = `${100 * item.lost.approx / most}%`;
       bar.addEventListener("click", () => context.change({ ref: { ...state.ref, interval: i } }, { replace: true }));
       return bar;
     }));

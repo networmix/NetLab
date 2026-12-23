@@ -14,6 +14,8 @@
 /* The drawing keeps its place while it loads, so nothing below it moves. */
 .case-figure, .net-drawing { position: relative; block-size: 560px; }
 .case-figure { background: #f1f4f5; }
+.case-figure[data-empty] { block-size: 72px; }
+.case-figure[data-empty] .net-drawing { display: none; }
 .case-waiting { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); pointer-events: none; }
 .case-legend { min-block-size: 104px; padding-block: 10px; }
 .case-key { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: center; margin-block-end: 6px; }
@@ -37,7 +39,7 @@
 .case-details li { padding-block: 2px; overflow-wrap: anywhere; }
 .case-details li[data-state="reduced"] > span { color: var(--failed); }
 
-.case-time:not(:empty) { margin-block: 4px 12px; }
+.case-time:not(:empty) { margin-block-end: 20px; }
 .case-intervals { display: flex; block-size: 72px; border-block-end: 1px solid #cfd6d9; }
 .case-intervals button { display: flex; align-items: flex-end; min-inline-size: 2px; padding: 0; border: 0; border-inline-end: 1px solid var(--surface); background: #f1f4f5; }
 .case-intervals span { inline-size: 100%; min-block-size: 1px; background: var(--lost); }
