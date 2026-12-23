@@ -778,6 +778,35 @@ study: {vars: {seed: [1, 2]}}
         )
 
 
+def _generated(varied_start=False):
+    start, settings = (EXAMPLES / "capacity.yaml").read_text().split("study:")
+    links = "  links: {ab: {ends: [A, B], capacity: $cap}}"
+    if varied_start:
+        step = "physical: {x: {}}"
+    else:
+        start = start.replace(links, "")
+        step = "network: {" + links + "}"
+    return start + "recipe: [{add: {" + step + "}}]\nstudy:" + settings
+
+
+def test_only_start_shared(tmp_path, capsys):
+    source = tmp_path / "pairs.yaml"
+    source.write_text(_generated())
+    assert "shared_through: start" in _refusal(capsys, "check", source)["message"]
+    source.write_text(_generated() + "  shared_through: start\n")
+    data = _invoke(capsys, "run", source, "--output-dir", tmp_path, "--jobs", 2)
+    plan = read_plan(
+        data["plan"]["path"], inputs=[source], expected_sha256=data["plan"]["sha256"]
+    )
+    assert plan.report["shared_through"] is None
+    results = compare(plan, {row.row: read_run(row.output) for row in plan.rows})
+    assert [v["delivered"]["value"]["amount"] for v in results["rows"].values()] == [
+        8,
+        10,
+        12,
+    ]
+
+
 def test_same_model_groups_and_summary(tmp_path, capsys):
     from netlab.views import summary_text
 
@@ -825,3 +854,13 @@ def test_axis_typo_before_start_validation(tmp_path):
     with pytest.raises(Refused, match=r"\$cpa") as caught:
         next(study(tmp_path, text).jobs)
     assert caught.value.refusals[0].places[0].key_path == ("study", "vars", "cpa")
+
+
+def test_literal_step_named_start(tmp_path):
+    from netlab_topogen import add
+
+    text = _generated().replace("add:", "start:")
+    steps = {"start": add}
+    for boundary, expected in (("start", None), ("{step: start}", "start")):
+        file = study(tmp_path, text + f"  shared_through: {boundary}\n", steps=steps)
+        assert file.settings["shared_through"] == expected

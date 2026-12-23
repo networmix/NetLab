@@ -348,16 +348,22 @@ def _settings(
         base = _point(settings["axis"], settings["baseline"])
         _fail(
             doc,
-            f"Generated pairs with baseline {base} require shared_through",
+            f"Generated pairs with baseline {base} require shared_through. Use shared_through: start to share only the initial model",
             ("study", "baseline"),
         )
     if "shared_through" in settings:
         boundary = settings["shared_through"]
-        if not recipe or (
-            boundary is not None
-            and [next(iter(s)) for s in recipe].count(boundary) != 1
-        ):
-            _fail(doc, "Expected a unique recipe boundary", ("study", "shared_through"))
+        if recipe and boundary == "start":
+            settings["shared_through"] = None
+        else:
+            if isinstance(boundary, dict) and boundary.keys() == {"step"}:
+                boundary = settings["shared_through"] = boundary["step"]
+            if [next(iter(s)) for s in recipe].count(boundary) != 1:
+                _fail(
+                    doc,
+                    "Expected a unique recipe boundary",
+                    ("study", "shared_through"),
+                )
     for key, cls in (("outputs", StaticSelection), ("time_outputs", TimeSelection)):
         if settings.get(key) is not None:
             try:

@@ -111,8 +111,16 @@ A list in common `vars` is one value.
 Select [study readings](studies.md) with the report fields, including
 `metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
 comparison as a one-entry `baseline` mapping. The settings expose its axis
-and value separately. Generated pairs require a common starting model and
-an explicit `shared_through` step. A sweep can omit the baseline to measure
+and value separately.
+
+Generated pairs require an explicit `shared_through`. Write
+`shared_through: start` for a common starting model when the first step
+may differ. This corresponds to `shared_through=None` in Python. Otherwise
+name the last shared step. It must occur exactly once. The word `start`
+is reserved here. To require a custom step named `start` as well, use
+`shared_through: {step: start}`.
+
+A sweep can omit the baseline to measure
 each row separately. Use `report_for(model)` with a completed model to
 resolve omitted question and failure study names. Without metrics it
 returns `None` and you can read the results directly. Name questions and studies explicitly
