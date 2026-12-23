@@ -617,6 +617,8 @@ export function mount(root, context) {
   function renderBatch() {
     batch.hidden = batchSources.size === 0;
     batchQuestionDraws.clear();
+    const expanded = new Map(Array.from(batchRows.children, fieldset => [fieldset.dataset.sourceId,
+      new Set(Array.from(fieldset.querySelectorAll("details[open]"), disclosure => disclosure.firstElementChild.textContent))]));
     const ready = Array.from(batchSources.values()).filter(row => !pendingSource(row));
     batchRows.replaceChildren(...ready.map(row => {
       const name = element("input", { type: "text" });
@@ -653,7 +655,7 @@ export function mount(root, context) {
       }
       batchQuestionDraws.set(row.id, drawQuestions);
       drawQuestions();
-      return element("fieldset", { class: "project-batch-row" },
+      const fieldset = element("fieldset", { class: "project-batch-row", "data-source-id": row.id },
         element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
         element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
         questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
@@ -666,6 +668,13 @@ export function mount(root, context) {
           element("small", { class: "project-muted" },
             "Timeline link loads keep every link direction over each time run, so a large network gives a larger record.")),
         coordinatesEditor(row, updateRun));
+      const open = expanded.get(row.id);
+      if (open) {
+        for (const disclosure of fieldset.querySelectorAll("details")) {
+          disclosure.open ||= open.has(disclosure.firstElementChild.textContent);
+        }
+      }
+      return fieldset;
     }));
     updateRun();
   }

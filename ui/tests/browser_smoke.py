@@ -1550,12 +1550,19 @@ def workbench_record_transitions(page: Page, model: Path, publication: Path) -> 
     check_preview()
     files = project_files(page)
     files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
-    files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
-    page.keyboard.press("Escape")
     view(page, "Results")
+    held_inputs: list[Route] = []
+    page.route("**/api/v1/input", lambda route: held_inputs.append(route), times=1)
+    with page.expect_request("**/api/v1/input"):
+        files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
+    panel.locator(".project-files-disclosure > summary").click()
     local = library(source)
     batch = library(panel.get_by_role("group", name=model.name, exact=True))
+    with page.expect_response("**/api/v1/input") as revision:
+        held_inputs.pop().continue_()
+    assert revision.value.ok
     sibling = library(panel.get_by_role("group", name="shared.yaml", exact=True))
+    expect(batch).to_be_visible()
     sibling.check()
     expect(local).to_be_enabled()
     expect(sibling).to_be_checked()
@@ -1876,11 +1883,11 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
         expect(counts).to_have_count(4)
         draft = body.inner_text()
         reads = project_reads(page)
-        sources: list[Request] = []
+        revisions: list[Request] = []
         page.on(
             "request",
-            lambda request: sources.append(request)
-            if urlsplit(request.url).path == "/api/v1/source"
+            lambda request: revisions.append(request)
+            if urlsplit(request.url).path == "/api/v1/input"
             else None,
         )
         held: list[Route] = []
@@ -1892,7 +1899,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             text = reply.text()
             route.fulfill(response=reply, body=text[: len(text) // 2])
 
-        page.route("**/api/v1/source", cut, times=1)
+        page.route("**/api/v1/input", cut, times=1)
         files = project_files(page)
         with page.expect_request("**/api/v1/project"):
             files.get_by_role("checkbox", name="Run other.yaml", exact=True).click()
@@ -1927,7 +1934,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             files.get_by_role("checkbox", name="Run other.yaml", exact=True)
         ).not_to_be_checked()
         assert body.inner_text() == draft
-        assert len(reads) == 1 and len(sources) == 1
+        assert len(reads) == 1 and len(revisions) == 1
     print(
         "PASS lost read reply with one project read and no repeated request", flush=True
     )
