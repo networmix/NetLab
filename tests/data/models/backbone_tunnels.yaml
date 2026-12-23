@@ -1,0 +1,39 @@
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes:
+    R: {asn: 65000}
+    P1: {asn: 65000}
+    P2: {asn: 65000}
+    E1: {asn: 65000}
+    E2: {asn: 65000}
+    X: {asn: 65100}
+  links:
+    R-P1: {ends: [R, P1], metric: 10, capacity: 200}
+    R-P2: {ends: [R, P2], metric: 10, capacity: 200}
+    P1-P2: {ends: [P1, P2], metric: 5, capacity: 200}
+    P1-E1: {ends: [P1, E1], metric: 5, capacity: 35}
+    P2-E1: {ends: [P2, E1], metric: 9, capacity: 200}
+    P2-E2: {ends: [P2, E2], metric: 15, capacity: 200}
+    E1-X: {ends: [E1, X], capacity: 200}
+    E2-X: {ends: [E2, X], capacity: 200}
+rules:
+  - {nodes: '**', set: {detection_time: 20, fib_update_time: 50, local_repair: true, switchover: false}}
+  - {links: '**', set: {delay: 1}}
+domains:
+  wan:
+    nodes: '**'
+    spf_delay: 10
+    decision_delay: 10
+    controller_delay: 1000
+    forwarding: {routing: bgp, igp: shortest_paths, admission: none}
+    meshes:
+      gold: {demands: gold, count: 2, routing: centralized_te, admission: none}
+      bulk: {demands: bulk, count: 1, routing: centralized_te, admission: none}
+demands:
+  x1: {source: R, destination: X, rate: 10, priority: 1}
+  gold: {source: R, destination: X, rate: 40, priority: 0}
+  bulk: {source: R, destination: X, rate: 40, priority: 1}
+failures:
+  cut: {links: P1-E1, effect: down}
+questions:
+  timed: {type: loss_over_time, demands: '**', failures: cut, horizon: 60000}

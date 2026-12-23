@@ -71,7 +71,7 @@ def test_documented_outage(tmp_path, documented_time_run):
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
     ]
-    block, loads = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    block, loads, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
     for name, source in (("outage", block), ("loads", loads)):
         script = tmp_path / f"{name}.py"
         script.write_text(source, encoding="utf-8")

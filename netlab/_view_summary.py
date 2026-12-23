@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 _LEVEL = 0.9
 _SEARCH_LIMITS = ("up_to", "offer_range")
+_ROWS = 5
+"""The most demands, tunnel events and tunnels of one event in a summary."""
 _PHASES = {"healthy": "healthy", "failure": "failures"}
 
 
@@ -487,6 +489,130 @@ def loss_places(run: TimeRun) -> Iterator[str]:
         yield "{count} more not shown: {volume}".format_map(loss["rest"])
 
 
+# Tunnels
+
+
+def _instant_text(instant: Any) -> str:
+    return f"{_number(instant.amount)} {instant.unit}"
+
+
+def _controller_text(clock: Mapping[str, Any]) -> str:
+    """Tell when a controller reads, and the word that the question wrote for it."""
+    period, phase = _instant_text(clock["period"]), _instant_text(clock["phase"])
+    word = "" if clock["mode"] == "given" else f" (controller_phase: {clock['mode']})"
+    return f"period {period}, first read {phase}{word}"
+
+
+def _tunnel_text(tunnel: Mapping[str, Any]) -> str:
+    """Name a tunnel of a time event by its mesh, ends, path and weight."""
+    path = ", ".join(link["link"] for link in tunnel["links"])
+    weight = "" if tunnel["weight"] == 1 else f", weight {tunnel['weight']}"
+    return f"{tunnel['mesh']} {tunnel['head']} to {tunnel['tail']} over {path}{weight}"
+
+
+def tunnel_texts(event: Mapping[str, Any]) -> dict:
+    """The tunnels of one time event as text, or nothing if it has none."""
+    texts: dict[str, Any] = {
+        name: [_tunnel_text(tunnel) for tunnel in event[name]]
+        for name in ("removed", "added")
+        if name in event
+    }
+    if tunnel := (event.get("element") or {}).get("tunnel"):
+        texts["tunnel"] = _tunnel_text(tunnel)
+    return {"text": texts} if texts else {}
+
+
+def _demand_losses(run: TimeRun) -> dict:
+    """List the demands that lost the most, and sum up the others that lost."""
+    unit = (run.rate_unit, run.time_unit)
+
+    def loss(name: str, volume: Fraction) -> dict:
+        text = f"{name}: lost {_number(volume)} {_unit_text(unit)}"
+        return {"lost": _exact(volume, unit), "text": text}
+
+    rows = [(name, lost.amount) for name, lost in run.lost_by_demand.items()]
+    rows = sorted((row for row in rows if row[1]), key=lambda row: -row[1])
+    rest = rows[_ROWS:]
+    volume = sum((volume for _, volume in rest), Fraction(0))
+    return {
+        "value": [{"demand": name, **loss(name, lost)} for name, lost in rows[:_ROWS]],
+        "rest": {"count": len(rest), **loss(f"{len(rest)} more demands", volume)},
+    }
+
+
+def _tunnel_events(run: TimeRun) -> dict:
+    """List what broke tunnels and the cycles that replaced them, the first five."""
+    steps: dict[tuple, dict] = {}
+    for event in run.events:
+        kind, instant = event["kind"], event["instant"]
+        if kind == "tunnel_down":
+            key = (instant.amount, _element_text(event["cause"]))
+            step = steps.setdefault(key, {"cause": event["cause"], "broken": []})
+            step["broken"].append(_tunnel_text(event["element"]["tunnel"]))
+        elif kind == "tunnels_installed":
+            domain = event["element"]["domain"]
+            step = steps[instant.amount, domain, event["cycle"]] = {
+                "domain": domain,
+                "cycle": event["cycle"],
+                "read": event["read"],
+                "removed_count": len(event["removed"]),
+                "added_count": len(event["added"]),
+            }
+        else:
+            continue
+        step.update(kind=kind, instant=instant)
+    count = max(len(steps) - _ROWS, 0)
+    return {
+        "value": [_tunnel_event(step) for step in list(steps.values())[:_ROWS]],
+        "rest": {"count": count, "text": f"{count} more tunnel events not shown"},
+    }
+
+
+def _tunnel_event(step: dict) -> dict:
+    instant = step["instant"]
+    if step["kind"] == "tunnel_down":
+        shown, count = step["broken"][:_ROWS], len(step["broken"][_ROWS:])
+        step = step | {"broken": shown, "broken_omitted": count}
+        text = f"{_element_text(step['cause'])} broke {'; '.join(shown)}"
+        text += f" and {count} more" if count else ""
+    else:
+        text = (
+            "cycle {cycle} of {domain}, read at {at}, "
+            "removed {removed_count} tunnels and added {added_count}"
+        ).format_map(step | {"at": _instant_text(step["read"])})
+    return {**json_value(step), "text": f"{_instant_text(instant)}: {text}"}
+
+
+def tunnels_view(run: TimeRun) -> dict | None:
+    """Tell what a run with a controller lost by demand, and which tunnels changed.
+
+    ``demands`` and ``events`` list the first rows in ``value`` and count the
+    others in ``rest``. The answer is None for a run without meshes.
+    """
+    clock = run.controller
+    if clock is None:
+        return None
+    return {
+        "controller": {**json_value(clock), "text": _controller_text(clock)},
+        "demands": _demand_losses(run),
+        "events": _tunnel_events(run),
+    }
+
+
+def _tunnel_lines(view: Mapping | None) -> Iterator[str]:
+    if view is None:
+        return
+    yield from _listed(view["demands"])
+    yield f"controller: {view['controller']['text']}"
+    yield from _listed(view["events"])
+
+
+def _listed(part: Mapping) -> Iterator[str]:
+    yield from (row["text"] for row in part["value"])
+    if part["rest"]["count"]:
+        yield part["rest"]["text"]
+
+
 def _time(outcome: Outcome) -> dict:
     """Describe the run that tells the answer, and name it among several."""
     studies = outcome.time_studies
@@ -521,6 +647,7 @@ def _time(outcome: Outcome) -> dict:
             "exact" if seed is None else str(seed) for seed in outcome.failure_seeds
         )
         line += f" [draw seeds: {seeds}]"
+    tunnels = tunnels_view(run)
     return {
         "shown": {
             "ref": _time_ref(outcome, run, *places[id(run)]),
@@ -530,6 +657,7 @@ def _time(outcome: Outcome) -> dict:
             **_fields(run, "lost", "convergence"),
             "causes": names,
         },
+        "tunnels": tunnels,
         "loss": None if run.loads.status == "not_requested" else _loss_view(run),
         "loss_limit": (
             None
@@ -539,7 +667,7 @@ def _time(outcome: Outcome) -> dict:
         "draw_seeds": [_integer(seed) for seed in outcome.failure_seeds],
         "run_count": len(runs),
         "incomplete_run_count": len(stopped),
-        "text": [line, *loss_places(run)],
+        "text": [line, *_tunnel_lines(tunnels), *loss_places(run)],
     }
 
 
@@ -877,6 +1005,13 @@ def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[s
     label = _study_label(run.study, (run.task,) if run.task else ())
     return [
         f"{outcome.name} case {run.index}{draw}{label}",
-        *(f"  {text}" for text in (loss_text(run), *loss_places(run))),
+        *(
+            f"  {text}"
+            for text in (
+                loss_text(run),
+                *_tunnel_lines(tunnels_view(run)),
+                *loss_places(run),
+            )
+        ),
         *(f"  {name}" for name in _time_causes(run) or ["no failure"]),
     ]
