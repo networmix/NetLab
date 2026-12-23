@@ -15,7 +15,7 @@ from pathlib import Path
 from ._project_files import ProjectFiles, _directory_flags, digest
 from .errors import WorkspaceError
 
-_FORMAT = "netlab-screen-summary/4"
+_FORMAT = "netlab-screen-summary/5"
 _LIMIT = 64 * 1024 * 1024
 _MAX_AGE = 30 * 24 * 60 * 60
 _NAME = re.compile(r"screen-summary-[0-9a-f]{64}\.json")

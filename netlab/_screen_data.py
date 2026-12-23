@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import cache
 from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -355,8 +356,28 @@ def summarize(
     )
 
 
+def _pack_failure_groups(groups: Object) -> tuple[Object, list[list[str]]]:
+    index: dict[tuple[str, ...], int] = {}
+    packed: Object = {}
+    for key, group in groups.items():
+        packed[key] = {
+            **group,
+            "wires": [
+                index.setdefault(wire, len(index))
+                for identity in group["wires"]
+                for wire in (tuple(identity),)
+            ],
+        }
+    return packed, [list(wire) for wire in index]
+
+
+def unpack_failure_group(group: Object, wires: Sequence[list[str]]) -> Object:
+    return {**group, "wires": [wires[index] for index in group["wires"]]}
+
+
 def pack_summary(row: ScreenRow) -> Object:
     """Transport a compact summary from the record reader to a screen worker."""
+    groups, wires = _pack_failure_groups(row.failure_groups)
     return dict(
         row=row.row,
         coordinates=row.coordinates,
@@ -369,7 +390,8 @@ def pack_summary(row: ScreenRow) -> Object:
         source=row.source,
         plan_readings=row.plan_readings,
         demand_readings=row.demand_readings,
-        failure_groups=row.failure_groups,
+        failure_groups=groups,
+        failure_wires=wires,
         observations=[
             dict(
                 ref=[
@@ -417,6 +439,13 @@ def pack_summary(row: ScreenRow) -> Object:
 
 def unpack_summary(row: Object) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
+    fraction = cache(Fraction)
+    wires = row.get("failure_wires")
+    groups = row.get("failure_groups", {})
+    if wires is not None:
+        groups = {
+            key: unpack_failure_group(group, wires) for key, group in groups.items()
+        }
     return ScreenRow(
         row["row"],
         row["coordinates"],
@@ -431,10 +460,10 @@ def unpack_summary(row: Object) -> ScreenRow:
                 item["study"],
                 item["state"],
                 item["weight_kind"],
-                Fraction(item["weight"]),
+                fraction(item["weight"]),
                 {
                     key: Reading(
-                        None if value is None else Fraction(value),
+                        None if value is None else fraction(value),
                         tuple(unit) if isinstance(unit, list) else unit,
                         reason,
                     )
@@ -445,7 +474,7 @@ def unpack_summary(row: Object) -> ScreenRow:
                 None
                 if item["cause_weights"] is None
                 else tuple(
-                    (tuple(indices), Fraction(weight))
+                    (tuple(indices), fraction(weight))
                     for indices, weight in item["cause_weights"]
                 ),
                 item["basis"],
@@ -459,13 +488,13 @@ def unpack_summary(row: Object) -> ScreenRow:
         if row["cost"] is None
         else {
             "totals": {
-                key: Fraction(value) for key, value in row["cost"]["totals"].items()
+                key: fraction(value) for key, value in row["cost"]["totals"].items()
             },
             "parts": [
                 {
                     **part,
-                    "capex": Fraction(part["capex"]),
-                    "power": Fraction(part["power"]),
+                    "capex": fraction(part["capex"]),
+                    "power": fraction(part["power"]),
                 }
                 for part in row["cost"]["parts"]
             ],
@@ -474,5 +503,5 @@ def unpack_summary(row: Object) -> ScreenRow:
         row.get("source"),
         row.get("plan_readings", {}),
         row.get("demand_readings"),
-        row.get("failure_groups", {}),
+        groups,
     )

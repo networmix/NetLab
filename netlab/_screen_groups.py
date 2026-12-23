@@ -80,6 +80,11 @@ class FailureGroups:
         self.cache: dict[tuple[str, bool], str] = {}
         self.policies: dict[str, bool] = {}
         self._locations: dict[int, tuple[tuple[str, str], ...]] = {}
+        self._wires: dict[int, WireKey] = {}
+        self._wire_labels: dict[
+            int,
+            tuple[tuple[tuple[str, str], tuple[str, str]], tuple[Fraction, Fraction]],
+        ] = {}
 
     @cached_property
     def consequences(self) -> Consequences:
@@ -123,7 +128,12 @@ class FailureGroups:
 
     def _wire(self, row: int) -> WireKey:
         assert self.model is not None
-        return self.model.links.addresses[row], *self.directions.names(row)
+        if row not in self._wires:
+            self._wires[row] = (
+                self.model.links.addresses[row],
+                *self.directions.names(row),
+            )
+        return self._wires[row]
 
     def _places(self, node: int) -> tuple[tuple[str, str], ...]:
         if node not in self._locations:
@@ -170,15 +180,19 @@ class FailureGroups:
             defaultdict(Fraction)
         )
         for row, loss in affected.items():
-            capacity = self.model.links.effective_at("capacity", row)
-            if capacity is None:
-                capacities[self._pair(row)] += sum(loss)
-                continue
-            values = pair(capacity[0], self.directions.names(row))
-            capacities[self._pair(row)] += sum(
-                fraction * Fraction(value)
-                for fraction, value in zip(loss, values, strict=True)
-            )
+            if row not in self._wire_labels:
+                capacity = self.model.links.effective_at("capacity", row)
+                left, right = (
+                    pair(capacity[0], self.directions.names(row))
+                    if capacity
+                    else (1, 1)
+                )
+                self._wire_labels[row] = (
+                    self._pair(row),
+                    (Fraction(left), Fraction(right)),
+                )
+            ends, (left, right) = self._wire_labels[row]
+            capacities[ends] += loss[0] * left + loss[1] * right
         if not capacities:
             return list(nodes)
         names = sorted({place[1] for ends in capacities for place in ends})
