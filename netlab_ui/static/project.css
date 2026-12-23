@@ -280,7 +280,11 @@
   align-items: start;
   min-width: 0;
 }
-.project-source-panel, .project-source-host, .project-preview { min-width: 0; }
+.project-source-panel, .project-source-host, .project-preview, .project-answer { min-width: 0; }
+.project-answer { --select: #1f6fd1; --select-light: #e9f1fc; --quiet: #aab6bb; }
+.project-answer-label { margin: 0 0 12px; font-weight: 640; }
+.project-answer .study-pair { grid-template-columns: minmax(0, 1fr); }
+.project-row-choice select { max-inline-size: 26em; }
 .project-source-inputs { display: flex; flex-wrap: wrap; column-gap: var(--space-3); margin-block-start: 5px; }
 .project-source-inputs details[open] { flex-basis: 100%; }
 .project-preview-counts {
@@ -399,9 +403,9 @@
 
 /* Network preview and Results are panels of Project; another view replaces both. */
 .workspace-main:not([data-view="project"]) .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
-.workspace-main:not([data-view="project"]) .project-source-panes .project-preview,
+.workspace-main:not([data-view="project"]) .project-source-panes :is(.project-preview, .project-answer),
 [data-project-panel="network"] .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane,
-[data-project-panel="results"] .project-source-panes .project-preview { display: none; }
+[data-project-panel="results"] .project-source-panes :is(.project-preview, .project-answer) { display: none; }
 .workspace-main:has(.project-source-panes[data-mode="model"]) .project-results-pane { display: none; }
 
 @media (max-width: 768px) {
@@ -461,7 +465,7 @@
     overflow: auto;
   }
   .project-source-panes:not([hidden]) > .project-source-panel { grid-column: 1; display: flex; flex-direction: column; }
-  .project-source-panes:not([hidden]) > .project-preview,
+  .project-source-panes:not([hidden]) > :is(.project-preview, .project-answer),
   .project-work:has(.project-source-panes:not([hidden])) > .project-results-pane { grid-column: 3; align-content: start; }
   .project-source-panes[data-mode="model"] > .project-source-panel,
   .project-source-panes[data-mode="network"] > .project-preview,

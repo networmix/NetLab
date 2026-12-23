@@ -4,7 +4,7 @@ import { exactDecimal, unitText } from "./quantity.js";
 
 const width = 640;
 const height = 330;
-const frame = { left: 48, right: 22, top: 14, bottom: 40 };
+const frame = { left: 48, right: 22, top: 14, bottom: 26 };
 
 // The largest of 1, 2 and 5 times a power of ten that is not above the value.
 export function niceStep(value) {
@@ -58,12 +58,12 @@ export function limitText(value, display) {
 // series: the curves to draw, each with a tone (baseline, selected, other) and thin for one seed.
 // onLimit receives the exact limit, or null when the person removes it.
 export function distributionChart({ distribution, series, limit, onLimit }) {
-  const { display, curve, unit, label } = distribution;
+  const { display, curve, label } = distribution;
   const domain = curveDomain(series, display, limit);
   if (!domain) return element("p", { class: "screen-note" }, "No draw has this reading.");
   const { low, high, tick, step } = domain;
   const x = value => frame.left + (value - low) / (high - low) * (width - frame.left - frame.right);
-  const floor = Math.min(...series.map(item => shareAt(item, curve, curve === "above" ? high : Math.min(high, item.points.at(-1)?.value.approx ?? high))));
+  const floor = Math.min(...series.map(item => shareAt(item, curve, high)));
   const bottom = Math.min(0.9, Math.floor(floor * 10) / 10);
   const y = share => frame.top + (1 - share) / (1 - bottom) * (height - frame.top - frame.bottom);
   const show = value => `${limitText(value, display)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
@@ -79,18 +79,16 @@ export function distributionChart({ distribution, series, limit, onLimit }) {
     const value = low + index * tick;
     shapes.push(text({ x: x(value), y: height - frame.bottom + 18, "text-anchor": "middle" }, show(value)));
   }
-  shapes.push(text({ x: (frame.left + width - frame.right) / 2, y: height - 4, "text-anchor": "middle" },
-    unit ? `${label}, ${unitText(unit)}` : label));
 
   function path(item) {
     let line = `M${x(low)},${y(shareAt(item, curve, low - 1))}`;
     item.points.forEach((point, index) => {
       line += `H${x(point.value.approx).toFixed(1)}`;
       const next = curve === "above" ? point.above : item.points[index + 1]?.at_or_above;
-      if (next) line += `V${y(next.approx / item.total_weight.approx).toFixed(1)}`;
+      // Nothing is left to count past the last value of a curve of "at or above", unless the scale ends there too.
+      if (next || point.value.approx < high) line += `V${y((next?.approx ?? 0) / item.total_weight.approx).toFixed(1)}`;
     });
-    // Past the last value a curve of "above" stays where it is; one of "at or above" has nothing left to count.
-    return curve === "above" ? `${line}H${x(high)}` : line;
+    return `${line}H${x(high)}`;
   }
   const order = item => ["other", "baseline", "selected"].indexOf(item.tone) + (item.thin ? 0 : 0.5);
   for (const item of [...series].filter(item => item.total_weight.approx).sort((a, b) => order(a) - order(b))) {

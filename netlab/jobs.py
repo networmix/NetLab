@@ -237,7 +237,7 @@ def _projected(model: Model, answer: Answer, engines: tuple[str, ...]) -> dict:
 
 
 def _static_answer(
-    model: Model, answer: Answer, reference_cost: bool
+    model: Model, answer: Answer, reference_cost: bool, *, all_loads: bool = False
 ) -> tuple[dict, dict]:
     """A NetGraph answer as the module projects it, with its reference costs.
 
@@ -247,9 +247,13 @@ def _static_answer(
     """
     kind = _question_kind(model, answer)
     document = _projected(model, answer, ("ngraph", "netgraph-core"))
+    (projected,) = document["answers"]
+    if answer.request is not None:
+        from ._screen_loads import keep_selected_loads
+
+        keep_selected_loads(answer.request, projected, all_cases=all_loads)
     expected = {"kind": kind, "answer_sha256": fingerprint(document)}
     observation = {"kind": kind, "document": document}
-    (projected,) = document["answers"]
     if reference_cost and projected["result"]["kind"] == "placement":
         from ngraph import PlacementAnalysis
 
@@ -578,6 +582,7 @@ def _run_job(
                         model,
                         item.answer,
                         "reference_cost" in outputs,
+                        all_loads="loads" in outputs,
                     )
             questions.append(
                 {

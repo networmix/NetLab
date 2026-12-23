@@ -15,8 +15,9 @@ export function recordKey(row) {
 
 function sourceHash(row, source) {
   if (!source?.sha256) return null;
-  const evidence = source.kind === "recipe" ? row.provenance?.build?.input_files : row.provenance?.input_files;
-  const matches = (evidence ?? []).filter(file => file.kind === source.kind && file.path === source.source);
+  // A file with a study or a recipe is recorded as a study, a plain model as a model.
+  const matches = (row.provenance?.input_files ?? [])
+    .filter(file => (file.kind === "study" || file.kind === "model") && file.path === source.source);
   return matches.length === 1 ? matches[0].sha256 : null;
 }
 
@@ -34,23 +35,14 @@ function compareOrdered(files, expected) {
   };
 }
 
-function compareRecipeInputs(build, preview) {
-  const files = build?.input_files;
-  const recipe = files?.find(file => file.kind === "recipe" && file.path === preview.source.source);
-  if (!recipe?.sha256 || !preview.source.sha256) return unknownInputs;
-  if (recipe.sha256 !== preview.source.sha256) return { inputs: "different", paths: "unknown" };
-
-  // The same recipe at the same path names the same starting model and step parameters.
-  const grants = new Map(preview.inputs.map(file => [file.source, file.sha256]));
-  const used = files.filter(file => file.kind === "step" || file.kind === "model");
-  if (used.some(file => file.sha256 && grants.get(file.path) && grants.get(file.path) !== file.sha256)) {
+function compareSteps(files, granted) {
+  const grants = new Map(granted.map(file => [file.source, file.sha256]));
+  if (files.some(file => file.sha256 && grants.get(file.path) && grants.get(file.path) !== file.sha256)) {
     return { inputs: "different", paths: "unknown" };
   }
-  const usedPaths = [...new Set(used.map(file => file.path))];
-  if (files.length !== used.length + 1 || usedPaths.length !== preview.inputs.length ||
-    used.some(file => !file.sha256 || !grants.get(file.path)) ||
-    usedPaths.some((path, index) => path !== preview.inputs[index].source)) return unknownInputs;
-  return { inputs: "match", paths: "match" };
+  const used = new Set(files.map(file => file.path));
+  return used.size === grants.size && files.every(file => file.sha256 && grants.get(file.path))
+    ? { inputs: "match", paths: "match" } : unknownInputs;
 }
 
 function compareInputs(row, preview) {
@@ -60,16 +52,13 @@ function compareInputs(row, preview) {
     ...preview.libraries.map(file => ({ ...file, kind: "library" })),
     ...preview.results.map((file, input) => ({ ...file, kind: "results", input })),
   ];
-  if (preview.source.kind === "model") {
-    if (build || preview.inputs.length || files.filter(file => file.kind === "model").length !== 1) return unknownInputs;
-    return compareOrdered(files, [preview.source, ...auxiliary]);
-  }
-  if (!build || files.some(file => file.kind !== "results")) return unknownInputs;
-  const traced = compareRecipeInputs(build, preview);
-  const results = compareOrdered(files, auxiliary);
+  const study = files.some(file => file.kind === "study");
+  if (!study && (build || preview.inputs.length || files.filter(file => file.kind === "model").length !== 1)) return unknownInputs;
+  const recorded = compareOrdered(files, [{ ...preview.source, kind: study ? "study" : "model" }, ...auxiliary]);
+  const steps = compareSteps(build?.input_files ?? [], preview.inputs);
   const combine = (a, b) => a === "different" || b === "different" ? "different"
     : a === "match" && b === "match" ? "match" : "unknown";
-  return { inputs: combine(traced.inputs, results.inputs), paths: combine(traced.paths, results.paths) };
+  return { inputs: combine(steps.inputs, recorded.inputs), paths: combine(steps.paths, recorded.paths) };
 }
 
 export function recordRelationship(row, evidence) {
@@ -79,12 +68,14 @@ export function recordRelationship(row, evidence) {
   const knownSource = sourceHash(row, source);
   const savedHash = sourceHash(row, saved);
   const documentHash = row.provenance?.model?.sha256;
-  const document = preview?.document_sha256 && documentHash
+  // Rows of one study build different models, so only the previewed row can be compared by its document.
+  const otherRow = Boolean(preview?.row && row.row !== preview.row);
+  const document = !otherRow && preview?.document_sha256 && documentHash
     ? preview.document_sha256 === documentHash ? "match" : "different" : "unknown";
   const { inputs, paths } = compareInputs(row, preview);
   const sourceChanged = knownSource && knownSource !== source.sha256;
   const state = sourceChanged || inputs === "different" || document === "different"
-    ? "different" : inputs === "match" && document === "match" ? "match" : "unknown";
+    ? "different" : inputs === "match" && (document === "match" || otherRow) ? "match" : "unknown";
   const messages = [];
   if (!preview && dirty && savedHash && savedHash !== saved.sha256) {
     messages.push("The run also used different bytes from the saved source.");
@@ -93,7 +84,7 @@ export function recordRelationship(row, evidence) {
   messages.push(inputs === "match" ? "Recorded inputs match by role." : inputs === "different" ? "Recorded input bytes or roles differ."
     : "Input agreement by role is unknown.");
   if (paths === "different") messages.push("Recorded input paths differ.");
-  messages.push(document === "match" ? "The built model document matches."
+  messages.push(otherRow ? `The preview shows row ${preview.row} of the study.` : document === "match" ? "The built model document matches."
     : document === "different" ? "The built model document differs." : "Model document agreement is unknown.");
   const difference = document === "different" ? sourceChanged || inputs === "different"
     ? "Different model and inputs" : "Different model document" : "Different source or inputs";

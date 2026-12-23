@@ -4,7 +4,7 @@ import { mount as mountCases } from "./cases.js";
 import { mount as mountCompare } from "./compare.js";
 import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
 import { mount as mountProject } from "./project.js";
-import { openScreens, sessionEnded } from "./screens.js";
+import { embedScreen, openScreens, sessionEnded } from "./screens.js";
 import { mount as mountStudy } from "./study.js";
 import { mount as mountTables } from "./tables.js";
 import { mount as mountTimeline } from "./timeline.js";
@@ -48,7 +48,7 @@ function planStatusText(plan) {
   return `${plan.name} · ${plan.status}${plan.reason ? ` · ${plan.reason}` : ""}`;
 }
 
-export function createWorkspace(root, views, transport) {
+export function createWorkspace(root, views, transport, requestedSource) {
   const toolbar = root.querySelector("#workspace-project");
   const navigation = root.querySelector("#workspace-nav");
   const main = root.querySelector("#workspace-main");
@@ -353,6 +353,9 @@ export function createWorkspace(root, views, transport) {
       footer,
       // Shows a Project panel; an approved step of an open or a start skips the refusal.
       showPanel,
+      // The new screens keep their own state and are not part of the project's request order.
+      embed: (outlet, id, onAnswer) => embedScreen(outlet, transport, screens.find(item => item.id === id), onAnswer),
+      get requestedSource() { return requestedSource; },
       setProject(data, options, approved = false) {
         const sameProject = data.location === project?.location;
         const target = data.selection?.row_id ?? data.rows[0]?.id ?? null;
@@ -842,10 +845,18 @@ async function openWorkspace(root) {
     return;
   }
   const transport = createTransport(token);
-  if (window.location.hash.startsWith("#/")) {
+  const showsScreen = () => window.location.hash.startsWith("#/");
+  const screen = showsScreen();
+  // The screens and the editor share one address and differ in its fragment. Going from one to the other loads
+  // the page again, and the editor asks first when a draft is unsaved.
+  window.addEventListener("hashchange", () => {
+    if (showsScreen() !== screen) window.location.reload();
+  });
+  if (screen) {
     openScreens(root, transport, screens);
     return;
   }
+  const requestedSource = /^#edit=([\w-]+)$/.exec(window.location.hash)?.[1];
   async function loadProject() {
     message("Opening project", element("p", { role: "status" }, "Loading workspace…"));
     let project;
@@ -862,8 +873,8 @@ async function openWorkspace(root) {
         issueDetails(error.issues), retry);
       return;
     }
-    const workspace = createWorkspace(root, views, transport);
-    workspace.setProject(project, { followExample: true });
+    const workspace = createWorkspace(root, views, transport, requestedSource);
+    workspace.setProject(project, { followExample: !requestedSource });
     workspace.openSelectedView();
   }
   await loadProject();

@@ -192,6 +192,13 @@ for a file. If a selected dependency changes on disk, clear its checkbox
 and select it again. If the main source changes, use **Reopen source**.
 You can run all questions from an already saved file without first previewing it.
 
+A file with a `study` section runs as a whole. Open it and choose **Run study**.
+The file gives the rows, questions and metrics, so the batch settings keep
+only its inputs and deadlines. **Previewed row** selects which row the network
+shows. A study runs on its own, with up to 32 rows. Use `netlab run FILE` for
+more. **Previous answer** shows the answer of the saved records beside the
+source, with the version of the file that gave it.
+
 Open a saved record from **Project files** or from **Artifacts** in the project
 menu. Opening a record or another file asks before discarding an unsaved
 draft; changing the view does not. Canceling or failing to open the record

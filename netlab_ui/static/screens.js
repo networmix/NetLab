@@ -11,11 +11,93 @@
 //   context.more(path, body)            a request outside update; a failure is shown and gives undefined
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 //   context.again(milliseconds)         repeats update with the same state, for an answer that is still growing
-// An update that throws leaves the screen as it was and shows the reason with a way to go on.
+// Every answer names its file in source: { id, name, sha256 }, or null for records without one. The shell offers
+// to edit that file. An update that throws leaves the screen as it was and shows the reason with a way to go on.
 import { element, issueDetails } from "./dom.js";
 import { readLink, writeLink } from "./link.js";
 
 export const sessionEnded = "This page belongs to a session that has ended. Open the URL printed by netlab ui.";
+
+// What went wrong and one way to go on. open repeats the state, or drops the snapshot that no longer exists.
+function failure(error, state, open) {
+  // Another server now has this address, or its key was replaced: asking again cannot help.
+  if (error.status === 403) return [element("p", {}, sessionEnded)];
+  const stale = error.status === 409 && state.snapshot !== undefined;
+  const next = element("button", { class: "action", type: "button" }, stale ? "Show current records" : "Try again");
+  next.addEventListener("click", () => open(stale ? { ...state, snapshot: undefined } : state));
+  return [
+    element("p", {}, stale ? "The records changed after this link was made."
+      : error.unanswered ? "NetLab does not answer. Check that netlab ui is still running."
+        : error.status ? error.message : `This screen could not show the answer: ${error.message}`),
+    issueDetails(error.issues), next];
+}
+
+// While rows are still being added every answer has a new snapshot, so a link made from it would soon be refused.
+// Such links name no snapshot and open the current records.
+function linker() {
+  let growing = false;
+  const settle = (screen, state) => writeLink(screen, growing ? { ...state, snapshot: undefined } : state);
+  return { link: settle, seen(answer) { growing = Boolean(answer.progress?.running); } };
+}
+
+// A screen inside another page. It keeps its own state, stays on the records it first showed, and opens its links
+// in a new tab, because following them here would leave the page.
+export function embedScreen(root, transport, screen, onAnswer) {
+  const notice = element("div", { class: "screen-notice", role: "alert" });
+  const outlet = element("div");
+  const links = linker();
+  let state = {};
+  let lifetime;
+  let timer;
+  root.replaceChildren(notice, outlet);
+  root.addEventListener("click", event => {
+    const link = event.target.closest("a[href]");
+    if (link) link.target = "_blank";
+  }, { capture: true });
+
+  async function render() {
+    window.clearTimeout(timer);
+    lifetime?.abort();
+    const { signal } = lifetime = new AbortController();
+    try {
+      await shown.update(state, signal);
+      if (!signal.aborted) notice.replaceChildren();
+    } catch (error) {
+      if (!signal.aborted) notice.replaceChildren(...failure(error, state, open));
+    }
+  }
+
+  function open(next) {
+    state = next;
+    render();
+  }
+
+  const shown = screen.mount(outlet, {
+    link: links.link,
+    go(id, target) {
+      outlet.replaceChildren(element("a", { href: writeLink(id, target) }, "Open the answer"));
+    },
+    change(patch) { open({ ...state, ...patch }); },
+    async request(path, body, signal) {
+      const answer = await transport.request(`/screens/${path}`, body, { signal });
+      if (!signal.aborted) {
+        links.seen(answer);
+        if (!answer.progress?.running) state = { ...state, snapshot: answer.snapshot };
+        onAnswer(answer);
+      }
+      return answer;
+    },
+    crumbs() {},
+    again(milliseconds) { timer = window.setTimeout(render, milliseconds); },
+  });
+  render();
+  return {
+    close() {
+      window.clearTimeout(timer);
+      lifetime.abort();
+    },
+  };
+}
 
 export function openScreens(root, transport, screens) {
   const header = root.querySelector(".workspace-header");
@@ -25,8 +107,9 @@ export function openScreens(root, transport, screens) {
   const actions = element("div", { class: "screen-actions" });
   const notice = element("div", { class: "screen-notice", role: "alert" });
   const heading = element("h1", { class: "visually-hidden" });
+  const links = linker();
   const outlet = element("div", { class: "screen" });
-  const edit = element("a", { class: "action", href: window.location.pathname }, "Edit study");
+  const edit = element("a", { class: "action", hidden: true }, "Edit study");
   const copy = element("button", { class: "action", type: "button" }, "Copy link");
   let shown;
   let lifetime;
@@ -64,10 +147,18 @@ export function openScreens(root, transport, screens) {
 
   function context(id) {
     return {
-      link: writeLink,
+      link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
-      request: (path, body, signal) => transport.request(`/screens/${path}`, body, { signal }),
+      async request(path, body, signal) {
+        const answer = await transport.request(`/screens/${path}`, body, { signal });
+        if (!signal.aborted) {
+          links.seen(answer);
+          edit.hidden = !answer.source?.id;
+          if (answer.source?.id) edit.href = `${window.location.pathname}#edit=${answer.source.id}`;
+        }
+        return answer;
+      },
       async more(path, body) {
         const { signal } = lifetime;
         try {
@@ -108,22 +199,10 @@ export function openScreens(root, transport, screens) {
   }
 
   function explain(error, { screen, state }) {
-    if (error.status === 403) {
-      // Another server now has this address, or its key was replaced: asking again cannot help.
-      notice.replaceChildren(element("p", {}, sessionEnded));
-      return;
-    }
-    const stale = error.status === 409 && state.snapshot !== undefined;
-    const next = element("button", { class: "action", type: "button" }, stale ? "Show current records" : "Try again");
-    next.addEventListener("click", () => {
+    notice.replaceChildren(...failure(error, state, next => {
       main.focus({ preventScroll: true });
-      open(screen, stale ? { ...state, snapshot: undefined } : state, { replace: true });
-    });
-    notice.replaceChildren(
-      element("p", {}, stale ? "The records changed after this link was made."
-        : error.unanswered ? "NetLab does not answer. Check that netlab ui is still running."
-          : error.status ? error.message : `This screen could not show the answer: ${error.message}`),
-      issueDetails(error.issues), next);
+      open(screen, next, { replace: true });
+    }));
   }
 
   async function render() {
@@ -166,6 +245,8 @@ export function openScreens(root, transport, screens) {
     say("");
   }
 
-  window.addEventListener("hashchange", render);
+  window.addEventListener("hashchange", () => {
+    if (window.location.hash.startsWith("#/")) render();
+  });
   render();
 }

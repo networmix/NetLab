@@ -325,7 +325,7 @@ export function mount(root, context) {
     button, inputChoices, onState: updateRun, auxiliariesFor, run, batchNotice, batchError,
     onSaved(source) {
       const row = batchSources.get(source.id);
-      if (row) row.revision = source.revision;
+      if (row) Object.assign(row, { revision: source.revision, study: source.study });
       for (const [id, groups] of auxiliarySelections) {
         if (Object.values(groups).some(group => group.has(source.id) && group.get(source.id).revision !== source.revision)) {
           previews.delete(id);
@@ -334,8 +334,8 @@ export function mount(root, context) {
       renderBatch();
     },
     onSaveFinished: refreshAfterSave,
-    onPreview(source, questions, groups) {
-      if (questions) previews.set(source.id, { revision: source.revision, groups, names: new Set(questions.map(question => question.name)) });
+    onPreview(source, questions, groups, rows) {
+      if (questions) previews.set(source.id, { revision: source.revision, groups, rows, names: new Set(questions.map(question => question.name)) });
       else previews.delete(source.id);
       batchQuestionDraws.get(source.id)?.();
       updateRun();
@@ -571,7 +571,7 @@ export function mount(root, context) {
     }
     const shown = editor.source?.id === file.id ? editor.source : null;
     const item = { id: file.id, name: file.name, revision: shown?.revision,
-      recipe: file.kind === "recipe", ...auxiliariesFor(file.id),
+      recipe: file.kind === "recipe", study: shown?.study, ...auxiliariesFor(file.id),
       questions: new Set(), coordinates: [], timeout: "" };
     batchSources.set(file.id, item);
     if (shown) {
@@ -585,8 +585,8 @@ export function mount(root, context) {
     problem.hidden = true;
     const isCurrent = () => !context.signal.aborted && batchSources.get(file.id) === item;
     try {
-      const loaded = await context.request("/input", { id: file.id });
-      if (isCurrent()) item.revision = loaded.revision;
+      const loaded = await context.request("/input", { id: file.id, study: true });
+      if (isCurrent()) Object.assign(item, { revision: loaded.revision, study: loaded.study });
     } catch (error) {
       if (isCurrent()) {
         batchSources.delete(file.id);
@@ -603,10 +603,20 @@ export function mount(root, context) {
     }
   }
 
-  function previewNames(row) {
+  function currentPreview(row) {
     const preview = previews.get(row.id);
     return preview && preview.revision === row.revision && sameInputs(preview.groups, auxiliaryPayload(row))
-      ? preview.names : null;
+      ? preview : null;
+  }
+
+  const previewNames = row => currentPreview(row)?.names ?? null;
+
+  // The files to run: the ones chosen for the batch, or the open study, which needs no further settings.
+  function runSources() {
+    const shown = editor.source;
+    if (batchSources.size || !shown?.study) return Array.from(batchSources.values());
+    return [{ id: shown.id, name: shown.name, revision: shown.revision, study: true, timeout: "",
+      questions: new Set(), coordinates: [], ...auxiliariesFor(shown.id) }];
   }
 
   function questionNotice(row) {
@@ -636,6 +646,12 @@ export function mount(root, context) {
       const solveHint = element("small", { id: `project-solve-limit-${row.id}` });
       showDeadlineLimit(solveHint, project?.limits?.solve_seconds);
       const questionChoices = element("div", {});
+      function drawStudy() {
+        const rows = currentPreview(row)?.rows;
+        questionChoices.replaceChildren(element("p", { class: "project-muted" },
+          "The file gives the rows, the questions and the metrics.",
+          rows ? ` ${rows.length} ${rows.length === 1 ? "row" : "rows"}.` : ""));
+      }
       function drawQuestions() {
         const focus = questionChoices.contains(document.activeElement) ? document.activeElement : null;
         const label = focus?.closest("label")?.textContent;
@@ -659,21 +675,22 @@ export function mount(root, context) {
           (matching?.querySelector("input") ?? choices.querySelector("summary"))?.focus({ preventScroll: true });
         }
       }
-      batchQuestionDraws.set(row.id, drawQuestions);
-      drawQuestions();
+      const drawContents = row.study ? drawStudy : drawQuestions;
+      batchQuestionDraws.set(row.id, drawContents);
+      drawContents();
       const fieldset = element("fieldset", { class: "project-batch-row", "data-source-id": row.id },
         element("legend", {}, knownFiles.get(row.id)?.name ?? row.name),
-        element("div", { class: "project-actions" }, field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
-        questionChoices, row.recipe ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
+        element("div", { class: "project-actions" }, row.study ? "" : field("Row name", name), deadlineField("Solve deadline (s)", timeout, solveHint)),
+        questionChoices, row.recipe || row.study ? inputChoices("Recipe inputs", row.inputs, ["model", "input"], row.id) : "",
         inputChoices("Libraries", row.libraries, ["model"], row.id),
         inputChoices("Table inputs", row.results, ["model"], row.id),
-        details("Recorded readings",
+        ...row.study ? [] : [details("Recorded readings",
           checked("Link loads", row.loads, value => { row.loads = value; }),
           checked("Timeline delivery", row.delivery, value => { row.delivery = value; }),
           checked("Timeline link loads (all links)", row.timeLoads, value => { row.timeLoads = value; }),
           element("small", { class: "project-muted" },
             "Timeline link loads keep every link direction over each time run, so a large network gives a larger record.")),
-        coordinatesEditor(row, updateRun));
+        coordinatesEditor(row, updateRun)]);
       const open = expanded.get(row.id);
       if (open) {
         for (const disclosure of fieldset.querySelectorAll("details")) {
@@ -695,11 +712,13 @@ export function mount(root, context) {
       refreshList.disabled = locked;
     }
     const shown = editor.source;
-    const selectedSource = batchSources.get(shown?.id);
+    const selected = runSources();
+    const study = selected.find(row => row.study);
+    const selectedSource = selected.find(row => row.id === shown?.id);
     const dirtyBatchSource = selectedSource && editor.dirty();
     const differentRevision = selectedSource && selectedSource.revision !== shown.revision;
-    const selected = Array.from(batchSources.values());
-    const selectionIssue = selected.map(questionNotice).find(Boolean);
+    const selectionIssue = study && selected.length > 1 ? `Run ${study.name} on its own: it has its own rows and metrics.`
+      : selected.map(questionNotice).find(Boolean);
     const buildLimit = project?.limits?.build_seconds;
     const solveLimit = project?.limits?.solve_seconds;
     showDeadlineLimit(buildHint, buildLimit);
@@ -717,7 +736,7 @@ export function mount(root, context) {
       : dirtyBatchSource ? "Save changes to the selected source before running."
       : differentRevision ? "Reselect the open source to use its displayed revision."
       : shown?.id && !selected.length ? "Select a file for the batch in Project files." : "");
-    run.textContent = selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
+    run.textContent = study ? "Run study" : selected.some(row => row.recipe) ? "Build & run batch" : "Run batch";
     newModel.disabled = locked || active(job);
     openExample.disabled = !examples.value || locked || active(job);
     editor.setBatchVisible(selected.length > 0);
@@ -1159,10 +1178,14 @@ export function mount(root, context) {
   }
 
   async function startJob() {
-    if (inputsLocked() || run.disabled || !batchSources.size) return;
+    const sources = runSources();
+    if (inputsLocked() || run.disabled || !sources.length) return;
     const buildTimeout = buildDeadline.value.trim() ? { build_timeout: deadline(buildDeadline.value) } : {};
-    const rows = Array.from(batchSources.values(), row => ({
-      id: row.id, name: row.name, revision: row.revision, ...auxiliaryPayload(row), questions: [...row.questions],
+    const study = sources.find(row => row.study);
+    const common = row => ({ id: row.id, revision: row.revision, ...auxiliaryPayload(row),
+      ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}), ...buildTimeout });
+    const rows = study ? [] : sources.map(row => ({
+      ...common(row), name: row.name, questions: [...row.questions],
       coordinates: rowCoordinates(row.coordinates),
       settings: {
         ...(row.loads ? { outputs: { loads: true } } : {}),
@@ -1170,8 +1193,6 @@ export function mount(root, context) {
           delivery: Boolean(row.delivery), tables_at: [], ...(row.timeLoads ? { loads: true } : {}),
         } } : {}),
       },
-      ...(row.timeout.trim() ? { timeout: deadline(row.timeout) } : {}),
-      ...buildTimeout,
     }));
     starting = true;
     context.command();
@@ -1180,7 +1201,7 @@ export function mount(root, context) {
     batchError.hidden = true;
     updateRun();
     try {
-      const started = await context.request("/jobs", { rows });
+      const started = await context.request("/jobs", study ? { study: common(study) } : { rows });
       stopWatching();
       job = started;
       renderJob();
@@ -1193,7 +1214,7 @@ export function mount(root, context) {
         batchError.replaceChildren(...errorMessage(error));
         if (error.code === "conflict") {
           batchError.append(element("p", {}, "Reopen a changed source from Files, then select it again for the batch.",
-            rows.some(row => row.inputs.length || row.libraries.length || row.results.length)
+            sources.some(row => row.inputs.size || row.libraries.size || row.results.size)
               ? " To accept a changed auxiliary file, clear its checkbox and select it again." : ""));
         }
         batchError.hidden = false;
@@ -1211,7 +1232,8 @@ export function mount(root, context) {
     context.command();
     refreshProject();
   });
-  progressActions.append(cancel, reconnect, refresh);
+  const openStudy = element("a", { class: "action", href: "#/study", hidden: "" }, "Open study");
+  progressActions.append(openStudy, cancel, reconnect, refresh);
 
   function renderJob() {
     jobArea.hidden = jobLink.hidden = !job;
@@ -1237,6 +1259,7 @@ export function mount(root, context) {
       .filter(Boolean).join(" · ");
     if (jobLink.textContent !== summary) jobLink.textContent = summary;
     if (jobDetails.open) renderJobDetails();
+    openStudy.hidden = !published;
     cancel.hidden = !active(job);
     cancel.disabled = cancelling || job.status !== "running";
     reconnect.hidden = !disconnected || !active(job);
@@ -1332,6 +1355,9 @@ export function mount(root, context) {
   }
 
   updateProject(project, { publish: false });
+  const requested = knownFiles.get(context.requestedSource);
+  if (requested) openSource(requested);
+  else if (context.requestedSource) report(new Error("The linked file is not in this project."));
   if (active(job) && context.following !== job.id) {
     connect();
     refreshProject();

@@ -29,6 +29,7 @@ from .results import Quantity
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
 
+    from ._screen_study import ScreenStudy
     from ._view_cases import CaseRows
     from ._view_groups import Groups
     from .jobs import ModelJob
@@ -2574,3 +2575,47 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
     else:
         raise ValueError(f"Unknown comparison metric {metric!r}")
     return {**result, "value": value}
+
+
+def study_view(study: ScreenStudy, **selection: Any) -> dict:
+    """Read distributions and their drill-downs from checked study rows."""
+    from ._screen_study import study_view as read
+
+    return read(study, **selection)
+
+
+def table_view(study: ScreenStudy, **selection: Any) -> dict | str:
+    """Read the selected table as JSON values or CSV."""
+    from ._screen_table import table_view as read
+
+    return read(study, **selection)
+
+
+def case_screen_view(
+    study: ScreenStudy,
+    *,
+    ref: dict,
+    load: Any,
+    snapshot: str | None = None,
+    **options: Any,
+) -> dict:
+    """Read one case from a checked study snapshot."""
+    from ._screen_case import record_case_view
+    from ._screen_study import ScreenConflict, screen_title
+
+    study.verify(snapshot)
+    row = next(
+        (row for row in study.rows if row.revision == ref.get("record_revision")), None
+    )
+    if row is None:
+        raise ScreenConflict("The selected record changed")
+    run = load(row.revision)
+    return record_case_view(
+        run,
+        RunExplorer(run),
+        ref=ref,
+        snapshot=study.snapshot,
+        title=screen_title(study.report, ref["question"]),
+        variant=study.variant(row, study.axis(None)),
+        **options,
+    )

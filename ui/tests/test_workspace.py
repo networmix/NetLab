@@ -440,10 +440,10 @@ def test_new_source_holds_captured_destination_through_validation(
         }
         inspect = service.inspect
 
-        def change_during_validation(operation, data, source, **options):
-            assert operation == "validate_new"
-            assert source == draft["new_model_prefix"] + draft["name"]
-            result = inspect(operation, data, source, **options)
+        def change_during_validation(operation, *values, source, **options):
+            assert operation == "validate"
+            assert str(source) == draft["new_model_prefix"] + draft["name"]
+            result = inspect(operation, *values, source=source, **options)
             if change == "browse":
                 workspace.open_file({"id": folder["id"]})
             elif change == "replace-parent":
@@ -2307,5 +2307,93 @@ def test_run_reads_preserve_diagnostics_and_identify_opening_loss(
         (reopened,) = workspace.open_file({"id": entry["id"]})["rows"]
         assert reopened == row
         assert workspace.row_view(row_id)["content_sha256"] == row["content_sha256"]
+    finally:
+        workspace.close()
+
+
+STUDY = (Path(__file__).parents[2] / "docs/examples/study/inline.yaml").read_text()
+
+
+def test_study_file_previews_saves_and_runs_every_row(tmp_path):
+    (tmp_path / "inline.yaml").write_text(STUDY)
+    workspace = open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        assert source["study"]
+        selected = {key: source[key] for key in ("id", "revision")}
+        assert workspace.input_revision({"id": file["id"]}) == selected
+        assert workspace.input_revision({"id": file["id"], "study": True})["study"]
+        draft = {**selected, "text": source["text"]}
+        first, last = workspace.preview(draft), workspace.preview({**draft, "row": 3})
+        assert first["rows"] == last["rows"]
+        assert first["rows"][3] == {
+            "name": "inline-4",
+            "label": "rate=15, design=Large",
+        }
+        assert last["provenance"]["row"] == "inline-4"
+        documents = [item["provenance"]["document_sha256"] for item in (first, last)]
+        assert documents[0] != documents[1]
+        objects = workspace.preview_objects({**draft, "row": 3, "kind": "node"})
+        assert {item["ref"]["id"] for item in objects["items"]} == {"A", "B"}
+        with pytest.raises(WorkspaceError, match="no such row"):
+            workspace.preview({**draft, "row": 4})
+
+        saved = workspace.save({**draft, "text": STUDY + "# Reviewed\n"})
+        assert saved["study"]
+        broken = STUDY.replace("metrics: [delivered]", "metrics: [speed]")
+        with pytest.raises(WorkspaceError) as error:
+            workspace.save({**selected, "revision": saved["revision"], "text": broken})
+        assert any(
+            issue["places"][0]["key_path"][0] == "study" for issue in error.value.issues
+        )
+
+        with pytest.raises(WorkspaceError) as error:
+            workspace.start({"study": selected})
+        assert error.value.code == "conflict"
+        current = {**selected, "revision": saved["revision"]}
+        finished = _finished(workspace, workspace.start({"study": current}))
+        assert finished["status"] == "completed"
+        assert [row["name"] for row in finished["rows"]] == [
+            row["name"] for row in first["rows"]
+        ]
+        project = workspace.project_view()
+        assert project["plan"]["status"] == "published"
+        record = workspace.row_view(project["rows"][3]["id"])
+        assert record["provenance"]["model"]["sha256"] == documents[1]
+        (evidence,) = record["provenance"]["input_files"]
+        assert (evidence["kind"], evidence["sha256"]) == ("study", saved["sha256"])
+    finally:
+        workspace.close()
+
+
+def test_run_refuses_a_plain_model_as_a_study_and_too_many_rows(tmp_path):
+    rates = ", ".join(map(str, range(1, service.MAX_ROWS + 1)))
+    (tmp_path / "wide.yaml").write_text(STUDY.replace("[10, 15]", f"[{rates}]"))
+    (tmp_path / "plain.yaml").write_text("network: {}\n")
+    workspace = open_workspace(tmp_path)
+    try:
+        for file, message in zip(
+            workspace.project_view()["files"],
+            ("declares no study", "has 64 rows.*netlab run wide.yaml"),
+            strict=True,
+        ):
+            with pytest.raises(WorkspaceError, match=message):
+                workspace.start({"study": workspace.input_revision({"id": file["id"]})})
+        assert workspace.project_view()["job"] is None
+    finally:
+        workspace.close()
+
+
+def test_new_study_file_is_checked_before_it_is_created(tmp_path):
+    workspace = open_workspace(tmp_path)
+    try:
+        prefix = workspace.project_view()["new_model_prefix"]
+        draft = {"name": "new.yaml", "new_model_prefix": prefix}
+        with pytest.raises(WorkspaceError):
+            workspace.save({**draft, "text": STUDY.replace("$rate", "$speed")})
+        assert not (tmp_path / "new.yaml").exists()
+        assert workspace.save({**draft, "text": STUDY})["study"]
+        assert (tmp_path / "new.yaml").read_text() == STUDY
     finally:
         workspace.close()
