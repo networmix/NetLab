@@ -718,11 +718,14 @@ questions:
             group_by=["failure_group"],
             filters=[{"key": "failure_group", "text": text}],
         )
-        assert [row["failure_group"] for row in named["rows"]] == [one["key"]]
+        assert {row["failure_group"] for row in named["rows"]} == {
+            one["key"],
+            two["key"],
+        }
         assert named["columns"][0]["key"] == "failure_group"
-        (row,) = named["rows"]
-        behind = table_view(study, **row["table_query"])
-        assert behind["summary"]["weight"] == row["weight"]
+        for row in named["rows"]:
+            behind = table_view(study, **row["table_query"])
+            assert behind["summary"]["weight"] == row["weight"]
 
     query = one["members_query"]
     first = study_view(study, **{**query, "page": {**query["page"], "limit": 1}})
@@ -731,7 +734,9 @@ questions:
         study, **{**query, "page": {**query["page"], "cursor": first["next"]}}
     )
     assert first["rows"][0]["cause"]["element"] == {"physical": "first"}
-    assert (first["member_count"], first["length"]["exact"]) == (2, "5/1")
+    whole = study_view(study, **one["composition_query"])["failure_composition"]
+    assert (whole["member_count"], whole["length"]["exact"]) == (2, "5/1")
+    assert "length" not in first
     assert second["failure_members"]["rows"][0]["cause"]["element"] == {
         "physical": "second"
     }
@@ -751,7 +756,15 @@ questions:
     (sampled_group,) = sampled["participants"]["rows"]
     assert sampled_group["failed_count"] == 1
     page = study_view(study, **sampled_group["members_query"])["failure_members"]
-    assert (len(page["rows"]), page["member_count"], page["length"]["exact"]) == (
+    composition = study_view(study, **sampled_group["composition_query"])[
+        "failure_composition"
+    ]
+    assert sampled_group["label"] == "east – west"
+    assert (
+        len(page["rows"]),
+        composition["member_count"],
+        composition["length"]["exact"],
+    ) == (
         1,
         2,
         "5/1",
@@ -763,13 +776,13 @@ questions:
         len(opened["members"]),
         len(opened["failed_members"]),
         opened["length"],
-    ) == (2, 1, page["length"])
-    assert [entry["note"] for entry in (one, first, case["failure_group"])] == [
+    ) == (2, 1, composition["length"])
+    assert [entry["note"] for entry in (one, whole, case["failure_group"])] == [
         "2 failed",
         "2 elements, 5.00 km, 2 failed",
         "2 elements, 5.00 km",
     ]
-    assert (sampled_group["note"], page["note"], opened["note"]) == (
+    assert (sampled_group["note"], composition["note"], opened["note"]) == (
         None,
         "2 elements, 5.00 km, 1 failed",
         "2 elements, 5.00 km",
@@ -789,7 +802,9 @@ questions:
     cohort = ScreenStudy.from_runs([run, changed_run], report={"bw_levels": [0.95]})
     sampled = study_view(cohort, selection={"question": "sampled", "study": "single"})
     (sampled_group,) = sampled["participants"]["rows"]
-    page = study_view(cohort, **sampled_group["members_query"])["failure_members"]
+    page = study_view(cohort, **sampled_group["composition_query"])[
+        "failure_composition"
+    ]
     assert (page["member_count"], page["member_count_range"], page["length"]) == (
         None,
         [2, 2],

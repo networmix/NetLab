@@ -15,7 +15,8 @@ from pathlib import Path
 from ._project_files import ProjectFiles, _directory_flags, digest
 from .errors import WorkspaceError
 
-_FORMAT = "netlab-screen-summary/6"
+_FORMAT = "netlab-screen-summary/7"
+_COMPOSITION = "netlab-screen-composition/1"
 _LIMIT = 64 * 1024 * 1024
 _MAX_AGE = 30 * 24 * 60 * 60
 _NAME = re.compile(r"screen-summary-[0-9a-f]{64}\.json")
@@ -48,10 +49,10 @@ def _entries(*, create: bool = False) -> Iterator[tuple[ProjectFiles, int]]:
         os.close(fd)
 
 
-def _entry(file_sha256: str, settings: str) -> str:
+def _entry(file_sha256: str, settings: str, format: str = _FORMAT) -> str:
     from netlab import __version__
 
-    key = digest(json.dumps([_FORMAT, file_sha256, settings, __version__]).encode())
+    key = digest(json.dumps([format, file_sha256, settings, __version__]).encode())
     return f"screen-summary-{key}.json"
 
 
@@ -67,7 +68,24 @@ def _owned_file(fd: int, name: str) -> os.stat_result:
 
 
 def read_summary(file_sha256: str, settings: str, receipt: str | None) -> dict | None:
-    name = _entry(file_sha256, settings)
+    summary = _read_entry(_entry(file_sha256, settings), file_sha256, receipt)
+    if (
+        summary is not None
+        and isinstance(summary.get("row"), str)
+        and isinstance(summary.get("observations"), list)
+    ):
+        return summary
+    return None
+
+
+def read_composition(file_sha256: str, receipt: str) -> dict | None:
+    result = _read_entry(_entry(file_sha256, "", _COMPOSITION), file_sha256, receipt)
+    if result is not None and isinstance(result.get("population"), dict):
+        return result["population"]
+    return None
+
+
+def _read_entry(name: str, file_sha256: str, receipt: str | None) -> dict | None:
     try:
         with _entries() as (files, fd):
             _owned_file(fd, name)
@@ -75,11 +93,8 @@ def read_summary(file_sha256: str, settings: str, receipt: str | None) -> dict |
             if json.loads(header) != [name, digest(payload)]:
                 return None
             summary = json.loads(payload)
-            if (
-                summary["_file_sha256"] != file_sha256
-                or (receipt is not None and receipt != summary["revision"])
-                or not isinstance(summary["row"], str)
-                or not isinstance(summary["observations"], list)
+            if summary["_file_sha256"] != file_sha256 or (
+                receipt is not None and receipt != summary["revision"]
             ):
                 return None
             with suppress(OSError):
@@ -90,7 +105,14 @@ def read_summary(file_sha256: str, settings: str, receipt: str | None) -> dict |
 
 
 def write_summary(file_sha256: str, settings: str, payload: bytes) -> None:
-    name = _entry(file_sha256, settings)
+    _write_entry(_entry(file_sha256, settings), payload)
+
+
+def write_composition(file_sha256: str, payload: bytes) -> None:
+    _write_entry(_entry(file_sha256, "", _COMPOSITION), payload)
+
+
+def _write_entry(name: str, payload: bytes) -> None:
     header = json.dumps([name, digest(payload)]).encode()
     data = header + b"\n" + payload
     if len(data) > _LIMIT:
