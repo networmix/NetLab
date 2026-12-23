@@ -5,7 +5,7 @@ import { chooser, element, redraw } from "./dom.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 const page = 100;
-const asked = ["snapshot", "table", "selection", "filters", "sort", "group_by", "pivot", "value"];
+const asked = ["snapshot", "table", "selection", "filters", "sort", "group_by", "pivot", "value", "load_ref"];
 
 export function mount(outlet, context) {
   const csv = element("button", { class: "action", type: "button" }, "CSV");
@@ -16,6 +16,8 @@ export function mount(outlet, context) {
     request = Object.fromEntries(asked.filter(key => state[key] !== undefined).map(key => [key, state[key]]));
     request.selection ??= {};
     const answer = await context.request("table", { ...request, limit: page }, signal);
+    // More rows and the file come from the records of this answer.
+    if (!answer.progress.running) request.snapshot = answer.snapshot;
     context.crumbs({ text: answer.title, href: context.link("study", { selection: request.selection }) }, "tables");
     draw(state, answer);
   }
@@ -32,7 +34,8 @@ export function mount(outlet, context) {
     const without = filter => filters.filter(item => item !== filter).map(asSent);
 
     const tabs = element("nav", { class: "screen-tabs", "aria-label": "Tables" }, ...tables.map(item => item.available
-      ? element("a", { href: context.link("tables", { snapshot: state.snapshot, selection: state.selection, table: item.key }),
+      ? element("a", { href: context.link("tables", { snapshot: state.snapshot, selection: state.selection, table: item.key,
+        load_ref: item.key === answer.table ? state.load_ref : undefined }),
         "aria-current": item.key === answer.table ? "page" : null, "data-focus": `table:${item.key}` }, item.label)
       : element("span", { class: "screen-note" }, `${item.label}: ${item.message}`)));
 

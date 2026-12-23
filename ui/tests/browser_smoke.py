@@ -4848,6 +4848,83 @@ def edited_study(page: Page) -> None:
     expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
 
 
+def recomputed_loads(page: Page) -> None:
+    """Loads measured on request reach their table, its groups and its file."""
+    case = page.get_by_role("combobox", name="Case", exact=True)
+    main = page.get_by_role("main")
+    measure = main.get_by_role("button", name="Recompute link loads", exact=True)
+    for option in case.locator("option").all_inner_texts():
+        case.select_option(label=option)
+        settled(page)
+        if measure.count():
+            break
+    measure.click()
+    main.get_by_role("link", name="Link loads, recomputed", exact=True).click()
+    settled(page)
+    count = main.get_by_role("status").first
+    expect(count).to_have_text(re.compile(r"^[1-9]\d* rows from "))
+    table = page.get_by_role("table", name="Link loads", exact=True)
+    shown = table.locator("tbody").get_by_role("row").count()
+    with page.expect_download() as saved:
+        page.get_by_role("button", name="CSV", exact=True).click()
+    lines = saved.value.path().read_text(encoding="utf-8").splitlines()
+    assert len(lines) == shown + 1, lines
+    page.get_by_role("group", name="Group by", exact=True).get_by_role(
+        "checkbox"
+    ).first.check()
+    settled(page)
+    expect(table.locator("tbody").get_by_role("row").first).to_be_visible()
+
+
+def later_runs(page: Page) -> None:
+    """A link keeps its answer after the next run, and leads on after one more."""
+    # A finished answer names its snapshot in the address.
+    finished = re.compile("snapshot")
+    run_study(page, "triangle.yaml", rows=3)
+    expect(page).to_have_url(finished, timeout=JOB_WAIT)
+    main = page.get_by_role("main")
+    summary = page.get_by_role("table", name="Variants", exact=True)
+    study, first = page.url, summary.inner_text()
+    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
+    settled(page)
+    cases = page.get_by_role("table", name="Cases", exact=True)
+    cases.locator("tbody").get_by_role("link").first.click()
+    settled(page)
+    statement = main.locator(".case-statement")
+    expect(statement).to_be_visible()
+    case = page.url
+    recomputed_loads(page)
+
+    origin = page.url.partition("#")[0]
+    page.goto("about:blank")
+    page.goto(origin, wait_until="domcontentloaded")
+    run_study(page, "lighter.yaml", rows=3)
+    expect(page).to_have_url(finished, timeout=JOB_WAIT)
+    second = summary.inner_text()
+    assert second != first
+    page.goto(study, wait_until="domcontentloaded")
+    settled(page)
+    expect(summary).to_have_text(first, use_inner_text=True)
+    page.goto(case, wait_until="domcontentloaded")
+    settled(page)
+    expect(statement).to_be_visible()
+
+    page.goto("about:blank")
+    page.goto(origin, wait_until="domcontentloaded")
+    run_study(page, "lightest.yaml", rows=3)
+    expect(page).to_have_url(finished, timeout=JOB_WAIT)
+    third = summary.inner_text()
+    page.goto(case, wait_until="domcontentloaded")
+    alert = main.get_by_role("alert")
+    expect(alert).to_contain_text("The records changed", timeout=JOB_WAIT)
+    expect(statement).to_be_hidden()
+    expect(page.get_by_role("combobox", name="Case", exact=True)).to_be_hidden()
+    alert.get_by_role("button", name="Show current records", exact=True).click()
+    settled(page)
+    expect(alert).to_be_empty()
+    expect(summary).to_have_text(third, use_inner_text=True)
+
+
 def changed_record(page: Page, link: str, project: Path) -> None:
     """A link to records that have changed since says so and offers the current ones."""
     record = min(project.rglob("*.run.json"))
@@ -4916,6 +4993,20 @@ def main() -> None:
             edited_study(page)
             changed_record(page, table, studies)
         print("PASS study, tables, case and the previous answer", flush=True)
+        runs = root / "runs"
+        runs.mkdir()
+        for name, rate in (("triangle", 10), ("lighter", 8), ("lightest", 7)):
+            text = STUDY.replace("rate: 10", f"rate: {rate}")
+            (runs / f"{name}.yaml").write_text(text, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / "later-runs",
+            runs,
+            refusals=("/api/v1/screens/case",),
+        ) as page:
+            later_runs(page)
+        print("PASS links after later runs and recomputed link loads", flush=True)
         outages = root / "outages"
         outages.mkdir()
         (outages / "outage.yaml").write_text(OUTAGE_STUDY, encoding="utf-8")

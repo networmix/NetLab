@@ -44,18 +44,29 @@ export function mount(outlet, context) {
 
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
-    state = next;
-    const { snapshot, ref, demand, opened, picked, loads: measure } = next;
-    const asked = { snapshot, ref, demand };
-    const key = JSON.stringify(asked), mapKey = JSON.stringify([asked, opened, measure]);
-    const another = !same(facts?.ref, ref);
-    if (shown.facts !== key) {
-      if (another) empty();
-      const answer = await context.request("case", { ...asked, map: false, page: { block: "cases", limit: casesListed } }, signal);
+    const { ref, demand, opened, picked, loads: measure } = next;
+    let { snapshot } = next;
+    if (shown.facts !== JSON.stringify([snapshot, ref, demand])) {
+      if (!same(facts?.ref, ref)) empty(ref);
+      let answer;
+      try {
+        answer = await context.request("case", { snapshot, ref, demand, map: false, page: { block: "cases", limit: casesListed } }, signal);
+      } catch (error) {
+        if (!facts && !signal.aborted) {
+          where.hidden = true;
+          context.crumbs("Case");
+        }
+        throw error;
+      }
       facts = answer;
       pages = facts.losses.rows;
-      shown.facts = key;
+      // The link of a finished answer now names this snapshot too.
+      if (!answer.progress.running) snapshot = answer.snapshot;
+      shown.facts = JSON.stringify([snapshot, ref, demand]);
     }
+    state = { ...next, snapshot };
+    const asked = { snapshot, ref, demand }, mapKey = JSON.stringify([asked, opened, measure]);
+    for (const part of [statement, time, losses, where]) part.hidden = false;
     describe();
     if (shown.map !== mapKey) {
       if (!view) waiting.textContent = "Drawing the network…";
@@ -85,8 +96,12 @@ export function mount(outlet, context) {
   let record;
   const choice = () => ({ picked: state.picked, layered: Boolean(state.layers) });
 
-  // The facts and the drawing of one case would pass for those of the next.
-  function empty() {
+  // The facts and the drawing of one case would pass for those of the next. The intervals of one run share its facts.
+  function empty(ref) {
+    if (!facts || !same({ ...facts.ref, interval: undefined }, { ...ref, interval: undefined })) {
+      facts = undefined;
+      for (const part of [statement, time, losses]) part.hidden = true;
+    }
     shown.facts = shown.map = shown.objects = undefined;
     view = objects = undefined;
     drawing.clear();
