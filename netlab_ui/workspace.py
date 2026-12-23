@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hmac import digest as keyed_digest
@@ -14,18 +14,18 @@ from os.path import join, normpath
 from pathlib import Path
 from re import fullmatch
 from secrets import token_bytes, token_urlsafe
-from tempfile import TemporaryDirectory
-from threading import Condition, Event, Lock, Thread
-from typing import TYPE_CHECKING, Any, BinaryIO
+from threading import Condition, Event, Lock, RLock, Thread
+from typing import TYPE_CHECKING, Any
 
-from ._inspection import inspect
+from ._inspection import COMPARE_MEMORY, COMPARE_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
-    MAX_ARTIFACT,
+    MAX_DEPTH,
     MAX_SOURCE,
+    Artifact,
+    FileStamp,
     ProjectFiles,
     Relative,
-    SnapshotWriteError,
     digest,
     file_kind,
     simple_name,
@@ -39,7 +39,6 @@ MAX_FILES = 4_096
 MAX_INVENTORY = 512
 MAX_ROWS = 32
 MAX_INPUTS = 64
-MAX_RECORD_SET = 128 * 1024 * 1024
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
@@ -92,6 +91,13 @@ def _busy() -> WorkspaceError:
     return WorkspaceError(
         "A workspace operation is in progress.", code="busy", status=409
     )
+
+
+def _check_cancelled(stop: Event) -> None:
+    if stop.is_set():
+        raise WorkspaceError(
+            "The operation was cancelled.", code="cancelled", status=409
+        )
 
 
 def _input_change_issues(
@@ -273,9 +279,17 @@ class _Row:
 
 @dataclass
 class _RunSession:
-    key: tuple[ProjectFiles, Relative, tuple[int, int], str]
+    key: tuple[ProjectFiles, Artifact]
     reader: RunReader
     summary: dict
+    revision: str
+
+
+@dataclass
+class _Inspection:
+    key: str | None
+    stop: Event = field(default_factory=Event)
+    finished: Event = field(default_factory=Event)
 
 
 @dataclass
@@ -334,7 +348,7 @@ def _project_selection(path: Path):
 
 class Workspace:
     def __init__(self) -> None:
-        self._changed = Lock()
+        self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
         self._run_session: _RunSession | None = None
@@ -345,11 +359,14 @@ class Workspace:
         self._entries: dict[str, _Entry] = {}
         self._entry_ids: dict[_Entry, str] = {}
         self._visible: list[dict] = []
+        self._folder_depth_limited = False
         self._rows: dict[str, _Row] = {}
         self._selection: dict | None = None
         self._plan: dict | None = None
-        self._plan_revision: str | None = None
-        self._verified_files: dict[Relative, str] = {}
+        self._plan_stamp: FileStamp | None = None
+        self._verified_files: dict[Relative, FileStamp] = {}
+        self._inspection: _Inspection | None = None
+        self._cancelled_inspections: dict[str, None] = {}
         self._pins: dict[Relative, dict] = {}
         self._job: _Job | None = None
         self._thread: Thread | None = None
@@ -357,10 +374,13 @@ class Workspace:
 
     def _activate(self, path: Path) -> None:
         with _project_selection(path) as (project, single):
+            listed, depth_limited = (
+                project.entries(()) if single is None else ([], False)
+            )
             entries = (
                 [single]
                 if single is not None
-                else [_Entry((name,), kind) for name, kind in project.entries(())]
+                else [_Entry((name,), kind) for name, kind in listed]
             )
             previous = getattr(self, "_project", None)
             self._project = project
@@ -372,12 +392,13 @@ class Workspace:
             self._entry_ids.clear()
             self._rows.clear()
             self._selection = self._plan = None
-            self._plan_revision = None
+            self._plan_stamp = None
             self._verified_files.clear()
             self._pins.clear()
             with self._progress:
                 self._job = None
             self._visible = [self._entry_view(entry) for entry in entries]
+            self._folder_depth_limited = depth_limited
             if previous is not None:
                 previous.close()
 
@@ -408,14 +429,21 @@ class Workspace:
         return entry
 
     def _list(self, folder: Relative) -> None:
+        try:
+            listed, depth_limited = self._project.entries(folder)
+        except WorkspaceError as error:
+            updated = error.for_file(self._project.path.joinpath(*folder))
+            if updated is error:
+                raise
+            raise updated from error
         entries = [
-            self._entry_view(_Entry((*folder, name), kind))
-            for name, kind in self._project.entries(folder)
+            self._entry_view(_Entry((*folder, name), kind)) for name, kind in listed
         ]
         if folder:
             entries.insert(0, self._entry_view(_Entry(folder[:-1], "folder"), ".."))
         self._folder = folder
         self._visible = entries
+        self._folder_depth_limited = depth_limited
 
     def _new_model_prefix(self) -> str | None:
         if self._single is None and self._project.writable(self._folder):
@@ -460,8 +488,10 @@ class Workspace:
                 "limits": {
                     "solve_seconds": SOLVE_SECONDS,
                     "build_seconds": BUILD_SECONDS,
+                    "folder_depth": MAX_DEPTH,
                 },
                 "files": deepcopy(self._visible),
+                "folder_depth_limited": self._folder_depth_limited,
                 "inventory": [
                     {"id": key, "name": "/".join(entry.relative), "kind": entry.kind}
                     for key, entry in files[-MAX_INVENTORY:]
@@ -483,31 +513,72 @@ class Workspace:
         if session is not None:
             session.reader.close()
 
-    def _plan_artifact(
-        self, project: ProjectFiles, path: Relative, plan_id: str
-    ) -> tuple[dict, str]:
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
+    @contextmanager
+    def _reading(self, operation: object = None):
+        key = None if operation is None else _text(operation, limit=64)
+        inspection = _Inspection(key)
+        with self._changed:
+            if self._closing.is_set():
+                raise _busy()
+            if key is not None and key in self._cancelled_inspections:
+                del self._cancelled_inspections[key]
+                inspection.stop.set()
+            _check_cancelled(inspection.stop)
+            if not self._reader.acquire(blocking=False):
+                raise _busy()
+            self._inspection = inspection
         try:
+            yield inspection.stop
+        finally:
+            with self._changed:
+                self._inspection = None
+                self._reader.release()
+                inspection.finished.set()
+
+    def cancel_inspection(self, body: object) -> dict:
+        request = _body(body, {"id"}, {"running_only"})
+        key = _text(request["id"], limit=64)
+        running_only = request.get("running_only", False)
+        if not isinstance(running_only, bool):
+            raise WorkspaceError("Expected a boolean for running_only.")
+        finished = None
+        with self._changed:
+            active = self._inspection
+            if active is not None and active.key == key:
+                active.stop.set()
+                finished = active.finished
+            elif not running_only:
+                self._cancelled_inspections[key] = None
+                if len(self._cancelled_inspections) > MAX_ROWS:
+                    del self._cancelled_inspections[
+                        next(iter(self._cancelled_inspections))
+                    ]
+        if running_only and finished is not None:
+            finished.wait()
+        return {}
+
+    def _plan_artifact(
+        self, project: ProjectFiles, path: Relative, plan_id: str, operation: object
+    ) -> None:
+        with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
-                if self._closing.is_set() or project is not self._project:
+                if project is not self._project:
                     raise _unknown("file")
-                data, revision = self._read_plan_snapshot(
-                    path,
-                    plan_id,
-                    "Open the project folder and select the original inputs and run files to verify this plan.",
-                )
-                source = project.path.joinpath(*path)
-            with TemporaryDirectory(prefix="netlab-view-") as directory:
-                copied = Path(directory) / source.name
-                copied.write_bytes(data)
-                result = inspect(
-                    "plan", copied, sources={copied: source}, closing=self._closing
-                )
-            return result, revision
-        finally:
-            self._reader.release()
+                self._select_plan(path, plan_id)
+            try:
+                with self._changed:
+                    artifact = self._artifact(project, path)
+                    self._forget_stale_plan(artifact.stamp)
+                result = inspect("plan", artifact, closing=self._closing, cancel=stop)
+                with self._changed:
+                    self._check_artifact(project, artifact)
+                    assert self._plan is not None
+                    self._remember_plan_stamp(artifact, result["revision"])
+                    self._plan["summary"] = result["summary"]
+            except WorkspaceError as error:
+                self._plan_error(project, plan_id, error)
+                raise
 
     def _check_run_grant(
         self, project: ProjectFiles, row_id: str | None, row: _Row, job: _Job | None
@@ -527,166 +598,121 @@ class Workspace:
         operation: str,
         *selection: Any,
         row_id: str | None = None,
+        cancellation: object = None,
     ) -> dict:
         from ._inspection import RunReader
 
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
-        try:
-            parent = row.parent
-            if parent is None:
-                raise _unknown("row", opening_lost=row_id is not None)
-            with self._changed:
-                job = self._job
-                self._check_run_grant(project, row_id, row, job)
-                files = project.duplicate()
-                session = self._run_session
+        with self._reading(cancellation) as stop:
+            identified = False
             try:
-                key = (project, row.path, parent, row.revision)
-                warm = session is not None and session.key == key
-                scratch = (
-                    nullcontext(None)
-                    if warm
-                    else TemporaryDirectory(prefix="netlab-run-")
-                )
-                with scratch as directory:
-                    copied = (
-                        None if directory is None else Path(directory) / row.path[-1]
-                    )
-                    with (
-                        nullcontext(None) if copied is None else copied.open("xb")
-                    ) as file:
-                        current = self._run_revision(
-                            project,
-                            files,
-                            row.path,
-                            parent,
-                            file,
-                            expected=row.revision,
-                            opened=row_id is not None,
-                        )
-                    try:
+                parent = row.parent
+                if parent is None:
+                    raise _unknown("row", opening_lost=row_id is not None)
+                with self._changed:
+                    job = self._job
+                    self._check_run_grant(project, row_id, row, job)
+                    artifact = self._artifact(project, row.path)
+                    if artifact.parent != parent:
+                        raise WorkspaceError(
+                            "The publication folder changed.",
+                            code="conflict",
+                            status=409,
+                        ).for_file(artifact.path)
+                    session = self._run_session
+                key = project, artifact
+                try:
+                    if session is None or session.key != key:
+                        self._close_run_reader()
+                        reader = RunReader(closing=self._closing)
+                        session = _RunSession(key, reader, {}, "")
                         with self._changed:
                             self._check_run_grant(project, row_id, row, job)
-                        actual_key = (project, row.path, parent, current)
-                        if session is None or session.key != actual_key:
-                            assert copied is not None
+                            self._run_session = session
+                        try:
+                            summary = reader.open(
+                                artifact,
+                                source=artifact.path,
+                                cancel=stop,
+                                expected=row.revision,
+                            )
+                        except BaseException:
                             self._close_run_reader()
-                            reader = RunReader(closing=self._closing)
-                            with self._changed:
-                                self._check_run_grant(project, row_id, row, job)
-                                session = self._run_session = _RunSession(
-                                    actual_key, reader, {}
-                                )
-                            try:
-                                session.summary = reader.open(
-                                    copied, source=project.path.joinpath(*row.path)
-                                )
-                            except BaseException:
-                                self._close_run_reader()
-                                raise
-                        result = (
-                            session.summary
-                            if operation == "summary"
-                            else session.reader.view(operation, *selection)
+                            raise
+                        session.revision = summary.pop("_file_sha256")
+                        session.summary = summary
+                    if row.revision is not None and session.revision != row.revision:
+                        raise _changed_run(opening_lost=row_id is not None).for_file(
+                            artifact.path
                         )
-                    finally:
-                        with self._changed:
-                            self._check_run_grant(project, row_id, row, job)
-                        self._run_revision(
-                            project,
-                            files,
-                            row.path,
-                            parent,
-                            expected=current,
-                            opened=row_id is not None,
-                        )
+                    identified = True
+                    result = (
+                        session.summary
+                        if operation == "summary"
+                        else session.reader.view(operation, *selection)
+                    )
+                finally:
+                    with self._changed:
+                        self._check_run_grant(project, row_id, row, job)
+                        try:
+                            self._check_artifact(project, artifact, run=True)
+                        except WorkspaceError as error:
+                            if row_id is not None and error.code in {
+                                "conflict",
+                                "not_found",
+                            }:
+                                error.opening_lost = True
+                            raise
                 with self._changed:
                     self._check_run_grant(project, row_id, row, job)
+                    _check_cancelled(stop)
                     if operation == "summary":
-                        self._remember_opened_run(row.path, parent, result, current)
+                        self._remember_opened_run(
+                            row.path, parent, result, session.revision
+                        )
                     elif operation == "row":
-                        result["record_revision"] = self._revision(row.path, current)
+                        result["record_revision"] = self._revision(
+                            row.path, session.revision
+                        )
                 return result
-            finally:
-                files.close()
-        except WorkspaceError as error:
-            if error.status != 400:
-                self._close_run_reader()
-            raise
-        except BaseException:
-            self._close_run_reader()
-            raise
-        finally:
-            self._reader.release()
-
-    def _run_revision(
-        self,
-        project: ProjectFiles,
-        files: ProjectFiles,
-        path: Relative,
-        parent: tuple[int, int],
-        snapshot: BinaryIO | None = None,
-        *,
-        expected: str | None = None,
-        opened: bool = False,
-    ) -> str:
-        current = None
-        try:
-            try:
-                current = files.run_revision(path, parent=parent, snapshot=snapshot)
-            except SnapshotWriteError:
-                raise
             except WorkspaceError as error:
-                if expected is not None and error.status == 413:
-                    raise _changed_run(opening_lost=opened) from error
-                if opened and error.code in ("conflict", "not_found"):
+                if error.status != 400:
+                    self._close_run_reader()
+                if (
+                    not identified
+                    and row_id is not None
+                    and error.code in {"conflict", "not_found"}
+                ):
                     error.opening_lost = True
                 raise
-            if expected is not None and current != expected:
-                raise _changed_run(opening_lost=opened)
-            return current
-        finally:
-            with self._changed:
-                if project is self._project:
-                    self._invalidate_changed_file(path, current)
+            except BaseException:
+                self._close_run_reader()
+                raise
 
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
             request = _body(body, {"example"})
             self._open_example(_text(request["example"]))
             return self.project_view()
-        request = _body(body, {"id"})
+        request = _body(body, {"id"}, {"operation"})
         with self._changed:
             entry = self._entry(request["id"])
             project = self._project
             if entry.kind == "folder":
                 self._list(entry.relative)
         if entry.kind == "plan":
-            plan_id = request["id"]
-            summary, revision = self._plan_artifact(project, entry.relative, plan_id)
-            with self._changed:
-                if project is not self._project:
-                    raise _unknown("file")
-                if (
-                    self._plan is not None
-                    and self._plan["plan_id"] == plan_id
-                    and self._plan_revision == revision
-                ):
-                    self._plan["summary"] = summary
+            self._plan_artifact(
+                project, entry.relative, request["id"], request.get("operation")
+            )
         if entry.kind == "run":
             with self._changed:
                 if project is not self._project:
                     raise _unknown("file")
-                try:
-                    parent = project.parent_identity(entry.relative)
-                except (WorkspaceError, OSError):
-                    self._invalidate_changed_file(entry.relative, None)
-                    raise
+                parent = self._artifact(project, entry.relative).parent
             self._read_run_artifact(
                 project,
                 _Row(entry.relative, entry.relative[-1], {}, parent=parent),
                 "summary",
+                cancellation=request.get("operation"),
             )
         return self.project_view()
 
@@ -733,6 +759,10 @@ class Workspace:
         with self._changed:
             name = self._row_label(row)
         return {"id": row_id, "name": name, **detail}
+
+    def run_summary(self, body: object) -> dict:
+        request = _body(body, {"row_id"})
+        return self._view_run(request["row_id"], "run_summary")
 
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""
@@ -812,7 +842,9 @@ class Workspace:
                 project, row, "focus", operation, request["selection"], row_id=row_id
             )
         except WorkspaceError as error:
-            if error.opening_lost or isinstance(error, SnapshotWriteError):
+            if error.code == "snapshot_failed":
+                raise _invalid_run() from error
+            if error.opening_lost:
                 raise _invalid_run(opening_lost=error.opening_lost) from None
             raise
         if result["content_sha256"] != row.summary.get("content_sha256"):
@@ -839,14 +871,28 @@ class Workspace:
         }
 
     def source(self, body: object) -> dict:
-        request = _body(body, {"id"})
-        with self._changed:
-            entry = self._entry(request["id"], "model", "recipe")
-            return self._source_view(
-                request["id"],
-                entry,
-                *self._read_checked_file(entry.relative, MAX_SOURCE),
+        request = _body(body, {"id"}, {"operation"})
+        with self._reading(request.get("operation")) as stop:
+            self._close_run_reader()
+            with self._changed:
+                entry = self._entry(request["id"], "model", "recipe")
+                project = self._project
+                artifact = self._artifact(project, entry.relative)
+            result = inspect(
+                "source", artifact, entry.kind, closing=self._closing, cancel=stop
             )
+            with self._changed:
+                self._check_artifact(project, artifact)
+                sha256 = result["sha256"]
+                return {
+                    **result,
+                    "id": request["id"],
+                    "name": entry.relative[-1],
+                    "source": str(artifact.path),
+                    "kind": entry.kind,
+                    "revision": self._revision(entry.relative, sha256),
+                    "sha256": f"sha256:{sha256}",
+                }
 
     def _revision(self, path: Relative, sha256: str) -> str:
         message = fsencode("/".join(path)) + b"\x00" + bytes.fromhex(sha256)
@@ -855,11 +901,15 @@ class Workspace:
     def input_revision(self, body: object) -> dict:
         request = _body(body, {"id"})
         with self._changed:
-            entry = self._entry(request["id"], "model", "input")
-            _, sha256 = self._read_checked_file(entry.relative, MAX_SOURCE)
+            entry = self._entry(request["id"], "model", "input", "recipe")
+            project = self._project
+            artifact = self._artifact(project, entry.relative)
+        result = inspect("revision", artifact, closing=self._closing)
+        with self._changed:
+            self._check_artifact(project, artifact)
             return {
                 "id": request["id"],
-                "revision": self._revision(entry.relative, sha256),
+                "revision": self._revision(entry.relative, result["sha256"]),
             }
 
     def _selected_entries(self, values: object, *kinds: str) -> list[_Entry]:
@@ -888,6 +938,8 @@ class Workspace:
         selections: list[tuple[_Entry, str | None]],
         *,
         roles: dict[Relative, set[str]] | None = None,
+        project: ProjectFiles | None = None,
+        cancel: Event | None = None,
     ) -> dict[Path, str]:
         roles = {} if roles is None else roles
         paths: dict[Relative, str | None] = {}
@@ -908,27 +960,46 @@ class Workspace:
                 )
         if len(paths) > MAX_INPUTS:
             raise WorkspaceError("Too many files were selected as inputs.")
-        remaining = MAX_ARTIFACT
         allowed = {}
-        for path, version in paths.items():
-            data, found = self._read_checked_file(path, min(MAX_SOURCE, remaining))
-            if version is not None and self._revision(path, found) != version:
-                raise WorkspaceError(
-                    "The source changed. Reopen it before continuing.",
-                    code="conflict",
-                    issues=_input_change_issues(path, roles.get(path, set())),
-                    status=409,
-                )
-            remaining -= len(data)
-            allowed[self._project.path.joinpath(*path)] = found
+        with self._changed:
+            project = self._project if project is None else project
+            if project is not self._project:
+                raise _unknown("project")
+            artifacts = [self._artifact(project, path) for path in paths]
+        revisions = inspect(
+            "revisions", tuple(artifacts), closing=self._closing, cancel=cancel
+        )["sha256"]
+        with self._changed:
+            for (path, version), item, found in zip(
+                paths.items(), artifacts, revisions, strict=True
+            ):
+                self._check_artifact(project, item)
+                if version is not None and self._revision(path, found) != version:
+                    raise WorkspaceError(
+                        "The source changed. Reopen it before continuing.",
+                        code="conflict",
+                        issues=_input_change_issues(path, roles.get(path, set())),
+                        status=409,
+                    )
+                allowed[project.path.joinpath(*path)] = found
         return allowed
 
-    def _editor_job(self, request: dict, entry: _Entry):
+    def _editor_job(
+        self,
+        request: dict,
+        entry: _Entry,
+        project: ProjectFiles,
+        *,
+        cancel: Event | None = None,
+    ):
         from netlab import ModelJob
 
-        auxiliary = self._auxiliary(request)
+        with self._changed:
+            if project is not self._project:
+                raise _unknown("project")
+            auxiliary = self._auxiliary(request)
         steps, libraries, results = auxiliary
-        primary = self._project.path.joinpath(*entry.relative)
+        primary = project.path.joinpath(*entry.relative)
         recipe = entry.kind == "recipe"
         job = ModelJob(
             "preview",
@@ -936,11 +1007,9 @@ class Workspace:
             primary,
             recipe=primary if recipe else (),
             libraries=tuple(
-                self._project.path.joinpath(*item.relative) for item, _ in libraries
+                project.path.joinpath(*item.relative) for item, _ in libraries
             ),
-            results=tuple(
-                self._project.path.joinpath(*item.relative) for item, _ in results
-            ),
+            results=tuple(project.path.joinpath(*item.relative) for item, _ in results),
         )
         roles: dict[Relative, set[str]] = {}
         for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
@@ -950,6 +1019,8 @@ class Workspace:
         inputs = self._input_paths(
             [(entry, _text(request["revision"])), *steps, *libraries, *results],
             roles=roles,
+            project=project,
+            cancel=cancel,
         )
         return job, inputs, auxiliary
 
@@ -959,47 +1030,66 @@ class Workspace:
         operation: str,
         options: frozenset[str],
         required: frozenset[str] = frozenset(),
+        *,
+        inspection: object = None,
     ) -> dict:
         """Read a draft with the same checked bindings for the preview and its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
         values: tuple = (_options(request, required | options),)
-        with self._changed:
-            project = self._project
-            entry = self._entry(request["id"], "model", "recipe")
-            job, inputs, auxiliary = self._editor_job(request, entry)
-            if operation == "preview":
-                provenance: dict = {
-                    "source": {
-                        "id": request["id"],
-                        "kind": entry.kind,
-                        "source": str(project.path.joinpath(*entry.relative)),
-                        "revision": request["revision"],
-                        "sha256": f"sha256:{digest(data)}",
-                    }
-                }
-                for role, selection in zip(_AUXILIARY_ROLES, auxiliary, strict=True):
-                    bindings = []
-                    for dependency, revision in selection:
-                        path = project.path.joinpath(*dependency.relative)
-                        bindings.append(
-                            {
-                                "id": self._entry_ids[dependency],
-                                "source": str(path),
-                                "revision": revision,
-                                "sha256": f"sha256:{inputs[path]}",
-                            }
-                        )
-                    provenance[role] = bindings
-                values = (provenance, *values)
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
-        try:
-            self._close_run_reader()
-            result = inspect(
-                operation, data, job, inputs, *values, closing=self._closing
+        with self._reading(inspection) as stop:
+            with self._changed:
+                project = self._project
+                entry = self._entry(request["id"], "model", "recipe")
+            job, inputs, auxiliary = self._editor_job(
+                request, entry, project, cancel=stop
             )
             with self._changed:
+                _check_cancelled(stop)
+                if (
+                    self._project is not project
+                    or self._entries.get(request["id"]) != entry
+                ):
+                    raise _unknown("file")
+                if operation == "preview":
+                    provenance: dict = {
+                        "source": {
+                            "id": request["id"],
+                            "kind": entry.kind,
+                            "source": str(project.path.joinpath(*entry.relative)),
+                            "revision": request["revision"],
+                            "sha256": f"sha256:{digest(data)}",
+                        }
+                    }
+                    for role, selection in zip(
+                        _AUXILIARY_ROLES, auxiliary, strict=True
+                    ):
+                        bindings = []
+                        for dependency, revision in selection:
+                            path = project.path.joinpath(*dependency.relative)
+                            bindings.append(
+                                {
+                                    "id": self._entry_ids[dependency],
+                                    "source": str(path),
+                                    "revision": revision,
+                                    "sha256": f"sha256:{inputs[path]}",
+                                }
+                            )
+                        provenance[role] = bindings
+                    values = (provenance, *values)
+            self._close_run_reader()
+            result = inspect(
+                operation,
+                data,
+                job,
+                inputs,
+                *values,
+                source=project.path.joinpath(*entry.relative),
+                closing=self._closing,
+                cancel=stop,
+            )
+            with self._changed:
+                _check_cancelled(stop)
                 if (
                     self._closing.is_set()
                     or self._project is not project
@@ -1007,11 +1097,11 @@ class Workspace:
                 ):
                     raise _unknown("file")
             return result
-        finally:
-            self._reader.release()
 
-    def preview(self, body: object) -> dict:
-        return self._inspect_draft(body, "preview", frozenset({"focus"}))
+    def preview(self, body: object, *, inspection: object = None) -> dict:
+        return self._inspect_draft(
+            body, "preview", frozenset({"focus"}), inspection=inspection
+        )
 
     def preview_objects(self, body: object) -> dict:
         return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS)
@@ -1061,7 +1151,7 @@ class Workspace:
                     self._unverify_plan(
                         "An original input is being edited. Verify the plan again."
                     )
-                job, inputs, _ = self._editor_job(request, entry)
+                job, inputs, _ = self._editor_job(request, entry, project)
                 revision = inputs[project.path.joinpath(*entry.relative)]
             name = str(project.path.joinpath(*entry.relative))
             parent = project.parent_identity(entry.relative)
@@ -1072,7 +1162,14 @@ class Workspace:
             if job is None:
                 inspect("validate_new", data, name, closing=self._closing)
             else:
-                inspect("validate", data, job, inputs, closing=self._closing)
+                inspect(
+                    "validate",
+                    data,
+                    job,
+                    inputs,
+                    source=Path(name),
+                    closing=self._closing,
+                )
             with self._changed:
                 self._require_idle()
                 if self._project is not project:
@@ -1081,17 +1178,23 @@ class Workspace:
                     raise WorkspaceError(
                         "Too many files have been opened in this workspace."
                     )
-                if creating:
+                try:
                     current_project = ProjectFiles(project.path)
-                    try:
-                        if current_project.identity != project.identity:
-                            raise WorkspaceError(
-                                "The project folder changed.",
-                                code="conflict",
-                                status=409,
-                            )
-                    finally:
-                        current_project.close()
+                except WorkspaceError as error:
+                    raise WorkspaceError(
+                        f"The project folder {project.path} is unavailable.",
+                        code="conflict",
+                        status=409,
+                    ) from error
+                try:
+                    if current_project.identity != project.identity:
+                        raise WorkspaceError(
+                            f"The project folder {project.path} changed.",
+                            code="conflict",
+                            status=409,
+                        )
+                finally:
+                    current_project.close()
                 project.save(entry.relative, data, revision, parent=parent)
                 if entry.relative in self._verified_files:
                     self._unverify_plan(
@@ -1285,7 +1388,7 @@ class Workspace:
         )
         self._rows.clear()
         self._selection = self._plan = None
-        self._plan_revision = None
+        self._plan_stamp = None
         self._verified_files.clear()
         with self._progress:
             self._job = view
@@ -1388,7 +1491,7 @@ class Workspace:
                     self._selection = initial_selection
                 if plan is not None:
                     self._plan = plan
-                    self._plan_revision = plan["sha256"]
+                    self._plan_stamp = None
                     self._verified_files.clear()
                 if timed_out:
                     for row in job.rows.values():
@@ -1436,17 +1539,25 @@ class Workspace:
         inputs: dict[Path, str],
     ) -> dict:
         path = (folder, "plan.json")
-        content = self._project.read(path, MAX_ARTIFACT, parent=parent)
-        if digest(content) != sha256:
+        with self._changed:
+            project = self._project
+            artifact = self._artifact(project, path)
+        if (
+            artifact.parent != parent
+            or inspect("revision", artifact, closing=self._closing)["sha256"] != sha256
+        ):
             raise WorkspaceError(
                 "The published plan changed before it could be retained."
             )
         with self._changed:
+            self._check_artifact(project, artifact)
             plan = {
                 "plan_id": self._entry_view(_Entry(path, "plan"))["id"],
                 "name": "/".join(path),
                 "status": "published",
-                "reason": "Keep this SHA-256 separately to verify the plan after reopening.",
+                "reason": None,
+                "files_consistent": False,
+                "independent_sha256_matched": None,
                 "sha256": sha256,
                 "record_ids": [
                     self._entry_view(_Entry(row.path, "run"))["id"]
@@ -1470,188 +1581,182 @@ class Workspace:
 
     def _unverify_plan(self, reason: str) -> None:
         if self._plan is not None and self._plan["status"] == "verified":
-            self._plan = {**self._plan, "status": "unverified", "reason": reason}
+            self._plan.update(
+                status="unverified", reason=reason, files_consistent=False
+            )
         self._verified_files.clear()
 
-    def _invalidate_changed_file(self, path: Relative, revision: str | None) -> None:
+    def _invalidate_changed_file(self, path: Relative, stamp: FileStamp | None) -> None:
         expected = self._verified_files.get(path)
-        if expected is not None and revision != expected:
-            change = "changed" if revision is not None else "could not be read"
+        if expected is not None and stamp != expected:
+            if self._plan is not None and self._plan["name"] == "/".join(path):
+                self._plan["independent_sha256_matched"] = None
+            change = "changed" if stamp is not None else "could not be read"
             self._unverify_plan(
                 f"Checked file {'/'.join(path)!r} {change}. Verify the plan again."
             )
 
+    def _artifact(self, project: ProjectFiles, path: Relative) -> Artifact:
+        try:
+            artifact = project.artifact(path)
+        except WorkspaceError as error:
+            self._invalidate_changed_file(path, None)
+            updated = error.for_file(project.path.joinpath(*path))
+            if updated is error:
+                raise
+            raise updated from error
+        except OSError:
+            self._invalidate_changed_file(path, None)
+            raise
+        self._invalidate_changed_file(path, artifact.stamp)
+        return artifact
+
+    def _check_artifact(
+        self, project: ProjectFiles, artifact: Artifact, *, run: bool = False
+    ) -> None:
+        if project is not self._project or self._closing.is_set():
+            raise _unknown("project")
+        try:
+            artifact.check()
+        except WorkspaceError as error:
+            self._invalidate_changed_file(artifact.relative, None)
+            if run and error.code == "conflict":
+                raise _changed_run().for_file(artifact.path) from error
+            updated = error.for_file(artifact.path)
+            if updated is error:
+                raise
+            raise updated from error
+        except OSError:
+            self._invalidate_changed_file(artifact.relative, None)
+            raise
+
     def _check_verified_files(self) -> None:
         for path in tuple(self._verified_files):
-            limit = (
-                MAX_ARTIFACT if file_kind(path[-1]) in {"plan", "run"} else MAX_SOURCE
-            )
             try:
-                self._read_checked_file(path, limit)
+                artifact = self._artifact(self._project, path)
+                artifact.check()
             except (WorkspaceError, OSError):
+                self._invalidate_changed_file(path, None)
                 break
             if not self._verified_files:
                 break
 
-    def _read_checked_file(
-        self, path: Relative, limit: int, *, parent: tuple[int, int] | None = None
-    ) -> tuple[bytes, str]:
-        try:
-            data = self._project.read(path, limit, parent=parent)
-        except (WorkspaceError, OSError):
-            self._invalidate_changed_file(path, None)
-            raise
-        sha256 = digest(data)
-        self._invalidate_changed_file(path, sha256)
-        return data, sha256
+    def _select_plan(self, path: Relative, plan_id: str) -> None:
+        pin = self._pins.get(path)
+        prior = self._plan
+        self._plan = {
+            **(pin or {}),
+            **(prior if prior is not None and prior["plan_id"] == plan_id else {}),
+            "plan_id": plan_id,
+            "name": "/".join(path),
+            "status": "unverified",
+            "reason": None,
+            "files_consistent": False,
+            "independent_sha256_matched": None,
+        }
+        self._verified_files.clear()
 
-    def _read_plan_snapshot(
-        self, path: Relative, plan_id: str, reason: str
-    ) -> tuple[bytes, str]:
-        revision = None
-        try:
-            data = self._project.read(path, MAX_ARTIFACT)
-            revision = digest(data)
-            return data, revision
-        finally:
-            pin = self._pins.get(path)
-            prior = self._plan
-            summary = (
-                prior.get("summary")
-                if prior is not None
-                and prior["plan_id"] == plan_id
-                and revision is not None
-                and self._plan_revision == revision
-                else None
-            )
-            self._plan = {
-                **(pin if pin is not None and pin["sha256"] == revision else {}),
-                "plan_id": plan_id,
-                "name": "/".join(path),
-                "status": "unverified",
-                "reason": reason
-                if revision is not None
-                else "The selected plan could not be read.",
-            }
-            if summary is not None:
-                self._plan["summary"] = summary
-            self._plan_revision = revision
-            self._verified_files.clear()
+    def _remember_plan_stamp(self, artifact: Artifact, revision: str) -> None:
+        assert self._plan is not None
+        self._plan_stamp = artifact.stamp
+        pin = self._pins.get(artifact.relative)
+        if pin is not None and pin["sha256"] == revision:
+            self._plan["sha256"] = revision
+        else:
+            self._plan.pop("sha256", None)
+
+    def _forget_stale_plan(self, stamp: FileStamp) -> None:
+        if self._plan_stamp is not None and stamp != self._plan_stamp:
+            assert self._plan is not None
+            self._plan.pop("summary", None)
+            self._plan.pop("sha256", None)
+
+    def _plan_error(
+        self,
+        project: ProjectFiles,
+        plan_id: str,
+        error: WorkspaceError,
+        *,
+        independent: bool = False,
+    ) -> None:
+        with self._changed:
+            if (
+                self._project is project
+                and self._plan is not None
+                and self._plan["plan_id"] == plan_id
+            ):
+                self._plan["reason"] = error.message
+                if independent and error.code == "plan_digest_mismatch":
+                    self._plan["independent_sha256_matched"] = False
 
     def compare(self, body: object) -> dict:
-        with self._changed:
-            self._unverify_plan(
-                "Verify the plan with the selected records and original inputs."
-            )
-        request = _body(
-            body, {"plan_id", "record_ids", "input_ids"}, frozenset({"expected_sha256"})
-        )
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
-        project = None
-        try:
+        request = _body(body, {"plan_id"}, {"expected_sha256", "operation"})
+        independent = "expected_sha256" in request
+        with self._reading(request.get("operation")) as stop:
             self._close_run_reader()
-            with TemporaryDirectory(prefix="netlab-compare-") as directory:
-                root = Path(directory)
-                plan = root / "plan.json"
-                records = []
-                record_revisions = {}
+            with self._changed:
+                project = self._project
+                entry = self._entry(request["plan_id"], "plan")
+                if self._single is not None:
+                    raise WorkspaceError(
+                        "Open the project folder to compare its plan and files."
+                    )
+                pin = self._pins.get(entry.relative)
+                self._select_plan(entry.relative, request["plan_id"])
+                expected = request.get(
+                    "expected_sha256", None if pin is None else pin["sha256"]
+                )
+            try:
                 with self._changed:
-                    if self._closing.is_set():
-                        raise _busy()
-                    project = self._project
-                    plan_entry = self._entry(request["plan_id"], "plan")
-                    pin = self._pins.get(plan_entry.relative)
-                    plan_bytes, revision = self._read_plan_snapshot(
-                        plan_entry.relative,
-                        request["plan_id"],
-                        "The selected plan and inputs await verification.",
+                    artifact = self._artifact(project, entry.relative)
+                    self._forget_stale_plan(artifact.stamp)
+                if (independent or expected is not None) and (
+                    not isinstance(expected, str)
+                    or fullmatch("[0-9a-f]{64}", expected) is None
+                ):
+                    raise WorkspaceError(
+                        "Enter a plan SHA-256 with 64 lowercase hex digits."
                     )
-                    expected = request.get(
-                        "expected_sha256", None if pin is None else pin["sha256"]
-                    )
-                    if expected is None:
-                        raise WorkspaceError(
-                            "Enter the SHA-256 you saved separately when the plan was written.",
-                            code="plan_trust_required",
-                        )
-                    if (
-                        not isinstance(expected, str)
-                        or fullmatch("[0-9a-f]{64}", expected) is None
-                    ):
-                        raise WorkspaceError(
-                            "Enter a plan SHA-256 with 64 lowercase hex digits."
-                        )
-                    record_entries = self._selected_entries(
-                        request["record_ids"], "run"
-                    )
-                    if not 0 < len(record_entries) <= MAX_ROWS:
-                        raise WorkspaceError("Choose the records for the planned rows.")
-                    inputs = self._input_paths(
-                        [
-                            (entry, None)
-                            for entry in self._selected_entries(
-                                request["input_ids"], "model", "recipe", "input"
-                            )
-                        ]
-                    )
-                    origins = {plan: project.path.joinpath(*plan_entry.relative)}
-                    remaining = MAX_RECORD_SET - len(plan_bytes)
-                    plan.write_bytes(plan_bytes)
-                for index, entry in enumerate(record_entries):
-                    with self._changed:
-                        if self._closing.is_set() or self._project is not project:
-                            raise _unknown("project")
-                        data, sha256 = self._read_checked_file(
-                            entry.relative, min(remaining, MAX_ARTIFACT)
-                        )
-                    remaining -= len(data)
-                    record = root / f"{index + 1}.run.json"
-                    record.write_bytes(data)
-                    records.append(record)
-                    record_revisions[entry.relative] = sha256
-                    origins[record] = project.path.joinpath(*entry.relative)
                 result = inspect(
                     "compare",
-                    plan,
-                    records,
-                    inputs,
+                    artifact,
                     expected,
-                    sources=origins,
                     closing=self._closing,
+                    cancel=stop,
+                    memory=COMPARE_MEMORY,
+                    seconds=COMPARE_SECONDS,
                 )
-            with self._changed:
-                if self._project is not project or self._closing.is_set():
-                    raise _unknown("project")
-                if (
-                    self._plan is not None
-                    and self._plan["plan_id"] == request["plan_id"]
-                    and self._plan_revision == revision
-                ):
+                with self._changed:
+                    self._check_artifact(project, artifact)
+                    assert self._plan is not None
                     self._plan.update(
-                        summary=result["summary"], status="verified", reason=None
+                        summary=result["plan"],
+                        status="verified",
+                        reason=None,
+                        files_consistent=True,
+                        independent_sha256_matched=True if independent else None,
                     )
-                    self._verified_files = (
-                        {plan_entry.relative: revision}
-                        | {
-                            source.relative_to(project.path).parts: sha256
-                            for source, sha256 in inputs.items()
-                        }
-                        | record_revisions
-                    )
-            return result["comparison"]
-        except WorkspaceError as error:
-            with self._changed:
-                if (
-                    self._project is project
-                    and self._plan is not None
-                    and self._plan["plan_id"] == request["plan_id"]
-                    and self._plan["status"] == "unverified"
-                ):
-                    self._plan["reason"] = error.message
-            raise
-        finally:
-            self._reader.release()
+                    self._remember_plan_stamp(artifact, result["revision"])
+                    self._verified_files = {
+                        tuple(path): tuple(stamp) for path, stamp in result["files"]
+                    }
+                    self._check_verified_files()
+                    if self._plan["status"] != "verified":
+                        raise WorkspaceError(
+                            self._plan["reason"], code="conflict", status=409
+                        )
+                    return {
+                        **result["comparison"],
+                        "files_consistent": self._plan["files_consistent"],
+                        "independent_sha256_matched": self._plan[
+                            "independent_sha256_matched"
+                        ],
+                    }
+            except WorkspaceError as error:
+                self._plan_error(
+                    project, request["plan_id"], error, independent=independent
+                )
+                raise
 
     def job_snapshot(
         self, id: str, *, after: int | None = None, timeout: float = 0
@@ -1688,6 +1793,8 @@ class Workspace:
             if self._closing.is_set():
                 return
             self._closing.set()
+            if self._inspection is not None:
+                self._inspection.stop.set()
             if self._job is not None:
                 self._job.stop.set()
             self._progress.notify_all()

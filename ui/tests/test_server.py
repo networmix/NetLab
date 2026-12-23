@@ -4,12 +4,15 @@ import importlib
 import io
 import json
 import re
+import signal
 import sys
 import threading
 from contextlib import nullcontext
 from importlib.resources import files
 from pathlib import Path
+from selectors import EVENT_READ, DefaultSelector
 from socket import socket
+from subprocess import PIPE, Popen
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -51,6 +54,14 @@ class Workspace:
         if body["id"] != "step-file":
             raise WorkspaceError("Unknown input", code="not_found", status=404)
         return {"id": "step-file", "revision": "a" * 64}
+
+    def cancel_inspection(self, body):
+        self.calls.append(("cancel_inspection", body))
+        return {}
+
+    def preview(self, body, *, inspection):
+        self.calls.append(("preview", body, inspection))
+        return {}
 
     def compare(self, body):
         self.calls.append(("compare", body))
@@ -460,24 +471,52 @@ def test_read_deadline_applies_to_the_prelude(service, monkeypatch):
     assert service.workspace.calls == []
 
 
-def test_plan_comparison_passes_only_the_supplied_pin(service):
-    selection = {"plan_id": "plan", "record_ids": ["record"], "input_ids": ["model"]}
-    service.workspace.failure = WorkspaceError(
-        "An independently retained plan digest is required",
-        code="plan_trust_required",
-    )
+def test_comparison_forwards_optional_digest_and_operation(service):
+    selection = {"plan_id": "plan", "operation": "opening"}
     status, _, body = post(service, "/api/v1/compare", json.dumps(selection).encode())
-    assert status == 400
-    assert json.loads(body)["error"]["code"] == "plan_trust_required"
-    assert service.workspace.calls == [("compare", selection)]
-
-    service.workspace.failure = None
-    pinned = {**selection, "expected_sha256": "a" * 64}
-    status, _, body = post(service, "/api/v1/compare", json.dumps(pinned).encode())
-    assert status == 200 and service.workspace.calls[-1] == ("compare", pinned)
+    assert status == 200 and service.workspace.calls == [("compare", selection)]
     assert json.loads(body) == {
         "gain": {"exact": "9007199254740993/1", "approx": None, "unit": None}
     }
+
+    pinned = {**selection, "expected_sha256": "a" * 64}
+    status, _, _ = post(service, "/api/v1/compare", json.dumps(pinned).encode())
+    assert status == 200 and service.workspace.calls[-1] == ("compare", pinned)
+
+    stop = {"id": selection["operation"]}
+    path = "/api/v1/inspection/cancel"
+    assert post(service, path, json.dumps(stop).encode(), origin="null")[0] == 403
+    assert post(service, path, json.dumps(stop).encode())[0] == 200
+    assert service.workspace.calls[-1] == ("cancel_inspection", stop)
+
+
+def test_preview_operation_header_does_not_change_draft(service):
+    path = "/api/v1/preview"
+    draft = {"id": "model", "text": "draft", "revision": "revision"}
+    payload = json.dumps(draft).encode()
+    headers = (
+        AUTH
+        + f"\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json"
+        + f"\r\nContent-Length: {len(payload)}"
+    )
+    inspection = "\r\nX-NetLab-Inspection: checking"
+    assert request(service, "POST", path, headers, payload)[0] == 200
+    assert request(service, "POST", path, headers + inspection, payload)[0] == 200
+    assert request(service, "POST", path, headers + inspection * 2, payload)[0] == 400
+    assert service.workspace.calls == [
+        ("preview", draft, None),
+        ("preview", draft, "checking"),
+    ]
+
+
+def test_http_reply_limit_includes_the_workspace_envelope(service, monkeypatch):
+    monkeypatch.setattr(server, "MAX_VIEW_BYTES", 256)
+    monkeypatch.setattr(service.workspace, "project_view", lambda: {"name": "国" * 100})
+    status, _, body = request(service, "GET", "/api/v1/project")
+    assert status == 413
+    error = json.loads(body)["error"]
+    assert error["code"] == "too_large"
+    assert "611 bytes" in error["message"] and "256 bytes" in error["message"]
 
 
 def test_job_request_preserves_wide_and_tagged_values(service):
@@ -606,6 +645,58 @@ def test_cold_record_check_reports_progress_without_the_path(
         main(["ui", "--no-browser", str(record)])
     assert failure.value.code == 1
     assert capsys.readouterr() == ("", "netlab ui: The record could not be opened.\n")
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_signal_during_cold_record_check_removes_its_snapshot(
+    tmp_path, monkeypatch, signum
+):
+    record = tmp_path / "study.run.json"
+    record.write_text("{}")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    script = tmp_path / "launch_record.py"
+    script.write_text(
+        """\
+import sys
+from pathlib import Path
+
+from netlab_ui import _inspection, _launch
+
+
+def hold_record(commands, replies, argument, memory):
+    artifact, target, _ = argument
+    with target.open("xb") as stream:
+        artifact.read(stream)
+    print("staged", flush=True)
+    commands.poll(10)
+
+
+if __name__ == "__main__":
+    _inspection._read_record = hold_record
+    raise SystemExit(_launch.launch(Path(sys.argv[1]), no_browser=True))
+"""
+    )
+    process = Popen(
+        [sys.executable, str(script), str(record)], stdout=PIPE, stderr=PIPE
+    )
+    assert process.stdout is not None
+    try:
+        with DefaultSelector() as selector:
+            selector.register(process.stdout, EVENT_READ)
+            assert selector.select(10)
+            assert process.stdout.readline() == b"staged\n"
+        (snapshot,) = scratch.glob("netlab-view-*/*.run.json")
+        assert snapshot.read_bytes() == record.read_bytes()
+        process.send_signal(signum)
+        _, stderr = process.communicate(timeout=10)
+        assert process.returncode == 128 + signum, stderr.decode()
+        assert not list(scratch.iterdir())
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
 
 
 def test_focus_route_keeps_strict_nested_selection_and_actual_body_limit(service):

@@ -398,6 +398,14 @@ def summary_text(summary: Mapping) -> str:
     return "\n".join(summary_lines(summary))
 
 
+def comparison_report(result: Mapping, *, plan: StudyPlan) -> dict:
+    """Project the comparison and its short answer in the same response."""
+    return {
+        **comparison_view(result, plan=plan),
+        "summary": summary_view(result, rows=plan.rows, report=plan.report),
+    }
+
+
 def _select(items: Sequence[_T], offset: object, label: str) -> _T:
     if type(offset) is not int or not 0 <= offset < len(items):
         raise ValueError(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import json
+import tempfile
 from collections.abc import Callable
 from dataclasses import asdict
 from functools import partial
@@ -11,12 +12,14 @@ from importlib import import_module
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
+from os.path import normpath
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
-from ._project_files import MAX_SOURCE, digest
+from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
@@ -25,6 +28,9 @@ MAX_ROW_SUMMARY = MAX_VIEW_BYTES // 64
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
 _RUN_DELAY_SECONDS = 90
+COMPARE_MEMORY = 12 * 1024**3
+COMPARE_SECONDS = 300
+COMPARE_PROCESSES = 6
 _MAX_COMMAND_BYTES = 64 * 1024
 _EXPLORER_OPERATIONS = {"case", "cases", "facts", "objects", "row"}
 _PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
@@ -97,6 +103,131 @@ def _read_run(path: Path) -> Any:
         gc.set_threshold(*thresholds)
 
 
+def _snapshot(artifact: Artifact, target: Path) -> str:
+    try:
+        with target.open("xb") as stream:
+            return artifact.read(stream)
+    except WorkspaceError as error:
+        updated = _artifact_error(error, artifact)
+        if updated is error:
+            raise
+        raise updated from error
+    except OSError as error:
+        raise WorkspaceError(
+            f"Could not stage {artifact.path}: {error}",
+            code="snapshot_failed",
+            status=503,
+        ) from error
+
+
+def _source(artifact: Artifact, staging: Path, kind: str) -> dict:
+    size = artifact.stamp[2]
+    revision = None
+    if size <= MAX_SOURCE:
+        target = staging / artifact.path.name
+        revision = _snapshot(artifact, target)
+        try:
+            contents = target.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise WorkspaceError(
+                f"{artifact.path}: the source is not valid UTF-8."
+            ) from error
+        editable = {"sha256": revision, "text": contents}
+        if len(_encode({"value": editable})) <= MAX_VIEW_BYTES:
+            return editable
+
+    from netlab import ModelJob, preview
+
+    if revision is None:
+        revision = artifact.read()
+    sdk = import_module("netlab")
+    views = import_module("netlab.views")
+    recipe = kind == "recipe"
+    job = ModelJob(
+        "preview",
+        {} if recipe else artifact.path,
+        staging / "preview.run.json",
+        recipe=artifact.path if recipe else (),
+    )
+    model = preview(
+        job, inputs={artifact.path: revision}, steps=local_steps(sdk), build_timeout=10
+    )
+    artifact.check()
+    return {
+        "sha256": revision,
+        "size": size,
+        "text": None,
+        "questions": views.questions_view(model),
+    }
+
+
+def _compare(artifact: Artifact, staging: Path, expected: str | None) -> dict:
+    from netlab import compare, read_plan
+    from netlab.views import comparison_report, plan_view, summary_text
+
+    plan_path = staging / "plan.json"
+    revision = _snapshot(artifact, plan_path)
+    if expected is not None and revision != expected:
+        raise WorkspaceError(
+            f"{artifact.path}: plan SHA-256 does not match the expected digest.",
+            code="plan_digest_mismatch",
+        )
+    structure = read_plan(plan_path)
+    files = ProjectFiles(artifact.root)
+    checked = [artifact]
+    staged_records = {}
+
+    def from_project(path: Path, label: str) -> Artifact:
+        if not path.is_relative_to(files.path):
+            raise WorkspaceError(f"{label} {path} is outside the open project folder.")
+        try:
+            return files.artifact(path.relative_to(files.path).parts)
+        except WorkspaceError as error:
+            raise WorkspaceError(
+                f"{label} {path}: {error.message}", code=error.code, status=error.status
+            ) from error
+
+    try:
+        if files.identity != artifact.identity:
+            raise WorkspaceError(
+                "The project folder changed.", code="conflict", status=409
+            )
+        inputs = tuple(Path(normpath(path)) for path in structure.source_paths)
+        checked.extend(from_project(path, "Original input") for path in inputs)
+        plan = read_plan(plan_path, inputs=inputs, expected_sha256=revision)
+        for index, publication in enumerate(plan.publications, 1):
+            record = from_project(Path(normpath(publication)), "Planned record")
+            target = staging / f"{index}.run.json"
+            _snapshot(record, target)
+            staged_records[target] = record.path
+            checked.append(record)
+        try:
+            comparison = comparison_report(
+                compare(plan, tuple(staged_records), processes=COMPARE_PROCESSES),
+                plan=plan,
+            )
+        except ValueError as error:
+            message = str(error)
+            for staged, original in staged_records.items():
+                message = message.replace(str(staged), str(original))
+            raise ValueError(message) from error
+        for item in checked:
+            item.check()
+    finally:
+        files.close()
+    return {
+        "comparison": {
+            **comparison,
+            "text": summary_text(comparison["summary"]),
+            "record_count": len(staged_records),
+            "input_count": len(inputs),
+        },
+        "plan": plan_view(plan),
+        "revision": revision,
+        "files": [[item.relative, item.stamp] for item in checked],
+    }
+
+
 def _render(operation: str, values: tuple) -> dict:
     if operation == "validate_new":
         from netlab_model import build_model, read_document
@@ -111,7 +242,6 @@ def _render(operation: str, values: tuple) -> dict:
             job,
             source=text,
             inputs=inputs,
-            input_max_bytes=MAX_SOURCE,
             steps=local_steps(netlab),
             build_timeout=10,
         )
@@ -128,32 +258,30 @@ def _render(operation: str, values: tuple) -> dict:
     if operation == "plan":
         from netlab import read_plan
 
-        return views.plan_view(read_plan(values[0]))
+        artifact, staging = values
+        target = staging / "plan.json"
+        revision = _snapshot(artifact, target)
+        result = views.plan_view(read_plan(target))
+        artifact.check()
+        return {"summary": result, "revision": revision}
     if operation == "compare":
-        sdk = import_module("netlab")
-        plan_path, record_paths, input_paths, expected_sha256 = values
-        plan = sdk.read_plan(
-            plan_path,
-            inputs=input_paths,
-            expected_sha256=expected_sha256,
-            input_max_bytes=MAX_SOURCE,
-        )
-        records = {}
-        for path in record_paths:
-            run = _read_run(path)
-            if run.row is None or run.row in records:
-                raise ValueError("Select exactly one run record for each plan row.")
-            records[run.row] = run
-        return {
-            "comparison": views.comparison_view(sdk.compare(plan, records), plan=plan),
-            "summary": views.plan_view(plan),
-        }
+        return _compare(*values)
+    if operation == "source":
+        return _source(*values)
+    if operation == "revision":
+        return {"sha256": values[0].read()}
+    if operation == "revisions":
+        return {"sha256": [artifact.read() for artifact in values[0]]}
 
     raise WorkspaceError("Unknown inspection operation.")
 
 
 def _send_result(
-    send: Connection, render: Callable[[], dict], limit: int = MAX_VIEW_BYTES
+    send: Connection,
+    render: Callable[[], dict],
+    limit: int = MAX_VIEW_BYTES,
+    *,
+    memory: int = PROCESS_MEMORY,
 ) -> bool:
     from netlab_model import Refused
 
@@ -175,38 +303,68 @@ def _send_result(
         failure = [str(error), "invalid", _issues(getattr(error, "issues", ())), 400]
     except MemoryError:
         failure = [
-            "The local operation exceeded its memory budget.",
+            f"The local operation exceeded its {memory}-byte memory budget.",
             "too_large",
             [],
             413,
         ]
+    except RecursionError:
+        failure = ["The document is nested too deeply.", "invalid", [], 400]
     except Exception:
         failure = ["The checked view could not be prepared.", "failed", [], 500]
     else:
         if len(encoded) <= limit:
             send.send_bytes(encoded)
             return True
-        failure = ["This view exceeds the response size limit.", "too_large", [], 413]
+        failure = [
+            f"The view is {len(encoded)} bytes. Its display limit is {limit} bytes.",
+            "too_large",
+            [],
+            413,
+        ]
 
     encoded = _encode({"error": failure})
     if len(encoded) > limit:
-        encoded = (
-            b'{"error":["This view exceeds the response size limit.",'
-            b'"too_large",[],413]}'
+        encoded = _encode(
+            {
+                "error": [
+                    f"The reply exceeds its {limit}-byte size limit.",
+                    "too_large",
+                    [],
+                    413,
+                ]
+            }
         )
     send.send_bytes(encoded)
     return False
 
 
-def _inspect(send: Connection, operation: str, values: tuple, memory: int) -> None:
+def _artifact_error(
+    error: WorkspaceError, artifact: Artifact | Path | None
+) -> WorkspaceError:
+    if isinstance(artifact, Artifact):
+        return error.for_file(artifact.path, size=artifact.stamp[2])
+    return error if artifact is None else error.for_file(artifact)
+
+
+def _inspect(
+    send: Connection, operation: str, values: tuple, memory: int, staging: str
+) -> None:
     with send:
         enter_worker(memory)
-        _send_result(send, lambda: _render(operation, values))
+        # All scratch created by the SDK is under the directory owned by the UI.
+        tempfile.tempdir = staging
+        if operation in {"source", "plan", "compare"}:
+            values = (values[0], Path(staging), *values[1:])
+        _send_result(send, lambda: _render(operation, values), memory=memory)
 
 
 def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
     if operation == "row":
         return explorer.row()
+    if operation == "run_summary":
+        views = import_module("netlab.views")
+        return {"text": views.summary_text(views.summary_view(run))}
     if operation == "focus":
         mode, value = selection
         if mode not in ("restore", "find_time"):
@@ -223,8 +381,26 @@ def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> di
     raise WorkspaceError("Unknown run view.")
 
 
+def _run_listing(run: Any) -> dict:
+    views = import_module("netlab.views")
+    listing = views.run_view(run)
+    listing["questions_total"] = len(run)
+    # Reserve room for the opening receipt in the same frame.
+    if len(_encode(listing)) <= MAX_ROW_SUMMARY - 512:
+        return listing
+    return {
+        "row": run.row[:512],
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "questions_total": len(run),
+    }
+
+
 def _read_record(
-    receive: Connection, send: Connection, path: Path, memory: int
+    receive: Connection,
+    send: Connection,
+    path: Path | tuple[Artifact, Path, str | None],
+    memory: int,
 ) -> None:
     with receive, send:
         enter_worker(memory)
@@ -233,11 +409,28 @@ def _read_record(
         def open_record() -> dict:
             nonlocal run, explorer
             views = import_module("netlab.views")
-            run = _read_run(path)
+            if isinstance(path, tuple):
+                artifact, target, expected = path
+                revision = _snapshot(artifact, target)
+                if expected is not None and revision != expected:
+                    raise WorkspaceError(
+                        "The run record changed. Reopen it before inspecting it.",
+                        code="conflict",
+                        status=409,
+                    )
+                try:
+                    run = _read_run(target)
+                finally:
+                    artifact.check()
+            else:
+                revision = None
+                run = _read_run(path)
             explorer = views.RunExplorer(run)
-            return views.run_view(run)
+            if revision is None:
+                return views.run_view(run)
+            return {**_run_listing(run), "_file_sha256": revision}
 
-        if not _send_result(send, open_record, MAX_ROW_SUMMARY):
+        if not _send_result(send, open_record, MAX_ROW_SUMMARY, memory=memory):
             return
         while True:
             try:
@@ -247,7 +440,9 @@ def _read_record(
             except EOFError:
                 return
             _send_result(
-                send, partial(_record_view, run, explorer, operation, selection)
+                send,
+                partial(_record_view, run, explorer, operation, selection),
+                memory=memory,
             )
 
 
@@ -263,6 +458,7 @@ def _receive_reply(
     closing: Callable[[], bool],
     memory: int,
     deadline: float,
+    seconds: float,
     command: tuple[Connection, bytes] | None = None,
 ) -> dict:
     frame: bytes | None = None
@@ -290,7 +486,7 @@ def _receive_reply(
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise WorkspaceError(
-                    "The checked view exceeded its deadline.",
+                    f"The checked view exceeded its {seconds:g} s deadline.",
                     code="timeout",
                     status=503,
                 )
@@ -299,7 +495,9 @@ def _receive_reply(
             finished.wait(min(remaining, 0.1))
         if frame is None:
             raise WorkspaceError(
-                "The checked view could not be prepared.", code="failed", status=500
+                "The inspection worker exited without a complete reply.",
+                code="failed",
+                status=500,
             )
         return json.loads(frame)
     except BaseException:
@@ -329,11 +527,34 @@ class RunReader:
         self._lock = Lock()
         self._session: tuple[BaseProcess, Connection, Connection] | None = None
         self._sources: dict[Path, Path] | None = None
+        self._subject: Artifact | Path | None = None
 
     def _stopping(self) -> bool:
         return self._closing.is_set() or self._closed.is_set()
 
-    def open(self, staged_path: Path, *, source: Path) -> dict:
+    def open(
+        self,
+        staged_path: Path | Artifact,
+        *,
+        source: Path,
+        cancel: Event | None = None,
+        expected: str | None = None,
+    ) -> dict:
+        if isinstance(staged_path, Artifact):
+            with TemporaryDirectory(prefix="netlab-view-") as staging:
+                target = Path(staging) / staged_path.path.name
+                return self._open(
+                    (staged_path, target, expected), target, source, cancel
+                )
+        return self._open(staged_path, staged_path, source, cancel)
+
+    def _open(
+        self,
+        argument: Path | tuple[Artifact, Path, str | None],
+        path: Path,
+        source: Path,
+        cancel: Event | None,
+    ) -> dict:
         with self._lock:
             _check_closing(self._stopping)
             if self._session is not None:
@@ -342,7 +563,7 @@ class RunReader:
             commands, send = context.Pipe(duplex=False)
             receive, replies = context.Pipe(duplex=False)
             process = context.Process(
-                target=_read_record, args=(commands, replies, staged_path, self._memory)
+                target=_read_record, args=(commands, replies, argument, self._memory)
             )
             deadline = monotonic() + _RUN_OPEN_SECONDS
             with commands, replies:
@@ -353,21 +574,22 @@ class RunReader:
                     receive.close()
                     raise
             self._session = process, send, receive
-            self._sources = {staged_path: source}
+            self._sources = {path: source}
+            self._subject = argument[0] if isinstance(argument, tuple) else source
             try:
-                return self._request(deadline)
+                return self._request(deadline, _RUN_OPEN_SECONDS, cancel=cancel)
             except BaseException:
                 self._dispose()
                 raise
 
     def view(self, operation: str, *selection: Any) -> dict:
-        if operation not in _EXPLORER_OPERATIONS and operation not in ("time", "focus"):
+        if operation not in _EXPLORER_OPERATIONS and operation not in (
+            "time",
+            "focus",
+            "run_summary",
+        ):
             raise WorkspaceError("Unknown run view.")
         payload = _encode([operation, selection], ascii_only=operation != "focus")
-        if len(payload) > _MAX_COMMAND_BYTES:
-            raise WorkspaceError(
-                "The view request is too large.", code="too_large", status=413
-            )
         seconds = INSPECTION_SECONDS
         if (
             operation == "case"
@@ -377,9 +599,30 @@ class RunReader:
         ):
             seconds = _RUN_DELAY_SECONDS
         with self._lock:
-            return self._request(monotonic() + seconds, payload)
+            if len(payload) > _MAX_COMMAND_BYTES:
+                error = WorkspaceError(
+                    f"The view request exceeds its {_MAX_COMMAND_BYTES}-byte limit.",
+                    code="too_large",
+                    status=413,
+                )
+                raise _artifact_error(error, self._subject)
+            return self._request(monotonic() + seconds, seconds, payload)
 
-    def _request(self, deadline: float, payload: bytes | None = None) -> dict:
+    def _request(
+        self,
+        deadline: float,
+        seconds: float,
+        payload: bytes | None = None,
+        *,
+        cancel: Event | None = None,
+    ) -> dict:
+        def stopping() -> bool:
+            if cancel is not None and cancel.is_set():
+                raise WorkspaceError(
+                    "The operation was cancelled.", code="cancelled", status=409
+                )
+            return self._stopping()
+
         _check_closing(self._stopping)
         if self._session is None:
             raise WorkspaceError(
@@ -390,20 +633,28 @@ class RunReader:
             reply = _receive_reply(
                 receive,
                 process,
-                closing=self._stopping,
+                closing=stopping,
                 memory=self._memory,
                 deadline=deadline,
+                seconds=seconds,
                 command=None if payload is None else (send, payload),
             )
-        except BaseException:
+        except BaseException as error:
             self._dispose()
+            if isinstance(error, WorkspaceError):
+                updated = _artifact_error(error, self._subject)
+                if updated is not error:
+                    raise updated from error
             raise
         try:
             return _result(reply, self._sources)
         except WorkspaceError as error:
             if error.status >= 500:
                 self._dispose()
-            raise
+            updated = _artifact_error(error, self._subject)
+            if updated is error:
+                raise
+            raise updated from error
 
     def _dispose(self) -> None:
         if self._session is not None:
@@ -425,32 +676,54 @@ def inspect(
     operation: str,
     *values: Any,
     sources: dict[Path, Path] | None = None,
+    source: Path | None = None,
     closing: Event | None = None,
+    cancel: Event | None = None,
     memory: int = PROCESS_MEMORY,
+    seconds: int = INSPECTION_SECONDS,
 ) -> dict:
     def stopping() -> bool:
+        if cancel is not None and cancel.is_set():
+            raise WorkspaceError(
+                "The operation was cancelled.", code="cancelled", status=409
+            )
         return closing is not None and closing.is_set()
 
-    _check_closing(stopping)
-    context = get_context("spawn")
-    receive, send = context.Pipe(duplex=False)
-    process = context.Process(target=_inspect, args=(send, operation, values, memory))
-    with receive, send:
-        process.start()
-        send.close()
-        try:
-            reply = _receive_reply(
-                receive,
-                process,
-                closing=stopping,
-                memory=memory,
-                deadline=monotonic() + INSPECTION_SECONDS,
+    artifact = values[0] if values and isinstance(values[0], Artifact) else None
+    if operation == "validate_new":
+        source = Path(values[1])
+    try:
+        _check_closing(stopping)
+        context = get_context("spawn")
+        receive, send = context.Pipe(duplex=False)
+        with TemporaryDirectory(prefix="netlab-inspect-") as staging, receive, send:
+            process = context.Process(
+                target=_inspect, args=(send, operation, values, memory, staging)
             )
-        finally:
-            process.join(0.1)
-            stop_worker(process)
-            process.close()
-    return _result(reply, sources)
+            process.start()
+            send.close()
+            try:
+                reply = _receive_reply(
+                    receive,
+                    process,
+                    closing=stopping,
+                    memory=memory,
+                    deadline=monotonic() + seconds,
+                    seconds=seconds,
+                )
+            finally:
+                process.join(0.1)
+                stop_worker(process)
+                process.close()
+            if operation == "plan" or operation == "compare":
+                assert artifact is not None
+                sources = {Path(staging) / "plan.json": artifact.path}
+            return _result(reply, sources)
+    except WorkspaceError as error:
+        updated = _artifact_error(error, artifact if artifact is not None else source)
+        if updated is error:
+            raise
+        raise updated from error
 
 
 def local_steps(netlab: Any) -> dict:

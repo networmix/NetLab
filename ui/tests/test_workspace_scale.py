@@ -8,7 +8,7 @@ import pytest
 
 from netlab import read_run, run_jobs, write_plan
 from netlab.views import case_view, run_view
-from netlab_ui import _inspection, _project_files
+from netlab_ui import _inspection
 from netlab_ui import workspace as service
 from netlab_ui.errors import WorkspaceError
 from netlab_ui.examples import make_example
@@ -92,7 +92,7 @@ def test_preview_reply_limit_includes_locations_and_provenance(tmp_path, monkeyp
         limit = size - 1
         assert len(dumps(expected["topology"]).encode()) < limit
 
-        def inspect(operation, *values, closing):
+        def inspect(operation, *values, closing, cancel=None, source=None):
             send = Mock()
             _inspection._send_result(
                 send, lambda: _inspection._render(operation, values), limit
@@ -128,10 +128,13 @@ def readers(monkeypatch):
             self.closed = False
             self.before_reply = None
 
-        def open(self, staged_path, *, source):
-            self.run = read_run(staged_path)
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            revision = artifact.read()
+            if expected is not None and revision != expected:
+                raise service._changed_run()
+            self.run = read_run(artifact.path)
             opened.append(self)
-            return run_view(self.run)
+            return {**run_view(self.run), "_file_sha256": revision}
 
         def view(self, operation, question, index, options):
             assert operation == "case"
@@ -165,6 +168,7 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
         with pytest.raises(WorkspaceError, match="The run record changed") as error:
             workspace.case_view(selector)
         assert error.value.code == "conflict"
+        assert str(saved_run) in error.value.message
         assert reader.closed
         with pytest.raises(WorkspaceError, match="The run record changed"):
             workspace.case_view(selector)
@@ -187,37 +191,86 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
     assert all(reader.closed for reader in readers)
 
 
-def test_larger_byte_limit_applies_only_to_run_viewer(saved_run, readers, monkeypatch):
-    size = saved_run.stat().st_size
-    monkeypatch.setattr(service, "MAX_ARTIFACT", size - 1)
-    monkeypatch.setattr(_project_files, "MAX_VIEW_RECORD", size)
-    plan = saved_run.with_name("plan.json")
-    plan.write_bytes(b" " * size)
-    second = saved_run.with_name("other.run.json")
-    second.write_bytes(saved_run.read_bytes())
+def test_record_over_old_admission_limit_opens_in_worker(saved_run):
+    with saved_run.open("ab") as file:
+        block = b" " * (1024 * 1024)
+        for _ in range(65):
+            file.write(block)
     workspace = service.open_workspace(saved_run.parent)
     try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        first_open = workspace.open_file({"id": files[saved_run.name]})
-        assert len(readers) == 1
+        (entry,) = [
+            item for item in workspace.project_view()["files"] if item["kind"] == "run"
+        ]
+        project = workspace.open_file({"id": entry["id"]})
+        selected = project["selection"]["row_id"]
+        assert workspace.row_view(selected)["id"] == selected
+    finally:
+        workspace.close()
 
-        workspace.open_file({"id": files[second.name]})
-        first, current = readers
-        assert first.closed and not current.closed
-        with pytest.raises(WorkspaceError) as error:
-            workspace.open_file({"id": files[plan.name]})
-        assert error.value.status == 413
-        assert current.closed
 
-        with saved_run.open("ab") as file:
-            file.write(b"\n")
-        with pytest.raises(WorkspaceError) as error:
-            workspace.row_view(first_open["selection"]["row_id"])
-        assert error.value.code == "conflict"
-        with pytest.raises(WorkspaceError) as error:
-            workspace.open_file({"id": files[saved_run.name]})
-        assert error.value.status == 413
-        assert len(readers) == 2
+def test_long_run_summary_does_not_limit_open_or_details(tmp_path):
+    source = tmp_path / "long.yaml"
+    names = [f"question-{index:03d}-" + "x" * 275 for index in range(110)]
+    source.write_text(
+        """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  trial: {source: A, destination: B, rate: 5}
+questions:
+"""
+        + "".join(
+            f"  {name}: {{type: placement, demands: trial, max_loss: 0}}\n"
+            for name in names
+        ),
+        encoding="utf-8",
+    )
+    workspace = service.open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        submitted = workspace.input_revision({"id": file["id"]})
+        job = workspace.start({"rows": [{**submitted, "name": "long"}]})
+        for _ in range(60):
+            if job["status"] in {"completed", "failed", "cancelled"}:
+                break
+            job = (
+                workspace.job_snapshot(job["id"], after=job["revision"], timeout=1)
+                or job
+            )
+        assert job["status"] == "completed", job
+        (batch_row,) = workspace.project_view()["rows"]
+        assert batch_row["questions_total"] == len(names)
+        assert "text" not in batch_row
+        row_id = batch_row["id"]
+        summary = workspace.run_summary({"row_id": row_id})
+        detail = workspace.row_view(row_id)
+        assert [question["name"] for question in detail["questions"]] == names
+        assert all(name in summary["text"] for name in names)
+        assert (
+            len(_inspection._encode({"value": {**batch_row, **summary}}))
+            > _inspection.MAX_ROW_SUMMARY
+        )
+
+        results = next(
+            file
+            for file in workspace.project_view()["files"]
+            if file["kind"] == "folder"
+        )
+        (record,) = [
+            file
+            for file in workspace.open_file({"id": results["id"]})["files"]
+            if file["kind"] == "run"
+        ]
+        workspace._close_run_reader()
+        opened = workspace.open_file({"id": record["id"]})
+        assert opened["selection"]["row_id"] == row_id
+        assert workspace.run_summary({"row_id": row_id}) == summary
+        assert workspace.row_view(row_id) == detail
     finally:
         workspace.close()
 
@@ -325,6 +378,94 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
         workspace.close()
 
 
+def test_cancelled_record_open_keeps_selection(saved_run, readers, monkeypatch):
+    other = saved_run.with_name("other.run.json")
+    other.write_bytes(saved_run.read_bytes())
+    workspace = service.open_workspace(saved_run.parent)
+    try:
+        project = workspace.project_view()
+        ids = {file["name"]: file["id"] for file in project["files"]}
+        original = workspace.open_file({"id": ids[saved_run.name]})
+        original_row = original["selection"]["row_id"]
+        selection = workspace.open_file({"id": ids[other.name]})["selection"]
+        request = {"id": ids[saved_run.name], "operation": "early"}
+
+        workspace.case_view(
+            {"row_id": original_row, "question": "duct-cut", "case_index": 0}
+        )
+        warm_reader = readers[-1]
+        workspace.cancel_inspection({"id": "early"})
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file(request)
+        assert error.value.code == "cancelled"
+        assert readers[-1] is warm_reader and not warm_reader.closed
+        assert workspace.project_view()["selection"] == selection
+
+        workspace.open_file({"id": ids[other.name]})
+        reader_open = type(warm_reader).open
+
+        def cancel_before_reply(reader, *args, **kwargs):
+            result = reader_open(reader, *args, **kwargs)
+            workspace.cancel_inspection({"id": "late"})
+            return result
+
+        monkeypatch.setattr(type(warm_reader), "open", cancel_before_reply)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file({**request, "operation": "late"})
+        assert error.value.code == "cancelled"
+        assert workspace.project_view()["selection"] == selection
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("phase", ["revisions", "preview"])
+def test_cancel_active_preview_releases_reader_before_ack(tmp_path, monkeypatch, phase):
+    model = "network: {nodes: {A: {}}}\n"
+    old = tmp_path / "old.yaml"
+    new = tmp_path / "new.yaml"
+    old.write_text(model, encoding="utf-8")
+    new.write_text(model.replace("A", "B"), encoding="utf-8")
+    workspace = service.open_workspace(tmp_path)
+    entered, cancelled, release = Event(), Event(), Event()
+    original_inspect = service.inspect
+
+    def inspect(operation, *values, cancel=None, **options):
+        if operation != phase:
+            return original_inspect(operation, *values, cancel=cancel, **options)
+        assert cancel is not None
+        entered.set()
+        assert cancel.wait(5)
+        cancelled.set()
+        assert release.wait(5)
+        service._check_cancelled(cancel)
+
+    try:
+        ids = {file["name"]: file["id"] for file in workspace.project_view()["files"]}
+        old_source = workspace.source({"id": ids[old.name]})
+        draft = {key: old_source[key] for key in ("id", "text", "revision")}
+        key = "preview-in-flight"
+        workspace.cancel_inspection({"id": key, "running_only": True})
+        monkeypatch.setattr(service, "inspect", inspect)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            preview = pool.submit(workspace.preview, draft, inspection=key)
+            try:
+                assert entered.wait(5)
+                acknowledgement = pool.submit(
+                    workspace.cancel_inspection, {"id": key, "running_only": True}
+                )
+                assert cancelled.wait(5)
+                assert not acknowledgement.done()
+            finally:
+                release.set()
+            assert acknowledgement.result(5) == {}
+            assert workspace.source({"id": ids[new.name]})["text"] == new.read_text()
+            with pytest.raises(WorkspaceError) as error:
+                preview.result(5)
+            assert error.value.code == "cancelled"
+    finally:
+        workspace.close()
+
+
 def test_oversized_reply_is_not_a_record_revision_conflict(saved_run, readers):
     workspace = service.open_workspace(saved_run)
     try:
@@ -361,8 +502,8 @@ def test_failed_cold_open_rechecks_compared_record(tmp_path, monkeypatch):
         def __init__(self, *, closing):
             pass
 
-        def open(self, staged_path, *, source):
-            assert staged_path.read_bytes() == original
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            assert artifact.path.read_bytes() == original
             assert source == record
             if replace_record:
                 record.write_bytes(original + b"\n")
@@ -378,8 +519,6 @@ def test_failed_cold_open_rechecks_compared_record(tmp_path, monkeypatch):
         workspace.compare(
             {
                 "plan_id": files["plan.json"],
-                "record_ids": [files[job.output.name] for job in example.jobs],
-                "input_ids": [files[path.name] for path in example.inputs],
                 "expected_sha256": pin,
             }
         )
@@ -487,11 +626,11 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
         def __init__(self, *, closing):
             pass
 
-        def open(self, staged_path, *, source):
-            run = read_run(staged_path)
+        def open(self, artifact, *, source, cancel=None, expected=None):
+            run = read_run(artifact.path)
             begun.set()
             assert release.wait(5)
-            return run_view(run)
+            return {**run_view(run), "_file_sha256": artifact.read()}
 
         def close(self):
             assert workspace.project_view()["job"] is not None

@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTransport } from "../../netlab_ui/static/app.js";
+
+test("switching sources waits for cancellation, even with an outstanding Preview response", async (t) => {
+  const previewReply = Promise.withResolvers();
+  const cancellationReply = Promise.withResolvers();
+  const sourceReply = Promise.withResolvers();
+  const sourceStarted = Promise.withResolvers();
+  const requests = [];
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    const request = { path: url.pathname, body: JSON.parse(options.body), headers: options.headers };
+    requests.push(request);
+    if (request.path === "/api/v1/inspection/cancel") return cancellationReply.promise;
+    if (request.path === "/api/v1/source") {
+      sourceStarted.resolve();
+      return sourceReply.promise;
+    }
+    return request.body.text === "old" ? previewReply.promise : Response.json({ preview: "new" });
+  });
+
+  const transport = createTransport("test-token");
+  const controller = new AbortController();
+  const preview = transport.request("/preview", { text: "old" }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(preview, { name: "AbortError" });
+
+  const source = transport.request("/source", { id: "new" });
+  assert.deepEqual(requests.map(({ path }) => path), ["/api/v1/preview", "/api/v1/inspection/cancel"]);
+  assert.deepEqual(requests[0].body, { text: "old" });
+  assert.ok(requests[0].headers["X-NetLab-Inspection"]);
+  assert.deepEqual(requests[1].body, { id: requests[0].headers["X-NetLab-Inspection"], running_only: true });
+  cancellationReply.resolve(Response.json({}));
+  await sourceStarted.promise;
+  sourceReply.resolve(Response.json({ id: "new" }));
+  assert.deepEqual(await source, { id: "new" });
+
+  const next = transport.request("/preview", { text: "new" });
+  assert.equal(requests.length, 3);
+  previewReply.resolve(Response.json({ error: { code: "invalid" } }, { status: 400 }));
+  assert.deepEqual(await next, { preview: "new" });
+});
+
+test("switching sources cancels a late-arriving Preview that took the reader", async (t) => {
+  const previewReply = Promise.withResolvers();
+  const cancellations = [];
+  let attempts = 0;
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (url.pathname === "/api/v1/preview") return previewReply.promise;
+    if (url.pathname === "/api/v1/inspection/cancel") {
+      cancellations.push(JSON.parse(options.body));
+      return Response.json({});
+    }
+    assert.equal(url.pathname, "/api/v1/source");
+    if (++attempts === 1) return Response.json({ error: { code: "busy" } }, { status: 409 });
+    return Response.json({ id: "new" });
+  });
+
+  const transport = createTransport("test-token");
+  const controller = new AbortController();
+  const preview = transport.request("/preview", { text: "old" }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(preview, { name: "AbortError" });
+  assert.deepEqual(await transport.request("/source", { id: "new" }), { id: "new" });
+  assert.equal(attempts, 2);
+  assert.equal(cancellations.length, 2);
+  assert.deepEqual(cancellations[0], cancellations[1]);
+  previewReply.resolve(Response.json({}));
+});

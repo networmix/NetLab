@@ -946,29 +946,26 @@ def compare_reopened(
     )
     expect(opened).to_be_visible()
     panel = view(page, "Compare")
-    setup = open_disclosure(panel, "Comparison setup")
-    setup.get_by_role("combobox", name="Study plan", exact=True).select_option(
+    panel.get_by_role("combobox", name="Study plan", exact=True).select_option(
         label=plan_path.relative_to(project).as_posix()
     )
     sources = [project / f"{name}.yaml" for name in VARIANTS]
-    for group, selected in (("Run records", paths), ("Original inputs", sources)):
-        fields = setup.get_by_role("group", name=group, exact=True)
-        for path in selected:
-            label = path.relative_to(project).as_posix()
-            fields.get_by_role("checkbox", name=label, exact=True).check()
-    submit = panel.get_by_role("button", name="Compare selected files", exact=True)
+    submit = panel.get_by_role("button", name="Compare study", exact=True)
     result = panel.get_by_role("region", name="Comparison result", exact=True)
     refused = result.get_by_role("alert")
     study = result.get_by_role("heading", name="Study comparison", exact=True)
-    digest = setup.get_by_role("textbox", name="Independent plan SHA-256", exact=True)
-
-    expect(digest).to_have_value("")
-    submit.click()
-    expect(refused).to_contain_text(re.compile(r"trust|digest|SHA-?256", re.I))
-    expect(study).to_have_count(0)
-    digest.fill(receipt)
-    submit.click()
+    with page.expect_response(
+        lambda reply: inspection_reply(reply, "compare")
+    ) as automatic:
+        submit.click()
     expect(study).to_be_visible(timeout=JOB_WAIT)
+    assert automatic.value.ok
+    response = automatic.value.json()
+    assert (response["record_count"], response["input_count"]) == (3, 3)
+    assert result.locator("pre.compare-summary").text_content() == response["text"]
+    card = panel.locator(".compare-plan-card")
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Confirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Unchecked")
     expect(fact(result, "Axis")).to_have_text("design")
     expect(fact(result, "Baseline")).to_have_text(re.compile(r"^shared\b"))
     delivery_rate = re.compile(r"(?:^|\s)80 Gb/s(?:\s|$)")
@@ -1008,8 +1005,16 @@ def compare_reopened(
     expect(fact(claim, "Pairs with usable values")).to_have_text("1")
     expect(claim.get_by_text("Usable pairs", exact=True)).to_have_count(0)
 
-    open_disclosure(panel, "Comparison setup")
-    expect(digest).to_have_value(receipt)
+    open_disclosure(panel, "Verify a plan received from elsewhere")
+    digest = panel.get_by_role("textbox", name="Independent plan SHA-256", exact=True)
+    expect(digest).to_have_value("")
+    digest.fill("0" * 64)
+    submit.click()
+    expect(refused).to_contain_text(re.compile(r"digest|SHA-?256", re.I))
+    expect(study).to_have_count(0)
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Unconfirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Mismatch")
+    digest.fill(receipt)
     source = sources[0]
     content = source.read_bytes()
     try:
@@ -1022,6 +1027,8 @@ def compare_reopened(
         source.write_bytes(content)
     submit.click()
     expect(study).to_be_visible(timeout=JOB_WAIT)
+    expect(fact(card, "Files consistent with this plan")).to_have_text("Confirmed")
+    expect(fact(card, "Independent SHA-256")).to_have_text("Matched")
 
     comparison = compare(
         read_plan(plan_path, inputs=sources, expected_sha256=receipt),
@@ -1543,12 +1550,19 @@ def workbench_record_transitions(page: Page, model: Path, publication: Path) -> 
     check_preview()
     files = project_files(page)
     files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
-    files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
-    page.keyboard.press("Escape")
     view(page, "Results")
+    held_inputs: list[Route] = []
+    page.route("**/api/v1/input", lambda route: held_inputs.append(route), times=1)
+    with page.expect_request("**/api/v1/input"):
+        files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
+    panel.locator(".project-files-disclosure > summary").click()
     local = library(source)
     batch = library(panel.get_by_role("group", name=model.name, exact=True))
+    with page.expect_response("**/api/v1/input") as revision:
+        held_inputs.pop().continue_()
+    assert revision.value.ok
     sibling = library(panel.get_by_role("group", name="shared.yaml", exact=True))
+    expect(batch).to_be_visible()
     sibling.check()
     expect(local).to_be_enabled()
     expect(sibling).to_be_checked()
@@ -1869,11 +1883,11 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
         expect(counts).to_have_count(4)
         draft = body.inner_text()
         reads = project_reads(page)
-        sources: list[Request] = []
+        revisions: list[Request] = []
         page.on(
             "request",
-            lambda request: sources.append(request)
-            if urlsplit(request.url).path == "/api/v1/source"
+            lambda request: revisions.append(request)
+            if urlsplit(request.url).path == "/api/v1/input"
             else None,
         )
         held: list[Route] = []
@@ -1885,7 +1899,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             text = reply.text()
             route.fulfill(response=reply, body=text[: len(text) // 2])
 
-        page.route("**/api/v1/source", cut, times=1)
+        page.route("**/api/v1/input", cut, times=1)
         files = project_files(page)
         with page.expect_request("**/api/v1/project"):
             files.get_by_role("checkbox", name="Run other.yaml", exact=True).click()
@@ -1920,7 +1934,7 @@ def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
             files.get_by_role("checkbox", name="Run other.yaml", exact=True)
         ).not_to_be_checked()
         assert body.inner_text() == draft
-        assert len(reads) == 1 and len(sources) == 1
+        assert len(reads) == 1 and len(revisions) == 1
     print(
         "PASS lost read reply with one project read and no repeated request", flush=True
     )

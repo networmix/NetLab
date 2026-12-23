@@ -15,6 +15,7 @@ from importlib.resources import files
 from pathlib import PurePosixPath
 from typing import Any, Protocol, cast
 
+from ._inspection import MAX_VIEW_BYTES
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -51,7 +52,9 @@ _POST_ROUTES = {
     "/api/v1/time": "time_view",
     "/api/v1/focus": "focus_view",
     "/api/v1/open": "open_file",
+    "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",
+    "/api/v1/run-summary": "run_summary",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
     "/api/v1/preview/objects": "preview_objects",
@@ -237,9 +240,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def _json(self, status: int, obj: JsonObject, *, allow: str | None = None) -> None:
-        self._send(
-            status, "application/json; charset=utf-8", _json_bytes(obj), allow=allow
-        )
+        payload = _json_bytes(obj)
+        if len(payload) > MAX_VIEW_BYTES:
+            self._error(
+                413,
+                "too_large",
+                f"The view is {len(payload)} bytes. Its display limit is {MAX_VIEW_BYTES} bytes.",
+            )
+            return
+        self._send(status, "application/json; charset=utf-8", payload, allow=allow)
 
     def _error(
         self,
@@ -366,7 +375,17 @@ class Handler(BaseHTTPRequestHandler):
                         "Selection must contain valid JSON with unique keys and finite numbers.",
                         code="invalid_focus",
                     ) from None
-            if action is not None:
+            if action == "preview":
+                inspections = self.headers.get_all("X-NetLab-Inspection", [])
+                if len(inspections) > 1:
+                    raise WorkspaceError("Expected a single inspection ID")
+                self._json(
+                    200,
+                    getattr(workspace, action)(
+                        body, inspection=inspections[0] if inspections else None
+                    ),
+                )
+            elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
                 if body:
