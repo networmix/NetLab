@@ -1154,11 +1154,14 @@ class TimeLoads:
         It covers the selected directions and every router. A place without a row
         lost nothing in the covered window.
         """
-        if self.status != "observed" or "loss" not in self._row["loads"][0]:
+        if self.status != "observed":
+            return None
+        rows = self._row["loads"][0].get("loss")
+        if rows is None:
             return None
         run, keys = self._row["run"], tuple(self._source.positions)
         found = []
-        for row in self._row["loads"][0]["loss"]:
+        for row in rows:
             side = "out" if "out" in row else "in" if "in" in row else "at"
             place = row[side] if side == "at" else keys[row[side]]
             intervals = tuple(

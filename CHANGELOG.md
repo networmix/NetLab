@@ -8,6 +8,8 @@
   different publications at the same coordinate point. Opening the same
   publication twice counts it once. A plan with matching publication receipts
   can include rows retained from an earlier version of its source.
+- **Loss that was not recorded**. A time run whose load series says `"loss": null`
+  opens with its places of loss unknown. Before, reading them raised a `TypeError`.
 
 ## [0.10.0] - 2026-12-23
 
