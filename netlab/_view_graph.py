@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from itertools import chain
 from json.encoder import encode_basestring_ascii
@@ -190,6 +191,17 @@ class CaseState:
             "circuit_loss": count("wire", self.losses),
             "nodes_down": count("node", self.nodes_down),
         }
+
+
+def _spread(start: str, reached: Callable[[str], Iterable[str]]) -> dict[str, None]:
+    """What can be reached from an address, step by step, and the address itself."""
+    found, pending = {start: None}, [start]
+    while pending:
+        for name in reached(pending.pop()):
+            if name not in found:
+                found[name] = None
+                pending.append(name)
+    return found
 
 
 class Graph:
@@ -458,6 +470,59 @@ class Graph:
                 cast(WireKey, key) for kind, key in self._related if kind == "wire"
             )
         return self.base.wires_over(address)
+
+    @cached_property
+    def _ending(self) -> dict[str, list[str]]:
+        """The elements that end at each place."""
+        found: dict[str, list[str]] = {}
+        for address, item in self.base.physical.items():
+            for end in item.ends or ():
+                found.setdefault(end, []).append(address)
+        return found
+
+    @cached_property
+    def _held(self) -> dict[str, list[str]]:
+        """The nodes that each node holds."""
+        found: dict[str, list[str]] = {}
+        for address, node in self.base.nodes.items():
+            if node.holder is not None:
+                found.setdefault(node.holder, []).append(address)
+        return found
+
+    def through(self, ref: Ref) -> dict[WireKey, Fraction]:
+        """The wires that pass a node or a physical object, with the share that does.
+
+        A wire passes a place if one of its nodes stands there or an element of
+        its route ends there. Of a wire in circuits only those routed over an
+        element pass it. The wires are in model order.
+        """
+        kind, address = ref
+        base = self.base
+        if kind == "node":
+            nodes = _spread(cast(str, address), lambda name: self._held.get(name, ()))
+            met: Collection[str] = ()
+        elif kind == "physical":
+
+            def reached(name: str) -> Iterable[str]:
+                item = base.physical[name]
+                ending = self._ending.get(name, ())
+                return (*item.children, *item.segment_of, *ending)
+
+            met = _spread(cast(str, address), reached)
+            nodes = [node for name in met for node in base.physical[name].nodes]
+        else:
+            raise ValueError("Links pass a node or a physical object")
+        shares = {key: Fraction(1) for name in nodes for key in base.nodes[name].wires}
+        for key in {key for name in met for key in base.wires_on(name)} - shares.keys():
+            carriers = base.wire_summary(key).carriers
+            passing = sum(
+                part.circuits or 0 for part in carriers if part.address in met
+            )
+            total = sum(part.circuits or 0 for part in carriers)
+            shares[key] = Fraction(passing, total) if total else Fraction(1)
+        if len(shares) < 2:
+            return shares
+        return {key: shares[key] for key in base.wires if key in shares}
 
     def state(self, topology: Topology) -> CaseState | None:
         """Read the case consequences once for the current overlay."""

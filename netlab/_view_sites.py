@@ -260,6 +260,17 @@ class SiteMap:
             wires = [*self._between.get((a, b), []), *self._between.get((b, a), [])]
         yield from (("wire", key) for key in wires)
 
+    def passing(
+        self, wires: Mapping[WireID, Fraction], state: CaseState | None
+    ) -> dict[str, Any]:
+        """Count links and add up the shares of their capacity."""
+        shares = (share * self._capacity([key]) for key, share in wires.items())
+        return {
+            "text": self._wires_text(wires, state),
+            "capacity": float(sum(shares, Fraction(0))),
+            "unit": self._unit,
+        }
+
     def wires_drawn(self, view: Mapping[str, Any]) -> dict[str, list]:
         """The links behind each line, route and inner bundle of a view."""
         routes = () if self._map is None else self._map.routes[:MAX_ROUTES]

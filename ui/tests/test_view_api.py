@@ -192,6 +192,7 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     places = [{"kind": "physical", "id": "core"}, {"kind": "physical", "id": "row[2]"}]
     for options in (
         {"sites": places},
+        {"through": places[0], "limit": 1},
         {"query": "leaf", "offset": 1, "limit": 2},
     ):
         reply = client.ok("/preview/objects", {**edited, **options})

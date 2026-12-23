@@ -2,7 +2,7 @@
 // the demand, what is picked on the drawing and which cities are open, so a copied link shows the same.
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
-import { createDrawing, describePick, drawingKey, openedAfter, placeOf, sign, undrawnText } from "./network-drawing.js";
+import { createDrawing, describePick, drawingKey, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
@@ -17,6 +17,7 @@ const withLoads = (view, loads) => {
 const names = ends => ends.map(end => end.name).join(", ");
 const casesListed = 500;
 const objectsListed = 50;
+const firstLinks = 5;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Two sites of one city go by their own names, others by those on the map.
 const route = ({ from, to }) => {
@@ -39,8 +40,8 @@ export function mount(outlet, context) {
   outlet.append(statement, time, element("div", { class: "case-pair" }, element("div", {}, figure, legend, details), losses));
 
   // What each part shows now, by the request it came from. A new choice asks only for what it changes.
-  const shown = { facts: undefined, map: undefined, objects: undefined };
-  let state = {}, facts, view, objects, pages;
+  const shown = { facts: undefined, map: undefined, objects: undefined, links: undefined };
+  let state = {}, facts, view, objects, links, pages;
 
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
@@ -84,17 +85,20 @@ export function mount(outlet, context) {
       drawing.show(view, choice(), false);
     }
     drawLegend();
-    const listed = filterOf(picked), objectsKey = listed && JSON.stringify([snapshot, ref, listed]);
-    if (shown.objects !== objectsKey) {
-      objects = listed && (await context.request("case", { snapshot, ref, map: false,
-        page: { block: "objects", limit: objectsListed, ...listed } }, signal)).objects;
-      shown.objects = objectsKey;
-    }
+    const list = async (name, filter, limit, now) => {
+      const key = filter && JSON.stringify([snapshot, ref, filter]);
+      if (shown[name] === key) return now;
+      const page = filter && (await context.request("case", { snapshot, ref, map: false, page: { block: "objects", limit, ...filter } }, signal)).objects;
+      shown[name] = key;
+      return page;
+    };
+    objects = await list("objects", filterOf(picked), objectsListed, objects);
+    links = await list("links", passing(picked), firstLinks, links);
     drawDetails();
   }
 
   let record;
-  const choice = () => ({ picked: state.picked, layered: Boolean(state.layers) });
+  const choice = () => ({ picked: filterOf(state.picked) ?? state.picked, layered: Boolean(state.layers) });
 
   // The facts and the drawing of one case would pass for those of the next. The intervals of one run share its facts.
   function empty(ref) {
@@ -102,8 +106,8 @@ export function mount(outlet, context) {
       facts = undefined;
       for (const part of [statement, time, losses]) part.hidden = true;
     }
-    shown.facts = shown.map = shown.objects = undefined;
-    view = objects = undefined;
+    shown.facts = shown.map = shown.objects = shown.links = undefined;
+    view = objects = links = undefined;
     drawing.clear();
     figure.removeAttribute("data-empty");
     for (const part of [legend, details]) part.replaceChildren();
@@ -111,7 +115,15 @@ export function mount(outlet, context) {
 
   // A city is only a group of sites, so the list of its objects is that of its sites.
   function filterOf(picked) {
-    return picked && picked.city === undefined ? picked : undefined;
+    if (!picked || picked.city !== undefined) return undefined;
+    const { object, ...filter } = picked;
+    return filter;
+  }
+
+  // Links pass a node, a place or an element of a route: the one chosen in the list, or the site picked on the drawing.
+  function passing(picked) {
+    const through = picked?.object ?? (picked?.sites?.length === 1 ? picked.sites[0] : undefined);
+    return through && { through };
   }
 
   // What was picked on the drawing is described under it, which can be below the window.
@@ -228,21 +240,28 @@ export function mount(outlet, context) {
     const { title, text, parts } = describePick(view, picked);
     const close = element("button", { class: "action", type: "button", "data-focus": "close" }, "Close");
     close.addEventListener("click", () => context.change({ picked: undefined }, { replace: true }));
-    const rows = objects?.rows ?? [];
-    const more = element("button", { class: "action", type: "button", "data-focus": "objects" }, `${(objects?.total ?? 0) - rows.length} more`);
-    more.addEventListener("click", async () => {
-      more.disabled = true;
-      const key = shown.objects, { snapshot, ref } = state;
-      const added = await context.more("case", { snapshot, ref, map: false,
-        page: { block: "objects", limit: objectsListed, cursor: objects.next, ...filterOf(picked) } });
-      if (!added || key !== shown.objects) return;
-      objects = { ...added.objects, rows: [...rows, ...added.objects.rows] };
-      drawDetails();
-    });
+    // The rows of a page and the button for the rest.
+    const listed = (name, page, filter, keep) => {
+      if (!page?.rows.length) return [];
+      const more = element("button", { class: "action", type: "button", "data-focus": name }, `${page.total - page.rows.length} more`);
+      more.addEventListener("click", async () => {
+        more.disabled = true;
+        const key = shown[name], { snapshot, ref } = state;
+        const added = await context.more("case", { snapshot, ref, map: false,
+          page: { block: "objects", limit: objectsListed, cursor: page.next, ...filter } });
+        if (!added || key !== shown[name]) return;
+        keep({ ...added.objects, rows: [...page.rows, ...added.objects.rows] });
+        drawDetails();
+      });
+      return [element("ul", {}, ...page.rows.map(objectRow)), page.next ? more : ""];
+    };
+    const over = passing(picked);
     redraw(details, element("h2", {}, title), close, ...text.map(part => element("p", { class: "screen-note" }, part)),
       parts.length ? element("ul", {}, ...parts.map(link)) : "",
       objects ? element("p", {}, objects.total ? `${objects.total} ${objects.total === 1 ? "object" : "objects"}` : "Nothing found") : "",
-      rows.length ? element("ul", {}, ...rows.map(objectRow)) : "", objects?.next ? more : "");
+      ...listed("objects", objects, filterOf(picked), page => { objects = page; }),
+      links ? element("section", { "aria-label": "Links through the object" }, element("h3", {}, `Links through ${over.through.id}`),
+        element("p", { class: "screen-note" }, passingText(links.through)), ...listed("links", links, over, page => { links = page; })) : "");
     if (picking) details.scrollIntoView({ block: "nearest" });
     picking = false;
   }
@@ -253,9 +272,15 @@ export function mount(outlet, context) {
     return element("li", {}, control, text.length ? ` · ${text.join(" · ")}` : "");
   }
 
-  // Of the objects, a demand can be followed on the drawing; the others say what the case did to them.
+  // Of the objects, a demand can be followed on the drawing; the others say what the case did to them, and a node
+  // or a physical object lists the links through it.
   function objectRow({ ref, label, text }) {
-    if (ref.kind !== "demand") return element("li", { "data-state": text.length ? "reduced" : "up" }, label, text.length ? element("span", {}, ` · ${text.join(" · ")}`) : "");
+    if (ref.kind !== "demand") {
+      const chosen = same(ref, state.picked.object);
+      const name = ref.kind === "wire" ? label : element("button", { class: "case-link", type: "button", "aria-pressed": String(chosen), "data-focus": `object:${ref.kind}:${ref.id}` }, label);
+      if (ref.kind !== "wire") name.addEventListener("click", () => context.change({ picked: { ...state.picked, object: chosen ? undefined : ref } }, { replace: true }));
+      return element("li", { "data-state": text.length ? "reduced" : "up" }, name, text.length ? element("span", {}, ` · ${text.join(" · ")}`) : "");
+    }
     const control = element("button", { class: "case-link", type: "button", "data-focus": `follow:${ref.id}` }, label);
     control.addEventListener("click", () => context.change({ demand: ref.id }, { replace: true }));
     return element("li", {}, control, " · show on the drawing");

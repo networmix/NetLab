@@ -1787,6 +1787,7 @@ def objects(
     group: dict | None = None,
     sites: Sequence | None = None,
     route: int | None = None,
+    through: dict | None = None,
     affected: bool = False,
     down: bool = False,
     frame_focus: dict | None = None,
@@ -1802,7 +1803,11 @@ def objects(
     either order, or physical objects between two physical places.
     ``sites`` keeps the nodes of one site and the links inside it, or the links
     between two sites, and ``route`` the links that follow a route, by its
-    position in the map of ``RunExplorer.sites``.
+    position in the map of ``RunExplorer.sites``. ``through`` keeps the links
+    that pass a node or a physical object. A link passes a place if one of its
+    nodes stands there or an element of its route ends there. The reply then
+    has ``through``: a ``text`` that counts them, and their ``capacity``, each
+    way, in ``unit``. Of a link in circuits only those that pass count.
     ``affected`` keeps objects with any case effect and ``down`` wires whose
     state is down; both need a case. ``query`` matches names and endpoints.
     Rows keep model order and name the object, its ends, its wire state, the
@@ -1822,6 +1827,7 @@ def objects(
         "group": group,
         "sites": sites,
         "route": route,
+        "through": through,
         "affected": affected,
         "down": down,
         "frame_focus": frame_focus,
@@ -1900,11 +1906,19 @@ def _ends(graph: Graph, value: object) -> tuple[str, Callable[[Ref], bool]]:
     return "physical", carrier
 
 
-def _located(graph: Graph, sites: object, route: object) -> set[Ref] | None:
-    """The objects that the sites and the route of a request allow, if it has any."""
+def _located(
+    graph: Graph,
+    sites: object,
+    route: object,
+    passing: Mapping[WireKey, Fraction] | None,
+) -> set[Ref] | None:
+    """The objects that a place, a route or the links through an object allow."""
     allowed: set[Ref] | None = None
     if route is not None:
         allowed = {("wire", key) for key in graph.sites.wires_of(route)}
+    if passing is not None:
+        links: set[Ref] = {("wire", key) for key in passing}
+        allowed = links if allowed is None else allowed & links
     if sites is not None:
         if not isinstance(sites, (list, tuple)) or len(sites) not in (1, 2):
             raise ValueError("sites needs one site or two")
@@ -1928,6 +1942,7 @@ def _objects(
     group: object,
     sites: object,
     route: object,
+    through: object,
     affected: object,
     down: object,
     frame_focus: object,
@@ -1954,7 +1969,12 @@ def _objects(
     table = table if kind == "all" else kind
     frame = frame_of(graph.focus(frame_focus))
     impacted = cast(CaseState, state).affected if affected else None
-    allowed = _located(graph, sites, route)
+    passed = graph.focus(through)
+    passing = None if passed is None else graph.through(passed)
+    summary = (
+        {} if passing is None else {"through": graph.sites.passing(passing, state)}
+    )
+    allowed = _located(graph, sites, route, passing)
     term = query.strip().casefold()
 
     def matches(ref: Ref) -> bool:
@@ -1983,7 +2003,7 @@ def _objects(
     # The whole page fits in _PAGE_BYTES. The total is known only at the end,
     # so a row that fits only with its actual digits waits until then.
     room = _PAGE_BYTES - len(
-        _ENCODER.encode({"offset": offset, "total": 0, "items": []})
+        _ENCODER.encode({"offset": offset, "total": 0, "items": [], **summary})
     )
     widest = len(str(sum(graph.counts.values()))) - 1
     items: list[dict] = []
@@ -2015,7 +2035,7 @@ def _objects(
             items.append(item)
     if offset < total and not items:
         raise ValueError("The object identity exceeds the response size limit")
-    return {"offset": offset, "total": total, "items": items}
+    return {"offset": offset, "total": total, "items": items, **summary}
 
 
 def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -> dict:
@@ -2134,6 +2154,7 @@ class RunExplorer:
         query: str = "",
         sites: Sequence | None = None,
         route: int | None = None,
+        through: dict | None = None,
         down: bool = False,
         offset: int = 0,
         limit: int = 32,
@@ -2152,6 +2173,7 @@ class RunExplorer:
             group=None,
             sites=sites,
             route=route,
+            through=through,
             affected=False,
             down=down,
             frame_focus=None,
@@ -2225,6 +2247,7 @@ class RunExplorer:
         group: dict | None = None,
         sites: Sequence | None = None,
         route: int | None = None,
+        through: dict | None = None,
         affected: bool = False,
         down: bool = False,
         frame_focus: dict | None = None,
@@ -2248,6 +2271,7 @@ class RunExplorer:
             group=group,
             sites=sites,
             route=route,
+            through=through,
             affected=affected,
             down=down,
             frame_focus=frame_focus,

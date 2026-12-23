@@ -969,3 +969,49 @@ def test_a_location_names_the_ends_of_a_line_as_the_line_does(model_from):
     refs = [site["ref"] for site in view["sites"]["sites"]]
     lines = [[refs[end] for end in line["ends"]] for line in view["sites"]["lines"]]
     assert sorted(map(str, stands.values())) == sorted(map(str, lines))
+
+
+PASSED = """\
+units: {rate: Gb/s}
+physical:
+  west: {physical: {hall: {}}}
+  east: {}
+  hut: {}
+  far: {}
+  path: {ends: [west, east], physical: {rail: {count: 2}}}
+  near: {ends: [west, hut]}
+  last: {ends: [hut, east]}
+  joint: {ends: [west, east], segments: [near, last]}
+network:
+  nodes: {w: {location: /west/hall}, e: {location: /east}, f: {location: /far}}
+  links:
+    main: {ends: [w, e], capacity: 100, via: 'path/rail[1]'}
+    spare: {ends: [w, e], capacity: 90, via: {'path/rail[2]': 2, joint: 1}}
+    tail: {ends: [w, f], capacity: 5}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+"""
+
+
+def test_links_pass_what_carries_them_and_the_places_on_their_way(model_from):
+    model = model_from(PASSED)
+
+    def passing(kind, address):
+        ref = {"kind": kind, "id": address}
+        listed = objects(model, through=ref)
+        names = [item["ref"]["id"][0] for item in listed["items"]]
+        assert listed["through"]["text"].startswith(f"{listed['total']} link")
+        assert listed["through"]["unit"] == "Gb/s"
+        return names, listed["through"]["capacity"]
+
+    assert passing("node", "w") == (["main", "spare", "tail"], 195)
+    assert passing("physical", "path/rail[2]") == (["spare"], 60)
+    assert passing("physical", "path") == (["main", "spare"], 160)
+    assert passing("physical", "near") == (["spare"], 30)
+    # No node stands in the hut; the building holds the hall of its node.
+    assert passing("physical", "hut") == (["spare"], 30)
+    assert passing("physical", "west") == (["main", "spare", "tail"], 195)
+    assert passing("physical", "far") == (["tail"], 5)
+
+    assert "through" not in objects(model)
+    with pytest.raises(ValueError, match="Links pass a node or a physical object"):
+        objects(model, through=objects(model, kind="wire")["items"][0]["ref"])

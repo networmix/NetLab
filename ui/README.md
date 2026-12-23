@@ -128,7 +128,9 @@ searches the whole model by name or endpoint.
 the model has coordinates, otherwise in rows. **Layers** separates the links
 from their routes. Choose a city or a site to see its inside. Choose a place, a
 line or a route to list its objects, and an object to see its values and the
-way to its text. A demand also shows its ends on the drawing.
+way to its text. A demand also shows its ends on the drawing. A node, a
+building, a duct or a route lists the links through it, with their number and
+capacity.
 When the SDK can prove an editable source location, **Go to via** selects the
 value in that draft.
 
@@ -205,9 +207,10 @@ then the network. **Case** lists the case without a failure first, then the
 greatest loss. Choose a demand to draw its route, and keep it while you
 move between cases. Choose a city to open its nodes in place. **Find a link,
 node or demand** searches the whole network, including parts the drawing leaves
-out. **All failed links** lists everything the case took down. Each line has the
-color of its fullest link. **Recompute link loads** solves the case again when
-the record does not hold its loads.
+out. Choose a node, a building, a duct or a route there to list the links
+through it. **All failed links** lists everything the case took down. Each line
+has the color of its fullest link. **Recompute link loads** solves the case
+again when the record does not hold its loads.
 
 If a place states `attrs.lat` and `attrs.lon`, the sites stand on a map of the
 world. The outline comes with NetLab, and no coordinates leave your computer.
