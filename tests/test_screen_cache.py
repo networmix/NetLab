@@ -245,3 +245,43 @@ def test_a_question_needs_no_cache(published, tmp_path, monkeypatch, ask):
     monkeypatch.setattr(_screen_cache, "_cache_root", lambda: blocked)
     first = ask("study", paths)
     assert ask("study", paths) == first
+
+
+def test_jobs_read_in_parallel_what_is_not_stored(
+    records, tmp_path, monkeypatch, reads, ask, capsys
+):
+    plan, paths = records
+    # Worker processes find the cache through the environment.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    options = ("--plan", str(plan))
+    alone = printed(study_view(direct(plan, paths), **SELECTION))
+    parallel = (*options, "--jobs", "2")
+    assert ask("study", paths[:1], SELECTION, *options) and len(reads) == 1
+    reads.clear()
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    # The worker has stored the other summary.
+    assert ask("study", paths, SELECTION, *options) == alone
+    whole = json.loads(alone)["participants"]["rows"][0]
+    query = whole["composition_query"] | {"focus": None}
+    first = ask("study", paths, query, *parallel)
+    assert ask("study", paths, query, *options) == first
+    assert reads == []
+
+    # The first record in the order of the command names the refusal.
+    paths[0].write_text("{}")
+    paths[1].write_text("[]")
+    errors = []
+    for jobs in ("1", "2"):
+        with pytest.raises(SystemExit) as refused:
+            ask("study", paths, SELECTION, *options, "--jobs", jobs)
+        assert refused.value.code == 2
+        errors.append(capsys.readouterr().err)
+    assert errors[0] == errors[1] and str(paths[0]) in errors[0]
+
+
+def test_jobs_must_be_positive(published, ask, capsys):
+    with pytest.raises(SystemExit) as refused:
+        ask("study", published[1], SELECTION, "--jobs", "0")
+    assert refused.value.code == 2
+    assert "--jobs requires a positive integer" in capsys.readouterr().err

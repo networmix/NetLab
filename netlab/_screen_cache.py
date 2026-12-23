@@ -8,7 +8,7 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import cache
 from hashlib import file_digest, sha256
@@ -203,6 +203,11 @@ def _file(path: Path) -> tuple[str, tuple[int, ...]] | None:
     )
 
 
+def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:
+    file = _file(path)
+    return None if file is None else read_summary(file[0], report)
+
+
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
     """Summarize a record. Unless its summary is stored, read and check it in full."""
     from .run_record import read_run
@@ -242,15 +247,53 @@ def _population(path: Path, summary: Mapping[str, Any]) -> dict:
     return json.loads(_encode(population))
 
 
+def _each(
+    stored: Callable[[Path, Any], dict | None],
+    read: Callable[[Path, Any], dict],
+    tasks: Sequence[tuple[Path, Any]],
+    processes: int,
+) -> Iterator[dict]:
+    """Yield results in order. Extra processes read only what is not stored."""
+    if processes == 1:
+        for task in tasks:
+            yield read(*task)
+        return
+    found = [stored(*task) for task in tasks]
+    missing = found.count(None)
+    if not missing:
+        yield from filter(None, found)
+        return
+
+    from pebble import ProcessExpired
+
+    from .tasks import TaskQueue
+
+    with TaskQueue(min(processes, missing)) as queue:
+        futures = [
+            queue.submit(read, *task) if result is None else None
+            for task, result in zip(tasks, found, strict=True)
+        ]
+        for (path, _), result, future in zip(tasks, found, futures, strict=True):
+            if future is not None:
+                try:
+                    result = future.result()
+                except ProcessExpired as error:
+                    raise ValueError(f"{path}: reading worker died: {error}") from error
+            assert result is not None
+            yield result
+
+
 def record_summaries(
-    paths: Iterable[Path], report: Mapping[str, Any]
+    paths: Sequence[Path], report: Mapping[str, Any], *, processes: int = 1
 ) -> Iterator[dict]:
     """Summarize records in order for ``ScreenStudy.from_summaries``."""
-    return (_summary(path, report) for path in paths)
+    tasks = [(path, report) for path in paths]
+    return _each(_stored_summary, _summary, tasks, processes)
 
 
 def record_populations(
-    rows: Mapping[str, tuple[Path, Mapping[str, Any]]],
+    rows: Mapping[str, tuple[Path, Mapping[str, Any]]], *, processes: int = 1
 ) -> dict[str, dict]:
     """Read failure populations by record revision from paths and summaries."""
-    return {revision: _population(*row) for revision, row in rows.items()}
+    found = _each(_stored_population, _population, list(rows.values()), processes)
+    return dict(zip(rows, found, strict=True))

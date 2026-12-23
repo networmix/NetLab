@@ -732,7 +732,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     records: dict[str, tuple[Path, dict]] = {}
 
     def summaries() -> Iterator[dict]:
-        found = screen_cache.record_summaries(args.runs, readings)
+        found = screen_cache.record_summaries(args.runs, readings, processes=args.jobs)
         for path, summary in zip(args.runs, found, strict=True):
             revision = summary["revision"]
             if receipts is not None and receipts.get(summary["row"]) != revision:
@@ -758,7 +758,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     def populations(revisions: set[str]) -> dict[str, dict]:
         rows = {key: row for key, row in records.items() if key in revisions}
-        return screen_cache.record_populations(rows)
+        return screen_cache.record_populations(rows, processes=args.jobs)
 
     if args.screen == "study":
         answer = study_view(study, load=load, populations=populations, **request)
@@ -911,6 +911,9 @@ def _parser() -> _Parser:
     screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     screens.add_argument("--request", type=Path, required=True, metavar="JSON")
     screens.add_argument("--plan", type=Path, metavar="PLAN")
+    screens.add_argument(
+        "--jobs", type=int, default=1, help="Maximum concurrent reads (default: 1)"
+    )
 
     ui = command("ui", _cmd_ui, "Open a local NetLab workspace")
     ui.add_argument(

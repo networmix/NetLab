@@ -269,6 +269,9 @@ file and take the summary, as the workspace does. A record or NetLab code that
 has changed is read again, and so is a record whose summary is missing or
 damaged. A case, and a table of link loads, always read their record in full.
 
+`--jobs N` reads up to `N` records at once when they have no summary yet. The
+default is 1. Each reading process needs memory for one opened record.
+
 `FILE` holds the request as a JSON object. Pass every record of a study and its
 plan with `--plan`: the plan gives the variants, the baseline, the claims and
 the rows that have no record yet. The format of requests and answers follows the
