@@ -302,6 +302,92 @@ For links inside an AS, add `igp: shortest_paths` to `forwarding` and write
 has a full iBGP mesh over such an IGP. When the nearer exit loses its link,
 traffic loops between it and `R` until `R` installs the other exit.
 
+## Run a backbone with tunnels
+
+A domain with `centralized_te` meshes sends the traffic of each mesh through
+strict SR tunnels that a controller installs. NetLab supplies the controller:
+NetGraph places the tunnels, by the same rules as in a placement question. It
+reads the links that the IGP knows and the traffic that each router sends, once
+every `controller_period`, 30 s by default.
+
+In the [tunnel example](../tests/data/models/backbone_tunnels.yaml) R reaches X
+through E1 or E2. Demand `gold` has two tunnels to each exit, `bulk` has one and
+`x1` follows the IGP. All three have their own prefixes in BGP. Those of `gold`
+and `bulk` have the second loopback of the exit as their next hop. A link in the
+middle of a `gold` tunnel fails.
+
+```bash
+netlab run tests/data/models/backbone_tunnels.yaml --loads --output-dir build/time
+```
+
+```text
+backbone_tunnels
+  timed  lost 621800 Gb/s·ms, stable from 31050 ms
+         gold: lost 621000 Gb/s·ms
+         x1: lost 800 Gb/s·ms
+         controller: period 30000 ms, first read 30000 ms (controller_phase: worst)
+         0 ms: link P1-E1 broke wan/bulk E1 to R over P1-E1, R-P1; wan/gold E1 to R over P1-E1, R-P1, weight 2; wan/gold R to E1 over R-P1, P1-E1
+         31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3
+         out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0
+         out P1-E1 from P1 to E1: 800 Gb/s·ms, down, priority 1
+  build/time/backbone_tunnels.run.json
+```
+
+R does not notice the failure, because it is not on its own port. It keeps
+sending 20 Gb/s into the broken tunnel until the controller reads at 30000 ms,
+answers 1000 ms later and R has a new table 50 ms after that:
+20 × 31050 = 621000. The IGP moves `x1` in 80 ms. Had the link been the first of
+the tunnel, R would have taken the tunnel out of the group as soon as its port
+noticed, at 20 ms, and `gold` would have lost 400.
+
+**The phase.** `controller_phase` on the question says when the controller first
+reads. `worst`, the default, is a whole period after zero: a failure at zero has
+just missed a read and waits the longest. `mean` is half a period, the average
+wait of a failure that is equally likely at any moment of the cycle, and costs
+`gold` 321000 here. A number is that time. The `controller` line names the word
+that the question chose. Both words are about a failure at zero: one that starts
+later waits for the next read after it, whatever the word.
+
+`mean` is one run at the average wait, not the average of the losses over all
+phases. The two are equal only if the loss grows linearly with the wait. For the
+average itself write `controller_phase: $phase` and `vars: {phase: worst}` in the
+model, and run phases spread evenly over the period:
+
+```python
+from netlab_model import read_model
+
+from netlab import run
+
+model = read_model("backbone.yaml")
+losses = []
+for step in range(10):
+    phase = 30000 * (2 * step + 1) / 20
+    result = run(model.with_vars({"phase": phase}), names="timed")
+    losses.append(result["timed"].time_studies[0].runs[-1].lost_by_demand["gold"].amount)
+print(float(sum(losses) / len(losses)))
+```
+
+```text
+321000.0
+```
+
+It equals the loss of `mean` here, because `gold` loses 20 Gb/s for as long as it
+waits. Ten phases do not catch a read in the first 20 ms, before the IGP knows of
+the failure. The next read is then the one that helps, and the loss can pass that
+of `worst` by up to 400. Over all phases the average is 321400. A question cannot
+list several phases itself.
+
+At most five demands and five tunnel events are printed, and a last line counts
+the others. `netlab inspect` prints the same lines. The question's `summary` has
+them in `tunnels`, with a field for each number, and so does the Timeline's view.
+In Python, `TimeRun.lost_by_demand` has every demand's loss,
+`TimeRun.controller` the period, delay, phase and `mode`, and `TimeRun.events` the
+tunnels that broke and those that each cycle removed and added. NetLab-Sim's
+[reference](https://github.com/networmix/NetLab-Sim/blob/main/docs/reference.md#tunnels-and-their-controller)
+says who notices which failure.
+
+## Static questions on BGP domains
+
 Only `loss_over_time` computes BGP. A placement or maximum-scale question on
 the domain is refused, and a maintenance `gate` that asks one stops the run.
 A `max_flow` question does not use the routes and is answered.

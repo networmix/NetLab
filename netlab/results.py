@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
@@ -220,6 +220,62 @@ def _issue(refusal: Refusal) -> Issue:
         "missing_rule": refusal.missing_rule,
         "places": [_issue_place(place, refusal.rule) for place in refusal.places],
     }
+
+
+def _warning_records(
+    model: Model, locate: Callable[[ModelPlace], ModelPlace]
+) -> list[_Data]:
+    records = []
+    # Older supported Model builds do not supply diagnostics.
+    for warning in getattr(model, "warnings", ()):
+        warning = replace(warning, place=locate(warning.place))
+        records.append(
+            {
+                "code": warning.code,
+                "place": _issue_place(warning.place, warning.code),
+                "record": warning.record,
+                "variables": list(warning.variables),
+                "instances": warning.instances,
+                "ends": [
+                    {
+                        "end": end.end,
+                        "unmatched": end.unmatched,
+                        "total": end.total,
+                        "examples": list(end.examples),
+                    }
+                    for end in warning.ends
+                ],
+            }
+        )
+    return records
+
+
+def _warning_message(record: _Data) -> str:
+    from netlab_model import Index, Place, UnpairedEnd, UnpairedLinkEnds
+
+    place = record["place"]
+    location = Place(
+        place["source"],
+        place["line"],
+        place["column"],
+        tuple(
+            Index(step["position"]) if isinstance(step, dict) else step
+            for step in place["key_path"]
+        ),
+    )
+    ends = tuple(
+        UnpairedEnd(end["end"], end["unmatched"], end["total"], tuple(end["examples"]))
+        for end in record["ends"]
+    )
+    return str(
+        UnpairedLinkEnds(
+            location,
+            record["record"],
+            tuple(record["variables"]),
+            record["instances"],
+            ends,
+        )
+    )
 
 
 def _rejected_field(issue: Issue, row: str) -> str | None:
@@ -1221,6 +1277,36 @@ class TimeRun:
         )
 
     @property
+    def lost_by_demand(self) -> Mapping[str, Quantity]:
+        """Each demand's loss over the covered period, all its expansions together."""
+        run = self._row["run"]
+        volumes: dict[str, Fraction] = {}
+        for leaf in self._row["loss"]:
+            if leaf["period"] == run["covered"]:
+                name = leaf["leaf"]["demand"]
+                volumes[name] = volumes.get(name, Fraction(0)) + Fraction(
+                    leaf["volume"]
+                )
+        unit = (run["rate_unit"], run["time_unit"])
+        return {name: Quantity(volume, unit) for name, volume in volumes.items()}
+
+    @property
+    def controller(self) -> Mapping[str, Quantity | str] | None:
+        """The clock of the controller of tunnels, or None for a run without meshes.
+
+        ``period`` is the time between its reads, ``phase`` the first read after
+        zero and ``delay`` the time until routers have the answer. ``mode`` says how
+        the question chose the phase: ``worst``, ``mean`` or ``given`` for a number.
+        """
+        clock = self._row["run"].get("controller")
+        if clock is None:
+            return None
+        return {
+            name: value if name == "mode" else Quantity(Fraction(value), self.time_unit)
+            for name, value in clock.items()
+        }
+
+    @property
     def convergence(self) -> Quantity | None:
         start = self._row["convergence"].get("start")
         return (
@@ -1296,6 +1382,8 @@ class TimeRun:
             cause = event.get("cause")
             if isinstance(cause, dict) and "interval" in cause:
                 cause["interval"] = _period(cause["interval"], unit)
+            if "read" in event:
+                event["read"] = Quantity(Fraction(source["read"]), unit)
             events.append(event)
         return tuple(events)
 
@@ -1631,6 +1719,16 @@ class Run(Mapping[str, Outcome]):
 
     def __contains__(self, key: object) -> bool:
         return self.get(key) is not None
+
+    @property
+    def warnings(self) -> tuple[_Data, ...]:
+        """Warnings recorded when this run's effective model was built."""
+        if self._record is None:
+            return ()
+        rows = self._record.get("provenance", {}).get("model", {}).get("warnings", ())
+        return tuple(
+            {**deepcopy(row), "message": _warning_message(row)} for row in rows
+        )
 
     @property
     def issues(self) -> tuple[Issue, ...]:

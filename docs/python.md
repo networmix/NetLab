@@ -448,8 +448,10 @@ numbers. A placement study states `verdict`, `loses_traffic`,
 `excuses_traffic` and `complete`, which is false when the worst case is known
 only among answered cases. A maximum scale states `fit`: `largest`,
 `at_least`, `none` or `every_multiple`. A time question states `role`,
-`covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. A
-comparison is `descriptive` when no study plan declared a claim. For a
+`covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. On a
+[backbone with tunnels](time_runs.md#run-a-backbone-with-tunnels) its `tunnels`
+states the controller's clock with `mode`, the loss by demand and the tunnel
+events. A comparison is `descriptive` when no study plan declared a claim. For a
 comparison, pass the result of `compare` with its `rows` and `report`.
 Each metric then has its median by variant with `count` and `planned`
 rows, and `claims` holds the claims of the report.

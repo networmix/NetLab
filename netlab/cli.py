@@ -101,6 +101,7 @@ class _Reply:
     data: dict | None = None
     issues: list[_Diagnostic] = field(default_factory=list)
     text: str = ""
+    warnings: list[str] = field(default_factory=list)
 
 
 def _problem(code: int, rule: str, message: str, *, data: dict | None = None) -> _Reply:
@@ -370,6 +371,9 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         "\n".join(
             f"{summary_text(summaries[job.row])}\n  {job.output}" for job in jobs
         ),
+        warnings=[
+            warning["message"] for job in jobs for warning in batch[job.row].warnings
+        ],
     )
 
 
@@ -427,10 +431,13 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error("--case and --timeline require --question")
     run = read_run(args.source)
     summary = summary_view(run)
+    warnings = list(run.warnings)
+    messages = [warning["message"] for warning in warnings]
     if args.question is None:
         return _Reply(
             data={**run_view(run, detail=True), "summary": summary},
             text=summary_text(summary),
+            warnings=messages,
         )
     try:
         outcome = run[args.question]
@@ -446,6 +453,7 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
         "row": run.row,
         "content_sha256": run.content_sha256,
         "summary": summary,
+        "warnings": warnings,
         "question": outcome_view(
             outcome, detail=args.case is None and args.timeline is None
         ),
@@ -459,7 +467,7 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
     if args.timeline is not None:
         data["timeline"] = timeline_view(outcome, *args.timeline)
         text = "\n".join(time_run_lines(outcome, *args.timeline))
-    return _Reply(data=data, text=text)
+    return _Reply(data=data, text=text, warnings=messages)
 
 
 def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
@@ -681,8 +689,11 @@ def main(argv: list[str] | None = None) -> None:
             "issues": [diagnostic.view() for diagnostic in reply.issues],
         }
         _write(json.dumps(envelope, allow_nan=False), sys.stdout)
-    elif reply.text:
-        _write(reply.text, sys.stdout)
+    else:
+        for message in reply.warnings:
+            _write(f"Warning: {message}", sys.stderr)
+        if reply.text:
+            _write(reply.text, sys.stdout)
     if reply.code:
         raise SystemExit(reply.code)
 

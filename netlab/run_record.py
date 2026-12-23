@@ -944,6 +944,49 @@ class _CheckedModel:
     model: Model
 
 
+def _readable_warning(warning: object) -> bool:
+    if (
+        not isinstance(warning, dict)
+        or warning.keys()
+        != {"code", "place", "record", "variables", "instances", "ends"}
+        or warning["code"] != "unpaired-link-ends"
+        or not _readable_issue({"rule": warning["code"], "places": [warning["place"]]})
+        or not _input_name(warning["record"])
+        or type(warning["instances"]) is not int
+        or warning["instances"] < 1
+    ):
+        return False
+    variables = warning["variables"]
+    ends = warning["ends"]
+    if (
+        not isinstance(variables, list)
+        or not variables
+        or not all(_input_name(name) for name in variables)
+        or len(set(variables)) != len(variables)
+        or not isinstance(ends, list)
+        or not 1 <= len(ends) <= 2
+    ):
+        return False
+    numbers = set()
+    for end in ends:
+        if (
+            not isinstance(end, dict)
+            or end.keys() != {"end", "unmatched", "total", "examples"}
+            or type(end["end"]) is not int
+            or end["end"] not in (1, 2)
+            or end["end"] in numbers
+            or type(end["unmatched"]) is not int
+            or type(end["total"]) is not int
+            or not 0 < end["unmatched"] <= end["total"]
+            or not isinstance(end["examples"], list)
+            or not 1 <= len(end["examples"]) <= min(4, end["unmatched"])
+            or not all(_input_name(example) for example in end["examples"])
+        ):
+            return False
+        numbers.add(end["end"])
+    return True
+
+
 def _checked_model(
     provenance: dict,
     max_rows: int | None = None,
@@ -956,6 +999,9 @@ def _checked_model(
     data = provenance["model"]
     if not isinstance(data, dict) or not isinstance(text := data.get("document"), str):
         raise ValueError("provenance.model.document must be text")
+    warnings = data.get("warnings", [])
+    if not isinstance(warnings, list) or not all(map(_readable_warning, warnings)):
+        raise ValueError("provenance.model.warnings has an invalid entry")
     with _located("provenance.model.document"):
         document = text.encode("utf-8")
         if _digest(document) != data.get("sha256"):

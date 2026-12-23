@@ -353,6 +353,15 @@ def _located_issues(issues: Iterable[Issue], names: Mapping[str, str]) -> list[I
     return result
 
 
+def _model_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
+    from .results import _warning_records
+
+    return _warning_records(
+        model,
+        lambda place: replace(place, source=names.get(place.source, place.source)),
+    )
+
+
 def _prepare_model(
     job: ModelJob, *, cache: dict[tuple[Path, bool], bytes] | None = None
 ) -> tuple[Model, str, list[dict]]:
@@ -474,6 +483,9 @@ def _run_job(
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
+        warnings = _model_warnings(model, names)
+        if warnings:
+            provenance["model"]["warnings"] = warnings
         law_records = {}
         if job.failure_laws:
             from netlab_model import model_document
@@ -1271,7 +1283,12 @@ def _finish_worker_record(
 
 def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
     model = record.get("provenance", {}).get("model")
-    if model is not None and expected is not None and model != expected:
+    if (
+        model is not None
+        and expected is not None
+        and {key: value for key, value in model.items() if key != "warnings"}
+        != expected
+    ):
         raise PublicationError(
             f"Record {record['row']!r} does not match the independently prepared model"
         )
@@ -1305,6 +1322,12 @@ def _solve_and_seal(
             [
                 *record["issues"],
                 *(issue for item in record["questions"] for issue in item["issues"]),
+                *(
+                    {"rule": warning["code"], "places": [warning["place"]]}
+                    for warning in record.get("provenance", {})
+                    .get("model", {})
+                    .get("warnings", ())
+                ),
             ],
             places or {},
             generated=checked is not None,
@@ -1512,7 +1535,7 @@ def _prepare_study_model(
             and len(model.sources) == 1
             and model.sources[0].data == data
         )
-        evidence = {
+        evidence: dict = {
             "document": document,
             "sha256": digest,
             "view_digest": view,
@@ -1762,7 +1785,7 @@ def _execute_jobs(
                         raise ValueError(f"Malformed build result for row {job.row!r}")
                     document, reason, step, places, evidence = value
                     metadata["step"] = step
-                    prepared = None
+                    prepared: dict | None = None
                     if reason is None:
                         text, view = evidence.pop("prepared_model")
                         digest = _digest(text.encode())

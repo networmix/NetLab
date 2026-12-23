@@ -346,6 +346,7 @@ def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
             "reuse_refusal",
         ),
         "issues": issues_view(run.issues),
+        "warnings": list(run.warnings),
         "coordinates": {
             name: _coordinate(value) for name, value in run.coordinates.items()
         },
@@ -1149,8 +1150,10 @@ def timeline_view(
     ``loads`` says whether the run has link loads, counts them and lists the
     five greatest losses. Give a ``direction`` as ``(link, from, to)`` to read
     its whole series too. ``list_directions`` adds every direction that has a
-    series, and lists every loss.
+    series, and lists every loss. ``tunnels`` is that of the run's summary.
     """
+    from ._view_summary import tunnel_texts, tunnels_view
+
     if direction is not None and (
         not isinstance(direction, (list, tuple))
         or len(direction) != 3
@@ -1175,6 +1178,7 @@ def timeline_view(
             "lost",
             "convergence",
         ),
+        "tunnels": tunnels_view(run),
         "delivery": _reading("not_requested")
         if delivery is None
         else {
@@ -1214,8 +1218,19 @@ def timeline_view(
         "events": [
             {
                 **_items(
-                    event, "kind", "instant", "position", "element", "cause", "change"
+                    event,
+                    "kind",
+                    "instant",
+                    "position",
+                    "element",
+                    "cause",
+                    "change",
+                    "cycle",
+                    "read",
+                    "removed",
+                    "added",
                 ),
+                **tunnel_texts(event),
                 **(
                     {"reason": _time_reason(event["reason"], rate_unit)}
                     if "reason" in event

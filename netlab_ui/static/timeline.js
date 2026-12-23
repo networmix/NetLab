@@ -11,6 +11,8 @@ const eventNames = {
   task_start: "Maintenance starts",
   task_wait: "Maintenance waits",
   task_end: "Maintenance ends",
+  tunnel_down: "Tunnel breaks",
+  tunnels_installed: "Controller cycle installed",
 };
 
 const instantText = quantity => quantity ? `${timeText(quantity)} ${quantity.unit}` : exactText(quantity);
@@ -95,7 +97,8 @@ function eventDetails(event) {
   if (event.position != null) entries.push(["Position", String(event.position)]);
   if (event.element != null) {
     const task = event.element.task;
-    entries.push(task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
+    entries.push(event.text?.tunnel != null ? ["Tunnel", event.text.tunnel]
+      : task == null ? ["Target", evidenceText(event.element)] : ["Task", taskText(task)]);
   }
   if (event.cause && typeof event.cause === "object" && !Array.isArray(event.cause)) {
     const { cause, interval, ...context } = event.cause;
@@ -105,6 +108,10 @@ function eventDetails(event) {
     entries.push(...evidenceFacts(context));
   } else if (event.cause != null) {
     entries.push(["Cause", evidenceText(event.cause)]);
+  }
+  if (event.cycle != null) entries.push(["Cycle", String(event.cycle)], ["Read at", exactText(event.read)]);
+  for (const field of ["removed", "added"]) {
+    if (event.text?.[field] != null) entries.push([words(field), event.text[field].join("; ") || "None"]);
   }
   for (const [effect, group] of Object.entries(event.change ?? {})) {
     if (effect === "drained" && group && typeof group === "object") {
@@ -307,6 +314,12 @@ function timelineView(view, study, signal, { confirmed, link, place, runName, re
     ...(view.convergence == null ? [] : [["Certified stable from", instantText(view.convergence)]]),
     [words(view.weight_kind), exactText(view.weight)],
   ];
+  if (view.tunnels != null) {
+    const { controller, demands } = view.tunnels;
+    const lost = [...demands.value, ...(demands.rest.count ? [demands.rest] : [])];
+    if (lost.length) overview.push(["Loss by demand", lost.map(({ text }) => text).join("; ")]);
+    overview.push(["Controller", controller.text]);
+  }
   if (view.complete === false) overview.push(["Coverage", "Partial window"]);
   if (ref.control) overview.push(["Realization", "Control"]);
   if (ref.occurrence != null) overview.push(["Occurrence", String(ref.occurrence)]);

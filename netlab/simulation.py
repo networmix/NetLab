@@ -27,11 +27,13 @@ if TYPE_CHECKING:
         GateViolations,
         Model,
         Refusal,
+        Request,
         Results,
         Study,
         TimeStudy,
+        Tunnel,
     )
-    from netlab_sim.frontend import GateRequest
+    from netlab_sim.frontend import ControllerRequest, GateRequest
     from netlab_sim.frontend import Outputs as TimeOutputs
     from ngraph import Outputs
 
@@ -71,6 +73,18 @@ def _make_gate(
         return tuple(checks)
 
     return gate
+
+
+def _make_controller(
+    request: Request,
+) -> Callable[[ControllerRequest], Sequence[Tunnel]]:
+    """Place the tunnels of a time question's meshes with NetGraph."""
+    from ngraph.frontend import place_tunnels
+
+    def controller(call: ControllerRequest) -> Sequence[Tunnel]:
+        return place_tunnels(request, call.topology, call.offers)
+
+    return controller
 
 
 def run(
@@ -258,7 +272,12 @@ def _run_questions(
             if request.solver == "netlab-sim":
                 assert run_time is not None
                 try:
-                    timed = run_time(request, outputs=time_readings, gate=gate)
+                    timed = run_time(
+                        request,
+                        outputs=time_readings,
+                        gate=gate,
+                        controller=_make_controller(request),
+                    )
                 except (Refused, MissingInput):
                     raise
                 except ValueError as error:
