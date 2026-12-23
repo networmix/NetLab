@@ -134,6 +134,13 @@ def _study_label(
     return label or " with no maintenance"
 
 
+def _time_run_label(run: TimeRun) -> str:
+    """Name what a time run fails under. Its planned work belongs to the question."""
+    if run.study is None and run.task is None:
+        return ""
+    return _study_label(run.study, (run.task,) if run.task else ())
+
+
 def row_label(row: str | None, coordinates: Mapping[str, object]) -> str:
     """Name a row and its place in the study."""
     places = [f"{name}={value}" for name, value in coordinates.items()]
@@ -686,7 +693,7 @@ def _time(outcome: Outcome) -> dict:
         )
         draw = "" if run.occurrence is None else f" draw {run.occurrence}"
         if len(studies) > 1:
-            draw += _study_label(run.study, (run.task,) if run.task else ())
+            draw += _time_run_label(run)
         failed = _causes_text(causes, omitted)
         line += f" ({label}: case {run.index}{draw}, {failed})"
     if not run.complete:
@@ -1080,7 +1087,7 @@ def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[s
     """Describe one time run: its loss, where it was lost and what failed."""
     run = outcome.time_studies[study_index].runs[run_index]
     draw = "" if run.occurrence is None else f" draw {run.occurrence}"
-    label = _study_label(run.study, (run.task,) if run.task else ())
+    label = _time_run_label(run)
     return [
         f"{outcome.name} case {run.index}{draw}{label}",
         *(
