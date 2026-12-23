@@ -28,9 +28,11 @@ from ._screen_data import (
 from ._screen_groups import (
     attribution_weights,
     caption,
+    cause_address,
     cause_label,
     combination_groups,
     failure_populations,
+    member_label,
     object_key,
     population_stats,
     size_note,
@@ -570,6 +572,7 @@ def _attribution(
             {
                 **row,
                 "label": cause_label(row["cause"]) if group is None else caption(group),
+                "address": cause_address(row["cause"]) if failed == 1 else None,
                 "failed_count": failed,
                 "note": size_note((), None, failed) if failed > 1 else None,
                 "member_count": None,
@@ -804,7 +807,7 @@ def _member_page(
             raise ScreenConflict("This cursor belongs to another failure group")
         offset = int(number)
     stop = offset + size
-    keys = sorted(members, key=lambda key: (cause_label(members[key]["cause"]), key))
+    keys = sorted(members, key=lambda key: (member_label(members[key]), key))
     return dict(
         group=group,
         total=len(members),
@@ -812,7 +815,8 @@ def _member_page(
         rows=[
             dict(
                 key=key,
-                label=cause_label(members[key]["cause"]),
+                label=member_label(members[key]),
+                address=cause_address(members[key]["cause"]),
                 cause=members[key]["cause"],
                 length=_quantity(Fraction(length), "km")
                 if (length := members[key]["length_km"]) is not None

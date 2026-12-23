@@ -107,6 +107,7 @@ _DIMENSIONS = (
 _FAILURE_GROUP = Column("failure_group", "Failure group")
 _WEIGHT_KIND = Column("weight_kind", "Weight type")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
+_WEIGHT_COLUMNS = {"weight", "hit"}
 _METRICS = tuple(
     Column(key, label, "metric", "max" if key == "p99" else "weighted_mean")
     for key, label in METRICS.items()
@@ -394,10 +395,9 @@ def _base_rows(
             healthy=observation.healthy,
             weight_kind=observation.weight_kind,
             weight=Reading(observation.weight),
+            coordinates=dict(row.coordinates),
         )
-        base.update(row.coordinates)
         base["_has_loads"] = observation.has_loads
-        base["variant"] = variant
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
         base["kind"] = (
@@ -730,6 +730,11 @@ def _wire(row: Mapping[str, Any]) -> Object:
     return result
 
 
+def _weight_kind(rows: Sequence[Object]) -> str | None:
+    kinds = {row.get("weight_kind") for row in rows}
+    return next(iter(kinds)) if len(kinds) == 1 else None
+
+
 def _aggregate(
     rows: list[Object],
     columns: Sequence[Column],
@@ -775,7 +780,9 @@ def _aggregate(
 
     def prefix(key: str, group: list[Object]) -> Object:
         values = {field: group[0].get(field) for field in group_by}
+        kind = _weight_kind(group)
         return {
+            **({"weight_kind": kind} if kind is not None else {}),
             **values,
             **(
                 {"failure_group_label": group[0].get("failure_group_label")}
@@ -848,7 +855,14 @@ def _aggregate(
             )[metric.key]
             for category, category_rows in by_pivot.items()
         }
-        result.append({**prefix(key, group), **values})
+        row = {**prefix(key, group), **values}
+        if metric.key in _WEIGHT_COLUMNS:
+            row["weight_kinds"] = {
+                f"{metric.key}:{category}": kind
+                for category, category_rows in by_pivot.items()
+                if (kind := _weight_kind(category_rows)) is not None
+            }
+        result.append(row)
 
     return result, (*[c for c in columns if c.key in group_by], *pivot_columns), matched
 
@@ -1182,14 +1196,16 @@ def table_view(
     ):
         sort = ({"key": "loss", "order": "desc"},)
     rows.sort(key=lambda row: row["id"])
-    keys = {column.key for column in columns}
+    by_key = {column.key: column for column in columns}
     for item in reversed(sort):
         key, order = item["key"], item.get("order", "asc")
-        if key not in keys or order not in ("asc", "desc"):
+        if key not in by_key or order not in ("asc", "desc"):
             raise ValueError("Choose a visible column and asc or desc sort")
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
-        if key in {"weight", "hit"}:
-            rows.sort(key=lambda row: row.get("weight_kind", ""))
+        if key in _WEIGHT_COLUMNS:
+            rows.sort(key=lambda row: row.get("weight_kind") or "")
+        elif by_key[key].pivot is not None and value in _WEIGHT_COLUMNS:
+            rows.sort(key=lambda row: row.get("weight_kinds", {}).get(key, ""))
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
     if format == "csv":
         return _csv(rows, columns, raw_rows, value)
