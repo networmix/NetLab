@@ -363,9 +363,9 @@ def test_lengths_of_overlapping_chains_are_met_together(between, left, right):
         ("attrs: {}", "length: 600", "length: 400,", 4 / 3, 4),
         ("attrs: {}", "length: 400", "length: 600,", 1.6, 3.2),
         ("attrs: {}", "delay: 6, delay_per_length: 0.01", "", 4 / 3, 4),
-        # The measured parts, 200 and 400 km, follow the holder in proportion.
-        ("length: 400", "length: 400", "", 16 / 15, 3.2),
-        ("length: 400", "length: 900", "", 1.6, 4.8),
+        # Parts of 200 and 400 km contradict the holder, so they share its length.
+        ("length: 400", "length: 400", "", 1.6, 3.2),
+        ("length: 400", "length: 900", "", 2.4, 4.8),
     ],
 )
 def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
@@ -382,6 +382,52 @@ def test_a_holder_comes_before_what_is_inside(between, xy, holder, chain, x, y):
     assert places["x"].point == pytest.approx((0, x))
     assert places["y"].point == pytest.approx((0, y))
     assert {place.source for place in places.values()} == {"estimated"}
+
+
+@pytest.mark.parametrize("name", ["cy", "zy"])
+def test_lengths_that_contradict_each_other_are_left_out_together(between, name):
+    # 600 and 700 km between the same places: neither counts under any name.
+    _, places = _places(
+        between(
+            "ax: {ends: [a, x], length: 300}",
+            "xy: {ends: [x, y]}",
+            "yb: {ends: [y, b]}",
+            "one: {ends: [x, b], segments: [xy, yb], length: 600}",
+            f"{name}: {{ends: [x, b], segments: [xy, yb], length: 700}}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 8 / 3))
+    assert places["y"].point == pytest.approx((0, 16 / 3))
+    assert places["y"].source == "estimated"
+
+
+def test_parts_without_a_delay_share_the_length_around_them(between):
+    none = "delay: 0, delay_per_length: 1"
+    _, places = _places(
+        between(
+            f"ax: {{ends: [a, x], {none}}}",
+            f"xy: {{ends: [x, y], {none}}}",
+            "yb: {ends: [y, b], length: 600}",
+            "ay: {ends: [a, y], segments: [ax, xy], length: 600}",
+        )
+    )
+    assert places["x"].point == pytest.approx((0, 2))
+    assert places["y"].point == pytest.approx((0, 4))
+
+
+def test_an_element_that_holds_several_chains_follows_none_of_them(between):
+    elements = (
+        "ax: {ends: [a, x], length: 200}",
+        "xb: {ends: [x, b], length: 600}",
+        "ay: {ends: [a, y], length: 600}",
+        "yb: {ends: [y, b], length: 200}",
+    )
+    held = "c: {segments: [/ax, /xb]}, d: {segments: [/ay, /yb]}"
+    geography, places = _places(
+        between(*elements, f"ab: {{ends: [a, b], physical: {{{held}}}}}")
+    )
+    assert geography.course("ab") == [("ab", "a", "b")]
+    assert places["x"].point == pytest.approx((0, 2))
 
 
 @pytest.mark.parametrize("spur", [1, 10000])

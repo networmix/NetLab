@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import acos, asin, atan2, cos, degrees, hypot, radians, sin, sqrt
 
 import numpy as np
-from scipy.optimize import nnls
+from scipy.optimize import lsq_linear, nnls
 
 EARTH_KM = 6371.0088
 SHORTEST = 1e-6
@@ -95,9 +95,14 @@ class Rule:
         inside = [
             at
             for at in self.elements
-            if self.items[at].get("segments") and outer in self._outward(at)
+            if self.items[at].get("segments")
+            and outer in self._outward(at)
+            and not any(
+                self.items[around].get("segments")
+                for around in list(self._outward(at))[1:]
+            )
         ]
-        return inside[0] if inside else outer
+        return inside[0] if len(inside) == 1 else outer
 
     def lines_of(self, chain):
         """Unfold a chain into the elements that have no segments."""
@@ -157,98 +162,165 @@ class Rule:
         }
         self.lines = [at for at in courses if at not in chains]
         paths = {at: frozenset([at]) for at in self.lines} | chains
-        self.length = dict.fromkeys(self.lines, 0.0)
-        self.met = []
         said = {at: self._said(at) for at in courses}
-        for at, path in paths.items():
-            same = [said[other] for other in paths if paths[other] == path]
-            said[at] = min((found for found in same if found), default=None)
+        # What is met: the courses that say it, with their paths and lengths.
+        self.met = {}
         for rank in 0, 1:
             self._meet(
-                (paths[at], found[1])
-                for at, found in said.items()
-                if found and found[0] == rank
+                {
+                    at: (paths[at], found[1])
+                    for at, found in said.items()
+                    if found and found[0] == rank
+                },
+                chains,
             )
         ways = {at: self._straight(at) for at in courses if said[at] is None}
         ways = {at: way for at, way in ways.items() if way is not None}
-        said |= {at: (2, way) for at, way in ways.items() if at not in chains}
-        self._meet((paths[at], way) for at, way in ways.items() if at not in chains)
-        known = self._settled(said)
         self._meet(
-            [
-                (paths[at], way)
+            {at: (paths[at], way) for at, way in ways.items() if at not in chains},
+            chains,
+        )
+        known = self._settled()
+        self._meet(
+            {
+                at: (paths[at], way)
                 for at, way in ways.items()
                 if at in chains
                 and not paths[at] <= known.keys()
                 and way > sum(known[line] for line in paths[at] & known.keys())
-            ]
+            },
+            chains,
         )
-        known = self._settled(said)
-        opened = [at for at in self.lines if said[at] is None]
-        if opened:
-            usual = self._usual(known, [(paths[at], said[at]) for at in chains])
-            rows = [frozenset([at]) for at in opened]
-            self._nearest(rows, [usual] * len(rows), [1.0] * len(rows))
-        return self.length
+        known = self._settled()
+        if len(known) == len(self.lines):
+            return known
+        usual = self._usual(known, [(paths[at], said[at]) for at in chains])
+        return self._nearest(usual) | known
 
-    def _meet(self, measures):
-        """Meet lengths, those of a path before those of paths inside it."""
-        measures = list(dict(measures).items())
+    def _meet(self, measures, chains):
+        """Meet lengths, those of a chain before those of what it leads through."""
 
-        def level(path):
+        def holds(outer, inner):
+            if outer not in chains:
+                return False
+            a, b = measures[outer][0], measures[inner][0]
+            return a > b or (inner not in chains and a >= b)
+
+        def level(at):
             return max(
-                (1 + level(other) for other, _ in measures if other > path), default=0
+                (1 + level(other) for other in measures if holds(other, at)), default=0
             )
 
-        levels = [level(path) for path, _ in measures]
-        for depth in sorted(set(levels)):
-            now = [m for m, at in zip(measures, levels, strict=True) if at == depth]
-            rows, goals = [path for path, _ in now], [length for _, length in now]
-            self._nearest(rows, goals, [1 / max(goal, SHORTEST) for goal in goals])
+        levels = {at: level(at) for at in measures}
+        for depth in sorted(set(levels.values())):
+            now = {at: measures[at] for at in measures if levels[at] == depth}
+            for at in self._contradictory(now):
+                del now[at]
+            for at in [at for at in now if not self._possible([now[at]])]:
+                del now[at]
+            for group in self._tied(now):
+                if not self._possible([now[at] for at in group]):
+                    for at in group:
+                        del now[at]
+            self.met |= now
 
-    def _row(self, path):
-        return [float(at in path) for at in self.lines]
+    def _rows(self, measures):
+        """Each measure as a row: which elements it adds up, and to what."""
+        size = max((length for _, length in self.met.values()), default=0)
+        size = max([size, *(length for _, length in measures), SHORTEST])
+        return np.array(
+            [
+                [*(float(at in path) for at in self.lines), length / size]
+                for path, length in measures
+            ]
+        ).reshape(-1, len(self.lines) + 1)
 
-    def _nearest(self, paths, goals, weights):
-        """Least squares without negative lengths, with all that is met kept so."""
-        rows = np.array([self._row(path) for path in paths])
-        root = np.sqrt(weights) / np.sqrt(max(weights))
-        goals = np.array(goals)
+    def _contradictory(self, now):
+        """The measures that some smallest contradiction needs.
+
+        The combinations of rows fall apart into independent blocks, and the
+        projection onto them shows the blocks. One row says that nothing is one.
+        """
+        if not now:
+            return []
+        impossible = [[0.0] * len(self.lines) + [1.0]]
+        rows = np.vstack([self._rows(now.values()), impossible])
         if self.met:
-            kept = np.array([self._row(path) for path in self.met])
-            totals = kept @ np.array([self.length[at] for at in self.lines])
-            rows = np.vstack([kept * 1e6, rows * root[:, None]])
-            goals = np.concatenate([totals * 1e6, goals * root])
-        else:
-            rows, goals = rows * root[:, None], goals * root
-        size = max(goals.max(), 1.0)
-        found, _ = nnls(rows, goals / size, maxiter=10000)
-        self.length = dict(zip(self.lines, (found * size).tolist(), strict=True))
-        self.met += paths
+            # What is met holds, so only what it leaves open counts.
+            both = self._rows([*self.met.values(), *now.values()])
+            before = both[: len(self.met)]
+            rows = np.vstack([both[len(self.met) :], impossible])
+            _, sizes, across = np.linalg.svd(before)
+            rows = rows @ across[(sizes > 1e-9).sum() :].T
+        zero = np.abs(rows).max(axis=1, initial=0) < 1e-9
+        rows[zero] = 0
+        turned, sizes, _ = np.linalg.svd(rows, full_matrices=False)
+        turned = turned[:, sizes > 1e-9]
+        ties = np.abs(turned @ turned.T) > 1e-9
+        tied = np.zeros(len(rows), dtype=bool)
+        tied[-1] = True
+        while (more := ties[tied].any(axis=0) | tied).sum() > tied.sum():
+            tied = more
+        return [at for at, one in zip(now, tied, strict=False) if one]
 
-    def _settled(self, said):
+    def _possible(self, measures):
+        """Whether lengths of zero or more agree with these and all that is met."""
+        rows = self._rows([*self.met.values(), *measures])
+        return nnls(rows[:, :-1], rows[:, -1], maxiter=10000)[1] < 1e-8
+
+    def _tied(self, now):
+        """Groups of measures that share elements, through what is met too."""
+        groups = []
+        for at, (path, _) in [*self.met.items(), *now.items()]:
+            touching = [group for group in groups if group[1] & path]
+            groups = [group for group in groups if not group[1] & path]
+            groups.append(
+                (
+                    {at}.union(*(names for names, _ in touching)),
+                    path.union(*(elements for _, elements in touching)),
+                )
+            )
+        return [[at for at in now if at in names] for names, _ in groups]
+
+    def _settled(self):
         """The lengths that follow from what is met.
 
-        Elements without a length that everything met treats alike share equally.
+        Elements that everything met treats alike share equally.
         """
         if not self.met:
             return {}
-        rows = np.array([self._row(path) for path in self.met])
-        follows = np.linalg.pinv(rows, rcond=1e-10) @ rows
+        rows = self._rows(self.met.values())
+        size = max(max(length for _, length in self.met.values()), SHORTEST)
+        back = np.linalg.pinv(rows[:, :-1], rcond=1e-10)
+        follows, some = back @ rows[:, :-1], back @ rows[:, -1] * size
         found = {}
         for at in self.lines:
-            alike = {at}
-            if said[at] is None:
-                alike = {
-                    line
-                    for line in self.lines
-                    if said[line] is None
-                    and all((at in path) == (line in path) for path in self.met)
-                }
-            row = np.array(self._row(alike))
+            alike = [
+                line
+                for line in self.lines
+                if all((at in path) == (line in path) for path, _ in self.met.values())
+            ]
+            row = np.array([float(line in alike) for line in self.lines])
             if np.abs(row @ follows - row).max() < 1e-8:
-                found[at] = sum(self.length[line] for line in alike) / len(alike)
+                found[at] = row @ some / len(alike)
         return found
+
+    def _nearest(self, usual):
+        """The lengths nearest to the usual one that agree with what is met."""
+        found = np.full(len(self.lines), usual)
+        if self.met:
+            size = max(usual, *(length for _, length in self.met.values()))
+            rows = self._rows(self.met.values())
+            goals = [length / size for _, length in self.met.values()]
+            found = lsq_linear(
+                np.vstack([rows[:, :-1] * 1e6, np.eye(len(self.lines))]),
+                np.concatenate([np.array(goals) * 1e6, found / size]),
+                bounds=(0, np.inf),
+                method="bvls",
+                tol=1e-15,
+            ).x
+            found = found * size
+        return dict(zip(self.lines, found.tolist(), strict=True))
 
     def _usual(self, known, chains):
         """The mean length on the ways between known places."""

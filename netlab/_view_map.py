@@ -97,18 +97,20 @@ class Geography:
         """The element whose course each element follows.
 
         What an element holds lies inside it, so both follow one course: that
-        of the nearest chain around, or of the first chain inside.
+        of the nearest chain around, or of the only chain inside.
         """
         physical, around = self._physical, self._around
-        inner: dict[str, str] = {}
+        held: dict[str, list[str]] = {}
         for address, item in physical.items():
-            if not item.segments or item.holder not in around:
-                continue
-            outer = around[item.holder]
-            if physical[outer].segments or outer in inner:
-                continue
-            # A chain that leads through the element itself does not unfold it.
-            pending, passed = [address], {address}
+            if item.segments and item.holder in around:
+                outer = around[item.holder]
+                if not physical[outer].segments:
+                    held.setdefault(outer, []).append(address)
+        inner = {outer: chains[0] for outer, chains in held.items() if len(chains) == 1}
+
+        def returns(outer: str) -> bool:
+            """Whether the chain in an element leads through the element itself."""
+            pending, passed = [inner[outer]], {inner[outer]}
             while pending:
                 for segment in physical[pending.pop()].segments or ():
                     follows = around[segment]
@@ -116,11 +118,15 @@ class Geography:
                     if follows not in passed:
                         passed.add(follows)
                         pending.append(follows)
-            if outer not in passed:
-                inner[outer] = address
-        if not inner:
-            return around
-        return {address: inner.get(outer, outer) for address, outer in around.items()}
+                    if around[segment] == outer:
+                        return True
+            return False
+
+        turning = {outer for outer in inner if returns(outer)}
+        return {
+            address: outer if outer in turning else inner.get(outer, outer)
+            for address, outer in around.items()
+        }
 
     def carrier(self, address: str) -> str:
         """The element whose course an element follows."""
@@ -166,7 +172,7 @@ class Geography:
         )
         return any(self._joins(end, b) for end in a)
 
-    def _stated_lengths(self, elements: Iterable[str]) -> dict[str, float]:
+    def _stated_lengths(self, elements: Iterable[str]) -> dict[str, Fraction]:
         """Read the length of each element that states one itself.
 
         Others have that of their holder or the sum of their segments. A chain
@@ -192,16 +198,18 @@ class Geography:
             else:
                 stated = False
             if stated:
-                found[address] = float(item.length.amount)
+                found[address] = item.length.amount
         return found
 
-    def _delayed(self, elements: Iterable[str]) -> dict[str, float]:
+    def _delayed(self, elements: Iterable[str]) -> dict[str, Fraction]:
         """Read lengths from stated delays where the medium has a coefficient."""
         from netlab_model import State
 
         table = cast("_WireTable", self._base.wires).model.physical
         delays, rates = table.column("delay"), table.column("delay_per_length")
-        found = {}
+        found: dict[str, Fraction] = {}
+        if not any(state == State.STATED for state in set(delays.state)):
+            return found
         for address in elements:
             (row,) = table.rows((address,))
             if delays.state[row] != State.STATED:
@@ -210,9 +218,10 @@ class Geography:
             while at is not None:
                 (source,) = table.rows((at,))
                 if rates.state[source] == State.STATED:
-                    rate = float(cast(Any, rates.value_at(source)))
+                    rate = Fraction(cast(Any, rates.value_at(source)))
                     if rate:
-                        found[address] = float(cast(Any, delays.value_at(row))) / rate
+                        delay = Fraction(cast(Any, delays.value_at(row)))
+                        found[address] = delay / rate
                     break
                 at = self._physical[at].holder
         return found
@@ -236,7 +245,7 @@ class Geography:
             address = holder
 
     def _measured(
-        self, courses: Iterable[str], *ranks: Mapping[str, float]
+        self, courses: Iterable[str], *ranks: Mapping[str, Fraction]
     ) -> dict[str, Known]:
         """Read the length of each course from the first rank that has one.
 
@@ -246,7 +255,7 @@ class Geography:
         found: dict[str, Known] = {}
         held = self._held
         for rank, stated in enumerate(ranks):
-            inside: dict[str, float] = {}
+            inside: dict[str, Fraction] = {}
             for address, length in stated.items():
                 if address in held and any(
                     at in stated for at in self._holders(address)
@@ -273,7 +282,7 @@ class Geography:
         self._unit_km = 0.001 if getattr(units.length, "value", "km") == "m" else 1.0
         elements = [at for at, item in physical.items() if item.ends is not None]
         stated = self._stated_lengths(elements)
-        delayed = self._delayed(at for at in elements if physical[at].length is None)
+        delayed = self._delayed(elements)
         courses = [at for at in elements if self._courses[at] == at]
         measured = self._measured(courses, stated, delayed)
         lines = {at: measured.get(at) for at in courses if not physical[at].segments}
@@ -287,7 +296,9 @@ class Geography:
             if physical[address].segments and address not in own:
                 known = [lines[piece] for piece in self._pieces(address)]
                 if None not in known:
-                    own[address] = sum(cast(Known, piece).length for piece in known)
+                    own[address] = sum(
+                        (cast(Known, piece).length for piece in known), Fraction(0)
+                    )
         self._find_conflicts(own)
 
         located: dict[str, Point] = {}
@@ -316,7 +327,7 @@ class Geography:
             if known:
                 return sum(known) / len(known)
             totals = [
-                (chain.known.length, len(chain.elements))
+                (float(chain.known.length), len(chain.elements))
                 for chain in chains
                 if chain.known and not aside.issuperset(chain.elements)
             ]
@@ -331,22 +342,23 @@ class Geography:
         ]
         self._estimates = estimate(located, edges)
 
-    def _straight(self, address: str) -> float | None:
+    def _straight(self, address: str) -> Fraction | None:
         """The straight way between the ends of an element, if both have coordinates."""
         ends = cast("tuple[str, str]", self._physical[address].ends)
         a, b = (self._attributes.places[end] for end in ends)
         if a is None or b is None:
             return None
-        return distance_km(a[:2], b[:2]) / self._unit_km
+        return Fraction(distance_km(a[:2], b[:2]) / self._unit_km)
 
-    def _find_conflicts(self, lengths: Mapping[str, float]) -> None:
+    def _find_conflicts(self, lengths: Mapping[str, Fraction]) -> None:
         """List elements shorter than the distance between their known ends."""
         for address, amount in lengths.items():
             holder = self._physical[address].holder
             if holder is not None and lengths.get(holder) == amount:
                 continue
             way = self._straight(address)
-            length, straight = amount * self._unit_km, (way or 0) * self._unit_km
+            length = float(amount) * self._unit_km
+            straight = float(way or 0) * self._unit_km
             if straight > length * _TOLERANCE + _CLOSE_KM:
                 self.conflicts.append(
                     {

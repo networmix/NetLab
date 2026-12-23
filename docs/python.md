@@ -541,23 +541,29 @@ A place without coordinates is estimated from the elements that lead to it:
 - **Place**: it stands with the outermost place around it that is an end of an
   element, or at the coordinates of a place around it.
 - **Course**: an element, what holds it and what it holds follow one course,
-  that of the nearest chain (`segments`) around it, or else of the first chain
-  inside. A chain unfolds through the chains in it.
+  that of the nearest chain (`segments`) around it, or else of the only chain
+  inside; an element that holds several follows none of them. A chain unfolds
+  through the chains in it.
 - **Length of a course**: the outermost element that states a length says it, or
   else the shortest length stated inside. Only where no element of a course
   states one, `delay` divided by `delay_per_length` counts, in the same order.
 - **Measured lengths**: a length says how far apart two points of a chain are.
-  All of them are met together, so what follows from their sums and differences
-  is exact, in whatever order or nesting they are written.
-- **Disagreement**: a stated length comes before one from a delay, and a longer
-  chain, like a holder, before what it leads through. The lengths inside then
-  stretch or shrink in proportion. Chains that only overlap give way to one
-  another. The place is still `estimated`.
+  All of them hold together, so what follows from their sums and differences is
+  exact, in whatever order or nesting they are written.
+- **Order**: a stated length comes before one from a delay, and a longer chain,
+  like a holder, before what it leads through.
+- **Contradiction**: a length is left out if those before it rule it out, or
+  would leave a length below zero. If lengths of the same standing contradict
+  each other, all that take part are left out. If they only leave a length below
+  zero together, so are all that share elements with them. An element without
+  its own length has a share of the remainder, and its place is `estimated`.
 - **No length**: an element between two places with coordinates is as long as the
   straight way. So is a chain, if this is longer than what is known in it.
-- **Remainder**: what is still open is as near to the usual length as the chains
-  allow, so elements that share a remainder get equal parts. The usual length is
-  the mean of those known on the ways between places with coordinates.
+- **Remainder**: elements that share a remainder get equal parts. Where chains
+  overlap and none of their lengths follows, sums alone do not say which point
+  comes first. The lengths are then as near to the usual one as the sums allow
+  and never below zero. The usual length is the mean of those known on the ways
+  between places with coordinates.
 - **Way**: a point on a way between two known places stands at its share of the
   length along the great circle.
 - **Fork**: of several ways between the same two points the shortest counts. A
