@@ -125,7 +125,7 @@ export function mount(outlet, context) {
   }
 
   function describe() {
-    const { title, variant, seed, cases, statement: said, same_loss: alike, ref } = facts;
+    const { title, variant_label: variant, seed, cases, statement: said, same_loss: alike, ref } = facts;
     const path = [variant, seed == null ? undefined : `seed ${seed}`].filter(part => part != null).join(" · ");
     context.crumbs({ text: title, href: context.link("study", { selection: { question: ref.question } }) }, ...(path ? [path] : []),
       facts.label);
