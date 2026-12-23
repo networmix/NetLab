@@ -19,6 +19,10 @@ const running = new Set(["running", "cancelling"]);
 const rowPath = /^\/rows\/[\w-]+$/;
 // Reads whose refusal means the shown project may be out of date. Refused commands keep their own diagnostics.
 const reads = /^\/(?:project|source|input|cases?|sites|objects|facts|time|rows\/[\w-]+)$/;
+// Reads of a checked record or of the exact accepted draft. What they return does not depend on later actions, so
+// only the reader ends them, through its signal.
+const evidencePath = /^\/(?:cases?|sites|objects|facts|time|focus|preview\/(?:objects|facts)|rows\/[\w-]+)$/;
+const readsEvidence = (path, body) => evidencePath.test(path) || path === "/preview" && Boolean(body.focus);
 const superseded = () => Object.assign(new Error("A later action replaced this request."), { superseded: true });
 // Open, save and job start already refresh project state on success.
 const verificationPaths = new Map([
@@ -51,7 +55,7 @@ export function createWorkspace(root, views, transport) {
   let projectOpen;
   let projectRoot;
   let project;
-  // Each accepted command takes the next number; a reply to an older number is not applied.
+  // Each accepted command takes the next number; a reply to an older number is not applied, except to a read of evidence.
   let epoch = 0;
   let opening = false;
   let foreign = false;
@@ -153,17 +157,18 @@ export function createWorkspace(root, views, transport) {
     return opening ? epoch : ++epoch;
   }
 
-  // Every request takes this path: a reply to an older command is not applied, and a lost reply or a
+  // Every request takes this path: a reply to an older command is not applied unless it is evidence, and a lost reply or a
   // refused read shows the banner and reads the project once.
   async function call(path, body, options) {
     const number = epoch;
     const { location, plan } = project ?? {};
+    const evidence = readsEvidence(path, body);
     const verifies = rowPath.test(path) || verificationPaths.has(path);
     let response;
     try {
       response = await transport.request(path, body, options);
     } catch (error) {
-      if (number !== epoch) throw superseded();
+      if (number !== epoch) throw evidence ? error : superseded();
       // No reply arrived: the server may still have carried out the request.
       const dropped = !error.status && error.name !== "AbortError";
       if (dropped || error.status < 500 && reads.test(path)) {
@@ -176,7 +181,7 @@ export function createWorkspace(root, views, transport) {
       throw error;
     }
     if (verifies && verificationPaths.get(path) !== false) await syncPlanStatus(number, location, plan);
-    if (number !== epoch) throw superseded();
+    if (number !== epoch && !evidence) throw superseded();
     return response;
   }
 

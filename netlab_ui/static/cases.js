@@ -276,18 +276,6 @@ function objectCaption(item, counts) {
   };
 }
 
-// Repeats a background read that another action overtook, for as long as its result is wanted.
-async function whileWanted(wanted, read) {
-  while (wanted()) {
-    try {
-      return await read();
-    } catch (error) {
-      if (!error.superseded) throw error;
-    }
-  }
-  return undefined;
-}
-
 export function mount(root, context) {
   const { rail, content, result, diagrams, inspector } = createCaseLayout(root);
   const focusPanel = element("section", { class: "case-focus", "aria-label": "Case focus", hidden: "" });
@@ -312,12 +300,9 @@ export function mount(root, context) {
   });
   const siteMap = createSiteMap({
     signal: context.signal,
-    read: ({ question, offset }, withMap, signal) => {
-      const opening = row;
-      return whileWanted(() => !signal.aborted && row === opening, () => context.request("/sites", {
-        row_id: rowId, question, case_index: offset, with_map: withMap,
-      }, { signal, opening }));
-    },
+    read: ({ question, offset }, withMap, signal) => context.request("/sites", {
+      row_id: rowId, question, case_index: offset, with_map: withMap,
+    }, { signal, opening: row }),
     onSelect: (ref, trigger) => {
       cancelCasePage();
       selectObject(refKey(ref), trigger);
@@ -1122,7 +1107,7 @@ export function mount(root, context) {
     const question = outcome, opening = row;
     const current = () => !operation.signal.aborted && row === opening && outcome === question;
     try {
-      const page = await whileWanted(current, () => readCases(opening, question.name, options, operation.signal));
+      const page = await readCases(opening, question.name, options, operation.signal);
       if (!current()) return;
       casePage = page;
       casePageError = null;
@@ -1145,9 +1130,8 @@ export function mount(root, context) {
     casePageError = null;
     const { signal } = operation;
     const current = () => !signal.aborted && casePageRequest === operation && row === opening && outcome === question;
-    const read = () => readCases(opening, question.name, options, signal);
     try {
-      const page = await (child ? whileWanted(current, read) : read());
+      const page = await readCases(opening, question.name, options, signal);
       if (!current()) return;
       const chosen = options.case_index == null ? page.items[0]
         : page.items.find(item => item.ref.offset === options.case_index);
@@ -1178,6 +1162,7 @@ export function mount(root, context) {
     picker.addEventListener("change", () => {
       context.command();
       cancelCasePage();
+      focusController.cancel();
       caseOrder = picker.value;
       listCases();
     });
