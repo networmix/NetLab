@@ -21,10 +21,17 @@ from ._screen_data import (
     demand_address,
     demand_units,
 )
+from ._screen_groups import (
+    attribution_weights,
+    caption,
+    cause_label,
+    combination_groups,
+)
 from ._screen_study import (
     OPERATORS,
     ScreenConflict,
     ScreenStudy,
+    _group_facts,
     _key,
     screen_title,
     variant_label,
@@ -97,6 +104,7 @@ _DIMENSIONS = (
     Column("case", "Case", groupable=False),
     Column("affected", "Affected elements", groupable=False),
 )
+_FAILURE_GROUP = Column("failure_group", "Failure group")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _METRICS = tuple(
     Column(key, label, "metric", "max" if key == "p99" else "weighted_mean")
@@ -174,6 +182,7 @@ def _parse_filters(
         healthy={"label": "Healthy"},
         failure_kinds={"label": "Failure"},
         weight_kind={"label": "Weight type"},
+        failure_group_alone={"label": "Failure group alone"},
     )
     operators = [
         ("<=", "le"),
@@ -289,6 +298,20 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
     if key not in row:
         return False
     actual = row[key]
+    if key == "failure_group":
+        if op == "contains":
+            return isinstance(expected, str) and any(
+                expected.casefold() in label.casefold()
+                for label in row["_failure_groups"].values()
+            )
+        if op not in {"eq", "ne"}:
+            raise ValueError("Choose =, ≠ or a substring for a failure group")
+        has_group = (
+            expected in row["_failure_groups"]
+            if isinstance(expected, str)
+            else (expected is None and not row["_failure_groups"])
+        )
+        return has_group if op == "eq" else not has_group
     if op == "contains":
         return (
             isinstance(actual, str)
@@ -319,7 +342,8 @@ def _special_filters(filters: Sequence[Object]) -> bool:
     return any(
         "any" in item
         and _special_filters(item["any"])
-        or item.get("key") in {"kind", "failure_kinds"}
+        or item.get("key")
+        in {"kind", "failure_kinds", "failure_group", "failure_group_alone"}
         for item in filters
     )
 
@@ -338,7 +362,12 @@ def _affected(causes: Sequence[Object]) -> list[str]:
 
 
 def _base_rows(
-    study: ScreenStudy, selection: Object, table: str, *, split: bool
+    study: ScreenStudy,
+    selection: Object,
+    table: str,
+    *,
+    split: bool,
+    grouped_failures: bool,
 ) -> Iterable[Object]:
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
@@ -389,20 +418,35 @@ def _base_rows(
         if not split:
             yield base
             continue
-        if observation.cause_weights is None:
+        if grouped_failures:
+            base.update(
+                failure_group=None, _failure_groups={}, failure_group_alone=None
+            )
+        weights = attribution_weights(observation)
+        if weights is None:
             yield {**base, "kind": "Cause not recorded", "failure_kinds": None}
             continue
-        if not observation.cause_weights:
+        if not weights:
             yield {**base, "failure_kinds": []}
             continue
-        for indices, weight in observation.cause_weights:
+        for indices, weight in weights:
             causes = [observation.causes[index] for index in indices]
             kinds = sorted({cause["failure"] for cause in causes})
+            group_fields: Object = {}
+            if grouped_failures:
+                combination = combination_groups(observation, indices)
+                group_fields = {
+                    "_failure_groups": {
+                        key: cause_label(cause) for key, cause in combination.items()
+                    },
+                    "failure_group_alone": len(combination) == 1
+                    if combination
+                    else None,
+                }
             yield {
                 **base,
-                "id": _key([*address, indices])
-                if len(observation.cause_weights) > 1
-                else row_id,
+                **group_fields,
+                "id": _key([*address, indices]) if len(weights) > 1 else row_id,
                 "failure_kinds": kinds,
                 "kind": " + ".join(kinds) or "No failure",
                 "affected": _affected(causes),
@@ -672,7 +716,7 @@ def _wire(row: Mapping[str, Any]) -> Object:
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key != "_has_loads"
+        if key not in {"_has_loads", "_failure_groups", "failure_group_alone"}
     }
     if "variant" in row:
         result["variant_label"] = variant_label(row["variant"])
@@ -704,6 +748,7 @@ def _aggregate(
     run_dimensions = dimensions - {
         "demand",
         "kind",
+        "failure_group",
         "case",
         "link",
         "scope",
@@ -725,6 +770,11 @@ def _aggregate(
         values = {field: group[0].get(field) for field in group_by}
         return {
             **values,
+            **(
+                {"failure_group_label": group[0].get("failure_group_label")}
+                if "failure_group" in group_by
+                else {}
+            ),
             "id": key,
             "table_query": {
                 **query,
@@ -759,6 +809,11 @@ def _aggregate(
             matched,
         )
     categories = {_key(row.get(pivot)): row.get(pivot) for row in rows}
+    labels = (
+        {row.get("failure_group"): row.get("failure_group_label") for row in rows}
+        if pivot == "failure_group"
+        else {}
+    )
     metric = next(
         (col for col in columns if col.kind == "metric" and col.key == value), None
     )
@@ -767,7 +822,7 @@ def _aggregate(
     pivot_columns = [
         Column(
             f"{metric.key}:{key}",
-            f"{metric.label} · {variant_label(category)}",
+            f"{metric.label} · {labels.get(category) or variant_label(category)}",
             "metric",
             metric.aggregate,
             metric.display or DISPLAY.get(metric.key, "number"),
@@ -934,6 +989,22 @@ def table_view(
     if format not in {"json", "csv"}:
         raise ValueError("Use JSON or CSV table format")
     columns = _COLUMNS[table]
+    failure_dimensions = {*group_by, pivot}
+
+    def filter_keys(items: Sequence[Object]) -> set[str]:
+        return {
+            key
+            for item in items
+            for key in (
+                filter_keys(item["any"]) if "any" in item else {item.get("key")}
+            )
+            if isinstance(key, str)
+        }
+
+    group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
+    grouped_failures = "failure_group" in failure_dimensions or bool(group_filters)
+    if table in {"runs", "cases"}:
+        columns = (*columns, _FAILURE_GROUP)
     if axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
@@ -943,11 +1014,16 @@ def table_view(
         )
     split = (
         table == "cases"
+        or grouped_failures
         or "kind" in group_by
         or pivot == "kind"
         or _special_filters(filters)
     )
-    bases = list(_base_rows(study, selection, table, split=split))
+    bases = list(
+        _base_rows(
+            study, selection, table, split=split, grouped_failures=grouped_failures
+        )
+    )
     published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
@@ -986,7 +1062,7 @@ def table_view(
         from ._screen_cost import cost_rows
 
         sources = cost_rows(study, selection)
-    elif table == "runs":
+    elif table == "runs" and not grouped_failures:
         sources = _run_rows(bases, study, selection)
     else:
         sources = iter(bases)
@@ -999,6 +1075,17 @@ def table_view(
         columns = tuple(column for column in columns if column.key != "failed")
     available_columns = [column.view(raw_rows) for column in columns]
     filters = _parse_filters(filters, available_columns)
+    if not grouped_failures:
+        columns = tuple(column for column in columns if column.key != "failure_group")
+    if grouped_failures:
+        observations = [entry for _, _, _, entry in study.select(selection, axis)]
+        names = {
+            key: caption(group)
+            for key, group in _group_facts(study, observations).items()
+        }
+        for entry in raw_rows:
+            groups = entry["_failure_groups"]
+            groups.update({key: names.get(key, label) for key, label in groups.items()})
     metric_columns = {column.key for column in columns if column.kind == "metric"}
     post = [
         item
@@ -1018,6 +1105,30 @@ def table_view(
     )
     source_columns = columns
     matched = rows
+    exact_groups = {
+        item["value"]
+        for item in pre
+        if item.get("key") == "failure_group"
+        and item.get("op") == "eq"
+        and isinstance(item["value"], str)
+    }
+    if "failure_group" in failure_dimensions:
+        rows = [
+            {**entry, "failure_group": key, "failure_group_label": label}
+            for entry in rows
+            for key, label in (entry["_failure_groups"].items() or [(None, None)])
+            if not exact_groups or key in exact_groups
+        ]
+    elif len(exact_groups) == 1:
+        key = next(iter(exact_groups))
+        rows = [
+            {
+                **entry,
+                "failure_group": key,
+                "failure_group_label": entry["_failure_groups"][key],
+            }
+            for entry in rows
+        ]
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
     if load_ref is not None:
         query["load_ref"] = load_ref
@@ -1028,6 +1139,8 @@ def table_view(
         rows, columns, matched = _aggregate(
             rows, columns, group_by, pivot, value, measured_bases, query, post
         )
+        if "failure_group" in failure_dimensions:
+            matched = list({entry["id"]: entry for entry in matched}.values())
     elif (
         not sort
         and table == "runs"

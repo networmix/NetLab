@@ -2730,6 +2730,7 @@ def case_screen_view(
     ref: dict,
     load: Any,
     snapshot: str | None = None,
+    failure_group: str | None = None,
     **options: Any,
 ) -> dict:
     """Read one case from a checked study snapshot."""
@@ -2742,6 +2743,20 @@ def case_screen_view(
     )
     if row is None:
         raise ScreenConflict("The selected record changed")
+    context = None
+    if isinstance(failure_group, str):
+        observation = next(
+            (
+                entry
+                for entry in row.observations
+                if all(ref.get(key) == value for key, value in entry.ref.view().items())
+            ),
+            None,
+        )
+        if observation is not None:
+            context = dict(
+                group=row.failure_groups.get(failure_group), keys=observation.group_keys
+            )
     run = load(row.revision)
     result = record_case_view(
         run,
@@ -2750,6 +2765,8 @@ def case_screen_view(
         snapshot=study.snapshot,
         title=screen_title(study.report, ref["question"], study.expected),
         variant=study.variant(row, study.axis(None)),
+        failure_group=failure_group,
+        group_context=context,
         **options,
     )
     return {**result, "progress": study.progress}
