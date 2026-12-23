@@ -1914,7 +1914,8 @@ def grouped_failures(page: Page) -> None:
         re.compile(r"Denver – Topeka.*3 failed.*80.*20.*60.*100%.*of 80", re.DOTALL)
     )
     expect(groups.nth(1)).to_contain_text("Denver – Omaha")
-    expect(groups.nth(2)).to_contain_text("k1")
+    # One piece failed, and the row still says what fell.
+    expect(groups.nth(2)).to_contain_text("Omaha – Topeka")
     unfold = groups.nth(0).get_by_role("button", name="Denver – Topeka", exact=True)
     held: list[Route] = []
 
@@ -1932,6 +1933,8 @@ def grouped_failures(page: Page) -> None:
     expect(elements).to_contain_text("e2 · 300 km")
     # The elements are there before the whole group is read. Leaving gives up the reading.
     expect(involved).to_contain_text("Reading the whole group…")
+    banner = page.get_by_role("banner")
+    expect(banner.get_by_role("link", name="Edit study", exact=True)).to_be_visible()
     assert len(held) == 1, held
     with page.expect_event("requestfailed", lambda request: request == held[0].request):
         groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
