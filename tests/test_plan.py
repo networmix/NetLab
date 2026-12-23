@@ -211,6 +211,105 @@ def test_changed_source_refuses_old_plan_even_with_a_new_run(study):
         check_row(plan.rows[0], later["base"])
 
 
+def test_local_plan_reruns_only_rows_with_reproducible_models(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    declaration = nm.model_document(nm.read_model(source))
+    bad = nm.model_document(nm.read_model(source))
+    bad["demands"]["d"]["source"] = "ZZ"
+    jobs = [
+        ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}.run.json",
+            coordinates={"design": design},
+            workers=1,
+            **readings(REPORT),
+        )
+        for name, model, design in (
+            ("file", source, True),
+            ("inline", declaration, 1),
+            ("bad", bad, "bad"),
+        )
+    ]
+    batch = run_jobs(jobs, report=REPORT)
+    assert batch["bad"].status == "refused"
+    assert batch["bad"].duration > 0
+    rows = [
+        replace(row, output=tmp_path / f"again-{row.row}.run.json")
+        for row in batch.study.rows
+    ]
+    again = run_jobs(rows)
+    assert again["file"].status == "completed"
+    assert tuple(again["file"]) == tuple(batch["file"])
+    assert again["inline"].status == "refused"
+    assert "does not retain" in again["inline"].issues[0]["message"]
+    assert again["bad"].status == "refused"
+    assert "previously refused" in again["bad"].issues[0]["message"]
+
+    changed_settings = run_jobs(
+        [replace(rows[0], model=source, output=tmp_path / "new.run.json", max_rows=1)]
+    )
+    assert changed_settings["file"].status == "refused"
+    source.write_bytes(source.read_bytes().replace(b"rate: 10", b"rate: 9"))
+    assert "inputs have changed" in run_jobs(rows[:1])["file"].issues[0]["message"]
+    source.unlink()
+    assert "cannot read document" in run_jobs(rows[:1])["file"].issues[0]["message"]
+
+
+def test_named_model_is_checked_against_source_even_with_matching_plan_and_record(
+    study,
+):
+    from netlab.run_record import _content_digest
+
+    target, jobs, grants, batch, _ = study
+    source = jobs[1].model
+    original = source.read_bytes()
+    source.write_bytes(original.replace(b"rate: 7", b"rate: 3"))
+    other_jobs = [replace(job, output=Path(f"other-{job.output}")) for job in jobs]
+    other = run_jobs(other_jobs, report=REPORT, inputs=grants)
+    source.write_bytes(original)
+    data = json.loads(target.read_bytes())
+    record = json.loads(other_jobs[1].output.read_bytes())
+    record["provenance"]["input_files"] = json.loads(jobs[1].output.read_bytes())[
+        "provenance"
+    ]["input_files"]
+    record["content_sha256"] = _content_digest(record)
+    other_jobs[1].output.write_text(json.dumps(record))
+    data["rows"][1]["effective"] = other.study._study_plan_document["rows"][1][
+        "effective"
+    ]
+    data["receipts"]["repair"] = record["content_sha256"]
+    encoded = json.dumps(data).encode()
+    target.write_bytes(encoded)
+    plan = read_plan(target, inputs=grants, expected_sha256=sha256(encoded).hexdigest())
+    with pytest.raises(ValueError, match="another model than its planned row"):
+        compare(plan, {"base": batch["base"], "repair": read_run(other_jobs[1].output)})
+
+
+def test_compare_reads_each_named_source_once(study, monkeypatch):
+    from netlab.inputs import _Inputs
+
+    target, jobs, grants, _, _ = study
+    rows = [
+        replace(job, model=jobs[0].model, output=Path(f"shared-{job.output}"))
+        for job in jobs
+    ]
+    batch = run_jobs(rows, report=REPORT, inputs=grants)
+    digest = write_plan(target, batch.study)
+    reopened = read_plan(target, inputs=grants, expected_sha256=digest)
+    files = []
+    read = _Inputs.read
+
+    def track(binding, path):
+        files.append(path)
+        return read(binding, path)
+
+    monkeypatch.setattr(_Inputs, "read", track)
+    assert compare(reopened, batch)["claims"]["gain"]["estimate"] == 0
+    assert files == [jobs[0].model]
+
+
 def test_refused_row_keeps_frozen_inputs(tmp_path):
     left = tmp_path / "left.yaml"
     right = tmp_path / "right.yaml"
@@ -696,6 +795,10 @@ def _offer_from_file(model, *, rate):
     return nm.build_model(document)
 
 
+def _different_offer_from_file(model, *, rate):
+    return _offer_from_file(model, rate=int(rate) + 1)
+
+
 def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
     from netlab_topogen import Step
 
@@ -732,6 +835,31 @@ def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
     assert not plan.rows[0].recipe
     assert len(plan.rows[0].build_steps) == 1
     assert compare(plan, batch)["claims"]["gain"]["estimate"] == -3
+    rows = [
+        replace(row, output=tmp_path / f"again-{row.row}.run.json")
+        for row in batch.study.rows
+    ]
+    replay = run_jobs(
+        rows,
+        steps={"offer": Step(_offer_from_file, writes=("demands",), files=("rate",))},
+        inputs=grants,
+        report=report,
+    )
+    assert compare(replay.study, replay)["claims"]["gain"]["estimate"] == -3
+    changed = run_jobs(
+        rows,
+        steps={
+            "offer": Step(
+                _different_offer_from_file, writes=("demands",), files=("rate",)
+            )
+        },
+        inputs=grants,
+    )
+    assert all(
+        run.status == "refused"
+        and "differs from its study plan" in run.issues[0]["message"]
+        for run in changed.values()
+    )
     with pytest.raises(ValueError, match="repair.txt"):
         read_plan(target, inputs=grants[:-1])
     start.write_bytes(start.read_bytes() + b"\n# Changed start\n")

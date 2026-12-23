@@ -16,8 +16,9 @@ netlab run tests/data/models/timed_outage.yaml --question timed --output-dir bui
 ```
 
 ```text
-build/time/timed_outage.run.json
-timed: lost 4 Gb/s·s, stable from 3 s
+timed_outage
+  timed  lost 4 Gb/s·s, stable from 3 s
+  build/time/timed_outage.run.json
 ```
 
 The command writes `build/time/timed_outage.run.json` through the same job path
@@ -127,9 +128,10 @@ netlab run tests/data/models/timed_loads.yaml --question timed --loads \
 ```
 
 ```text
-build/time/timed_loads.run.json
-timed: lost 250 Gb/s·ms, stable from 50 ms
-  out B-D from B to D: 250 Gb/s·ms, down, priority 0
+timed_loads
+  timed  lost 250 Gb/s·ms, stable from 50 ms
+         out B-D from B to D: 250 Gb/s·ms, down, priority 0
+  build/time/timed_loads.run.json
 ```
 
 B kept sending 5 Gb/s to the failed link until its new route at 50 ms.
@@ -146,7 +148,8 @@ volume. The volumes of all rows add up to the lost volume in the line. After
 rounding, the printed numbers can miss that sum in the last digit. If the
 exact volumes do not add up, or the loads outgrew NetLab-Sim's limit of
 16 MiB, the command says that the places are unknown. Every selected model
-needs a `loss_over_time` question, and `--json` does not include the places.
+needs a `loss_over_time` question. With `--json`, the places are in the
+question's `summary`.
 
 `netlab ui RECORD` opens the same run in **Timeline** and shows the same
 rows under **Link load**. Choose a place to see the traffic of its link and
@@ -281,10 +284,11 @@ netlab run tests/data/models/bgp_fabric.yaml --loads --output-dir build/time
 ```
 
 ```text
-build/time/bgp_fabric.run.json
-timed: lost 1560 Gb/s·ms, stable from 52 ms
-  out up from spine[1] to leaf[65001]: 1350 Gb/s·ms, down, priority 0
-  in up from leaf[65002] to spine[1]: 210 Gb/s·ms, no_route, priority 0
+bgp_fabric
+  timed  lost 1560 Gb/s·ms, stable from 52 ms
+         out up from spine[1] to leaf[65001]: 1350 Gb/s·ms, down, priority 0
+         in up from leaf[65002] to spine[1]: 210 Gb/s·ms, no_route, priority 0
+  build/time/bgp_fabric.run.json
 ```
 
 Half of the 60 Gb/s goes through `spine[1]`. This router reports the failure

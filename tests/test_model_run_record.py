@@ -21,12 +21,11 @@ from ngraph.frontend import run
 import netlab
 from netlab import PublicationError, read_run
 from netlab.artifacts import fingerprint
-from netlab.cli import _answer_line
 from netlab.failure_law import Rate, build_failure_policies
 from netlab.jobs import ModelJob, _publish, _snapshots, run_jobs
 from netlab.metrics.model import WorstCase, max_scale_factor, scale_worst_case
 from netlab.results import _issue
-from tests.record_samples import with_wheel_identities
+from tests.record_samples import answer_text, with_wheel_identities
 from tests.test_failure_law import _STUB_MODES, _STUB_RATES, _stub
 from tests.test_jobs import _deliveries, _snap
 from tests.test_run_model import DIAMOND
@@ -482,10 +481,11 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
         "lose-d", [], 0, [], Fraction(3, 2), "resolution"
     )
     assert max_scale_factor(record, "most") == Fraction(3, 2)
-    assert _answer_line(record, "most") == (
-        "scale 3/2 (worst: case 0 under lose-d, no failure); "
-        "scale 3/2 under lose-d; scale 3/2 under lose-ab"
-    )
+    assert answer_text(record, "most") == [
+        "scale 1.5 (worst: case 0 under lose-d, no failure)",
+        "under lose-d: scale 1.5",
+        "under lose-ab: scale 1.5",
+    ]
 
 
 def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
@@ -521,10 +521,12 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
         "it has no largest scale",
     }
     # The study then sets no limit; the other study's healthy case is the worst.
-    assert _answer_line(record, "most") == (
-        "scale 3/2 (worst: case 0 under lose-ab, no failure); "
-        "every multiple fits under lose-d; scale 3/2 under lose-ab"
-    )
+    offset = len([c for c in record["most"].cases if c.study == "lose-d"])
+    assert answer_text(record, "most") == [
+        f"scale 1.5 (worst: case {offset} under lose-ab, no failure)",
+        "under lose-d: every multiple fits",
+        "under lose-ab: scale 1.5",
+    ]
 
 
 def test_diamond_search_finds_exact_healthy_bound_and_places_it():
@@ -1197,7 +1199,7 @@ def test_scale_links_reject_an_intact_answer_from_another_run(tmp_path):
         assert result["scaled"].cases[0].delivered["d"].amount == 10 * cap
         assert result["scaled"].q == result["most"].q
     assert batch["two"]["scaled"].q != batch["half"]["scaled"].q
-    assert _answer_line(batch["two"], "most") == "scale at least 2 (up_to)"
+    assert answer_text(batch["two"], "most") == ["scale at least 2 (up_to)"]
     assert batch["one"]["kept"].status == "answered"
     assert batch["two"]["kept"].status == "refused"
     originals = {job.row: json.loads(job.output.read_text()) for job in jobs}

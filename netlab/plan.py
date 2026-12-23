@@ -110,10 +110,19 @@ class StudyPlan:
         """Detached effective jobs in submission order, with bound inputs."""
         rows = []
         for job in deepcopy(self._jobs):
-            if job.model == {} and job._inputs is not None:
+            if job._inputs is not None:
                 binding = replace(
                     job._inputs, model_evidence=self._row_evidence(job.row)
                 )
+                stored = self._study_plan_document["rows"][self._positions[job.row]]
+                if self._destinations is not None and stored["steps"] is not None:
+                    authored = _read_job(stored["job"], binding)
+                    if isinstance(authored.model, Path) or isinstance(
+                        authored.recipe, Path
+                    ):
+                        binding = replace(
+                            binding, recipe_source=(authored.model, authored.recipe)
+                        )
                 job = replace(job, _inputs=binding)
             rows.append(job)
         return tuple(rows)
@@ -728,6 +737,7 @@ def _finish_study(
     preparation: _Preparation,
     effective: Sequence[ModelJob],
     receipts: Mapping[str, str],
+    refused: Collection[str],
 ) -> StudyPlan:
     names = tuple(preparation.rows)
     if tuple(job.row for job in effective) != names:
@@ -753,7 +763,11 @@ def _finish_study(
             originals.update(_authorize(submitted, row["files"], binding))
         destinations.append(binding.base / submitted.output)
         rows.append(row)
-        jobs.append(submitted)
+        jobs.append(
+            replace(submitted, _inputs=replace(binding, previously_refused=True))
+            if job.row in refused
+            else submitted
+        )
     return StudyPlan._checked(
         {
             "schema": _SCHEMA,

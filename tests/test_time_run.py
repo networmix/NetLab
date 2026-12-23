@@ -18,10 +18,9 @@ import yaml
 import netlab
 from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.cli import _show_jobs
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity, _read_time_settings, _time_settings
-from tests.record_samples import reusable, with_wheel_identities
+from tests.record_samples import answer_text, reusable, with_wheel_identities
 
 
 @pytest.fixture
@@ -63,8 +62,8 @@ def test_cli_refused_question_exits_one(two_nodes, tmp_path):
         timeout=30,
     )
     assert result.returncode == 1, result.stderr
-    assert result.stderr.startswith(
-        "missing-table: Write the address of one forwarding result. 'missing' names no result"
+    assert result.stderr.splitlines()[-1].startswith(
+        "refused: missing-table: Write the address of one forwarding result. 'missing' names no result"
     )
     record = json.loads((tmp_path / "refused.run.json").read_text())
     assert record["status"] == "completed"
@@ -932,8 +931,7 @@ def test_published_control_case_contains_only_outages_active_at_zero(sim, tmp_pa
     ] == [("outage_start", 2), ("outage_end", 3)]
 
 
-def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, capsys):
-    # The command checks the record before it reports success.
+def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_path):
     job = ModelJob(
         "outage",
         two_nodes,
@@ -943,9 +941,8 @@ def test_the_command_checks_a_row_of_time_questions(two_nodes, sim, tmp_path, ca
         time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
     batch = run_jobs((job,))
-    _show_jobs([job], batch, identify_rows=False)
-    line = "timed: lost 4 Gb/s·s, stable from 3 s"
-    assert capsys.readouterr() == (f"{job.output}\n{line}\n", "")
+    line = "lost 4 Gb/s·s, stable from 3 s"
+    assert answer_text(batch["outage"], "timed") == [line]
     record = json.loads(job.output.read_text())
     assert record["provenance"]["time_captures"]
     record["provenance"]["time_captures"] = []
@@ -1041,8 +1038,10 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
     path = tmp_path / "cli" / "one_link.run.json"
     assert cli_process.returncode == 0, cli_process.stderr
     assert cli_process.stdout.splitlines() == [
-        str(path),
-        "timed: lost 4 Gb/s·s, stable from 3 s",
+        "one_link",
+        "  static  healthy 2 Gb/s",
+        "  timed   lost 4 Gb/s·s, stable from 3 s",
+        f"  {path}",
     ]
     cli = json.loads(path.read_text())
     job = ModelJob("one_link", source, tmp_path / "python.json")

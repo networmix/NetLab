@@ -3,15 +3,18 @@
 A study runs one model per row and compares variants to a baseline. Use a
 [common failure law](failure_law.md) if the variants need to be compared on
 the same failure-rate scale. Describe each row with a `ModelJob` and
-coordinates such as `design` and `seed`. Call
+coordinates such as `design` and `seed`. To test claims, call
 `readings(report)` before building or running any rows. It checks the report
 and returns the reading options to pass to every job.
 Save each example as a Python script and run it so the spawned workers
 can import it.
 
-Name every metric and claim before running the rows. Records keep the metric
-versions they ran for. For a comparison you can reopen and pass to another
-client, submit a declared [study plan](study_plan.md).
+Name every claim and its metrics before running the rows, by passing the
+report to `run_jobs`. Its [study plan](study_plan.md) keeps what was declared,
+and you can save it, reopen it and pass it to another client. Records keep the
+metric versions they ran for. A metric chosen later can still be read from any
+record that holds its data. Without a plan, `compare` describes the rows and
+marks claims `post_hoc`.
 
 ```python
 from pathlib import Path
@@ -59,10 +62,11 @@ if __name__ == "__main__":
             )
             for capacity in (5, 10)
         ]
-        batch = run_jobs(rows)
+        batch = run_jobs(rows, report=report)
         reopened = read_run(rows[0].output)
-        check_row(batch.plan[0], reopened)
-        result = compare(batch.plan, batch, report=report)
+        check_row(rows[0], reopened)
+        assert batch.study is not None
+        result = compare(batch.study, batch)
         print(result["claims"]["more"]["estimate"])  # 2.0
 ```
 
@@ -127,14 +131,19 @@ Each metric has status `established` with a `value`, or
 `not established` with a `reason`. Metrics follow the report's order. What
 the run did not yield is not established, for example when a row timed out,
 a prerequisite was missing or a search reached only a lower bound.
-Independent metrics can still be established from a valid run. On a
-completed published run, `measure` requires the declared versions of the
-requested metrics and enough output evidence, including any exact capture
-instants requested. It allows extra readings and ignores the paired
-inference version. On a live `run` it can preview `delivered`,
-`alpha_star`, `bac` and `time_metrics` from available evidence without
-claiming versions. Missing publication-only evidence leaves the relevant
-metrics unavailable. Formal comparison and `check_row` require
+Independent metrics can still be established from a valid run.
+
+`measure` reads any completed record, including one from `netlab run` that
+named no metrics. A value whose metric version the run did not name carries
+`post_hoc: True`. Only data that the solver drops unless asked has to be requested
+before the run: the path costs of `latency_stretch`, and the outputs and time
+outputs that the report itself lists. Without path costs `latency_stretch`
+is not established and its reason names the missing outputs. A listed output
+that the record does not hold raises `ValueError` with its name.
+Pass `readings(report)` to the job to keep all of them.
+
+On a live `run`, `measure` previews every metric except `latency_stretch`,
+without claiming versions. Formal comparison and `check_row` require
 checked publications.
 `read_run` validates the whole record, including answers the report does
 not select. A structurally invalid record raises `ValueError` before any
@@ -178,11 +187,10 @@ the claim names are `bac.bw_at_99` and `bac.bw_at_99_9`. The curve's area is
 `reliable_bw_level=0.99` to use BW@99 for the reliable rates. When no
 delivery is reliable at that level, the reliable rates are infinite and the
 reading's reason says so, for example "no reliable delivery at level 0.99";
-a claim on them has no value for that row and names the reason. A completed
-run must first match the report's readings, including `price_equipment=True`
-for `cost_power`. If a matching run lacks priced equipment totals,
-`cost_power` is `not established` with a reason, and other metrics can
-still be established.
+a claim on them has no value for that row and names the reason. A row run with
+`price_equipment=True` keeps its totals in the record. Any other row is priced
+from its recorded model by the same rule. If an installed component has no
+price, `cost_power` is `not established` and the reason names the missing fact.
 When equipment totals are present, `read_run` requires both values as strings
 representing exact nonnegative numbers. For example, a JSON boolean
 `true` at `provenance.equipment_totals.capex` raises `ValueError` that
@@ -228,7 +236,12 @@ guide](cli.md#build-and-run-generated-models).
 
 Use `compare(batch.plan, batch, report=report)` when you supplied the
 ordinary jobs independently and already trust the producer of the
-records. The check binds the records to those jobs. A record with a
+records. Such a comparison is descriptive: it computes the claims of the
+report, but nothing shows that they were declared before the run. Each claim
+has `post_hoc: True`, and a tested claim has the conclusion `descriptive`. To
+draw a conclusion, pass the report to `run_jobs` and compare its
+[study plan](study_plan.md), as `compare(batch.study, batch)`.
+The check binds the records to those jobs. A record with a
 resealed answer can still pass job membership. For handed-off evidence
 or a declared study, use the [study plan](study_plan.md) with its report
 and publication receipts. Reopening it for comparison requires the
@@ -303,6 +316,14 @@ infinite reliable rates. A partly established time metric keeps known
 quantities in `value` and uses `None` for missing components. Its
 `reasons` mapping explains each missing component.
 
+`summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a
+comparison to the median of each metric by variant and the claims.
+`summary_text` prints it as `netlab compare` does. An unbounded cost or power
+rate counts in the median as greater than every number, so the median of 10,
+20 and unbounded is 20. When the median itself is unbounded, its `status`
+says so. Rounding never moves a printed limit or share to the other side of
+no effect: a value too close to 1 to print is written as `>1` or `<1`.
+
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
 `log_ratio` tests the logarithms of positive ratios. Name the Holm family by
@@ -318,9 +339,11 @@ units and equal exact horizons. For example, a 2 Gb/s outage on
 units. You can measure either run on its own. Comparing these windows
 as a time claim raises an error naming the claim, rows and windows.
 A row without an answer contributes no unit or metric value.
-Comparison requires exact declared settings and metric versions,
-including the order and types of capture offsets and paired version
-`"3"` for claims. A record with paired version `"2"` retains that version.
+Comparison against a study plan requires exact declared settings and metric
+versions, including the order and types of capture offsets and paired version
+`"3"` for claims. A comparison of ordinary rows reads each row as `measure`
+does and marks the values of metrics chosen after the run with `post_hoc`.
+A record with paired version `"2"` retains that version.
 Without enough complete pairs there is no p-value.
 Equivalence needs a positive `equivalence_margin`, not just a failure to
 show a difference.

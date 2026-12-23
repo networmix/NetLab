@@ -71,7 +71,9 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
                 for place in reading["places"]:
                     place["source"] = names[place["source"]]
     try:
-        document_sha256 = f"sha256:{digest(write_model(model).encode('utf-8'))}"
+        document_sha256 = (
+            f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"
+        )
     except Refused:
         document_sha256 = None
     reply["questions"] = views.questions_view(model)

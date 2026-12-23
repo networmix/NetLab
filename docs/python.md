@@ -182,7 +182,7 @@ publish a refusal with issues and leave independent rows eligible to run.
 to get a [declared study](study_plan.md) in `batch.study`.
 
 Job options use the same typed selections. Set `price_equipment=True`
-for CAPEX and watts. Set `max_rows` to change the
+to keep CAPEX and watts in the record. Set `max_rows` to change the
 [row limit](cli.md#raise-the-row-limit) of the row's model builds.
 An unsupported publication flag refuses the row. A supported flag can
 still refuse one question. For example, jobs can
@@ -422,6 +422,37 @@ stopping the workers. An interrupted stage ends with the row's
 `cancelled` event in place of `finished`. Committed rows remain. If every
 row already committed, the batch returns normally. Cancellation is a batch event.
 It produces no cancelled run record or partial study plan.
+
+## Read the summary of a run
+
+`summary_view` gives the short answer that `netlab run` and `netlab inspect`
+print: the maximum scale, the healthy delivery, the worst case with its
+loss, BW@90 and BAC, or the loss and the worst run of a time question.
+`summary_text` writes it as the same lines.
+
+```python
+from netlab import read_run
+from netlab.views import summary_text, summary_view
+
+summary = summary_view(read_run("records/shared.run.json"))
+print(summary_text(summary))
+(study,) = summary["questions"][0]["studies"]
+print(study["worst"]["ref"]["offset"], study["worst"]["lost"]["exact"])  # 1 80/1
+```
+
+`questions` lists every question in record order, and a placement question
+lists every failure study in `studies`. Amounts carry `exact`, `approx`
+and `unit`. A number that the answer does not hold is `None`. Each statement
+in a line has its own field, so a client never derives one by comparing
+numbers. A placement study states `verdict`, `loses_traffic`,
+`excuses_traffic` and `complete`, which is false when the worst case is known
+only among answered cases. A maximum scale states `fit`: `largest`,
+`at_least`, `none` or `every_multiple`. A time question states `role`,
+`covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. A
+comparison is `descriptive` when no study plan declared a claim. For a
+comparison, pass the result of `compare` with its `rows` and `report`.
+Each metric then has its median by variant with `count` and `planned`
+rows, and `claims` holds the claims of the report.
 
 ## Explore a checked run
 

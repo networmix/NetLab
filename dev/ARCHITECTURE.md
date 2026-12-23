@@ -166,7 +166,7 @@ equipment in its loaded model. The exact CAPEX and operating power are
 rational strings in `provenance.equipment_totals.capex` and
 `provenance.equipment_totals.power`. The latter is in watts. A pricing
 refusal refuses the row. When pricing is not requested, the record has no
-pricing fields.
+pricing fields, and `equipment_totals` prices the recorded model when read.
 
 A row submitted with `ModelJob.max_rows` keeps it in `settings.max_rows`.
 Opening a record builds its effective model under that limit, or under
@@ -274,7 +274,8 @@ pricing options. The effective model includes the draw seeds.
 ## Read published observations
 
 The CLI and local workspace consume `Run`, `Case`, `Topology`, study
-results and their shared projections in `netlab.views`. A static topology
+results and their shared projections in `netlab.views`. `summary_view` is
+the one source of the short answer for every client. A static topology
 overlay joins the effective model to the case that originated in it.
 The workspace checks a newly published run from one bounded snapshot
 before attaching its summary or row ID. It matches the checked row and

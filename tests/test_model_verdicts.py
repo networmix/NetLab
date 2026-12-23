@@ -13,8 +13,9 @@ import pytest
 import yaml
 
 from netlab import ModelJob, read_run, run_jobs
+from netlab._view_summary import _study_label
 from netlab.artifacts import fingerprint
-from netlab.cli import _answer_line, _show_jobs, _study_label, main
+from netlab.cli import main
 from netlab.metrics import model
 from netlab.metrics.model import (
     WorstCase,
@@ -22,7 +23,8 @@ from netlab.metrics.model import (
     placement_bandwidth,
     scale_worst_case,
 )
-from tests.record_samples import answer_of
+from netlab.views import summary_text, summary_view
+from tests.record_samples import answer_of, answer_text, verdicts
 
 MODELS = Path(__file__).parent / "data/models"
 FAILOVER = MODELS / "failover.yaml"
@@ -131,10 +133,12 @@ def diamonds(tmp_path_factory):
 
 def test_cli_guide_shows_the_multi_study_scale_line(backup):
     guide = (Path(__file__).resolve().parents[1] / "docs/cli.md").read_text()
-    (line,) = [text for text in guide.splitlines() if text.startswith("two_sets: ")]
-    assert line == f"two_sets: {_answer_line(backup, 'two_sets')}"
-    # A question where every multiple fits is refused; it prints no line.
-    assert _answer_line(backup, "margin_zero") is None
+    lines = guide.splitlines()
+    (start,) = [i for i, text in enumerate(lines) if text.startswith("  two_sets  ")]
+    shown = [text[len("  two_sets  ") :] for text in lines[start : start + 3]]
+    assert shown == answer_text(backup, "two_sets")
+    # A question where every multiple fits is refused.
+    assert answer_text(backup, "margin_zero")[0].startswith("refused: ")
 
 
 # Selecting a study and a question
@@ -408,24 +412,28 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(
 
 
 def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
-    assert _answer_line(diamonds["margin"], "margin") == (
-        "scale 11/10 (worst: case 1, link bd down)"
-    )
+    assert answer_text(diamonds["margin"], "margin") == [
+        "scale 1.1 (worst: case 1, link bd down)"
+    ]
     # Each failure set and maintenance state gets its least scale.
-    assert _answer_line(backup, "two_sets") == (
-        "scale 28/25 (worst: case 1 under mb-down, link mb down); "
-        "scale 28/25 under mb-down; scale 5/4 under mc-down"
-    )
-    assert _answer_line(failover, "margin_two") == (
-        "no scale fits (worst: case 1 under cut, link m2 down); "
-        "no scale fits under cut; no scale fits under one-link"
-    )
-    assert _answer_line(diamonds["states"], "kept") == (
-        "violated in 2 of 2 cases under bd-down during upgrade of B; "
-        "violated in 1 of 2 cases under bd-down during upgrade of C"
-    )
-    assert _answer_line(failover, "flow_cut") is None
-    assert _answer_line(failover, "healthy") is None
+    assert answer_text(backup, "two_sets") == [
+        "scale 1.12 (worst: case 1 under mb-down, link mb down)",
+        "under mb-down: scale 1.12",
+        "under mc-down: scale 1.25",
+    ]
+    assert answer_text(failover, "margin_two") == [
+        "no scale fits (worst: case 1 under cut, link m2 down)",
+        "under cut: no scale fits",
+        "under one-link: no scale fits",
+    ]
+    assert verdicts(diamonds["states"], "kept") == [
+        "under bd-down during upgrade of B: violated in 2 of 2 cases",
+        "under bd-down during upgrade of C: violated in 1 of 2 cases",
+    ]
+    assert answer_text(failover, "flow_cut") == [
+        "least of 3 pairs: healthy 33 Gb/s · worst 0, case 1"
+    ]
+    assert answer_text(failover, "healthy") == ["healthy 100 Gb/s"]
     # A list of maintenance records also asks with none of them done.
     assert _study_label(None, []) == " with no maintenance"
 
@@ -460,33 +468,30 @@ def test_a_line_checks_the_answer_once(tmp_path):
     visits = Mock(wraps=nm.build_answers)
     with patch.object(nm, "build_answers", visits):
         record = read_run(job.output)
-        line = _answer_line(record, "many")
+        lines = answer_text(record, "many")
         assert visits.call_count == 1
         # Displaying the published run and reading it again from memory reuse its check.
         visits.reset_mock()
-        _show_jobs([job], batch, identify_rows=False)
+        assert summary_text(summary_view(batch["many"]))
         assert max_scale_factor(record, "many") is None
         assert visits.call_count == 0
-    assert line.split("; ") == [
+    assert lines == [
         "no scale fits (worst: case 1 under loss-00, link ab down)",
-        *(f"no scale fits under {name}" for name in names),
+        *(f"under {name}: no scale fits" for name in names),
     ]
 
 
 def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
     # The verdict follows the module's violating cases. The healthy reference
     # is judged even when no draw lands on it.
-    assert _answer_line(failover, "reference_lost") == (
-        "violated in the healthy reference (all 4 draws held)"
-    )
-    assert _answer_line(failover, "no_draws_lost") == (
-        "violated in the healthy reference (0 draws)"
-    )
-    assert (
-        _answer_line(failover, "no_draws") == "held in the healthy reference (0 draws)"
-    )
-    assert _answer_line(failover, "drawn") == "held in 4 of 4 draws"
-    assert _answer_line(failover, "sampled_links") == "violated in 11 of 16 draws"
+    for name, verdict in (
+        ("reference_lost", "violated in the healthy reference (all 4 draws held)"),
+        ("no_draws_lost", "violated in the healthy reference (0 draws)"),
+        ("no_draws", "held in the healthy reference (0 draws)"),
+        ("drawn", "held in 4 of 4 draws"),
+        ("sampled_links", "violated in 11 of 16 draws"),
+    ):
+        assert verdicts(failover, name) == [verdict]
 
 
 def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
@@ -500,21 +505,26 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
     (tmp_path / "drawn.recipe.yaml").write_text(
         "model: drawn.yaml\nrecipe:\n  - geography: {file: metro.yaml}\n"
     )
+    empty = "no BAC: Failure study has no positively weighted cases"
     lines = [
-        "no_draws: held in the healthy reference (0 draws)",
-        "no_draws_lost: violated in the healthy reference (0 draws)",
-        "reference_lost: violated in the healthy reference (all 4 draws held)",
+        "drawn",
+        f"  no_draws        held in the healthy reference (0 draws) · healthy 100 Gb/s · {empty}",
+        "  no_draws_lost   violated in the healthy reference (0 draws) "
+        f"· healthy 100 of 104 Gb/s · {empty}",
+        "  reference_lost  violated in the healthy reference (all 4 draws held) "
+        "· healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
+        "excused) · BW@90 0.000 · BAC 0.000",
     ]
     main(["run", str(tmp_path / "drawn.yaml"), "--output-dir", str(tmp_path / "run")])
     assert capsys.readouterr().out.splitlines() == [
-        str(tmp_path / "run" / "drawn.run.json"),
         *lines,
+        f"  {tmp_path / 'run' / 'drawn.run.json'}",
     ]
     built = tmp_path / "build"
     main(["build", str(tmp_path / "drawn.recipe.yaml"), "--output-dir", str(built)])
     assert capsys.readouterr().out.splitlines() == [
-        str(built / "drawn.run.json"),
-        *(f"drawn: {line}" for line in lines),
+        *lines,
+        f"  {built / 'drawn.run.json'}",
     ]
 
 
@@ -534,15 +544,19 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
     for name in questions:
         argv += ["--question", name]
     main(argv)  # A violated bound is an answer: no exit status.
-    assert capsys.readouterr().out.splitlines() == [
-        str(tmp_path / "failover.run.json"),
-        "drawn: held in 4 of 4 draws",
-        "margin_m3: scale 11/10 (worst: case 0, no failure)",
-        "margin_none: scale 11/10",
-        "none: held",
-        "sampled_links: violated in 11 of 16 draws",
-        "under_cut: violated in 1 of 2 cases",
-        "under_m3: held in 2 of 2 cases",
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(" · ")[0] for line in lines] == [
+        "failover",
+        "  drawn          held in 4 of 4 draws",
+        "  flow_cut       least of 3 pairs: healthy 33 Gb/s",
+        "  healthy        healthy 100 Gb/s",
+        "  margin_m3      scale 1.1 (worst: case 0, no failure)",
+        "  margin_none    scale 1.1",
+        "  none           held",
+        "  sampled_links  violated in 11 of 16 draws",
+        "  under_cut      violated in 1 of 2 cases",
+        "  under_m3       held in 2 of 2 cases",
+        f"  {tmp_path / 'failover.run.json'}",
     ]
 
     bad = tmp_path / "bad.yaml"
@@ -551,5 +565,7 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         main(["run", str(bad), "--output-dir", str(tmp_path)])
     assert exit_status.value.code == 1
     captured = capsys.readouterr()
-    assert captured.out.splitlines() == [str(tmp_path / "bad.run.json")]
+    first, refusal, output = captured.out.splitlines()
+    assert (first, output) == ("bad", f"  {tmp_path / 'bad.run.json'}")
+    assert refusal.startswith("  refused: link ")
     assert "capacity must be a nonnegative number" in captured.err

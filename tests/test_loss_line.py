@@ -8,9 +8,10 @@ import pytest
 import yaml
 
 from netlab import run
-from netlab.cli import _answer_line, _loss_text
+from netlab._view_summary import loss_text
 from netlab.results import TimeRun
-from netlab.views import _number, outcome_view
+from netlab.views import _number, outcome_view, summary_view
+from tests.record_samples import answer_text
 
 frontend = pytest.importorskip("netlab_sim.frontend")
 
@@ -36,7 +37,8 @@ def answered(name, changes, **options):
 
 
 def line(name, changes):
-    return _answer_line(answered(name, changes), "timed")
+    (text,) = answer_text(answered(name, changes), "timed")
+    return text.partition(" [draw seeds: ")[0]
 
 
 def always(mean):
@@ -142,7 +144,7 @@ def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where)
     )
     text = "no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded"
     result = answered("timed_loads", changes)
-    assert _answer_line(result, "timed") == text + where
+    assert answer_text(result, "timed") == [text + where]
     view = outcome_view(result["timed"], detail=True)
     study, run = view["shown_run"].values()
     assert not view["time_studies"][study]["runs"][run]["complete"]
@@ -161,7 +163,12 @@ def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where)
     ],
 )
 def test_the_workspace_opens_the_run_of_the_loss_line(name, changes, shown, by_study):
-    view = outcome_view(answered(name, changes)["timed"], detail=True)
+    result = answered(name, changes)
+    view = outcome_view(result["timed"], detail=True)
+    (question,) = summary_view(result)["questions"]
+    if question["shown"] is not None:
+        ref = question["shown"]["ref"]
+        assert (ref["study_index"], ref["run_index"]) == shown
     assert tuple(view["shown_run"].values()) == shown
     assert [study["shown_run"] for study in view["time_studies"]] == [
         {"study_index": study, "run_index": run} for study, run in enumerate(by_study)
@@ -179,7 +186,7 @@ def test_a_stopped_run_says_what_it_covered(status, end, volume, expected):
     run = {"status": status, "horizon": 200, "covered": [0, end]}
     row = {"run": run | {"rate_unit": "Gb/s", "time_unit": "s"}, "convergence": {}}
     loss = [{"period": [0, end], "volume": volume}]
-    assert _loss_text(TimeRun(row | {"loss": loss})) == expected
+    assert loss_text(TimeRun(row | {"loss": loss})) == expected
 
 
 def test_rounding_is_visible():
@@ -194,3 +201,50 @@ def test_rounding_is_visible():
         (Fraction(1, 10**400), "1e-400"),
     ):
         assert _number(value) == text
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "covers", "loses", "stable", "complete", "words"),
+    [
+        ("timed_loads", {}, True, True, True, True, ", stable from"),
+        (
+            "timed_loads",
+            {f"{ASKED}/horizon": 40},
+            True,
+            True,
+            False,
+            True,
+            "no stable interval",
+        ),
+        (
+            "timed_loads",
+            {f"{ASKED}/failures": None},
+            True,
+            False,
+            True,
+            True,
+            "no loss",
+        ),
+    ],
+)
+def test_each_statement_of_the_line_has_a_field(
+    name, changes, covers, loses, stable, complete, words
+):
+    (question,) = summary_view(answered(name, changes))["questions"]
+    shown = question["shown"]
+    assert (shown["covers_time"], shown["loses_traffic"]) == (covers, loses)
+    assert (shown["stable"], shown["complete"]) == (stable, complete)
+    assert words in question["text"][0]
+
+
+def test_the_line_of_several_runs_states_its_role_and_causes():
+    (question,) = summary_view(answered("timed_loads", TWO_FAILURES))["questions"]
+    shown, text = question["shown"], question["text"][0]
+    assert shown["role"] == "worst" and "(worst: case " in text
+    assert shown["causes"][0] in text
+    refused = answered("gated_upgrade", MISSING)
+    (question,) = summary_view(refused)["questions"]
+    shown = question["shown"]
+    assert (shown["covers_time"], shown["complete"]) == (False, False)
+    assert shown["role"] == "first_incomplete"
+    assert question["text"][0].startswith("no answer: nothing covered")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -241,18 +241,20 @@ def max_scale_factor(record: Run, question: str) -> Fraction | None:
 
 
 def equipment_totals(record: Run) -> EquipmentTotals:
-    """Read the CAPEX and power (watts) a row priced with ``price_equipment``.
+    """Read the CAPEX and power (watts) of the equipment in a completed row's model.
 
-    The row must have completed and its record must pass the record check.
-    Each total is the exact number the worker wrote.
+    A row priced with ``price_equipment`` keeps the totals its worker wrote.
+    Any other row is priced from its recorded model, by the same rule.
     """
-    payload = _published(record)
-    if record.status != "completed":
+    if record.status != "completed" or record.model is None:
         raise ValueError(f"Row {record.row!r} did not complete: {record.reason}")
-    totals = payload["provenance"].get("equipment_totals")
-    if totals is None:
-        raise ValueError(f"Row {record.row!r} has no priced equipment totals")
-    return EquipmentTotals(**priced_totals(totals))
+    totals = (record._record or {}).get("provenance", {}).get("equipment_totals")
+    if totals is not None:
+        return EquipmentTotals(**priced_totals(totals))
+    from netlab_model import model_cost
+
+    cost = model_cost(record.model)
+    return EquipmentTotals(Fraction(cost.capex), Fraction(cost.power))
 
 
 def placement_bandwidth(
@@ -399,7 +401,7 @@ def _case_paths(case: dict) -> list[PathObservation]:
 
 
 def _placement_latency(
-    observation: dict, answer: dict, study: int
+    observation: dict, answer: dict, study: int, outputs: Collection[str]
 ) -> tuple[dict[str, float | None], str | None]:
     """Compare delivered path costs with healthy shortest paths, using case weights.
 
@@ -413,6 +415,14 @@ def _placement_latency(
     if any(soft.values()):
         raise ValueError("Latency stretch is not established under a soft drain")
     references = observation.get("reference_cost")
+    if missing := [
+        name for name in ("cost_distribution", "reference_cost") if name not in outputs
+    ]:
+        raise ValueError(
+            f"The record has no path costs (outputs {', '.join(missing)}). The solver "
+            "keeps these only on request. Run the row again with the options from "
+            "readings(report)"
+        )
     if references is None:
         raise ValueError("The row kept no reference costs")
     # The record check gives one cost per placement row, in row order.

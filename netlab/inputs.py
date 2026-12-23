@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -17,6 +17,8 @@ from .run_record import _digest, _row_limit
 
 if TYPE_CHECKING:
     from netlab_model import Model, Refused, Results
+
+    from .jobs import ModelInput
 
 _Fact = dict[str, str | int | None]
 _Location = tuple[tuple[int, int], Path, tuple[str, ...]]
@@ -73,6 +75,10 @@ class _Inputs:
     declared_study: bool = False
     imported: bool = False
     model_evidence: tuple[tuple[str, str] | None, float | None] | None = None
+    previously_refused: bool = False
+    recipe_source: (
+        tuple[ModelInput, Sequence[Mapping[str, Mapping[str, object]]] | Path] | None
+    ) = None
     _revisions: tuple[tuple[Path, str], ...] = ()
     _files: tuple[tuple[tuple[str, str | int | None], ...], ...] = ()
 
@@ -176,6 +182,17 @@ class _Inputs:
             ) from error
         return self.check(path, data)
 
+    def read_cached(
+        self, path: Path, cache: dict[tuple[Path, bool], bytes] | None
+    ) -> bytes:
+        if cache is None:
+            return self.read(path)
+        key = self.require(path), self.allowed is not None
+        if key not in cache:
+            cache[key] = self.read(path)
+            return cache[key]
+        return self.check(path, self._check_size(path, cache[key]))
+
     def check(self, path: Path, data: bytes) -> bytes:
         """Check the selected revision and every frozen fact against the read bytes."""
         absolute = self.require(path)
@@ -241,7 +258,7 @@ class _Inputs:
                     )
                 return data
 
-    def verify(self) -> None:
+    def verify(self, cache: dict[tuple[Path, bool], bytes] | None = None) -> None:
         checked = set()
         for record in self.files:
             written = record["path"]
@@ -250,7 +267,7 @@ class _Inputs:
             location = self.require(path)
             pinned = any(name == location for name, _ in self._revisions)
             if location not in checked and (record["sha256"] is not None or pinned):
-                self.read(path)
+                self.read_cached(path, cache)
                 checked.add(location)
 
 
@@ -260,6 +277,7 @@ def _staged(
     paths: Iterable[Path],
     *,
     overlay: tuple[Path, bytes] | None = None,
+    cache: dict[tuple[Path, bool], bytes] | None = None,
 ):
     """Give path-only readers closed copies of already authorized bytes."""
     paths = tuple(dict.fromkeys(paths))
@@ -273,7 +291,7 @@ def _staged(
             data = (
                 binding.overlay(path, overlay[1])
                 if overlay is not None and overlay[0] == path
-                else binding.read(path)
+                else binding.read_cached(path, cache)
             )
             copy.write_bytes(data)
             copy.chmod(0o400)
@@ -312,6 +330,7 @@ def _read_model_files(
     *,
     source: bytes | None = None,
     max_rows: int | None = None,
+    cache: dict[tuple[Path, bool], bytes] | None = None,
 ) -> tuple[Model, list[dict]]:
     from netlab_model import Refused, build_model, read_document, read_model
 
@@ -320,15 +339,20 @@ def _read_model_files(
         binding.allowed is not None
         or binding.max_bytes is not None
         or source is not None
+        or cache is not None
     ):
         if not libraries:
             data = (
-                binding.read(path) if source is None else binding.overlay(path, source)
+                binding.read_cached(path, cache)
+                if source is None
+                else binding.overlay(path, source)
             )
             model = build_model(read_document(data, name=str(path)), **limit)
         else:
             overlay = None if source is None else (path, source)
-            with _staged(binding, (path, *libraries), overlay=overlay) as copies:
+            with _staged(
+                binding, (path, *libraries), overlay=overlay, cache=cache
+            ) as copies:
                 names = {str(copy): str(original) for original, copy in copies.items()}
                 try:
                     model = read_model(

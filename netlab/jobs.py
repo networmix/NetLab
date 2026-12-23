@@ -7,6 +7,7 @@ import math
 import os
 import stat
 import struct
+from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError, Future
 from contextlib import ExitStack, nullcontext
@@ -345,7 +346,9 @@ def _located_issues(issues: Iterable[Issue], names: Mapping[str, str]) -> list[I
     return result
 
 
-def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
+def _prepare_model(
+    job: ModelJob, *, cache: dict[tuple[Path, bool], bytes] | None = None
+) -> tuple[Model, str, list[dict]]:
     from netlab_model import Refused, build_model, write_model
 
     from .inputs import _logical_refusal, _read_model_files
@@ -357,6 +360,7 @@ def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
             cast(tuple[Path, ...], job.libraries),
             job._inputs,
             max_rows=job.max_rows,
+            cache=cache,
         )
     else:
         model = build_model(
@@ -374,6 +378,21 @@ def _prepare_model(job: ModelJob) -> tuple[Model, str, list[dict]]:
                 raise _logical_refusal(error, names) from None
             raise
     return model, write_model(model, compact=True), files
+
+
+def _refuse_changed_study_model(
+    job: ModelJob, digest: str, view: str, duration: float
+) -> _JobRecord | None:
+    if job._inputs is None or job._inputs.model_evidence is None:
+        return None
+    expected, _ = job._inputs.model_evidence
+    if expected == (digest, view):
+        return None
+    record = _refuse_input(
+        job, "model", ValueError("The rebuilt model differs from its study plan")
+    )
+    record["duration"] = duration
+    return record
 
 
 def _table_inputs(
@@ -432,6 +451,10 @@ def _run_job(
                     ),
                 )
         digest = view_digest(model)
+        if refusal := _refuse_changed_study_model(
+            job, document_digest, digest, perf_counter() - start
+        ):
+            return refusal
         provenance.update(
             model={
                 "document": document,
@@ -1409,6 +1432,8 @@ class _PendingStage:
     clock: Path | None
     started: float | None = None
     preparing: bool = False
+    sealing: bool = False
+    shared_build: bool = False
     expected: dict | None = None
 
     @property
@@ -1450,22 +1475,27 @@ def _prepare_study_model(
 ) -> tuple[dict, list[dict] | None] | _SealedJob | _InvalidPublication:
     from netlab_model import view_digest
 
+    start = perf_counter()
     try:
         model, document, files = _prepare_model(job)
         data = document.encode()
         digest = _digest(data)
         if job.build_steps and job.build_steps[-1]["output_digest"] != digest:
             step = job.build_steps[-1]["name"]
-            return _finish_worker_record(
+            record = _refuse_input(
                 job,
-                _refuse_input(
-                    job,
-                    "build_steps",
-                    ValueError(
-                        f"step {step!r} output digest does not match the model document"
-                    ),
+                "build_steps",
+                ValueError(
+                    f"step {step!r} output digest does not match the model document"
                 ),
             )
+            record["duration"] = perf_counter() - start
+            return _finish_worker_record(job, record)
+        view = view_digest(model)
+        if refusal := _refuse_changed_study_model(
+            job, digest, view, perf_counter() - start
+        ):
+            return _finish_worker_record(job, refusal)
         same_source = (
             isinstance(job.model, Path)
             and len(model.sources) == 1
@@ -1474,11 +1504,13 @@ def _prepare_study_model(
         evidence = {
             "document": document,
             "sha256": digest,
-            "view_digest": view_digest(model),
+            "view_digest": view,
         }
         return evidence, files if same_source else None
     except Exception as error:
-        return _finish_worker_record(job, _error(job, error))
+        return _finish_worker_record(
+            job, _error(job, error, duration=perf_counter() - start)
+        )
 
 
 def _timed_out(
@@ -1519,9 +1551,29 @@ def _execute_jobs(
     with clocks as clock_directory, ExitStack() as workers:
         count = min(processes, len(ready))
         separate = bool(shared) and count > 1
-        queue = workers.enter_context(TaskQueue(count - separate))
+        solve_slots = count - separate
+        queue = workers.enter_context(TaskQueue(solve_slots))
         build_queue = workers.enter_context(TaskQueue(1)) if separate else queue
         clock_index = 0
+        queued: deque[tuple[Callable, tuple, float | None, _PendingStage]] = deque()
+        active = 0
+
+        def start_stage(
+            function: Callable,
+            arguments: tuple,
+            limit: float | None,
+            stage: _PendingStage,
+        ) -> None:
+            nonlocal active
+            check_cancelled()
+            lane = build_queue if stage.shared_build else queue
+            future = lane.submit(function, *arguments, timeout=limit)
+            pending[future] = stage
+            if not stage.shared_build:
+                active += 1
+            future.add_done_callback(
+                lambda completed: done.put((completed, perf_counter()))
+            )
 
         def submit(
             job: ModelJob,
@@ -1558,14 +1610,21 @@ def _execute_jobs(
             ):
                 clock = Path(clock_directory) / str(clock_index)
                 clock_index += 1
-            lane = build_queue if prefixes else queue
-            future = lane.submit(_timed, function, arguments, clock, timeout=limit)
-            pending[future] = _PendingStage(
-                job, build, info, places, clock, preparing=preparing, expected=expected
+            stage = _PendingStage(
+                job,
+                build,
+                info,
+                places,
+                clock,
+                preparing=preparing,
+                shared_build=bool(prefixes) and separate,
+                expected=expected,
             )
-            future.add_done_callback(
-                lambda completed: done.put((completed, perf_counter()))
-            )
+            task = (_timed, (function, arguments, clock), limit, stage)
+            if stage.shared_build or active < solve_slots and not queued:
+                start_stage(*task)
+            else:
+                queued.append(task)
 
         def notice_start(stage: _PendingStage) -> None:
             if stage.started is None and (start := stage.read_start()) is not None:
@@ -1578,8 +1637,10 @@ def _execute_jobs(
             job = next(waiting)
             submit(job, builds.get(job.row))
 
-        while pending:
+        while pending or queued:
             check_cancelled()
+            while queued and active < solve_slots:
+                start_stage(*queued.popleft())
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)
@@ -1591,6 +1652,16 @@ def _execute_jobs(
                 continue
             check_cancelled()
             stage = pending.pop(future)
+            if not stage.shared_build:
+                active -= 1
+            if stage.sealing:
+                sealed = future.result()
+                if isinstance(sealed, _InvalidPublication):
+                    raise PublicationError(sealed.message)
+                publish(stage.job, sealed)
+                if job := next(waiting, None):
+                    submit(job, builds.get(job.row))
+                continue
             notice_start(stage)
             if stage.clock is not None:
                 stage.clock.unlink(missing_ok=True)
@@ -1640,8 +1711,22 @@ def _execute_jobs(
                         raise ValueError(f"Malformed build result for row {job.row!r}")
                     document, reason, step, places, evidence = value
                     metadata["step"] = step
+                    prepared = None
                     if reason is None:
-                        prepared_model = evidence.pop("prepared_model")
+                        text, view = evidence.pop("prepared_model")
+                        digest = _digest(text.encode())
+                        prepared = {
+                            "document": text,
+                            "sha256": digest,
+                            "view_digest": view,
+                        }
+                        reason = _refuse_changed_study_model(
+                            job, digest, view, duration or 0.0
+                        )
+                        if reason is not None:
+                            evidence = {}
+                    if reason is None:
+                        assert prepared is not None
                         trace = _check_build_steps(
                             evidence["steps"], model_digest=evidence.pop("model_digest")
                         )
@@ -1682,21 +1767,15 @@ def _execute_jobs(
                             ),
                             build_input_files=tuple(deepcopy(evidence["input_files"])),
                         )
-                        text, view = prepared_model
-                        expected = {
-                            "document": text,
-                            "sha256": _digest(text.encode()),
-                            "view_digest": view,
-                        }
                         if preparation is not None:
-                            _remember_model(preparation, job, expected)
+                            _remember_model(preparation, job, prepared)
                         emit(JobEvent("finished", job.row, "build", "completed"))
                         submit(
                             replace(job, model=document),
                             build,
                             {**metadata, **evidence},
                             places,
-                            expected,
+                            prepared,
                             [],
                         )
                         continue
@@ -1719,16 +1798,21 @@ def _execute_jobs(
                     )
             elif info is not None:
                 reason["build"] = {**info, "status": "completed"}
+            if start is not None and not stage.preparing:
+                emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
+            check_cancelled()
             if stage.expected is not None and not (
                 isinstance(value, _SealedJob) and reason is value.record
             ):
                 _with_prepared_model(reason, stage.expected)
-                value = queue.submit(_finish_worker_record, job, reason).result()
-                if isinstance(value, _InvalidPublication):
-                    raise PublicationError(value.message)
-            if start is not None and not stage.preparing:
-                emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
-            check_cancelled()
+                # Finalize on the slot just released by this row, ahead of queued work.
+                start_stage(
+                    _finish_worker_record,
+                    (job, reason),
+                    None,
+                    replace(stage, sealing=True),
+                )
+                continue
             publish(
                 job,
                 value
@@ -1835,7 +1919,12 @@ def _run_jobs(
 
     effective = tuple(plan.values())
     study = (
-        _finish_study(preparation, effective, receipts)
+        _finish_study(
+            preparation,
+            effective,
+            receipts,
+            {name for name, result in records.items() if result.status == "refused"},
+        )
         if preparation is not None
         else None
     )
@@ -1896,6 +1985,17 @@ def run_jobs(
         if type(row) is not str or not row.strip() or row in keys:
             raise ValueError(f"Empty or duplicate row name: {row!r}")
         keys.add(row)
+        if (
+            job._inputs is not None
+            and job._inputs.recipe_source is not None
+            and job.model == {}
+            and not job.recipe
+            and job.build_steps
+        ):
+            model, recipe = job._inputs.recipe_source
+            job = replace(
+                job, model=model, recipe=recipe, build_steps=(), build_input_files=()
+            )
         normalized_rows.append(replace(job, row=row))
     output_check = (
         _OutputCheck(output_parent, overwrite)

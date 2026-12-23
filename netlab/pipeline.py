@@ -811,6 +811,7 @@ def _prepare_jobs(
     for job in rows:
         _reject_imported(job)
     binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
+    prior = {job.row: job._inputs for job in rows if job._inputs is not None}
     inventory = {job.row: _declared_files(job) for job in rows}
     for facts in inventory.values():
         for fact in facts:
@@ -846,6 +847,7 @@ def _prepare_jobs(
         output_check=output_check,
     )
     for index, job in enumerate(ready):
+        previous = prior.get(job.row)
         facts = []
         digests = {}
         error = errors.get(job.row)
@@ -886,7 +888,27 @@ def _prepare_jobs(
                     error_step = step
                 digest = None
             facts.append({**declared, "sha256": digest})
-        ready[index] = replace(job, _inputs=binding.with_files(facts))
+        bound = binding.with_files(facts)
+        if previous is not None and previous.model_evidence is not None:
+            bound = replace(bound, model_evidence=previous.model_evidence)
+            if job.row not in refused and error is None:
+                model, _ = previous.model_evidence
+                message = None
+                if previous.previously_refused:
+                    message = "This study row was previously refused"
+                elif model is None:
+                    message = "The study plan has no verified model for this row"
+                elif (
+                    not isinstance(job.model, Path) and previous.recipe_source is None
+                ) or any(not isinstance(lib, Path) for lib in job.libraries):
+                    message = "The study plan does not retain the model or all of its source documents"
+                elif facts != list(previous.files):
+                    message = (
+                        "The model inputs have changed since the study was prepared"
+                    )
+                if message is not None:
+                    refused[job.row] = _refuse_input(job, "model", ValueError(message))
+        ready[index] = replace(job, _inputs=bound)
         if job.row not in refused and error is not None:
             if isinstance(error, Refused):
                 record = _error(job, error)

@@ -408,8 +408,7 @@ def test_delay_bound_and_other_answers_are_published(tmp_path, command):
         )
     result = _cli(tmp_path, command, source, "--output-dir", "out")
     assert result.returncode == 0, result.stderr
-    prefix = "model: " if command == "build" else ""
-    assert f"{prefix}delay: held" in result.stdout.splitlines()
+    assert "  delay    held · healthy 10 Gb/s" in result.stdout.splitlines()
     record = _read(tmp_path / "out" / "model.run.json")
     _healthy(record)
     (delayed,) = (q for q in record["questions"] if q["name"] == "delay")
@@ -441,9 +440,14 @@ def test_directory_models_keep_good_and_refused_rows_and_allow_outputs_inside(tm
 
     run = _cli(tmp_path, *args)
     assert run.returncode == 1, run.stderr
-    assert run.stdout.splitlines() == [
-        "model inputs/bad.run.json",
-        "model inputs/good.run.json",
+    bad_name, refusal, *rest = run.stdout.splitlines()
+    assert bad_name == "bad"
+    assert refusal.startswith("  refused: link 'ab' capacity must be")
+    assert rest == [
+        "  model inputs/bad.run.json",
+        "good",
+        "  healthy  healthy 10 Gb/s",
+        "  model inputs/good.run.json",
     ]
     assert "bad: link 'ab' capacity must be a nonnegative number" in run.stderr
     bad = _read(models / "bad.run.json")
@@ -460,7 +464,7 @@ def test_directory_models_keep_good_and_refused_rows_and_allow_outputs_inside(tm
     invalid.write_bytes(DIAMOND.read_bytes())
     rerun = _cli(tmp_path, *args)
     assert rerun.returncode == 0, rerun.stderr
-    assert rerun.stdout == run.stdout
+    assert rerun.stdout.count("  healthy  healthy 10 Gb/s\n") == 2
     _healthy(_read(models / "bad.run.json"))
     assert sorted(p.name for p in models.glob("*.run.json")) == [
         "bad.run.json",
@@ -480,7 +484,8 @@ def test_recipe_file_and_directory_publish_effective_models_and_failures(tmp_pat
         "15",
     )
     assert single.returncode == 0, single.stderr
-    assert single.stdout.splitlines() == ["records/build-one/metro.run.json"]
+    title, *_, path = single.stdout.splitlines()
+    assert (title, path) == ("metro", "  records/build-one/metro.run.json")
     out = tmp_path / "records/build-one"
     assert sorted(p.name for p in out.iterdir()) == ["metro.run.json"]
     record = _read(out / "metro.run.json")
@@ -506,7 +511,7 @@ def test_recipe_file_and_directory_publish_effective_models_and_failures(tmp_pat
         "records/build",
     )
     assert run.returncode == 1, run.stderr
-    assert run.stdout.splitlines() == [
+    assert re.findall(r"^  (\S+\.run\.json)$", run.stdout, re.MULTILINE) == [
         f"records/build/{row}.run.json"
         for row in ("broken", "metro", "missing", "shape")
     ]
@@ -1342,7 +1347,11 @@ main()
         ]
     else:
         assert stdout == ""
-    assert stderr.splitlines() == ["Interrupted"]
+    *progress, last = stderr.splitlines()
+    assert last == "Interrupted"
+    assert any(
+        line.startswith("[2/2] z-fast · record completed · ") for line in progress
+    )
     assert fast.read_bytes() == before_fast
     assert late.read_bytes() == before_late
     assert not (out / "a-late.run.finished").exists()

@@ -9,16 +9,25 @@
 ### Changed
 
 - **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.
-
 - **Batch results**: A batch opens its published runs on demand and binds each opened row to its publication receipt.
-
 - **Study plans**: `netlab-plan/2` binds each row to model digests before solving. Run records retain the effective model after preparation.
-
 - **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.
-
 - **Model documents**: Run records and recipe trace digests use compact JSON.
-
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
+- **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.
+- **Claims**: **BREAKING** Only a `StudyPlan` declares a claim before the run. `compare(jobs, records, report=...)` still computes its claims, marks each with `post_hoc: True`, and gives a tested claim the conclusion `descriptive`. Use `run_jobs(jobs, report=report)` and `compare(batch.study, batch)` for a conclusion.
+- **Command line**: **BREAKING** `run`, `build`, `inspect` and `compare` print a [summary](docs/cli.md#read-verdicts) in place of verdict lines and indented JSON. A placement line adds the healthy delivery, the worst case with its loss, BW@90 and BAC. `compare` prints medians by variant and the declared claims. `inspect` and `compare` print the full data only with `--json`, where `data` gains `summary`. Decimal scales replace fractions. The case number in a line is the one `inspect --case` takes.
+- **Command line**: Progress goes to stderr with the row number, coordinates, stage and time. Errors on stderr always name the row and the file. A closed pipe, as in `netlab inspect RECORD | head`, ends the output without a traceback.
+
+### Added
+
+- **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
+- **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
+
+### Fixed
+
+- **Study verification**: Comparison checks directly named model sources. Local plan reruns refuse previously refused rows and rows whose effective models cannot be recovered from their sources.
+- **Batch publication**: Timeout records are sealed without waiting for an unrelated solve. Refusals during study model preparation record their duration.
 
 ## [0.8.0] - 2026-12-23
 
