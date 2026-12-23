@@ -280,7 +280,14 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
             if file.settings.get("metrics"):
                 plans.append(args.output_dir / f"{path.stem}.plan.json")
         except Refused as error:
-            if any(issue.rule == "input-access" for issue in error.refusals):
+            if any(
+                issue.rule == "input-access"
+                or (
+                    not directory
+                    and issue.rule in {"invalid-study", "unused-study-variable"}
+                )
+                for issue in error.refusals
+            ):
                 return _file_error(error, path)
             # Keep malformed documents as refused rows alongside runnable files.
             expanded = [

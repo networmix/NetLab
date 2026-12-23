@@ -144,13 +144,15 @@ PATTERN = "network: {nodes: {a: {}, b: {count: 2}}, links: {l: {ends: [a, 'b[$k]
     ("fragment", "variables", "expected"),
     [
         (LOCAL, "{}", ["l[b1] (a, b1)", "l[b2] (a, b2)"]),
-        (PATTERN, "{k: [2], cap: [7], unused: [11]}", ["l (a, b[2])"]),
+        (PATTERN, "{k: [2], cap: [7]}", ["l (a, b[2])"]),
     ],
 )
 def test_same_model_in_root_and_add(tmp_path, fragment, variables, expected):
     documents = []
     for body in (fragment, "recipe: [{add: {" + fragment + "}}]"):
-        file = study(tmp_path, body + "\nstudy: {vars: " + variables + "}")
+        file = study(
+            tmp_path, body + "\nvars: {unused: 11}\nstudy: {vars: " + variables + "}"
+        )
         (job,) = file.jobs
         model = file.preview(job)
         assert [model.links.identity(i) for i in range(len(model.links))] == expected
@@ -230,7 +232,7 @@ def test_settings_claims_and_retained_data(tmp_path):
     file = study(
         tmp_path,
         """
-recipe: [{add: {physical: {a: {}}}}]
+recipe: [{add: {physical: {a: {attrs.seed: $seed}}}}]
 study:
   vars: {seed: [1, 2]}
   baseline: {seed: 1}
@@ -454,7 +456,7 @@ def test_preview_preserves_coordinate_and_external_places(tmp_path):
         """study: {vars: {design: {Small: {}}, powered: [true]}}
 recipe:
   - add: {file: part.yaml}
-  - add: {physical: {a: {}}}
+  - add: {physical: {a: {attrs.powered: $powered}}}
 """,
     )
     with pytest.raises(InputError, match="design=Small, powered=true") as caught:
@@ -512,7 +514,7 @@ def test_same_document_for_check_build_run_and_plan_import(tmp_path, capsys):
     source.write_text(
         (EXAMPLES / "two-nodes.yaml").read_text()
         + """
-recipe: [{add: {physical: {x: {}}}}]
+recipe: [{add: {physical: {x: {attrs.seed: $seed}}}}]
 study:
   vars: {seed: [11,12], design: {A: {}, B: {}}}
   metrics: [delivered]
@@ -630,7 +632,7 @@ def test_prefix_preserves_external_locations_when_staged(tmp_path):
         """study: {vars: {seed: [1,2,3]}}
 recipe:
   - add: {file: part.yaml}
-  - add: {physical: {a: {}}}
+  - add: {physical: {a: {attrs.seed: $seed}}}
 """,
         inputs=[source, part],
     )
@@ -681,7 +683,8 @@ def test_cli_comparison_uses_the_authored_claim_and_pinned_plan(tmp_path, capsys
     start = (EXAMPLES / "capacity.yaml").read_text().split("study:")[0]
     source.write_text(
         start
-        + """study:
+        + """physical: {x: {attrs.seed: $seed}}
+study:
   vars: {seed: [11,12,13], cap: [8,10]}
   metrics: [delivered]
   baseline: {cap: 8}
@@ -716,3 +719,67 @@ def test_cli_comparison_uses_the_authored_claim_and_pinned_plan(tmp_path, capsys
     gain = compare(plan, files)["claims"]["gain"]
     assert gain["estimate"] == 2
     assert not gain.get("post_hoc", False)
+
+
+def _refusal(capsys, command, source, *args):
+    with pytest.raises(SystemExit) as exc:
+        main([command, str(source), *map(str, args), "--json"])
+    assert exc.value.code == 2
+    return json.loads(capsys.readouterr().out)["issues"][0]
+
+
+@pytest.mark.parametrize("command", ["check", "run", "build"])
+def test_unused_axis_before_build(tmp_path, capsys, command):
+    source = tmp_path / "input.yaml"
+    source.write_text("""vars: {cap: 5, extra: 7}
+recipe: [{add: {physical: {a: {attrs.num: $cap}}}}]
+study:
+  vars: {cpa: [1, 2]}
+""")
+    args = [] if command == "check" else ["--output-dir", tmp_path]
+    issue = _refusal(capsys, command, source, *args)
+    assert "$cpa" in issue["message"]
+    assert issue["places"][0]["key_path"] == ["study", "vars", "cpa"]
+    assert not list(tmp_path.glob("*.run.json"))
+
+
+def test_unused_variant_assignment(tmp_path):
+    text = """vars: {k: 1, extra: 7}
+network: {nodes: {a: {}, b: {count: 2}}, links: {l: {ends: [a, 'b[1]'], capacity: $cap}}}
+study:
+  vars:
+    design:
+      A: {cap: 7}
+      B: {cap: 8, k: 2}
+"""
+    with pytest.raises(Refused, match=r"\$k") as caught:
+        list(study(tmp_path, text).jobs)
+    assert "design=B" in str(caught.value)
+    assert caught.value.refusals[0].places[0].key_path == (
+        "study",
+        "vars",
+        "design",
+        "B",
+        "k",
+    )
+    assert len(list(study(tmp_path, text.replace("b[1]", "b[$k]")).jobs)) == 2
+
+
+def test_unused_escaped_step_variable(tmp_path):
+    with pytest.raises(Refused, match=r"\$seed"):
+        list(
+            study(
+                tmp_path,
+                """recipe: [{sample: {$seed: ['$$seed', 'file-$seed']}}]
+study: {vars: {seed: [1, 2]}}
+""",
+                steps={"sample": Step(lambda model, **kwargs: model)},
+            ).jobs
+        )
+
+
+def test_axis_typo_before_start_validation(tmp_path):
+    text = (EXAMPLES / "capacity.yaml").read_text().replace("cap:", "cpa:")
+    with pytest.raises(Refused, match=r"\$cpa") as caught:
+        next(study(tmp_path, text).jobs)
+    assert caught.value.refusals[0].places[0].key_path == ("study", "vars", "cpa")

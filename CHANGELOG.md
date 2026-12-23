@@ -16,6 +16,8 @@
 
 ### Changed
 
+- **Study files**. Each variable assigned on an axis must be read.
+
 - **Study comparisons**. `run` and `build` use the file's metrics, baseline and
   claims. With `--jobs`, comparison workers check each saved record once and
   return the readings and row summary together. `compare` reuses the pinned plan.

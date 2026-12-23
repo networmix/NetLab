@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from itertools import product
@@ -91,7 +92,9 @@ def _variables(doc: Document, path: _Path, value: object) -> dict:
     return variables
 
 
-def _axes(doc: Document, value: object, defaults: dict) -> dict[str, _Axis]:
+def _axes(
+    doc: Document, value: object, defaults: dict
+) -> tuple[dict[str, _Axis], dict[str, _Path]]:
     axes: dict[str, _Axis] = {}
     owners: dict[str, _Path] = {}
     root = ("study", "vars")
@@ -142,7 +145,47 @@ def _axes(doc: Document, value: object, defaults: dict) -> dict[str, _Axis]:
                         assigned[key],
                     )
         axes[name] = axis
-    return axes
+    return axes, owners
+
+
+def _whole_values(value: object) -> Iterator[str]:
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _whole_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _whole_values(item)
+    elif isinstance(value, str) and value.startswith("$") and valid_name(value[1:]):
+        yield value[1:]
+
+
+def _check_reads(
+    doc: Document,
+    owners: dict[str, _Path],
+    root: dict,
+    recipe: list,
+    steps: Mapping[str, Step],
+    patterns: set[str],
+) -> None:
+    # Every variant binds the same names (possibly through defaults). Model
+    # forbids references inside a definition and substitution is one pass,
+    # so the read sites are fixed. Model itself identifies address patterns.
+    used = patterns.union(_whole_values(root))
+    external = False
+    for entry in recipe:
+        ((name, params),) = entry.items()
+        if steps[name] is add:
+            external |= "file" in params
+            params = {k: v for k, v in params.items() if k != "vars"}
+        used.update(_whole_values(params))
+    for key, path in owners.items():
+        if key not in used:
+            hint = ". An add file reads only its own `vars`" if external else ""
+            variant = f"{path[2]}={path[3]}: " if len(path) == 5 else ""
+            message = f"{variant}Unused study variable ${key}{hint}"
+            raise Refused(
+                (Refusal("unused-study-variable", message, (doc.place(*path),)),)
+            )
 
 
 def _substitute(doc: Document, path: _Path, value: Any, values: dict) -> Any:
@@ -163,19 +206,10 @@ def _substitute(doc: Document, path: _Path, value: Any, values: dict) -> Any:
     return value
 
 
-def _bind(
-    doc: Document,
-    path: _Path,
-    sections: dict,
-    values: dict,
-    sources: dict,
-    limit: int | None,
-) -> dict:
+@contextmanager
+def _section_places(doc: Document, path: _Path, sources: dict) -> Iterator[None]:
     try:
-        bound = bind_sections({**sections, "vars": values})
-        if not path:
-            build_model(bound, **_row_limit(limit))
-        return bound
+        yield
     except Refused as exc:
 
         def located(place: Place) -> Place:
@@ -201,9 +235,11 @@ def _expand(
     values: dict,
     sources: dict,
     limit: int | None,
+    owners: dict[str, _Path] | None,
 ) -> tuple[dict, list]:
-    start = _bind(doc, (), root, values, sources, limit)
-    introduced = set(start.get("vars", {}))
+    with _section_places(doc, (), sources):
+        start = bind_sections({**root, "vars": values})
+    introduced = set(cast(dict[str, object], start.get("vars", {})))
     available = dict(values)
     entries = []
     for i, entry in enumerate(recipe):
@@ -218,10 +254,13 @@ def _expand(
                     _fail(doc, f"vars.{key} already declared", sources[key], here)
                 sources[key] = here
                 available[key] = value
-            params = _bind(doc, path, params, available, sources, limit)
+            with _section_places(doc, path, sources):
+                params = bind_sections({**params, "vars": available})
             # Pattern definitions already in the current model remain in scope.
             needed = {
-                k: v for k, v in params.pop("vars", {}).items() if k not in introduced
+                k: v
+                for k, v in cast(dict, params.pop("vars", {})).items()
+                if k not in introduced
             }
             if needed:
                 params["vars"] = needed
@@ -241,6 +280,11 @@ def _expand(
         if steps[name] is add and "file" in params and len(params) > 1:
             _fail(doc, "add file cannot be combined with sections", (*path, "file"))
         entries.append({name: params})
+
+    if owners:
+        _check_reads(doc, owners, root, recipe, steps, introduced)
+    with _section_places(doc, (), sources):
+        build_model(start, **_row_limit(limit))
 
     def reference(index: int, key: str, value: str) -> str:
         target = Path(doc.place().source).parent / value
@@ -581,7 +625,7 @@ def read_study_file(
         raise error
     study = _mapping(doc, ("study",), root.pop("study", {}))
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
-    axes = _axes(doc, study.pop("vars", {}), defaults)
+    axes, owners = _axes(doc, study.pop("vars", {}), defaults)
     settings, options = _settings(doc, study, axes, recipe)
 
     from .plan import _report_record
@@ -613,9 +657,12 @@ def read_study_file(
                         values,
                         sources,
                         max_rows,
+                        owners if number == 1 else None,
                     )
             except Refused as exc:
-                if not coordinates:
+                if not coordinates or any(
+                    r.rule == "unused-study-variable" for r in exc.refusals
+                ):
                     raise
                 label = _label(coordinates)
                 raise Refused(

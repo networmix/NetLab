@@ -95,6 +95,9 @@ values. A mapping supplies the variant name as its coordinate and assigns
 the variables inside that variant. A variant may override a common value.
 Each variable assigned on an axis needs a value in every variant or a
 default in `vars`. Axes must be nonempty and cannot assign the same variable.
+Each variable assigned by an axis must be read in at least one variant
+that assigns it. Whole values in the start, inline declarations, address
+patterns and step parameters count. An unused common default is allowed.
 A list in common `vars` is one value.
 
 Select [study readings](studies.md) with the report fields, including
