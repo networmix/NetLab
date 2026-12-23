@@ -1,0 +1,88 @@
+# A study in one file
+
+Start with [two nodes and one question](examples/study/two-nodes.yaml).
+The reader also accepts a [repair over time](examples/study/repair.yaml),
+a [capacity sweep](examples/study/capacity.yaml) and a
+[recipe with two designs](examples/study/inline.yaml). This example reads
+the delivered traffic for each capacity.
+
+```python
+from pathlib import Path
+from netlab import run
+from netlab.study_file import read_study_file
+
+study = read_study_file(Path("docs/examples/study/capacity.yaml"), output_dir=Path("out"))
+for job in study.jobs:
+    model = study.preview(job)
+    report = study.report_for(model)
+    assert report is not None
+    result = run(model, workers=1, outputs=job.outputs, time_outputs=job.time_outputs)
+    answer = result[report["placement"]].answer
+    print(job.coordinates, answer.studies[0].leaf_value("delivered", 0))
+```
+
+The example offers 12 Gb/s and varies the link capacity over 8, 10 and 16 Gb/s.
+Read `study.jobs` once per pass. It generates a fresh row for each combination
+in file order, with the last axis varying fastest. Check every row before
+publishing a plan. The file reader returns the parsed `document`, its `sha256`,
+the registered `steps` and the report `settings`. Preview uses the same input
+grants and size limits. An expanded job holds an in-memory start and recipe.
+Keep the captured study source when preparing a plan from these jobs.
+
+## Declarations and steps
+
+Write the starting model at the root. The optional `recipe` is a nonempty
+list of one-step mappings. Insert model sections after the objects they need
+exist. For example, after generating nodes A and B, use the following step.
+
+```yaml
+recipe:
+  - add:
+      demands: {d: {source: A, destination: B, rate: $rate}}
+      questions: {placed: {type: placement, demands: d}}
+```
+
+A name may be introduced only once per section. Rules append in order.
+Alternatively `- add: {file: questions.yaml}` reads the declarations from
+a file relative to the study. Its bytes count as a step input.
+
+The start and inline `add` use the same Model grammar. Local expansion columns
+continue to bind their references. A row variable with the same name is a
+binding conflict. Model supplies whole values and keeps definitions needed by
+patterns such as `'b[$k]'` where they first enter the model. Unrelated row
+variables do not affect earlier step digests.
+
+In ordinary step parameters, including file paths, `$name` as a whole value
+supplies a typed value once. Write `$$name` for the text `$name`. Keys,
+parts of strings and the contents of referenced files are left untouched.
+File permissions are checked on each resulting path.
+
+## Coordinates and readings
+
+```yaml
+vars: {cuts: []}
+study:
+  vars:
+    seed: [11, 12]
+    design:
+      Small: {cap: 8}
+      Large: {cap: 20, cuts: [{links: ab, any: 1}]}
+  metrics: [delivered]
+  baseline: {design: Small}
+```
+
+A list axis supplies one variable and coordinate. Use distinct finite scalar
+values. A mapping supplies the variant name as its coordinate and assigns
+the variables inside that variant. A variant may override a common value.
+Each variable assigned on an axis needs a value in every variant or a
+default in `vars`. Axes must be nonempty and cannot assign the same variable.
+A list in common `vars` is one value.
+
+Select [study readings](studies.md) with the report fields, including
+`metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
+comparison as a one-entry `baseline` mapping. The settings expose its axis
+and value separately. Use `report_for(model)` with a completed model to
+resolve omitted question and failure study names. Without metrics it
+returns `None` and you can read the results directly. Name questions and studies explicitly
+when several match. For formal comparisons specify `claims`, `family` and
+`significance`. Without claims the comparison is descriptive.

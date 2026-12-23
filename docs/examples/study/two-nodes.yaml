@@ -1,0 +1,10 @@
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10}}
+domains:
+  wan:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: 12}}
+questions: {placed: {type: placement, demands: d}}

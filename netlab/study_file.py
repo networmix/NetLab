@@ -1,0 +1,537 @@
+"""Read one model with optional recipe and study settings."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from itertools import product
+from json import dumps
+from pathlib import Path
+from typing import Any, Never, cast
+
+from netlab_model import (
+    Document,
+    Index,
+    Model,
+    Place,
+    Refusal,
+    Refused,
+    State,
+    bind_sections,
+    build_model,
+    read_document,
+    valid_name,
+)
+from netlab_topogen import Step, add
+
+from .inputs import _AccessError, _Grant, _Inputs, _located
+from .jobs import Coordinate, ModelJob, _plain
+from .pipeline import (
+    InputError,
+    _entry_error,
+    _map_recipe_files,
+    builtin_steps,
+    preview,
+)
+from .results import StaticSelection, TimeSelection
+from .run_record import _digest, _row_limit
+from .study import (
+    _REQUIRED,
+    _STUDY,
+    StudyReport,
+    _coordinate,
+    _levels,
+    _names,
+    _probability,
+    readings,
+)
+
+_Path = tuple[str | int | float | Index, ...]
+_Axis = list[tuple[Coordinate, dict, _Path]]
+
+
+def _point(axis: str, value: Coordinate) -> str:
+    return f"{axis}={value if isinstance(value, str) else dumps(value)}"
+
+
+def _label(coordinates: Mapping[str, Coordinate]) -> str:
+    return ", ".join(_point(key, value) for key, value in coordinates.items())
+
+
+def _place(doc: Document, path: _Path) -> Place:
+    # A model may expand a dotted field or put a compound variable at its use.
+    while path:
+        try:
+            return doc.place(*path)
+        except KeyError:
+            path = path[:-1]
+    return doc.place()
+
+
+def _fail(doc: Document, message: str, *paths: _Path) -> Never:
+    raise Refused(
+        (Refusal("invalid-study", message, tuple(_place(doc, p) for p in paths)),)
+    )
+
+
+def _mapping(doc: Document, path: _Path, value: object) -> dict:
+    if not isinstance(value, dict):
+        _fail(doc, "Expected a mapping", path)
+    for name in value:
+        if not isinstance(name, str) or not name.strip():
+            _fail(doc, "Expected a nonempty name", (*path, name))
+    return value
+
+
+def _variables(doc: Document, path: _Path, value: object) -> dict:
+    variables = _mapping(doc, path, value)
+    for name in variables:
+        if not valid_name(name):
+            _fail(doc, f"Invalid variable name {name!r}", (*path, name))
+    return variables
+
+
+def _axes(doc: Document, value: object, defaults: dict) -> dict[str, _Axis]:
+    axes: dict[str, _Axis] = {}
+    owners: dict[str, _Path] = {}
+    root = ("study", "vars")
+    for name, options in _mapping(doc, root, value).items():
+        path = (*root, name)
+        if not options or not isinstance(options, (list, dict)):
+            _fail(doc, f"Axis {name!r} needs a nonempty list or mapping", path)
+        axis: _Axis = []
+        assigned: dict[str, _Path] = {}
+        if isinstance(options, list):
+            if not valid_name(name):
+                _fail(doc, f"Invalid variable name {name!r}", path)
+            assigned[name] = path
+            seen = {}
+            for i, item in enumerate(options):
+                here = (*path, Index(i))
+                try:
+                    key = _coordinate(item, name)
+                except ValueError as exc:
+                    _fail(doc, str(exc), here)
+                if key in seen:
+                    _fail(
+                        doc,
+                        f"Repeated coordinate {_point(name, item)}",
+                        seen[key],
+                        here,
+                    )
+                seen[key] = here
+                axis.append((item, {name: item}, here))
+        else:
+            for variant, values in _mapping(doc, path, options).items():
+                here = (*path, variant)
+                values = _variables(doc, here, values)
+                axis.append((variant, values, here))
+                for key in values:
+                    assigned.setdefault(key, (*here, key))
+        for key, source in assigned.items():
+            if key in owners:
+                _fail(doc, f"Two axes assign ${key}", owners[key], source)
+            owners[key] = source
+        for variant, values, here in axis:
+            for key in assigned:
+                if key not in values and key not in defaults:
+                    _fail(
+                        doc,
+                        f"{_point(name, variant)} has no value for ${key}",
+                        here,
+                        assigned[key],
+                    )
+        axes[name] = axis
+    return axes
+
+
+def _substitute(doc: Document, path: _Path, value: Any, values: dict) -> Any:
+    if isinstance(value, dict):
+        return {k: _substitute(doc, (*path, k), v, values) for k, v in value.items()}
+    if isinstance(value, list):
+        return [
+            _substitute(doc, (*path, Index(i)), v, values) for i, v in enumerate(value)
+        ]
+    if isinstance(value, str) and value.startswith("$"):
+        if value.startswith("$$") and valid_name(value.lstrip("$")):
+            return value[1:]
+        name = value[1:]
+        if valid_name(name):
+            if name not in values:
+                _fail(doc, f"No value for {value}", path)
+            return deepcopy(values[name])
+    return value
+
+
+def _bind(
+    doc: Document,
+    path: _Path,
+    sections: dict,
+    values: dict,
+    sources: dict,
+    limit: int | None,
+) -> dict:
+    try:
+        bound = bind_sections({**sections, "vars": values})
+        if not path:
+            build_model(bound, **_row_limit(limit))
+        return bound
+    except Refused as exc:
+
+        def located(place: Place) -> Place:
+            key = place.key_path
+            if len(key) >= 2 and key[0] == "vars" and key[1] in sources:
+                return _place(doc, (*sources[key[1]], *key[2:]))
+            return _place(doc, (*path, *key))
+
+        raise Refused(
+            tuple(
+                replace(r, places=tuple(map(located, r.places)) or (doc.place(*path),))
+                for r in exc.refusals
+            )
+        ) from exc
+
+
+def _expand(
+    doc: Document,
+    root: dict,
+    recipe: list,
+    steps: Mapping[str, Step],
+    binding: _Inputs,
+    values: dict,
+    sources: dict,
+    limit: int | None,
+) -> tuple[dict, list]:
+    start = _bind(doc, (), root, values, sources, limit)
+    introduced = set(start.get("vars", {}))
+    available = dict(values)
+    entries = []
+    for i, entry in enumerate(recipe):
+        ((name, params),) = entry.items()
+        path = ("recipe", Index(i), name)
+        if steps[name] is add and "file" not in params:
+            for key, value in _variables(
+                doc, (*path, "vars"), params.get("vars", {})
+            ).items():
+                here = (*path, "vars", key)
+                if key in sources:
+                    _fail(doc, f"vars.{key} already declared", sources[key], here)
+                sources[key] = here
+                available[key] = value
+            params = _bind(doc, path, params, available, sources, limit)
+            # Pattern definitions already in the current model remain in scope.
+            needed = {
+                k: v for k, v in params.pop("vars", {}).items() if k not in introduced
+            }
+            if needed:
+                params["vars"] = needed
+                introduced.update(needed)
+        else:
+            params = _substitute(doc, path, params, values)
+        for key in steps[name].files:
+            if key in params and (not isinstance(params[key], str) or not params[key]):
+                _fail(doc, f"Expected a path for {key}", (*path, key))
+        if steps[name] is add and "file" in params and len(params) > 1:
+            _fail(doc, "add file cannot be combined with sections", (*path, "file"))
+        entries.append({name: params})
+
+    def reference(index: int, key: str, value: str) -> str:
+        target = Path(doc.place().source).parent / value
+        try:
+            return str(binding.require(target))
+        except _AccessError as exc:
+            _fail(
+                doc, str(exc), ("recipe", Index(index), next(iter(recipe[index])), key)
+            )
+
+    return start, _map_recipe_files(entries, steps, reference)
+
+
+def _settings(
+    doc: Document, study: dict, axes: dict[str, _Axis], recipe: list
+) -> tuple[dict, dict]:
+    settings = dict(study)
+    for key in settings:
+        if key == "axis" or key not in StudyReport.__annotations__:
+            _fail(doc, f"Unknown study field {key!r}", ("study", key))
+    points = set()
+    if "baseline" in settings:
+        path = ("study", "baseline")
+        baseline = _mapping(doc, path, settings["baseline"])
+        if len(baseline) != 1:
+            _fail(doc, "Baseline must name one axis and coordinate", path)
+        ((axis, value),) = baseline.items()
+        points = {_coordinate(item, axis) for item, _, _ in axes.get(axis, ())}
+        if len(points) < 2 or not any(
+            type(value) is kind and value == item for kind, item in points
+        ):
+            _fail(
+                doc,
+                f"Baseline {_point(axis, value)} requires an existing coordinate and at least one variant",
+                (*path, axis),
+            )
+        settings.update(axis=axis, baseline=value)
+    if "shared_through" in settings:
+        boundary = settings["shared_through"]
+        if not recipe or (
+            boundary is not None
+            and [next(iter(s)) for s in recipe].count(boundary) != 1
+        ):
+            _fail(doc, "Expected a unique recipe boundary", ("study", "shared_through"))
+    for key, cls in (("outputs", StaticSelection), ("time_outputs", TimeSelection)):
+        if settings.get(key) is not None:
+            try:
+                settings[key] = cls(**_mapping(doc, ("study", key), settings[key]))
+            except (TypeError, ValueError) as exc:
+                _fail(doc, str(exc), ("study", key))
+    formal = [k for k in ("claims", "family", "significance") if k in settings]
+    field = "metrics"
+    try:
+        metrics = _names(settings.get("metrics", ()), field)
+        if "metrics" in settings and not metrics:
+            raise ValueError("Expected at least one metric")
+        for metric in metrics:
+            if metric not in _REQUIRED:
+                raise ValueError(f"Unknown metric {metric!r}")
+        field = "bw_levels"
+        _levels(settings.get(field, ()))
+        field = "reliable_bw_level"
+        if field in settings:
+            _probability(settings[field], field)
+        for field in (*_STUDY, *_STUDY.values()):
+            if field in settings and (
+                not isinstance(settings[field], str) or not settings[field].strip()
+            ):
+                raise ValueError(f"Expected a name for {field}")
+        if not metrics:
+            if formal:
+                _fail(doc, "Claims require selected metrics", ("study", formal[0]))
+            return settings, {
+                k: settings[k] for k in ("outputs", "time_outputs") if k in settings
+            }
+        # Only the names need the finished model. Validate the rest and request
+        # the data the solver must retain before it runs.
+        request = dict(settings)
+        for kind, study_key in _STUDY.items():
+            if study_key in request or any(kind in _REQUIRED[m] for m in metrics):
+                request.setdefault(kind, "<automatic>")
+            if any(study_key in _REQUIRED[m] for m in metrics):
+                request.setdefault(study_key, "<automatic>")
+        try:
+            selected = readings(cast(StudyReport, request))
+        except ValueError as exc:
+            related = formal or (
+                ["shared_through"]
+                if "shared_through" in settings and "baseline" not in settings
+                else ["metrics"]
+            )
+            message = str(exc)
+            if "baseline" in settings:
+                base = _point(settings["axis"], settings["baseline"])
+                message = f"Baseline {base}: {message}"
+            _fail(doc, message, *(("study", key) for key in related))
+        for name, claim in settings.get("claims", {}).items():
+            if _coordinate(claim["variant"], name) not in points:
+                _fail(
+                    doc,
+                    f"Unplanned {_point(settings['axis'], claim['variant'])} in {name!r}",
+                    ("study", "claims", name, "variant"),
+                )
+        return settings, dict(selected)
+    except Refused:
+        raise
+    except ValueError as exc:
+        _fail(doc, str(exc), ("study", field))
+
+
+@dataclass(frozen=True)
+class StudyFile:
+    """One captured input, its study settings and the jobs in coordinate order."""
+
+    document: Document
+    sha256: str
+    steps: Mapping[str, Step]
+    settings: dict[str, Any]
+    _rows: Callable[[], Iterator[ModelJob]]
+    _inputs: _Grant | None
+    _input_max_bytes: int | None
+    _source: bytes
+
+    @property
+    def jobs(self) -> Iterator[ModelJob]:
+        """Expand rows on demand, without allocating the Cartesian product."""
+        return self._rows()
+
+    def preview(self, job: ModelJob) -> Model:
+        """Preview a row with this file's grants and translate declaration places."""
+        try:
+            return preview(
+                job,
+                steps=self.steps,
+                inputs=self._inputs,
+                input_max_bytes=self._input_max_bytes,
+                source=self._source if isinstance(job.model, Path) else None,
+            )
+        except InputError as error:
+            for issue in error.issues:
+                if job.coordinates:
+                    issue["message"] = (
+                        f"{_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
+                    )
+                for place in issue.get("places", ()):
+                    if place["source"] in (
+                        "<recipe>",
+                        "<records#1>",
+                        f"<job:{job.row}>",
+                    ):
+                        path = tuple(
+                            Index(k["position"]) if isinstance(k, dict) else k
+                            for k in place["key_path"]
+                        )
+                        place.update(_plain(_place(self.document, path)))
+            raise InputError(error.issues) from error
+
+    def report_for(self, model: Model) -> StudyReport | None:
+        """Resolve omitted question and failure names on a finished model."""
+        if "metrics" not in self.settings:
+            return None
+        report = dict(self.settings)
+        questions = model.questions
+        failures = model.question_studies
+        required = {key for m in report.get("metrics", ()) for key in _REQUIRED[m]}
+        for kind, field in _STUDY.items():
+            if kind not in required and kind not in report and field not in report:
+                continue
+            candidates = {}
+            types = questions.column("type")
+            for i, name in enumerate(questions.addresses):
+                if types.state[i] != State.STATED or types.value_at(i) != kind:
+                    continue
+                choices = (
+                    []
+                    if failures is None
+                    else [
+                        model.failures.addresses[int(j)] for j in failures.targets_at(i)
+                    ]
+                )
+                if field in required and not choices:
+                    continue
+                candidates[name] = choices
+            if kind in report:
+                name = report[kind].removeprefix("/")
+                if name not in candidates:
+                    _fail(
+                        self.document,
+                        f"Unknown {kind} question {name!r} for these metrics",
+                        ("study", kind),
+                    )
+                candidates = {name: candidates[name]}
+            if field in report:
+                candidates = {n: v for n, v in candidates.items() if report[field] in v}
+                if not candidates:
+                    _fail(
+                        self.document,
+                        f"No matching {kind} question selects {field}={report[field]}",
+                        ("study", field),
+                    )
+            if len(candidates) != 1:
+                _fail(
+                    self.document,
+                    f"Select one {kind} question from {list(candidates)}",
+                    ("study", kind),
+                )
+            ((question, choices),) = candidates.items()
+            report.setdefault(kind, question)
+            if field not in report and choices:
+                if len(choices) != 1:
+                    _fail(
+                        self.document,
+                        f"Select {field} from {choices}",
+                        ("study", field),
+                    )
+                report[field] = choices[0]
+        return cast(StudyReport, report)
+
+
+def read_study_file(
+    path: Path,
+    *,
+    output_dir: Path,
+    steps: Mapping[str, Step] | None = None,
+    inputs: _Grant | None = None,
+    input_max_bytes: int | None = None,
+    max_rows: int | None = None,
+) -> StudyFile:
+    """Capture a study and prepare its rows. Pass the same grants to the executor."""
+    binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
+    try:
+        data = binding.read(path)
+    except _AccessError as exc:
+        raise _located(path, "input-access", str(exc)) from exc
+    doc = read_document(data, name=str(path))
+    root = cast(dict, doc.data())
+    definitions = {**builtin_steps(), "add": add} if steps is None else dict(steps)
+    plain = "recipe" not in root and "study" not in root
+    if "model" in root:
+        _fail(doc, "Unknown model section 'model'", ("model",))
+    if "recipe" in root and (
+        not isinstance(root["recipe"], list) or not root["recipe"]
+    ):
+        _fail(doc, "Expected a nonempty recipe list", ("recipe",))
+    recipe = root.pop("recipe", [])
+    if error := _entry_error(doc, path.stem, recipe, definitions):
+        raise error
+    study = _mapping(doc, ("study",), root.pop("study", {}))
+    defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
+    axes = _axes(doc, study.pop("vars", {}), defaults)
+    settings, options = _settings(doc, study, axes, recipe)
+
+    def rows() -> Iterator[ModelJob]:
+        for number, choices in enumerate(product(*axes.values()), 1):
+            coordinates = {}
+            sources: dict[str, _Path] = {key: ("vars", key) for key in defaults}
+            values = dict(defaults)
+            for name, (value, assigned, here) in zip(axes, choices, strict=True):
+                coordinates[name] = value
+                values.update(assigned)
+                for key in assigned:
+                    sources[key] = here if isinstance(here[-1], Index) else (*here, key)
+            row = f"{path.stem}-{number}" if axes else path.stem
+            try:
+                if plain:
+                    start, entries = path, []
+                else:
+                    start, entries = _expand(
+                        doc,
+                        root,
+                        recipe,
+                        definitions,
+                        binding,
+                        values,
+                        sources,
+                        max_rows,
+                    )
+            except Refused as exc:
+                if not coordinates:
+                    raise
+                label = _label(coordinates)
+                raise Refused(
+                    tuple(
+                        replace(r, message=f"{label}: {r.message}")
+                        for r in exc.refusals
+                    )
+                ) from exc
+            yield ModelJob(
+                row,
+                start,
+                output_dir / f"{row}.run.json",
+                coordinates=coordinates,
+                recipe=tuple(entries),
+                max_rows=max_rows,
+                **deepcopy(options),
+            )
+
+    return StudyFile(
+        doc, _digest(data), definitions, settings, rows, inputs, input_max_bytes, data
+    )

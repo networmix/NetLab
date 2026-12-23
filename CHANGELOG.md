@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- [Study files](docs/study_file.md). `netlab.study_file.read_study_file` expands a model, optional recipe and study settings into Python jobs with typed coordinates.
+
 ### Changed
 
 - **Recipe batches**: Matching prefixes share a build checkpoint and every row retains its full trace.

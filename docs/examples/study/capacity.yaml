@@ -1,0 +1,14 @@
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: $cap}}
+domains:
+  wan:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: 12}}
+questions: {placed: {type: placement, demands: d}}
+study:
+  vars: {cap: [8, 10, 16]}
+  metrics: [delivered]
+  baseline: {cap: 8}

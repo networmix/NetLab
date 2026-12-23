@@ -1,0 +1,491 @@
+"""One set of model semantics at the start and inside a recipe."""
+
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from netlab_model import Index, Refused, write_model
+from netlab_topogen import Step
+from netlab_topogen import run as build
+
+from netlab import InputError, readings, run
+from netlab.study_file import read_study_file
+
+EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
+
+
+def study(tmp_path, text, **kwargs):
+    source = tmp_path / "input.yaml"
+    source.write_text(text)
+    return read_study_file(source, output_dir=tmp_path, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("two-nodes", [10]),
+        ("capacity", [8, 10, 12]),
+        ("inline", [8, 10, 8, 15]),
+    ],
+)
+def test_examples_return_delivered_values(tmp_path, name, expected):
+    file = read_study_file(EXAMPLES / f"{name}.yaml", output_dir=tmp_path)
+    delivered = []
+    for job in file.jobs:
+        model = file.preview(job)
+        if file.settings:
+            report = file.report_for(model)
+            assert report["placement"] == "placed"
+            assert job.metrics == readings(report)["metrics"]
+        result = run(model, workers=1)["placed"]
+        assert result.status == "answered"
+        delivered.extend(result.answer.studies[0].leaf_value("delivered", 0))
+    assert delivered == expected
+
+
+def test_repair(tmp_path):
+    pytest.importorskip("netlab_sim")
+    file = read_study_file(EXAMPLES / "repair.yaml", output_dir=tmp_path)
+    (job,) = file.jobs
+    timed = run(file.preview(job), workers=1)["timed"]
+    assert timed.status == "answered"
+    (answer,) = timed.answer.studies
+    assert answer.value("lost", 0) == 4
+    assert answer.value("convergence", 0) == 3
+
+
+def test_plain_file_keeps_original_variables(tmp_path):
+    file = study(tmp_path, "vars: {unused: 10}")
+    (job,) = file.jobs
+    assert job.model == tmp_path / "input.yaml"
+    assert file.preview(job).vars == {"unused": 10}
+    assert file.sha256 == "sha256:" + sha256(job.model.read_bytes()).hexdigest()
+
+
+def test_product_defaults_and_parameters_are_separate_from_start(tmp_path):
+    file = study(
+        tmp_path,
+        """
+vars: {cuts: [], x: 7}
+network: {nodes: {n: {attrs.num: $x}}}
+recipe:
+  - sample:
+      vars: [$seed, $cuts, '$$seed', 'file-$seed']
+      $seed: $x
+study:
+  vars:
+    seed: [1, true, 1.0, '1']
+    design:
+      Small: {}
+      Large: {cuts: [{links: '**'}]}
+""",
+        steps={"sample": Step(lambda model, **kwargs: model)},
+    )
+    jobs = list(file.jobs)
+    assert len({j.output for j in jobs}) == 8
+    for i, job in enumerate(jobs):
+        seed = [1, True, 1.0, "1"][i // 2]
+        assert job.coordinates == {"seed": seed, "design": ["Small", "Large"][i % 2]}
+        assert type(job.coordinates["seed"]) is type(seed)
+        assert job.model == {"network": {"nodes": {"n": {"attrs.num": 7}}}}
+        params = job.recipe[0]["sample"]
+        assert params["vars"] == [
+            seed,
+            [{"links": "**"}] if i % 2 else [],
+            "$seed",
+            "file-$seed",
+        ]
+        assert type(params["vars"][0]) is type(seed)
+        assert params["$seed"] == 7
+
+
+def test_file_input_bound_after_substitution(tmp_path):
+    source = tmp_path / "input.yaml"
+    section = tmp_path / "part.yaml"
+    section.write_text("vars: {k: 2}\nphysical: {p: {count: $k}}")
+    text = (
+        "vars: {k: 9}\nrecipe: [{add: {file: $src}}]\nstudy: {vars: {src: [part.yaml]}}"
+    )
+    denied = study(tmp_path, text, inputs=[source])
+    with pytest.raises(Refused, match="part.yaml") as refusal:
+        list(denied.jobs)
+    assert refusal.value.refusals[0].places[0].key_path == (
+        "recipe",
+        Index(0),
+        "add",
+        "file",
+    )
+    file = study(tmp_path, text, inputs=[source, section])
+    (job,) = file.jobs
+    assert job.recipe == ({"add": {"file": str(section)}},)
+    assert len(file.preview(job).physical) == 2
+    _, trace = build(job.recipe, steps=file.steps)
+    assert trace[0]["input_digests"] == {
+        "file": "sha256:" + sha256(section.read_bytes()).hexdigest()
+    }
+
+
+LOCAL = "network: {nodes: {a: {}, b1: {}, b2: {}}, links: {l: {expand: {vars: [{k: [b1, b2]}]}, ends: [a, $k], capacity: 1}}}"
+PATTERN = "network: {nodes: {a: {}, b: {count: 2}}, links: {l: {ends: [a, 'b[$k]'], capacity: $cap}}}"
+
+
+@pytest.mark.parametrize(
+    ("fragment", "variables", "expected"),
+    [
+        (LOCAL, "{}", ["l[b1] (a, b1)", "l[b2] (a, b2)"]),
+        (PATTERN, "{k: [2], cap: [7], unused: [11]}", ["l (a, b[2])"]),
+    ],
+)
+def test_same_model_in_root_and_add(tmp_path, fragment, variables, expected):
+    documents = []
+    for body in (fragment, "recipe: [{add: {" + fragment + "}}]"):
+        file = study(tmp_path, body + "\nstudy: {vars: " + variables + "}")
+        (job,) = file.jobs
+        model = file.preview(job)
+        assert [model.links.identity(i) for i in range(len(model.links))] == expected
+        documents.append(write_model(model, compact=True))
+        if job.recipe:
+            assert job.model == {}
+            _, trace = build(job.recipe, steps=file.steps)
+            assert trace[0]["parameters"] == job.recipe[0]["add"]
+            assert "unused" not in repr(trace[0]["parameters"])
+    assert documents[0] == documents[1]
+
+
+def test_conflict_in_root_and_add_names_both_sites(tmp_path):
+    for body in (LOCAL, "recipe: [{add: {" + LOCAL + "}}]"):
+        file = study(tmp_path, body + "\nstudy: {vars: {k: [b1]}}")
+        with pytest.raises(Refused, match="k=b1") as caught:
+            list(file.jobs)
+        issue = caught.value.refusals[0]
+        assert issue.rule == "binding-conflict"
+        assert [p.line for p in issue.places] == [1, 2]
+        assert issue.places[1].key_path == ("study", "vars", "k", Index(0))
+
+
+def test_address_variable_is_introduced_once(tmp_path):
+    file = study(
+        tmp_path,
+        PATTERN
+        + """
+recipe:
+  - add:
+      demands: {d: {source: a, destination: 'b[$k]', rate: 1}}
+study: {vars: {k: [1, 2], cap: [7]}}
+""",
+    )
+    for job in file.jobs:
+        assert "vars" not in job.recipe[0]["add"]
+        assert file.preview(job).vars == {"k": job.coordinates["k"]}
+
+
+def test_add_duplicate_maps_both_declarations_to_source(tmp_path):
+    file = study(tmp_path, "physical: {x: {}}\nrecipe:\n  - add: {physical: {x: {}}}")
+    with pytest.raises(InputError) as caught:
+        file.preview(next(file.jobs))
+    (issue,) = caught.value.issues
+    assert issue["rule"] == "stated-twice"
+    assert [(p["source"], p["line"]) for p in issue["places"]] == [
+        (str(tmp_path / "input.yaml"), 1),
+        (str(tmp_path / "input.yaml"), 3),
+    ]
+
+
+def test_select_question_and_study_by_resolved_failure_rows(tmp_path):
+    base = (EXAMPLES / "two-nodes.yaml").read_text()
+    base = (
+        base.split("questions:")[0]
+        + """failures: {x: {links: ab}, y: {nodes: A}}
+questions:
+  plain: {type: placement, demands: d}
+  loaded: {type: placement, demands: d, failures: [x]}
+study: {metrics: [bac], bw_levels: [0.9]}
+"""
+    )
+    file = study(tmp_path, base)
+    report = file.report_for(file.preview(next(file.jobs)))
+    assert report["placement"] == "loaded" and report["failure_study"] == "x"
+    for text, field in [
+        (base.replace("[x]", "[x, y]"), "failure_study"),
+        (base.replace("bac", "delivered"), "placement"),
+    ]:
+        ambiguous = study(tmp_path, text)
+        with pytest.raises(Refused, match=field) as exc:
+            ambiguous.report_for(ambiguous.preview(next(ambiguous.jobs)))
+        assert exc.value.refusals[0].places[0].line == len(text.splitlines())
+
+
+def test_settings_claims_and_retained_data(tmp_path):
+    file = study(
+        tmp_path,
+        """
+recipe: [{add: {physical: {a: {}}}}]
+study:
+  vars: {seed: [1, 2]}
+  baseline: {seed: 1}
+  metrics: [bac, latency_stretch, cost_power]
+  bw_levels: [0.9]
+  reliable_bw_level: 0.99
+  shared_through: add
+  claims: {delta: {variant: 2, metric: bac.bw_at_90, normalization: difference}}
+  family: per_metric
+  significance: 0.05
+""",
+    )
+    settings = file.settings
+    assert (settings["axis"], settings["baseline"], settings["shared_through"]) == (
+        "seed",
+        1,
+        "add",
+    )
+    assert settings["claims"]["delta"]["variant"] == 2
+    assert settings["bw_levels"] == [0.9] and settings["reliable_bw_level"] == 0.99
+    assert next(file.jobs).outputs["cost_distribution"] is True
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        ("model: {}\nrecipe: [{add: {}}]", "model"),
+        ("recipe: []", "recipe"),
+        ("recipe: {}", "recipe"),
+        ("recipe: [1]", Index(0)),
+        ("recipe: [{unknown: {}}]", "unknown"),
+        ("recipe: [{add: 1}]", "add"),
+        ("recipe: [{add: {}, wiring: {}}]", Index(0)),
+        ("recipe: [{add: {file: 1}}]", "file"),
+        ("recipe: [{add: {file: x, physical: {}}}]", "file"),
+        ("recipe: [{wiring: {pop: $missing}}]", "pop"),
+        ("recipe: [{add: {unknown: {}}}]", "unknown"),
+        ("vars: {x: 1}\nrecipe: [{add: {vars: {x: 2}}}]", "x"),
+        ("vars: {x: $x}\nstudy: {}", "x"),
+        ("physical: {a: {count: -1}}\nstudy: {}", "count"),
+        ("study: 2", "study"),
+        ("study: {axis: x}", "axis"),
+        ("study: {typo: [1]}", "typo"),
+        ("study: {vars: 1}", "vars"),
+        ("study: {vars: {k: []}}", "k"),
+        ("study: {vars: {k: {}}}", "k"),
+        ("study: {vars: {k: [1, 1]}}", Index(1)),
+        ("study: {vars: {k: [[2]]}}", Index(0)),
+        ("study: {vars: {k: [.inf]}}", Index(0)),
+        ("study: {vars: {k: [1], k: [2]}}", "k"),
+        ("study: {vars: {bad.name: [1]}}", "bad.name"),
+        ("study: {vars: {k: [1], d: {B: {k: 2}}}}", "k"),
+        ("study: {vars: {d: {A: {k: 1}, B: {}}}}", "B"),
+        ("study: {vars: {d: {A: []}}}", "A"),
+        ("study: {vars: {d: {A: {x.y: 3}}}}", "x.y"),
+        ("study: {metrics: [missing]}", "metrics"),
+        ("study: {bw_levels: [0.9, 0.9]}", "bw_levels"),
+        ("study: {reliable_bw_level: 0}", "reliable_bw_level"),
+        ("study: {shared_through: absent}", "shared_through"),
+        ("study: {baseline: {}}", "baseline"),
+        ("study: {vars: {k: [1, 2]}, baseline: {k: true}}", "k"),
+        ("study: {metrics: [delivered], claims: {x: {}}}", "claims"),
+        ("study: {outputs: {bad: true}}", "outputs"),
+        ("study: {placement: 4}", "placement"),
+    ],
+)
+def test_file_refusals(tmp_path, text, key):
+    with pytest.raises(Refused) as exc:
+        list(study(tmp_path, text).jobs)
+    places = [p for issue in exc.value.refusals for p in issue.places]
+    assert any(
+        p.source == str(tmp_path / "input.yaml")
+        and p.line > 0
+        and p.column > 0
+        and p.key_path
+        and p.key_path[-1] == key
+        for p in places
+    ), exc.value
+
+
+def test_external_add_is_a_row_input(tmp_path):
+    from netlab import read_run, run_jobs
+
+    base, questions = (EXAMPLES / "two-nodes.yaml").read_text().split("questions:")
+    path = tmp_path / "questions.yaml"
+    path.write_text("questions:" + questions)
+    file = study(tmp_path, base + "recipe: [{add: {file: questions.yaml}}]")
+    (job,) = file.jobs
+    batch = run_jobs([job], steps=file.steps)
+    assert batch[job.row]["placed"].status == "answered"
+    (fact,) = read_run(job.output).build["input_files"]
+    assert fact == {
+        "kind": "step",
+        "parameter": "file",
+        "step": 0,
+        "path": str(path),
+        "sha256": "sha256:" + sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def test_missing_variant_and_unplanned_baseline_name_the_coordinate(tmp_path):
+    with pytest.raises(Refused, match="design=Small.*cap"):
+        study(tmp_path, "study: {vars: {design: {Large: {cap: 9}, Small: {}}}}")
+    with pytest.raises(Refused, match="seed=13"):
+        study(tmp_path, "study: {vars: {seed: [11, 12]}, baseline: {seed: 13}}")
+    with pytest.raises(Refused, match="seed=13") as caught:
+        study(
+            tmp_path,
+            """
+study:
+  vars: {seed: [11,12]}
+  baseline: {seed: 11}
+  metrics: [delivered]
+  claims: {diff: {metric: delivered, variant: 13, normalization: difference}}
+  family: per_metric
+  significance: 0.05
+""",
+        )
+    assert caught.value.refusals[0].places[0].key_path == (
+        "study",
+        "claims",
+        "diff",
+        "variant",
+    )
+
+
+def test_late_variable_does_not_change_prefix(tmp_path):
+    file = study(
+        tmp_path,
+        """
+vars: {cuts: []}
+recipe:
+  - add: {network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 7}}}}
+  - add:
+      failures:
+        mix: {modes: [{weight: 1, failures: $cuts, effect: down}]}
+study:
+  vars:
+    design:
+      Small: {}
+      Large: {cuts: [{links: ab, any: 1}]}
+""",
+    )
+    a, b = file.jobs
+    assert a.model == b.model == {}
+    first, second = (build(j.recipe, steps=file.steps)[1] for j in (a, b))
+    assert first[0] == second[0]
+    assert first[1]["input_digest"] == second[1]["input_digest"]
+    assert first[1]["output_digest"] != second[1]["output_digest"]
+    assert first[1]["parameters"]["failures"]["mix"]["modes"][0]["failures"] == []
+
+
+def test_row_refusal_names_variant_and_file(tmp_path):
+    file = study(
+        tmp_path,
+        """
+study:
+  vars: {design: {Small: {file_name: main.yaml}, Large: {file_name: 17}}}
+recipe:
+  - add: {file: $file_name}
+""",
+    )
+    rows = file.jobs
+    assert next(rows).coordinates == {"design": "Small"}
+    with pytest.raises(Refused, match="design=Large") as caught:
+        next(rows)
+    assert caught.value.refusals[0].places[0].key_path == (
+        "recipe",
+        Index(0),
+        "add",
+        "file",
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("family", "[unknown]"), ("significance", "0")]
+)
+def test_claim_setting_is_located(tmp_path, field, value):
+    settings = {"family": "per_metric", "significance": "0.05", field: value}
+    with pytest.raises(Refused) as exc:
+        study(
+            tmp_path,
+            """
+study:
+  vars: {cap: [1,2]}
+  baseline: {cap: 1}
+  metrics: [delivered]
+  claims: {diff: {metric: delivered, variant: 2, normalization: difference}}
+  family: %s
+  significance: %s
+"""
+            % (settings["family"], settings["significance"]),
+        )
+    assert ("study", field) in {
+        place.key_path for place in exc.value.refusals[0].places
+    }
+
+
+def test_select_timed_question_and_refuse_access_to_source(tmp_path):
+    text = (EXAMPLES / "repair.yaml").read_text() + "\nstudy: {metrics: [time_metrics]}"
+    file = study(tmp_path, text)
+    assert file.report_for(file.preview(next(file.jobs)))["loss_over_time"] == "timed"
+    with pytest.raises(Refused) as denied:
+        study(tmp_path, text, inputs=[])
+    assert denied.value.refusals[0].places[0].source == str(tmp_path / "input.yaml")
+
+
+def test_bad_yaml_names_file_and_position(tmp_path):
+    with pytest.raises(Refused) as exc:
+        study(tmp_path, "study: [")
+    place = exc.value.refusals[0].places[0]
+    assert place.source == str(tmp_path / "input.yaml")
+    assert place.line == 1 and place.column > 0
+
+
+def test_preview_preserves_coordinate_and_external_places(tmp_path):
+    part = tmp_path / "part.yaml"
+    part.write_text("physical:\n  a: {}")
+    file = study(
+        tmp_path,
+        """study: {vars: {design: {Small: {}}, powered: [true]}}
+recipe:
+  - add: {file: part.yaml}
+  - add: {physical: {a: {}}}
+""",
+    )
+    with pytest.raises(InputError, match="design=Small, powered=true") as caught:
+        file.preview(next(file.jobs))
+    (issue,) = caught.value.issues
+    assert [(p["source"], p["line"]) for p in issue["places"]] == [
+        (str(part), 2),
+        (str(tmp_path / "input.yaml"), 4),
+    ]
+
+
+def test_step_requirement_and_file_limit_name_the_source(tmp_path):
+    file = study(tmp_path, "recipe:\n  - wiring: {}")
+    with pytest.raises(InputError) as caught:
+        file.preview(next(file.jobs))
+    place = caught.value.issues[0]["places"][0]
+    assert (place["source"], place["line"]) == (str(tmp_path / "input.yaml"), 2)
+    with pytest.raises(Refused) as exc:
+        study(tmp_path, "network: {}", input_max_bytes=4)
+    assert exc.value.refusals[0].places[0].source == str(tmp_path / "input.yaml")
+
+
+@pytest.mark.parametrize("field", ["placement", "failure_study"])
+def test_explicit_report_name_must_match_model(tmp_path, field):
+    base = (EXAMPLES / "two-nodes.yaml").read_text()
+    file = study(tmp_path, base + f"study:\n  metrics: [delivered]\n  {field}: missing")
+    with pytest.raises(Refused, match="missing") as exc:
+        file.report_for(file.preview(next(file.jobs)))
+    assert exc.value.refusals[0].places[0].key_path == ("study", field)
+
+
+def test_claim_comparing_baseline_to_itself_identifies_design(tmp_path):
+    with pytest.raises(Refused, match="design=Small") as exc:
+        study(
+            tmp_path,
+            """study:
+  vars: {design: {Small: {}, Large: {}}}
+  metrics: [delivered]
+  baseline: {design: Small}
+  claims: {diff: {metric: delivered, variant: Small, normalization: difference}}
+  family: per_metric
+  significance: 0.05
+""",
+        )
+    assert exc.value.refusals[0].places[0].key_path == ("study", "claims")
