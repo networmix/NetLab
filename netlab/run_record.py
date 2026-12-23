@@ -752,6 +752,8 @@ def _check_elapsed(
 def _located(label: str) -> Iterator[None]:
     try:
         yield
+    except RecursionError as error:
+        raise ValueError(f"{label}: the document is nested too deeply") from error
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:
         if isinstance(error, ValueError) and str(error).startswith(f"{label}:"):
             raise

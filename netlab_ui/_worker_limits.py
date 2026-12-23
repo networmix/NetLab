@@ -64,7 +64,9 @@ def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
     count = length // ctypes.sizeof(ctypes.c_int)
     if count > _MAX_GROUP_PROCESSES:
         raise WorkspaceError(
-            "Too many processes in the local operation.", code="too_large", status=413
+            f"The local operation exceeded its {_MAX_GROUP_PROCESSES}-process limit.",
+            code="too_large",
+            status=413,
         )
     total = 0
     for member in members[:count]:
@@ -79,7 +81,7 @@ def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
             total += task[1]
     if total > memory:
         raise WorkspaceError(
-            "The local operation exceeded its memory budget.",
+            f"The local operation exceeded its {memory}-byte memory budget.",
             code="too_large",
             status=413,
         )

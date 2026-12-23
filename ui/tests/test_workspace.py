@@ -19,11 +19,66 @@ from netlab_model import build_model, read_document, view_digest
 
 import netlab
 from netlab_ui import _job_runner as controller
+from netlab_ui import _project_files
 from netlab_ui import workspace as service
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui._worker_limits import check_worker
 from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
+
+
+def test_folder_listing_reports_its_entry_limit(tmp_path, monkeypatch):
+    folder = tmp_path / "models"
+    folder.mkdir()
+    monkeypatch.setattr(_project_files, "MAX_ENTRIES", 2)
+    for name in ("first.yaml", "second.yaml"):
+        (folder / name).write_text("network: {}\n")
+    workspace = open_workspace(tmp_path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        view = workspace.open_file({"id": entry["id"]})
+        assert [child["name"] for child in view["files"]] == [
+            "..",
+            "first.yaml",
+            "second.yaml",
+        ]
+        (folder / "third.yaml").write_text("network: {}\n")
+        with pytest.raises(WorkspaceError) as error:
+            workspace.open_file({"id": entry["id"]})
+        assert (error.value.code, error.value.status) == ("too_large", 413)
+        assert str(folder) in error.value.message
+        assert "2-entry folder limit" in error.value.message
+    finally:
+        workspace.close()
+
+
+def test_folder_listing_marks_omitted_subfolders_at_the_depth_limit(tmp_path):
+    folder = tmp_path
+    for depth in range(_project_files.MAX_DEPTH):
+        folder = folder / f"level-{depth + 1}"
+        folder.mkdir()
+    (folder / "model.yaml").write_text("network: {}\n")
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.project_view()
+        for depth in range(_project_files.MAX_DEPTH):
+            assert not view["folder_depth_limited"]
+            entry = next(
+                child
+                for child in view["files"]
+                if child["name"] == f"level-{depth + 1}"
+            )
+            view = workspace.open_file({"id": entry["id"]})
+        assert not view["folder_depth_limited"]
+        assert view["limits"]["folder_depth"] == _project_files.MAX_DEPTH
+        (folder / "beyond-limit").mkdir()
+        view = workspace.open_file({"id": entry["id"]})
+        assert view["folder_depth_limited"]
+        assert [child["name"] for child in view["files"]] == ["..", "model.yaml"]
+        view = workspace.open_file({"id": view["files"][0]["id"]})
+        assert not view["folder_depth_limited"]
+    finally:
+        workspace.close()
 
 
 def test_directory_lists_only_supported_regular_entries(tmp_path):
@@ -413,6 +468,46 @@ def test_new_source_holds_captured_destination_through_validation(
             )
             assert (error.value.code, error.value.status) == expected
             assert not list(tmp_path.rglob("new.yaml"))
+    finally:
+        workspace.close()
+
+
+def test_existing_source_rejects_replaced_project_root_after_validation(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "project"
+    root.mkdir()
+    model = root / "opened.yaml"
+    original = "network: {}\n"
+    replacement = "# Replacement project\nnetwork: {}\n"
+    model.write_text(original)
+    workspace = open_workspace(root)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        source = workspace.source({"id": entry["id"]})
+        inspect = service.inspect
+
+        def change_during_validation(operation, *values, **options):
+            result = inspect(operation, *values, **options)
+            if operation == "validate":
+                root.rename(tmp_path / "former-project")
+                root.mkdir()
+                model.write_text(replacement)
+            return result
+
+        monkeypatch.setattr(service, "inspect", change_during_validation)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.save(
+                {
+                    "id": source["id"],
+                    "revision": source["revision"],
+                    "text": "# Edited\nnetwork: {}\n",
+                }
+            )
+        assert (error.value.code, error.value.status) == ("conflict", 409)
+        assert f"The project folder {root} changed." in error.value.message
+        assert model.read_text() == replacement
+        assert (tmp_path / "former-project" / model.name).read_text() == original
     finally:
         workspace.close()
 
@@ -1787,7 +1882,11 @@ def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
     workspace = open_workspace(tmp_path)
     try:
         view = workspace.project_view()
-        assert view["limits"] == {"solve_seconds": 60, "build_seconds": 30}
+        assert view["limits"] == {
+            "solve_seconds": 60,
+            "build_seconds": 30,
+            "folder_depth": _project_files.MAX_DEPTH,
+        }
         (entry,) = view["files"]
         source = workspace.source({"id": entry["id"]})
         selection = {key: source[key] for key in ("id", "revision")}
@@ -2176,6 +2275,7 @@ def test_run_reads_preserve_diagnostics_and_identify_opening_loss(
             WorkspaceError, match="selected file or folder is unavailable"
         ) as error:
             workspace.case_view({**request, "case_index": 0})
+        assert str(job.output) in error.value.message
         assert (error.value.status, error.value.code, error.value.opening_lost) == (
             404,
             "not_found",

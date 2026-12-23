@@ -1,8 +1,11 @@
 """Launch the workspace on a private loopback port."""
 
+import signal
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
+from types import FrameType
 
 from .errors import WorkspaceError
 from .server import LocalServer, load_assets
@@ -32,24 +35,38 @@ def _open_browser(url: str) -> None:
 def launch(project: Path | None, *, no_browser: bool) -> int:
     from .workspace import open_workspace
 
-    try:
-        assets = load_assets()
-        if (
-            project is not None
-            and project.name.endswith(".run.json")
-            and project.is_file()
-        ):
-            print("netlab ui: Checking the run record…", file=sys.stderr, flush=True)
-        workspace = open_workspace(project)
-        with LocalServer(workspace, assets) as server:
-            url = f"{server.origin}/#{server.token}"
-            print(url, flush=True)
-            if not no_browser:
-                _open_browser(url)
-            server.serve_forever()
-    except KeyboardInterrupt:
-        return 130
-    except (OSError, WorkspaceError) as error:
-        print(f"netlab ui: {error}", file=sys.stderr)
-        return 1
+    interrupted: int | None = None
+
+    def interrupt(signum: int, frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+            raise KeyboardInterrupt
+
+    with ExitStack() as signals:
+        try:
+            for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                previous = signal.signal(signum, interrupt)
+                signals.callback(signal.signal, signum, previous)
+            assets = load_assets()
+            if (
+                project is not None
+                and project.name.endswith(".run.json")
+                and project.is_file()
+            ):
+                print(
+                    "netlab ui: Checking the run record…", file=sys.stderr, flush=True
+                )
+            workspace = open_workspace(project)
+            with LocalServer(workspace, assets) as server:
+                url = f"{server.origin}/#{server.token}"
+                print(url, flush=True)
+                if not no_browser:
+                    _open_browser(url)
+                server.serve_forever()
+        except KeyboardInterrupt:
+            return 128 + (interrupted if interrupted is not None else signal.SIGINT)
+        except (OSError, WorkspaceError) as error:
+            print(f"netlab ui: {error}", file=sys.stderr)
+            return 1
     return 0

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from ._inspection import COMPARE_MEMORY, COMPARE_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
+    MAX_DEPTH,
     MAX_SOURCE,
     Artifact,
     FileStamp,
@@ -358,6 +359,7 @@ class Workspace:
         self._entries: dict[str, _Entry] = {}
         self._entry_ids: dict[_Entry, str] = {}
         self._visible: list[dict] = []
+        self._folder_depth_limited = False
         self._rows: dict[str, _Row] = {}
         self._selection: dict | None = None
         self._plan: dict | None = None
@@ -372,10 +374,13 @@ class Workspace:
 
     def _activate(self, path: Path) -> None:
         with _project_selection(path) as (project, single):
+            listed, depth_limited = (
+                project.entries(()) if single is None else ([], False)
+            )
             entries = (
                 [single]
                 if single is not None
-                else [_Entry((name,), kind) for name, kind in project.entries(())]
+                else [_Entry((name,), kind) for name, kind in listed]
             )
             previous = getattr(self, "_project", None)
             self._project = project
@@ -393,6 +398,7 @@ class Workspace:
             with self._progress:
                 self._job = None
             self._visible = [self._entry_view(entry) for entry in entries]
+            self._folder_depth_limited = depth_limited
             if previous is not None:
                 previous.close()
 
@@ -423,14 +429,21 @@ class Workspace:
         return entry
 
     def _list(self, folder: Relative) -> None:
+        try:
+            listed, depth_limited = self._project.entries(folder)
+        except WorkspaceError as error:
+            updated = error.for_file(self._project.path.joinpath(*folder))
+            if updated is error:
+                raise
+            raise updated from error
         entries = [
-            self._entry_view(_Entry((*folder, name), kind))
-            for name, kind in self._project.entries(folder)
+            self._entry_view(_Entry((*folder, name), kind)) for name, kind in listed
         ]
         if folder:
             entries.insert(0, self._entry_view(_Entry(folder[:-1], "folder"), ".."))
         self._folder = folder
         self._visible = entries
+        self._folder_depth_limited = depth_limited
 
     def _new_model_prefix(self) -> str | None:
         if self._single is None and self._project.writable(self._folder):
@@ -475,8 +488,10 @@ class Workspace:
                 "limits": {
                     "solve_seconds": SOLVE_SECONDS,
                     "build_seconds": BUILD_SECONDS,
+                    "folder_depth": MAX_DEPTH,
                 },
                 "files": deepcopy(self._visible),
+                "folder_depth_limited": self._folder_depth_limited,
                 "inventory": [
                     {"id": key, "name": "/".join(entry.relative), "kind": entry.kind}
                     for key, entry in files[-MAX_INVENTORY:]
@@ -602,7 +617,7 @@ class Workspace:
                             "The publication folder changed.",
                             code="conflict",
                             status=409,
-                        )
+                        ).for_file(artifact.path)
                     session = self._run_session
                 key = project, artifact
                 try:
@@ -626,7 +641,9 @@ class Workspace:
                         session.revision = summary.pop("_file_sha256")
                         session.summary = summary
                     if row.revision is not None and session.revision != row.revision:
-                        raise _changed_run(opening_lost=row_id is not None)
+                        raise _changed_run(opening_lost=row_id is not None).for_file(
+                            artifact.path
+                        )
                     identified = True
                     result = (
                         session.summary
@@ -1067,6 +1084,7 @@ class Workspace:
                 job,
                 inputs,
                 *values,
+                source=project.path.joinpath(*entry.relative),
                 closing=self._closing,
                 cancel=stop,
             )
@@ -1144,7 +1162,14 @@ class Workspace:
             if job is None:
                 inspect("validate_new", data, name, closing=self._closing)
             else:
-                inspect("validate", data, job, inputs, closing=self._closing)
+                inspect(
+                    "validate",
+                    data,
+                    job,
+                    inputs,
+                    source=Path(name),
+                    closing=self._closing,
+                )
             with self._changed:
                 self._require_idle()
                 if self._project is not project:
@@ -1153,17 +1178,23 @@ class Workspace:
                     raise WorkspaceError(
                         "Too many files have been opened in this workspace."
                     )
-                if creating:
+                try:
                     current_project = ProjectFiles(project.path)
-                    try:
-                        if current_project.identity != project.identity:
-                            raise WorkspaceError(
-                                "The project folder changed.",
-                                code="conflict",
-                                status=409,
-                            )
-                    finally:
-                        current_project.close()
+                except WorkspaceError as error:
+                    raise WorkspaceError(
+                        f"The project folder {project.path} is unavailable.",
+                        code="conflict",
+                        status=409,
+                    ) from error
+                try:
+                    if current_project.identity != project.identity:
+                        raise WorkspaceError(
+                            f"The project folder {project.path} changed.",
+                            code="conflict",
+                            status=409,
+                        )
+                finally:
+                    current_project.close()
                 project.save(entry.relative, data, revision, parent=parent)
                 if entry.relative in self._verified_files:
                     self._unverify_plan(
@@ -1568,7 +1599,13 @@ class Workspace:
     def _artifact(self, project: ProjectFiles, path: Relative) -> Artifact:
         try:
             artifact = project.artifact(path)
-        except (WorkspaceError, OSError):
+        except WorkspaceError as error:
+            self._invalidate_changed_file(path, None)
+            updated = error.for_file(project.path.joinpath(*path))
+            if updated is error:
+                raise
+            raise updated from error
+        except OSError:
             self._invalidate_changed_file(path, None)
             raise
         self._invalidate_changed_file(path, artifact.stamp)
@@ -1581,10 +1618,16 @@ class Workspace:
             raise _unknown("project")
         try:
             artifact.check()
-        except (WorkspaceError, OSError) as error:
+        except WorkspaceError as error:
             self._invalidate_changed_file(artifact.relative, None)
-            if run and isinstance(error, WorkspaceError) and error.code == "conflict":
-                raise _changed_run() from error
+            if run and error.code == "conflict":
+                raise _changed_run().for_file(artifact.path) from error
+            updated = error.for_file(artifact.path)
+            if updated is error:
+                raise
+            raise updated from error
+        except OSError:
+            self._invalidate_changed_file(artifact.relative, None)
             raise
 
     def _check_verified_files(self) -> None:
