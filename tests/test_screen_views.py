@@ -658,7 +658,10 @@ domains:
 demands: {d: {source: a, destination: b, rate: 12}}
 failures:
   cut: {physical: [first, second, other], any: 2}
-questions: {placed: {type: placement, demands: d, failures: [cut]}}
+  single: {physical: [first, second], any: 1}
+questions:
+  placed: {type: placement, demands: d, failures: [cut]}
+  sampled: {type: placement, demands: d, failures: [single], iterations: 1, seed: 1}
 """)
     job = ModelJob("tiny", source, tmp_path / "groups.run.json", workers=1)
     run = _publish(job, _run_job(job))
@@ -667,9 +670,10 @@ questions: {placed: {type: placement, demands: d, failures: [cut]}}
     answer = study_view(study, selection={"question": "placed", "study": "cut"})
     assert answer["participants"]["weight"]["exact"] == "1/1"
     one, two = answer["participants"]["rows"]
-    assert (one["member_count"], one["length"]["exact"], one["label"]) == (
+    assert (one["failed_count"], one["member_count"], one["length"], one["label"]) == (
         2,
-        "5/1",
+        None,
+        None,
         "east – west",
     )
     for entry, past, alone, together in (
@@ -704,6 +708,7 @@ questions: {placed: {type: placement, demands: d, failures: [cut]}}
         study, **{**query, "page": {**query["page"], "cursor": first["next"]}}
     )
     assert first["rows"][0]["cause"]["element"] == {"physical": "first"}
+    assert (first["member_count"], first["length"]["exact"]) == (2, "5/1")
     assert second["failure_members"]["rows"][0]["cause"]["element"] == {
         "physical": "second"
     }
@@ -715,6 +720,24 @@ questions: {placed: {type: placement, demands: d, failures: [cut]}}
         {"kind": "physical", "id": "first"},
         {"kind": "physical", "id": "second"},
     ]
+
+    sampled = study_view(study, selection={"question": "sampled", "study": "single"})
+    (sampled_group,) = sampled["participants"]["rows"]
+    assert sampled_group["failed_count"] == 1
+    page = study_view(study, **sampled_group["members_query"])["failure_members"]
+    assert (len(page["rows"]), page["member_count"], page["length"]["exact"]) == (
+        1,
+        2,
+        "5/1",
+    )
+    opened = case_screen_view(
+        study, load=lambda _: run, map=False, **sampled_group["worst"]["case_query"]
+    )["failure_group"]
+    assert (
+        len(opened["members"]),
+        len(opened["failed_members"]),
+        opened["length"],
+    ) == (2, 1, page["length"])
 
     groups = FailureGroups(run.model)
 

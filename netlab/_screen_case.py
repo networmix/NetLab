@@ -16,7 +16,7 @@ from ._screen_data import (
     source_view,
     time_causes,
 )
-from ._screen_groups import caption, object_key
+from ._screen_groups import FailureGroups, caption, member_length, object_key
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
@@ -293,19 +293,23 @@ def _unavailable_map(message: str | None) -> Object:
 
 
 def _failure_overlay(
-    key: str, group: Object | None, causes: Sequence[Object], keys: Sequence[str]
+    key: str,
+    group: Object,
+    members: Object,
+    causes: Sequence[Object],
+    keys: Sequence[str],
 ) -> Object:
-    if group is None or key not in keys:
-        raise ScreenConflict("The selected failure group does not apply to this case")
-    members = group["members"]
     failed = {
         object_key(cause)
         for cause, cause_group in zip(causes, keys, strict=True)
         if cause_group == key
     }
+    length = member_length(members)
     return dict(
         key=key,
-        label=caption(group),
+        label=caption({**group, "members": members}),
+        member_count=len(members),
+        length=None if length is None else _quantity(length, "km"),
         members=[
             member["ref"]
             for _, member in sorted(members.items())
@@ -395,8 +399,27 @@ def record_case_view(
             else study["cases"][position]["causes"]
         )
         saved = group_context or {}
+        group, keys = saved.get("group"), saved.get("keys", ())
+        if group is None or failure_group not in keys:
+            raise ScreenConflict(
+                "The selected failure group does not apply to this case"
+            )
+        source_study = (
+            study["runs"][position]["context"].get("study")
+            if timed
+            else study.get("name")
+        )
+        scope = (question, source_study, failure_group)
+        cached = explorer._failure_group
+        if cached is None or cached[0] != scope:
+            members = FailureGroups(run.model).complete(
+                failure_group, group, question, source_study, group["members"]
+            )
+            explorer._failure_group = scope, members
+        else:
+            members = cached[1]
         common["failure_group"] = _failure_overlay(
-            failure_group, saved.get("group"), causes, saved.get("keys", ())
+            failure_group, group, members, causes, keys
         )
     offset = (
         None
