@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
+from fractions import Fraction
 from hashlib import sha256
 from json import dumps
 from multiprocessing import get_context
@@ -524,14 +524,44 @@ def _finished(workspace, job):
     pytest.fail("The example did not reach a terminal state.")
 
 
+def answered(workspace, action, request):
+    """Ask a screen again until its records are read."""
+    ask = getattr(workspace, f"screen_{action}")
+    reply = ask(request)
+    while reply["progress"]["running"]:
+        workspace._screen_reader.join(timeout=15)
+        reply = ask(request)
+    return reply
+
+
+def cases_of(workspace, question):
+    """The worst case of a question for each row, and the requests that opened them."""
+    study = answered(workspace, "study", {"selection": {"question": question}})
+    table = workspace.screen_table(
+        {
+            "snapshot": study["snapshot"],
+            "selection": study["selection"],
+            "table": "cases",
+        }
+    )
+    return {
+        row["row"]: {
+            "snapshot": table["snapshot"],
+            "ref": row["case_ref"],
+            "map": False,
+        }
+        for row in table["rows"]
+        if not row["healthy"]
+    }
+
+
 def test_batch_deadline_preserves_published_rows(tmp_path, monkeypatch):
     make_example("shared", tmp_path)
-    summary = {"status": "completed"}
     events = [
-        ("ready", None, "published", "completed", summary, None, "ab" * 32),
-        ("solving", "solve", "started", None, None, None, None),
-        ("built", "build", "finished", "completed", None, None, None),
-        ("waiting", None, "queued", None, None, None, None),
+        ("ready", None, "published", "completed", "sha256:" + "cd" * 32, "ab" * 32),
+        ("solving", "solve", "started", None, None, None),
+        ("built", "build", "finished", "completed", None, None),
+        ("waiting", None, "queued", None, None, None),
     ]
     context = MagicMock()
     receive = MagicMock()
@@ -610,7 +640,6 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
         tmp_path / "plan.json",
         parent,
         None,
-        dict(example.selection),
         cancel,
     ) as updates:
         process = spawn.process
@@ -645,7 +674,7 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
         "completed",
     ],
 )
-def test_previous_single_file_run_remains_available_until_replaced(
+def test_the_previous_answer_stays_at_its_link_after_an_attempt(
     tmp_path, monkeypatch, outcome
 ):
     make_example("shared", tmp_path)
@@ -671,9 +700,8 @@ def test_previous_single_file_run_remains_available_until_replaced(
                 ),
             }
         )
-        selection = {"question": "duct-cut", "case_index": 1}
-        prior_case = workspace.case_view({"row_id": old["id"], **selection})
-        assert prior_case["demands"]["value"][0]["delivered"]["exact"] == "0/1"
+        (prior,) = cases_of(workspace, "duct-cut").values()
+        assert workspace.screen_case(prior)["statement"]["lost"]["exact"] == "80/1"
 
         run_batch = service.run_batch
 
@@ -722,44 +750,20 @@ def test_previous_single_file_run_remains_available_until_replaced(
         assert finished["status"] == expected_status
         (attempt,) = finished["rows"]
         assert attempt["name"] == "new attempt"
-        with pytest.raises(WorkspaceError) as error:
-            workspace.row_view(old["id"])
-        assert error.value.code == "not_found"
-
-        project = workspace.project_view()
-        assert project["plan"] is None
-        assert project["selection"] is None
-        (visible,) = project["rows"]
-        assert visible["id"] != old["id"]
-        restored = outcome in ("thread-failed", "worker-failed", "cancelled")
-        if restored:
-            assert visible["id"] != attempt["id"]
-            assert visible["name"] == "earlier"
-            assert visible["content_sha256"] == old["content_sha256"]
-            assert visible["record_revision"] == old["record_revision"]
-            if outcome == "worker-failed":
-                with pytest.raises(
-                    WorkspaceError, match="The run record changed"
-                ) as error:
-                    workspace.case_view({"row_id": visible["id"], **selection})
-                assert (error.value.code, error.value.status) == ("conflict", 409)
-                artifact.write_bytes(original)
-        else:
-            assert visible["id"] == attempt["id"]
-            assert visible["content_sha256"] != old["content_sha256"]
-        available = workspace.case_view({"row_id": visible["id"], **selection})
-        assert available["demands"]["value"][0]["delivered"]["exact"] == (
-            "0/1" if restored else "80/1"
-        )
+        published = outcome in ("published-then-failed", "completed")
+        rows = workspace.project_view()["rows"]
+        assert [row["id"] for row in rows] == ([attempt["id"]] if published else [])
+        if published:
+            (case,) = cases_of(workspace, "duct-cut").values()
+            assert workspace.screen_case(case)["statement"]["lost"]["exact"] == "0/1"
+        # The answer before the attempt stays at its own link.
         if outcome == "worker-failed":
-            artifact.parent.rename(tmp_path / "moved-record")
-            artifact.parent.mkdir()
-            artifact.write_bytes(original)
-            with pytest.raises(
-                WorkspaceError, match="The publication folder changed"
-            ) as error:
-                workspace.case_view({"row_id": visible["id"], **selection})
+            with pytest.raises(WorkspaceError) as error:
+                workspace.screen_case(prior)
             assert (error.value.code, error.value.status) == ("conflict", 409)
+            artifact.write_bytes(original)
+        else:
+            assert workspace.screen_case(prior)["statement"]["lost"]["exact"] == "80/1"
     finally:
         workspace.close()
 
@@ -778,9 +782,7 @@ def test_runs_of_one_name_show_their_files(tmp_path):
         files = workspace.project_view()["files"]
         entry = next(item for item in files if item["name"] == name)
         rows = workspace.open_file({"id": entry["id"]})["rows"]
-        names = [row["name"] for row in rows]
-        assert [workspace.row_view(row["id"])["name"] for row in rows] == names
-        return names
+        return [row["name"] for row in rows]
 
     try:
         assert opened("plain.run.json") == ["plain"]
@@ -793,7 +795,7 @@ def test_runs_of_one_name_show_their_files(tmp_path):
         workspace.close()
 
 
-def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
+def test_preview_draft_locations_and_checked_provenance(tmp_path):
     make_example("shared", tmp_path)
     path = tmp_path / "shared.yaml"
     original_bytes = path.read_bytes()
@@ -914,21 +916,12 @@ def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
         )
         finished = _finished(workspace, job)
         assert finished["status"] == "completed", finished["reason"]
-        (summary,) = workspace.project_view()["rows"]
-        record = workspace.row_view(summary["id"])
-        artifact = Path(finished["location"]) / "1.run.json"
-        actual = netlab.read_run(artifact)
-        assert record["record_revision"] == summary["record_revision"]
-        assert record["record_revision"] != sha256(artifact.read_bytes()).hexdigest()
-        assert record["content_sha256"] == actual.content_sha256
-        assert record["provenance"]["input_files"] == [
+        record = netlab.read_run(Path(finished["location"]) / "1.run.json").provenance
+        assert list(record["input_files"]) == [
             {"kind": "model", "path": str(path), "sha256": draft_sha256}
         ]
-        assert record["provenance"]["model"]["sha256"] == provenance["document_sha256"]
-        assert (
-            record["provenance"]["model"]["view_digest"]
-            != provenance["document_sha256"]
-        )
+        assert record["model"]["sha256"] == provenance["document_sha256"]
+        assert record["model"]["view_digest"] != provenance["document_sha256"]
 
         lower_offer = edited.replace("rate: 80", "rate: 70")
         newer = workspace.preview({**row, "text": lower_offer})
@@ -936,22 +929,8 @@ def test_preview_draft_locations_and_checked_run_provenance(tmp_path):
         assert newer["navigation"] == accepted["navigation"]
         assert newer["provenance"]["source"]["sha256"] != draft_sha256
         prepared = build_model(read_document(lower_offer, name=str(path)))
-        assert view_digest(prepared) == record["provenance"]["model"]["view_digest"]
-        assert (
-            newer["provenance"]["document_sha256"]
-            != record["provenance"]["model"]["sha256"]
-        )
-        reopened = workspace.row_view(summary["id"])
-        assert reopened["content_sha256"] == record["content_sha256"]
-        assert reopened["record_revision"] == record["record_revision"]
-        assert (
-            reopened["provenance"]["input_files"] == record["provenance"]["input_files"]
-        )
-        cut = workspace.case_view(
-            {"row_id": summary["id"], "question": "duct-cut", "case_index": 1}
-        )
-        (demand,) = cut["demands"]["value"]
-        assert demand["offered"]["exact"] == demand["delivered"]["exact"] == "80/1"
+        assert view_digest(prepared) == record["model"]["view_digest"]
+        assert newer["provenance"]["document_sha256"] != record["model"]["sha256"]
     finally:
         workspace.close()
 
@@ -1046,8 +1025,7 @@ def test_preview_binds_library_places_to_checked_source(tmp_path):
             ),
         )
         assert finished["status"] == "completed"
-        (summary,) = workspace.project_view()["rows"]
-        recorded = workspace.row_view(summary["id"])["provenance"]
+        recorded = netlab.read_run(Path(finished["location"]) / "1.run.json").provenance
         assert recorded["model"]["sha256"] == result["provenance"]["document_sha256"]
         assert [
             (fact["kind"], fact["path"], fact.get("input"))
@@ -1139,17 +1117,17 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
             ),
         )
         assert finished["status"] == "completed"
-        (summary,) = workspace.project_view()["rows"]
-        recorded = workspace.row_view(summary["id"])["provenance"]
+        run = netlab.read_run(Path(finished["location"]) / "1.run.json")
+        recorded = run.provenance
         assert recorded["model"]["sha256"] == evidence["document_sha256"]
-        assert recorded["input_files"] == [
+        assert list(recorded["input_files"]) == [
             {
                 "kind": "study",
                 "path": str(recipe),
                 "sha256": evidence["source"]["sha256"],
             },
         ]
-        assert recorded["build"]["input_files"] == [
+        assert list(run.build["input_files"]) == [
             {
                 "kind": "step",
                 "path": str(geography),
@@ -1158,449 +1136,6 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
                 "parameter": "file",
             },
         ]
-    finally:
-        workspace.close()
-
-
-def test_fresh_demo_reopens_plan_with_automatic_files_and_optional_pin(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    workspace = open_workspace(None)
-    try:
-        finished = _finished(workspace, workspace.project_view()["job"])
-        assert finished["status"] == "completed", finished["reason"]
-        project = workspace.project_view()
-        location = Path(project["location"])
-        assert location.parent == tmp_path / "NetLab Examples"
-        assert project["name"] == "Shared duct"
-        assert project["selection"] == {
-            "row_id": project["rows"][0]["id"],
-            "question": "duct-cut",
-            "case_index": 1,
-        }
-        assert [row["name"] for row in project["rows"]] == [
-            "shared",
-            "upgraded",
-            "rerouted",
-        ]
-        for row, expected in zip(project["rows"], ("0/1", "0/1", "80/1"), strict=True):
-            payload = workspace.case_view(
-                {"row_id": row["id"], "question": "duct-cut", "case_index": 1}
-            )
-            (demand,) = payload["demands"]["value"]
-            assert demand["delivered"]["exact"] == expected
-
-        plan = project["plan"]
-        plan_path = location / plan["name"]
-        pin = sha256(plan_path.read_bytes()).hexdigest()
-        assert plan["sha256"] == pin
-        assert len(plan["record_ids"]) == len(plan["input_ids"]) == 3
-        compared = workspace.compare(
-            {
-                "plan_id": plan["plan_id"],
-            }
-        )
-        assert [r["row"] for r in compared["rows"]] == [
-            "shared",
-            "upgraded",
-            "rerouted",
-        ]
-        published = workspace.open_file({"id": plan["plan_id"]})["plan"]
-        missing = plan_path.parent / "3.run.json"
-        moved = missing.with_suffix(".missing")
-        missing.rename(moved)
-        try:
-            with pytest.raises(WorkspaceError, match=r"3\.run\.json"):
-                workspace.compare({"plan_id": plan["plan_id"]})
-        finally:
-            moved.rename(missing)
-        retained = workspace.project_view()["plan"]
-        assert retained["summary"] == published["summary"]
-        assert retained["sha256"] == pin
-        assert retained["status"] == "unverified"
-        original_bytes = plan_path.read_bytes()
-        plan_path.write_bytes(original_bytes + b"\n")
-        with pytest.raises(WorkspaceError, match="SHA-256"):
-            workspace.compare(
-                {
-                    "plan_id": plan["plan_id"],
-                }
-            )
-        changed = workspace.project_view()["plan"]
-        assert changed["status"] == "unverified"
-        assert "summary" not in changed
-        assert "sha256" not in changed
-        plan_path.write_bytes(original_bytes)
-        assert workspace.open_file({"id": plan["plan_id"]})["plan"]["sha256"] == pin
-    finally:
-        workspace.close()
-
-    isolated_path = tmp_path / "plan.json"
-    isolated_path.write_bytes(plan_path.read_bytes())
-    original_model = location / "shared.yaml"
-    moved_model = tmp_path / "shared.yaml"
-    original_model.rename(moved_model)
-    try:
-        isolated = open_workspace(isolated_path)
-        try:
-            project = isolated.project_view()
-            assert [entry["kind"] for entry in project["files"]] == ["plan"]
-            assert project["plan"]["summary"]["rows"] == [
-                "shared",
-                "upgraded",
-                "rerouted",
-            ]
-            assert project["plan"]["status"] == "unverified"
-            assert "sha256" not in project["plan"]
-            with pytest.raises(WorkspaceError, match="Open the project folder"):
-                isolated.compare({"plan_id": project["plan"]["plan_id"]})
-        finally:
-            isolated.close()
-    finally:
-        moved_model.rename(original_model)
-
-    reopened = open_workspace(location)
-    try:
-        top = reopened.project_view()
-        folder = next(
-            item for item in top["files"] if item["name"] == plan_path.parent.name
-        )
-        view = reopened.open_file({"id": folder["id"]})
-        assert sum(item["kind"] == "model" for item in view["inventory"]) == 3
-        record_files = [item for item in view["files"] if item["kind"] == "run"]
-        request = {
-            "plan_id": next(
-                item["id"] for item in view["files"] if item["kind"] == "plan"
-            ),
-        }
-        selected_plan = reopened.open_file({"id": request["plan_id"]})["plan"]
-        assert selected_plan["status"] == "unverified"
-        assert "sha256" not in selected_plan
-        assert selected_plan["summary"] == {
-            "axis": "design",
-            "baseline": {"type": "str", "value": "shared"},
-            "rows": ["shared", "upgraded", "rerouted"],
-            "coordinates": {
-                name: {"design": {"type": "str", "value": name}}
-                for name in ("shared", "upgraded", "rerouted")
-            },
-            "readings": {"failure_study": "duct-down", "placement": "duct-cut"},
-            "metrics": ["delivered", "bac"],
-        }
-        assert reopened.compare(request) == compared
-        assert compared["files_consistent"] is True
-        assert compared["independent_sha256_matched"] is None
-        pinned = {**request, "expected_sha256": pin}
-        pinned_result = {**compared, "independent_sha256_matched": True}
-        assert reopened.compare(pinned) == pinned_result
-        verified = reopened.project_view()["plan"]
-        assert verified["status"] == "verified"
-        assert verified["files_consistent"] is True
-        assert verified["independent_sha256_matched"] is True
-        assert verified["summary"] == selected_plan["summary"]
-        assert "sha256" not in verified
-        with pytest.raises(WorkspaceError, match="SHA-256"):
-            reopened.compare({**request, "expected_sha256": "0" * 64})
-        stale = reopened.project_view()["plan"]
-        assert stale["status"] == "unverified"
-        assert stale["files_consistent"] is False
-        assert stale["independent_sha256_matched"] is False
-        assert stale["summary"] == verified["summary"]
-        assert reopened.compare(pinned) == pinned_result
-        model_id = next(
-            item["id"] for item in view["inventory"] if item["kind"] == "model"
-        )
-        first_input = reopened.source({"id": model_id})
-        reopened.save({key: first_input[key] for key in ("id", "text", "revision")})
-        saved = reopened.project_view()["plan"]
-        assert saved["status"] == "unverified"
-        assert saved["summary"] == verified["summary"]
-        assert "sha256" not in saved
-        plan_path.write_bytes(plan_path.read_bytes() + b"\n")
-        with pytest.raises(WorkspaceError, match="digest|SHA-256"):
-            reopened.compare({**request, "expected_sha256": pin})
-
-        first = reopened.open_file({"id": record_files[0]["id"]})
-        old_row = first["selection"]["row_id"]
-        assert first["selection"] == {
-            "row_id": old_row,
-            "question": None,
-            "case_index": None,
-        }
-        second = reopened.open_file({"id": record_files[1]["id"]})
-        other_row = second["selection"]["row_id"]
-        assert other_row != old_row
-        assert (
-            reopened.open_file({"id": record_files[0]["id"]})["selection"]["row_id"]
-            == old_row
-        )
-        original = plan_path.parent / record_files[0]["name"]
-        replacement = plan_path.parent / record_files[2]["name"]
-        original.write_bytes(replacement.read_bytes())
-        with pytest.raises(WorkspaceError) as error:
-            reopened.row_view(old_row)
-        assert error.value.code == "conflict"
-        changed = reopened.open_file({"id": record_files[0]["id"]})
-        assert changed["selection"]["row_id"] not in (old_row, other_row)
-        assert reopened.row_view(other_row)["row"] == "upgraded"
-    finally:
-        reopened.close()
-
-
-def test_recheck_updates_plan_summary_for_new_pinned_bytes(tmp_path):
-    example = make_example("shared", tmp_path)
-    assert example.report is not None
-    plan_path = tmp_path / "plan.json"
-    original = netlab.run_jobs(
-        example.jobs, inputs=example.inputs, report=example.report
-    )
-    assert original.study is not None
-    pin = netlab.write_plan(plan_path, original.study)
-
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        plan_id = files["plan.json"]
-        opened = workspace.open_file({"id": plan_id})["plan"]["summary"]
-        assert opened["baseline"]["value"] == "shared"
-        request = {
-            "plan_id": plan_id,
-            "expected_sha256": pin,
-        }
-        assert workspace.compare(request)["baseline"] == opened["baseline"]
-        assert workspace.project_view()["plan"]["summary"] == opened
-
-        updated = netlab.run_jobs(
-            example.jobs,
-            inputs=example.inputs,
-            report={**example.report, "baseline": "upgraded"},
-        )
-        assert updated.study is not None
-        new_pin = netlab.write_plan(plan_path, updated.study)
-        assert new_pin != pin
-        result = workspace.compare({**request, "expected_sha256": new_pin})
-        verified = workspace.project_view()["plan"]
-        assert verified["status"] == "verified"
-        assert (
-            verified["summary"]["baseline"]
-            == result["baseline"]
-            == {
-                "type": "str",
-                "value": "upgraded",
-            }
-        )
-        assert "sha256" not in verified
-
-        plan_path.write_bytes(b"invalid plan\n")
-        with pytest.raises(WorkspaceError):
-            workspace.open_file({"id": plan_id})
-        state = workspace.project_view()["plan"]
-        assert state["status"] == "unverified"
-        assert "summary" not in state
-        assert "sha256" not in state
-    finally:
-        workspace.close()
-
-
-def test_reopening_replaced_run_invalidates_verified_plan(tmp_path):
-    example = make_example("shared", tmp_path)
-    batch = netlab.run_jobs(example.jobs, inputs=example.inputs, report=example.report)
-    assert batch.study is not None
-    plan_path = tmp_path / "plan.json"
-    pin = netlab.write_plan(plan_path, batch.study)
-    job = example.jobs[0]
-    original = job.output.read_bytes()
-
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        plan_id = files["plan.json"]
-        record_id = files[job.output.name]
-        summary = workspace.open_file({"id": plan_id})["plan"]["summary"]
-        request = {
-            "plan_id": plan_id,
-            "expected_sha256": pin,
-        }
-        workspace.compare(request)
-        unchanged = workspace.open_file({"id": record_id})
-        old_row_id = unchanged["selection"]["row_id"]
-        assert unchanged["plan"]["status"] == "verified"
-
-        # A genuine publication replaces the checked row at the same path.
-        netlab.run_jobs((replace(job, names="single-link"),), inputs=example.inputs)
-        reopened = workspace.open_file({"id": record_id})
-        assert reopened["selection"]["row_id"] != old_row_id
-        assert reopened["plan"]["status"] == "unverified"
-        assert reopened["plan"]["summary"] == summary
-        assert "sha256" not in reopened["plan"]
-        with pytest.raises(WorkspaceError, match="Unknown row"):
-            workspace.row_view(old_row_id)
-        with pytest.raises(WorkspaceError, match="publication receipt"):
-            workspace.compare(request)
-        refused = workspace.project_view()["plan"]
-        assert refused["status"] == "unverified"
-        assert refused["summary"] == summary
-        assert "publication receipt" in refused["reason"]
-
-        job.output.write_bytes(original)
-        workspace.compare(request)
-        verified = workspace.project_view()["plan"]
-        assert verified["status"] == "verified"
-        assert verified["summary"] == summary
-
-        # The comparison also tracked rows for which no case view was opened.
-        unseen = example.jobs[1]
-        netlab.run_jobs((replace(unseen, names="single-link"),), inputs=example.inputs)
-        unseen_reopened = workspace.open_file({"id": files[unseen.output.name]})
-        assert unseen_reopened["plan"]["status"] == "unverified"
-    finally:
-        workspace.close()
-
-
-@pytest.mark.parametrize("filename", ["rerouted.yaml", "plan.json", "3.run.json"])
-@pytest.mark.parametrize("change", ["edit", "remove"])
-def test_project_view_rechecks_verified_files(tmp_path, monkeypatch, filename, change):
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    workspace = open_workspace(None)
-    try:
-        finished = _finished(workspace, workspace.project_view()["job"])
-        assert finished["status"] == "completed", finished["reason"]
-        view = workspace.project_view()
-        published = view["plan"]
-        request = {"plan_id": published["plan_id"]}
-        workspace.compare(request)
-        verified = workspace.project_view()["plan"]
-        assert (verified["status"], verified["reason"]) == ("verified", None)
-        directory = Path(
-            view["location"] if filename == "rerouted.yaml" else finished["location"]
-        )
-        path = directory / filename
-        original = path.read_bytes()
-        if change == "edit":
-            path.write_bytes(original + b"\n")
-        else:
-            path.unlink()
-
-        stale = workspace.project_view()["plan"]
-        assert stale["status"] == "unverified"
-        reason = stale["reason"]
-        assert filename in reason
-        assert ("changed" if change == "edit" else "could not be read") in reason
-        assert stale["summary"] == verified["summary"]
-        assert stale["sha256"] == published["sha256"]
-        if filename == "plan.json" and change == "edit":
-            with pytest.raises(WorkspaceError, match="SHA-256"):
-                workspace.compare(request)
-        path.write_bytes(original)
-        assert workspace.project_view()["plan"]["status"] == "unverified"
-        workspace.compare(request)
-        assert workspace.project_view()["plan"] == verified
-    finally:
-        workspace.close()
-
-
-def test_reopening_externally_edited_source_invalidates_verified_plan(tmp_path):
-    example = make_example("shared", tmp_path)
-    batch = netlab.run_jobs(example.jobs, inputs=example.inputs, report=example.report)
-    assert batch.study is not None
-    plan_path = tmp_path / "plan.json"
-    pin = netlab.write_plan(plan_path, batch.study)
-    original = example.inputs[0]
-
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        plan_id = files[plan_path.name]
-        request = {
-            "plan_id": plan_id,
-            "expected_sha256": pin,
-        }
-        source_id = {"id": files[original.name]}
-        workspace.compare(request)
-        first = workspace.source(source_id)
-        assert workspace.project_view()["plan"]["status"] == "verified"
-
-        assert "rate: 80" in first["text"]
-        updated = first["text"].replace("rate: 80", "rate: 77")
-        original.write_text(updated, encoding="utf-8")
-        changed = workspace.source(source_id)
-        assert changed["text"] == updated and changed["revision"] != first["revision"]
-        assert workspace.project_view()["plan"]["status"] == "unverified"
-        with pytest.raises(WorkspaceError):
-            workspace.compare(request)
-
-        original.write_text(first["text"], encoding="utf-8")
-        workspace.compare(request)
-        original.unlink()
-        with pytest.raises(WorkspaceError):
-            workspace.source(source_id)
-        assert workspace.project_view()["plan"]["status"] == "unverified"
-    finally:
-        workspace.close()
-
-
-def test_reading_changed_recipe_auxiliary_invalidates_verified_plan(tmp_path):
-    example = make_example("recipe", tmp_path)
-    (template,) = example.jobs
-    recipe, auxiliary = example.inputs
-    report: netlab.StudyReport = {
-        "metrics": ["delivered"],
-        "placement": "latency",
-        "axis": "variant",
-        "baseline": "a",
-        "shared_through": None,
-    }
-    jobs = tuple(
-        replace(
-            template,
-            row=row,
-            output=tmp_path / f"{row}.run.json",
-            coordinates={"variant": row},
-            **netlab.readings(report),
-        )
-        for row in ("a", "b")
-    )
-    batch = netlab.run_jobs(jobs, inputs=example.inputs, report=report)
-    assert batch.study is not None
-    plan_path = tmp_path / "plan.json"
-    pin = netlab.write_plan(plan_path, batch.study)
-    content = auxiliary.read_bytes()
-    assert b"length: 100" in content
-    modified = content.replace(b"length: 100", b"length: 120")
-
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        request = {
-            "plan_id": files[plan_path.name],
-            "expected_sha256": pin,
-        }
-        auxiliary_id = {"id": files[auxiliary.name]}
-        workspace.compare(request)
-        selected = workspace.input_revision(auxiliary_id)
-        assert workspace.project_view()["plan"]["status"] == "verified"
-        auxiliary.write_bytes(modified)
-        assert (
-            workspace.input_revision(auxiliary_id)["revision"] != selected["revision"]
-        )
-        assert workspace.project_view()["plan"]["status"] == "unverified"
-
-        auxiliary.write_bytes(content)
-        workspace.compare(request)
-        source = workspace.source({"id": files[recipe.name]})
-        draft = {key: source[key] for key in ("id", "text", "revision")}
-        auxiliary.write_bytes(modified)
-        with pytest.raises(WorkspaceError, match="The source changed"):
-            workspace.preview({**draft, "inputs": [selected]})
-        assert workspace.project_view()["plan"]["status"] == "unverified"
-
-        auxiliary.write_bytes(content)
-        workspace.compare(request)
-        auxiliary.unlink()
-        with pytest.raises(WorkspaceError):
-            workspace.input_revision(auxiliary_id)
-        assert workspace.project_view()["plan"]["status"] == "unverified"
     finally:
         workspace.close()
 
@@ -1643,45 +1178,15 @@ def test_timed_report_preserves_fractional_capture_and_delivery(tmp_path):
             workspace, workspace.start({"rows": rows, "report": report})
         )
         assert finished["status"] == "completed", finished["reason"]
-        project = workspace.project_view()
-        plan = project["plan"]
-        verified = workspace.compare({"plan_id": plan["plan_id"]})
-        assert [
-            row["readings"]["time_metrics"]["value"]["worst_loss"]["exact"]
-            for row in verified["rows"]
-        ] == ["4/1", "2/1"]
-        for row, loss in zip(project["rows"], ("4/1", "2/1"), strict=True):
-            assert row["settings"]["time_outputs"] == capture
-            timeline = workspace.time_view(
-                {
-                    "row_id": row["id"],
-                    "question": "timed",
-                    "study_index": 0,
-                    "run_index": 0,
-                }
-            )
-            assert timeline["lost"]["exact"] == loss
+        for index, loss in ((1, Fraction(4)), (2, Fraction(2))):
+            record = Path(finished["location"]) / f"{index}.run.json"
+            outcome = netlab.read_run(record)["timed"]
+            timeline = netlab.views.timeline_view(outcome, 0, 0)
+            assert Fraction(timeline["lost"]["exact"]) == loss
             assert timeline["delivery"]["status"] == "observed"
             assert [
                 entry["instant"]["exact"] for entry in timeline["tables_at"]["value"]
             ] == ["1/2"]
-        assert workspace.project_view()["plan"]["status"] == "verified"
-        record_id = plan["record_ids"][0]
-        record = next(item for item in project["inventory"] if item["id"] == record_id)
-        (tmp_path / record["name"]).unlink()
-        stale = workspace.project_view()["plan"]
-        assert stale["status"] == "unverified"
-        assert record["name"] in stale["reason"]
-        with pytest.raises(WorkspaceError):
-            workspace.time_view(
-                {
-                    "row_id": project["rows"][0]["id"],
-                    "question": "timed",
-                    "study_index": 0,
-                    "run_index": 0,
-                }
-            )
-        assert workspace.project_view()["plan"]["status"] == "unverified"
     finally:
         workspace.close()
 
@@ -1856,15 +1361,12 @@ def test_bad_row_settings_do_not_stop_valid_row(tmp_path, invalid):
             ("valid", "completed"),
             ("invalid", "refused"),
         ]
-        assert rows[1]["issues"]
-        case = workspace.case_view(
-            {
-                "row_id": rows[0]["id"],
-                "question": "duct-cut",
-                "case_index": 1,
-            }
-        )
-        assert case["demands"]["value"][0]["delivered"]["exact"] == "0/1"
+        request = {"selection": {"question": "duct-cut"}}
+        valid, refused = answered(workspace, "study", request)["variants"]
+        assert (valid["key"], valid["issues"]) == ("valid", [])
+        assert refused["key"] == "invalid" and refused["issues"]
+        case = cases_of(workspace, "duct-cut")["valid"]
+        assert workspace.screen_case(case)["statement"]["lost"]["exact"] == "80/1"
     finally:
         workspace.close()
 
@@ -1918,9 +1420,7 @@ def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
         workspace.close()
 
 
-def test_batch_uses_producer_projection_and_rejects_replaced_record_on_open(
-    tmp_path, monkeypatch
-):
+def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):
     make_example("shared", tmp_path)
     replacement = tmp_path / "replacement.run.json"
     netlab.run_jobs(
@@ -1940,18 +1440,12 @@ def test_batch_uses_producer_projection_and_rejects_replaced_record_on_open(
     run_jobs = netlab.run_jobs
 
     def replace_before_display(jobs, *, on_event, **kwargs):
-        job, _ = jobs
+        (job,) = jobs
 
         def substitute(event):
             if event.kind == "published":
-                if event.row == job.row:
-                    assert event.content_sha256 != replacement_run.content_sha256
-                    job.output.write_bytes(replacement.read_bytes())
-                else:
-                    event = replace(
-                        event,
-                        projection={"error": "The per-row display limit was exceeded."},
-                    )
+                assert event.content_sha256 != replacement_run.content_sha256
+                job.output.write_bytes(replacement.read_bytes())
             on_event(event)
 
         return run_jobs(jobs, on_event=substitute, **kwargs)
@@ -1983,22 +1477,16 @@ def test_batch_uses_producer_projection_and_rejects_replaced_record_on_open(
             "name": "shared",
             "questions": ["/duct-cut"],
         }
-        requests = [request, {**request, "name": "large-summary"}]
-        finished = _finished(workspace, workspace.start({"rows": requests}))
+        finished = _finished(workspace, workspace.start({"rows": [request]}))
         assert finished["status"] == "completed", finished["reason"]
-        row, oversized = workspace.project_view()["rows"]
+        (row,) = workspace.project_view()["rows"]
         assert row["content_sha256"] != replacement_run.content_sha256
-        assert row["questions"] and row["summary"]["text"]
-        assert "questions" not in oversized
-        assert (
-            f"2.run.json ({(Path(finished['location']) / '2.run.json').stat().st_size} bytes): "
-            "The per-row display limit was exceeded."
-        ) in oversized["reason"]
-        assert workspace.row_view(oversized["id"])["row"] == "large-summary"
-        assert workspace.run_summary({"row_id": oversized["id"]})["text"]
-        with pytest.raises(WorkspaceError, match="The run record changed") as error:
-            workspace.row_view(row["id"])
-        assert error.value.opening_lost
+        # The screens read what the batch published, never what replaced it.
+        request = {"selection": {"question": "duct-cut"}}
+        study = answered(workspace, "study", request)
+        (variant,) = study["variants"]
+        assert variant["status"] == "unavailable"
+        assert "Records changed" in variant["issues"][0]["message"]
     finally:
         workspace.close()
 
@@ -2026,7 +1514,6 @@ def test_replaced_publication_folder_leaves_new_directory_untouched(
         assert [entry.name for entry in destination.iterdir()] == ["prior.txt"]
         assert (destination / "prior.txt").read_text(encoding="utf-8") == "retained"
         assert workspace.project_view()["rows"] == []
-        assert workspace.project_view()["plan"] is None
     finally:
         workspace.close()
 
@@ -2123,190 +1610,140 @@ def test_worker_limits_small_and_oversized_memory(tmp_path):
         assert worker.returncode == 0
 
 
-def test_focus_verifies_open_row_and_file_around_the_warm_reader(tmp_path, monkeypatch):
-    example = make_example("shared", tmp_path)
-    job = example.jobs[0]
-    netlab.run_jobs((job,))
-    workspace = open_workspace(job.output)
+def test_fresh_demo_answers_and_reopens_from_its_plan(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    question = {"selection": {"question": "duct-cut"}}
+    workspace = open_workspace(None)
     try:
-        (entry,) = workspace.project_view()["files"]
-        opened = workspace.open_file({"id": entry["id"]})
-        (row,) = opened["rows"]
-        row_id = row["id"]
-        detail = workspace.row_view(row_id)
-        question = detail["questions"][0]["name"]
-        case = workspace.cases_view({"row_id": row_id, "question": question})["items"][
-            0
-        ]["ref"]
-        selection = {
-            "row": job.row,
-            "content_sha256": detail["content_sha256"],
-            "case_question": question,
-            "case": {
-                name: case[name] for name in ("study", "state", "index", "offset")
-            },
-            "object": {"kind": "wire", "id": ["b", "DC1", "PoP2"]},
-            "view": {"layer": "logical", "projection": "plan"},
+        finished = _finished(workspace, workspace.project_view()["job"])
+        assert finished["status"] == "completed", finished["reason"]
+        project = workspace.project_view()
+        location = Path(project["location"])
+        assert location.parent == tmp_path / "NetLab Examples"
+        assert project["name"] == "Shared duct"
+        names = ["shared", "upgraded", "rerouted"]
+        assert [row["name"] for row in project["rows"]] == names
+        cases = cases_of(workspace, "duct-cut")
+        lost = {
+            name: workspace.screen_case(case)["statement"]["lost"]["exact"]
+            for name, case in cases.items()
         }
-        request = {
-            "row_id": row_id,
-            "record_revision": detail["record_revision"],
-            "operation": "restore",
-            "selection": selection,
-        }
-        session = workspace._run_session
-        reader = session.reader
-        view = Mock(wraps=reader.view)
-        monkeypatch.setattr(reader, "view", view)
-        accepted = workspace.focus_view(request)
-        assert accepted == {
-            "status": "accepted",
-            "selection": selection,
-            "row_id": row_id,
-            "content_sha256": detail["content_sha256"],
-            "record_revision": detail["record_revision"],
-        }
-        for field in ("row", "content_sha256", "case_question"):
-            changed = {**selection, field: "another"}
-            reply = workspace.focus_view({**request, "selection": changed})
-            assert (reply["status"], reply["field"]) == ("rejected", field)
-            assert workspace._run_session is session
-        view.reset_mock()
-        for change in ({"row_id": entry["id"]}, {"record_revision": "a" * 64}):
-            with pytest.raises(WorkspaceError) as error:
-                workspace.focus_view({**request, **change})
-            assert (error.value.status, error.value.code) == (409, "invalid_run")
-            assert error.value.opening_lost is ("row_id" in change)
-        with workspace._reader, pytest.raises(WorkspaceError) as error:
-            workspace.focus_view(request)
-        assert (error.value.status, error.value.code) == (409, "busy")
-        assert not error.value.opening_lost
-        view.assert_not_called()
-        assert workspace._run_session is session
+        assert lost == {"shared": "80/1", "upgraded": "80/1", "rerouted": "0/1"}
+        published = answered(workspace, "study", question)
+    finally:
+        workspace.close()
 
-        def change_during_view(*args):
-            receipt = view(*args)
-            with job.output.open("ab") as file:
-                file.write(b"\n")
-            return receipt
+    plan = Path(finished["location"]) / "plan.json"
+    assert published["plan"] == {"sha256": sha256(plan.read_bytes()).hexdigest()}
+    reopened = open_workspace(location)
+    try:
+        files = {item["name"]: item["id"] for item in reopened.project_view()["files"]}
+        view = reopened.open_file({"id": files[plan.parent.name]})
+        assert sum(item["kind"] == "model" for item in view["inventory"]) == 3
+        (key,) = [item["id"] for item in view["files"] if item["kind"] == "plan"]
+        reopened.open_file({"id": key})
+        answer = answered(reopened, "study", question)
+        assert answer["plan"] == published["plan"]
+        # The links of a reopened answer belong to its own snapshot.
+        readings = [
+            [
+                {name: item["value"] for name, item in variant["values"].items()}
+                for variant in reply["variants"]
+            ]
+            for reply in (published, answer)
+        ]
+        assert len(readings[0]) == 3 and readings[0] == readings[1]
+        assert answer["claims"] == published["claims"]
+        records = [item["id"] for item in view["files"] if item["kind"] == "run"]
+        reopened.open_file({"id": records[2]})
+        alone = answered(reopened, "study", question)
+        assert alone["plan"] is None
+        assert [variant["coordinates"] for variant in alone["variants"]] == [
+            {"design": "rerouted"}
+        ]
+        reopened.open_file({"id": key})
+        answered(reopened, "study", question)
+        plan.write_bytes(plan.read_bytes() + b"\n")
+        with pytest.raises(WorkspaceError) as error:
+            reopened.screen_study(question)
+        assert error.value.status == 409
+    finally:
+        reopened.close()
 
-        monkeypatch.setattr(reader, "view", change_during_view)
-        with pytest.raises(WorkspaceError) as error:
-            workspace.focus_view(request)
-        assert (error.value.status, error.value.code) == (409, "invalid_run")
-        assert error.value.opening_lost
-        assert workspace._run_session is None
-        with pytest.raises(WorkspaceError) as error:
-            workspace.focus_view(request)
-        assert error.value.code == "invalid_run"
-        assert error.value.opening_lost
+
+def test_the_study_shows_what_was_opened_last(tmp_path):
+    make_example("shared", tmp_path)
+    old = tmp_path / "old.run.json"
+    model = tmp_path / "rerouted.yaml"
+    netlab.run_jobs([netlab.ModelJob("old", model, old, names="/duct-cut", workers=1)])
+    question = {"selection": {"question": "duct-cut"}}
+    workspace = open_workspace(tmp_path)
+
+    def shown():
+        reply = answered(workspace, "study", question)
+        return [variant["key"] for variant in reply["variants"]]
+
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        source = workspace.source({"id": files["shared.yaml"]})
+        row = {key: source[key] for key in ("id", "revision")}
+        finished = _finished(
+            workspace,
+            workspace.start(
+                {"rows": [{**row, "name": "new", "questions": ["duct-cut"]}]}
+            ),
+        )
+        assert finished["status"] == "completed" and shown() == ["new"]
+        workspace.open_file({"id": files[old.name]})
+        assert shown() == ["old"]
+        folder = workspace.open_file(
+            {
+                "id": next(
+                    item["id"]
+                    for item in workspace.refresh_files({})["files"]
+                    if item["kind"] == "folder"
+                )
+            }
+        )
+        (record,) = [item["id"] for item in folder["files"] if item["kind"] == "run"]
+        workspace.open_file({"id": record})
+        assert shown() == ["new"]
     finally:
         workspace.close()
 
 
-def test_run_reads_preserve_diagnostics_and_identify_opening_loss(
-    tmp_path, monkeypatch
-):
-    example = make_example("shared", tmp_path)
-    job = example.jobs[0]
-    netlab.run_jobs((job,))
-    original = job.output.read_bytes()
-    workspace = open_workspace(job.output)
+def test_refreshing_the_files_lists_the_shown_folder_again(tmp_path):
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "gone.yaml").write_text("{}", encoding="utf-8")
+    workspace = open_workspace(tmp_path)
+
+    def names():
+        return [file["name"] for file in workspace.refresh_files({})["files"]]
+
     try:
-        (entry,) = workspace.project_view()["files"]
-        (row,) = workspace.project_view()["rows"]
-        row_id = row["id"]
-        request = {"row_id": row_id, "question": "missing"}
-        views = (
-            (workspace.cases_view, request),
-            (workspace.case_view, {**request, "case_index": 0}),
-            (workspace.objects_view, {**request, "case_index": 0}),
-            (workspace.facts_view, {**request, "case_index": 0, "section": "causes"}),
-            (workspace.time_view, {**request, "study_index": 0, "run_index": 0}),
-        )
-        for view, body in views:
-            with pytest.raises(WorkspaceError, match="Unknown question") as error:
-                view(body)
-            assert (error.value.status, error.value.code, error.value.opening_lost) == (
-                404,
-                "not_found",
-                False,
-            )
-        assert workspace.row_view(row_id)["record_revision"] == row["record_revision"]
+        (folder,) = [
+            file["id"]
+            for file in workspace.project_view()["files"]
+            if file["name"] == "runs"
+        ]
+        (tmp_path / "gone.yaml").unlink()
+        (tmp_path / "new.yaml").write_text("{}", encoding="utf-8")
+        listed = workspace.project_view()["files"]
+        assert "new.yaml" not in {file["name"] for file in listed}
+        assert names() == ["runs", "new.yaml"]
+        workspace.open_file({"id": folder})
+        (tmp_path / "runs" / "inner.yaml").write_text("{}", encoding="utf-8")
+        assert names() == ["..", "inner.yaml"]
+    finally:
+        workspace.close()
 
-        workspace._close_run_reader()
-        from netlab_ui._inspection import RunReader
 
-        def fail_snapshot(self, *args, **kwargs):
-            raise WorkspaceError(
-                "Could not stage the record: the workspace scratch is full",
-                code="snapshot_failed",
-                status=503,
-            )
-
-        with monkeypatch.context() as patches:
-            patches.setattr(RunReader, "open", fail_snapshot)
-            with pytest.raises(
-                WorkspaceError, match="the workspace scratch is full"
-            ) as error:
-                workspace.row_view(row_id)
-            assert (error.value.status, error.value.code, error.value.opening_lost) == (
-                503,
-                "snapshot_failed",
-                False,
-            )
-            with pytest.raises(WorkspaceError) as error:
-                workspace.focus_view(
-                    {
-                        "row_id": row_id,
-                        "record_revision": row["record_revision"],
-                        "operation": "restore",
-                        "selection": {},
-                    }
-                )
-            assert (error.value.status, error.value.code, error.value.opening_lost) == (
-                409,
-                "invalid_run",
-                False,
-            )
-        assert job.output.read_bytes() == original
-        assert workspace.row_view(row_id)["id"] == row_id
-
-        reader = workspace._run_session.reader
-        view_before = reader.view
-
-        def vanish_during_question(*args):
-            try:
-                return view_before(*args)
-            finally:
-                job.output.unlink()
-
-        monkeypatch.setattr(reader, "view", vanish_during_question)
-        with pytest.raises(
-            WorkspaceError, match="selected file or folder is unavailable"
-        ) as error:
-            workspace.case_view({**request, "case_index": 0})
-        assert str(job.output) in error.value.message
-        assert (error.value.status, error.value.code, error.value.opening_lost) == (
-            404,
-            "not_found",
-            True,
-        )
-        for view, body in (*views, (workspace.row_view, row_id)):
-            with pytest.raises(WorkspaceError) as error:
-                view(body)
-            assert (error.value.status, error.value.code, error.value.opening_lost) == (
-                404,
-                "not_found",
-                True,
-            )
-        with pytest.raises(WorkspaceError) as error:
-            workspace.open_file({"id": entry["id"]})
-        assert not error.value.opening_lost
-        job.output.write_bytes(original)
-        (reopened,) = workspace.open_file({"id": entry["id"]})["rows"]
-        assert reopened == row
-        assert workspace.row_view(row_id)["content_sha256"] == row["content_sha256"]
+def test_a_project_of_one_file_keeps_its_file(tmp_path):
+    (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
+    workspace = open_workspace(tmp_path / "model.yaml")
+    try:
+        listed = workspace.project_view()["files"]
+        assert workspace.refresh_files({})["files"] == listed
     finally:
         workspace.close()
 
@@ -2357,11 +1794,9 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         assert [row["name"] for row in finished["rows"]] == [
             row["name"] for row in first["rows"]
         ]
-        project = workspace.project_view()
-        assert project["plan"]["status"] == "published"
-        record = workspace.row_view(project["rows"][3]["id"])
-        assert record["provenance"]["model"]["sha256"] == documents[1]
-        (evidence,) = record["provenance"]["input_files"]
+        record = netlab.read_run(Path(finished["location"]) / "4.run.json").provenance
+        assert record["model"]["sha256"] == documents[1]
+        (evidence,) = record["input_files"]
         assert (evidence["kind"], evidence["sha256"]) == ("study", saved["sha256"])
     finally:
         workspace.close()

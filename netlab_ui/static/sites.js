@@ -89,11 +89,10 @@ const worse = { up: 0, reduced: 1, down: 2 };
 
 // The section leads, open and above the drawing, when the drawing cannot show the whole network.
 // Otherwise it is closed below, so that the drawing keeps its place on a small screen. stand(leads) puts it there.
-export function createSiteMap({ signal, read, onSelect, stand }) {
+export function createSiteMap({ signal, onSelect, stand }) {
   const canvas = svgElement("svg", { class: "site-canvas", role: "img", "aria-label": "Network by site" });
   const picker = element("select", { class: "object-picker", "aria-label": "Site or connection" });
   const facts = element("div", { class: "site-facts" });
-  const message = element("p", { class: "case-muted", role: "status", hidden: "" });
   const zoom = [["Zoom in", "+", 1.5], ["Zoom out", "−", 1 / 1.5], ["Fit", "Fit", 0]].map(([label, text, factor]) => {
     const control = element("button", { class: "action", type: "button", "aria-label": `${label} the site map` }, text);
     control.addEventListener("click", () => {
@@ -109,12 +108,11 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   });
   const summary = element("summary", {}, "Network by site");
   const legend = element("div", { class: "case-muted" });
-  const root = element("details", { class: "site-map" }, summary, message,
+  const root = element("details", { class: "site-map" }, summary,
     element("div", { class: "site-tools" }, picker, ...zoom), canvas, legend, facts);
-  // The case that a person asked for, and the one that the section shows; while they differ, it shows nothing.
-  let view, wanted, loaded, request, selected, touched = false;
-  // What stays from case to case of one opened record: its map, the camera and the selection.
-  let known, drawn, numbered;
+  let view, selected, touched = false;
+  // What stays from view to view of one network: its map, the camera and the selection.
+  let drawn, numbered;
   let camera = { x: 0, y: 0, scale: 1 };
   // The part of the drawing that only moves with the camera, and what it was drawn for.
   let ground;
@@ -362,13 +360,6 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     legend.replaceChildren(element("p", {}, text.join(" ")));
   }
 
-  // Facts, buttons and drawing of one case would pass for those of the next.
-  function empty() {
-    view = loaded = ground = undefined;
-    for (const part of [canvas, picker, facts, legend]) part.replaceChildren();
-    canvas.setAttribute("aria-label", "Network by site");
-  }
-
   // Another network starts afresh. In the same one, a part stays selected if the next view still has it.
   // A demand stays selected in any case, and shows again in the next one where it loses traffic.
   function fill(next, network) {
@@ -394,31 +385,6 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     select(selected);
   }
 
-  async function load() {
-    const target = wanted, key = JSON.stringify(target);
-    if (!root.open || !target || loaded === key) return;
-    request?.abort();
-    const operation = request = new AbortController();
-    message.textContent = "Reading sites…";
-    message.hidden = false;
-    root.setAttribute("aria-busy", "true");
-    try {
-      // The map under the network is the same for every case of a run.
-      const map = known?.row === target.row ? known.map : undefined;
-      const next = await read(target, !map, operation.signal);
-      if (operation.signal.aborted || !next) return;
-      loaded = key;
-      known = { row: target.row, map: map ?? next.map };
-      message.hidden = true;
-      fill({ ...next, map: known.map }, target.row);
-    } catch (error) {
-      if (operation.signal.aborted) return;
-      message.replaceChildren(error.message, issueDetails(error.issues));
-    } finally {
-      if (request === operation) root.removeAttribute("aria-busy");
-    }
-  }
-
   let leading;
   function lead(leads) {
     if (!touched) root.open = leads;
@@ -427,7 +393,6 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   }
 
   summary.addEventListener("click", () => { touched = true; });
-  root.addEventListener("toggle", load);
   picker.addEventListener("change", () => select(picker.value || undefined));
   canvas.addEventListener("click", event => {
     if (dragged) return;
@@ -450,28 +415,14 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
   for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, () => { grip = undefined; });
   const size = new ResizeObserver(draw);
   size.observe(canvas);
-  signal.addEventListener("abort", () => { size.disconnect(); request?.abort(); }, { once: true });
+  signal.addEventListener("abort", () => { size.disconnect(); }, { once: true });
 
   return {
     root,
-    // Shows a case. A leading section opens by itself, until the person opens or closes it.
-    show(target, leads) {
-      wanted = target;
-      if (loaded !== JSON.stringify(target)) empty();
-      lead(leads);
-      load();
-    },
-    // Shows a network that is already read, before any case.
+    // Shows a network. A leading section opens by itself, until the person opens or closes it.
     present(next, leads) {
       lead(leads);
       fill(next, JSON.stringify(next.sites.map(site => site.ref)));
-    },
-    clear() {
-      request?.abort();
-      root.removeAttribute("aria-busy");
-      message.hidden = true;
-      wanted = undefined;
-      empty();
     },
   };
 }

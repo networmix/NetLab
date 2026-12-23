@@ -12,28 +12,24 @@ from importlib import import_module
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
-from os.path import normpath
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
-from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kind
+from ._project_files import MAX_SOURCE, Artifact, digest, file_kind
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
 MAX_VIEW_BYTES = 4 * 1024 * 1024
 MAX_STUDY_BYTES = 32 * 1024 * 1024
-MAX_ROW_SUMMARY = MAX_VIEW_BYTES // 64
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
 _RUN_DELAY_SECONDS = 90
-COMPARE_MEMORY = 12 * 1024**3
-COMPARE_SECONDS = 300
-COMPARE_PROCESSES = 6
+SCREEN_MEMORY = 12 * 1024**3
+SCREEN_SECONDS = 300
 _MAX_COMMAND_BYTES = 64 * 1024
-_EXPLORER_OPERATIONS = {"case", "case_rows", "facts", "objects", "row", "sites"}
 _PREVIEW_PAGES = {"preview_objects": "objects", "preview_facts": "facts"}
 
 
@@ -104,32 +100,6 @@ def _read_run(path: Path) -> Any:
         gc.set_threshold(*thresholds)
 
 
-def record_row(run: Any) -> dict:
-    """The row of one run in the project: its header and its short answer.
-
-    What does not fit in a row is left out: the model warnings, which the
-    details of the run carry, then the answer, then the header.
-    """
-    views = import_module("netlab.views")
-    listing = views.run_view(run)
-    totals = {"questions_total": len(run), "warnings_total": len(listing["warnings"])}
-    whole = {**listing, **totals, "summary": views.summary_view(run)}
-    left_out = "The summary is too long for this list. Open the run to read it."
-    row = dict(whole)
-    if row["warnings"]:
-        del row["warnings"]
-    for choice in (whole, row, {**row, "summary": {"reason": left_out}}):
-        # The receipt of an opening takes a part of the same frame.
-        if len(_encode(choice)) <= MAX_ROW_SUMMARY - 512:
-            return choice
-    return {
-        "row": run.row[:512],
-        "status": run.status,
-        "content_sha256": run.content_sha256,
-        **totals,
-    }
-
-
 def _snapshot(artifact: Artifact, target: Path) -> str:
     try:
         with target.open("xb") as stream:
@@ -181,73 +151,6 @@ def _source(artifact: Artifact, staging: Path) -> dict:
         "text": None,
         "study": rows["rows"] is not None,
         "questions": views.questions_view(model),
-    }
-
-
-def _compare(artifact: Artifact, staging: Path, expected: str | None) -> dict:
-    from netlab import compare, read_plan
-    from netlab.views import comparison_report, plan_view, summary_text
-
-    plan_path = staging / "plan.json"
-    revision = _snapshot(artifact, plan_path)
-    if expected is not None and revision != expected:
-        raise WorkspaceError(
-            f"{artifact.path}: plan SHA-256 does not match the expected digest.",
-            code="plan_digest_mismatch",
-        )
-    structure = read_plan(plan_path)
-    files = ProjectFiles(artifact.root)
-    checked = [artifact]
-    staged_records = {}
-
-    def from_project(path: Path, label: str) -> Artifact:
-        if not path.is_relative_to(files.path):
-            raise WorkspaceError(f"{label} {path} is outside the open project folder.")
-        try:
-            return files.artifact(path.relative_to(files.path).parts)
-        except WorkspaceError as error:
-            raise WorkspaceError(
-                f"{label} {path}: {error.message}", code=error.code, status=error.status
-            ) from error
-
-    try:
-        if files.identity != artifact.identity:
-            raise WorkspaceError(
-                "The project folder changed.", code="conflict", status=409
-            )
-        inputs = tuple(Path(normpath(path)) for path in structure.source_paths)
-        checked.extend(from_project(path, "Original input") for path in inputs)
-        plan = read_plan(plan_path, inputs=inputs, expected_sha256=revision)
-        for index, publication in enumerate(plan.publications, 1):
-            record = from_project(Path(normpath(publication)), "Planned record")
-            target = staging / f"{index}.run.json"
-            _snapshot(record, target)
-            staged_records[target] = record.path
-            checked.append(record)
-        try:
-            comparison = comparison_report(
-                compare(plan, tuple(staged_records), processes=COMPARE_PROCESSES),
-                plan=plan,
-            )
-        except ValueError as error:
-            message = str(error)
-            for staged, original in staged_records.items():
-                message = message.replace(str(staged), str(original))
-            raise ValueError(message) from error
-        for item in checked:
-            item.check()
-    finally:
-        files.close()
-    return {
-        "comparison": {
-            **comparison,
-            "text": summary_text(comparison["summary"]),
-            "record_count": len(staged_records),
-            "input_count": len(inputs),
-        },
-        "plan": plan_view(plan),
-        "revision": revision,
-        "files": [[item.relative, item.stamp] for item in checked],
     }
 
 
@@ -329,7 +232,6 @@ def _render(operation: str, values: tuple) -> dict:
         page = getattr(import_module("netlab.views"), _PREVIEW_PAGES[operation])
         return page(model, **options)
 
-    views = import_module("netlab.views")
     if operation == "plan":
         from netlab import read_plan
         from netlab._screen_study import plan_screen_report
@@ -338,7 +240,6 @@ def _render(operation: str, values: tuple) -> dict:
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
-        result = views.plan_view(plan)
         screen = {
             "report": plan_screen_report(plan, artifact.path.parent.name),
             "records": [
@@ -347,9 +248,7 @@ def _render(operation: str, values: tuple) -> dict:
             ],
         }
         artifact.check()
-        return {"summary": result, "revision": revision, "screen": screen}
-    if operation == "compare":
-        return _compare(*values)
+        return {"revision": revision, "screen": screen}
     if operation in {"screen_summary", "screen_view"}:
         return _screen(operation, values)
     if operation == "source":
@@ -531,7 +430,7 @@ def _inspect(
         limit = _inspection_limit(operation, values)
         # All scratch created by the SDK is under the directory owned by the UI.
         tempfile.tempdir = staging
-        if operation in {"source", "input", "plan", "compare"}:
+        if operation in {"source", "input", "plan"}:
             values = (values[0], Path(staging), *values[1:])
         if operation in {"screen_summary", "screen_view"}:
             values = (Path(staging), *values)
@@ -543,34 +442,14 @@ def _inspect(
         )
 
 
-def _record_view(run: Any, explorer: Any, operation: str, selection: list) -> dict:
-    if operation == "screen_case":
-        from netlab._screen_case import record_case_view
-        from netlab._screen_study import ScreenConflict
+def _case_view(run: Any, explorer: Any, options: dict) -> dict:
+    from netlab._screen_case import record_case_view
+    from netlab._screen_study import ScreenConflict
 
-        try:
-            return record_case_view(run, explorer, **selection[0])
-        except ScreenConflict as error:
-            raise WorkspaceError(str(error), code="conflict", status=409) from error
-    if operation == "row":
-        return explorer.row()
-    if operation == "run_summary":
-        views = import_module("netlab.views")
-        return {"text": views.summary_text(views.summary_view(run))}
-    if operation == "focus":
-        mode, value = selection
-        if mode not in ("restore", "find_time"):
-            raise WorkspaceError("Unknown focus operation.")
-        return explorer.focus_context(value, find_time=mode == "find_time")
-    question, *args = selection
-    if question not in tuple(run):
-        raise WorkspaceError("Unknown question.", code="not_found", status=404)
-    if operation == "time":
-        return import_module("netlab.views").timeline_view(run[question], *args)
-    if operation in _EXPLORER_OPERATIONS:
-        *positions, options = args
-        return getattr(explorer, operation)(question, *positions, **options)
-    raise WorkspaceError("Unknown run view.")
+    try:
+        return record_case_view(run, explorer, **options)
+    except ScreenConflict as error:
+        raise WorkspaceError(str(error), code="conflict", status=409) from error
 
 
 def _read_record(
@@ -605,21 +484,23 @@ def _read_record(
             # The record stays until the worker ends: collections leave it out.
             gc.freeze()
             explorer = views.RunExplorer(run)
-            row = record_row(run)
+            row = {
+                "row": run.row,
+                "status": run.status,
+                "content_sha256": run.content_sha256,
+            }
             return row if revision is None else {**row, "_file_sha256": revision}
 
-        if not _send_result(send, open_record, MAX_ROW_SUMMARY, memory=memory):
+        if not _send_result(send, open_record, memory=memory):
             return
         while True:
             try:
-                operation, selection = json.loads(
-                    receive.recv_bytes(_MAX_COMMAND_BYTES)
-                )
+                options = json.loads(receive.recv_bytes(_MAX_COMMAND_BYTES))
             except EOFError:
                 return
             _send_result(
                 send,
-                partial(_record_view, run, explorer, operation, selection),
+                partial(_case_view, run, explorer, options),
                 memory=memory,
             )
 
@@ -761,25 +642,11 @@ class RunReader:
                 self._dispose()
                 raise
 
-    def view(self, operation: str, *selection: Any) -> dict:
-        if operation not in _EXPLORER_OPERATIONS and operation not in (
-            "time",
-            "focus",
-            "run_summary",
-            "screen_case",
-        ):
-            raise WorkspaceError("Unknown run view.")
-        payload = _encode([operation, selection], ascii_only=operation != "focus")
-        seconds = INSPECTION_SECONDS
-        if (
-            operation == "case"
-            and len(selection) == 3
-            and isinstance(selection[2], dict)
-            and selection[2].get("resolve_delay") is True
-        ):
-            seconds = _RUN_DELAY_SECONDS
-        if operation == "screen_case" and selection[0].get("loads") is True:
-            seconds = _RUN_DELAY_SECONDS
+    def case(self, options: dict) -> dict:
+        payload = _encode(options)
+        seconds = (
+            _RUN_DELAY_SECONDS if options.get("loads") is True else INSPECTION_SECONDS
+        )
         with self._lock:
             if len(payload) > _MAX_COMMAND_BYTES:
                 error = WorkspaceError(
@@ -896,7 +763,7 @@ def inspect(
                 process.join(0.1)
                 stop_worker(process)
                 process.close()
-            if operation == "plan" or operation == "compare":
+            if operation == "plan":
                 assert artifact is not None
                 sources = {Path(staging) / "plan.json": artifact.path}
             return _result(reply, sources)

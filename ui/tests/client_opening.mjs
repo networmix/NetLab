@@ -1,16 +1,12 @@
 // Opens files of a project with the modules of the folder given first; prints what the status line says meanwhile.
-import { readFileSync } from "node:fs";
 import { heldTransport, settle } from "./client_page.mjs";
 
-const [modules, recorded] = process.argv.slice(2);
+const [modules, given] = process.argv.slice(2);
 const { createWorkspace } = await import(`${modules}/app.js`);
-const { mount } = await import(`${modules}/project.js`);
-const { project, row } = JSON.parse(readFileSync(recorded, "utf8"));
 const files = ["model", "run"].map(kind => ({ id: kind, kind, name: `late.${kind}` }));
-const transport = heldTransport(path => path === "/open" ? project : row);
-const workspace = createWorkspace(document, [{ id: "project", label: "Project", mount }], transport);
-workspace.setProject({ ...project, files });
-workspace.navigate("project");
+const project = { ...JSON.parse(given), files };
+const transport = heldTransport(() => project);
+createWorkspace(document, transport).open(project);
 await transport.release();
 
 const line = document.querySelector("#workspace-status");

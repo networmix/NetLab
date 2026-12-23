@@ -2140,9 +2140,12 @@ def main() -> None:
         print("PASS study of a time question to its interval", flush=True)
 
         with workspace(browser, entrypoint, root / "demo") as page:
-            with closing(page.context.new_page()) as anonymous:
+            # Another browser has no key of this session, even with the same link.
+            with closing(browser.new_context(service_workers="block")) as stranger:
+                anonymous = stranger.new_page()
                 anonymous.goto(page.url, wait_until="domcontentloaded")
-                expect(anonymous.get_by_role("main")).to_contain_text("netlab ui")
+                gate = anonymous.get_by_role("heading", name="Launch NetLab")
+                expect(gate).to_be_visible(timeout=WAIT)
             demo_study(page)
         print("PASS the first launch opens the study it runs", flush=True)
 

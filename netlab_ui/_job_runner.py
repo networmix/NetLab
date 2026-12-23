@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import replace
-from functools import partial
 from importlib import import_module
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
@@ -15,7 +14,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-from ._inspection import local_steps, record_row, study_rows
+from ._inspection import local_steps, study_rows
 from ._project_files import ProjectFiles
 from ._worker_limits import check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
@@ -36,7 +35,6 @@ def _execute(
     plan_path: Path,
     output_parent: tuple[int, int],
     submitted_settings: dict[str, frozenset[str]] | None,
-    selection: dict,
     study: ModelJob | None,
 ) -> None:
     directory = None
@@ -85,19 +83,6 @@ def _execute(
             raise WorkspaceError("The publication folder changed before dispatch.")
 
         def event(update: Any) -> None:
-            summary = chosen = revision = None
-            if update.kind == "published":
-                projection = update.projection or {}
-                revision = update.file_sha256
-                summary = projection.get("summary")
-                chosen = projection.get("selection")
-                if summary is None:
-                    path = next(job.output for job in jobs if job.row == update.row)
-                    summary = {
-                        "status": update.status,
-                        "content_sha256": update.content_sha256,
-                        "reason": f"{path} ({update.file_size} bytes): {projection.get('error', 'No checked summary is available.')}",
-                    }
             send.send(
                 (
                     "event",
@@ -106,9 +91,8 @@ def _execute(
                         update.stage,
                         update.kind,
                         update.status,
-                        summary,
-                        chosen,
-                        revision,
+                        update.content_sha256,
+                        update.file_sha256,
                     ),
                 )
             )
@@ -121,7 +105,6 @@ def _execute(
             inputs=inputs,
             report=report,
             on_event=event,
-            project_run=partial(_project, selection=selection),
             cancel=cancel,
             output_parent=output_parent,
             overwrite=False,
@@ -155,7 +138,6 @@ def run_batch(
     plan_path: Path,
     output_parent: tuple[int, int],
     submitted_settings: dict[str, frozenset[str]] | None,
-    selection: dict,
     cancel: Event,
     study: ModelJob | None = None,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
@@ -176,7 +158,6 @@ def run_batch(
             plan_path,
             output_parent,
             submitted_settings,
-            selection,
             study,
         ),
     )
@@ -223,30 +204,3 @@ def run_batch(
                 process.join(2)
             stop_worker(process)
             process.close()
-
-
-def _project(run: Any, *, selection: dict) -> dict:
-    try:
-        summary = record_row(run)
-        chosen = _selection(run, selection) if run.row == selection.get("row") else None
-    except MemoryError:
-        return {"error": "The run listing exceeded the process memory limit."}
-    except Exception as error:
-        return {"error": str(error) or type(error).__name__}
-    return {"summary": summary, "selection": chosen}
-
-
-def _selection(run: Any, requested: dict) -> dict | None:
-    question, case_index = requested["question"], requested["case_index"]
-    if question not in tuple(run):
-        return None
-    outcome = run[question]
-    chosen = {"question": question, "case_index": None}
-    if case_index is None:
-        for index, study in enumerate(outcome.time_studies):
-            if study.runs:
-                chosen.update(study_index=index, run_index=0)
-                break
-    elif 0 <= case_index < len(outcome.cases):
-        chosen["case_index"] = case_index
-    return chosen

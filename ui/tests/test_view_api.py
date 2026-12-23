@@ -8,9 +8,8 @@ import pytest
 import yaml
 from netlab_model import build_model, read_document
 
-from netlab import ModelJob, StaticSelection, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, run_jobs
 from netlab.views import (
-    RunExplorer,
     facts,
     objects,
     preview_topology_view,
@@ -86,38 +85,6 @@ def _clos():
     }
 
 
-def _spokes(count):
-    """One scope per spoke wire; extra physical objects force a neighborhood."""
-    return {
-        "units": {"rate": "Gb/s", "resolution": 1},
-        "physical": {"block": {"count": 1025}},
-        "network": {
-            "nodes": {**{f"a{i}": {} for i in range(count)}, "end": {}},
-            "links": {
-                f"wire{i}": {"ends": [f"a{i}", "end"], "capacity": 20}
-                for i in range(count)
-            },
-        },
-        "domains": {
-            f"scope{i}": {
-                "nodes": [f"a{i}", "end"],
-                "forwarding": {"routing": "shortest_paths"},
-            }
-            for i in range(count)
-        },
-        "demands": {
-            f"need{i}": {"source": f"a{i}", "destination": "end", "rate": 17}
-            for i in range(count)
-        },
-        "questions": {
-            "probe": {
-                "type": "placement",
-                "demands": [f"need{i}" for i in range(count)],
-            }
-        },
-    }
-
-
 class Client:
     def __init__(self, listener):
         self.listener = listener
@@ -183,10 +150,7 @@ def project(tmp_path_factory):
     folder = tmp_path_factory.mktemp("views")
     runs = {
         name: _publish(folder, name, model(*args))
-        for name, model, args in (
-            ("clos", _clos, ()),
-            ("spokes", _spokes, (17,)),
-        )
+        for name, model, args in (("clos", _clos, ()),)
     }
     return folder, runs
 
@@ -203,241 +167,6 @@ def client(project):
         listener.shutdown()
         listener.server_close()
         thread.join()
-
-
-def test_case_rows_and_evidence_equal_the_sdk(project, client):
-    """Condition 17: each reply is NetLab's answer for the same arguments."""
-    _, runs = project
-    explorer = RunExplorer(read_run(runs["clos"]))
-    row = {"row_id": client.open_run("clos.run.json"), "question": "probe"}
-    case = {**row, "case_index": 1}
-    spine = {"kind": "node", "id": "plane/pod[1]/spine[1]"}
-    scope = {"kind": "domain", "address": "net"}
-    places = [{"kind": "physical", "id": "row[1]"}, {"kind": "physical", "id": "core"}]
-
-    def same(path, options, *positions):
-        name = "case_rows" if path == "/cases" else path.strip("/")
-        sdk = getattr(explorer, name)("probe", *positions, **options)
-        sent = {**(case if positions else row), **options}
-        reply = client.ok(path, sent)
-        assert reply == _sdk(sdk)
-        return reply
-
-    before = same("/case", {}, 1)
-    assert before["navigation"]["effects"]["down"]["total"] == 2
-    same("/case", {"focus": spine, "scope": scope}, 1)
-    same("/case", {"focus": None, "scope": None, "resolve_delay": False}, 1)
-    same("/cases", {"offset": 1, "limit": 1})
-    same("/cases", {"order": "case", "case_index": 1})
-    sites = same("/sites", {}, 1)
-    ends = [sites["sites"][end]["ref"] for end in sites["lines"][0]["ends"]]
-    between = same("/objects", {"sites": ends}, 1)
-    assert between["total"] == len(sites["lines"][0]["objects"])
-    # Ends in the logical layer: two group keys, or a node and a group key.
-    pair = same("/objects", {"ends": [_POD1, _PLANE1]}, 1)
-    assert pair["total"] == 2
-    assert {(item["state"], item["in_frame"]) for item in pair["items"]} == {
-        ("down", True)
-    }
-    assert same("/objects", {"ends": [_PLANE1, spine]}, 1)["items"] == pair["items"]
-    # Ends in the physical layer: carriers between two places.
-    carriers = same("/objects", {"ends": places}, 1)
-    assert [item["ref"]["id"] for item in carriers["items"]] == ["trunk-1"]
-    assert same("/objects", {"down": True}, 1)["items"] == pair["items"]
-    affected = same("/objects", {"affected": True, "kind": "wire", "limit": 64}, 1)
-    assert affected["total"] >= pair["total"]
-    members = same("/objects", {"group": _POD1, "query": "spine", "limit": 1}, 1)
-    assert (members["total"], len(members["items"])) == (2, 1)
-    same("/objects", {"group": _POD1, "frame_focus": spine, "offset": 1}, 1)
-    same("/objects", {"focus": spine, "frame_focus": None, "kind": "all"}, 1)
-    for options in (
-        {"section": "load_directions", "scope": scope, "offset": 2, "limit": 3},
-        {"section": "load_scopes", "focus": spine},
-        {
-            "section": "carriers",
-            "focus": {"kind": "wire", "id": pair["items"][0]["ref"]["id"]},
-        },
-        {"section": "segments", "focus": places[0]},
-        {"section": "down"},
-    ):
-        same("/facts", options, 1)
-    # Reading rows never changes the frame.
-    assert client.ok("/case", case) == before
-
-
-def test_form_and_netlab_refusals_are_400_and_the_reader_continues(project, client):
-    """Condition 17: field names and SDK values give 400; strict JSON and 413 remain."""
-    _, runs = project
-    explorer = RunExplorer(read_run(runs["clos"]))
-    row_id = client.open_run("clos.run.json")
-    case = {"row_id": row_id, "question": "probe", "case_index": 1}
-    expected = _sdk(explorer.objects("probe", 1, group=_POD1))
-    draft = {"id": client.files()["clos.yaml"], "text": "", "revision": "r"}
-    fields = "Unexpected or missing request fields."
-    for path, body, message in (
-        ("/objects", {**case, "unknown": 1}, fields),
-        ("/objects", {**case, "text": ""}, fields),
-        ("/objects", {**draft, **case}, fields),
-        ("/facts", case, fields),
-        ("/case", {**case, "section": "down"}, fields),
-        ("/case", {**case, "case_index": False}, "nonnegative positional index"),
-    ):
-        assert message in client.refused(path, body)
-    for path, options, message in (
-        ("/objects", {"focus": {**_POD1}}, "A focus needs kind and id"),
-        ("/objects", {"focus": {"kind": "node", "id": "x", "extra": 1}}, "kind and id"),
-        ("/objects", {"group": {**_POD1, "extra": None}}, "holder, family and site"),
-        ("/objects", {"group": {**_POD1, "site": 1}}, "text or null"),
-        ("/objects", {"ends": [_POD1]}, "two ends"),
-        ("/objects", {"kind": "folder"}, "Unknown object kind"),
-        ("/objects", {"limit": 65}, "limit"),
-        ("/objects", {"down": 1}, "down must be a boolean"),
-        ("/case", {"focus": _POD1}, "kind and id"),
-        ("/case", {"scope": {"kind": "area", "address": "net"}}, "domain or mesh"),
-        ("/facts", {"section": "anything"}, "Unknown case evidence section"),
-        (
-            "/facts",
-            {"section": "down", "scope": {"kind": "domain", "address": "net"}},
-            "scope",
-        ),
-        (
-            "/facts",
-            {
-                "section": "load_directions",
-                "focus": None,
-                "scope": {"kind": "domain", "address": "none"},
-            },
-            "no such load scope",
-        ),
-    ):
-        assert message in client.refused(path, {**case, **options})
-        assert client.ok("/objects", {**case, "group": _POD1}) == expected
-
-    # The value checks that the route once repeated now come from NetLab.
-    row = {"row_id": row_id, "question": "probe"}
-    wire = {"kind": "wire", "id": _BYPASS}
-    duct = {"kind": "physical", "id": "trunk-1"}
-    node = {"kind": "node", "id": _BYPASS[1]}
-    down = {**case, "section": "down"}
-    page_limit = "page limit must be an integer from 1 to 64"
-    for path, body, message in (
-        ("/cases", {**row, "offset": True}, "page offset must be a nonnegative"),
-        ("/cases", {**row, "limit": 0}, page_limit),
-        ("/cases", {**row, "limit": 65}, page_limit),
-        ("/case", {**case, "resolve_delay": 1}, "resolve_delay must be a boolean"),
-        ("/case", {**case, "focus": {**wire, "id": _BYPASS[:2]}}, "both endpoints"),
-        ("/objects", {**case, "query": "x" * 1025}, "at most 1024 characters"),
-        ("/objects", {**case, "affected": 1}, "affected must be a boolean"),
-        ("/facts", {**down, "offset": False}, "offset must be a nonnegative"),
-        ("/facts", {**down, "limit": 65}, "limit must be between 1 and 64"),
-        ("/facts", {**down, "focus": node}, "accept focus"),
-        ("/facts", {**case, "section": "carriers"}, "carriers requires a wire"),
-        ("/facts", {**case, "section": "carriers", "focus": duct}, "requires a wire"),
-        ("/facts", {**case, "section": "segments"}, "segments requires a physical"),
-        (
-            "/facts",
-            {**case, "section": "segments", "focus": wire},
-            "requires a physical",
-        ),
-    ):
-        assert message in client.refused(path, body)
-    # An explicit null focus means no focus.
-    assert client.ok("/facts", {**down, "focus": None}) == _sdk(
-        explorer.facts("probe", 1, section="down")
-    )
-    assert client.ok("/objects", {**case, "group": _POD1}) == expected
-
-    # Strict JSON applies inside nested selectors, before any view runs.
-    repeated = json.dumps({**case, "group": _POD1})[:-1] + ', "group": null}'
-    for body in (
-        repeated.encode(),
-        json.dumps({**case, "focus": {"kind": "node", "id": "x"}})
-        .replace('"id": "x"', '"id": "x", "id": "y"')
-        .encode(),
-        json.dumps({**case, "offset": 0}).replace("0}", "NaN}").encode(),
-    ):
-        client.refused("/objects", body)
-    too_large = {**case, "query": "x" * (32 * 1024)}
-    client.refused("/objects", too_large, 413, "too_large")
-    assert client.ok("/objects", {**case, "group": _POD1}) == expected
-
-
-def test_group_key_focus_is_refused_while_portable_refusals_remain(project, client):
-    """Condition 12: a group key is never a focus; other stale objects stay rejected."""
-    _, runs = project
-    published = read_run(runs["clos"])
-    row_id = client.open_run("clos.run.json")
-    status, detail = client.send("GET", f"/rows/{row_id}")
-    assert status == 200
-    ref = RunExplorer(published).case("probe", 1)["ref"]
-    selection = {
-        "row": published.row,
-        "content_sha256": published.content_sha256,
-        "case_question": "probe",
-        "case": {name: ref[name] for name in ("study", "state", "index", "offset")},
-        "view": {"layer": "logical", "projection": "plan"},
-    }
-
-    def restore(obj):
-        return {
-            "row_id": row_id,
-            "record_revision": detail["record_revision"],
-            "operation": "restore",
-            "selection": json.dumps({**selection, "object": obj}),
-        }
-
-    message = client.refused("/focus", restore(_POD1))
-    assert "group key" in message
-    stale = client.ok("/focus", restore({"kind": "node", "id": "plane/absent"}))
-    assert (stale["status"], stale["field"]) == ("rejected", "object")
-    node = {"kind": "node", "id": "plane/pod[1]/leaf[1]"}
-    accepted = client.ok("/focus", restore(node))
-    assert accepted["status"] == "accepted"
-    assert accepted["selection"]["object"] == node
-    other = {**selection, "content_sha256": "sha256:" + "0" * 64, "object": node}
-    reply = client.ok("/focus", {**restore(node), "selection": json.dumps(other)})
-    assert (reply["status"], reply["field"]) == ("rejected", "content_sha256")
-
-
-@pytest.mark.parametrize("focus", [None, "a0", "a9"])
-def test_scope_continuation_reads_the_same_frame(project, client, focus):
-    """Condition 7: the 17th scope continues with the case's focus, including null."""
-    _, runs = project
-    outcome = read_run(runs["spokes"])["probe"]
-    ref = None if focus is None else {"kind": "node", "id": focus}
-    case = {
-        "row_id": client.open_run("spokes.run.json"),
-        "question": "probe",
-        "case_index": 0,
-    }
-    view = client.ok("/case", {**case, "focus": ref})
-    assert view["navigation"]["mode"] == "neighborhood"
-    scopes = view["loads"]["scopes"]
-    assert (scopes["total"], len(scopes["items"])) == (17, 16)
-    continuation = scopes["continuation"]
-    assert continuation == {"section": "load_scopes", "focus": ref, "offset": 16}
-    rest = client.ok("/facts", {**case, **continuation})
-    assert rest == _sdk(facts(outcome, 0, **continuation))
-    (last,) = rest["items"]
-    assert last == {
-        "scope": {"kind": "domain", "address": "scope9"},
-        "nonzero": int(focus == "a9"),
-    }
-    directions = {"section": "load_directions", "scope": last["scope"], "limit": 64}
-    every = client.ok("/facts", {**case, **directions})
-    assert every == _sdk(facts(outcome, 0, **directions))
-    assert every["total"] == 34
-    selected = client.ok("/case", {**case, "focus": ref, "scope": last["scope"]})
-    assert selected["loads"]["scope"] == last["scope"]
-    message = client.refused(
-        "/facts",
-        {
-            **case,
-            "section": "load_directions",
-            "focus": ref or {"kind": "node", "id": "a0"},
-        },
-    )
-    assert "accept focus" in message
 
 
 def _model(text, path):

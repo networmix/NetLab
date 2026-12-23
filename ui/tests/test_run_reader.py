@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock, call
 import pytest
 
 from netlab_ui import _inspection as inspection
-from netlab_ui import server
 from netlab_ui._project_files import ProjectFiles
 from netlab_ui.errors import WorkspaceError
 
@@ -45,16 +44,10 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
     context.Process.return_value = process
     monkeypatch.setattr(inspection, "get_context", lambda method: context)
     summary = {"row": "shared"}
-    page = {"offset": 19900, "total": 19901, "items": []}
-    detail = {"ref": {"offset": 19900}}
-    facts = {
-        "offset": 1,
-        "total": 2,
-        "items": [{"kind": "node", "address": "spine[200]"}],
-    }
+    replies_in_order = [{"label": "a"}, {"label": "b"}]
+    requests = [{"ref": {"case_index": 19900}}, {"ref": {"case_index": 0}}]
     receive.recv_bytes.side_effect = [
-        json.dumps({"value": value}).encode()
-        for value in (summary, page, detail, facts)
+        json.dumps({"value": value}).encode() for value in (summary, *replies_in_order)
     ]
 
     reader = inspection.RunReader(closing=Event())
@@ -63,21 +56,12 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
             reader.open(Path("snapshot.run.json"), source=Path("study.run.json"))
             == summary
         )
-        assert reader.view("case_rows", "placed", {"offset": 19900}) == page
-        assert reader.view("case", "placed", 19900, {}) == detail
-        assert (
-            reader.view("facts", "placed", 19900, {"section": "down", "offset": 1})
-            == facts
-        )
+        assert [reader.case(request) for request in requests] == replies_in_order
         context.Process.assert_called_once()
         process.start.assert_called_once()
         assert [
             json.loads(call.args[0]) for call in send.send_bytes.call_args_list
-        ] == [
-            ["case_rows", ["placed", {"offset": 19900}]],
-            ["case", ["placed", 19900, {}]],
-            ["facts", ["placed", 19900, {"section": "down", "offset": 1}]],
-        ]
+        ] == requests
     finally:
         reader.close()
         reader.close()
@@ -85,12 +69,10 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
     send.close.assert_called_once()
     receive.close.assert_called_once()
     with pytest.raises(WorkspaceError, match="closing"):
-        reader.view("row")
+        reader.case({})
 
 
-@pytest.mark.parametrize(
-    ("selection", "seconds"), [({}, 15), ({"resolve_delay": True}, 90)]
-)
+@pytest.mark.parametrize(("selection", "seconds"), [({}, 15), ({"loads": True}, 90)])
 def test_retained_view_timeout_names_record_and_deadline(
     monkeypatch, selection, seconds
 ):
@@ -107,7 +89,7 @@ def test_retained_view_timeout_names_record_and_deadline(
         reader.open(Path("staged.run.json"), source=source)
         monkeypatch.setattr(inspection, "monotonic", Mock(side_effect=[0, seconds + 1]))
         with pytest.raises(WorkspaceError) as error:
-            reader.view("case", "placed", 0, selection)
+            reader.case(selection)
         assert (error.value.code, error.value.status) == ("timeout", 503)
         assert str(source) in error.value.message
         assert f"{seconds} s deadline" in error.value.message
@@ -179,69 +161,25 @@ def test_json_parser_recursion_error_names_the_document(
     assert "nested too deeply" in str(error.value)
 
 
-def test_compare_diagnostic_names_the_original_record(tmp_path, monkeypatch):
-    import netlab
-
-    plan = tmp_path / "plan.json"
-    record = tmp_path / "study.run.json"
-    plan.write_text("{}")
-    record.write_text("{}")
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    monkeypatch.setattr(
-        netlab,
-        "read_plan",
-        lambda *args, **kwargs: SimpleNamespace(
-            source_paths=(), publications=(record,)
-        ),
-    )
-    monkeypatch.setattr(
-        netlab,
-        "compare",
-        lambda plan, records, *, processes: netlab.read_run(records[0]),
-    )
-    monkeypatch.setattr(json, "loads", Mock(side_effect=RecursionError))
-    project = ProjectFiles(tmp_path)
-    try:
-        with pytest.raises(ValueError) as error:
-            inspection._compare(project.artifact((plan.name,)), staging, None)
-        assert str(record) in str(error.value)
-        assert "nested too deeply" in str(error.value)
-        assert str(staging) not in str(error.value)
-    finally:
-        project.close()
-
-
 def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     import netlab
     import netlab.views as views
 
-    run = ("placed",)
+    run = SimpleNamespace(row="checked", status="completed", content_sha256="ab")
     explorer = Mock()
-    explorer.case_rows.return_value = {"total": 19901}
-    explorer.case.return_value = {"ref": {"offset": 19900}}
-    explorer.facts.return_value = {"total": 2}
-    explorer.focus_context.return_value = {
-        "status": "rejected",
-        "field": "case_question",
-    }
+    case = Mock(return_value={"label": "a"})
+    monkeypatch.setattr("netlab._screen_case.record_case_view", case)
     opened = Mock(return_value=run)
     constructor = Mock(return_value=explorer)
     steps.attach_mock(opened, "read_run")
     steps.attach_mock(constructor, "RunExplorer")
     monkeypatch.setattr(netlab, "read_run", opened)
     monkeypatch.setattr(views, "RunExplorer", constructor, raising=False)
-    monkeypatch.setattr(
-        views, "run_view", lambda run: {"row": "checked", "warnings": []}
-    )
-    monkeypatch.setattr(views, "summary_view", lambda run: {"text": ["checked"]})
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [
-        b'["case_rows",["placed",{"offset":19900,"limit":1}]]',
-        b'["case",["placed",19900,{}]]',
-        b'["facts",["placed",19900,{"section":"down"}]]',
-        b'["focus",["find_time",{"case_question":false}]]',
+        b'{"ref":{"case_index":19900}}',
+        b'{"ref":{"case_index":0}}',
         EOFError(),
     ]
 
@@ -255,20 +193,14 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         call.RunExplorer(run),
     ]
     assert len(steps.gc.mock_calls) == 4
-    explorer.case_rows.assert_called_once_with("placed", offset=19900, limit=1)
-    explorer.case.assert_called_once_with("placed", 19900)
-    explorer.facts.assert_called_once_with("placed", 19900, section="down")
-    explorer.focus_context.assert_called_once_with(
-        {"case_question": False}, find_time=True
-    )
-    answer = {"summary": {"text": ["checked"]}}
-    totals = {"warnings": [], "questions_total": 1, "warnings_total": 0}
+    assert case.call_args_list == [
+        call(run, explorer, ref={"case_index": index}) for index in (19900, 0)
+    ]
+    summary = {"row": "checked", "status": "completed", "content_sha256": "ab"}
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
-        {"value": {"row": "checked", **totals, **answer}},
-        {"value": {"total": 19901}},
-        {"value": {"ref": {"offset": 19900}}},
-        {"value": {"total": 2}},
-        {"value": {"status": "rejected", "field": "case_question"}},
+        {"value": summary},
+        {"value": {"label": "a"}},
+        {"value": {"label": "a"}},
     ]
 
 
@@ -404,24 +336,3 @@ def test_stalled_frame_reaps_real_child_and_next_open_succeeds(monkeypatch):
             ) == {"row": "next"}
         finally:
             fresh.close()
-
-
-@pytest.mark.parametrize(
-    ("path", "method"),
-    [("cases", "cases_view"), ("objects", "objects_view"), ("facts", "facts_view")],
-)
-def test_page_routes_forward_a_bounded_json_body(path, method):
-    selection = {"row_id": "id", "question": "placed", "offset": 19900}
-    page = {"offset": 19900, "total": 19901, "items": []}
-    view = Mock(return_value=page)
-    handler = SimpleNamespace(
-        command="POST",
-        path=f"/api/v1/{path}",
-        _service=SimpleNamespace(workspace=SimpleNamespace(**{method: view})),
-        _body=Mock(return_value=selection),
-        _json=Mock(),
-    )
-    server.Handler._api(handler)
-    handler._body.assert_called_once_with(False)
-    view.assert_called_once_with(selection)
-    handler._json.assert_called_once_with(200, page)
