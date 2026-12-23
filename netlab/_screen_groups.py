@@ -57,13 +57,13 @@ def _pair_label(a: str, b: str, names: dict[str, str]) -> str:
     return " – ".join(sorted(shown))
 
 
-def _selection_label(value: object) -> str:
+def _selection_label(value: object, *, conjunction: str = "or") -> str:
     if isinstance(value, Mapping):
         return " and ".join(_selection_label(v) for v in value.values())
     if isinstance(value, (tuple, list)):
         choices = [_selection_label(v) for v in value]
         if len(choices) > 1:
-            return f"{', '.join(choices[:-1])} or {choices[-1]}"
+            return f"{', '.join(choices[:-1])} {conjunction} {choices[-1]}"
         return "".join(choices)
     return unquote(str(value))
 
@@ -91,20 +91,28 @@ def failure_kind_facts(model: Model | None) -> dict[str, tuple[str, str, bool]]:
                 name = rule.get("name") or mode.get("name")
                 match = rule.get("match")
                 selector = next((key for key in selectors if key in rule), None)
-                label = (
-                    _selection_label(name)
-                    if name
-                    else _selection_label(match)
-                    if match
-                    else f"{selector} {_selection_label(rule[selector])}"
-                    if selector
-                    else unquote(path)
-                )
+                select_all = rule.get("any") == "all"
+                if name:
+                    label = _selection_label(name)
+                elif match:
+                    criteria = _selection_label(match)
+                    label = f"all matching {criteria}" if select_all else criteria
+                elif selector:
+                    targets = rule[selector]
+                    conjunction = "and" if select_all else "or"
+                    target_label = _selection_label(targets, conjunction=conjunction)
+                    label = f"{selector} {target_label}"
+                    if select_all and not (
+                        isinstance(targets, (tuple, list)) and len(targets) > 1
+                    ):
+                        label = f"all {label}"
+                else:
+                    label = unquote(path)
                 pick = next(
                     (
                         f"{key} {rule[key]}"
                         for key in ("any", "probability")
-                        if key in rule
+                        if key in rule and not (key == "any" and select_all)
                     ),
                     "",
                 )

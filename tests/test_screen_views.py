@@ -1264,6 +1264,36 @@ def test_failure_kinds_use_checked_inline_selectors_and_keep_paths(tmp_path):
         assert all(tuple(row["failure_kinds"]) == keys for row in table["rows"])
 
 
+@pytest.mark.parametrize(
+    ("selector", "label"),
+    [
+        ({"links": ["ab", "bc"]}, "links ab and bc"),
+        ({"links": "**"}, "all links **"),
+        (
+            {"links": "**", "match": {"attrs.side": ["east", "west"]}},
+            "all matching east or west",
+        ),
+    ],
+)
+def test_failure_kind_label_for_all_selected_elements(tmp_path, selector, label):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["network"]["links"] = {
+        name: {"ends": ["A", "B"], "capacity": 5, "attrs": {"side": side}}
+        for name, side in (("ab", "east"), ("bc", "west"))
+    }
+    doc["failures"]["cable"] = {
+        "modes": [{"weight": 1, "failures": [{**selector, "any": "all"}]}]
+    }
+    job = ModelJob("all", doc, tmp_path / "all.run.json", workers=1)
+    assert _publish(job, _run_job(job)).status == "completed"
+    study = ScreenStudy.from_runs([read_run(job.output)])
+    result = study_view(study, selection={"question": "placed", "study": "cable"})
+    (cell,) = result["failure_kinds"]
+    assert cell["kinds"] == ["cable/modes/[0]/failures/[0]"]
+    assert cell["label"] == label
+
+
 def test_node_holders_use_the_outermost_whole_node_across_models():
     from netlab_model import build_model
 
