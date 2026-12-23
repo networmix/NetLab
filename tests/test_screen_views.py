@@ -1200,6 +1200,32 @@ def test_study_groups_whole_links_across_seeds_and_composes_present_models(tmp_p
     assert len(case["failure_group"]["wires"]) == 2
 
 
+def test_composition_keeps_a_declared_link_on_a_zero_probability_seed(tmp_path):
+    runs = []
+    for seed, probability in ((1, 1), (2, 0)):
+        doc = yaml.safe_load(STATIC)
+        doc.pop("study")
+        doc["failures"]["cable"]["probability"] = probability
+        job = ModelJob(
+            f"seed-{seed}",
+            doc,
+            tmp_path / f"seed-{seed}.run.json",
+            workers=1,
+            coordinates={"design": "W", "seed": seed},
+        )
+        run = _publish(job, _run_job(job))
+        assert run.status == "completed", run.issues
+        runs.append(run)
+
+    study = ScreenStudy.from_runs(runs, report={"axis": "design"})
+    result = study_view(study, selection={"question": "placed", "study": "cable"})
+    (group,) = result["participants"]["rows"]
+    assert group["past"]["exact"] == "1/1"
+    composition = study_view(study, **group["composition_query"])["failure_composition"]
+    assert composition["member_count"] == 1
+    assert composition["note"] == "1 element, 1 failed"
+
+
 def test_failure_kinds_use_checked_inline_selectors_and_keep_paths(tmp_path):
     doc = yaml.safe_load(STATIC)
     doc.pop("study")

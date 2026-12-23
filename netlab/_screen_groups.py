@@ -3,27 +3,21 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
-from functools import cached_property
 from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
 
 if TYPE_CHECKING:
-    from netlab_model import Model
-    from netlab_model._consequences import Consequences, Picked
-    from netlab_model._link_directions import LinkDirections, SelectedDirections
+    from netlab_model import FailureAction, FailureChoice, Model
 
     from ._screen_data import Object, Observation
     from ._view_graph import WireKey
 
 
 _Loss = tuple[Fraction, Fraction]
-_Action = tuple[tuple[int, ...], dict[int, _Loss]]
-_ONE = Fraction(1)
-_ZERO = Fraction()
 
 
 def object_key(value: object) -> str:
@@ -215,136 +209,43 @@ def group_id(action: object) -> str:
     return "failure-group:" + sha256(object_key(action).encode()).hexdigest()
 
 
-def _whole_holders(
-    effects: dict[int, _Loss],
-    parent_of: Callable[[int], int],
-    children: Mapping[int, Sequence[int]],
-    align: Callable[[int, int, _Loss], _Loss | None] | None = None,
-) -> dict[int, _Loss]:
-    """Promote uniform effects up the holding tree until no whole holder is left."""
-    remaining = dict(effects)
-    pending = {parent for child in effects if (parent := parent_of(child)) >= 0}
-    while pending:
-        parent = pending.pop()
-        siblings = children[parent]
-        if any(child not in remaining for child in siblings):
-            continue
-        aligned = [
-            remaining[child]
-            if align is None
-            else align(parent, child, remaining[child])
-            for child in siblings
-        ]
-        loss = aligned[0]
-        if loss is None or any(other != loss for other in aligned[1:]):
-            continue
-        for child in siblings:
-            del remaining[child]
-        remaining[parent] = loss
-        above = parent_of(parent)
-        if above >= 0:
-            pending.add(above)
-    return remaining
+def _identity(cause: Mapping[str, object], action: FailureAction | None) -> str:
+    if action is None or not (action.nodes or action.links):
+        return group_id(("singleton", dict(cause)))
+    links = [
+        (name, left, right, str(a), str(b)) for name, left, right, a, b in action.links
+    ]
+    return group_id((cause["failure"], action.effect, action.nodes, links))
 
 
 class FailureGroups:
-    """Resolve each distinct recorded cause against the checked effective Model."""
+    """Resolve each recorded cause through the checked effective Model."""
 
     def __init__(self, model: Model | None) -> None:
+        from netlab_model import FailureEffects
+
         self.model = model
+        self.effects = FailureEffects(model) if model is not None else None
         self.groups: dict[str, Object] = {}
         self.cache: dict[tuple[str, bool], str] = {}
-        self.policies: dict[str, bool] = {}
-        self._physical_actions: dict[tuple[str, tuple[int, ...]], _Action] = {}
-        self._action_keys: dict[
-            tuple[
-                str,
-                str | None,
-                tuple[int, ...],
-                tuple[tuple[int, _Loss], ...],
-            ],
-            str,
-        ] = {}
         self._locations: dict[int, tuple[tuple[str, str], ...]] = {}
         self._wires: dict[int, WireKey] = {}
         self._wire_labels: dict[
             int,
-            tuple[tuple[tuple[str, str], tuple[str, str]], tuple[Fraction, Fraction]],
+            tuple[tuple[tuple[str, str], tuple[str, str]], _Loss],
         ] = {}
 
-    @cached_property
-    def consequences(self) -> Consequences:
-        from netlab_model._consequences import Consequences
-
-        assert self.model is not None
-        return Consequences(self.model)
-
-    @cached_property
-    def directions(self) -> LinkDirections:
-        from netlab_model._link_directions import LinkDirections
-
-        assert self.model is not None
-        return LinkDirections(self.model.links, self.model.nodes)
-
-    @cached_property
-    def selected_directions(self) -> SelectedDirections:
-        from netlab_model._link_directions import SelectedDirections
-
-        assert self.model is not None
-        return SelectedDirections(self.model.links, self.model.nodes)
-
-    @cached_property
-    def _node_parents(self):
-        from netlab_model import ReferenceColumn
-
-        assert self.model is not None
-        return cast(ReferenceColumn, self.model.nodes.column("holder")).targets
-
-    @cached_property
-    def _wire_parents(self):
-        from netlab_model import NumericColumn
-
-        assert self.model is not None
-        return cast(NumericColumn, self.model.links.column("held_by")).ints
-
-    def _align_loss(self, holder: int, child: int, loss: _Loss) -> _Loss | None:
-        from netlab_model import Place, Refused
-
-        if loss[0] == loss[1]:
-            return loss
-        try:
-            reversed_ends = self.directions.align(
-                holder, child, Place("<failure group>")
-            )
-        except Refused:
-            return None
-        return (loss[1], loss[0]) if reversed_ends else loss
-
     def expands(self, study: str | None) -> bool:
-        if study is None or self.model is None:
-            return False
-        if study not in self.policies:
-            from netlab_model import Refused, State
-
-            failures = self.model.failures
-            try:
-                rows = failures.rows(study)
-            except Refused:
-                self.policies[study] = False
-            else:
-                flag = failures.column("expand_groups")
-                self.policies[study] = len(rows) == 1 and (
-                    flag.state[int(rows[0])] == State.STATED
-                    and bool(flag.value_at(int(rows[0])))
-                )
-        return self.policies[study]
+        return self.effects is not None and self.effects.expands(study)
 
     def _wire(self, row: int) -> WireKey:
-        assert self.model is not None
+        assert self.model is not None and self.effects is not None
         if row not in self._wires:
+            left, right = self.effects.ends(row)
             self._wires[row] = (
                 self.model.links.addresses[row],
-                *self.directions.names(row),
+                self.model.nodes.addresses[left],
+                self.model.nodes.addresses[right],
             )
         return self._wires[row]
 
@@ -373,7 +274,8 @@ class FailureGroups:
         return self._locations[node]
 
     def _pair(self, row: int) -> tuple[tuple[str, str], tuple[str, str]]:
-        left, right = (self._places(node) for node in self.directions.rows(row))
+        assert self.effects is not None
+        left, right = (self._places(node) for node in self.effects.ends(row))
         for a, b in zip(left, right, strict=False):
             if a[1] != b[1]:
                 return (a, b) if a < b else (b, a)
@@ -383,21 +285,14 @@ class FailureGroups:
     def _describe(
         self, nodes: tuple[str, ...], affected: dict[int, tuple[Fraction, Fraction]]
     ) -> list[str]:
-        from netlab_model._link_directions import pair
-
-        if self.model is None:
+        if self.effects is None:
             return []
         capacities: dict[tuple[tuple[str, str], tuple[str, str]], Fraction] = (
             defaultdict(Fraction)
         )
         for row, loss in affected.items():
             if row not in self._wire_labels:
-                capacity = self.model.links.effective_at("capacity", row)
-                left, right = (
-                    pair(capacity[0], self.directions.names(row))
-                    if capacity
-                    else (1, 1)
-                )
+                left, right = self.effects.capacities(row)
                 self._wire_labels[row] = (
                     self._pair(row),
                     (Fraction(left), Fraction(right)),
@@ -413,128 +308,17 @@ class FailureGroups:
             for a, b in sorted(capacities, key=lambda ends: (-capacities[ends], ends))
         ]
 
-    def _identity(
-        self,
-        cause: Object,
-        nodes: tuple[int, ...],
-        affected: dict[int, _Loss],
-    ) -> str:
-        if not nodes and not affected:
-            return group_id(("singleton", cause))
-        signature = (
-            cause["failure"],
-            cause.get("effect"),
-            nodes,
-            tuple(affected.items()),
-        )
-        saved = self._action_keys.get(signature)
-        if saved is not None:
-            return saved
-        assert self.model is not None
-        devices = _whole_holders(
-            {
-                node: (_ONE, _ONE)
-                for node in nodes
-                if node not in self.consequences.children
-            },
-            lambda row: int(self._node_parents[row]),
-            self.consequences.children,
-        )
-        held = _whole_holders(
-            affected,
-            lambda row: int(self._wire_parents[row]),
-            self.consequences.held_links,
-            self._align_loss,
-        )
-        action = []
-        for row, loss in held.items():
-            address, a, b = self._wire(row)
-            rates = loss if a <= b else loss[::-1]
-            action.append((address, min(a, b), max(a, b), *map(str, rates)))
-        hosts = sorted(self.model.nodes.addresses[node] for node in devices)
-        key = group_id((cause["failure"], cause.get("effect"), hosts, sorted(action)))
-        self._action_keys[signature] = key
-        return key
-
-    def add(self, cause: Object, *, expand: bool) -> str:
-        item_key = object_key(cause)
-        if (item_key, expand) in self.cache:
-            return self.cache[item_key, expand]
-        nodes: tuple[int, ...] = ()
-        affected: dict[int, _Loss] = {}
+    def _member(self, cause: Object, choice: FailureChoice | None) -> Object:
         member = {"cause": cause, "ref": None, "length_km": None}
-        if self.model is not None:
-            nodes, affected = self._action(cause, member, expand)
-        key = self._identity(cause, nodes, affected)
-        if key not in self.groups:
-            addresses = (
-                [self.model.nodes.addresses[node] for node in nodes]
-                if self.model is not None
-                else []
-            )
-            self.groups[key] = {
-                "places": self._describe(tuple(addresses), affected),
-                "nodes": addresses,
-                "wires": sorted(list(self._wire(row)) for row in affected),
-                "members": {},
-            }
-        self.groups[key]["members"][item_key] = member
-        self.cache[item_key, expand] = key
-        return key
-
-    def _action(self, cause: Object, member: Object, expand: bool) -> _Action:
-        from netlab_model import Refused
-        from netlab_model._link_directions import DirectedFailure
-        from netlab_model._records import Entry, Place
-
+        if choice is None:
+            return member
         assert self.model is not None
-        model, element = self.model, cause["element"]
-        effect = cause.get("effect")
-        if not isinstance(element, dict) or effect not in {"down", "drop"}:
-            return (), {}
-        tables = {
-            "node": "nodes",
-            "physical": "physical",
-            "domain": "domains",
-            "link": "links",
-        }
-        kind = next((name for name in tables if name in element), None)
-        if kind is None:
-            return (), {}
-        section = tables[kind]
-        try:
-            if kind == "link" and "ends" in element:
-                rows = model.links.link_rows([(element["link"], *element["ends"])])
-            elif kind == "link" and "to" in element:
-                rows = model.links.link_rows(
-                    [(element["link"], element["from"], element["to"])]
-                )
-            else:
-                rows = model.tables()[section].rows(element[kind])
-        except Refused:
-            return (), {}
-        if len(rows) != 1:
-            return (), {}
-        row = int(rows[0])
-        target: int | DirectedFailure = row
-        if kind == "link" and "from" in element:
-            sender = element["from"]
-            target = self.selected_directions.resolve(
-                rows, Entry(sender, Place("<checked failure cause>")), sender
-            )[row]
-        self._member_address(member, section, row)
-        member["direct"] = section == "links" or (
-            section == "nodes" and not self.consequences.children.get(row)
-        )
-        return self._resolved((effect, (cause["failure"], section, target)), expand)
-
-    def _member_address(self, member: Object, section: str, row: int) -> None:
-        assert self.model is not None
-        model = self.model
+        model, section, row = self.model, choice.section, choice.row
         if section == "links":
             member["ref"] = {"kind": "wire", "id": list(self._wire(row))}
             (_, a), (_, b) = self._pair(row)
             member["label"] = _pair_label(a, b, _place_labels([a, b]))
+            member["direct"] = True
         elif section in {"nodes", "physical"}:
             member["ref"] = {
                 "kind": "node" if section == "nodes" else section,
@@ -543,153 +327,48 @@ class FailureGroups:
             if section == "physical":
                 length = model.physical.effective_at("length", row)
                 if length is not None:
-                    value = cast(Any, length[0])
-                    amount = Fraction(str(value) if isinstance(value, float) else value)
+                    amount = cast(Any, length[0])
+                    value = Fraction(
+                        str(amount) if isinstance(amount, float) else amount
+                    )
                     if getattr(model.units.length, "value", "km") == "m":
-                        amount /= 1000
-                    member["length_km"] = str(amount)
+                        value /= 1000
+                    member["length_km"] = str(value)
+                member["direct"] = False
+            else:
+                member["direct"] = bool(model.nodes.column("is_leaf").value_at(row))
+        else:
+            member["direct"] = False
+        return member
 
-    def _resolved(self, picked: Picked, expand: bool) -> _Action:
-        from netlab_model import Refused
-
-        assert self.model is not None
-        model = self.model
-        effect, (_, section, target) = picked
-        physical = (
-            target
-            if section == "physical" and isinstance(target, int) and not expand
-            else None
+    def add(self, cause: Object, *, expand: bool) -> str:
+        item_key = object_key(cause)
+        if (item_key, expand) in self.cache:
+            return self.cache[item_key, expand]
+        choice = (
+            None
+            if self.effects is None
+            else self.effects.resolve(cause, expand_groups=expand)
         )
-        family = self._physical_class(physical) if physical is not None else None
-        if (
-            family is not None
-            and (saved := self._physical_actions.get((effect, family))) is not None
-        ):
-            return saved
-        try:
-            consequences = self.consequences.resolve((picked,), expand)
-        except Refused:
-            # A drop can be valid in a simultaneous case where a down
-            # already removed every partially affected wire.
-            return (), {}
-        nodes = consequences.nodes if effect == "down" else consequences.drop_nodes
-        full = consequences.links if effect == "down" else consequences.drop_links
-        edges = consequences.edges if effect == "down" else consequences.drop_edges
-        wires = self.consequences.forwarding_links(full)
-        affected = {wire: (_ONE, _ONE) for wire in wires}
-        losses: dict[int, int] = defaultdict(int)
-        for wire, _, count in consequences.circuits:
-            if self.consequences.forwards[wire]:
-                losses[wire] += count
-        for wire, count in losses.items():
-            total = sum(group.count for group in model.links.circuit_carriers(wire))
-            share = Fraction(count, total)
-            affected[wire] = share, share
-        for wire, sender in edges:
-            if wire not in wires:
-                left, right = affected.get(wire, (_ZERO, _ZERO))
-                affected[wire] = (
-                    (_ONE, right)
-                    if sender == self.directions.rows(wire)[0]
-                    else (left, _ONE)
-                )
-        action = nodes, affected
-        if (
-            physical is not None
-            and (family := self._physical_class(physical)) is not None
-        ):
-            self._physical_actions[effect, family] = action
-        return action
-
-    def _inverse(self, group: Object, section: str) -> set[int] | None:
-        """Find a superset of roots that can have one of the group's Model effects."""
-        from netlab_model import ReferenceColumn, Refused
-        from netlab_model._consequences import _PhysicalConsequences
-
-        assert self.model is not None
-        model = self.model
-        nodes = set()
-        for address in group.get("nodes", ()):
-            try:
-                nodes.update(map(int, model.nodes.rows(address)))
-            except Refused:
-                return set()
-        pending = list(nodes)
-        while pending:
-            parent = int(self._node_parents[pending.pop()])
-            if parent >= 0 and parent not in nodes:
-                nodes.add(parent)
-                pending.append(parent)
-        if section == "nodes":
-            return nodes
-        wires = set()
-        if group["wires"]:
-            try:
-                # Any equal action must affect this wire even when it also affects others.
-                wires.update(
-                    map(int, model.links.link_rows([tuple(group["wires"][0])]))
-                )
-            except Refused:
-                return set()
-        parents_by_wire = {
-            child: holder
-            for holder, children in self.consequences.held_links.items()
-            for child in children
-        }
-        pending = list(wires)
-        while pending:
-            parent = parents_by_wire.get(pending.pop())
-            if parent is not None and parent not in wires:
-                pending.append(parent)
-                wires.add(parent)
-        if section == "links":
-            # A node can have been taken down by a physical root or a domain only.
-            return set() if nodes else wires
-        physical = self.consequences.physical
-        if physical is None:
-            physical = self.consequences.physical = _PhysicalConsequences(model)
-        locations = cast(
-            ReferenceColumn, model.nodes.effective("location").value
-        ).targets
-        roots = {int(locations[node]) for node in nodes if locations[node] >= 0}
-        for wire in wires:
-            roots.update(map(int, physical.runs.targets_at(wire)))
-        pending = list(roots)
-        segments = model.physical.relation("segments")
-        while pending:
-            row = pending.pop()
-            before = (
-                int(physical.parents[row]),
-                int(physical.ends.first[row]),
-                int(physical.ends.second[row]),
-                *map(int, segments.targets_at(row)),
-                *(
-                    child
-                    for child in physical.children.get(row, ())
-                    if row in physical.course_children and physical.has_ends[child]
-                ),
-            )
-            for candidate in before:
-                if candidate >= 0 and candidate not in roots:
-                    roots.add(candidate)
-                    pending.append(candidate)
-        return roots
-
-    def _physical_class(self, row: int) -> tuple[int, ...] | None:
-        # A leaf with no direct effect can only act through its courses. Roots
-        # of this form with the same courses send the same pending rows to Model.
-        physical = self.consequences.physical
-        if physical is None or (
-            row in physical.children
-            or row in physical.end_a
-            or row in physical.end_b
-            or row in physical.devices
-            or row in physical.wires
-            or int(physical.parents[row]) in physical.course_children
-        ):
-            return None
-        courses = physical.courses.get(row)
-        return tuple(courses) if courses else None
+        action = None if choice is None else choice.action
+        group = _identity(cause, action)
+        if group not in self.groups:
+            addresses: list[str] = []
+            affected: dict[int, _Loss] = {}
+            if action is not None and self.model is not None:
+                addresses = [
+                    self.model.nodes.addresses[row] for row in action.node_rows
+                ]
+                affected = {row: (left, right) for row, left, right in action.wire_rows}
+            self.groups[group] = {
+                "places": self._describe(tuple(addresses), affected),
+                "nodes": addresses,
+                "wires": sorted(list(self._wire(row)) for row in affected),
+                "members": {},
+            }
+        self.groups[group]["members"][item_key] = self._member(cause, choice)
+        self.cache[item_key, expand] = group
+        return group
 
     def complete(
         self,
@@ -700,81 +379,22 @@ class FailureGroups:
         observed: Object,
     ) -> Object:
         """Read the declared population for an action, including unobserved elements."""
-        from netlab_model import Refused
-        from netlab_model._answers import _Projector
-        from netlab_model._studies import _chosen, plans
-
-        if self.model is None or not (group["wires"] or group.get("nodes")):
-            return dict(observed)
-        model = self.model
-        try:
-            rows = model.questions.rows(question)
-        except Refused:
-            return dict(observed)
-        if len(rows) != 1:
-            return dict(observed)
-        planned = plans(
-            model.failures, model._failure_records, "questions", int(rows[0])
-        )
-        kinds = {
-            (member["cause"]["failure"], member["cause"].get("effect"))
-            for member in group["members"].values()
-        }
         result = dict(observed)
-        projector = _Projector(model)
-        for plan in planned:
-            if plan.name != study:
+        if self.effects is None or not (group["wires"] or group["nodes"]):
+            return result
+        cause = next(iter(group["members"].values()))["cause"]
+        for choice in self.effects.choices(
+            question, study, like=cause, include_zero=True
+        ):
+            raw = dict(choice.cause)
+            if _identity(raw, choice.action) != key:
                 continue
-            inverse: dict[str, set[int] | None] = {}
-            matches: dict[tuple[str, str, tuple[int, ...]], bool] = {}
-            for mode in plan.modes:
-                for item in mode.sets:
-                    pick = item.pick
-                    effect = pick.effect or mode.effect
-                    if (item.name, effect) not in kinds or not mode.weight:
-                        continue
-                    section = pick.kind
-                    if section not in inverse:
-                        inverse[section] = (
-                            None
-                            if plan.expand_groups or section == "domains"
-                            else self._inverse(group, section)
-                        )
-                    candidates = inverse[section]
-                    positions = (
-                        index
-                        for index, row in enumerate(pick.pool)
-                        if candidates is None or int(row) in candidates
-                    )
-                    for position in positions:
-                        (picked,) = _chosen(item, (position,), mode.effect)
-                        row = int(pick.pool[position])
-                        raw = projector.cause(picked)
-                        item_key = object_key(raw)
-                        if item_key in result:
-                            continue
-                        family = (
-                            self._physical_class(row)
-                            if section == "physical" and not plan.expand_groups
-                            else None
-                        )
-                        tag = (
-                            (item.name, effect, family) if family is not None else None
-                        )
-                        found = matches.get(tag) if tag is not None else None
-                        if found is None:
-                            found = (
-                                self._identity(
-                                    raw, *self._resolved(picked, plan.expand_groups)
-                                )
-                                == key
-                            )
-                            if tag is not None:
-                                matches[tag] = found
-                        if found:
-                            member = {"cause": raw, "ref": None, "length_km": None}
-                            self._member_address(member, section, row)
-                            result[item_key] = member
+            item_key = object_key(raw)
+            if item_key not in result:
+                member = self._member(raw, choice)
+                # The record supplies the direct flag for observed causes only.
+                member.pop("direct", None)
+                result[item_key] = member
         return result
 
 
@@ -795,15 +415,12 @@ def failure_populations(
     contexts: dict[tuple[str, str | None], set[str]],
 ) -> Object:
     """Classify each declared root once per plan, then retain compact population facts."""
-    from netlab_model._answers import _Projector
-    from netlab_model._studies import plans
-
     if model is None:
         return {}
     resolver = FailureGroups(model)
-    projector = _Projector(model)
+    effects = resolver.effects
+    assert effects is not None
     members: dict[str, dict[str, dict[str, str | None]]] = {}
-    planned = {}
     for (question, study), seen in contexts.items():
         context = object_key([question, study])
         population = members[context] = {
@@ -813,48 +430,25 @@ def failure_populations(
             for key in seen
             if key in groups
         }
-        if question not in planned:
-            (row,) = model.questions.rows(question)
-            planned[question] = plans(
-                model.failures, model._failure_records, "questions", int(row)
-            )
-        for plan in planned[question]:
-            if plan.name != study:
-                continue
-            classified: dict[tuple[str, str, tuple[int, ...]], str] = {}
-            for mode in plan.modes:
-                if not mode.weight:
-                    continue
-                for item in mode.sets:
-                    pick = item.pick
-                    effect = pick.effect or mode.effect
-                    section = pick.kind
-                    for row in map(int, pick.pool):
-                        target = row if pick.directed is None else pick.directed[row]
-                        selection = effect, (item.name, section, target)
-                        raw = projector.cause(selection)
-                        family = (
-                            resolver._physical_class(row)
-                            if section == "physical" and not plan.expand_groups
-                            else None
-                        )
-                        tag = (
-                            (item.name, effect, family) if family is not None else None
-                        )
-                        key = classified.get(tag) if tag is not None else None
-                        if key is None:
-                            key = resolver._identity(
-                                raw, *resolver._resolved(selection, plan.expand_groups)
-                            )
-                            if tag is not None:
-                                classified[tag] = key
-                        item_key = object_key(raw)
-                        values = population.setdefault(key, {})
-                        if item_key not in values:
-                            member: Object = {"length_km": None}
-                            if section == "physical":
-                                resolver._member_address(member, section, row)
-                            values[item_key] = member["length_km"]
+        identities: dict[tuple[str, FailureAction], str] = {}
+        for choice in effects.choices(question, study, include_zero=True):
+            raw = dict(choice.cause)
+            action = choice.action
+            if action.nodes or action.links:
+                identity = (raw["failure"], action)
+                key = identities.get(identity)
+                if key is None:
+                    key = identities[identity] = _identity(raw, action)
+            else:
+                key = _identity(raw, action)
+            item_key = object_key(raw)
+            values = population.setdefault(key, {})
+            if item_key not in values:
+                values[item_key] = (
+                    resolver._member(raw, choice)["length_km"]
+                    if choice.section == "physical"
+                    else None
+                )
     results = {
         context: {key: population_stats(values) for key, values in by_group.items()}
         for context, by_group in members.items()
