@@ -338,7 +338,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
 export function routeText(view, index) {
   const { links, capacity } = view.map.routes[index];
   const lost = view.routes.find(item => item.route === index);
-  const rate = amount => quantityText({ approx: amount, unit: view.unit }, "number", true);
+  const rate = amount => quantityText({ exact: null, approx: amount, unit: view.unit }, "number", true);
   return [...(lost ? lost.text ? [lost.text].flat() : [] : [`${links} ${links === 1 ? "link" : "links"}`]),
     lost?.down ? `capacity ${rate(capacity)}, ${rate(lost.down)} of it down` : `capacity ${rate(capacity)}`];
 }

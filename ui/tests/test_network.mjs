@@ -1,6 +1,7 @@
 // Where the drawing of a network puts things: node --test ui/tests/test_network.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { routeText } from "../../netlab_ui/static/network-drawing.js";
 import { insetSize, joint, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, standInRows } from "../../netlab_ui/static/network-layout.js";
 
 const still = { x: 0, y: 0, scale: 1 };
@@ -67,4 +68,11 @@ test("small things have words of their own", () => {
   assert.equal(scaleBar(1, 120).text, "100 km");
   assert.equal(scaleBar(200, 120).text, "500 m");
   assert.equal(insetSize({ parts: [{ network: 0, row: 0 }] }).round, true);
+});
+
+test("a route says what it carries and what of it is down", () => {
+  const view = { unit: "Gb/s", map: { routes: [{ links: 1, capacity: 800 }, { links: 12, capacity: 70400 }] },
+    routes: [{ route: 1, text: "12 links, 2 down", down: 1200 }] };
+  assert.deepEqual(routeText(view, 0), ["1 link", "capacity 800 Gb/s"]);
+  assert.deepEqual(routeText(view, 1), ["12 links, 2 down", "capacity 70\u202f400 Gb/s, 1\u202f200 Gb/s of it down"]);
 });
