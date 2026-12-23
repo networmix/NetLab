@@ -7,6 +7,8 @@
 //   context.link(screen, state)         the href of any screen, for an ordinary <a>
 //   context.go(screen, state)           opens it
 //   context.request(path, body, signal) a POST under /api/v1/screens
+//   context.download(path, body)        the same as a file for the person
+//   context.more(path, body)            a request outside update; a failure is shown and gives undefined
 //   context.crumbs(...parts)            the path in the header: text, or { text, href }
 //   context.again(milliseconds)         repeats update with the same state, for an answer that is still growing
 // An update that throws leaves the screen as it was and shows the reason with a way to go on.
@@ -66,6 +68,26 @@ export function openScreens(root, transport, screens) {
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
       request: (path, body, signal) => transport.request(`/screens/${path}`, body, { signal }),
+      async more(path, body) {
+        const { signal } = lifetime;
+        try {
+          return await transport.request(`/screens/${path}`, body, { signal });
+        } catch (error) {
+          if (!signal.aborted) explain(error, readLink(window.location.hash));
+          return undefined;
+        }
+      },
+      async download(path, body) {
+        try {
+          const { name, content } = await transport.download(`/screens/${path}`, body);
+          const file = element("a", { href: URL.createObjectURL(content), download: name ?? "" });
+          file.click();
+          // The browser reads the content after the click returns.
+          window.setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
+        } catch (error) {
+          explain(error, readLink(window.location.hash));
+        }
+      },
       crumbs(...parts) {
         crumbs.replaceChildren(...parts.map((part, index) => {
           const last = index === parts.length - 1;
@@ -125,7 +147,7 @@ export function openScreens(root, transport, screens) {
       shown = { id: screen.id, ...screen.mount(outlet, context(screen.id)) };
       actions.replaceChildren(...shown.actions ?? [], copy, edit);
       if (moved) main.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      main.scrollTo(0, 0);
     }
     main.setAttribute("aria-busy", "true");
     const waiting = window.setTimeout(say, 400, "Loading…");

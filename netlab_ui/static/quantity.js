@@ -6,9 +6,8 @@ const grouped = options => {
   return value => format.format(value).replaceAll(",", "\u202f").replace("-", "\u2212");
 };
 const whole = grouped({ maximumFractionDigits: 0 });
-const short = grouped({ maximumSignificantDigits: 4 });
-const hundredths = grouped({ maximumFractionDigits: 2 });
-const tenths = grouped({ minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const short = grouped({ minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
+const hundredths = grouped({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const absent = value => value == null || typeof value === "object" && !Object.hasOwn(value, "exact");
 
@@ -17,7 +16,7 @@ function percent(value) {
   // A rounded share never claims all or nothing when the exact one does not.
   if (share < 100 && share >= 99.995) return ">99.99%";
   if (share > 0 && share < 0.005) return "<0.01%";
-  return share === 0 || share === 100 ? `${whole(share)}%` : `${tenths(share)}%`;
+  return share === 0 || share === 100 ? `${share}%` : `${hundredths(share)}%`;
 }
 
 export function unitText(unit) {
@@ -27,11 +26,12 @@ export function unitText(unit) {
 export function quantityText(quantity, display = "number", showUnit = false) {
   if (absent(quantity)) return "–";
   const { exact, approx, unit } = quantity;
+  const number = value => (Math.abs(value) >= 1000 || Number.isInteger(value) ? whole : short)(value);
   let text;
   if (approx == null) text = exact.endsWith("/1") ? exact.slice(0, -2) : exact;
   else if (display === "percent") text = percent(approx);
-  else if (display === "ratio") text = `${hundredths(approx)}×`;
-  else text = (Math.abs(approx) >= 1000 || Number.isInteger(approx) ? whole : short)(approx);
+  else if (display === "ratio") text = `${number(approx)}×`;
+  else text = number(approx);
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
 

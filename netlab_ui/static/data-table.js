@@ -9,8 +9,8 @@ export function cellText(value, column) {
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
-// cell(row, column, index) may add { href, bar, note, current, control } to the text of a cell:
-// a link to follow, the length of a bar from 0 to 1, a second line, the selected cell, or a control in its place.
+// cell(row, column, index) may add { href, bar, tone, note, current, control } to the text of a cell:
+// a link to follow, the length of a bar from 0 to 1 and its tone, a second line, the selected cell, or a control in its place.
 export function dataTable({ label, columns, rows, sort, onSort, filters, onFilter, cell, className = "", footer }) {
   function heading(column) {
     const order = sort?.key === column.key ? sort.order : undefined;
@@ -33,15 +33,15 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
   }
 
   function filter(column) {
-    const { text = "", error } = filters[column.key] ?? {};
-    const id = `filter-error-${columns.indexOf(column)}`;
     const input = element("input", {
-      type: "text", value: text, spellcheck: "false", autocomplete: "off", "data-focus": `filter:${column.key}`,
+      type: "text", value: filters[column.key] ?? "", spellcheck: "false", autocomplete: "off", "data-focus": `filter:${column.key}`,
       "aria-label": `Filter ${column.label}`, placeholder: column.kind === "metric" ? "> 0" : "contains",
-      "aria-invalid": error ? "true" : null, "aria-describedby": error ? id : null,
     });
-    input.addEventListener("change", () => onFilter(column.key, input.value.trim()));
-    return element("td", {}, input, error ? element("small", { id, class: "screen-error" }, error) : "");
+    input.addEventListener("change", () => {
+      input.dataset.sent = input.value;
+      onFilter(column.key, input.value.trim());
+    });
+    return element("td", {}, input);
   }
 
   function body(row, column, index) {
@@ -61,7 +61,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const lead = index === 0 && column.kind !== "metric";
     return element(lead ? "th" : "td", {
       scope: lead ? "row" : null, "data-kind": column.kind, title: reason ?? null,
-      "aria-current": extra.current ? "true" : null,
+      "aria-current": extra.current ? "true" : null, "data-tone": extra.tone,
     }, ...content);
   }
 

@@ -4,6 +4,8 @@ import { mount as mountCompare } from "./compare.js";
 import { recordKey, recordNotice, showRecordNotice } from "./project-evidence.js";
 import { mount as mountProject } from "./project.js";
 import { openScreens, sessionEnded } from "./screens.js";
+import { mount as mountStudy } from "./study.js";
+import { mount as mountTables } from "./tables.js";
 import { mount as mountTimeline } from "./timeline.js";
 
 const views = [
@@ -14,7 +16,10 @@ const views = [
 ];
 
 // The study, tables and case screens, opened by a link to one of them.
-const screens = [];
+const screens = [
+  { id: "study", mount: mountStudy },
+  { id: "tables", mount: mountTables },
+];
 
 const emptySelection = Object.freeze({
   project: null, row: null, question: null, case: null, time: null, object: null, caseLink: null,
@@ -658,6 +663,14 @@ export function createTransport(token) {
     );
   }
 
+  // A file of the answer's own type, named by the server.
+  async function download(path, body, { signal } = {}) {
+    const response = await send(path, { body: JSON.stringify(body), signal, accept: "text/csv" });
+    if (!response.ok) throw await responseError(response);
+    const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+    return { name, content: await response.blob() };
+  }
+
   async function requestNow(path, body, signal, inspection) {
     const response = await send(path, { body, signal, inspection, accept: "application/json" });
     if (!response.ok) throw await responseError(response);
@@ -768,7 +781,7 @@ export function createTransport(token) {
     }
   }
 
-  return { request, stream };
+  return { request, download, stream };
 }
 
 // The key belongs to the origin, port included, so a copied link opens in a new tab of the same session.
