@@ -10,6 +10,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
@@ -381,6 +382,18 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(code, {"rows": rows, "studies": studies}, issues, "\n".join(lines))
 
 
+def _present_row(
+    job: ModelJob, run: Run, *, machine: bool
+) -> tuple[list[_Diagnostic], dict, dict]:
+    from .views import run_view, summary_view
+
+    return (
+        list(_row_diagnostics(job, run, include_windows=True)),
+        summary_view(run),
+        run_view(run) if machine else {},
+    )
+
+
 def _run_files(
     args: argparse.Namespace,
     _machine: bool,
@@ -391,7 +404,7 @@ def _run_files(
 ) -> _Reply:
     from .jobs import run_jobs
     from .run_record import PublicationError
-    from .views import run_view, summary_text, summary_view
+    from .views import summary_text, summary_view
 
     published: dict[str, str | None] = {}
     progress = _progress(jobs)
@@ -430,7 +443,7 @@ def _run_files(
         return _problem(1, "publication", str(error), data=committed())
 
     from .plan import write_plan
-    from .study import compare
+    from .study import _compare
     from .views import comparison_view, plan_view
 
     issues = []
@@ -438,47 +451,64 @@ def _run_files(
     lines = []
     failed = False
     plan = batch.study
-    runs = {}
-    for job in jobs:
-        run = batch[job.row]
-        if plan is not None:
-            runs[job.row] = run
-        issues.extend(_row_diagnostics(job, run, include_windows=True))
-        failed |= run.status != "completed"
-        if saved is not None:
-            try:
-                _save_model(saved, run)
-            except ValueError as error:
-                issues.append(
-                    _Diagnostic({"rule": "save-model", "message": str(error)})
-                )
-        summary = summary_view(run)
-        if _machine:
-            rendered.append(
-                {**run_view(run), "summary": summary, "output": str(job.output)}
-            )
-        if (
-            _machine
-            and plan is not None
-            and "axis" not in plan.report
-            and run.status == "completed"
-        ):
-            from .study import measure
-            from .views import _measurement_view
-
-            rendered[-1]["readings"] = {
-                metric: _measurement_view(metric, value)
-                for metric, value in measure(run, report=plan.report).items()
-            }
-        lines.append(f"{summary_text(summary)}\n  {job.output}")
     data: dict[str, Any] = {"rows": rendered}
     if plan is not None:
         plan_path = args.output_dir / f"{source.stem}.plan.json"
         digest = write_plan(plan_path, plan)
         data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
-        lines.append(f"Plan {plan_path} {digest}")
-        if not failed and not issues and "axis" in plan.report:
-            comparison = compare(plan, runs)
+    comparison = None
+    projections = {}
+    if (
+        plan is not None
+        and "axis" in plan.report
+        and all(published.get(j.row) == "completed" for j in jobs)
+    ):
+        # The comparison workers verify each receipt before reading its metrics
+        # and CLI fields. Do not reopen every run or keep its full model here.
+        started = perf_counter()
+        _write("compare started", sys.stderr)
+        comparison = _compare(
+            plan,
+            [j.output for j in jobs],
+            processes=args.jobs,
+            project=partial(_present_row, machine=_machine),
+        )
+        projections = comparison.pop("projections")
+        _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
+    for job in jobs:
+        if comparison is not None:
+            diagnostics, summary, view = projections[job.row]
+        else:
+            run = batch[job.row]
+            diagnostics, summary, view = _present_row(job, run, machine=_machine)
+            failed |= run.status != "completed"
+            if (
+                _machine
+                and plan is not None
+                and "axis" not in plan.report
+                and run.status == "completed"
+            ):
+                from .study import measure
+                from .views import _measurement_view
+
+                view["readings"] = {
+                    metric: _measurement_view(metric, value)
+                    for metric, value in measure(run, report=plan.report).items()
+                }
+            if saved is not None:
+                try:
+                    _save_model(saved, run)
+                except ValueError as error:
+                    issues.append(
+                        _Diagnostic({"rule": "save-model", "message": str(error)})
+                    )
+        issues.extend(diagnostics)
+        if _machine:
+            rendered.append({**view, "summary": summary, "output": str(job.output)})
+        lines.append(f"{summary_text(summary)}\n  {job.output}")
+    if plan is not None:
+        lines.append(f"Plan {data['plan']['path']} {data['plan']['sha256']}")
+        if comparison is not None and not issues:
             result = summary_view(comparison, rows=plan.rows, report=plan.report)
             data["summary"] = result
             if _machine:

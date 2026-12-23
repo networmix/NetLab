@@ -107,3 +107,23 @@ resolve omitted question and failure study names. Without metrics it
 returns `None` and you can read the results directly. Name questions and studies explicitly
 when several match. For formal comparisons specify `claims`, `family` and
 `significance`. Without claims the comparison is descriptive.
+
+## Repeat a comparison
+
+When a study names metrics and a baseline, `run` and `build` compare the
+published rows using the settings declared in that file. Each worker checks
+its record against the plan, measures it and prepares its row summary.
+`--jobs` also limits the number of workers during comparison.
+
+For example, run the capacity sweep and keep the SHA-256 printed on the
+`Plan` line. Set `PLAN_SHA256` to that value for the second command.
+
+```bash
+netlab run docs/examples/study/capacity.yaml --output-dir out --jobs 2
+netlab compare out/capacity.plan.json out/capacity-*.run.json \
+  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml --jobs 2
+```
+
+Add an `--input` for each step file when there are dependencies. The plan
+retains the selected questions, metrics, baseline and any claims, family
+and significance level. Both commands use those settings directly.

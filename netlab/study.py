@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError
 from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal
@@ -1210,8 +1210,10 @@ class _FileReadings:
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
+    projection: Any = None
 
 
+_Project = Callable[["ModelJob", "Run"], Any]
 _ModelEvidence = tuple[tuple[str, str] | None, float | None]
 _ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
 
@@ -1239,6 +1241,7 @@ def _read_comparison_row(
     report: StudyReport,
     selected: StudyReadings,
     probabilities: tuple[float, ...],
+    project: _Project | None = None,
 ) -> tuple[str | None, _FileReadings | ValueError | None]:
     record = read_run(path)
     name = record.row
@@ -1258,6 +1261,7 @@ def _read_comparison_row(
         _build_trace(record),
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
+        project(row, record) if project is not None else None,
     )
 
 
@@ -1282,6 +1286,7 @@ def _read_comparison_files(
     probabilities: tuple[float, ...],
     processes: int,
     cancel: Event | None,
+    project: _Project | None,
 ) -> dict[str, _FileReadings]:
     from pebble import ProcessExpired
 
@@ -1307,6 +1312,7 @@ def _read_comparison_files(
                         report,
                         selected,
                         probabilities,
+                        project,
                     )
                 )
             for path, future in zip(paths, tasks, strict=True):
@@ -1357,6 +1363,19 @@ def compare(
     the checked record. Setting ``cancel`` stops the comparison and raises
     concurrent.futures.CancelledError. A mapping supplies already opened runs.
     """
+    return _compare(rows, records, report=report, processes=processes, cancel=cancel)
+
+
+def _compare(
+    rows: StudyPlan | Iterable[ModelJob],
+    records: Mapping[str, Run] | Sequence[str | Path],
+    *,
+    report: StudyReport | None = None,
+    processes: int = 1,
+    cancel: Event | None = None,
+    project: _Project | None = None,
+) -> dict[str, Any]:
+    """Optionally project checked publications in the same workers that measure them."""
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
@@ -1395,6 +1414,7 @@ def compare(
     if study is not None:
         _check_source_versions(plan)
     probabilities = tuple(levels.values())
+    projections = {}
     if isinstance(records, Mapping):
         _require_record_names(keys, records)
         records = {name: records[name] for name in keys}
@@ -1434,6 +1454,8 @@ def compare(
             for row in keys
         }
         coordinates = {name: record.coordinates for name, record in records.items()}
+        if project is not None:
+            projections = {row.row: project(row, records[row.row]) for row in plan}
     elif (
         study is not None
         and receipts is not None
@@ -1446,7 +1468,14 @@ def compare(
             for row in plan
         }
         observed = _read_comparison_files(
-            tuple(records), expected, report, selected, probabilities, processes, cancel
+            tuple(records),
+            expected,
+            report,
+            selected,
+            probabilities,
+            processes,
+            cancel,
+            project,
         )
         unavailable = {
             name for name, result in observed.items() if not result.completed
@@ -1464,6 +1493,8 @@ def compare(
         )
         values = {name: result.values for name, result in observed.items()}
         coordinates = {name: result.coordinates for name, result in observed.items()}
+        if project is not None:
+            projections = {name: result.projection for name, result in observed.items()}
     else:
         raise ValueError(
             "Comparison requires a mapping of row names to published Runs "
@@ -1501,4 +1532,9 @@ def compare(
                 if result["status"] == "tested":
                     result["conclusion"] = "descriptive"
     _check_comparison_cancelled(cancel)
-    return {"rows": values, "pairs": tuple(pairs), "claims": results}
+    return {
+        "rows": values,
+        "pairs": tuple(pairs),
+        "claims": results,
+        **({"projections": projections} if project is not None else {}),
+    }

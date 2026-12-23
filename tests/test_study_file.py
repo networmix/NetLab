@@ -674,3 +674,45 @@ study:
 """,
         )
     assert caught.value.refusals[0].places[0].line == 5
+
+
+def test_cli_comparison_uses_the_authored_claim_and_pinned_plan(tmp_path, capsys):
+    source = tmp_path / "pairs.yaml"
+    start = (EXAMPLES / "capacity.yaml").read_text().split("study:")[0]
+    source.write_text(
+        start
+        + """study:
+  vars: {seed: [11,12,13], cap: [8,10]}
+  metrics: [delivered]
+  baseline: {cap: 8}
+  claims: {gain: {variant: 10, metric: delivered, normalization: difference}}
+  family: [gain]
+  significance: 0.05
+"""
+    )
+    data = _invoke(capsys, "run", source, "--output-dir", tmp_path, "--jobs", 2)
+    saved = data["plan"]
+    plan = read_plan(saved["path"], inputs=[source], expected_sha256=saved["sha256"])
+    assert plan.report["baseline"] == 8
+    assert plan.report["axis"] == "cap"
+    assert list(plan.report["metrics"]) == ["delivered"]
+    assert plan.report["claims"]["gain"]["variant"] == 10
+    files = [job.output for job in reversed(plan.rows)]
+    compared = _invoke(
+        capsys,
+        "compare",
+        saved["path"],
+        *files,
+        "--plan-sha256",
+        saved["sha256"],
+        "--input",
+        source,
+        "--jobs",
+        2,
+    )
+    assert compared == {**data["comparison"], "summary": data["summary"]}
+    assert len(compared["pairs"]) == 3
+    assert all("gain" in pair["claims"] for pair in compared["pairs"])
+    gain = compare(plan, files)["claims"]["gain"]
+    assert gain["estimate"] == 2
+    assert not gain.get("post_hoc", False)
