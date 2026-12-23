@@ -396,7 +396,75 @@ def _scale_view(case: Case | None, offsets: Mapping[int, int]) -> dict:
     return view
 
 
+_NO_BOUNDARY = {
+    "one-place": "the network stands in one place",
+    "no-traffic-between-places": "no traffic has to cross between places",
+    "demands-unavailable": "the record does not give the demands",
+}
+
+
+def boundary_name(boundary: Mapping) -> str:
+    """Name a side of a boundary by its place with the most capacity across."""
+    more = boundary["place_count"] - 1
+    others = f" and {more} more place{'s' if more > 1 else ''}" if more else ""
+    return f"{boundary['places'][0]}{others}, {boundary['direction']}"
+
+
+def bottleneck_lines(view: Mapping) -> list[str]:
+    """Say what holds the healthy scale, or how far the closest boundary found is."""
+
+    def amount(value: Mapping) -> Fraction:
+        return Fraction(value["exact"])
+
+    boundary = view["boundary"]
+    if boundary is None:
+        return [f"bottleneck not established: {_NO_BOUNDARY[view['reason']]}"]
+    unit, name = boundary["capacity"]["unit"], boundary_name(boundary)
+    if view["status"] == "established":
+        corridors = boundary["corridor_count"]
+        capacity, needed = _in_order(
+            map(amount, (boundary["capacity"], boundary["needed_next"])), 6
+        )
+        return [
+            f"bottleneck: {name}, {corridors} corridor{'s' if corridors != 1 else ''}",
+            f"{capacity} {unit} of capacity, {needed} needed at "
+            f"{_number(amount(view['next_scale']))}",
+        ]
+    lines = [
+        "bottleneck not established",
+        f"nearest: {name}: {_rounded(amount(boundary['capacity']), 6)} {unit} of "
+        f"capacity allow {_number(amount(boundary['limit']))}",
+    ]
+    if boundary["needed"] is not None:
+        crossing = [boundary["needed"], *filter(None, [boundary["load"]])]
+        needed, *load = _in_order(map(amount, crossing), 6)
+        lines.append(
+            f"at {_number(amount(view['scale']))}: {needed} must cross"
+            + "".join(f", {text} crosses" for text in load)
+        )
+    return lines
+
+
+def _span(values: Mapping) -> str:
+    """Write the least and the greatest of several numbers, or the one they share."""
+    texts = _in_order([Fraction(values[side]["exact"]) for side in ("low", "high")], 6)
+    return " to ".join(dict.fromkeys(texts))
+
+
+def held_rows_text(group: Mapping) -> str:
+    """Say how many rows of a study one boundary holds, and at which scales."""
+    count, established = len(group["rows"]), group["established"]
+    text = f"{group['name']}: limit {_span(group['limit'])} in {count} row"
+    text += "" if count == 1 else "s"
+    if established == count:
+        return text
+    if not established:
+        return f"{text}, not established"
+    return f"{text}, established in {established}"
+
+
 def _scale(outcome: Outcome) -> dict:
+    from ._bottleneck import healthy_bottleneck
     from .metrics.model import worst_scale_case
 
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
@@ -413,6 +481,15 @@ def _scale(outcome: Outcome) -> dict:
             line += _study_label(worst.study, worst.state)
         line += f", {_case_causes(worst, view['worst'])})"
     text = [line]
+    held = None
+    if (found := healthy_bottleneck(outcome)) is not None:
+        healthy, held = found
+        held["ref"] = _case_ref(healthy, offsets[id(healthy)])
+        first, *others = bottleneck_lines(held)
+        if healthy is worst:
+            text = [f"{line} · {first}", *others]
+        else:
+            text = [line, f"healthy {_scale_text(healthy)} · {first}", *others]
     if several:
         text.extend(
             f"{_study_label(study.name, study.state).strip()}: "
@@ -421,6 +498,7 @@ def _scale(outcome: Outcome) -> dict:
         )
     return {
         **view,
+        "bottleneck": held,
         "studies": [
             {
                 **_fields(study, "name", "state"),
@@ -761,6 +839,53 @@ def run_summary(run: Run) -> dict:
             *([] if run.status == "completed" else [f"  {_refusal(run)}"]),
         ],
     }
+
+
+# The load that compared rows offer
+
+
+def load_text(load: Mapping) -> str:
+    """Write what the healthy case of a variant's rows offers and delivers."""
+    offered, delivered = load["offered"], load["delivered"]
+    if offered is None or delivered is None:
+        return "healthy load unavailable: the rows use different units"
+    unit = offered["low"]["unit"]
+    if offered == delivered:
+        return f"healthy: {_span(offered)} {unit} offered and delivered"
+    return f"healthy: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
+
+
+def _variant_name(variant: object) -> str:
+    if isinstance(variant, Mapping):
+        return " ".join(f"{key}={value}" for key, value in variant.items())
+    return str(variant)
+
+
+def load_comparison_text(view: Mapping) -> str:
+    """Say whether compared rows offer one load, with the first loads that differ."""
+    total, different, unknown = (
+        view["pairs"][key] for key in ("total", "different", "unknown")
+    )
+    of = f"of {total} pair{'' if total == 1 else 's'}"
+    missing = f"offered loads unknown in {unknown} {of}"
+    if view["status"] == "same_total":
+        return "the same total offered load in every pair; the demands may still differ"
+    if view["status"] == "unknown":
+        return missing
+    example = view["examples"][0]
+    known = [item for item in example["offered"] if item["value"] is not None]
+    amounts = _in_order([Fraction(item["value"]["exact"]) for item in known], 6)
+    unit = known[0]["value"]["unit"]
+    loads = ", ".join(
+        f"{_variant_name(item['variant'])} {amount} {unit}"
+        for item, amount in zip(known, amounts, strict=True)
+    )
+    where = " ".join(f"{key}={value}" for key, value in example["coordinates"].items())
+    return (
+        f"at different offered loads in {different} {of}: {loads}"
+        + (f" at {where}" if where else "")
+        + (f"; {missing}" if unknown else "")
+    )
 
 
 # A comparison

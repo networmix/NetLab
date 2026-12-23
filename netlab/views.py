@@ -396,9 +396,11 @@ def summary_view(
 
     A run lists each question: the maximum scale, the healthy delivery, the
     worst case with its loss, BW@90 and BAC of a placement, or the loss and the
-    worst run of a time question. A question with several failure studies lists
-    them all. The worst case has the greatest total loss among the cases with
-    positive weight.
+    worst run of a time question. With the maximum scale comes the bottleneck of
+    the healthy network: the places whose links cannot carry what has to cross
+    them at the next scale, or the closest such boundary found. A question with
+    several failure studies lists them all. The worst case has the greatest total
+    loss among the cases with positive weight.
 
     A comparison needs the ``rows`` and ``report`` it was made with, such as
     those of its ``StudyPlan``. It gives the median of each metric by variant,

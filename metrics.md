@@ -204,6 +204,11 @@ excuses every demand) sets no limit. A question none of whose judged cases is
 limited, and that writes no `up_to`, is refused, and its readings are `None`.
 `max_scale_factor` returns the scale of the question's worst case.
 
+`summary_view` adds the [bottleneck](docs/cli.md#what-holds-the-maximum-scale)
+of the healthy network: the places whose links cannot carry the traffic that has
+to cross them at the next step. It is a statement about the healthy case only,
+also when a failure sets the least scale.
+
 The [diamond fixture](tests/data/README.md) adds a `max_scale` question
 named `bound` to the placement model. Two paths of 11 carry an offer of
 10, and the worst case is the `bd` cut. With `bd` down, the

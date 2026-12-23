@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Bottleneck of the maximum scale**. `netlab run`, `netlab inspect`, `--json`
+  and `summary_view` name the places whose links cannot carry what has to cross
+  them at the next step, with the capacity, the traffic and the corridors. With
+  the same rounding, no routing delivers that traffic. If no such boundary is
+  found, the answer says so and gives the closest one.
+- **Offered load beside reliability**. The answer of Study gives the healthy load
+  of each variant, joins the rows held by one boundary, and marks variants and
+  `BAC` claims that compare rows `at different offered loads`. The Study screen
+  does not show the first two yet.
+
 ### Fixed
 
 - Study, Tables and Case refuse records from different declared studies or

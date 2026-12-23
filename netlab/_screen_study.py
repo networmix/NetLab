@@ -1062,6 +1062,7 @@ def study_view(
     """Project exact weighted step curves and links to their underlying cases."""
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view
+    from ._screen_offers import apply_offers, bottleneck_view
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
@@ -1479,6 +1480,7 @@ def study_view(
                     )
     claims = apply_plan_claims(study, variants, selection, axis, readings)
     apply_value_ratios(study, variants, axis, readings)
+    load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
         metrics.append(
             dict(
@@ -1522,4 +1524,6 @@ def study_view(
         participants=participants,
         cost=cost,
         claims=claims,
+        load_comparison=load_comparison,
+        bottleneck=bottleneck_view(study, selection, axis),
     )
