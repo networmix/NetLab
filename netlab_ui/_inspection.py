@@ -337,7 +337,7 @@ def _screen(operation: str, values: tuple) -> dict:
             return current
 
         if action == "study":
-            return study_view(study, **request)
+            return study_view(study, load=load, **request)
         view = table_view(study, load=load, **request)
         return {"csv": view} if isinstance(view, str) else view
     except ScreenConflict as error:
