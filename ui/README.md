@@ -287,7 +287,7 @@ workspace recognizes these case-sensitive filenames and suffixes.
 | File | Name |
 |---|---|
 | Run record | `*.run.json` |
-| Study plan | `plan.json` |
+| Study plan | `plan.json`, `*.plan.json` |
 | Recipe | `*.recipe.yaml` or `*.recipe.yml` |
 | Model source | Other `*.yaml`, `*.yml` and `*.json` files |
 | Auxiliary input | `*.csv` or `*.tsv` |

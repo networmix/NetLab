@@ -52,10 +52,8 @@ def test_warning_from_build_survives_publication(tmp_path: Path, recipe: bool):
         document = tmp_path / "network.recipe.yaml"
         step = tmp_path / "geo.yaml"
         step.write_text("physical: {facility: {}}\n")
-        document.write_text(
-            "model: network.yaml\nrecipe:\n  - geography: {file: geo.yaml}\n"
-        )
-        inputs = ["--input", source, "--input", step]
+        document.write_text(f"{_MODEL}recipe:\n  - geography: {{file: geo.yaml}}\n")
+        inputs = ["--input", document, "--input", step]
 
     result = _cli(tmp_path, command, document, "--output-dir", output, *inputs)
     (record,) = output.glob("*.run.json")
@@ -65,7 +63,7 @@ def test_warning_from_build_survives_publication(tmp_path: Path, recipe: bool):
     assert warning["variables"] == ["i"]
     assert warning["instances"] == 1
     assert warning["place"] == {
-        "source": str(source),
+        "source": str(document),
         "line": 4,
         "column": 16,
         "key_path": ["network", "links", "w", "ends", {"position": 0}],

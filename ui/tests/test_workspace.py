@@ -85,6 +85,8 @@ def test_directory_lists_only_supported_regular_entries(tmp_path):
     model = tmp_path / "model.yaml"
     model.write_text("network: {}\n", encoding="utf-8")
     (tmp_path / "folder").mkdir()
+    for name in ("plan.json", "sweep.plan.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
     (tmp_path / ".hidden.yaml").write_text("private", encoding="utf-8")
     (tmp_path / "notes.txt").write_text("notes", encoding="utf-8")
     (tmp_path / "alias.yaml").symlink_to(model)
@@ -98,6 +100,8 @@ def test_directory_lists_only_supported_regular_entries(tmp_path):
         assert [(item["name"], item["kind"]) for item in project["files"]] == [
             ("folder", "folder"),
             ("model.yaml", "model"),
+            ("plan.json", "plan"),
+            ("sweep.plan.json", "plan"),
         ]
         model_id = project["files"][1]["id"]
         assert model_id != model.name

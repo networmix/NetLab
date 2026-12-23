@@ -36,7 +36,7 @@ def simple_name(name: str) -> bool:
 
 
 def file_kind(name: str) -> str | None:
-    if name == "plan.json":
+    if name == "plan.json" or name.endswith(".plan.json"):
         return "plan"
     if name.endswith(".run.json"):
         return "run"

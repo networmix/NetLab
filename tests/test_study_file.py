@@ -1086,7 +1086,7 @@ questions:
     file = study(tmp_path, start + "recipe:\n" + step)
     (job,) = file.jobs
     added = file.preview(job)
-    written = build_model(read_document((start + late).encode()))
+    written = build_model(read_document((start + late).encode(), name="written.yaml"))
     assert view_digest(added) == view_digest(written)
     results = [run(model, workers=1) for model in (added, written)]
     for name in ("gold", "rest"):
