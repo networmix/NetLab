@@ -76,8 +76,8 @@ print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
 ```
 
 In the [local workspace](../ui/README.md#open-your-files-and-resume-a-study),
-use the plan receipt shown when the study is published. A new session
-asks for that same independently saved digest.
+**Details** under the study shows the SHA-256 of its plan. Save it apart from
+the project and pass it to `netlab compare` as `--plan-sha256`.
 
 Comparison checks all planned rows, including refused rows. A refused
 row remains evidence and can leave its claim unestablished with a reason.

@@ -1139,9 +1139,6 @@ class Workspace:
                 **({"study": result["study"]} if asked else {}),
             }
 
-    def _selected_entries(self, values: object, *kinds: str) -> list[_Entry]:
-        return [self._entry(value, *kinds) for value in _items(values, MAX_INPUTS)]
-
     def _selected_revisions(
         self, values: object, *kinds: str
     ) -> list[tuple[_Entry, str]]:

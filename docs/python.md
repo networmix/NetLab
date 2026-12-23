@@ -703,7 +703,7 @@ observation's bounds. `loss.after` reports loss only for an immediately
 adjacent interval without active causes or failed elements. Without such
 an interval, its value is `null`. `recovery` reports the measured return to
 full delivery at the same offer and excused rate within the matching regime
-or that adjacent interval. The record's Timeline remains available independently.
+or that adjacent interval. `timeline_view` reads the record independently.
 
 When working with typed topology directly, keep `base = topology(model)`
 and use `base.with_case(case)` for cases from the same model instance.
