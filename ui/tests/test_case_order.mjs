@@ -124,3 +124,46 @@ test("a choice during the first map reaches the single reader and the screen", a
   assert.equal(page.querySelector(".net-canvas").getAttribute("aria-label"), "Network. west");
   assert.deepEqual(served.at(-1), [2, true, "west"]);
 });
+
+test("Case keeps the axis when a person asks for more losses or objects", async () => {
+  const { settle } = await import("./client_page.mjs");
+  const outlet = document.createElement("main");
+  const ref = { record_revision: "record", case_index: 3, question: "placed" };
+  const lost = demand => ({ demand, from: [], to: [] });
+  const object = id => ({ ref: { kind: "node", id }, label: id, text: "" });
+  const calls = [];
+  const screen = mount(outlet, {
+    crumbs() {},
+    link() { return "#"; },
+    change() {},
+    async request(_, { page }) {
+      if (page?.block === "objects") {
+        return { objects: { rows: [object("first router")], next: "objects", total: 2 } };
+      }
+      return {
+        ref, snapshot: "s", progress: { running: false }, title: "Test", label: "Case",
+        statement: { text: "Loss", details: [] }, same_loss: {},
+        losses: { rows: [lost("first demand")], next: "losses", total: 2, text: "Losses" },
+        cases: { rows: [], total: 1 }, loads: {},
+        map: { text: ["Network"], sites: [], lines: [], insets: [], routes: [], breaks: [], omitted: {}, map: {} },
+      };
+    },
+    async more(name, request) {
+      calls.push({ name, ...request });
+      return request.page.block === "losses"
+        ? { losses: { rows: [lost("second demand")], total: 2, text: "Losses" } }
+        : { objects: { rows: [object("second router")], total: 2 } };
+    },
+  });
+  await screen.update({ ref, axis: "design", picked: { query: "router" } }, new AbortController().signal);
+
+  outlet.querySelector('[data-focus="more"]').dispatchEvent(new Event("click"));
+  await settle();
+  assert.ok(outlet.querySelector('[data-focus="demand:second demand"]'));
+  outlet.querySelector('[data-focus="objects"]').dispatchEvent(new Event("click"));
+  await settle();
+  assert.ok(outlet.querySelector('[data-focus="object:node:second router"]'));
+  assert.deepEqual(calls.map(({ name, snapshot, ref: record, axis, page }) =>
+    [name, snapshot, record, axis, page.block, page.cursor]),
+  [["case", "s", ref, "design", "losses", "losses"], ["case", "s", ref, "design", "objects", "objects"]]);
+});

@@ -4,13 +4,17 @@
 
 ### Fixed
 
-- Study, Tables and Case check the declared study and sealed recipe inputs by
-  content. A plan with matching receipts can include rows retained from an
-  earlier study or from a separate job. At one coordinate point, publications
+- Study, Tables and Case check declared studies and sealed inputs by content
+  across all opened records, before filtering or grouping. Inputs selected by
+  different coordinates can be combined. A plan with matching receipts can
+  include rows retained from an earlier study or from a separate job. At one coordinate point, publications
   can answer distinct questions about the same effective model. Opening the
   same publication twice counts it once. Reread the run records to regenerate
   summaries from 0.10.0.
 - A row named like an axis value keeps its own variant in Study, Tables and Case.
+- Switching plans in the workspace keeps results and read errors tied to each
+  plan's row and publication receipt.
+- Case can load more losses and preserves the axis when paging through objects.
 - **Loss that was not recorded**. A time run whose load series says `"loss": null`
   opens with its places of loss unknown. Before, reading them raised a `TypeError`.
 - **Cases in several browser tabs**. A case waits for its turn when another tab is

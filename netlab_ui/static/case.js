@@ -204,7 +204,7 @@ export function mount(outlet, context) {
     const more = element("button", { class: "action", type: "button", "data-focus": "more" }, `${left} more`);
     more.addEventListener("click", async () => {
       more.disabled = true;
-      const key = shown.facts, { snapshot, ref, demand } = state;
+      const key = shown.facts, { snapshot, ref, demand, axis } = state;
       const added = await context.more("case", { snapshot, ref, demand, axis, map: false, page: { block: "losses", limit: 100, cursor: facts.losses.next } });
       if (!added || key !== shown.facts) return;
       pages = [...pages, ...added.losses.rows];
@@ -268,8 +268,8 @@ export function mount(outlet, context) {
       const more = element("button", { class: "action", type: "button", "data-focus": name }, `${page.total - page.rows.length} more`);
       more.addEventListener("click", async () => {
         more.disabled = true;
-        const key = shown[name], { snapshot, ref } = state;
-        const added = await context.more("case", { snapshot, ref, map: false,
+        const key = shown[name], { snapshot, ref, axis } = state;
+        const added = await context.more("case", { snapshot, ref, axis, map: false,
           page: { block: "objects", limit: objectsListed, cursor: page.next, ...filter } });
         if (!added || key !== shown[name]) return;
         keep({ ...added.objects, rows: [...page.rows, ...added.objects.rows] });
