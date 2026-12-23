@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -11,8 +11,15 @@ from ._map import labels, vectors
 from ._view_cases import link_name
 from ._view_graph import cause_target, ref_json
 from ._view_map import MAX_ROUTES, Geography, NetworkMap, Position
-from ._view_summary import answer_lines, delivery_lines, delivery_view
-from .views import _case_ref
+from ._view_summary import (
+    _delivery,
+    _lost,
+    answer_lines,
+    delivery_lines,
+    delivery_view,
+    loss_cause,
+)
+from .views import _case_ref, _exact
 
 if TYPE_CHECKING:
     from ._geography import Point
@@ -24,6 +31,9 @@ _T = TypeVar("_T")
 # The object a site stands for: a physical place, or a node without one.
 Site = tuple[str, str]
 Pair = tuple[Site, Site]
+# What was offered and what was delivered.
+Rates = tuple[Fraction, Fraction]
+_NONE: Rates = (Fraction(0), Fraction(0))
 
 _MAX_SITES = 1000
 _MAX_LINES = 1000
@@ -59,12 +69,42 @@ def _wire_state(state: CaseState | None, key: WireID) -> str:
     return "drained" if key in state.directions else "up"
 
 
+def _delivers(case: Case) -> bool:
+    return case.failure is None and case.kind in ("placement", "replay")
+
+
 def _keep(items: Collection[_T], limit: int, first: Collection[_T]) -> list[_T]:
     """Bound a list and keep its order; what the case reached is dropped last."""
     if len(items) <= limit:
         return list(items)
     kept = set(sorted(items, key=lambda item: item not in first)[:limit])
     return [item for item in items if item in kept]
+
+
+class Received:
+    """What one case offered to each receiver and delivered there, each flow once.
+
+    ``spots`` are cities by their position, and sites outside every city. A
+    flow to more than one of them at once is in ``several`` alone.
+    """
+
+    def __init__(self) -> None:
+        self.sites: dict[Site, Rates] = {}
+        self.spots: dict[int | Site, Rates] = {}
+        self.several: Rates = _NONE
+
+    def add(self, sites: set[Site], spots: set[int | Site], rates: Rates) -> None:
+        def with_these(total: Rates) -> Rates:
+            return total[0] + rates[0], total[1] + rates[1]
+
+        if len(sites) == 1:
+            (site,) = sites
+            self.sites[site] = with_these(self.sites.get(site, _NONE))
+        if len(spots) == 1:
+            (spot,) = spots
+            self.spots[spot] = with_these(self.spots.get(spot, _NONE))
+        else:
+            self.several = with_these(self.several)
 
 
 class SiteMap:
@@ -94,6 +134,7 @@ class SiteMap:
             else:
                 self._between.setdefault((a, b), []).append(key)
 
+        self._ends: dict[tuple[str, ...], tuple[set[Site], set[int | Site]]] = {}
         self._locate(graph)
 
     def _locate(self, graph: Graph) -> None:
@@ -158,13 +199,19 @@ class SiteMap:
             return {"layout": "plain"}
         return {"layout": "map", **self._map.view()}
 
-    def view(self, case: Case, offset: int, state: CaseState) -> dict:
-        """Return the network with what one case took down and lost."""
-        losses, rates = self._delivery(case)
+    def view(self, case: Case, offset: int, state: CaseState, scale: Fraction) -> dict:
+        """Return the network with what one case took down and lost.
+
+        ``scale`` is the ``largest_loss`` of the run.
+        """
+        received = self._received(case)
+        losses = received and self._losses(case, received, scale)
         breaks, omitted = self._breaks(state)
         return {
             "ref": _case_ref(case, offset),
-            **self._view(state, rates, case.rate_unit, answer_lines(case)[:1]),
+            **self._view(
+                state, received, losses, case.rate_unit, answer_lines(case)[:1]
+            ),
             "routes": self._routes(state),
             "breaks": breaks,
             "breaks_omitted": omitted,
@@ -175,7 +222,7 @@ class SiteMap:
         """Return the network by itself, before any case."""
         return {
             "ref": None,
-            **self._view(None, {}, "", []),
+            **self._view(None, None, None, "", []),
             "routes": [],
             "breaks": [],
             "breaks_omitted": 0,
@@ -185,7 +232,8 @@ class SiteMap:
     def _view(
         self,
         state: CaseState | None,
-        rates: Mapping[Site, Sequence[Fraction]],
+        received: Received | None,
+        losses: Mapping | None,
         unit: str,
         answer: list[str],
     ) -> dict[str, Any]:
@@ -195,7 +243,14 @@ class SiteMap:
             if any(_wire_state(state, key) != "up" for key in wires)
         }
         hurt = {site for pair in reached for site in pair}
-        hurt.update(site for site, reading in rates.items() if reading[0] != reading[1])
+        rates = {} if received is None else received.sites
+        hurt.update(site for site, (offer, arrived) in rates.items() if offer > arrived)
+        if losses is not None:
+            for item in losses["items"]:
+                hurt |= self._stand(self._demands[item["demand"]].sources)[0]
+        if received is not None and received.several[0] > received.several[1]:
+            line = delivery_lines([delivery_view(*received.several, unit)])[0]
+            answer = [*answer, f"demands to several cities at once: {line}"]
         sites = _keep(self._nodes, _MAX_SITES, hurt)
         position = {site: index for index, site in enumerate(sites)}
         pairs = [pair for pair in self._between if position.keys() >= set(pair)]
@@ -212,7 +267,7 @@ class SiteMap:
                 f"{_count(len(self._nodes), 'site')} and "
                 f"{_count(len(self._between), 'connection')} between them",
             ],
-            "cities": self._city_views if self._map is not None else [],
+            "cities": self._cities_view(received, unit),
             "sites": [
                 self._site_view(site, rates.get(site), unit, state) for site in sites
             ],
@@ -228,6 +283,23 @@ class SiteMap:
                 "lines": len(self._between) - len(lines),
             },
         }
+
+    def _cities_view(self, received: Received | None, unit: str) -> list[dict]:
+        rates = {} if received is None else received.spots
+        views = [] if self._map is None else self._city_views
+        return [
+            {**view, **self._received_view(rates.get(index), unit, "city")}
+            for index, view in enumerate(views)
+        ]
+
+    @staticmethod
+    def _received_view(rates: Rates | None, unit: str, place: str) -> dict[str, Any]:
+        """Return what a place received of the demands to it, and the text of it."""
+        if rates is None:
+            return {"delivery": None, "text": []}
+        delivery = delivery_view(*rates, unit)
+        line = delivery_lines([delivery])[0]
+        return {"delivery": delivery, "text": [f"demands to this {place}: {line}"]}
 
     def _routes(self, state: CaseState) -> list[dict]:
         """List the routes whose links the case reached, with the capacity it took."""
@@ -295,48 +367,115 @@ class SiteMap:
         sites = (self._site.get(node, ("node", node)) for node in nodes)
         return list(dict.fromkeys(address for _, address in sites))
 
-    def _delivery(self, case: Case) -> tuple[dict | None, dict[Site, list[Fraction]]]:
-        """List the demands that lose traffic, and add up the demands of each site."""
-        rates: dict[Site, list[Fraction]] = {}
-        if case.failure is not None or case.kind in ("max_scale", "max_flow"):
-            return None, rates
-        lost = {}
-        delivered = case.delivered
+    def _stand(self, nodes: tuple[str, ...]) -> tuple[set[Site], set[int | Site]]:
+        """The sites of some nodes, and their cities or the sites outside a city."""
+        found = self._ends.get(nodes)
+        if found is None:
+            sites = {self._site.get(node, ("node", node)) for node in nodes}
+            spots = {self._city.get(site, site) for site in sites}
+            found = self._ends[nodes] = sites, spots
+        return found
+
+    def _flows(self, case: Case) -> Iterator[tuple[tuple[str, ...], Rates]]:
+        """List what a case offered and delivered, as finely as the sites need it."""
+        delivered, split = case.delivered, set()
         for name, rate in case.offered.items():
-            offer, arrived = rate.amount, delivered[name].amount
-            if offer > arrived:
-                lost[name] = delivery_view(offer, arrived, case.rate_unit)
-            demand = self._demands[name]
-            ends = (*demand.sources, *demand.destinations)
-            for site in dict.fromkeys(
-                self._site[end] for end in ends if end in self._site
-            ):
-                total = rates.setdefault(site, [Fraction(0), Fraction(0)])
-                total[0] += offer
-                total[1] += arrived
-        ranked = sorted(lost, key=lambda name: -Fraction(lost[name]["lost"]["exact"]))
-        shown = ranked[:_MAX_LOSSES]
-        texts = delivery_lines([lost[name] for name in shown])
+            ends = self._demands[name].destinations
+            if len(self._stand(ends)[0]) == 1:
+                yield ends, (rate.amount, delivered[name].amount)
+            else:
+                split.add(name)
+        if split:
+            for leaf in case.leaves:
+                if leaf.demand in split:
+                    rates = leaf.offered.amount, leaf.delivered.amount
+                    yield leaf.destinations, rates
+
+    def _received(self, case: Case) -> Received | None:
+        if not _delivers(case):
+            return None
+        received = Received()
+        for ends, rates in self._flows(case):
+            received.add(*self._stand(ends), rates)
+        return received
+
+    def largest_loss(self, cases: Iterable[Case]) -> Fraction:
+        """The most that one city, or one site outside a city, loses in any case."""
+        ranked = [(_lost(case), case) for case in cases if _delivers(case)]
+        ranked.sort(key=lambda row: -row[0])
+        most = Fraction(0)
+        for lost, case in ranked:
+            # No receiver loses more than the whole case.
+            if lost <= most:
+                break
+            received = cast(Received, self._received(case))
+            for offered, delivered in received.spots.values():
+                most = max(most, offered - delivered)
+        return most
+
+    def _losses(self, case: Case, received: Received, scale: Fraction) -> dict:
+        """List the demands that lose traffic, the greatest loss first."""
+        unit, offered, delivered = case.rate_unit, case.offered, case.delivered
+        lost = {
+            name: rate.amount - delivered[name].amount
+            for name, rate in offered.items()
+            if rate.amount > delivered[name].amount
+        }
+        # A replayed table says how much was lost, but not for lack of what.
+        known = case.kind == "placement"
+        by_path = case.lost_path if known else {}
+        by_capacity = case.lost_capacity if known else {}
+
+        def causes(names: Iterable[str]) -> dict[str, Any]:
+            if not known:
+                return {"lost_path": None, "lost_capacity": None, "cause": None}
+            path = sum((by_path[name].amount for name in names), Fraction(0))
+            room = sum((by_capacity[name].amount for name in names), Fraction(0))
+            return {
+                "lost_path": _exact(path, unit),
+                "lost_capacity": _exact(room, unit),
+                "cause": loss_cause(path, room, unit),
+            }
+
+        shown = sorted(lost, key=lambda name: -lost[name])[:_MAX_LOSSES]
+        views = [
+            delivery_view(offered[name].amount, delivered[name].amount, unit)
+            for name in shown
+        ]
         items = [
             {
                 "demand": name,
                 "from": self._names(self._demands[name].sources),
                 "to": self._names(self._demands[name].destinations),
-                "delivery": lost[name],
+                "delivery": delivery,
+                **causes([name]),
                 "text": text,
             }
-            for name, text in zip(shown, texts, strict=True)
+            for name, delivery, text in zip(
+                shown, views, delivery_lines(views), strict=True
+            )
         ]
-        total = _count(len(case.offered), "demand")
+        total = _count(len(offered), "demand")
         text = f"{len(lost)} of {total} lose{'s' if len(lost) == 1 else ''} traffic"
-        if not lost:
-            text = "no demand loses traffic"
-        return {"total": len(lost), "text": text, "items": items}, rates
+        whole = causes(tuple(lost))
+        if whole["cause"]:
+            text += f": {whole['cause']}"
+        return {
+            "total": len(lost),
+            "text": text if lost else "no demand loses traffic",
+            "delivery": _delivery(case),
+            **whole,
+            "several": delivery_view(*received.several, unit)
+            if received.several[0]
+            else None,
+            "scale": _exact(scale, unit),
+            "items": items,
+        }
 
     def _site_view(
         self,
         site: Site,
-        rates: Sequence[Fraction] | None,
+        rates: Rates | None,
         unit: str,
         state: CaseState | None,
     ) -> dict[str, Any]:
@@ -344,12 +483,11 @@ class SiteMap:
         failed = {} if state is None else state.nodes_down
         down = [address for address in nodes if address in failed]
         place = self._place[site]
-        delivery = None if rates is None else delivery_view(rates[0], rates[1], unit)
+        received = self._received_view(rates, unit, "site")
         text = [_count(len(nodes), "node") + (f", {len(down)} down" if down else "")]
         if inside:
             text.append(f"{self._wires_text(inside, state)}, inside the site")
-        if delivery is not None:
-            text.append(f"demands that end here: {delivery_lines([delivery])[0]}")
+        text += received["text"]
         ordered = [*down, *(address for address in nodes if address not in down)]
         return {
             "ref": ref_json(site),
@@ -358,7 +496,7 @@ class SiteMap:
             "source": None if place is None else place.source,
             "state": "down" if len(down) == len(nodes) else "reduced" if down else "up",
             "loses_traffic": rates is not None and rates[0] > rates[1],
-            "delivery": delivery,
+            **received,
             "text": text,
             "objects": [
                 {

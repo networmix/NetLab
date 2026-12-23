@@ -26,6 +26,7 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
 from netlab.results import Quantity
+from netlab.views import RunExplorer
 from tests.record_samples import answer_of, units, with_wheel_identities
 
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
@@ -876,6 +877,9 @@ def test_pooled_replay_refusal_keeps_authored_demand_mode_place(tmp_path):
     # 11-unit capacity, so their two 5-unit leaves fit together.
     (case,) = records["pairwise"]["replay"].cases
     assert [leaf.delivered.amount for leaf in case.leaves] == [5, 5]
+    assert [leaf.offered.amount for leaf in case.leaves] == [5, 5]
+    losses = RunExplorer(read_run(valid.output)).sites("replay", 0)["losses"]
+    assert (losses["cause"], losses["lost_path"]) == (None, None)
 
 
 @pytest.mark.parametrize(

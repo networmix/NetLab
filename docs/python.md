@@ -60,7 +60,7 @@ Independent questions can still answer.
 
 For placement, `case.offered`, `case.delivered` and `case.excused` are
 keyed by demand address. Each quantity has an exact `Fraction` amount and
-a unit. `case.leaves` identifies the expanded deliveries. `case.pairs`
+a unit. `case.leaves` gives the rates of each expanded flow. `case.pairs`
 gives independent source and destination pairs for a maximum-flow answer.
 A maximum-scale multiplier is dimensionless. The answer's `q` is the
 solver's rate quantum. The quantities already include it. For example, a
@@ -495,11 +495,22 @@ link address and both endpoints.
 
 `sites(question, offset)` returns the whole network by site for one case. A
 site is the physical place of its nodes, and a node without one stands with
-its holder. `sites` gives each `state` and the `delivery` of the demands that
-end there. A row of `lines` joins two positions in `sites` and names its links
-by their ends. `losses` lists up to 32 demands that lose traffic, the greatest
-loss first, and is `None` without a delivery. `omitted` counts sites and lines
-beyond 1000 of each.
+its holder. A row of `lines` joins two positions in `sites` and names its links
+by their ends. `omitted` counts sites and lines beyond 1000 of each.
+
+Each of `sites` has its `state` and the `delivery` of the demands to it. Each of
+`cities`, the points where sites stand, has the same `delivery`, which also
+counts flows to several sites of the city at once. A flow counts once, so the
+cities, the sites outside a city and `losses.several`, the flows to more than
+one of these at once, add up to `losses.delivery`.
+
+`losses` is `None` without a delivery. Its `items` are up to 32 demands that
+lose traffic, the greatest loss first, and `total` counts them all. Each item,
+and `losses` for all of them, has `lost_path`, what found no path, and
+`lost_capacity`, what found a path without room, with `cause` in words. A
+replayed table has no causes. `scale` is the most that one city, or a site
+outside a city, loses in any case of the run, so that drawings of different
+cases can share one scale.
 
 `with_map=True` adds `map`, which is the same for every case of the run. Its
 `layout` is `plain` if no place states coordinates. Otherwise it is `map`, on an

@@ -12,7 +12,7 @@
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
 - **Local workspace**: [**Results**](ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
 - **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
-- **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down and which demands lost traffic. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
+- **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down, which demands lost traffic and why, and how much was lost on the way to each city. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
 - **Local workspace**: **Refresh files** in **Project files** lists the open folder again, and opening a file shows at once what is being opened and for how long.
 - **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.
 - **Claims**: **BREAKING** Only a `StudyPlan` declares a claim before the run. `compare(jobs, records, report=...)` still computes its claims, marks each with `post_hoc: True`, and gives a tested claim the conclusion `descriptive`. Use `run_jobs(jobs, report=report)` and `compare(batch.study, batch)` for a conclusion.
@@ -21,6 +21,7 @@
 
 ### Added
 
+- **Run cases**: Each of `Case.leaves` gives what the flow [`offered`](docs/python.md) next to what was `delivered`.
 - **Build**: `netlab build --save-model FILE` also writes the [built model](docs/cli.md#build-and-run-generated-models) as JSON or YAML. It never replaces a file.
 - **Summary**: `summary_view` and `summary_text` in `netlab.views` give the [short answer](docs/python.md#read-the-summary-of-a-run) of a run or a comparison in Python.
 

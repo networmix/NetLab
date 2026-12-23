@@ -1985,6 +1985,7 @@ class RunExplorer:
         self._overlay: Topology | None = None
         self._case_rows: dict[str, CaseRows] = {}
         self._sites: SiteMap | None = None
+        self._largest_loss: Fraction | None = None
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
@@ -2119,7 +2120,15 @@ class RunExplorer:
             from ._view_sites import SiteMap
 
             self._sites = SiteMap(graph)
-        view = self._sites.view(case, case_index, state)
+        if self._largest_loss is None:
+            outcomes = (self._run[name] for name in self._run)
+            self._largest_loss = self._sites.largest_loss(
+                case
+                for asked in outcomes
+                if asked.type == "placement"
+                for case in asked.cases
+            )
+        view = self._sites.view(case, case_index, state, self._largest_loss)
         return {**view, "map": self._sites.map_view()} if with_map else view
 
     def facts(

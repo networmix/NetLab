@@ -253,12 +253,13 @@ is incomplete. Automatic matching requires the full causes on both runs.
 
 **Network by site** draws the whole network with one mark for each site and
 the links between them. It opens by itself above the topology for a network too
-large to draw in full, and otherwise is closed below it. The colors show what the case took down, and a circle shows how much the
-demands that end at a site lost. The list below names those demands, the
-greatest loss first, and a click draws one. Select a site or a line for its
-nodes or for the ends of its links, and choose one to open it in the topology
-below. The **Network** view of a model or recipe has the same drawing without a
-case.
+large to draw in full, and otherwise is closed below it. The colors show what
+the case took down. A circle stands where demands go and shows how much of their
+traffic was lost on the way, on one scale for all cases of the run. The list
+below names those demands, the greatest loss first, each with its cause: no path
+or not enough capacity. A click draws one. Select a site or a line for its nodes
+or for the ends of its links, and choose one to open it in the topology below.
+The **Network** view of a model or recipe has the same drawing without a case.
 
 If a place states `attrs.lat` and `attrs.lon`, the sites stand on a map of the
 world; otherwise they stand in a ring. The outline comes with NetLab, and no

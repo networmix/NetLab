@@ -186,15 +186,15 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
       canvas.append(svgElement("rect", { class: "site-strip", x: 0, y: place.room, width, height: height - place.room }));
     }
 
-    // Losses lie under the lines. A closed city adds up the losses of its sites.
-    const cityLoss = marks.map(mark => mark.open
-      ? mark.sites.map(i => [at[i], view.sites[i]])
-      : [[mark, ...mark.sites.map(i => view.sites[i])]])
-      .flat().map(([point, ...sites]) => [point, sites.reduce((sum, site) => sum + (site.loses_traffic ? site.delivery.lost.approx : 0), 0)])
-      .filter(([, lost]) => lost > 0);
-    const worst = Math.max(...cityLoss.map(([, lost]) => lost));
-    for (const [{ x, y }, lost] of cityLoss) {
-      canvas.append(svgElement("circle", { class: "site-lost", cx: x, cy: y, r: 7 + 17 * Math.sqrt(lost / worst) }));
+    // Losses lie under the lines, each where its demands go. One scale serves all cases of a run.
+    const receivers = marks.flatMap(mark => mark.open
+      ? mark.sites.map(i => [at[i], view.sites[i].delivery])
+      : [[mark, view.cities[mark.city].delivery]]);
+    for (const [{ x, y }, delivery] of receivers) {
+      const lost = delivery?.lost.approx;
+      if (!lost) continue;
+      const r = Math.max(3, 24 * Math.sqrt(lost / view.losses.scale.approx));
+      canvas.append(svgElement("circle", { class: "site-lost", cx: x, cy: y, r: r.toFixed(1) }));
     }
 
     const lines = view.lines.map((line, i) => [line, i]).sort(([a], [b]) => worse[a.state] - worse[b.state]);
@@ -294,7 +294,7 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     else if (line) facts.replaceChildren(element("h3", {}, lineName(line)), ...lines(line.text), objectRow(line));
     else if (city != null) {
       const inside = view.sites.map((item, i) => ({ ...item, key: `site:${i}` })).filter(item => item.city === city);
-      facts.replaceChildren(element("h3", {}, view.cities[city].name), choices(inside));
+      facts.replaceChildren(element("h3", {}, view.cities[city].name), ...lines(view.cities[city].text), choices(inside));
     } else if (route != null) {
       const over = view.lines.map((item, i) => ({ ...item, key: `line:${i}`, name: lineName(item) }))
         .filter(item => item.routes.includes(route));
@@ -323,7 +323,8 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
           select(item === loss ? null : `loss:${i}`);
           facts.querySelectorAll("ol button")[i]?.focus({ preventScroll: true });
         });
-        return element("li", {}, show, element("span", { class: "value" }, ` ${item.text}`));
+        return element("li", {}, show, element("span", { class: "value" },
+          [` ${item.text}`, ...(item.cause ? [item.cause] : [])].join(" · ")));
       })));
     if (losses.total > losses.items.length) {
       facts.append(element("p", { class: "case-muted" }, `${losses.total - losses.items.length} more demands not listed`));
@@ -335,9 +336,9 @@ export function createSiteMap({ signal, read, onSelect, stand }) {
     const has = source => view.sites.some(site => site.source === source);
     if (view.ref) {
       text.push(mapped()
-        ? "Red line or cross: what failed. Amber line: links that lost capacity. Red circle: traffic lost by the demands that end at the site."
+        ? "Red line or cross: what failed. Amber line: links that lost capacity. Red circle: traffic lost on the way to the place."
         : "Red line: every link is down. Amber line: some links are down, drained or without circuits. " +
-          "Red circle: traffic lost by the demands that end at the site.");
+          "Red circle: traffic lost on the way to the site.");
     }
     if (mapped()) {
       const { outline, text: counts, conflicts } = view.map;

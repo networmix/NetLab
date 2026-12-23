@@ -190,6 +190,14 @@ def delivery_lines(readings: Sequence[Mapping]) -> list[str]:
     return lines
 
 
+def loss_cause(path: Fraction, capacity: Fraction, unit: str) -> str | None:
+    """Say why traffic was lost: for lack of a path, of capacity, or how much for each."""
+    if path and capacity:
+        first, second = _in_order([path, capacity], 6)
+        return f"{first} {unit} without a path, {second} {unit} for lack of capacity"
+    return "no path" if path else "not enough capacity" if capacity else None
+
+
 def _verdict_text(study: StaticStudy) -> str:
     judged, broken = study.judged_cases, study.violated_cases
     verdict = "violated" if broken else "held"
