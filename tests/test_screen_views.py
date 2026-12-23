@@ -492,7 +492,7 @@ def test_study_refuses_different_declared_sources_at_disjoint_points(checked):
         row="another",
         revision="later",
         coordinates={"design": "other"},
-        source={**left.source, "path": "another.yaml"},
+        source={**left.source, "path": "another.yaml", "sha256": "sha256:" + "1" * 64},
     )
     packed = [pack_summary(row) for row in (left, right)]
     with pytest.raises(
@@ -504,6 +504,219 @@ def test_study_refuses_different_declared_sources_at_disjoint_points(checked):
         left,
         right,
     )
+
+
+@pytest.fixture(params=["runs", "summaries"])
+def build_screen_study(request):
+    if request.param == "runs":
+        return ScreenStudy.from_runs
+
+    def from_summaries(runs, **options):
+        summaries = json.loads(json.dumps([screen_summary(run) for run in runs]))
+        return ScreenStudy.from_summaries(summaries, **options)
+
+    return from_summaries
+
+
+def test_study_compares_sealed_recipe_inputs_by_content(tmp_path, build_screen_study):
+    model, extra = STATIC.strip().split("\ndemands:", 1)
+    part = "demands:" + extra.split("\nstudy:", 1)[0] + "\n"
+    source = tmp_path / "study.yaml"
+    source.write_text(
+        model.replace("capacity: 10", "capacity: $cap, metric: $seed")
+        + "\nrecipe: [{add: {file: inputs.yaml}}]\n"
+        "study: {vars: {design: {A: {cap: 10}}, seed: [1, 2]}}\n"
+    )
+    inputs = tmp_path / "inputs.yaml"
+    inputs.write_text(part)
+
+    def publish(path, index, label):
+        output = tmp_path / label
+        output.mkdir()
+        job = replace(
+            list(read_study_file(path, output_dir=output).jobs)[index], workers=1
+        )
+        run = run_jobs([job])[job.row]
+        assert run.build is not None and run.build["input_files"]
+        assert run.status == "completed", run.issues
+        return run
+
+    first = publish(source, 0, "first")
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    (moved / source.name).write_bytes(source.read_bytes())
+    (moved / inputs.name).write_bytes(inputs.read_bytes())
+    replica = publish(moved / source.name, 1, "copy")
+    assert build_screen_study([first, replica]).progress["ready"] == 2
+
+    inputs.write_text(part.replace("rate: 10", "rate: 12"))
+    changed = publish(source, 1, "changed")
+    with pytest.raises(
+        ScreenRecordConflict, match=r"different sealed build inputs.*inputs.yaml"
+    ):
+        build_screen_study([first, changed])
+
+    (tmp_path / "second.yaml").write_text(part)
+    source.write_text(
+        model + "\nrecipe: [{add: {file: $src}}]\n"
+        "study: {vars: {src: [inputs.yaml, second.yaml]}}\n"
+    )
+    choices = [publish(source, i, f"choice-{i}") for i in range(2)]
+    study = build_screen_study(choices)
+    answer = study_view(study, selection={"question": "placed", "axis": "src"})
+    assert [row["key"] for row in answer["variants"]] == ["inputs.yaml", "second.yaml"]
+
+
+def test_declared_variant_requires_receipts_for_every_record(
+    tmp_path, build_screen_study
+):
+    source = tmp_path / "stated.yaml"
+    source.write_text(
+        STATIC.replace("capacity: 10", "capacity: $cap, metric: $seed").replace(
+            "study: {}", "study: {vars: {design: {A: {cap: 10}}, seed: [1]}}"
+        )
+    )
+    (job,) = read_study_file(source, output_dir=tmp_path).jobs
+    job = replace(job, workers=1)
+    declared = _publish(job, _run_job(job))
+    assert declared.status == "completed", declared.issues
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+
+    def standalone(name, design, seed):
+        job = ModelJob(
+            name,
+            doc,
+            tmp_path / f"{name}.run.json",
+            workers=1,
+            coordinates={"design": design, "seed": seed},
+        )
+        return _publish(job, _run_job(job))
+
+    standalone_a = standalone("independent", "A", 2)
+    standalone_b = standalone("different", "B", 3)
+    records = [declared, standalone_a]
+    receipts = {run.row: run.content_sha256 for run in records}
+    with pytest.raises(ScreenRecordConflict, match=r"share a variant.*--plan"):
+        build_screen_study(
+            records, plan_receipts={declared.row: declared.content_sha256}
+        )
+    assert build_screen_study(records, plan_receipts=receipts).progress["ready"] == 2
+    assert build_screen_study([declared, standalone_b]).progress["ready"] == 2
+    study = build_screen_study([standalone_a, standalone("replica", "A", 4)])
+    (variant,) = study_view(study, selection={"question": "placed"})["variants"]
+    assert row_counts(variant) == {"ready": 2, "total": 2}
+
+
+def test_explicit_axis_separates_row_names_through_case_and_table(
+    tmp_path, build_screen_study
+):
+    model = yaml.safe_load(STATIC)
+    model.pop("study")
+
+    def publish(name, coordinates):
+        job = ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}.run.json",
+            workers=1,
+            coordinates=coordinates,
+        )
+        return _publish(job, _run_job(job))
+
+    bare, variant = publish("A", {}), publish("design-A", {"design": "A"})
+    study = build_screen_study([bare, variant])
+    selection = {"question": "placed", "axis": "design"}
+    answer = study_view(study, selection=selection)
+    assert [item["key"] for item in answer["variants"]] == [["row", "A"], "A"]
+    runs = {run.content_sha256: run for run in (bare, variant)}
+    for item in answer["variants"]:
+        assert row_counts(item) == {"ready": 1, "total": 1}
+        selected = {**selection, "variants": [item["key"]]}
+        table = table_view(study, selection=selected)
+        assert table["rows"]
+        for row in table["rows"]:
+            assert row["variant"] == item["key"]
+            case = case_screen_view(
+                study,
+                ref=row["case_ref"],
+                axis="design",
+                load=runs.__getitem__,
+                map=False,
+            )
+            assert case["variant"] == item["key"]
+            back = table_view(study, **case["cases"]["table_query"])
+            assert {entry["id"] for entry in back["rows"]} == {
+                entry["id"] for entry in table["rows"]
+            }
+    pivot = table_view(
+        study, selection=selection, group_by=["kind"], pivot="variant", value="loss"
+    )
+    assert [col["pivot"]["value"] for col in pivot["columns"] if "pivot" in col] == [
+        ["row", "A"],
+        "A",
+    ]
+
+
+def test_same_point_allows_disjoint_questions_on_one_effective_model(
+    tmp_path, build_screen_study
+):
+    model = yaml.safe_load(STATIC)
+    model.pop("study")
+    model["questions"]["other"] = model["questions"]["placed"].copy()
+
+    def publish(row, name, model, cap=10):
+        job = ModelJob(
+            row,
+            model,
+            tmp_path / f"{row}.run.json",
+            names=(name,),
+            coordinates={"cap": cap},
+            workers=1,
+        )
+        return _publish(job, _run_job(job))
+
+    first = publish("first", "placed", model)
+    second = publish("second", "other", model)
+    same_question = publish("repeat", "placed", model)
+    changed_model = {**model, "demands": {"d": {**model["demands"]["d"], "rate": 12}}}
+    changed = publish("changed", "other", changed_model)
+    study = build_screen_study([first, second, first])
+    assert [row.row for row in study.rows] == ["first", "second"]
+    for question, run in (("placed", first), ("other", second)):
+        table = table_view(study, selection={"question": question})
+        assert {row["case_ref"]["record_revision"] for row in table["rows"]} == {
+            run.content_sha256
+        }
+    with pytest.raises(
+        ScreenRecordConflict, match=r"overlapping requested questions placed"
+    ):
+        build_screen_study([first, second, same_question])
+    with pytest.raises(ScreenRecordConflict, match=r"different effective models"):
+        build_screen_study([first, changed])
+
+    base = publish("baseline", "placed", model, cap=8)
+    paired = build_screen_study(
+        [base, first, second], report={"axis": "cap", "baseline": 8}
+    )
+    answer = study_view(paired, selection={"question": "placed"})
+    candidate = next(item for item in answer["variants"] if item["key"] == 10)
+    loss = candidate["values"]["loss"]
+    assert loss["ratio"]["approx"] == pytest.approx(1.0)
+    assert loss["pairs"] == {"used": 1, "total": 1, "missing": 0}
+
+
+def test_summary_from_release_without_source_kind_requires_rereading(checked):
+    _, run, _, _ = checked
+    fresh = screen_summary(run)
+    legacy = {key: value for key, value in fresh.items() if key != "identity"}
+    legacy["source"] = {
+        key: value for key, value in legacy["source"].items() if key != "kind"
+    }
+    for rows in ([legacy], [fresh, legacy]):
+        with pytest.raises(ScreenRecordConflict, match=r"Reread the \.run\.json"):
+            ScreenStudy.from_summaries(rows)
+    assert ScreenStudy.from_summaries([fresh]).rows == ScreenStudy.from_runs([run]).rows
 
 
 def test_study_weights_use_full_selected_weight_and_keep_units_separate(tmp_path):

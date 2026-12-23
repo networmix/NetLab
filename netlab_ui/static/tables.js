@@ -131,10 +131,11 @@ export function mount(outlet, context) {
         if (column.key === "failure_group" && row.failure_group_label) return { text: row.failure_group_label };
         const scale = column.pivot && longest.get(basis(row, column));
         const extra = scale && !absent(value) ? { bar: Math.max(0, value.approx) / scale } : {};
+        if (column.key === "variant" && row.variant_label) extra.text = row.variant_label;
         if (row.table_query && column.kind === "metric" && !absent(value)) {
           extra.href = context.link("tables", { ...row.table_query, filters: [...row.table_query.filters, ...column.filters ?? []].map(asSent) });
         } else if (row.case_ref && column.key === lead) {
-          extra.href = context.link("case", { snapshot: answer.snapshot, ref: row.case_ref, demand: row.demand, failure_group: row.failure_group });
+          extra.href = context.link("case", { snapshot: answer.snapshot, ref: row.case_ref, axis: request.selection?.axis, demand: row.demand, failure_group: row.failure_group });
         }
         return extra;
       },

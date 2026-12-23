@@ -268,6 +268,7 @@ class _Row:
     parent: tuple[int, int]
     coordinates: dict = field(default_factory=dict)
     source: dict | None = None
+    identity: dict | None = None
 
 
 @dataclass
@@ -789,6 +790,7 @@ class Workspace:
             parent,
             summary.get("coordinates", {}),
             summary.get("source"),
+            summary.get("identity"),
         )
         self._screen_plan = None
         self._screen_opened = opened
@@ -849,6 +851,7 @@ class Workspace:
                 row=name,
                 coordinates=coordinates,
                 revision=None,
+                identity=None,
                 status="refused",
                 issues=[
                     dict(
@@ -1131,6 +1134,7 @@ class Workspace:
                         revision=receipt,
                         coordinates=summary.get("coordinates", coordinates),
                         source=summary.get("source"),
+                        identity=summary.get("identity"),
                         publication=str(artifact.path),
                     )
                 )
@@ -1173,11 +1177,17 @@ class Workspace:
                             revision=row.content_sha256,
                             coordinates=summary.get("coordinates", row.coordinates),
                             source=summary.get("source", row.source),
+                            identity=summary.get("identity", row.identity),
                             publication=str(artifact.path),
                         )
                     )
         try:
-            check_screen_records(records, plan_receipts=plan_receipts)
+            check_screen_records(
+                records,
+                plan_receipts=plan_receipts,
+                axis=report.get("axis"),
+                coordinates=report.get("coordinates"),
+            )
         except ScreenRecordConflict as error:
             raise WorkspaceError(
                 str(error), code="mixed_records", status=409
@@ -1276,8 +1286,25 @@ class Workspace:
         check_current: Callable[[], None],
         abandoned: Callable[[], bool] | None,
     ) -> dict:
-        from netlab.views import prepare_case_screen
+        from netlab.views import (
+            ScreenRecordConflict,
+            check_screen_records,
+            prepare_case_screen,
+        )
 
+        axis = request.get("axis")
+        if axis is not None and axis != state.report.get("axis"):
+            try:
+                check_screen_records(
+                    state.summaries.values(),
+                    plan_receipts=state.plan_receipts,
+                    axis=axis,
+                    coordinates=state.report.get("coordinates"),
+                )
+            except ScreenRecordConflict as error:
+                raise WorkspaceError(
+                    str(error), code="mixed_records", status=409
+                ) from error
         revision = _text(request["ref"].get("record_revision"), limit=128)
         if revision not in state.artifacts:
             raise WorkspaceError("Records changed", code="conflict", status=409)

@@ -384,6 +384,7 @@ def record_case_view(
     snapshot: str,
     title: str,
     variant: object,
+    axis: str | None = None,
     demand: str | None = None,
     map: bool = True,
     opened: Sequence[Object] | None = None,
@@ -664,7 +665,7 @@ def record_case_view(
         table_query=dict(
             snapshot=snapshot,
             table="runs" if timed else "cases",
-            selection=selection,
+            selection={**selection, **({"axis": axis} if axis is not None else {})},
             filters=[dict(key="row", op="eq", value=run.row)],
         ),
     )

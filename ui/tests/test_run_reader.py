@@ -173,6 +173,13 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         coordinates={"cap": 8},
         input_files=(source,),
     )
+    identity = {
+        "kind": "study",
+        "model": "sha256:" + "b" * 64,
+        "questions": ["placed"],
+        "build_inputs": [],
+    }
+    extract_identity = Mock(return_value=identity)
     explorer = Mock()
     explorer.case_screen.return_value = {"label": "a"}
     opened = Mock(return_value=run)
@@ -181,6 +188,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     steps.attach_mock(constructor, "RunExplorer")
     monkeypatch.setattr(netlab, "read_run", opened)
     monkeypatch.setattr(views, "RunExplorer", constructor, raising=False)
+    monkeypatch.setattr(views, "screen_record_identity", extract_identity)
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [
@@ -193,6 +201,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     inspection._read_record(receive, send, path, inspection.PROCESS_MEMORY)
     opened.assert_called_once_with(path)
     constructor.assert_called_once_with(run)
+    extract_identity.assert_called_once_with(run)
     assert steps.mock_calls[:6] == [
         *_relaxed_read(path),
         call.gc.freeze(),
@@ -208,6 +217,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         "content_sha256": "ab",
         "coordinates": {"cap": 8},
         "source": source,
+        "identity": identity,
     }
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
         {"value": summary},

@@ -866,7 +866,7 @@ def _aggregate(
         )
     categories = {_key(row.get(pivot)): row.get(pivot) for row in rows}
     labels = (
-        {row.get("failure_group"): row.get("failure_group_label") for row in rows}
+        {_key(row.get("failure_group")): row.get("failure_group_label") for row in rows}
         if pivot == "failure_group"
         else {}
     )
@@ -878,7 +878,7 @@ def _aggregate(
     pivot_columns = [
         Column(
             f"{metric.key}:{key}",
-            f"{metric.label} · {labels.get(category) or variant_label(category)}",
+            f"{metric.label} · {labels.get(key) or variant_label(category)}",
             "metric",
             metric.aggregate,
             metric.display or DISPLAY.get(metric.key, "number"),
@@ -1051,6 +1051,7 @@ def table_view(
     study.verify(snapshot)
     snapshot = study.snapshot
     axis = study.axis(selection.get("axis"))
+    study.check_axis(axis)
     timed = any(
         observation.ref.timed for _, _, _, observation in study.select(selection, axis)
     )

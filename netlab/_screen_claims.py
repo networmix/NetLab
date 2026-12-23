@@ -66,19 +66,35 @@ def _eligible(
     )
 
 
-def planned_rows(study: ScreenStudy, axis: str | None) -> dict[str, dict[str, str]]:
+def planned_rows(
+    study: ScreenStudy, axis: str | None
+) -> dict[str, dict[str, list[str]]]:
     from ._screen_study import _key, screen_variant
 
     coordinates = study.report.get(
         "coordinates", {row.row: row.coordinates for row in study.rows}
     )
-    names: dict[str, dict[str, str]] = defaultdict(dict)
+    names: dict[str, dict[str, list[str]]] = defaultdict(dict)
     for name in study.expected:
         if name in coordinates:
             row = coordinates[name]
             paired_by = _key({key: value for key, value in row.items() if key != axis})
-            names[_key(screen_variant(name, row, axis))][paired_by] = name
+            variant = _key(screen_variant(name, row, axis))
+            names[variant].setdefault(paired_by, []).append(name)
     return names
+
+
+def _point_reading(
+    names: Sequence[str], readings: Mapping[str, Object], metric: str
+) -> Object | None:
+    """Find a reading for the point, independent of publication order."""
+    found = None
+    for name in names:
+        if (reading := readings.get(name, {}).get(metric)) is not None:
+            if found is not None and found != reading:
+                return None
+            found = reading
+    return found
 
 
 _COMPARISON_MESSAGES = {
@@ -144,8 +160,8 @@ def apply_value_ratios(
             design, before = {}, {}
             reasons = set()
             for pair in sorted(planned):
-                left = readings.get(names[key][pair], {}).get(column)
-                right = readings.get(baseline[pair], {}).get(column)
+                left = _point_reading(names[key][pair], readings, column)
+                right = _point_reading(baseline[pair], readings, column)
                 if (
                     left is None
                     or right is None
@@ -239,19 +255,27 @@ def apply_plan_claims(
     )
     names = planned_rows(study, axis)
     ready = {row.row: row for row in study.rows}
+    measured = {name: row.plan_readings for name, row in ready.items()}
     if "alpha_star" in report.get("metrics", ()):
         for key, variant in variants.items():
-            offered = {
-                name: row.plan_readings["alpha_star"]
-                for name in names[key].values()
-                if (row := ready.get(name)) is not None
-                and _eligible(row.coordinates, selection, axis=axis)
-                and "alpha_star" in row.plan_readings
-            }
+            offered = []
+            for point in names[key].values():
+                matching = [
+                    name
+                    for name in point
+                    if (row := ready.get(name)) is not None
+                    and _eligible(row.coordinates, selection, axis=axis)
+                ]
+                if (
+                    reading := _point_reading(matching, measured, "alpha_star")
+                ) is None:
+                    continue
+                offered.append(reading)
+                for name in matching:
+                    if "alpha_star" in measured[name]:
+                        readings.setdefault(name, {})["alpha_star"] = reading
             if not offered:
                 continue
-            for name, value in offered.items():
-                readings.setdefault(name, {})["alpha_star"] = value
             chosen = dict(selection, question=report["max_scale"], state=[])
             chosen.pop("study", None)
             if "max_scale_study" in report:
@@ -261,9 +285,7 @@ def apply_plan_claims(
                 "Callable[[Iterable[Fraction | float]], Fraction | float]", median
             )
             variant["values"]["alpha_star"] = dict(
-                value=Reading(
-                    Fraction(median_amount(map(_amount, offered.values())))
-                ).view(),
+                value=Reading(Fraction(median_amount(map(_amount, offered)))).view(),
                 table_query=dict(
                     snapshot=study.snapshot,
                     table="cases",
@@ -284,11 +306,14 @@ def apply_plan_claims(
         pairs = {
             pair: (design_rows[pair], baseline[pair])
             for pair in sorted(planned)
-            if _eligible(coordinates[design_rows[pair]], selection, axis=axis)
+            if _eligible(coordinates[design_rows[pair][0]], selection, axis=axis)
         }
         planned_pairs[name] = len(planned), pairs
         if study.running and any(
-            left not in ready or right not in ready for left, right in pairs.values()
+            name not in ready
+            for points in pairs.values()
+            for point in points
+            for name in point
         ):
             if family != "per_metric":
                 return ()
@@ -305,13 +330,8 @@ def apply_plan_claims(
         design, before = {}, {}
         post_hoc = False
         for pair, (current, original) in pairs.items():
-            left, right = ready.get(current), ready.get(original)
-            if left is None or right is None:
-                continue
-            left_value, right_value = (
-                left.plan_readings.get(metric),
-                right.plan_readings.get(metric),
-            )
+            left_value = _point_reading(current, measured, metric)
+            right_value = _point_reading(original, measured, metric)
             if (
                 left_value is None
                 or right_value is None

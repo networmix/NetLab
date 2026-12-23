@@ -10,7 +10,7 @@ from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from statistics import median
-from typing import Any
+from typing import Any, NoReturn
 
 from ._screen_data import (
     DISPLAY,
@@ -113,14 +113,14 @@ def screen_title(
 
 
 def screen_variant(row: str, coordinates: Mapping[str, Any], axis: str | None) -> Any:
-    if not coordinates:
-        return row
     if axis is not None:
-        return coordinates.get(axis)
+        return coordinates[axis] if axis in coordinates else ["row", row]
     return {key: value for key, value in coordinates.items() if key != "seed"} or row
 
 
 def variant_label(variant: Any) -> str:
+    if isinstance(variant, list) and len(variant) == 2 and variant[0] == "row":
+        return variant[1]
     if isinstance(variant, dict):
         return " · ".join(f"{key} {value}" for key, value in variant.items())
     return str(variant)
@@ -146,57 +146,132 @@ def _record_label(record: Mapping[str, Any]) -> str:
     return label
 
 
+def _build_inputs(record: Mapping[str, Any]) -> dict[tuple, str]:
+    return {
+        (fact["kind"], fact.get("step"), fact.get("parameter")): fact["sha256"]
+        for fact in record["identity"]["build_inputs"]
+    }
+
+
+def _require_study_receipts(
+    first: Mapping[str, Any], other: Mapping[str, Any], reason: str
+) -> NoReturn:
+    raise ScreenRecordConflict(
+        f"Records {_record_label(first)} and {_record_label(other)} {reason}. "
+        "Use --plan or open a plan in the workspace with all publication receipts."
+    )
+
+
 def check_screen_records(
     rows: Iterable[Mapping[str, Any]],
     *,
     plan_receipts: Mapping[str, str | None] | None = None,
+    axis: str | None = None,
+    coordinates: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> None:
     """Check record identities before grouping the rows of a study."""
     names: dict[str, Mapping[str, Any]] = {}
-    points: dict[str, Mapping[str, Any]] = {}
+    published_points: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    planned_points: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    variants: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     declared = []
     for row in rows:
-        name, revision, coordinates = row["row"], row["revision"], row["coordinates"]
-        source = row.get("source")
+        name, revision = row["row"], row["revision"]
+        published = row["coordinates"]
+        point = published if coordinates is None else coordinates.get(name, published)
         if (previous := names.get(name)) is not None:
-            if (
-                revision == previous["revision"]
-                and _key(coordinates) == _key(previous["coordinates"])
-                and source == previous.get("source")
-            ):
+            if revision is not None and revision == previous["revision"]:
                 continue
             raise ScreenRecordConflict(
                 f"Records {_record_label(previous)} and {_record_label(row)} "
                 "have the same row name and different publications."
             )
         names[name] = row
-        if coordinates:
-            point = _key(coordinates)
-            if (previous := points.get(point)) is not None:
+        identity = row.get("identity")
+        if identity is None:
+            # Workspace summaries can be pending or contain a read refusal.
+            continue
+        address_sets = ((published, published_points),)
+        if coordinates is not None:
+            address_sets += ((point, planned_points),)
+        for address, points in address_sets:
+            if not address:
+                continue
+            key = _key(address)
+            questions = identity["questions"]
+            for other in points[key]:
+                known = other["identity"]
+                if not identity["model"] or identity["model"] != known["model"]:
+                    reason = "different effective models"
+                elif questions is None or known["questions"] is None:
+                    reason = "unavailable requested questions"
+                elif overlap := set(questions).intersection(known["questions"]):
+                    reason = (
+                        f"overlapping requested questions {', '.join(sorted(overlap))}"
+                    )
+                else:
+                    continue
                 raise ScreenRecordConflict(
-                    f"Records {_record_label(previous)} and {_record_label(row)} "
-                    f"have the same coordinates {point} and different publications."
+                    f"Records {_record_label(other)} and {_record_label(row)} "
+                    f"have the same coordinates {key} and {reason}."
                 )
-            points[point] = row
-        if source is not None and source.get("kind") == "study":
+            points[key].append(row)
+        variants[_key(screen_variant(name, point, axis))].append(row)
+        if identity["kind"] == "study":
             declared.append(row)
-    if not declared or (
-        plan_receipts
-        and all(
-            row["revision"] is not None
-            and plan_receipts.get(row["row"]) == row["revision"]
-            for row in declared
+
+    def sealed(records: Sequence[Mapping[str, Any]]) -> bool:
+        return bool(
+            plan_receipts
+            and all(
+                row["revision"] is not None
+                and plan_receipts.get(row["row"]) == row["revision"]
+                for row in records
+            )
         )
-    ):
+
+    if not declared:
         return
     first = declared[0]
-    for row in declared[1:]:
-        if first["source"] != row["source"]:
-            raise ScreenRecordConflict(
-                f"Records {_record_label(first)} and {_record_label(row)} "
-                "come from different versions or sources of a declared study. "
-                "Use --plan or open a plan in the workspace with both publication receipts."
-            )
+    if not sealed(declared):
+        for row in declared[1:]:
+            if first["source"]["sha256"] != row["source"]["sha256"]:
+                _require_study_receipts(
+                    first,
+                    row,
+                    "come from different versions or sources of a declared study",
+                )
+    for members in variants.values():
+        study = next(
+            (row for row in members if row["identity"]["kind"] == "study"), None
+        )
+        if study is None or sealed(members):
+            continue
+        inputs = _build_inputs(study)
+        for row in members:
+            if row["identity"]["kind"] != "study":
+                _require_study_receipts(
+                    study,
+                    row,
+                    "share a variant but only one belongs to a declared study",
+                )
+            if inputs != _build_inputs(row):
+                _require_study_receipts(
+                    study,
+                    row,
+                    "have different sealed build inputs "
+                    f"{study['identity']['build_inputs']!r} and {row['identity']['build_inputs']!r}",
+                )
+
+
+def _record_header(row: ScreenRow) -> Object:
+    return dict(
+        row=row.row,
+        revision=row.revision,
+        coordinates=row.coordinates,
+        source=row.source,
+        identity=row.identity,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +284,9 @@ class ScreenStudy:
     snapshot: str
     running: bool
     _records: Mapping[str, Run] = field(default_factory=dict, repr=False, compare=False)
+    _plan_receipts: Mapping[str, str | None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @classmethod
     def from_rows(
@@ -220,38 +298,24 @@ class ScreenStudy:
         plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
     ) -> ScreenStudy:
-        headers = [
-            dict(
-                row=row.row,
-                revision=row.revision,
-                coordinates=row.coordinates,
-                source=row.source,
-            )
-            for row in rows
-        ]
-        check_screen_records(headers, plan_receipts=plan_receipts)
+        headers = [_record_header(row) for row in rows]
         ready = {row.row: row for row in rows}
         order = tuple(expected) if expected is not None else tuple(ready)
         if len(set(order)) != len(order) or ready.keys() - set(order):
             raise ValueError("Snapshot requires distinct planned row addresses")
         ordered = tuple(ready[name] for name in order if name in ready)
         report = {} if report is None else dict(report)
-        if planned := report.get("coordinates"):
-            by_name = {row["row"]: row for row in headers}
-            check_screen_records(
-                (
-                    {
-                        **by_name.get(name, dict(row=name, revision=None)),
-                        "coordinates": planned.get(
-                            name, ready[name].coordinates if name in ready else {}
-                        ),
-                    }
-                    for name in order
-                ),
-                plan_receipts=plan_receipts,
-            )
+        axis = report.get("axis")
+        check_screen_records(
+            headers,
+            plan_receipts=plan_receipts,
+            axis=axis,
+            coordinates=report.get("coordinates"),
+        )
         revision = screen_snapshot(order, [row.revision for row in ordered], report)
-        return cls(ordered, order, report, revision, running)
+        return cls(
+            ordered, order, report, revision, running, _plan_receipts=plan_receipts
+        )
 
     @classmethod
     def from_summaries(
@@ -342,6 +406,15 @@ class ScreenStudy:
 
     def axis(self, axis: str | None) -> str | None:
         return axis if axis is not None else self.report.get("axis")
+
+    def check_axis(self, axis: str | None) -> None:
+        if axis != self.report.get("axis"):
+            check_screen_records(
+                map(_record_header, self.rows),
+                plan_receipts=self._plan_receipts,
+                axis=axis,
+                coordinates=self.report.get("coordinates"),
+            )
 
     def variant(self, row: ScreenRow, axis: str | None) -> Any:
         return screen_variant(row.row, row.coordinates, axis)
@@ -1065,6 +1138,7 @@ def study_view(
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
+    study.check_axis(axis)
     if focus is not None:
         if not isinstance(focus, dict) or "variant" not in focus:
             raise ValueError("Choose a variant for the failure selection")
@@ -1371,6 +1445,8 @@ def study_view(
                 group_facts,
             )
             for entry in participants["rows"]:
+                if entry["worst"] is not None and axis != study.report.get("axis"):
+                    entry["worst"]["case_query"]["axis"] = axis
                 entry["members_query"] = dict(
                     snapshot=study.snapshot,
                     selection=narrowed,

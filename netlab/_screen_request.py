@@ -197,6 +197,7 @@ _REQUESTS = {
     "case": _object(
         dict(
             ref=_case_reference,
+            axis=_optional(_TEXT),
             demand=_optional(_TEXT),
             map=_FLAG,
             loads=_FLAG,

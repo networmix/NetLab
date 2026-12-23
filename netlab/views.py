@@ -14,6 +14,9 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ._screen_data import (
+    screen_record_identity as screen_record_identity,
+)
+from ._screen_data import (
     screen_source_fact as screen_source_fact,
 )
 from ._screen_study import (
@@ -2862,11 +2865,16 @@ def _case_screen_options(
 ) -> dict:
     from ._screen_study import screen_title, screen_variant
 
+    axis = request.get("axis")
     return {
         **request,
         "snapshot": snapshot,
         "title": screen_title(report, request["ref"]["question"], expected),
-        "variant": screen_variant(row, coordinates, report.get("axis")),
+        "variant": screen_variant(
+            row,
+            report.get("coordinates", {}).get(row, coordinates),
+            report.get("axis") if axis is None else axis,
+        ),
         "group_context": group_context,
     }
 
@@ -2941,6 +2949,7 @@ def case_screen_view(
 ) -> dict:
     """Read one case from a checked study snapshot."""
     study.verify(snapshot)
+    study.check_axis(study.axis(options.get("axis")))
     row = next(
         (row for row in study.rows if row.revision == ref.get("record_revision")), None
     )

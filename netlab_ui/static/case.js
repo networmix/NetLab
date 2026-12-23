@@ -46,15 +46,15 @@ export function mount(outlet, context) {
 
   async function update(next, signal) {
     if (!next.ref) throw new Error("this link names no case.");
-    const { ref, demand, opened, picked, loads: measure, failure_group: group } = next;
+    const { ref, demand, axis, opened, picked, loads: measure, failure_group: group } = next;
     let { snapshot } = next;
-    if (growing || shown.facts !== JSON.stringify([snapshot, ref, demand])) {
+    if (growing || shown.facts !== JSON.stringify([snapshot, ref, demand, axis])) {
       if (!same(facts?.ref, ref)) empty(ref);
       // The first map may still hold the reader. Mark the choice in the rows already here.
       else if (!shown.map && snapshot === state.snapshot) drawLosses(demand);
       let answer;
       try {
-        answer = await context.request("case", { snapshot, ref, demand, map: false, page: { block: "cases", limit: casesListed } }, signal);
+        answer = await context.request("case", { snapshot, ref, demand, axis, map: false, page: { block: "cases", limit: casesListed } }, signal);
       } catch (error) {
         if (!facts && !signal.aborted) {
           where.hidden = true;
@@ -71,7 +71,7 @@ export function mount(outlet, context) {
       if (!known) pages = facts.losses.rows;
       // The link of a finished answer now names this snapshot too.
       if (!growing) snapshot = answer.snapshot;
-      shown.facts = JSON.stringify([snapshot, ref, demand]);
+      shown.facts = JSON.stringify([snapshot, ref, demand, axis]);
       if (still) {
         state = { ...next, snapshot };
         describe();
@@ -80,7 +80,7 @@ export function mount(outlet, context) {
       }
     }
     state = { ...next, snapshot };
-    const asked = { snapshot, ref, demand }, mapKey = JSON.stringify([ref, demand, opened, measure]);
+    const asked = { snapshot, ref, demand, axis }, mapKey = JSON.stringify([ref, demand, opened, measure]);
     for (const part of [statement, time, losses, where]) part.hidden = false;
     describe();
     if (shown.map !== mapKey || group && view && view.group?.key !== group) {
@@ -102,7 +102,7 @@ export function mount(outlet, context) {
     const list = async (name, filter, limit, now) => {
       const key = filter && JSON.stringify([ref, filter]);
       if (shown[name] === key) return now;
-      const page = filter && (await context.request("case", { snapshot, ref, map: false, page: { block: "objects", limit, ...filter } }, signal)).objects;
+      const page = filter && (await context.request("case", { snapshot, ref, axis, map: false, page: { block: "objects", limit, ...filter } }, signal)).objects;
       shown[name] = key;
       return page;
     };
@@ -163,7 +163,7 @@ export function mount(outlet, context) {
   function describe() {
     const { title, variant_label: variant, seed, cases, statement: said, same_loss: alike, ref } = facts;
     const path = [variant, seed == null ? undefined : `seed ${seed}`].filter(part => part != null).join(" · ");
-    context.crumbs({ text: title, href: context.link("study", { selection: { question: ref.question } }) }, ...(path ? [path] : []),
+    context.crumbs({ text: title, href: context.link("study", { selection: { question: ref.question, axis: state.axis } }) }, ...(path ? [path] : []),
       facts.label);
     const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined, failure_group: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
@@ -205,7 +205,7 @@ export function mount(outlet, context) {
     more.addEventListener("click", async () => {
       more.disabled = true;
       const key = shown.facts, { snapshot, ref, demand } = state;
-      const added = await context.more("case", { snapshot, ref, demand, map: false, page: { block: "losses", limit: 100, cursor: facts.losses.next } });
+      const added = await context.more("case", { snapshot, ref, demand, axis, map: false, page: { block: "losses", limit: 100, cursor: facts.losses.next } });
       if (!added || key !== shown.facts) return;
       pages = [...pages, ...added.losses.rows];
       facts = { ...facts, losses: added.losses };
@@ -343,7 +343,7 @@ export function mount(outlet, context) {
       element("span", {}, quantityText(intervals[0].start)), element("span", {},
         now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
       element("span", {}, `${quantityText(intervals.at(-1).stop)} ${unit}`)),
-      element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref }) }, still.label), `: ${still.text}`] : [])), eventList);
+      element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref, axis: state.axis }) }, still.label), `: ${still.text}`] : [])), eventList);
   }
 
   return { update, actions: [where] };
