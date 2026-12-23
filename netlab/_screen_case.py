@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
+from typing import cast
 
 from ._case_time import static_case
 from ._screen_data import (
@@ -624,11 +625,14 @@ def record_case_view(
     )
     names = [row["demand"] for row in losses_page["rows"]]
     ends_reader = getattr(explorer, "demand_ends", None)
-    ends = (
-        ends_reader(question, offset, names)
-        if offset is not None and names and ends_reader is not None
-        else _demand_ends(run, names)
-    )
+    if offset is not None and names and ends_reader is not None:
+        ends = None
+        if not map and isinstance(explorer, RunExplorer) and explorer._graph is None:
+            ends = _text_ends(run, names)
+        if ends is None:
+            ends = ends_reader(question, offset, names)
+    else:
+        ends = _demand_ends(run, names)
     for row in losses_page["rows"]:
         row.update(ends.get(row["demand"], {"from": [], "to": []}))
     count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
@@ -740,6 +744,83 @@ def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
 def _without_loads(measured: Object) -> Object:
     reason = measured.get("reason", "No loads are available for this case.")
     return {**measured, "message": measured.get("message", reason)}
+
+
+def _text_ends(run: Run, names: list[str]) -> Mapping[str, Object] | None:
+    """Read the first loss page without resolving wires or drawing routes."""
+    from netlab_model import ReferenceColumn, State
+
+    from ._geography import one_name
+    from ._map import labels
+    from ._view_attributes import _degrees
+    from ._view_graph import ref_json
+    from .topology import _reference as reference
+
+    model = run.model
+    if model is None:
+        return None
+    nodes, places, demands = model.nodes, model.physical, model.demands
+    location = cast(ReferenceColumn, nodes.effective("location").value)
+    holder, leaf = nodes.column("holder"), nodes.column("is_leaf")
+    parent = cast(ReferenceColumn, places.column("holder"))
+    lat, lon = places.column("attrs.lat"), places.column("attrs.lon")
+    stated = State.STATED
+    located = (lat.state == stated).any()
+    node_coordinates = (nodes.column("attrs.lat").state == stated).any()
+    sites: dict[int, tuple[str, str]] = {}
+    cities: dict[tuple[float, float], str] = {}
+    points: dict[tuple[str, str], tuple[float, float]] = {}
+    # SiteMap labels depend on every city, in first leaf order. A site with
+    # estimated coordinates needs the full geography, even off this page.
+    for row, address in enumerate(nodes.addresses):
+        if not leaf.value_at(row):
+            continue
+        site = reference(location, row, stated)
+        if site is None:
+            container = reference(holder, row, stated)
+            if node_coordinates or (located and container is not None):
+                return None
+            sites[row] = ("node", container or address)
+            continue
+        ref = sites[row] = ("physical", site)
+        if not located or ref in points:
+            continue
+        place = int(location.targets[row])
+        while lat.state[place] != stated and lon.state[place] != stated:
+            if parent.state[place] != stated:
+                return None
+            place = int(parent.targets[place])
+        if lat.state[place] != stated or lon.state[place] != stated:
+            return None
+        x, y = lat.value_at(place), lon.value_at(place)
+        if not _degrees(90)(x) or not _degrees(180)(y):
+            return None
+        point = one_name((round(cast(float, x), 6), round(cast(float, y), 6)))
+        points[ref] = point
+        cities.setdefault(point, places.addresses[place])
+    captions = dict(zip(cities, labels(list(cities.values())), strict=True))
+    by_site = {ref: captions[point] for ref, point in points.items()}
+
+    def ends(row: int, field: str) -> list[Object]:
+        targets = demands.relation(field).targets_at(row)
+        refs = dict.fromkeys(
+            sites.get(int(i), ("node", nodes.addresses[int(i)])) for i in targets
+        )
+        return [
+            dict(ref=ref_json(ref), name=ref[1], label=by_site.get(ref, ref[1]))
+            for ref in refs
+        ]
+
+    rows = {name: i for i, name in enumerate(demands.addresses)}
+    if any(name not in rows for name in names):
+        return None
+    return {
+        name: {
+            "from": ends(rows[name], "source"),
+            "to": ends(rows[name], "destination"),
+        }
+        for name in names
+    }
 
 
 def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
