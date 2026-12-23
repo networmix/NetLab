@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from fractions import Fraction
 from functools import cached_property
 from hashlib import sha256
@@ -61,6 +62,21 @@ def member_length(members: Object) -> Fraction | None:
     if not lengths or None in lengths:
         return None
     return sum(map(Fraction, lengths), Fraction())
+
+
+def size_note(sizes: Sequence[int], length: Fraction | None, failed: int = 0) -> str:
+    """Say how large a group is and how much of it failed, as far as it is known."""
+    parts = []
+    if sizes:
+        few, many = min(sizes), max(sizes)
+        count = f"{few}" if few == many else f"{few} to {many}"
+        parts.append(f"{count} element{'' if many == 1 else 's'}")
+    if length is not None:
+        digits = 0 if length >= 100 else 1 if length >= 10 else 2
+        parts.append(f"{float(length):.{digits}f} km")
+    if failed:
+        parts.append(f"{failed} failed")
+    return ", ".join(parts)
 
 
 def caption(group: Object) -> str:

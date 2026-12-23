@@ -1385,9 +1385,8 @@ def refreshed_files(page: Page, publication: Path) -> None:
     settled(page)
     statement = page.get_by_role("main").get_by_role("heading", level=2).first
     expect(page.get_by_role("table", name="Variants", exact=True)).to_be_visible()
-    page.get_by_role("table", name="Failures involved", exact=True).get_by_role(
-        "link"
-    ).first.click()
+    involved = page.get_by_role("table", name="Failures involved", exact=True)
+    involved.locator("tbody tr").first.get_by_role("link").last.click()
     expect(statement).to_contain_text(re.compile(r"^\d0 of 70 Gb/s lost"))
 
 
@@ -1691,7 +1690,7 @@ def case_screen(page: Page, link: str) -> None:
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
     involved = page.get_by_role("table", name="Failures involved", exact=True)
-    involved.get_by_role("link").first.click()
+    involved.locator("tbody tr").first.get_by_role("link").last.click()
     settled(page)
     main = page.get_by_role("main")
     statement = main.get_by_role("heading", level=2).first
@@ -1912,18 +1911,17 @@ def grouped_failures(page: Page) -> None:
     expect(groups).to_have_count(3)
     # Of 15 pairs, 12 cut a piece of the east route: 3 of them two pieces of it, once each.
     expect(groups.nth(0)).to_have_text(
-        re.compile(
-            r"Denver – Topeka.*3 elements · 900 km.*80.*20.*60.*100%.*of 80", re.DOTALL
-        )
+        re.compile(r"Denver – Topeka.*3 failed.*80.*20.*60.*100%.*of 80", re.DOTALL)
     )
     expect(groups.nth(1)).to_contain_text("Denver – Omaha")
     expect(groups.nth(2)).to_contain_text("k1")
     unfold = groups.nth(0).get_by_role("button", name="Denver – Topeka", exact=True)
     unfold.click()
     expect(unfold).to_have_attribute("aria-expanded", "true")
-    elements = involved.get_by_role("list", name="Elements of Denver – Topeka")
+    elements = involved.get_by_role("list", name="Failed elements of Denver – Topeka")
     expect(elements.get_by_role("listitem")).to_have_count(3)
     expect(elements).to_contain_text("e2 · 300 km")
+    expect(involved).to_contain_text("3 elements, 900 km, 3 failed")
 
     count = page.get_by_role("main").get_by_role("status").first
     for number, rows in ((0, 12), (1, 3), (2, 9)):
@@ -1937,7 +1935,7 @@ def grouped_failures(page: Page) -> None:
     groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
     details = page.get_by_role("region", name="Details", exact=True)
     expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
-    expect(details).to_contain_text("3 elements")
+    expect(details).to_contain_text("3 elements, 900 km")
     links = details.get_by_role("region", name="Links through the object", exact=True)
     expect(links).to_contain_text("1 link, 1 down")
     stretch = page.locator(".net-route[data-picked]")

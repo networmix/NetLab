@@ -32,6 +32,7 @@ from ._screen_groups import (
     cause_label,
     combination_groups,
     member_length,
+    size_note,
 )
 from .results import Run
 
@@ -539,6 +540,7 @@ def _attribution(
         reading, ref = worst.get(key, (None, None))
         group = (facts or {}).get(key)
         members = {} if group is None else group["members"]
+        failed = max(1, len(members))
         cohort = [dict(key="weight_kind", op="eq", value=rows[0].weight_kind)]
         present = [*cohort, dict(key="failure_group", op="eq", value=key)]
         beyond = [
@@ -550,7 +552,8 @@ def _attribution(
             {
                 **row,
                 "label": cause_label(row["cause"]) if group is None else caption(group),
-                "failed_count": max(1, len(members)),
+                "failed_count": failed,
+                "note": size_note((), None, failed) if failed > 1 else None,
                 "member_count": None,
                 "member_count_range": None,
                 "length": None,
@@ -718,6 +721,7 @@ def _composition(
         if run is None or run.model is None:
             return dict(
                 composition_status="unavailable",
+                note=size_note((), None, len(facts["members"])),
                 member_count=None,
                 member_count_range=None,
                 length=None,
@@ -733,6 +737,7 @@ def _composition(
     if not parts:
         return dict(
             composition_status="unavailable",
+            note=size_note((), None, len(facts["members"])),
             member_count=None,
             member_count_range=None,
             length=None,
@@ -750,6 +755,7 @@ def _composition(
         member_count=len(first) if uniform else None,
         member_count_range=None if uniform else [min(sizes), max(sizes)],
         length=None if length is None else _quantity(length, "km"),
+        note=size_note(sizes, length, len(facts["members"])),
         label=caption({**facts, "members": first})
         if uniform and first
         else caption(facts),

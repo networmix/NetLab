@@ -630,7 +630,7 @@ def test_demand_table_reads_summary_before_pagination(checked):
 def test_failure_groups_preserve_exact_draws_and_model_actions(tmp_path):
     from netlab_model import build_model
 
-    from netlab._screen_groups import FailureGroups
+    from netlab._screen_groups import FailureGroups, size_note
 
     source = tmp_path / "groups.yaml"
     source.write_text("""
@@ -758,6 +758,17 @@ questions:
         len(opened["failed_members"]),
         opened["length"],
     ) == (2, 1, page["length"])
+    assert [entry["note"] for entry in (one, first, case["failure_group"])] == [
+        "2 failed",
+        "2 elements, 5.00 km, 2 failed",
+        "2 elements, 5.00 km",
+    ]
+    assert (sampled_group["note"], page["note"], opened["note"]) == (
+        None,
+        "2 elements, 5.00 km, 1 failed",
+        "2 elements, 5.00 km",
+    )
+    assert size_note([4, 6], None, 1) == "4 to 6 elements, 1 failed"
 
     groups = FailureGroups(run.model)
 

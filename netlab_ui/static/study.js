@@ -32,12 +32,19 @@ export function mount(outlet, context) {
       return;
     }
     context.crumbs(answer.title);
+    tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
     const unfolded = answer.participants.rows?.find(row => row.key === group);
     const of = unfolded && JSON.stringify([answer.snapshot, unfolded.members_query]);
     if (members?.of !== of) {
-      members = unfolded && { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
+      // The whole of a group is read from the records, which can take a while.
+      if (members?.group !== unfolded?.key) {
+        members = undefined;
+        draw(state, answer);
+      }
+      if (unfolded) {
+        members = { of, ...(await context.request("study", listed(unfolded), signal)).failure_members };
+      }
     }
-    tables.href = context.link("tables", { snapshot: answer.snapshot, selection: answer.selection });
     draw(state, answer);
   }
 
@@ -263,7 +270,7 @@ export function mount(outlet, context) {
     const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
     const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
     const rows = shown.flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
-      ...(row.key === state.group && members ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
+      ...(row.key === state.group ? [{ id: "inside", inside: members ? elements(state, answer, row) : [element("p", {}, "Reading the group…")] }] : [])]);
     const columns = [
       { key: "label", label: "Failed", kind: "dimension" },
       { key: "past", label: answer.distribution.limit != null ? "Past the limit" : "With loss", kind: "metric", display },
@@ -283,11 +290,11 @@ export function mount(outlet, context) {
       participants.weight.approx ? element("p", {}, element("a", { href: context.link("tables", participants.table_query) },
         `${quantityText(participants.weight, display)} ${kind?.many ?? ""}`.trim())) : "",
       rows.length ? dataTable({ label: "Failures involved", columns, rows, cell(row, column) {
-        if (column.key === "label" && row.note) {
+        if (column.key === "label") {
           const open = row.key === state.group;
           const control = element("button", { type: "button", class: "study-group", "aria-expanded": String(open), "data-focus": `group:${row.key}` }, row.label);
           control.addEventListener("click", () => context.change({ group: open ? undefined : row.key }, { replace: true }));
-          return { control, note: row.note };
+          return { control, note: row.note ?? undefined };
         }
         const query = row[queries[column.key]];
         if (query) {
@@ -299,7 +306,7 @@ export function mount(outlet, context) {
       participants.rows.length > shown.length ? more : "");
   }
 
-  // The elements of a group, a page at a time.
+  // What a group is in the model, and those of its elements that failed, a page at a time.
   function elements(state, answer, row) {
     const more = element("button", { class: "action", type: "button", "data-focus": "members" }, `${members.total - members.rows.length} more`);
     more.addEventListener("click", async () => {
@@ -307,10 +314,11 @@ export function mount(outlet, context) {
       const { of, rows } = members;
       const added = await context.more("study", listed(row, members.next));
       if (!added || members?.of !== of) return;
-      members = { of, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
+      members = { ...members, ...added.failure_members, rows: [...rows, ...added.failure_members.rows] };
       draw(state, answer);
     });
-    return [element("ul", { "aria-label": `Elements of ${row.label}` }, ...members.rows.map(item =>
+    const size = [members.label === row.label ? "" : members.label, members.note].filter(Boolean).join(" · ");
+    return [size ? element("p", {}, size) : "", element("ul", { "aria-label": `Failed elements of ${row.label}` }, ...members.rows.map(item =>
       element("li", {}, [item.label, absent(item.length) ? "" : quantityText(item.length, "number", true)].filter(Boolean).join(" · ")))),
     members.next ? more : ""];
   }

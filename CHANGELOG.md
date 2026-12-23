@@ -22,8 +22,9 @@
   keeps the last valid network, marked. `netlab.views.preview_sites` opens
   places and follows a demand without a case.
 - **Groups of failures**. Failures of one kind with the same effect on the
-  network are one row of the study, which unfolds into its elements. Its numbers
-  open the cases behind them, and a case shows the whole stretch of the group.
+  network are one row of the study. It unfolds into the size of the group in the
+  model and the elements that failed. Its numbers open the cases behind them, and
+  a case shows the whole stretch of the group.
   Tables group and filter by it.
 - **Answers during a run**. The study, its tables and an open case follow a run
   while its rows are computed, and keep filters, order and scroll. A link names
