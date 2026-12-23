@@ -23,6 +23,7 @@ from importlib.resources import files as package_files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from traceback import extract_tb
 from urllib.parse import urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
@@ -114,7 +115,16 @@ def launch_url(server: subprocess.Popen[bytes]) -> str:
 
 
 def clean_error(error: Exception, token: str = "") -> str:
-    message = str(error).replace(token, "[redacted]") if token else str(error)
+    # A bare assertion has no text, so name the failed line of this script.
+    script = Path(__file__).name
+    lines = [
+        step.lineno
+        for step in extract_tb(error.__traceback__)
+        if Path(step.filename).name == script
+    ]
+    message = str(error) or f"{type(error).__name__} at line {lines[-1]}"
+    if token:
+        message = message.replace(token, "[redacted]")
     return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
 
 
@@ -4095,10 +4105,13 @@ def places_of_loss(page: Page) -> None:
     expect(place).to_have_attribute("aria-pressed", "true")
     panel = timeline.get_by_role("region", name="Link a, DC1 → PoP1", exact=True)
     # The load may cover the steps of the loss, but nothing covers its strip.
-    assert panel.locator(".timeline-load-loss-strip").evaluate("""node => {
-        node.scrollIntoView({ block: "center" });
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return document.elementFromPoint(x + width / 2, y + height / 2) === node;
+    # The panel can be redrawn meanwhile, so each try finds the strip again.
+    expect(panel.locator(".timeline-load-loss-strip")).to_be_visible()
+    page.wait_for_function("""() => {
+        const node = document.querySelector(".timeline-load-loss-strip");
+        node?.scrollIntoView({ block: "center" });
+        const { x, y, width, height } = node?.getBoundingClientRect() ?? {};
+        return node && document.elementFromPoint(x + width / 2, y + height / 2) === node;
     }""")
     moment = timeline.get_by_role("textbox", name=re.compile(r"^Moment"))
     for instant, loss in (("1.2", "40 Gb/s · out down"), ("1.25", "None")):
