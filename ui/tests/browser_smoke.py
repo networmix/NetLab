@@ -398,6 +398,17 @@ def press(control: Locator, key: str = "Enter") -> None:
     control.press(key)
 
 
+def replace_source(editor: Locator, text: str) -> None:
+    """Replace the whole source as a person does, with the keys.
+
+    fill() selects the text and inserts the new one in two calls. The editor can put
+    its cursor back between them, and the old text stays.
+    """
+    expect(editor).to_be_editable()
+    editor.press("ControlOrMeta+A")
+    editor.page.keyboard.insert_text(text)
+
+
 def directory_input(scope: Locator, name: str, root: Path) -> Path:
     path = scope.get_by_role("textbox", name=name, exact=True)
     expect(path).to_have_value(re.compile(rf"^{re.escape(str(root))}/"))
@@ -428,7 +439,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
 
     page.on("request", observe_start)
     line = len(MODEL.splitlines()) + 1
-    editor.fill(MODEL + "invalid: [}\n")
+    replace_source(editor, MODEL + "invalid: [}\n")
     with page.expect_response(
         lambda response: inspection_reply(response, "save", name=source.name)
     ) as refused:
@@ -444,7 +455,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     name.fill("renamed.yaml")
     expect(alert).to_have_count(0)
     name.fill(source.name)
-    editor.fill(MODEL)
+    replace_source(editor, MODEL)
 
     attempts: list[dict] = []
 
@@ -500,7 +511,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     page.keyboard.press("Escape")
     expect(files).to_be_hidden()
 
-    editor.fill(MODEL + "invalid: [}\n")
+    replace_source(editor, MODEL + "invalid: [}\n")
     preview.click()
     alert = panel.get_by_role("alert").filter(has_text="Preview failed")
     alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).click()
@@ -508,7 +519,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     assert source.read_text(encoding="utf-8") == MODEL
 
     edited = MODEL.replace("rate: 3", "rate: 7")
-    editor.fill(edited)
+    replace_source(editor, edited)
     preview.click()
     checked_preview = panel.locator(".project-preview")
     expect(
@@ -626,7 +637,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     with page.expect_response(
         lambda response: inspection_reply(response, "preview", text=invalid)
     ) as refusal:
-        editor.fill(invalid)
+        replace_source(editor, invalid)
     assert refusal.value.status == 400
     expect(validation).to_have_attribute("data-preview-state", "refused")
     # The last valid network stays, marked, without the facts of its draft.
@@ -637,7 +648,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     expect(graph.locator("[data-count]:visible")).to_have_count(0)
     button("Line 35, column 11").press("Enter")
     expect(editor).to_be_focused()
-    editor.fill(original)
+    replace_source(editor, original)
     expect(validation).to_have_attribute("data-preview-state", "accepted")
 
     search_version = validation.get_attribute("data-draft-version") or ""
@@ -769,7 +780,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
     assert duct.read_text(encoding="utf-8") == original
 
     revised = MODEL.replace("rate: 3", "rate: 5")
-    editor.fill(revised)
+    replace_source(editor, revised)
     # A change of the panel waits for the save, so its reply cannot be lost.
     saves: list[Route] = []
     page.route("**/api/v1/save", lambda route: saves.append(route), times=1)
@@ -813,7 +824,7 @@ def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
         button("Preview").press("Enter")
     abandoned = revised + "# Pending workbench preview\n"
     page.clock.install()
-    editor.fill(abandoned)
+    replace_source(editor, abandoned)
     expect(validation).to_have_attribute("data-preview-state", "pending")
     page.clock.fast_forward(500)
     # Opening another source replaces this draft.
@@ -887,7 +898,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
         expect(sibling).to_be_checked()
 
     commented = original + "# Same model document\n"
-    editor.fill(commented)
+    replace_source(editor, commented)
     check_preview()
     with page.expect_response(
         lambda response: inspection_reply(response, "save", text=commented)
@@ -921,7 +932,7 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
 
     # A refused question and a refused open both leave the draft as it was.
     dirty = commented.replace("rate: 7", "rate: 6")
-    editor.fill(dirty)
+    replace_source(editor, dirty)
     check_preview()
     version = validation.get_attribute("data-draft-version") or ""
     record = button(project_files(page), publication.name)
