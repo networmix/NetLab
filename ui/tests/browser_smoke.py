@@ -1676,10 +1676,8 @@ def study_screen(page: Page) -> str:
     cell.click()
     expect(cell).to_have_attribute("aria-pressed", "true")
     involved = page.get_by_role("table", name="Failures involved", exact=True)
-    for link in ("ab", "bc"):
-        expect(
-            table_row(involved, re.compile(rf"\b{link}$")).get_by_role("cell").nth(1)
-        ).to_have_text("0%")
+    for link in ("a – b", "b – c"):
+        expect(table_row(involved, link).get_by_role("cell").nth(1)).to_have_text("0%")
     fits(page)
 
     # The link alone brings the same answer to another tab of this session.
