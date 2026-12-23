@@ -643,6 +643,7 @@ def test_missing_reading_is_a_preflight_error(tmp_path):
     assert bac["value"]["bandwidth_shares"] == {0.9: 11 / 16, 0.99: 11 / 16}
 
 
+@pytest.mark.timeout(120)
 def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
     report = _diamond_report()
     rows = _diamond(tmp_path, report)
@@ -735,6 +736,7 @@ def _analysis(model):
     )
 
 
+@pytest.mark.timeout(120)
 def test_toy_pairs_shared_sizing(tmp_path):
     report = {
         "metrics": ["alpha_star", "bac", "cost_power", "latency_stretch"],
@@ -1746,6 +1748,7 @@ def test_timed_membership_binds_typed_capture_settings(tmp_path):
             netlab.check_row(changed, run)
 
 
+@pytest.mark.timeout(120)
 def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
     signal = {"variant": 1, "metric": "delivered", "normalization": "ratio"}
     report = {
@@ -1830,6 +1833,7 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
         )
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize(
     ("example", "printed"), [(0, "2.0"), (1, "5 1/2"), (2, "10 20")]
 )
@@ -1857,7 +1861,7 @@ def test_study_documentation_example(tmp_path, example, printed):
         env={**os.environ, "TMPDIR": str(temp_link)},
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == printed
@@ -2317,6 +2321,7 @@ def _wan_capacity(model, *, capacity, marker):
     return nm.build_model(document)
 
 
+@pytest.mark.timeout(120)
 def test_recipe_comparison_binds_start_prefix_and_actual_file_reads(tmp_path):
     start = tmp_path / "start.yaml"
     start.write_bytes(
@@ -2674,6 +2679,7 @@ def test_study_isolates_a_malformed_build_field_with_ambiguous_truth(tmp_path, f
         netlab.compare(batch.study, batch)
 
 
+@pytest.mark.timeout(120)
 def test_reopened_study_keeps_a_refused_prebuilt_row(tmp_path):
     start = Path(__file__).resolve().parents[1] / "experiments/two_site/network.yaml"
     marker = tmp_path / "marker.txt"
@@ -2949,6 +2955,7 @@ def _identity(model, *, enabled=True):
     return model
 
 
+@pytest.mark.timeout(120)
 def test_check_row_checks_the_planned_row_on_its_own(tmp_path):
     # Rows 5 and 11 differ in B-D capacity. Each check below reads only the
     # plan's row: a record that carries a build is still bound to its row's

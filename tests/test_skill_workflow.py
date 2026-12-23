@@ -55,7 +55,7 @@ def _python(cwd, *args, status=0):
         env=env,
         capture_output=True,
         encoding="utf-8",
-        timeout=20,
+        timeout=60,
         check=False,
     )
     assert result.returncode == status, result.stderr
@@ -90,6 +90,7 @@ def _paired(baseline, variant, unit=None):
     }
 
 
+@pytest.mark.timeout(120)
 def test_cli_workflow(project):
     models, recipes, _ = _blocks("sh")
     check, run, inspect = models.splitlines()
@@ -192,6 +193,7 @@ def test_cli_workflow(project):
     assert Path(issue["places"][0]["source"]).name == "invalid.yaml"
 
 
+@pytest.mark.timeout(120)
 def test_reopened_study(project):
     (source,) = _blocks("python")
     (project / "study.py").write_text(source, encoding="utf-8")

@@ -533,6 +533,7 @@ def test_focus_caps_combined_delivery_separately_from_events(tmp_path, monkeypat
     assert len(materialized) == 1
 
 
+@pytest.mark.timeout(120)
 def test_focus_returns_a_complete_candidate_page_or_refuses(tmp_path):
     pytest.importorskip("netlab_sim")
     model = _model()

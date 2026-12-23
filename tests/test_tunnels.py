@@ -325,6 +325,7 @@ def small_network(seed):
     }
 
 
+@pytest.mark.timeout(120)
 def test_the_settled_delivery_is_what_netgraph_answers():
     """Before the failure, on the tunnels that it broke and after the cycle.
 

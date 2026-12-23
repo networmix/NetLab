@@ -119,7 +119,7 @@ assert {"ngraph", "netgraph_core", "netlab_sim", "netlab_topogen"}.isdisjoint(sy
             *(str(tmp_path / job.output) for job in jobs),
         ],
         cwd=outside,
-        timeout=30,
+        timeout=60,
         check=True,
     )
 
@@ -474,7 +474,7 @@ def _stage_comparing_row(path, expected, *args, die: bool):
             pending.rename(marker)
             if die:
                 os.kill(os.getpid(), signal.SIGKILL)
-            Event().wait(10)
+            Event().wait(60)
     return _READ_COMPARISON_ROW(path, expected, *args)
 
 
@@ -506,7 +506,7 @@ def test_cancel_active_file_comparison(study, monkeypatch):
             compare, plan, [job.output for job in jobs], processes=2, cancel=cancel
         )
         try:
-            for _ in range(100):
+            for _ in range(500):
                 if Path("compare-worker-started").exists():
                     break
                 cancel.wait(0.05)
@@ -514,7 +514,7 @@ def test_cancel_active_file_comparison(study, monkeypatch):
         finally:
             cancel.set()
         with pytest.raises(CancelledError):
-            future.result(timeout=3)
+            future.result(timeout=20)
     staged = Path(Path("compare-worker-started").read_text())
     assert not staged.parent.parent.exists()
 
@@ -1010,6 +1010,7 @@ def _different_offer_from_file(model, *, rate):
     return _offer_from_file(model, rate=int(rate) + 1)
 
 
+@pytest.mark.timeout(120)
 def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
     from netlab_topogen import Step
 

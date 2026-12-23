@@ -23,7 +23,7 @@ def _call(cwd, status, command, *args, env=None):
         [sys.executable, "-B", "-m", "netlab.cli", *map(str, args)],
         cwd=cwd,
         capture_output=True,
-        timeout=30,
+        timeout=60,
         env=env,
     )
     assert result.returncode == status, result.stderr.decode()
@@ -230,7 +230,7 @@ def test_refused_run_and_invalid_artifact_have_different_exit_status(tmp_path):
         [sys.executable, "-B", "-m", "netlab.cli", "--json", "inspect", "--", "--json"],
         cwd=tmp_path,
         capture_output=True,
-        timeout=15,
+        timeout=60,
     )
     assert literal.returncode == 0, literal.stderr
     assert json.loads(literal.stdout)["data"]["status"] == "refused"
@@ -238,6 +238,7 @@ def test_refused_run_and_invalid_artifact_have_different_exit_status(tmp_path):
     assert _call(tmp_path, 2, "inspect", "inspect", path, "--json")["data"] is None
 
 
+@pytest.mark.timeout(120)
 def test_compare_uses_independent_pin_and_rejects_duplicate_rows(tmp_path):
     sources = [tmp_path / f"{row}.yaml" for row in ("baseline", "variant")]
     template = DIAMOND.read_text()

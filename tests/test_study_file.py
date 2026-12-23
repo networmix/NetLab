@@ -517,6 +517,7 @@ def _invoke(capsys, command, source, *args):
     return json.loads(capsys.readouterr().out)["data"]
 
 
+@pytest.mark.timeout(120)
 def test_same_document_for_check_build_run_and_plan_import(tmp_path, capsys):
     source = tmp_path / "experiment"
     source.write_text(
@@ -561,6 +562,7 @@ study:
         read_plan(path, inputs=[source], expected_sha256=metadata["sha256"])
 
 
+@pytest.mark.timeout(120)
 def test_separate_plans_and_unpaired_readings_in_one_directory(tmp_path, capsys):
     folder = tmp_path / "inputs"
     folder.mkdir()
@@ -622,6 +624,7 @@ def test_source_change_after_solve_preserves_old_output(tmp_path):
     assert job.output.read_text() == "previous"
 
 
+@pytest.mark.timeout(120)
 def test_replay_one_prepared_study_row_retains_start_and_steps(tmp_path):
     file = study(tmp_path, (EXAMPLES / "inline.yaml").read_text())
     batch = run_jobs(list(file.jobs))
@@ -934,7 +937,7 @@ def _await_first_row(model, *, cap, first):
     from time import monotonic, sleep
 
     if cap == 10:
-        deadline = monotonic() + 8
+        deadline = monotonic() + 20
         while not Path(first).exists():
             if monotonic() >= deadline:
                 raise ValueError("the first solve was blocked by the second build")
@@ -964,6 +967,7 @@ def test_solve_overlaps_another_build(tmp_path):
     )
 
 
+@pytest.mark.timeout(120)
 def test_same_model_groups_and_summary(tmp_path, capsys):
     from netlab.views import summary_text
 

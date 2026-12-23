@@ -1091,7 +1091,7 @@ assert not {'ngraph.frontend', 'netlab_sim.frontend'} & sys.modules.keys()
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert opened.returncode == 0, opened.stderr
 

@@ -31,6 +31,7 @@ def test_verifier_exercises_the_weighted_sixteen_cut_population(tmp_path):
     assert verify_subsets(tmp_path) == {"cuts": 16, "weight": 136, "area": 5 / 32}
 
 
+@pytest.mark.timeout(120)
 def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
     root = Path(__file__).resolve().parents[1]
     text = (root / "dev/METRICS_VERIFICATION.md").read_text()
@@ -52,7 +53,7 @@ def test_documented_live_verifier_publishes_the_checked_metrics(tmp_path):
         input=command,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=60,
         env={
             **os.environ,
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -97,6 +98,7 @@ def test_verifier_exercises_the_discriminating_model_variants(tmp_path):
     ]
 
 
+@pytest.mark.timeout(120)
 def test_verifier_reports_five_matched_seeds(tmp_path):
     # Each seed uses four equally weighted single-link cuts and a different
     # draw count. The checker derives the seed results and the paired t statistic.

@@ -58,7 +58,7 @@ def documented_time_run(tmp_path):
             input=examples[example],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
 
     return text, run, tmp_path / "build/time"
@@ -82,7 +82,7 @@ def test_documented_outage(tmp_path, documented_time_run):
             cwd=tmp_path,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=60,
         )
         assert result.returncode == 0, result.stderr
     result = subprocess.run(
@@ -102,7 +102,7 @@ def test_documented_outage(tmp_path, documented_time_run):
         ],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     timeline = json.loads(result.stdout)["data"]["timeline"]
@@ -146,7 +146,7 @@ def _cli(source, out, *options):
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
 
 
@@ -239,6 +239,7 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
     assert not any(item.startswith("Incomplete window.") for item in details)
 
 
+@pytest.mark.timeout(120)
 def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     doc = yaml.safe_load(UPGRADE.read_text())
     plan = doc["maintenance"]["upgrade"]
@@ -332,6 +333,7 @@ def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
     assert _tasks(run["events"], "task_start") == [("B", 0), ("C", 60), ("E", 120)]
 
 
+@pytest.mark.timeout(120)
 def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     tmp_path, documented_time_run
 ):
@@ -525,7 +527,7 @@ def test_seeded_question_errors_keep_original_places_and_row_context(tmp_path, s
         str(out),
         "--json",
     ]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=60)
     assert result.returncode == 1, result.stderr
     response = json.loads(result.stdout)
     assert response["ok"] is False

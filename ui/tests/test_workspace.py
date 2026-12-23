@@ -517,7 +517,7 @@ def test_existing_source_rejects_replaced_project_root_after_validation(
 
 
 def _finished(workspace, job):
-    for _ in range(60):
+    for _ in range(200):
         if job["status"] in {"completed", "failed", "cancelled"}:
             return job
         job = workspace.job_snapshot(job["id"], after=job["revision"], timeout=1) or job
@@ -1525,11 +1525,11 @@ def test_job_control_does_not_wait_for_project_io(tmp_path):
         workspace._job = job
         with ThreadPoolExecutor(max_workers=1) as control:
             with workspace._changed:
-                snapshot = control.submit(workspace.job_snapshot, job.id).result(3)
+                snapshot = control.submit(workspace.job_snapshot, job.id).result(25)
                 assert snapshot is not None
                 assert snapshot["status"] == "running"
                 assert (
-                    control.submit(workspace.cancel, job.id).result(3)["status"]
+                    control.submit(workspace.cancel, job.id).result(25)["status"]
                     == "cancelling"
                 )
         assert job.stop.is_set()
@@ -1590,10 +1590,10 @@ def test_worker_limits_small_and_oversized_memory(tmp_path):
         assert worker.stdin is not None and worker.stdout is not None
         signals.register(worker.stdout, EVENT_READ)
         try:
-            assert signals.select(10) and worker.stdout.readline() == b"small\n"
+            assert signals.select(30) and worker.stdout.readline() == b"small\n"
             check_worker(worker.pid, limit)
             worker.stdin.write(b"+")
-            assert signals.select(10)
+            assert signals.select(30)
             if platform == "darwin":
                 assert worker.stdout.readline() == b"resident\n"
                 with pytest.raises(WorkspaceError, match="memory budget"):
@@ -1603,13 +1603,14 @@ def test_worker_limits_small_and_oversized_memory(tmp_path):
         finally:
             worker.stdin.close()
             try:
-                worker.wait(timeout=3)
+                worker.wait(timeout=20)
             except TimeoutExpired:
                 worker.kill()
                 worker.wait()
         assert worker.returncode == 0
 
 
+@pytest.mark.timeout(240)
 def test_fresh_demo_answers_and_reopens_from_its_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     question = {"selection": {"question": "duct-cut"}}

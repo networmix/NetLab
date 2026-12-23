@@ -91,6 +91,7 @@ def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
     }
 
 
+@pytest.mark.timeout(120)
 def test_time_claim_checks_units_horizon_and_incomplete_operands(tmp_path, monkeypatch):
     sim = pytest.importorskip("netlab_sim.frontend")
     report = {

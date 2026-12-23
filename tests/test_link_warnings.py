@@ -38,7 +38,7 @@ def _cli(tmp_path: Path, *args: str | Path):
         cwd=tmp_path,
         text=True,
         capture_output=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return result

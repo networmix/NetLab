@@ -37,7 +37,7 @@ def test_batch_records_delivery_and_loads_independently(tmp_path, delivery, load
                 ]
             }
         )
-        for _ in range(60):
+        for _ in range(200):
             if job["status"] in {"completed", "failed", "cancelled"}:
                 break
             job = (

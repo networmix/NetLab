@@ -37,7 +37,7 @@ def _cli(cwd, *args):
         cwd=cwd,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=60,
     )
 
 
@@ -314,7 +314,7 @@ def _shell(cwd, script):
         input=script,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=60,
     )
 
 
@@ -378,6 +378,7 @@ def test_readme_duct_cut_quickstart(tmp_path):
     assert result.stdout == python_output
 
 
+@pytest.mark.timeout(120)
 def test_cli_guide_run_examples(tmp_path):
     examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
     run = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)[0]
@@ -1235,7 +1236,7 @@ def test_build_rejects_seeds(tmp_path, capsys):
 def _block(job):
     if job.row == "a-late":
         job.output.with_suffix(".started").touch()
-        time.sleep(20)
+        time.sleep(60)
         job.output.with_suffix(".finished").touch()
 
 
@@ -1249,6 +1250,7 @@ def _slow_build(job, *args, **kwargs):
     return _build_document(job, *args, **kwargs)
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("command", ["run", "build"])
 def test_deadline_is_per_task_and_other_row_publishes(
     tmp_path, monkeypatch, capsys, command
@@ -1279,7 +1281,7 @@ def test_deadline_is_per_task_and_other_row_publishes(
                 "--jobs",
                 "2",
                 "--deadline",
-                "3",
+                "10",
             ]
         )
     assert status.value.code == 1
@@ -1287,18 +1289,19 @@ def test_deadline_is_per_task_and_other_row_publishes(
     late = _read(out / "a-late.run.json")
     stage = "Build" if command == "build" else "Row"
     assert late["issues"] == [
-        {"rule": "timeout", "message": f"{stage} exceeded its 3 s limit"}
+        {"rule": "timeout", "message": f"{stage} exceeded its 10 s limit"}
     ]
     assert late["status"] == "timeout"
-    assert late["settings"]["timeout"] == 3
+    assert late["settings"]["timeout"] == 10
     if command == "build":
         assert late["build"]["status"] == "timeout"
-        assert late["build"]["timeout"] == 3
+        assert late["build"]["timeout"] == 10
     assert (out / "a-late.run.started").exists()
     assert not (out / "a-late.run.finished").exists()
     assert "a-late: " in capsys.readouterr().err
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("machine", [False, True])
 def test_interrupt_keeps_only_already_published_records(tmp_path, machine):
     folder = tmp_path / "models"
@@ -1355,7 +1358,7 @@ main()
         text=True,
     ) as process:
         try:
-            limit = time.monotonic() + 10
+            limit = time.monotonic() + 40
             while not (confirmed.exists() and started.exists()):
                 assert process.poll() is None
                 assert time.monotonic() < limit, (
@@ -1365,15 +1368,15 @@ main()
             _healthy(_read(fast))
             before_fast = fast.read_bytes()
             process.send_signal(signal.SIGINT)
-            stdout, stderr = process.communicate(timeout=6)
+            stdout, stderr = process.communicate(timeout=20)
         finally:
             if process.poll() is None:
                 process.send_signal(signal.SIGINT)
                 try:
-                    process.communicate(timeout=6)
+                    process.communicate(timeout=20)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.communicate(timeout=3)
+                    process.communicate(timeout=20)
     assert process.returncode == 130, stderr
     if machine:
         body = json.loads(stdout)

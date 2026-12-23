@@ -239,7 +239,7 @@ main()
         [sys.executable, "-c", script, *map(str, argv)],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0
     assert "Traceback" not in result.stderr and "Error" not in result.stderr

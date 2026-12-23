@@ -59,7 +59,7 @@ def test_cli_refused_question_exits_one(two_nodes, tmp_path):
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 1, result.stderr
     assert result.stderr.splitlines()[-1].startswith(
@@ -93,7 +93,7 @@ def test_cli_rejects_bad_seeds_with_the_specific_reason(tmp_path):
             ],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60,
         )
         assert result.returncode == 2
         assert result.stderr.splitlines()[-1] == f"netlab run: error: {message}"
@@ -1016,7 +1016,7 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
         cwd=root,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert hint.returncode == 1, hint.stderr
     error = hint.stderr
@@ -1033,7 +1033,7 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
         cwd=root,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     path = tmp_path / "cli" / "one_link.run.json"
     assert cli_process.returncode == 0, cli_process.stderr

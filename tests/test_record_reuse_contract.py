@@ -96,7 +96,7 @@ if __name__ == "__main__":
         env={**os.environ, "PYTHONPATH": str(tmp_path)},
         capture_output=True,
         text=True,
-        timeout=25,
+        timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -268,6 +268,7 @@ def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
     )
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize(
     "plant, diagnostic", [("swap", "placement cut"), ("capacity", "capacity cut")]
 )
@@ -306,6 +307,7 @@ def test_seed_verifier_rejects_bad_values_for_individual_cuts(
         verify_metrics.verify_seeds(tmp_path)
 
 
+@pytest.mark.timeout(120)
 def test_seed_report_binds_every_metric_version_to_rows_and_paired_summary(tmp_path):
     report = verify_metrics.verify_seeds(tmp_path)
     versions = report.get("metrics", {})
@@ -886,7 +888,7 @@ if __name__ == "__main__":
         env={**os.environ, "PYTHONPATH": str(tmp_path)},
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

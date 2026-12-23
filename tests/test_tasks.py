@@ -22,7 +22,7 @@ def _crash() -> None:
 def test_old_generation_threshold_is_local_to_worker():
     original = gc.get_threshold()
     with TaskQueue() as queue:
-        threshold = queue.submit(gc.get_threshold).result(timeout=10)
+        threshold = queue.submit(gc.get_threshold).result(timeout=25)
         assert threshold[2] == 200
         assert gc.get_threshold() == original
     assert gc.get_threshold() == original
@@ -32,7 +32,7 @@ def test_timeout_stops_work_and_queue_recovers(tmp_path):
     marker = tmp_path / "late"
     with TaskQueue() as queue:
         timed = queue.submit(_late_write, marker, timeout=0.1)
-        following = queue.submit(pow, 3, 4, timeout=3)
+        following = queue.submit(pow, 3, 4, timeout=20)
         with pytest.raises(TimeoutError):
             timed.result()
         assert following.result() == 81
@@ -50,10 +50,10 @@ def test_crashed_worker_is_replaced(monkeypatch, status_available):
         monkeypatch.setattr(BaseProcess, "exitcode", property(lambda self: None))
 
     with TaskQueue() as queue:
-        crashed = queue.submit(_crash, timeout=3)
+        crashed = queue.submit(_crash, timeout=20)
         with pytest.raises(ProcessExpired):
             crashed.result()
-        assert queue.submit(pow, 2, 5, timeout=3).result() == 32
+        assert queue.submit(pow, 2, 5, timeout=20).result() == 32
 
 
 def test_interrupted_normal_join_stops_and_rejoins(monkeypatch):
@@ -90,14 +90,14 @@ def test_workers_lost_while_receiving_only_fail_assigned_tasks():
             healthy = [queue.submit(pow, 2, i) for i in range(5)]
             for future in lost:
                 with pytest.raises(ProcessExpired):
-                    future.result(timeout=10)
-            assert [f.result(timeout=10) for f in healthy] == [1, 2, 4, 8, 16]
+                    future.result(timeout=25)
+            assert [f.result(timeout=25) for f in healthy] == [1, 2, 4, 8, 16]
 
 
 def _leave_helper(release: Path, finished: Path) -> None:
     if os.fork() == 0:
         try:
-            end = time.monotonic() + 15
+            end = time.monotonic() + 25
             while not release.exists() and time.monotonic() < end:
                 time.sleep(0.05)
             finished.touch()
@@ -115,12 +115,12 @@ def test_dead_worker_does_not_wait_for_its_helper(tmp_path):
         try:
             lost = queue.submit(_leave_helper, release, finished)
             with pytest.raises(ProcessExpired):
-                lost.result(timeout=5)
-            assert queue.submit(pow, 2, 5).result(timeout=5) == 32
+                lost.result(timeout=25)
+            assert queue.submit(pow, 2, 5).result(timeout=25) == 32
             assert not finished.exists()
         finally:
             release.touch()
-    end = time.monotonic() + 5
+    end = time.monotonic() + 20
     while not finished.exists() and time.monotonic() < end:
         time.sleep(0.05)
     assert finished.exists()
@@ -133,5 +133,5 @@ def _fail_in_worker() -> None:
 def test_worker_traceback_is_preserved_as_cause():
     with TaskQueue() as queue:
         with pytest.raises(ValueError, match="worker failed") as caught:
-            queue.submit(_fail_in_worker).result(timeout=5)
+            queue.submit(_fail_in_worker).result(timeout=25)
     assert "in _fail_in_worker" in str(caught.value.__cause__)

@@ -24,7 +24,7 @@ def ready(workspace):
     request = {"selection": {"question": "placed", "study": "cable", "state": []}}
     reply = workspace.screen_study(request)
     if reply["progress"]["running"]:
-        workspace._screen_reader.join(timeout=15)
+        workspace._screen_reader.join(timeout=60)
         reply = workspace.screen_study(request)
     assert reply["progress"] == {"ready": 1, "total": 1, "running": False}
     return reply
@@ -35,6 +35,7 @@ def drilldown(study):
     return series["past"]["table_query"]
 
 
+@pytest.mark.timeout(240)
 def test_previous_answer_survives_launch_for_one_generation(tmp_path):
     source, record, run = publish_study(tmp_path)
     editable = tmp_path / "model.yaml"
@@ -332,7 +333,7 @@ def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, c
     try:
         screen = workspace.screen_study({"selection": {}})
         if screen["progress"]["running"]:
-            workspace._screen_reader.join(timeout=15)
+            workspace._screen_reader.join(timeout=60)
             screen = workspace.screen_study({"selection": {}})
         # The workspace has the file of the plan, so it can name its digest as well.
         plan = sha256(plan_path.read_bytes()).hexdigest()

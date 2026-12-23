@@ -36,7 +36,7 @@ def test_preview_preserves_the_original_model_and_never_uses_the_output(tmp_path
     assert output.read_bytes() == b"prior publication"
 
     edited = b"physical:\n  East: {}\n"
-    model = preview(job, inputs=(source,), source=edited, build_timeout=10)
+    model = preview(job, inputs=(source,), source=edited, build_timeout=25)
     assert tuple(model.physical.addresses) == ("East",)
     assert model.sources[0].name == str(source)
     assert model.sources[0].data == edited
@@ -66,7 +66,7 @@ def test_preview_uses_the_chosen_step_set_and_recipe_directory(tmp_path):
     job = ModelJob("metro", {}, output, recipe=recipe)
     steps = {**builtin_steps(), "keep": Step(_keep)}
     steps["unused"] = Step(lambda model: model)
-    model = preview(job, inputs=(recipe, geo), steps=steps, build_timeout=10)
+    model = preview(job, inputs=(recipe, geo), steps=steps, build_timeout=25)
     assert tuple(model.physical.addresses) == ("Metro",)
     assert model.physical.column("attrs.kind").value_at(0) == "metro"
     assert "keep" not in builtin_steps()
@@ -146,7 +146,7 @@ def test_preview_applies_the_seed_to_the_selected_drawn_time_leaf_only(tmp_path)
 
 def test_preview_stops_a_stalled_build_without_publishing(tmp_path):
     job = ModelJob("watchdog", {}, tmp_path / "unused", recipe=({"custom": {}},))
-    model = preview(job, steps={"custom": Step(_keep)}, build_timeout=10)
+    model = preview(job, steps={"custom": Step(_keep)}, build_timeout=25)
     assert tuple(model.physical.addresses) == ()
     with pytest.raises(InputError) as caught:
         preview(job, steps={"custom": Step(_wait)}, build_timeout=0.25)

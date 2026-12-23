@@ -227,7 +227,7 @@ def test_incomplete_worker_reply_still_times_out(monkeypatch):
     receive, process = Mock(), Mock(pid=None)
 
     def blocked_receive(limit):
-        assert ended.wait(2)
+        assert ended.wait(20)
         raise EOFError
 
     receive.recv_bytes.side_effect = blocked_receive

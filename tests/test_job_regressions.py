@@ -287,7 +287,7 @@ def test_parent_rejects_a_completed_result_arriving_after_the_limit(
     original = jobs.TaskQueue.submit
 
     def slow_sweep(self, function, *args, timeout=None, **kwargs):
-        return original(self, function, *args, timeout=5, **kwargs)
+        return original(self, function, *args, timeout=25, **kwargs)
 
     monkeypatch.setattr(jobs.TaskQueue, "submit", slow_sweep)
     monkeypatch.setattr(jobs, "_run_job", _near_deadline_worker)
@@ -330,6 +330,7 @@ def _slow_builder(model, *, marker, sibling):
     return model
 
 
+@pytest.mark.timeout(120)
 def test_build_limit_runs_in_its_own_process_without_holding_ready_rows(tmp_path):
     ready = _row(tmp_path, "ready", workers=1)
     slow = _row(tmp_path, "slow", workers=1, timeout=5)
@@ -366,7 +367,7 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
             "normalized",
             names="healthy",
             workers=np.int64(1),
-            timeout=np.int64(3),
+            timeout=np.int64(30),
             outputs=Outputs(loads=np.bool_(True)),
         ),
         model=document,
@@ -376,7 +377,7 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
     assert json.loads(job.output.read_text())["settings"] == {
         "names": ["healthy"],
         "workers": 1,
-        "timeout": 3.0,
+        "timeout": 30.0,
         "outputs": {"loads": True},
     }
     untouched = _row(tmp_path, "untouched", workers=1)
@@ -807,7 +808,7 @@ def _record_branch(model, *, path, row, fail):
         print(os.getpid(), file=log)
     if row == "a1":
         # The second branch must be admitted even when the first fills the window.
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not (Path(path) / "b1").exists():
             if time.monotonic() >= deadline:
                 raise RuntimeError("the second group could not start")

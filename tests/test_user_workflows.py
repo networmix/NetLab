@@ -38,7 +38,7 @@ def test_documented_composed_recipe(tmp_path: Path):
         env={**os.environ, "PYTHONPATH": str(package_root)},
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stderr

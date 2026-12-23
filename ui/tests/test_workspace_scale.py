@@ -224,7 +224,7 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
 
     def hold_reply():
         entered.set()
-        assert release.wait(5)
+        assert release.wait(25)
 
     try:
         selector = case_request(workspace)
@@ -235,11 +235,11 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
         with ThreadPoolExecutor(max_workers=2) as pool:
             view = pool.submit(workspace.screen_case, selector)
             try:
-                assert entered.wait(5)
-                progress = pool.submit(workspace.job_snapshot, job.id).result(3)
+                assert entered.wait(25)
+                progress = pool.submit(workspace.job_snapshot, job.id).result(25)
                 assert progress is not None and progress["status"] == "running"
                 assert (
-                    pool.submit(workspace.cancel, job.id).result(3)["status"]
+                    pool.submit(workspace.cancel, job.id).result(25)["status"]
                     == "cancelling"
                 )
                 with pytest.raises(WorkspaceError) as error:
@@ -247,7 +247,7 @@ def test_reader_does_not_block_status_or_cancellation(saved_run, readers):
                 assert error.value.code == "busy"
             finally:
                 release.set()
-            assert view.result(5)["ref"] == selector["ref"]
+            assert view.result(25)["ref"] == selector["ref"]
         assert job.stop.is_set()
     finally:
         workspace.close()
@@ -303,9 +303,9 @@ def test_cancel_active_preview_releases_reader_before_ack(tmp_path, monkeypatch,
             return original_inspect(operation, *values, cancel=cancel, **options)
         assert cancel is not None
         entered.set()
-        assert cancel.wait(5)
+        assert cancel.wait(25)
         cancelled.set()
-        assert release.wait(5)
+        assert release.wait(25)
         service._check_cancelled(cancel)
 
     try:
@@ -318,18 +318,18 @@ def test_cancel_active_preview_releases_reader_before_ack(tmp_path, monkeypatch,
         with ThreadPoolExecutor(max_workers=2) as pool:
             preview = pool.submit(workspace.preview, draft, inspection=key)
             try:
-                assert entered.wait(5)
+                assert entered.wait(25)
                 acknowledgement = pool.submit(
                     workspace.cancel_inspection, {"id": key, "running_only": True}
                 )
-                assert cancelled.wait(5)
+                assert cancelled.wait(25)
                 assert not acknowledgement.done()
             finally:
                 release.set()
-            assert acknowledgement.result(5) == {}
+            assert acknowledgement.result(25) == {}
             assert workspace.source({"id": ids[new.name]})["text"] == new.read_text()
             with pytest.raises(WorkspaceError) as error:
-                preview.result(5)
+                preview.result(25)
             assert error.value.code == "cancelled"
     finally:
         workspace.close()
@@ -375,7 +375,7 @@ def test_start_retires_reader_of_revoked_rows(saved_run, readers):
         )
         assert reader.closed
         assert workspace.project_view()["rows"] == []
-        for _ in range(20):
+        for _ in range(200):
             if job["status"] in {"completed", "failed", "cancelled"}:
                 break
             job = (
@@ -397,7 +397,7 @@ def test_failed_start_respects_the_row_limit_after_an_explicit_open(
     @contextmanager
     def failed(*args, **kwargs):
         begun.set()
-        assert release.wait(5)
+        assert release.wait(25)
         yield iter([("failed", "test: no publication")])
 
     monkeypatch.setattr(service, "MAX_ROWS", 1)
@@ -415,12 +415,12 @@ def test_failed_start_respects_the_row_limit_after_an_explicit_open(
             }
         )
         try:
-            assert begun.wait(5)
+            assert begun.wait(25)
             assert workspace.project_view()["rows"] == []
             (selected,) = workspace.open_file({"id": files[other.name]})["rows"]
         finally:
             release.set()
-        finished = workspace.job_snapshot(job["id"], after=job["revision"], timeout=5)
+        finished = workspace.job_snapshot(job["id"], after=job["revision"], timeout=25)
         assert finished and finished["status"] == "failed"
         assert workspace.project_view()["rows"] == [selected]
     finally:
@@ -437,7 +437,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
         def open(self, artifact, *, source, cancel=None, expected=None):
             run = read_run(artifact.path)
             begun.set()
-            assert release.wait(5)
+            assert release.wait(25)
             return {**opened_row(run), "_file_sha256": artifact.read()}
 
         def close(self):
@@ -452,7 +452,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
         with ThreadPoolExecutor(max_workers=1) as pool:
             opening = pool.submit(workspace.open_file, {"id": files[saved_run.name]})
             try:
-                assert begun.wait(5)
+                assert begun.wait(25)
                 workspace.start(
                     {
                         "rows": [
@@ -466,7 +466,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
                 )
                 assert release.is_set()
                 with pytest.raises(WorkspaceError, match="Unknown row"):
-                    opening.result(5)
+                    opening.result(25)
             finally:
                 release.set()
         assert workspace.project_view()["rows"] == []

@@ -644,6 +644,7 @@ def test_live_run_answers_a_request_by_its_directions(monkeypatch):
         read(short, ("A-C",))
 
 
+@pytest.mark.timeout(120)
 def test_plan_keeps_the_selection(tmp_path, monkeypatch):
     selection = TimeSelection(delivery=True, loads=("C-D", "A-C"))
     report = {

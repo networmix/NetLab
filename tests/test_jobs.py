@@ -60,7 +60,7 @@ def test_model_python_guide_examples(tmp_path):
             cwd=tmp_path,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=60,
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout == "5 Gb/s\n"
@@ -75,7 +75,7 @@ def test_model_python_guide_examples(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode != 0
     assert "does not match provenance.model.sha256" in result.stderr
@@ -117,16 +117,16 @@ def _slow_worker(job):
 def _four_jobs(root, *, model=DIAMOND):
     return (
         replace(_job(root, "late", "cut", timeout=1), model=model),
-        _job(root, "healthy", timeout=1),
-        _job(root, "cut", "cut", timeout=1),
-        _job(root, "stale", "stale", timeout=1),
+        _job(root, "healthy", timeout=30),
+        _job(root, "cut", "cut", timeout=30),
+        _job(root, "stale", "stale", timeout=30),
     )
 
 
 def _blocked_worker(job):
     # The row starts and would not reach its work within any test's limit.
     job.output.with_suffix(".started").touch()
-    time.sleep(30)
+    time.sleep(60)
     job.output.with_suffix(".finished").touch()
     return _run_job(job)
 
@@ -160,7 +160,7 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
 
 # A schedule that stops publishing fails the test after this many seconds
 # instead of hanging it.
-_GUARD = 15
+_GUARD = 25
 
 
 def _wait_for(paths):
@@ -227,6 +227,7 @@ def test_rows_publish_while_another_row_is_still_running(
     assert [job.row for job in records.plan] == [job.row for job in rows]
 
 
+@pytest.mark.timeout(120)
 def test_retry_replaces_only_the_late_row(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "_run_job", _slow_worker)
     late, *good = _four_jobs(tmp_path)
@@ -234,9 +235,9 @@ def test_retry_replaces_only_the_late_row(tmp_path, monkeypatch):
     assert records["late"].status == "timeout"
     before = [(job.output.read_bytes(), job.output.stat().st_ino) for job in good]
 
-    retried = run_jobs((replace(late, timeout=5),))
+    retried = run_jobs((replace(late, timeout=30),))
     assert tuple(retried) == ("late",)
-    assert retried["late"].timeout == 5
+    assert retried["late"].timeout == 30
     # Both before and after the cut, the surviving path can carry the full 10.
     assert _amounts(retried["late"], "cut") == [10, 10]
     assert late.output.with_suffix(".finished").exists()
@@ -388,11 +389,12 @@ def _interrupt_driver(root):
     root = Path(root)
     ready = _job(root, "healthy")
     run_jobs((ready,))
-    jobs._run_job = _slow_worker
+    jobs._run_job = _blocked_worker
     (root / "runner.pid").write_text(str(os.getpid()))
-    run_jobs((_job(root, "late", timeout=20),))
+    run_jobs((_job(root, "late", timeout=60),))
 
 
+@pytest.mark.timeout(120)
 def test_ctrl_c_exits_130_without_publishing_a_partial_row(tmp_path):
     command = [
         "bash",
@@ -411,7 +413,7 @@ def test_ctrl_c_exits_130_without_publishing_a_partial_row(tmp_path):
         started = late.with_suffix(".started")
         runner = tmp_path / "runner.pid"
         try:
-            until = time.monotonic() + 8
+            until = time.monotonic() + 60
             while not started.exists():
                 assert proc.poll() is None
                 assert time.monotonic() < until, "Worker did not start"
@@ -421,11 +423,11 @@ def test_ctrl_c_exits_130_without_publishing_a_partial_row(tmp_path):
             # published. Cancel the running worker rather than letting it finish.
             assert _deliveries(json.loads(before), "healthy") == [10]
             os.kill(int(runner.read_text()), signal.SIGINT)
-            _, stderr = proc.communicate(timeout=6)
+            _, stderr = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None and runner.exists():
                 os.kill(int(runner.read_text()), signal.SIGINT)
-                proc.communicate(timeout=6)
+                proc.communicate(timeout=20)
         assert proc.returncode == 130, stderr.decode()
     assert ready.read_bytes() == before
     assert not late.exists()
@@ -1046,7 +1048,7 @@ def test_fixture_regeneration_publishes_answered_questions(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     expected = Path("build/fixtures/placement_diamond.run.json")

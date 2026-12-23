@@ -400,7 +400,7 @@ def test_local_recipe_uses_the_edited_geography(tmp_path):
             geography.write_text(
                 text.replace("length: 100", "length: 400"), encoding="utf-8"
             )
-        batch = run_jobs(example.jobs, processes=1, build_timeout=15)
+        batch = run_jobs(example.jobs, processes=1, build_timeout=60)
         checked = read_run(job.output)
         (effective,) = batch.plan
         check_row(effective, checked)

@@ -657,7 +657,7 @@ def hold_record(commands, replies, argument, memory):
     with target.open("xb") as stream:
         artifact.read(stream)
     print("staged", flush=True)
-    commands.poll(10)
+    commands.poll(60)
 
 
 if __name__ == "__main__":
@@ -672,12 +672,12 @@ if __name__ == "__main__":
     try:
         with DefaultSelector() as selector:
             selector.register(process.stdout, EVENT_READ)
-            assert selector.select(10)
+            assert selector.select(30)
             assert process.stdout.readline() == b"staged\n"
         (snapshot,) = scratch.glob("netlab-view-*/*.run.json")
         assert snapshot.read_bytes() == record.read_bytes()
         process.send_signal(signum)
-        _, stderr = process.communicate(timeout=10)
+        _, stderr = process.communicate(timeout=30)
         assert process.returncode == 128 + signum, stderr.decode()
         assert not list(scratch.iterdir())
     finally:

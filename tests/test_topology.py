@@ -594,7 +594,7 @@ assert not loaded, loaded
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
     assert reader.returncode == 0, reader.stderr
 

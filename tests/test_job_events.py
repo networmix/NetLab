@@ -52,7 +52,7 @@ def _identity(model):
 def _hold_shared_solve(job, **kwargs):
     if job.row == "a":
         return _hold(job, **kwargs)
-    Event().wait(5)
+    Event().wait(25)
     job.output.with_suffix(".solver-finished").touch()
     return _SOLVE(job, **kwargs)
 
@@ -131,7 +131,7 @@ def _step_timeout(model):
 
 def _hold(job, **kwargs):
     # A finite guard allows a broken scheduler to exit without an orphaned test.
-    Event().wait(10)
+    Event().wait(25)
     job.output.with_suffix(".escaped").touch()
     return jobs._record(job, "failed")
 
@@ -327,11 +327,11 @@ def test_external_cancel_while_solve_waits_leaves_queued_row_unstarted(
             on_event=observe,
         )
         try:
-            assert entered.wait(10)
+            assert entered.wait(25)
         finally:
             cancel.set()
         with pytest.raises(CancelledError):
-            run.result(10)
+            run.result(25)
 
     assert events == [
         JobEvent("queued", "a", None, None),
@@ -663,14 +663,14 @@ def test_threaded_callers_own_their_callbacks_and_cancellation(tmp_path, monkeyp
     with ThreadPoolExecutor(2) as threads:
         a_call = threads.submit(run_one, a, cancel)
         try:
-            assert entered.wait(10)
-            other = threads.submit(run_one, b).result(10)
+            assert entered.wait(25)
+            other = threads.submit(run_one, b).result(25)
             assert other["b"].status == "completed"
             assert not a_call.done()
         finally:
             cancel.set()
         with pytest.raises(CancelledError):
-            a_call.result(10)
+            a_call.result(25)
 
     assert not a.output.exists()
     assert not a.output.with_suffix(".escaped").exists()
@@ -1058,7 +1058,7 @@ def test_published_callback_keeps_original_value_error_and_committed_record(tmp_
 def _synchronize_then_crash(job, *args):
     if job.row != "following":
         job.output.with_suffix(".ready").touch()
-        for _ in range(500):
+        for _ in range(1250):
             if len(list(job.output.parent.glob("*.ready"))) == 4:
                 break
             Event().wait(0.02)

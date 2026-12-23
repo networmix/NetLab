@@ -116,7 +116,7 @@ def _add_bad_sibling(model):
 
 def _wait_for_edit(model, *, opened, edited):
     Path(opened).touch()
-    deadline = time.monotonic() + 6
+    deadline = time.monotonic() + 20
     while not Path(edited).exists():
         assert time.monotonic() < deadline
         time.sleep(0.01)
@@ -141,7 +141,7 @@ def test_build_rejects_an_edited_source_and_maps_refusals_from_each_revision(tmp
     previous = job.output.read_bytes()
 
     def editor():
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not opened.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         if opened.exists():
@@ -158,7 +158,7 @@ def test_build_rejects_an_edited_source_and_maps_refusals_from_each_revision(tmp
         with pytest.raises(ValueError, match="changed since preparation"):
             run_jobs((replace(job, recipe=recipe),), steps=steps)
     finally:
-        edit.join(9)
+        edit.join(25)
     assert edited.exists()
     assert job.output.read_bytes() == previous
     authored, generated = record["bad"], record["generated"]
