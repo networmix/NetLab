@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError
 from dataclasses import asdict, dataclass, fields, replace
@@ -11,10 +10,12 @@ from fractions import Fraction
 from functools import cache
 from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from .failure_law import _resolved_law
+from .inputs import _init_input_staging
 from .jobs import (
     Coordinate,
     ModelJob,
@@ -1201,15 +1202,28 @@ class _FileReadings:
 
 _ModelEvidence = tuple[tuple[str, str] | None, float | None]
 _ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
-# Each file comparison starts a new process pool. Only sources shared by this
-# study's rows survive between tasks in a worker.
-_worker_sources: dict[tuple[Path, bool], bytes] = {}
+
+
+def _check_source_versions(rows: Iterable[ModelJob]) -> None:
+    versions: dict[Path, tuple[str, str]] = {}
+    for row in rows:
+        binding = row._inputs
+        assert binding is not None
+        for fact in binding.files:
+            digest = fact["sha256"]
+            if not isinstance(digest, str):
+                continue
+            path = binding.version_path(Path(cast(str, fact["path"])))
+            expected, first = versions.setdefault(path, (digest, row.row))
+            if digest != expected:
+                raise ValueError(
+                    f"Input {path} has different versions in rows {first!r} and {row.row!r}"
+                )
 
 
 def _read_comparison_row(
     path: str | Path,
     expected: _ExpectedRows,
-    shared_sources: frozenset[tuple[Path, bool]],
     report: StudyReport,
     selected: StudyReadings,
     probabilities: tuple[float, ...],
@@ -1220,17 +1234,12 @@ def _read_comparison_row(
         return name, None
     row, receipt, evidence = expected[name]
     try:
-        _check_row(
-            row, record, receipt=receipt, evidence=evidence, cache=_worker_sources
-        )
+        _check_row(row, record, receipt=receipt, evidence=evidence, cache={})
         checks = _check_run(record, report, selected, formal=True)
     except ValueError as error:
         # The parent validates the inventory first, then reports row errors in
         # plan order. Omit the traceback and any objects retained by it.
         return name, ValueError(str(error))
-    finally:
-        for key in _worker_sources.keys() - shared_sources:
-            del _worker_sources[key]
     return name, _FileReadings(
         record.status == "completed",
         record.coordinates,
@@ -1264,24 +1273,17 @@ def _read_comparison_files(
 ) -> dict[str, _FileReadings]:
     from pebble import ProcessExpired
 
-    counts: Counter[tuple[Path, bool]] = Counter()
-    for row, _, _ in expected.values():
-        binding = row._inputs
-        assert binding is not None
-        counts.update(
-            {
-                (
-                    binding.require(Path(cast(str, fact["path"]))),
-                    binding.allowed is not None,
-                )
-                for fact in binding.files
-            }
-        )
-    shared = frozenset(key for key, count in counts.items() if count > 1)
     found = {}
     _check_comparison_cancelled(cancel)
     if paths:
-        with TaskQueue(min(processes, len(paths))) as queue:
+        with (
+            TemporaryDirectory(prefix="netlab-compare-") as staging,
+            TaskQueue(
+                min(processes, len(paths)),
+                initializer=_init_input_staging,
+                initargs=(staging,),
+            ) as queue,
+        ):
             tasks = []
             for path in paths:
                 _check_comparison_cancelled(cancel)
@@ -1290,7 +1292,6 @@ def _read_comparison_files(
                         _read_comparison_row,
                         path,
                         expected,
-                        shared,
                         report,
                         selected,
                         probabilities,
@@ -1379,12 +1380,13 @@ def compare(
     receipts = study.receipts if study is not None else None
     if receipts is not None and receipts.keys() != keys.keys():
         raise ValueError("Publication receipts must cover exactly the planned rows")
+    if study is not None:
+        _check_source_versions(plan)
     probabilities = tuple(levels.values())
     if isinstance(records, Mapping):
         _require_record_names(keys, records)
         records = {name: records[name] for name in keys}
         checks = {}
-        source_cache: dict[tuple[Path, bool], bytes] = {}
         for row in plan:
             _check_comparison_cancelled(cancel)
             record = records[row.row]
@@ -1397,12 +1399,11 @@ def compare(
                     record,
                     receipt=receipts[row.row],
                     evidence=study._row_evidence(row.row),
-                    cache=source_cache,
+                    cache={},
                 )
             checks[row.row] = _check_run(
                 record, report, selected, formal=study is not None
             )
-        source_cache.clear()
         unavailable = {
             name for name, record in records.items() if record.status != "completed"
         }

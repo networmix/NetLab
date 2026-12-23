@@ -521,7 +521,7 @@ def _build_document(
                     position.index, step, _logical_message(str(error), names), place
                 )
         # The provider's places identify the failed inputs or generated values.
-        record = _error(job, error)
+        record = _error(job, error, input_changed_is_failure=not preview_model)
         record["issues"] = _located_issues(record["issues"], names)
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
     authored_places = _place_index(places, inline_source)
@@ -850,10 +850,11 @@ def _prepare_jobs(
         locate_source=binding.location if binding.allowed is not None else None,
         output_check=output_check,
     )
+    versions: dict[Path, tuple[str, str]] = {}
     for index, job in enumerate(ready):
         previous = prior.get(job.row)
         facts = []
-        digests = {}
+        digests: dict[Path, str] = {}
         error = errors.get(job.row)
         error_step = None
         build = builds.get(job.row)
@@ -877,7 +878,7 @@ def _prepare_jobs(
                 digest = digests.get(path)
                 if digest is None:
                     if kind == "recipe" and "sha256" in declared:
-                        digest = declared["sha256"]
+                        digest = cast(str, declared["sha256"])
                     elif path != job.recipe or error is None:
                         digest = _digest(binding.read(path))
                     if digest is not None:
@@ -891,6 +892,19 @@ def _prepare_jobs(
                     error = failure
                     error_step = step
                 digest = None
+            if digest is not None:
+                location = binding.version_path(path)
+                expected, first = versions.setdefault(location, (digest, job.row))
+                if digest != expected:
+                    if error is None:
+                        error = _located(
+                            path,
+                            "input-changed",
+                            f"Input {path} changed since preparation of row {first!r}",
+                        )
+                        error_step = step
+                    # The failed row stays bound to the version used by the study.
+                    digest = expected
             facts.append({**declared, "sha256": digest})
         bound = binding.with_files(facts)
         if previous is not None and previous.model_evidence is not None:
@@ -915,7 +929,7 @@ def _prepare_jobs(
         ready[index] = replace(job, _inputs=bound)
         if job.row not in refused and error is not None:
             if isinstance(error, Refused):
-                record = _error(job, error)
+                record = _error(job, error, input_changed_is_failure=True)
                 if job.recipe:
                     record = _unstarted_build(record, job, limit, error_step)
             else:

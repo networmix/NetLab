@@ -19,13 +19,22 @@ class TaskQueue:
     exit it stops queued and running work and joins its workers.
     """
 
-    def __init__(self, workers: int = 1) -> None:
+    def __init__(
+        self,
+        workers: int = 1,
+        *,
+        initializer: Callable[..., None] | None = None,
+        initargs: tuple[Any, ...] = (),
+    ) -> None:
         from pebble import ProcessPool
 
         if type(workers) is not int or workers < 1:
             raise ValueError("workers must be positive")
         self._pool = ProcessPool(
-            max_workers=workers, context=cast(Any, multiprocessing.get_context("spawn"))
+            max_workers=workers,
+            context=cast(Any, multiprocessing.get_context("spawn")),
+            initializer=initializer,
+            initargs=initargs,
         )
 
     def __enter__(self) -> TaskQueue:

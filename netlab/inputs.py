@@ -23,6 +23,13 @@ if TYPE_CHECKING:
 _Fact = dict[str, str | int | None]
 _Location = tuple[tuple[int, int], Path, tuple[str, ...]]
 _Grant = Collection[Path] | Mapping[Path, str]
+_staging_root: str | None = None
+
+
+def _init_input_staging(directory: str) -> None:
+    """Keep staged copies under the directory owned by this worker pool's caller."""
+    global _staging_root
+    _staging_root = directory
 
 
 class _AccessError(ValueError):
@@ -132,6 +139,13 @@ class _Inputs:
         absolute = _absolute(self.base, path)
         if absolute not in self.allowed:
             raise _AccessError(path, "path is not authorized")
+        return absolute
+
+    def version_path(self, path: Path) -> Path:
+        absolute = self.require(path)
+        if ".." in absolute.parts:
+            # Unrestricted reads allow symlinks in the parent directory.
+            return absolute.parent.resolve() / absolute.name
         return absolute
 
     @property
@@ -284,7 +298,7 @@ def _staged(
     if binding is None or not paths:
         yield {}
         return
-    with TemporaryDirectory(prefix="netlab-input-") as directory:
+    with TemporaryDirectory(prefix="netlab-input-", dir=_staging_root) as directory:
         copies = {}
         for index, path in enumerate(paths):
             copy = Path(directory) / f"{index}.yaml"

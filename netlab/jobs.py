@@ -10,7 +10,7 @@ import struct
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError, Future
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
@@ -177,14 +177,21 @@ def _error(
     error: Exception,
     *,
     duration: float | None = None,
+    input_changed_is_failure: bool = False,
 ) -> _JobRecord:
     from netlab_model import MissingInput, Refused
 
     from .results import _issue
 
     if isinstance(error, Refused):
+        status = (
+            "failed"
+            if input_changed_is_failure
+            and any(item.rule == "input-changed" for item in error.refusals)
+            else "refused"
+        )
         return {
-            **_record(job, "refused", duration=duration),
+            **_record(job, status, duration=duration),
             "issues": [_issue(refusal) for refusal in error.refusals],
         }
     if isinstance(error, MissingInput):
@@ -572,7 +579,9 @@ def _run_job(
         provenance.pop("time_metrics_version", None)
         if isinstance(error, _AccessError):
             error = _located(error.path, "input-access", str(error))
-        record = _error(job, error, duration=perf_counter() - start)
+        record = _error(
+            job, error, duration=perf_counter() - start, input_changed_is_failure=True
+        )
         record["issues"] = _located_issues(record["issues"], names)
         return {**record, "provenance": provenance}
     return {
@@ -1511,7 +1520,13 @@ def _prepare_study_model(
         return evidence, files if same_source else None
     except Exception as error:
         return _finish_worker_record(
-            job, _error(job, error, duration=perf_counter() - start)
+            job,
+            _error(
+                job,
+                error,
+                duration=perf_counter() - start,
+                input_changed_is_failure=True,
+            ),
         )
 
 
@@ -1540,24 +1555,27 @@ def _execute_jobs(
 ) -> None:
     from pebble import ProcessExpired
 
+    from .inputs import _init_input_staging
     from .pipeline import _shared_prefixes
     from .plan import _forget_model, _remember_model
 
     shared = _shared_prefixes(ready, builds)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
-    clocks = (
-        TemporaryDirectory(prefix="netlab-stage-")
-        if builds or watch_starts
-        else nullcontext()
-    )
-
-    with clocks as clock_directory, ExitStack() as workers:
+    with TemporaryDirectory(prefix="netlab-stage-") as staging, ExitStack() as workers:
         count = min(processes, len(ready))
         separate = bool(shared) and count > 1
         solve_slots = count - separate
-        queue = workers.enter_context(TaskQueue(solve_slots))
-        build_queue = workers.enter_context(TaskQueue(1)) if separate else queue
+        queue = workers.enter_context(
+            TaskQueue(solve_slots, initializer=_init_input_staging, initargs=(staging,))
+        )
+        build_queue = (
+            workers.enter_context(
+                TaskQueue(1, initializer=_init_input_staging, initargs=(staging,))
+            )
+            if separate
+            else queue
+        )
         clock_index = 0
         queued: deque[tuple[Callable, tuple, float | None, _PendingStage]] = deque()
         active = 0
@@ -1611,12 +1629,8 @@ def _execute_jobs(
                     job.timeout,
                 )
             clock = None
-            if (
-                clock_directory is not None
-                and not preparing
-                and (building or watch_starts)
-            ):
-                clock = Path(clock_directory) / str(clock_index)
+            if not preparing and (building or watch_starts):
+                clock = Path(staging) / str(clock_index)
                 clock_index += 1
             stage = _PendingStage(
                 job,

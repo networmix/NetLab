@@ -313,7 +313,7 @@ def _count_source_reads(path, *args):
         _Inputs.read = read
 
 
-def test_compare_reads_each_named_source_once(study, monkeypatch):
+def test_compare_reads_each_named_source_once_per_row(study, monkeypatch):
     from netlab.inputs import _Inputs
 
     target, jobs, grants, _, _ = study
@@ -341,14 +341,88 @@ def test_compare_reads_each_named_source_once(study, monkeypatch):
 
     monkeypatch.setattr(_Inputs, "read", track)
     assert compare(reopened, batch)["claims"]["gain"]["estimate"] == 0
-    assert sorted(files) == sorted((jobs[0].model, table))
+    expected = sorted([jobs[0].model, table] * len(rows))
+    assert sorted(files) == expected
     monkeypatch.setattr(study_module, "_read_comparison_row", _count_source_reads)
     assert (
         compare(reopened, [job.output for job in rows])["claims"]["gain"]["estimate"]
         == 0
     )
-    assert sorted(Path("worker-source-reads.txt").read_text().splitlines()) == sorted(
-        map(str, (jobs[0].model, table))
+    assert sorted(Path("worker-source-reads.txt").read_text().splitlines()) == [
+        str(path) for path in expected
+    ]
+
+
+def test_comparison_rejects_conflicting_versions_before_opening_runs(
+    study, monkeypatch
+):
+    target, jobs, grants, batch, _ = study
+    document = json.loads(target.read_bytes())
+    later = document["rows"][1]
+    alias = "nested/../base.yaml"
+    later["job"]["model"]["path"] = alias
+    later["files"][0]["path"] = alias
+    encoded = json.dumps(document).encode()
+    target.write_bytes(encoded)
+    plan = read_plan(target, inputs=grants, expected_sha256=sha256(encoded).hexdigest())
+
+    def no_pool(*args, **kwargs):
+        pytest.fail("the source versions must be checked before launching workers")
+
+    monkeypatch.setattr(study_module, "TaskQueue", no_pool)
+    message = r"Input .*base.yaml has different versions in rows 'base' and 'repair'"
+    for processes in (1, 2, 6):
+        with pytest.raises(ValueError, match=message):
+            compare(plan, [job.output for job in jobs], processes=processes)
+    with pytest.raises(ValueError, match=message):
+        compare(plan, batch)
+
+
+@pytest.mark.parametrize(
+    ("kind", "restricted"), [("model", True), ("model", False), ("results", True)]
+)
+def test_run_jobs_fails_the_row_that_reads_another_shared_version(
+    study, monkeypatch, kind, restricted
+):
+    from netlab.inputs import _Inputs
+
+    target, jobs, grants, _, _ = study
+    table = Path("table.yaml")
+    table.write_text("results: {}\n")
+    grants.append(table.absolute())
+    jobs = [replace(job, model=jobs[0].model, results=(table,)) for job in jobs]
+    source = jobs[0].model if kind == "model" else table
+    if kind == "model":
+        Path("nested").mkdir()
+        jobs[1] = replace(jobs[1], model=Path("nested/../base.yaml"))
+    original = source.read_bytes()
+    read = _Inputs.read
+    observed = []
+
+    def change_after_read(binding, path):
+        data = read(binding, path)
+        if binding.version_path(path) == source.absolute():
+            observed.append(data)
+            if len(observed) == 1:
+                source.write_bytes(original + b"# another version\n")
+            elif len(observed) == 2:
+                source.write_bytes(original)
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Inputs, "read", change_after_read)
+        batch = run_jobs(
+            jobs, inputs=grants if restricted else None, report=REPORT, processes=2
+        )
+    assert observed[:2] == [original, original + b"# another version\n"]
+    assert batch["base"].status == "completed"
+    assert batch["repair"].status == "failed"
+    assert batch["repair"].issues[0]["rule"] == "input-changed"
+    assert "changed since preparation of row 'base'" in batch["repair"].reason
+    digest = write_plan(target, batch.study)
+    plan = read_plan(target, inputs=grants, expected_sha256=digest)
+    assert compare(plan, [job.output for job in jobs], processes=2) == compare(
+        plan, batch
     )
 
 
@@ -373,16 +447,28 @@ def test_compare_files_preserves_identity_receipts_and_read_locations(study):
         compare(plan, paths, processes=2)
 
 
-def _die_comparing_row(path, *args):
+def _stage_comparing_row(path, expected, *args, die: bool):
+    from netlab.inputs import _staged
+
     if path == Path("base.run.json"):
-        os.kill(os.getpid(), signal.SIGKILL)
-    return _READ_COMPARISON_ROW(path, *args)
+        row, _, _ = expected["base"]
+        with _staged(row._inputs, (row.model,)) as copies:
+            marker = Path("compare-worker-started")
+            pending = marker.with_suffix(".tmp")
+            pending.write_text(str(copies[row.model]))
+            pending.rename(marker)
+            if die:
+                os.kill(os.getpid(), signal.SIGKILL)
+            Event().wait(10)
+    return _READ_COMPARISON_ROW(path, expected, *args)
+
+
+def _die_comparing_row(path, *args):
+    return _stage_comparing_row(path, *args, die=True)
 
 
 def _hold_comparing_row(path, *args):
-    Path("compare-worker-started").touch()
-    Event().wait(10)
-    return _READ_COMPARISON_ROW(path, *args)
+    return _stage_comparing_row(path, *args, die=False)
 
 
 def test_compare_files_refuses_a_worker_death(study, monkeypatch):
@@ -391,6 +477,8 @@ def test_compare_files_refuses_a_worker_death(study, monkeypatch):
     monkeypatch.setattr(study_module, "_read_comparison_row", _die_comparing_row)
     with pytest.raises(ValueError, match=r"base.run.json: comparison worker died"):
         compare(plan, [job.output for job in jobs], processes=2)
+    staged = Path(Path("compare-worker-started").read_text())
+    assert not staged.parent.parent.exists()
 
 
 def test_cancel_active_file_comparison(study, monkeypatch):
@@ -412,6 +500,8 @@ def test_cancel_active_file_comparison(study, monkeypatch):
             cancel.set()
         with pytest.raises(CancelledError):
             future.result(timeout=3)
+    staged = Path(Path("compare-worker-started").read_text())
+    assert not staged.parent.parent.exists()
 
 
 def test_refused_row_keeps_frozen_inputs(tmp_path):
