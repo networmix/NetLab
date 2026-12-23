@@ -474,9 +474,7 @@ def _run_job(
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
-        warnings = (
-            checked.warnings if checked is not None else _model_warnings(model, names)
-        )
+        warnings = _model_warnings(model, names)
         if warnings:
             provenance["model"]["warnings"] = warnings
         law_records = {}
@@ -1274,7 +1272,12 @@ def _finish_worker_record(
 
 def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
     model = record.get("provenance", {}).get("model")
-    if model is not None and expected is not None and model != expected:
+    if (
+        model is not None
+        and expected is not None
+        and {key: value for key, value in model.items() if key != "warnings"}
+        != expected
+    ):
         raise PublicationError(
             f"Record {record['row']!r} does not match the independently prepared model"
         )
@@ -1297,9 +1300,7 @@ def _solve_and_seal(
     if expected is not None and source_files is not None:
         name = str(job.model) if isinstance(job.model, Path) else "<records#1>"
         model = _checked_model({"model": expected}, job.max_rows, name=name)
-        checked = _CheckedModel(
-            expected["document"], job.max_rows, model, expected.get("warnings", [])
-        )
+        checked = _CheckedModel(expected["document"], job.max_rows, model)
         record = solve(job, checked=checked, source_files=source_files)
     else:
         record = solve(job)
@@ -1310,6 +1311,12 @@ def _solve_and_seal(
             [
                 *record["issues"],
                 *(issue for item in record["questions"] for issue in item["issues"]),
+                *(
+                    {"rule": warning["code"], "places": [warning["place"]]}
+                    for warning in record.get("provenance", {})
+                    .get("model", {})
+                    .get("warnings", ())
+                ),
             ],
             places or {},
             generated=checked is not None,
@@ -1522,8 +1529,6 @@ def _prepare_study_model(
             "sha256": digest,
             "view_digest": view,
         }
-        if warnings := _model_warnings(model, _source_names(model.sources, files)):
-            evidence["warnings"] = warnings
         return evidence, files if same_source else None
     except Exception as error:
         return _finish_worker_record(
@@ -1766,15 +1771,13 @@ def _execute_jobs(
                     metadata["step"] = step
                     prepared: dict | None = None
                     if reason is None:
-                        text, view, warnings = evidence.pop("prepared_model")
+                        text, view = evidence.pop("prepared_model")
                         digest = _digest(text.encode())
                         prepared = {
                             "document": text,
                             "sha256": digest,
                             "view_digest": view,
                         }
-                        if warnings:
-                            prepared["warnings"] = warnings
                         reason = _refuse_changed_study_model(
                             job, digest, view, duration or 0.0
                         )

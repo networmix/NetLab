@@ -245,10 +245,37 @@ def _warning_records(
                     }
                     for end in warning.ends
                 ],
-                "message": str(warning),
             }
         )
     return records
+
+
+def _warning_message(record: _Data) -> str:
+    from netlab_model import Index, Place, UnpairedEnd, UnpairedLinkEnds
+
+    place = record["place"]
+    location = Place(
+        place["source"],
+        place["line"],
+        place["column"],
+        tuple(
+            Index(step["position"]) if isinstance(step, dict) else step
+            for step in place["key_path"]
+        ),
+    )
+    ends = tuple(
+        UnpairedEnd(end["end"], end["unmatched"], end["total"], tuple(end["examples"]))
+        for end in record["ends"]
+    )
+    return str(
+        UnpairedLinkEnds(
+            location,
+            record["record"],
+            tuple(record["variables"]),
+            record["instances"],
+            ends,
+        )
+    )
 
 
 def _rejected_field(issue: Issue, row: str) -> str | None:
@@ -1698,10 +1725,9 @@ class Run(Mapping[str, Outcome]):
         """Warnings recorded when this run's effective model was built."""
         if self._record is None:
             return ()
+        rows = self._record.get("provenance", {}).get("model", {}).get("warnings", ())
         return tuple(
-            deepcopy(
-                self._record.get("provenance", {}).get("model", {}).get("warnings", ())
-            )
+            {**deepcopy(row), "message": _warning_message(row)} for row in rows
         )
 
     @property
