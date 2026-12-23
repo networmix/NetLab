@@ -80,6 +80,7 @@
 
 ### Fixed
 
+- **Time runs**: `inspect --timeline` no longer writes "with no maintenance" for a run whose question plans maintenance.
 - **Local workspace**: A run, a case, a list of objects or a time run that is opening still opens when another action comes before its reply.
 - **Study verification**: Comparison checks directly named model sources. Local plan reruns refuse previously refused rows and rows whose effective models cannot be recovered from their sources.
 - **Batch publication**: Timeout records are sealed without waiting for an unrelated solve. Refusals during study model preparation record their duration.

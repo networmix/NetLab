@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from netlab import run
-from netlab._view_summary import loss_text
+from netlab._view_summary import loss_text, time_run_lines
 from netlab.results import TimeRun
 from netlab.views import _number, outcome_view, summary_view
 from tests.record_samples import answer_text
@@ -123,6 +123,14 @@ TWO_FAILURES = {
 )
 def test_loss_line(name, changes, expected):
     assert line(name, changes) == expected
+
+
+def test_a_time_run_does_not_deny_its_planned_maintenance():
+    # Three nodes are drained in turn, and no failure set applies.
+    upgrade = answered("gated_upgrade", {})["timed"]
+    assert time_run_lines(upgrade, 0, 0)[0] == "timed case 0"
+    one = answered("gated_upgrade", ONE_TASK)["timed"]
+    assert time_run_lines(one, 0, 0)[0] == "timed case 0 during upgrade of B"
 
 
 @pytest.mark.parametrize(
