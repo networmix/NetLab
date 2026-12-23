@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Repeated questions with `netlab screens`**. The command keeps a summary of
+  each record it has checked and shares it with the workspace. While the record
+  and the code stay the same, the next question reads the summary.
+
 ### Fixed
 
 - Study, Tables and Case check declared studies and sealed inputs by content

@@ -12,12 +12,11 @@ from threading import Event
 import pytest
 import yaml
 
-import netlab
-from netlab import ModelJob, read_plan, readings, run_jobs, write_plan
+from netlab import ModelJob, _screen_cache, read_plan, readings, run_jobs, write_plan
 from netlab.cli import main
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
-from netlab_ui import _inspection, _screen_cache, server
+from netlab_ui import _inspection, server
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
@@ -392,6 +391,10 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         (entry,) = folder.iterdir()
         assert not sidecar.exists() and len(reads) == 1
         assert summary() == cold and len(reads) == 1
+        # `netlab screens` takes the summary that the workspace has stored.
+        with monkeypatch.context() as command:
+            command.setattr("netlab.run_record.read_run", None)
+            assert list(_screen_cache.record_summaries([record], {})) == [cold]
         original_entry = entry.read_bytes()
         header, payload = original_entry.split(b"\n", 1)
         changed = loads(payload)
@@ -420,7 +423,7 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         assert summary(report) == rewritten and len(reads) == 6
         assert summary(report) == rewritten and len(reads) == 6
         assert len(list(folder.iterdir())) == 3
-        monkeypatch.setattr(netlab, "__version__", "independent-test-build")
+        monkeypatch.setattr(_screen_cache, "_code", lambda: "another build")
         assert summary() == rewritten and len(reads) == 7
         assert len(list(folder.iterdir())) == 4
 
@@ -444,7 +447,7 @@ def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
     folder.mkdir()
     now = time.time()
     old = now - 31 * 86400
-    names = [_screen_cache._entry(digest(bytes([i])), digest(b"{}")) for i in range(5)]
+    names = [_screen_cache._entry("summary", digest(bytes([i])), {}) for i in range(5)]
     expired, used, untouched, linked, directory = (folder / name for name in names)
     unrelated = folder / "keep.json"
     for path in (expired, unrelated):
@@ -454,11 +457,11 @@ def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
     linked.symlink_to(unrelated)
     directory.mkdir()
     os.utime(directory, (old, old))
-    file_hash, settings = digest(b"\x01"), digest(b"{}")
+    file_hash = digest(b"\x01")
     packed = {"row": "used", "observations": [], "_file_sha256": file_hash}
-    _screen_cache.write_summary(file_hash, settings, dumps(packed).encode())
+    _screen_cache.write_summary(file_hash, {}, packed)
     os.utime(used, (old, old))
-    assert _screen_cache.read_summary(file_hash, settings, None) == packed
+    assert _screen_cache.read_summary(file_hash, {}) == packed
     assert used.stat().st_mtime > now - 60
 
     def bind(instance, address, handler):

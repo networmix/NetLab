@@ -18,7 +18,6 @@ from select import select
 from typing import Any, Protocol, cast
 
 from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
-from ._screen_cache import prune_summaries
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -515,7 +514,10 @@ class LocalServer(ThreadingHTTPServer):
             raise
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
-        prune_summaries()
+
+        from netlab.views import screen_cache
+
+        screen_cache.prune_summaries()
 
     def process_request(
         self, request: _ServerRequest, client_address: tuple[str, int]

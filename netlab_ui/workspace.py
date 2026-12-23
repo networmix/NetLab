@@ -1043,7 +1043,7 @@ class Workspace:
             raise WorkspaceError("Invalid failure group selection.") from error
 
     def _screen_populations(self, state: _ScreenState, revisions: set[str]) -> dict:
-        from ._screen_cache import read_composition
+        from netlab.views import screen_cache
 
         def load(row: dict) -> dict:
             revision = row["revision"]
@@ -1081,7 +1081,7 @@ class Workspace:
                 if revision not in revisions:
                     continue
                 identity = row["_file_sha256"], revision
-                cached = read_composition(*identity)
+                cached = screen_cache.read_composition(*identity)
                 if cached is not None:
                     result[revision] = cached
                     continue

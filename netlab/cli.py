@@ -706,6 +706,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         ScreenStudy,
         case_screen_view,
         check_screen_request,
+        screen_cache,
         screen_report,
         study_view,
         table_view,
@@ -717,7 +718,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except ValueError as error:
         raise ValueError(f"{args.request}: {error}") from error
-    report, expected, receipts = {}, None, None
+    report, readings, expected, receipts = {}, {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
         report = screen_report(
@@ -725,45 +726,46 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
             title=args.plan.resolve().parent.name,
             coordinates={job.row: job.coordinates for job in plan.rows},
         )
+        readings = screen_report(plan.report)
         expected = tuple(job.row for job in plan.rows)
         receipts = plan.receipts
-    records = {}
+    records: dict[str, tuple[Path, dict]] = {}
 
-    def runs() -> Iterator[Run]:
-        for path in args.runs:
-            run = read_run(path)
-            revision = run.content_sha256
-            if receipts is not None:
-                receipt = receipts.get(run.row) if run.row is not None else None
-                if receipt != revision:
-                    raise ScreenConflict(
-                        f"{path}: the record does not match the plan receipt"
-                    )
-            if revision is not None:
-                records[revision] = path
-            yield run
+    def summaries() -> Iterator[dict]:
+        found = screen_cache.record_summaries(args.runs, readings)
+        for path, summary in zip(args.runs, found, strict=True):
+            revision = summary["revision"]
+            if receipts is not None and receipts.get(summary["row"]) != revision:
+                raise ScreenConflict(
+                    f"{path}: the record does not match the plan receipt"
+                )
+            records[revision] = path, summary
+            yield summary
 
-    study = ScreenStudy.from_runs(
-        runs(),
-        expected=expected,
-        report=report,
-        plan_receipts=receipts,
-        keep_records=False,
+    study = ScreenStudy.from_summaries(
+        summaries(), expected=expected, report=report, plan_receipts=receipts
     )
+    screen_cache.prune_summaries()
     retained = None
 
     def load(revision: str) -> Run:
         nonlocal retained
         if retained is None or retained.content_sha256 != revision:
-            retained = read_run(records[revision])
+            retained = read_run(records[revision][0])
             if retained.content_sha256 != revision:
                 raise ScreenConflict("The selected record changed")
         return retained
 
-    view = {"study": study_view, "case": case_screen_view, "table": table_view}[
-        args.screen
-    ]
-    answer = view(study, load=load, **request)
+    def populations(revisions: set[str]) -> dict[str, dict]:
+        rows = {key: row for key, row in records.items() if key in revisions}
+        return screen_cache.record_populations(rows)
+
+    if args.screen == "study":
+        answer = study_view(study, load=load, populations=populations, **request)
+    elif args.screen == "case":
+        answer = case_screen_view(study, load=load, **request)
+    else:
+        answer = table_view(study, load=load, **request)
     if isinstance(answer, str):
         return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))

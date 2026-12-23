@@ -283,6 +283,7 @@ def _screen(operation: str, values: tuple) -> dict:
         ScreenRecordConflict,
         ScreenStudy,
         failure_population_view,
+        screen_cache,
         screen_summary,
         study_view,
         table_view,
@@ -308,33 +309,20 @@ def _screen(operation: str, values: tuple) -> dict:
 
     try:
         if operation == "screen_composition":
-            from ._screen_cache import read_composition, write_composition
-
             artifact, revision, receipt, summary = args
-            cached = read_composition(revision, receipt)
+            cached = screen_cache.read_composition(revision, receipt)
             if cached is not None:
                 artifact.check()
                 return cached
             with _record_allocations():
                 run, file_sha256 = checked(artifact, revision, receipt)
                 result = failure_population_view(run, summary)
-            write_composition(
-                file_sha256,
-                _encode(
-                    dict(_file_sha256=file_sha256, revision=receipt, population=result),
-                    ascii_only=False,
-                ),
-            )
+            screen_cache.write_composition(file_sha256, receipt, result)
             return result
         if operation == "screen_summary":
-            from ._screen_cache import read_summary, write_summary
-
             artifact, revision, receipt, report = args
-            settings = digest(
-                json.dumps(report, sort_keys=True, ensure_ascii=True).encode()
-            )
             file_sha256 = artifact.read() if revision is None else revision
-            cached = read_summary(file_sha256, settings, receipt)
+            cached = screen_cache.read_summary(file_sha256, report, receipt)
             if cached is not None:
                 if revision is not None and artifact.read() != revision:
                     raise ScreenConflict("Records changed")
@@ -345,7 +333,7 @@ def _screen(operation: str, values: tuple) -> dict:
                     **screen_summary(run, report=report),
                     "_file_sha256": file_sha256,
                 }
-            write_summary(file_sha256, settings, _encode(packed, ascii_only=False))
+            screen_cache.write_summary(file_sha256, report, packed)
             return packed
         action, request, rows, expected, report, running, artifacts, plan_receipts = (
             args
