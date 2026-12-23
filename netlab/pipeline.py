@@ -636,6 +636,7 @@ def _build_request(
     source: bytes | None = None,
 ) -> tuple[ModelJob, _Build | None]:
     recipe = job.recipe
+    recipe_file: _Fact | None = None
     if isinstance(recipe, Path):
         from .study_file import _fail, read_study_file
 
@@ -661,27 +662,42 @@ def _build_request(
             )
         if not row.recipe:
             _fail(file.document, "Expected a nonempty recipe list", ("recipe",))
+        if job.model == {} and job._inputs is not None and job._inputs.recipe_source:
+            raise ValueError(
+                "The study plan does not retain the recipe's starting model"
+            )
         if job.model:
-            _fail(file.document, "Write the starting model in the file", ())
-        job = replace(
-            job,
-            model=row.model,
-            recipe=row.recipe,
-            _document=row._document,
-            _study=row._study,
-            coordinates=row.coordinates or job.coordinates,
-        )
-        if job._study is not None:
-            job._study["coordinates"] = dict(job.coordinates)
-            if job._study["settings"].get("metrics"):
-                job = replace(
-                    job,
-                    metrics=row.metrics,
-                    price_equipment=row.price_equipment,
-                    outputs=row.outputs,
-                    time_outputs=row.time_outputs,
-                )
-        facts[:] = _declared_files(job)
+            # SDK composition can supply a start separately to a list of steps.
+            # A document with its own start must never replace that input.
+            if row.model or file.settings or row.coordinates:
+                _fail(file.document, "The job and the file both specify a start", ())
+            recipe_file = {
+                "kind": "recipe",
+                "path": str(recipe),
+                "sha256": _digest(data),
+            }
+            facts[:] = [recipe_file, *_declared_files(replace(job, recipe=()))]
+            job = replace(job, recipe=row.recipe, _document=file.document)
+        else:
+            job = replace(
+                job,
+                model=row.model,
+                recipe=row.recipe,
+                _document=row._document,
+                _study=row._study,
+                coordinates=row.coordinates or job.coordinates,
+            )
+            if job._study is not None:
+                job._study["coordinates"] = dict(job.coordinates)
+                if job._study["settings"].get("metrics"):
+                    job = replace(
+                        job,
+                        metrics=row.metrics,
+                        price_equipment=row.price_equipment,
+                        outputs=row.outputs,
+                        time_outputs=row.time_outputs,
+                    )
+            facts[:] = _declared_files(job)
         recipe = job.recipe
     if not isinstance(recipe, Sequence) or isinstance(recipe, (str, bytes, bytearray)):
         raise ValueError(
@@ -747,7 +763,7 @@ def _build_request(
             definitions,
             tuple(_fact_path(fact) for fact in references),
             document,
-            None,
+            recipe_file,
         ),
         limit,
     )

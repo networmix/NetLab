@@ -1468,7 +1468,7 @@ class _PendingStage:
     started: float | None = None
     preparing: bool = False
     sealing: bool = False
-    shared_build: bool = False
+    build_lane: bool = False
     expected: dict | None = None
 
     @property
@@ -1575,8 +1575,10 @@ def _execute_jobs(
     watch_starts: bool,
     poll_cancel: bool,
 ) -> None:
+    from pebble import ProcessExpired
+
     from .pipeline import _shared_prefixes
-    from .plan import _remember_model
+    from .plan import _forget_model, _remember_model
 
     shared = _shared_prefixes(ready, builds)
     pending: dict[Future, _PendingStage] = {}
@@ -1596,6 +1598,8 @@ def _execute_jobs(
         clock_index = 0
         queued: deque[tuple[Callable, tuple, float | None, _PendingStage]] = deque()
         active = 0
+        build_active = 0
+        shared_remaining = len(shared) if separate else 0
 
         def start_stage(
             function: Callable,
@@ -1603,12 +1607,14 @@ def _execute_jobs(
             limit: float | None,
             stage: _PendingStage,
         ) -> None:
-            nonlocal active
+            nonlocal active, build_active
             check_cancelled()
-            lane = build_queue if stage.shared_build else queue
+            lane = build_queue if stage.build_lane else queue
             future = lane.submit(function, *arguments, timeout=limit)
             pending[future] = stage
-            if not stage.shared_build:
+            if stage.build_lane:
+                build_active += 1
+            else:
                 active += 1
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
@@ -1622,7 +1628,7 @@ def _execute_jobs(
             expected: dict | None = None,
             source_files: list[dict] | None = None,
         ) -> None:
-            nonlocal clock_index
+            nonlocal clock_index, shared_remaining
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
@@ -1656,11 +1662,14 @@ def _execute_jobs(
                 places,
                 clock,
                 preparing=preparing,
-                shared_build=bool(prefixes) and separate,
+                build_lane=bool(prefixes) and separate,
                 expected=expected,
             )
             task = (_timed, (function, arguments, clock), limit, stage)
-            if stage.shared_build or active < solve_slots and not queued:
+            if stage.build_lane:
+                shared_remaining -= 1
+                start_stage(*task)
+            elif active < solve_slots and not queued:
                 start_stage(*task)
             else:
                 queued.append(task)
@@ -1680,6 +1689,9 @@ def _execute_jobs(
             check_cancelled()
             while queued and active < solve_slots:
                 start_stage(*queued.popleft())
+            if queued and separate and shared_remaining == 0 and build_active == 0:
+                function, arguments, limit, stage = queued.popleft()
+                start_stage(function, arguments, limit, replace(stage, build_lane=True))
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)
@@ -1691,8 +1703,31 @@ def _execute_jobs(
                 continue
             check_cancelled()
             stage = pending.pop(future)
-            if not stage.shared_build:
+            if stage.build_lane:
+                build_active -= 1
+            else:
                 active -= 1
+            if (
+                stage.expected is not None
+                and not future.cancelled()
+                and isinstance(error := future.exception(), ProcessExpired)
+            ):
+                if not stage.sealing:
+                    notice_start(stage)
+                    if stage.clock is not None:
+                        stage.clock.unlink(missing_ok=True)
+                    if stage.started is not None:
+                        emit(JobEvent("finished", stage.job.row, stage.kind, "failed"))
+                check_cancelled()
+                if preparation is not None:
+                    _forget_model(preparation, stage.job.row)
+                if stage.info is not None:
+                    job = plan[stage.job.row]
+                    plan[job.row] = replace(job, build_steps=(), build_input_files=())
+                publish(stage.job, _error(stage.job, error))
+                if job := next(waiting, None):
+                    submit(job, builds.get(job.row))
+                continue
             if stage.sealing:
                 sealed = future.result()
                 if isinstance(sealed, _InvalidPublication):

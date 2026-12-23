@@ -767,6 +767,11 @@ def _remember_model(preparation: _Preparation, job: ModelJob, model: dict) -> No
     preparation.rows[row]["model_limit"] = job.max_rows or _default_model_limit()
 
 
+def _forget_model(preparation: _Preparation, row: str) -> None:
+    preparation.rows[row]["effective"] = None
+    preparation.rows[row]["model_limit"] = None
+
+
 def _require_model(preparation: _Preparation, row: str, record: dict) -> None:
     expected = preparation.rows[row]
     model = record.get("provenance", {}).get("model")
