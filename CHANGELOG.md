@@ -53,6 +53,8 @@
 
 ### Fixed
 
+- `netlab run` reports the stage of a fatal model build mismatch in text and JSON.
+
 - A worker can die while receiving a task without blocking the batch.
   If several workers die together, only their current rows fail.
 

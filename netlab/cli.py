@@ -413,7 +413,7 @@ def _run_files(
     grants: tuple[Path, ...] | None,
     saved: _AtomicTarget | None,
 ) -> _Reply:
-    from netlab_model import Refused
+    from netlab_model import BuildMismatch, Refused
 
     from .jobs import run_jobs
     from .run_record import PublicationError
@@ -454,6 +454,8 @@ def _run_files(
         return replace(_file_error(error, source), data=committed())
     except KeyboardInterrupt:
         return _problem(130, "interrupted", "Interrupted", data=committed())
+    except BuildMismatch as error:
+        return _problem(1, "execution", str(error), data=committed())
     except (OSError, PublicationError) as error:
         return _problem(1, "publication", str(error), data=committed())
 
