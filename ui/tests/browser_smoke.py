@@ -1089,6 +1089,9 @@ def draft_map(browser: Browser, entrypoint: Path, root: Path) -> None:
         expect(found.get_by_role("button", name="a/two", exact=True)).to_be_visible()
         graph.locator(".net-inset .net-line").dispatch_event("click")
         expect(selected.get_by_role("heading")).to_have_text("Link az · a ↔ z")
+        graph.locator(".net-close").dispatch_event("click")
+        expect(graph.locator(".net-inset")).to_have_count(0)
+        expect(graph.locator(".net-place[data-picked]")).to_contain_text("2 sites")
 
         # The shared way lists its connections, and a link of it leads to its text.
         routes.filter(has_text="2 links").dispatch_event("click")

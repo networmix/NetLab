@@ -164,9 +164,18 @@ export function createPreview({ button, signal, reveal }) {
     reads.clear();
   }
 
+  // The mark of the selected object: its sites, or their city while its inside is closed.
+  function marked() {
+    if (!place?.length) return picked;
+    const [city, ...others] = new Set(place.map(ref => view.sites.find(site => equal(site.ref, ref))?.city));
+    const closed = city != null && !others.length && view.sites.filter(site => site.city === city).length > 1
+      && !view.insets.some(({ ref }) => equal(ref, { kind: "city", id: city }));
+    return closed ? { city } : { sites: place };
+  }
+
   function draw() {
     if (!view) return;
-    drawing.show(view, { picked: place?.length ? { sites: place } : picked, layered }, fresh);
+    drawing.show(view, { picked: marked(), layered }, fresh);
     fresh = false;
     layers.hidden = view.map.layout !== "map";
     layers.setAttribute("aria-pressed", String(layered));
