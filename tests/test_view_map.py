@@ -14,7 +14,7 @@ from netlab._map import Plane, bend, labels, outline, simplified, vectors
 from netlab._view_graph import Graph
 from netlab._view_map import Geography
 from netlab.topology import topology
-from netlab.views import RunExplorer, objects, preview_topology_view
+from netlab.views import RunExplorer, objects, preview_sites, preview_topology_view
 
 
 def _plane(*places):
@@ -939,3 +939,33 @@ network:
     assert drawn["outline"] is None
     west, north, east, south = drawn["extent"]
     assert east - west == south - north == 20
+
+
+def test_a_preview_opens_places_and_follows_a_demand(model_from):
+    model = model_from(SHARED)
+    plain = preview_topology_view(model)["sites"]
+    assert plain["insets"] == [] and plain["demand"] is None
+    assert preview_sites(model) == plain
+    (city,) = [i for i, city in enumerate(plain["cities"]) if city["name"] == "a"]
+    drawn = preview_sites(model, demand="d", opened=[{"kind": "city", "id": city}])
+    (inset,) = drawn["insets"]
+    assert {part["name"] for part in inset["parts"]} == {"a/one", "a/two"}
+    assert {item["state"] for item in (*inset["parts"], *inset["bundles"])} == {"up"}
+    assert [drawn["demand"][end][0]["name"] for end in ("from", "to")] == ["a/one", "b"]
+    with pytest.raises(ValueError, match="no demand 'x'"):
+        preview_sites(model, demand="x")
+    with pytest.raises(ValueError, match="no node 'x' to open"):
+        preview_sites(model, opened=[{"kind": "node", "id": "x"}])
+
+
+def test_a_location_names_the_ends_of_a_line_as_the_line_does(model_from):
+    view = preview_topology_view(model_from(SHARED))
+    stands = {
+        location["ref"]["id"][0]: location["sites"]
+        for location in view["locations"]
+        if location["ref"]["kind"] == "wire"
+    }
+    assert [ref["id"] for ref in stands["az"]] == ["a/one", "a/two"]
+    refs = [site["ref"] for site in view["sites"]["sites"]]
+    lines = [[refs[end] for end in line["ends"]] for line in view["sites"]["lines"]]
+    assert sorted(map(str, stands.values())) == sorted(map(str, lines))

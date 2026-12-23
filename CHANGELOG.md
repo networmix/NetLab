@@ -14,13 +14,19 @@
   time shows its loss by interval, the network in the chosen interval and the
   static case with the same failure, if the record has one. A network without
   coordinates is drawn in rows. A link to the screen restores what it shows.
+- **Map of a draft**. The editor draws the network of a draft as the case screen
+  does, with layers and the inside of cities and sites. A draft with an error
+  keeps the last valid network, marked. `netlab.views.preview_sites` opens
+  places and follows a demand without a case.
+
 ### Changed
 
 - **Recipe batches**. Matching prefixes on a worker share a checkpoint and
   every row retains its full trace. With three or more processes, NetLab
   can build separate groups in parallel. Shared custom steps keep a single
   builder.
-- **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
+- **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. The editor draws a draft as the case does, in place of the **Logical**, **Physical**, **Isometric** and **Network by site** drawings, pinned objects and the neighborhood view. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
+
 ### Fixed
 
 - `netlab run` reports the stage of a fatal model build mismatch in text and JSON.

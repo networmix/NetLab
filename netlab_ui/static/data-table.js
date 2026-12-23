@@ -5,7 +5,7 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const orders = { asc: "ascending", desc: "descending" };
 
-export function cellText(value, column) {
+function cellText(value, column) {
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 

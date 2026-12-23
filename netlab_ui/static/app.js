@@ -266,7 +266,7 @@ export function createWorkspace(root, transport, requestedSource) {
 }
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/open", "/source", "/save"]);
+  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;
@@ -426,7 +426,7 @@ export function createTransport(token) {
 }
 
 // The key belongs to the origin, port included, so a copied link opens in a new tab of the same session.
-export function launchToken() {
+function launchToken() {
   const fragment = window.location.hash.slice(1);
   // A launch bearer is the URL-safe encoding of the host's 32 random bytes.
   if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {

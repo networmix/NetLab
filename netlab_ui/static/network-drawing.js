@@ -341,6 +341,58 @@ export function createDrawing({ signal, onPick, onOpen }) {
   };
 }
 
+export const sign = (className, text, ...shapes) => element("li", {},
+  svgElement("svg", { class: `net-sign ${className}`, viewBox: "0 0 20 14", "aria-hidden": "true" }, ...shapes), text);
+
+// The signs that a network has with and without a case.
+export function drawingKey(view) {
+  const estimated = view.map.layout === "map" && (view.map.routes.some(route => route.source !== "stated") || view.sites.some(site => site.source === "estimated"));
+  return [...(view.demand ? [sign("net-sign-from", "from", svgElement("circle", { class: "net-from", cx: 10, cy: 7, r: 4.5 })),
+    sign("net-sign-to", "to", svgElement("circle", { class: "net-to", cx: 10, cy: 7, r: 5.5 }))] : []),
+  element("li", {}, "width: capacity"),
+  ...(estimated ? [sign("net-sign-guess", "place estimated from lengths", svgElement("path", { class: "net-guess", d: "M1 7h18" }))] : [])];
+}
+
+export function undrawnText({ omitted }) {
+  const parts = [[omitted.sites, "sites"], [omitted.lines, "connections"]].filter(([count]) => count);
+  return parts.length ? `not drawn: ${parts.map(([count, name]) => `${count} ${name}`).join(", ")}` : "";
+}
+
+// What a pick stands for: its name, its text and the picks of its parts.
+export function describePick(view, picked) {
+  const refsOf = line => line.ends.map(i => view.sites[i].ref);
+  const { sites, city: index, route, query, down } = picked;
+  const line = sites?.length === 2 && view.lines.find(item => same(refsOf(item), sites));
+  const site = sites?.length === 1 && view.sites.find(item => same(item.ref, sites[0]));
+  const city = index === undefined ? undefined : view.cities[index];
+  return {
+    title: site?.name ?? city?.name ?? (sites ? sites.map(item => item.id).join(" ↔ ")
+      : route !== undefined ? "Shared route" : down ? "Failed links" : `Found by “${query}”`),
+    text: site?.text ?? line?.text ?? city?.text ?? (route === undefined ? [] : routeText(view, route)),
+    parts: city ? view.sites.filter(item => item.city === index).map(item => ({ name: item.name, text: item.text, picked: { sites: [item.ref] } }))
+      : route === undefined ? []
+        : view.lines.filter(item => item.routes.includes(route)).map(item =>
+          ({ name: item.ends.map(i => view.sites[i].name).join(" ↔ "), text: item.text, picked: { sites: refsOf(item) } })),
+  };
+}
+
+// The place whose inside a pick can show, if it has one.
+export function placeOf(view, { city, sites }) {
+  if (city !== undefined) return { kind: "city", id: city };
+  const site = sites?.length === 1 && view.sites.find(item => same(item.ref, sites[0]));
+  return site && site.nodes > 1 ? site.ref : undefined;
+}
+
+// The places that are open after one more opens or closes. An opened site of a city takes the place of
+// the city, which its Close gives back.
+export function openedAfter(view, ref, opens, from) {
+  const others = view.insets.map(inset => inset.ref).filter(item => !same(item, ref) && !same(item, from));
+  if (opens) return [...others, ref];
+  const site = ref.kind !== "city" && view.sites.find(item => same(item.ref, ref));
+  return site && site.city != null && view.sites.filter(item => item.city === site.city).length > 1
+    ? [...others, { kind: "city", id: site.city }] : others;
+}
+
 // What a shared route carries, in the words of the answer.
 export function routeText(view, index) {
   const { links, capacity } = view.map.routes[index];

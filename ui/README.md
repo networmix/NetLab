@@ -35,8 +35,8 @@ terminal ends the session. Project files stay on your machine.
    loads yourself, and to download the rows as CSV. A filter accepts `<80` for
    a percentage, `=shared` for an exact value and any other text as a search.
 4. Choose **Files** at the top. Expand **Project files** and open
-   `shared.yaml`. In the **Split** view, find `b` in **Find topology objects**
-   and select **Link b · DC1 ↔ PoP2**. Choose **Go to via**, which selects
+   `shared.yaml`. In the **Split** view, enter `PoP2` in **Find topology
+   objects** and choose **b (DC1 ↔ PoP2)** below the network. Choose **Go to via**, which selects
    `$south-via`, and type `bypass`. The next accepted preview shows the route
    changing from `south-route` to `bypass` while the model still has four
    links. Choose **Save**.
@@ -122,9 +122,13 @@ preview across the work area in place of the chosen view. In Split up to 768 px
 wide, one side shows at a time: **Show source** and the button named after
 the chosen view switch it. **Find in text**
 searches the whole draft, including folded text. **Find topology objects**
-searches the accepted view by name or endpoint. The object picker preserves
-the wire name and both endpoints even where the diagram uses shorter labels.
-In a very dense diagram, some names may appear only in that list.
+searches the whole model by name or endpoint.
+
+**Preview** draws the network as **Case** does, without a failure: on a map if
+the model has coordinates, otherwise in rows. **Layers** separates the links
+from their routes. Choose a city or a site to see its inside. Choose a place, a
+line or a route to list its objects, and an object to see its values and the
+way to its text. A demand also shows its ends on the drawing.
 When the SDK can prove an editable source location, **Go to via** selects the
 value in that draft.
 
@@ -144,14 +148,15 @@ text, accepted preview and file inventory can establish. The SDK still
 checks the completed model and its inputs.
 
 The editor reports local syntax while you type. NetLab checks the draft
-automatically after editing or changing inputs and takes the old topology out
-of view while it checks. **Preview** retries the check. Follow any reported SDK
+automatically after editing or changing inputs. Until a draft is accepted, the
+last valid network stays, dimmed and marked **Last valid network**, without its
+counts and values. **Preview** retries the check. Follow any reported SDK
 location to correct the draft. The preview compares an accepted draft with the
 last accepted preview of that file when the selected inputs agree in
-role and order. Counts describe the whole model. In a neighborhood, the
-diagram and comparison cover only the displayed objects and available fields.
-Search also matches the endpoints of physical objects. A neighborhood may
-show only part of a route or demand, as indicated next to its lists.
+role and order. The drawing, the search and the counts cover the whole model.
+In a large model the comparison covers only part of the objects, and a line
+under the counts says how many it leaves out. The values of an object can then
+show only part of a route or demand, as indicated next to them.
 
 **Save** validates and writes the draft. **Run batch** runs the selected
 saved revisions with their selected inputs. Set recipe dependencies explicitly.
@@ -214,10 +219,10 @@ between places on opposite sides of the globe has no estimate, because every way
 is as short. A line follows the route of its links, and a part that several
 links share is one line.
 
-**Network by site** in the editor draws the same map for a draft. The lines
-under it count the points with coordinates, estimated and without a place. They
-also name elements shorter than the distance between their ends, by their length
-or their delay, which often means a wrong unit.
+The editor draws the same map for a draft. The line under it counts the points
+with coordinates, estimated and without a place. It also counts the elements
+shorter than the distance between their ends, by their length or their delay,
+which often means a wrong unit.
 
 The viewer reuses a checked run within its session and verifies the file's exact
 bytes. A change on disk, even in JSON formatting alone, stops answers from that

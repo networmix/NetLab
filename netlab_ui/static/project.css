@@ -261,7 +261,7 @@
   min-width: 0;
 }
 .project-source-panel, .project-source-host, .project-preview, .project-answer { min-width: 0; }
-.project-answer { --select: #1f6fd1; --select-light: #e9f1fc; --quiet: #aab6bb; }
+:is(.project-answer, .project-preview) { --select: #1f6fd1; --select-light: #e9f1fc; --quiet: #aab6bb; }
 .project-answer-label { margin: 0 0 12px; font-weight: 640; }
 .project-answer .study-pair { grid-template-columns: minmax(0, 1fr); }
 .project-row-choice select { max-inline-size: 26em; }
@@ -276,34 +276,24 @@
 .project-preview-counts dt { font-size: 12px; color: var(--muted); }
 .project-preview-counts dd { margin: 0; font-size: 18px; font-weight: 680; font-variant-numeric: tabular-nums; }
 .project-count-change { margin-inline-start: 4px; font-size: 12px; color: var(--accent); }
-.project-coverage, .project-comparison, .project-object-details { font-size: 12px; }
+.project-coverage, .project-delta { font-size: 12px; }
 .project-delta { margin-block: 6px; }
-.project-comparison details ul { max-height: 9rem; overflow: auto; }
+.project-delta details ul { max-height: 9rem; overflow: auto; }
 .project-view .project-delta li { display: block; overflow-wrap: anywhere; }
-.project-leading-change, .project-delta > .project-comparison > ul { font-size: 13px; font-weight: 615; }
-.project-preview-diagrams { display: grid; min-width: 0; gap: 6px; margin-block: 6px; }
-.project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas {
-  height: clamp(165px, 31vh, 290px);
-}
-.project-object-search {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 3px 6px;
-  margin-block: 0 6px;
-}
-.project-object-search small { grid-column: 1 / -1; }
-.project-object-search > .action { grid-column: 1 / -1; justify-self: start; }
-.project-model-objects { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
-.project-view .project-model-objects p { margin: 2px 0; }
+.project-leading-change, .project-delta > ul { font-size: 13px; font-weight: 615; }
+.project-preview-map, .project-preview-map .net-drawing { block-size: clamp(240px, 46vh, 520px); }
+.project-preview-map { margin-block: 6px 8px; background: #f1f4f5; }
+.project-preview-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.project-view .project-preview-heading > * { margin: 0; }
+.project-preview[data-stale] .net-canvas { opacity: .45; pointer-events: none; }
+/* The facts of an earlier draft are not shown for a newer one; they keep their place while it is checked. */
+.project-preview[data-stale] .project-preview-facts { visibility: hidden; }
+.project-view .project-preview .case-key li { padding: 0; border: 0; }
+.project-objects, .project-object { margin-block-start: 8px; }
+.project-objects .object-link { max-inline-size: 100%; text-align: start; }
+.project-objects .object-link[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-light); }
 .project-view .project-preview .object-results-list { max-block-size: 14rem; overflow-y: auto; }
-.project-model-objects .object-link { max-inline-size: 100%; text-align: start; }
-.project-object-search > .action, .project-model-objects .action, .project-frame .action, .project-route-pages .action {
-  min-height: 27px;
-  padding: 2px 6px;
-  font-size: 12px;
-}
-.project-frame { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 12px; }
-.project-view .project-frame p { margin: 0; overflow-wrap: anywhere; }
+.project-view :is(.project-objects, .project-object) p { margin: 2px 0; overflow-wrap: anywhere; }
 .project-route-pages { flex-basis: 100%; min-width: 0; font-size: 12px; }
 .project-view .project-route-pages p { margin: 2px 0; }
 .project-view .project-preview .project-route-page {
@@ -313,9 +303,8 @@
   list-style: decimal;
 }
 .project-view .project-preview .project-route-page li { display: list-item; overflow-wrap: anywhere; }
-.project-object { padding-block-start: 3px; }
-.project-object-heading { gap: 4px; }
-.project-object-heading > h4 { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
+.project-object-heading { gap: 4px; justify-content: space-between; }
+:is(.project-object-heading, .project-object) > h4 { margin: 0; overflow-wrap: anywhere; font-size: 15px; }
 .project-route {
   display: flex;
   align-items: center;
@@ -332,7 +321,6 @@
 .project-route p span { display: block; font-size: 12px; color: var(--muted); }
 .project-route strong { font-size: 15px; overflow-wrap: anywhere; }
 .project-route .action, .project-field-actions .action { min-height: 27px; padding: 2px 6px; font-size: 12px; }
-.project-object-details { margin-block-start: 4px; }
 .project-preview-questions, .project-preview-questions ul { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .project-preview-questions { margin-block-start: 6px; font-size: 12px; }
 .project-preview-questions li { gap: 3px !important; }
@@ -368,7 +356,7 @@
   .project-editor-heading, .project-view-controls { gap: 4px 6px; }
   .project-editor-heading .action { font-size: 13px; padding-inline: 7px; }
   .project-preview-counts { grid-template-columns: 1fr 1fr; }
-  .project-preview-diagrams .topology:not([data-layer="isometric"]) .topology-canvas { height: clamp(140px, 46vw, 212px); }
+  .project-preview-map, .project-preview-map .net-drawing { block-size: clamp(200px, 60vw, 320px); }
 }
 
 .project-run-pane { display: grid; gap: var(--space-3); min-width: 0; }
