@@ -215,13 +215,10 @@ export function mount(outlet, context) {
         return { control, note };
       }
       if (column.key === "offered") return column.cell(item);
-      const { ratio, interval, pairs, seeds, comparison, table_query: query } = column.value(item);
-      // A reader compares the effect and its interval with no effect, a ratio of one.
-      const [, effect, ...ends] = ratio ? distinctTexts({ exact: "1/1", approx: 1 }, ratio, ...interval ? [interval.low, interval.high] : []) : [];
+      const { ratio, effect, pairs, seeds, comparison, table_query: query } = column.value(item);
       // Why there is no comparison stands in its place; why it has no interval shows on hover.
       const compared = !ratio ? comparison?.message : [
-        `×${effect}`,
-        ends.length ? `[${ends.join("; ")}]` : "",
+        effect,
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
       const note = [seeds && seeds.used < seeds.total ? `${seeds.used} of ${seeds.total} seeds` : "", compared].filter(Boolean).join(" · ") || undefined;

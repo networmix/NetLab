@@ -13,11 +13,11 @@ const counts = { failed: 0, unhealthy: 0, drained: 0, work: 0, down: 0, service:
 const failures = (...names) => ({
   name: "failures", members: names.length, waits: [], rows_omitted: 0,
   steps: [{ ...span(4, 7), counts: { ...counts, failed: names.length } }],
-  rows: names.map(name => ({ name, group: "failures", bars: [{ ...span(4, 7), kind: "failed", text: `${name} down, defect` }] })),
+  rows: names.map(name => ({ name, group: "failures", labels: [], bars: [{ ...span(4, 7), kind: "failed", text: `${name} down, defect` }] })),
 });
 const plan = {
   groups: [{ name: "install", members: 1, waits: [], steps: [{ ...span(0, 4), counts: { ...counts, down: 1 } }] }],
-  rows: [{ name: "R1", group: "install", bars: [{ ...span(0, 4), kind: "down", text: "install on R1" }] }],
+  rows: [{ name: "R1", group: "install", labels: [], bars: [{ ...span(0, 4), kind: "down", text: "install on R1" }] }],
   values: [], campaigns: [], rows_omitted: 0,
   segments: [{ ...span(0, 7), quiet: false, drawn: null }, { ...span(7, 16), quiet: true, drawn: { exact: "7/20", approx: 0.35, unit: "s" } }],
 };
@@ -87,7 +87,7 @@ test("the numbers of a long axis have their units", async t => {
     groups: plan.groups.map(group => ({ ...group, steps: group.steps.map(scaled) })) } });
   const marks = page.querySelector(".case-marks").children.map(node => node.textContent);
   // The page of this test has no width, so no number is left out for another.
-  assert.deepEqual([...new Set(marks)], ["0 s", "7 h", "4 h"]);
+  assert.deepEqual([...new Set(marks)], ["0 s", "16 h", "7 h", "4 h"]);
   assert.equal(page.querySelectorAll(".case-lane").at(-1).textContent, "time");
 });
 
@@ -102,10 +102,14 @@ test("only a stretch that is drawn shorter is hatched, and the key says so", asy
 test("a wait says on the axis who waits and for what", async t => {
   const reason = "max_unavailable nodes of pair, 1 of 1 used";
   const waits = [{ ...span(0, 4), text: `R2 waits: ${reason}` }];
-  const rows = [{ name: "R2", group: "install", bars: [{ ...span(0, 4), kind: "wait", text: `install on R2 waits: ${reason}`, label: reason }] }];
+  const wait = (start, stop, text) => ({ ...span(start, stop), kind: "wait", text });
+  const rows = [{ name: "R2", group: "install", labels: [{ ...span(0, 4), text: reason }], bars: [wait(0, 1, "for one"), wait(1, 4, "for another")] }];
   await draw(t, { tracks: { ...plan, failures: null, groups: [{ ...plan.groups[0], waits }], rows } });
-  const shown = page.querySelectorAll(".case-bar").filter(node => node.dataset.kind === "wait" && node.children.length);
-  assert.deepEqual(shown.map(node => node.textContent), [`R2 waits: ${reason}`, reason]);
+  assert.deepEqual(page.querySelectorAll(".case-wait-label").map(node => node.textContent), [`R2 waits: ${reason}`, reason]);
+  // One label is over both waits, 4 of the 7.35 s that the axis draws, and each wait says its own on hover.
+  const [, label] = page.querySelectorAll(".case-wait-label");
+  assert.equal(label.style.inlineSize, `${100 * 4 / 7.35}%`);
+  assert.deepEqual(label.parentNode.querySelectorAll(".case-bar").map(node => node.getAttribute("title")), ["for one, [0, 1) s", "for another, [1, 4) s"]);
 });
 
 test("the title names the loss only if the axis shows it", async t => {

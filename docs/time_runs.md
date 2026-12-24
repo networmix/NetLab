@@ -342,7 +342,8 @@ of elements drained or down at once and what most of its tasks wait for. The lin
 opens the lines of its elements. A line names what waits, the limit that holds it
 and how much of the limit is used. For a gate it gives the loss, utilization or
 delay that the gate foresaw with the work. This is a forecast: the run itself may
-lose nothing. From ten minutes on, times are in days, hours, minutes and seconds.
+lose nothing. A gate that is asked several times in a row has one label, and each
+wait gives its own forecast on hover. From ten minutes on, times are in days, hours, minutes and seconds.
 The axis draws a long stretch shorter, and hatches it, if the record shows no loss,
 failure, unhealthy or drained element and no work in it. A record without the
 delivery over time does not say when traffic was lost, so a hatched stretch can

@@ -36,13 +36,14 @@ export function corridorTable({ direction, corridors, corridor_count: count, cap
   const rows = corridors.map(({ ends: [inside, outside], ...item }, id) => ({ id, ...item,
     corridor: (direction === "in" ? [outside, inside] : [inside, outside]).join(" → ") }));
   const all = corridors.length < count ? `All ${count}, the first ${corridors.length} listed` : "All";
+  const footer = count > 1 ? { corridor: all, capacity, load } : undefined;
+  // The numbers of the table are compared with each other.
+  const cells = [...rows, ...footer ? [footer] : []].flatMap(row => known ? [row.capacity, row.load] : [row.capacity]);
+  const shown = new Map(distinctTexts(...cells).map((text, i) => [cells[i], text]));
   return dataTable({ label: "Corridors", columns, rows, className: "bottleneck-corridors",
-    footer: count > 1 ? { corridor: all, capacity, load } : undefined,
-    cell(row, column) {
-      if (!known || column.kind !== "metric") return {};
-      const [load, capacity] = distinctTexts(row.load, row.capacity);
-      return column.key === "capacity" ? { text: capacity } : { text: load, ...row.capacity.approx ? { bar: Math.min(1, row.load.approx / row.capacity.approx) } : {} };
-    } });
+    footer,
+    cell: (row, column) => column.kind !== "metric" ? {} : { text: shown.get(row[column.key]),
+      ...column.key === "load" && row.capacity.approx ? { bar: Math.min(1, row.load.approx / row.capacity.approx) } : {} } });
 }
 
 // The name of a boundary gives one or two places in full.

@@ -11,7 +11,7 @@ import yaml
 
 from netlab import ModelJob, TimeSelection, read_run, run_jobs
 from netlab._screen_case import _period_text, record_case_view
-from netlab._screen_time import _forecasts, _profile
+from netlab._screen_time import _forecasts, _profile, _row
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
 from netlab.views import RunExplorer, timeline_view
@@ -658,20 +658,21 @@ def test_a_forecast_past_its_limit_reads_past_it():
     ]
 
 
-def test_the_sum_of_waits_starts_anew_when_the_limit_changes():
-    def wait(start, stop, limit, reading):
-        return dict(
-            kind="wait",
-            start=dict(exact=f"{start}/1", unit="s"),
-            stop=dict(exact=f"{stop}/1", unit="s"),
-            member="A",
-            reason=("limits", limit, f"{limit}, {reading}"),
-        )
+def _wait(start, stop, limit, reading):
+    return dict(
+        kind="wait",
+        start=dict(exact=f"{start}/1", unit="s"),
+        stop=dict(exact=f"{stop}/1", unit="s"),
+        member="A",
+        reason=("limits", limit, f"{limit}, {reading}"),
+    )
 
+
+def test_the_sum_of_waits_starts_anew_when_the_limit_changes():
     bars = [
-        wait(0, 2, "nodes of west", "1 of 2 used"),
-        wait(2, 4, "nodes of west", "2 of 2 used"),
-        wait(4, 8, "nodes of east", "1 of 1 used"),
+        _wait(0, 2, "nodes of west", "1 of 2 used"),
+        _wait(2, 4, "nodes of west", "2 of 2 used"),
+        _wait(4, 8, "nodes of east", "1 of 1 used"),
     ]
     _, waits = _profile(bars, "s")
     # Another reading of one limit is the same reason.
@@ -702,3 +703,26 @@ def test_only_time_past_a_twentieth_of_the_rest_is_drawn_shorter(
     segments = _shown(run)["tracks"]["segments"]
     # 2 s of work are drawn to scale, and a twentieth of them is 0.1 s.
     assert [item["drawn"] and item["drawn"]["exact"] for item in segments] == drawn
+
+
+def test_waits_for_one_limit_that_follow_each_other_share_a_label():
+    bars = [
+        _wait(0, 2, "nodes of west", "1 of 2 used"),
+        _wait(2, 4, "nodes of west", "2 of 2 used"),
+        _wait(4, 6, "nodes of east", "1 of 1 used"),
+        _wait(6, 8, "nodes of east", "1 of 1 used"),
+        # The element worked from 8 to 9.
+        _wait(9, 10, "nodes of east", "1 of 1 used"),
+    ]
+    row = _row("A", "push", bars)
+    labels = [
+        (item["start"]["exact"], item["stop"]["exact"], item["text"])
+        for item in row["labels"]
+    ]
+    assert labels == [
+        ("0/1", "4/1", "nodes of west"),
+        ("4/1", "8/1", "nodes of east, 1 of 1 used"),
+        ("9/1", "10/1", "nodes of east, 1 of 1 used"),
+    ]
+    # Each wait keeps its own reading.
+    assert row["bars"] == bars

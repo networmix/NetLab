@@ -79,6 +79,14 @@ test("a scale reads as on the command line, and amounts that differ never read a
   assert.deepEqual(boundaryLines("", near), ["57\u202f600 Gb/s of capacity, 57\u202f600.2 needed at 1.48×"]);
 });
 
+test("the numbers of the corridors keep their order", () => {
+  const rate = sixteenths => ({ exact: `${sixteenths}/16`, approx: sixteenths / 16, unit: "Gb/s" });
+  // 1000.4375, 1000.375 and 1000.25 Gb/s, which are 1000 without a fraction.
+  const corridors = [{ ends: ["A", "C"], capacity: rate(16007), load: rate(12800) }, { ends: ["A", "B"], capacity: rate(16006), load: rate(16004) }];
+  const table = corridorTable({ direction: "out", corridors, corridor_count: 2, capacity: rate(32013), load: rate(28804) }, undefined);
+  assert.deepEqual(texts(table, "tbody td"), ["1\u202f000.44", "800", "1\u202f000.38", "1\u202f000.25"]);
+});
+
 test("one boundary that is established in some rows only holds those", () => {
   const boundaries = [group("Boston, out", row("1", "old", 1, held), row("2", "new", 1, open))];
   assert.deepEqual(heldGroups({ boundaries, unnamed: [] }).map(item => item.title), ["Boston, out", "Not established"]);

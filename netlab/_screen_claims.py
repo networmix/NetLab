@@ -10,7 +10,7 @@ from statistics import median
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_data import Object, Reading
-from ._view_summary import _in_order
+from ._view_summary import _effect_texts
 
 if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
@@ -204,11 +204,12 @@ def apply_value_ratios(
                     )
                     _comparison_note(cell, reason)
                 continue
+            alpha = study.report.get("significance", 0.05)
             result = paired_comparison(
                 design,
                 before,
                 normalization="log_ratio",
-                alpha=study.report.get("significance", 0.05),
+                alpha=alpha,
             )
             estimate = result.get("exact_estimate", result.get("estimate"))
             if estimate is None:
@@ -216,8 +217,10 @@ def apply_value_ratios(
                     _comparison_note(cell, "comparison-unavailable")
                 continue
             used, total = len(design), len(planned)
+            ratio, *ends = _ratio_texts(estimate, result, alpha)
             cell.update(
                 ratio=_effect_view(estimate),
+                effect=f"×{ratio}",
                 pairs=dict(used=used, total=total, missing=total - used),
             )
             if (
@@ -228,6 +231,7 @@ def apply_value_ratios(
                 cell["interval"] = {
                     side: _effect_view(result[f"ci_{side}"]) for side in ("low", "high")
                 }
+                cell["effect"] += f" [{'; '.join(ends)}]"
             elif not pending:
                 reason = (
                     "missing-pairs"
@@ -412,13 +416,22 @@ def apply_plan_claims(
         used, total = result["pairs"]["used"], result["pairs"]["total"]
         effect = ""
         if "ratio" in result:
-            ratio, _ = _in_order([Fraction(estimate), 1], 4)
-            effect = f"×{ratio} · "
+            effect = f"×{_ratio_texts(estimate, claim, alpha)[0]} · "
         reason = f" ({result['reason']})" if "reason" in result else ""
         result["text"] = (
             f"{effect}{result['conclusion']} · {used} of {total} pairs usable{reason}."
         )
     return list(paired_results.values())
+
+
+def _ratio_texts(
+    estimate: Fraction | float, found: Mapping[str, Any], alpha: float
+) -> list[str]:
+    """Write a ratio and the ends of its interval, and keep them apart from one."""
+    p = None if found.get("equivalence_margin") is not None else found.get("p")
+    side = found["t_stat"] if p is not None and p < alpha else None
+    ends = [found[f"ci_{name}"] for name in ("low", "high")]
+    return _effect_texts([estimate, *(end for end in ends if end is not None)], 1, side)
 
 
 def _effect_view(value: Fraction | float) -> Object:

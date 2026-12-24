@@ -399,6 +399,8 @@ export function mount(outlet, context) {
       node.addEventListener("click", () => show(intervals.findIndex(item => item.stop.approx > bar.start.approx)));
       return node;
     };
+    // A label can be over several waits, which say their own reasons on hover.
+    const waitLabel = item => place(element("span", { class: "case-wait-label", "aria-hidden": "true" }, item.text), item);
     const track = (kind, ...bars) => element("div", { class: `case-track ${kind}` }, ...bars);
     // A button that lists the elements of a line below it.
     const opener = (key, label) => {
@@ -423,8 +425,8 @@ export function mount(outlet, context) {
         node.style.insetBlockEnd = `${100 * below / targets}%`;
         return node;
       })))];
-    const rowLane = ({ name, group, bars }) => [element("span", { class: "case-lane case-member" }, name),
-      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`, bar.label)))];
+    const rowLane = ({ name, group, bars, labels }) => [element("span", { class: "case-lane case-member" }, name),
+      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`)), ...labels.map(waitLabel))];
     // The height of a step is how many elements work at once. Health is a strip, as in the line of one element.
     const groupLane = ({ name, key = name, members, steps, waits }) => {
       const top = Math.max(...steps.map(({ counts }) => counts.failed + counts.down + counts.work + counts.service), 0);
@@ -438,7 +440,7 @@ export function mount(outlet, context) {
         return node;
       }));
       return [element("span", { class: "case-lane" }, opener(key, `${name} · ${members}`), ...(top ? [element("small", {}, `max ${top} at once`)] : [])),
-        element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`, wait.text)))];
+        element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`)), ...waits.map(waitLabel))];
     };
     const failed = tracks?.failures;
     // One failed element needs no sum.
@@ -455,7 +457,7 @@ export function mount(outlet, context) {
       lanes.unshift([element("span", { class: "case-lane" }), element("div", { class: "case-said" }, said)]);
     }
     for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
-    // The ends of each stretch drawn to scale come first, then changes of the loss, then those of health and work.
+    // The ends of the axis come first, then those of each stretch drawn to scale, then changes of the loss, of health and of work.
     // A moment is left out where its number would touch one that is already there.
     // A character takes about 9 pixels of the axis, which has the page without the names on its left.
     // On a long axis each number has its own units.
@@ -463,6 +465,7 @@ export function mount(outlet, context) {
     drawnWidth = time.clientWidth;
     const taken = [], axis = Math.max(drawnWidth - 140, 48);
     const marks = tracks ? [
+      [segments[0].start, 0], [segments.at(-1).stop, 1],
       ...segments.filter(item => !item.quiet).flatMap(item => [[item.start, 0], [item.stop, 1]]),
       ...intervals.filter((item, i) => i && item.lost.approx !== intervals[i - 1].lost.approx).map(item => [item.start, 0.5]),
       ...(failed?.steps ?? []).flatMap(item => [[item.start, 0.5], [item.stop, 0.5]]),

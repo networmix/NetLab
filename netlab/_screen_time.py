@@ -298,7 +298,6 @@ def _task_bars(task: TaskWork, action: _Phase, run: TimeRun) -> list[Object]:
                 "wait",
                 wait.interval,
                 f"{member} waits: {full}",
-                label=full,
                 member=target_text(task.target),
                 reason=(wait.reason["kind"], reason_text(wait.reason), full),
             )
@@ -456,9 +455,7 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
         )
         text = f"{name} {cause['effect']}, {unquote(cause['failure'])}"
         found.setdefault(name, []).append(_bar("failed", interval, text))
-    rows = [
-        dict(name=name, group="failures", bars=bars) for name, bars in found.items()
-    ]
+    rows = [_row(name, "failures", bars) for name, bars in found.items()]
     if not rows:
         return None, rows
     (group,) = _groups(rows, unit)
@@ -503,6 +500,37 @@ def _campaign_track(
     return dict(name=name, notes=notes, bars=bars, rows=rows, rows_omitted=omitted)
 
 
+def _row(name: str, group: str, bars: list[Object]) -> Object:
+    """One element with its bars, and a label over the waits for one limit.
+
+    A gate or a limit is often read again, and each reading is a wait of its own.
+    """
+    chains: list[list[Object]] = []
+    waits = sorted((bar for bar in bars if bar["kind"] == "wait"), key=_bounds)
+    for bar in waits:
+        last = chains[-1][-1] if chains else None
+        if (
+            last
+            and last["reason"][1] == bar["reason"][1]
+            and (_bounds(last)[1] == _bounds(bar)[0])
+        ):
+            chains[-1].append(bar)
+        else:
+            chains.append([bar])
+    labels = []
+    for chain in chains:
+        _, limit, full = chain[0]["reason"]
+        same = all(bar["reason"][2] == full for bar in chain)
+        labels.append(
+            dict(
+                start=chain[0]["start"],
+                stop=chain[-1]["stop"],
+                text=full if same else limit,
+            )
+        )
+    return dict(name=name, group=group, bars=bars, labels=labels)
+
+
 def _affected_rows(
     run: TimeRun, course: CampaignCourse, rows: dict[tuple[str, str, str], list[Object]]
 ) -> tuple[list[Object], int]:
@@ -524,7 +552,7 @@ def _affected_rows(
             for b in line
             if plan in plans or b["kind"] in ("unhealthy", "drained", "held")
         }
-        joined.append(dict(name=name, group=course.campaign, bars=list(bars.values())))
+        joined.append(_row(name, course.campaign, list(bars.values())))
     return joined, len(course.affected_targets[_ROWS:])
 
 
@@ -642,7 +670,7 @@ def time_tracks(
         (stop - start for start, stop, quiet in segments if not quiet), Fraction()
     )
     named = [
-        dict(name=target_text(json.loads(target)), group=group, bars=bars)
+        _row(target_text(json.loads(target)), group, bars)
         for (group, _, target), bars in ordered
     ]
     return dict(
