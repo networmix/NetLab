@@ -191,6 +191,9 @@
 
 ### Fixed
 
+- **Loss on a replayed table**. Case and Tables now distinguish the measured
+  total loss from the split by path and capacity, which a replay cannot give.
+  They used to report zero for those readings.
 - **Case after a link to the case already open**. If the link named no snapshot, another
   one or another axis, the Case screen said that it could not show the answer. The link
   from Case to the link loads could also name records from before the last run.

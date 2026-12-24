@@ -961,6 +961,13 @@ def _endpoints(item: Any, *names: str) -> dict:
     return _fields(item, *names, "sources", "destinations")
 
 
+def _replay_loss() -> dict:
+    return _reading(
+        "inapplicable",
+        reason="A replay reports admitted, unadmitted and dropped rates",
+    )
+
+
 def _demand_rows(case: Case) -> Callable[[str], dict]:
     """Render a demand's rates; losses by kind apply to placement only."""
     offered, delivered, excused = case.offered, case.delivered, case.excused
@@ -973,10 +980,7 @@ def _demand_rows(case: Case) -> Callable[[str], dict]:
                 for name, rates in lost.items()
             }
     else:
-        inapplicable = _reading(
-            "inapplicable",
-            reason="A replay reports admitted, unadmitted and dropped rates",
-        )
+        inapplicable = _replay_loss()
 
         def losses(demand: str) -> dict:
             return {"lost_capacity": inapplicable, "lost_path": inapplicable}

@@ -263,6 +263,19 @@ def test_a_replay_of_a_network_with_failures_is_not_healthy(replayed):
     assert [item["label"] for item in screen["cases"]["rows"]] == ["Case 0"]
 
 
+def test_replay_loss_is_measured_but_its_split_is_inapplicable(replayed):
+    study = ScreenStudy.from_runs([replayed])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
+    (loss,) = screen["losses"]["rows"]
+    for entry in (screen["statement"], loss):
+        assert entry["lost"]["exact"] == "10/1"
+        for key in ("lost_path", "lost_capacity"):
+            assert entry[key]["status"] == "inapplicable"
+    assert row["lost"]["exact"] == "10/1"
+    assert row["path"]["status"] == "inapplicable"
+
+
 def test_the_screens_keep_the_merged_case_healthy(merged):
     study = ScreenStudy.from_runs([merged])
     selection = {"question": "plan", "study": "cuts", "state": []}

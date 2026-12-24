@@ -42,7 +42,10 @@ class Reading:
     horizon: str | None = None
 
     def view(self) -> Object:
-        from .views import _exact
+        from .views import _exact, _replay_loss
+
+        if self.reason == "replay-loss":
+            return _replay_loss()
 
         if self.value is None:
             reason = self.reason or "reading-unavailable"
@@ -230,8 +233,10 @@ def _static(
             "delivered_rate": Reading(
                 delivered * Fraction(answer["q"]), answer["rate_unit"]
             ),
-            "path": Reading(
-                sum(row.get("lost_path_units", 0) for row in case["demands"])
+            "path": Reading(None, reason="replay-loss")
+            if answer["result"]["kind"] == "replay"
+            else Reading(
+                sum(row["lost_path_units"] for row in case["demands"])
                 * Fraction(answer["q"]),
                 answer["rate_unit"],
             ),

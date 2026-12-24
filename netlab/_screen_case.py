@@ -46,7 +46,7 @@ from .results import (
     _takes_nothing,
     _without_capacity,
 )
-from .views import RunExplorer, _number, _unit_text
+from .views import RunExplorer, _number, _replay_loss, _unit_text
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -139,13 +139,22 @@ def _static_losses(
         for row in cases[0].get("demands", ())
         if _takes_nothing(study)
     }
+    replay = answer["result"]["kind"] == "replay"
+
+    def split(amounts: Mapping[str, Fraction]) -> Object:
+        return {
+            key: _replay_loss() if replay else _quantity(amounts[key], unit)
+            for key in ("lost_capacity", "lost_path")
+        }
+
     totals: dict[str, Fraction] = defaultdict(Fraction)
     losses = []
     for row in case["demands"]:
         name = row["demand"]
         amounts = {
-            field: row.get(f"{field}_units", 0) * quantum
+            field: row[f"{field}_units"] * quantum
             for field in ("offered", "delivered", "lost_capacity", "lost_path")
+            if not replay or field in ("offered", "delivered")
         }
         lost = amounts["offered"] - amounts["delivered"]
         for field, amount in amounts.items():
@@ -158,7 +167,7 @@ def _static_losses(
                 ("lost_path", "no path"),
                 ("lost_capacity", "capacity"),
             )
-            if amounts[field]
+            if not replay and amounts[field]
         ]
         losses.append(
             (
@@ -171,8 +180,7 @@ def _static_losses(
                         healthy.get(name), unit, "healthy-delivery-unavailable"
                     ).view(),
                     actual_delivery=_quantity(amounts["delivered"], unit),
-                    lost_capacity=_quantity(amounts["lost_capacity"], unit),
-                    lost_path=_quantity(amounts["lost_path"], unit),
+                    **split(amounts),
                     lost=_quantity(lost, unit),
                     reason=" and ".join(reasons) or None,
                 ),
@@ -197,11 +205,10 @@ def _static_losses(
                 ("lost_path", "No path"),
                 ("lost_capacity", "Not enough capacity"),
             )
-            if totals[key]
+            if not replay and totals[key]
         ],
         lost=_quantity(lost, unit),
-        lost_capacity=_quantity(totals["lost_capacity"], unit),
-        lost_path=_quantity(totals["lost_path"], unit),
+        **split(totals),
     )
     return statement, [item[-1] for item in sorted(losses)], len(case["demands"])
 
