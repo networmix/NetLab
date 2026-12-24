@@ -972,10 +972,9 @@ def test_a_subtracted_pair_fails_the_same_shared_lines_for_each_cause(seed):
         cases = netlab_model.ask(built, "placed").studies[0].cases
         names = built.links.addresses
         failed = {
-            frozenset(cases.causes[i][j] for j in chosen): {
-                names[int(row)] for row in cases.links.targets_at(i)
-            }
-            - {"new"}
+            frozenset(
+                netlab_model.cause_labels(built, (cases.causes[i][j] for j in chosen))
+            ): {names[int(row)] for row in cases.links.targets_at(i)} - {"new"}
             for i, weights in enumerate(cases.cause_weights)
             for chosen, _ in weights
         }

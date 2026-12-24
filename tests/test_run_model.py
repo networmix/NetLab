@@ -47,7 +47,9 @@ def test_diamond_computed_and_kept_forwarding():
     assert _study(healthy).leaf_value("delivered", 0) == [10]
     for question, delivered, lost_path in ((cut, 10, 0), (stale, 5, 5)):
         study = _study(question)
-        assert study.cases.causes == ((), (("cut-bd", "bd"),))
+        assert tuple(
+            nm.cause_labels(record.model, picked) for picked in study.cases.causes
+        ) == ((), (("cut-bd", "bd"),))
         assert study.leaf_value("delivered", 0) == [10]
         assert study.leaf_value("delivered", 1) == [delivered]
         assert study.leaf_value("lost_path", 1) == [lost_path]

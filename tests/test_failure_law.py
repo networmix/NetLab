@@ -128,17 +128,20 @@ def stub_row():
     )
 
 
-def _cases(doc, policy, *, seed=None):
+def _request(doc, policy, *, seed=None):
     question = {"type": "placement", "demands": "d", "failures": ["mix"]}
     if seed is not None:
         question.update(iterations=400, seed=seed)
     doc = {**doc, "failures": {"mix": policy}, "questions": {"q": question}}
-    return model.ask(model.build_model(doc), "q").studies[0].cases
+    return model.ask(model.build_model(doc), "q")
 
 
-def _chance_by_cause(cases):
+def _chance_by_cause(request):
+    cases = request.studies[0].cases
     return {
-        tuple(element for _, element in causes): chance
+        tuple(
+            element for _, element in model.cause_labels(request.model, causes)
+        ): chance
         for causes, chance in zip(cases.causes, cases.chances, strict=True)
     }
 
@@ -191,7 +194,7 @@ def test_stub_exact_geography_and_failed_per_design_control(stub_row):
         ("M/cable",): Fraction(5, 101),
     }
     for design, healthy in (("router", Fraction(32, 101)), ("fabric", 0)):
-        result = _chance_by_cause(_cases(docs[design], policies[design].policy))
+        result = _chance_by_cause(_request(docs[design], policies[design].policy))
         assert {k: result[k] for k in geo} == geo
         assert result[()] == healthy
         devices = [
@@ -208,7 +211,7 @@ def test_stub_exact_geography_and_failed_per_design_control(stub_row):
         assert ports == [Fraction(1, 101)] * 8
 
     control = {"modes": policies["router"].policy["modes"][:-1]}
-    assert _chance_by_cause(_cases(docs["router"], control))[("s1",)] == Fraction(
+    assert _chance_by_cause(_request(docs["router"], control))[("s1",)] == Fraction(
         10, 69
     )
 
@@ -219,7 +222,8 @@ def test_stub_shared_draws(stub_row):
     docs, policies = stub_row
     expected = {"s2": (103, 0), "s1": (42, 4), "M/cable": (19, 17)}
     for design, result in policies.items():
-        cases = _cases(docs[design], result.policy, seed=11)
+        request = _request(docs[design], result.policy, seed=11)
+        cases = request.studies[0].cases
         observed = {}
         ports = 0
         for causes, count, trace in zip(
@@ -227,7 +231,7 @@ def test_stub_shared_draws(stub_row):
         ):
             if len(causes) != 1:
                 continue
-            _, element = causes[0]
+            ((_, element),) = model.cause_labels(request.model, causes)
             if element in expected:
                 observed[element] = (count, trace[0])
             if element.startswith("M/cable/"):
@@ -274,12 +278,12 @@ def test_short_and_empty_pool_witness():
         {"weight": 0, "failures": []},
         {"weight": 10, "failures": []},
     ]
-    assert _chance_by_cause(_cases(docs["small"], result.policy)) == {
+    assert _chance_by_cause(_request(docs["small"], result.policy)) == {
         ("bd",): Fraction(3, 10),
         ("ac",): Fraction(6, 10),
         (): Fraction(1, 10),
     }
-    assert _chance_by_cause(_cases(docs["small"], {"modes": written[:-1]})) == {
+    assert _chance_by_cause(_request(docs["small"], {"modes": written[:-1]})) == {
         ("bd",): Fraction(1, 3),
         ("ac",): Fraction(2, 3),
         (): 0,
@@ -294,7 +298,7 @@ def test_short_and_empty_pool_witness():
     )["short"]
     assert short.modes[0] == ModeRecord("short", 3, 6, 3)
     assert short.policy["modes"][0]["failures"] == [{**selection, "any": 3}]
-    assert _chance_by_cause(_cases(_diamond(), short.policy)) == {
+    assert _chance_by_cause(_request(_diamond(), short.policy)) == {
         ("ab", "ac", "bd"): 1,
         (): 0,
     }
@@ -330,7 +334,7 @@ def test_one_design_and_zero_remainder():
         ]
     }
     assert _chance_by_cause(
-        _cases(doc, yaml.safe_load(yaml.safe_dump(result.policy)))
+        _request(doc, yaml.safe_load(yaml.safe_dump(result.policy)))
     ) == {("ab",): 1, (): 0}
 
 
@@ -342,7 +346,7 @@ def test_entirely_empty_design_uses_common_remainder():
     result = _policies(docs, modes, rates)["empty"]
     assert result.common_total == 10
     assert result.modes == (ModeRecord("third", 0, 0, 0), ModeRecord(None, 0, 10, 0))
-    assert _chance_by_cause(_cases(docs["empty"], result.policy)) == {(): 1}
+    assert _chance_by_cause(_request(docs["empty"], result.policy)) == {(): 1}
     with pytest.raises(
         ValueError, match="^A failure law needs a positive common total$"
     ):
@@ -364,7 +368,7 @@ def test_rate_and_repair_time_use_exact_decimal_values():
         ModeRecord("b", 1, Fraction(3, 50), 1),
         ModeRecord(None, 0, 0, 0),
     )
-    assert _chance_by_cause(_cases(doc, result.policy)) == {
+    assert _chance_by_cause(_request(doc, result.policy)) == {
         ("ab",): Fraction(1, 4),
         ("bd",): Fraction(3, 4),
         (): 0,
@@ -447,7 +451,7 @@ def test_nonempty_zero_rate_keeps_its_pool_and_zero_weight():
     assert result.common_total == 7
     assert result.modes[0] == ModeRecord("a", 1, 0, 1)
     assert result.policy["modes"][0] == {"weight": 0, "failures": [modes["a"]]}
-    assert _chance_by_cause(_cases(doc, result.policy)) == {("bd",): 1, (): 0}
+    assert _chance_by_cause(_request(doc, result.policy)) == {("bd",): 1, (): 0}
 
 
 def test_zero_length_segment_has_no_share():
@@ -458,13 +462,13 @@ def test_zero_length_segment_has_no_share():
     rates = {"segment": _STUB_RATES["segment"]}
     result = _policies({"router": doc}, modes, rates)["router"]
     assert result.modes[0] == ModeRecord("segment", 2, 30, 1)
-    assert _chance_by_cause(_cases(doc, result.policy)) == {("s2",): 1, (): 0}
+    assert _chance_by_cause(_request(doc, result.policy)) == {("s2",): 1, (): 0}
 
     doc["physical"]["s2"]["length"] = 0
     result = _policies({"zero": doc, "router": _stub(False)}, modes, rates)["zero"]
     assert result.modes[0] == ModeRecord("segment", 2, 0, 0)
     assert result.policy["modes"][0] == {"weight": 0, "failures": []}
-    assert _chance_by_cause(_cases(doc, result.policy)) == {(): 1}
+    assert _chance_by_cause(_request(doc, result.policy)) == {(): 1}
 
 
 def test_length_weights_use_the_model_length_unit():
@@ -485,7 +489,7 @@ def test_length_weights_use_the_model_length_unit():
     assert by_km.modes[0] == by_m.modes[0] == ModeRecord("segment", 2, 40, 1)
     assert (by_km.policy, by_km.common_total) == (by_m.policy, 45)
     for doc, result in ((km, by_km), (metres, by_m)):
-        assert _chance_by_cause(_cases(doc, result.policy)) == {
+        assert _chance_by_cause(_request(doc, result.policy)) == {
             ("s1",): Fraction(2, 9),
             ("s2",): Fraction(2, 3),
             ("M/cable",): Fraction(1, 9),
@@ -515,7 +519,7 @@ def test_repair_times_in_days_and_hours_have_same_chances():
         result = _policies({"one": doc}, modes, dict.fromkeys(modes, rate))["one"]
         assert result.common_total == Fraction(3, 500)
         assert [mode.weight for mode in result.modes] == [Fraction(3, 1000)] * 2 + [0]
-        assert _chance_by_cause(_cases(doc, result.policy)) == {
+        assert _chance_by_cause(_request(doc, result.policy)) == {
             ("ab",): Fraction(1, 2),
             ("bd",): Fraction(1, 2),
             (): 0,
@@ -597,7 +601,7 @@ def test_exact_thirds_use_integer_model_weights():
     assert result.multiplier == 3
     assert [mode.weight for mode in result.modes] == [Fraction(1, 3), 1, 0]
     assert [mode["weight"] for mode in result.policy["modes"]] == [1, 3, 0]
-    assert _chance_by_cause(_cases(doc, result.policy)) == {
+    assert _chance_by_cause(_request(doc, result.policy)) == {
         ("ab",): Fraction(1, 4),
         ("bd",): Fraction(3, 4),
         (): 0,
@@ -629,7 +633,7 @@ def test_one_exact_multiplier_includes_the_second_designs_remainder():
         assert [m["weight"] for m in result[design].policy["modes"]] == weights
         assert all(type(m["weight"]) is int for m in result[design].policy["modes"])
     assert result["second"].modes[-1] == ModeRecord(None, 0, Fraction(1, 2), 0)
-    assert _chance_by_cause(_cases(docs["second"], result["second"].policy)) == {
+    assert _chance_by_cause(_request(docs["second"], result["second"].policy)) == {
         ("cd",): Fraction(1, 2),
         (): Fraction(1, 2),
     }
@@ -651,7 +655,7 @@ def test_decimal_road_rate_builds_at_the_exact_scale():
     assert result.multiplier == unit
     assert result.modes[0].weight == Fraction(3 * s1, unit)
     assert result.common_total == Fraction(unit + 3 * s1, unit)
-    assert _chance_by_cause(_cases(doc, result.policy)) == {
+    assert _chance_by_cause(_request(doc, result.policy)) == {
         ("s1",): Fraction(s1, unit + 3 * s1),
         ("s2",): Fraction(2 * s1, unit + 3 * s1),
         ("M/cable",): Fraction(unit, unit + 3 * s1),
