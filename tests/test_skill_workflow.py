@@ -231,6 +231,8 @@ def test_reopened_study(project):
                 "bac.bw_at_100": _paired(0, 0),
             },
             "claims": {},
+            # Every design offers 80 Gb/s with nothing failed.
+            "offered_load": "same_total",
         },
         {
             "baseline": "shared",
@@ -241,6 +243,7 @@ def test_reopened_study(project):
                 "bac.bw_at_100": _paired(0, 1),
             },
             "claims": {"gain": USABLE},
+            "offered_load": "same_total",
         },
     ]
     areas = {
