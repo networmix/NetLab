@@ -759,6 +759,7 @@ class Workspace:
                     case_check()
                 job = self._job
             key = None
+            opening = False
             try:
                 with self._changed:
                     self._check_run_grant(project, job)
@@ -2238,6 +2239,7 @@ class Workspace:
         artifact = None
         try:
             artifact = project.artifact(path)
+            return artifact
         except WorkspaceError as error:
             updated = error.for_file(project.path.joinpath(*path))
             if updated is error:
@@ -2247,7 +2249,6 @@ class Workspace:
             for key in tuple(self._run_sessions):
                 if key[0] is project and key[1].relative == path and key[1] != artifact:
                     self._close_run_reader(key)
-        return artifact
 
     def _check_artifact(
         self, project: ProjectFiles, artifact: Artifact, *, run: bool = False
