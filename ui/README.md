@@ -207,7 +207,8 @@ for each variant the share of draws that lose traffic, the share of the volume l
 what 90% of the draws deliver of their demand and how often each limit of the
 question is broken. The study settings add intervals with `significance` and other
 levels with `bw_levels`. Choose a priority to see its traffic alone, with the limits
-that cover it.
+that cover it. The curve and the kinds of failure below stay those of all demands,
+and their headings say so.
 
 If a question asks for the maximum scale, **Bottleneck** under the variants says
 what holds the network with no failure. Rows that one boundary holds stand

@@ -1561,6 +1561,10 @@ def study_view(
     else:
         op = OPPOSITE[threshold.operator]
         past_label = Limit(threshold.metric, op, threshold.value, threshold.unit).label
+    draw_losses = losses_block(study, selection, axis)
+    # Beside a choice of the priority, the curve and the failures stay those of all.
+    split = draw_losses is not None and len(draw_losses["priorities"]) > 1
+    traffic = ", all demands" if split else ""
     cost_selection = dict(
         selection, cost_metric="power" if metric == "power" else "capex"
     )
@@ -1660,12 +1664,12 @@ def study_view(
         variants=list(variants.values()),
         distribution=dict(
             metric=metric,
-            label=_METRIC_NOTES[metric],
+            label=_METRIC_NOTES[metric] + traffic,
             display=DISPLAY.get(metric, "number"),
             curve="at_or_above" if metric in {"delivery", "scale"} else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
-            past={"label": past_label},
+            past={"label": past_label + traffic},
             series=distribution,
             basis="run" if timed else "case",
         )
@@ -1677,6 +1681,6 @@ def study_view(
         claims=claims,
         load_comparison=load_comparison,
         bottleneck=bottleneck_view(study, selection, axis),
-        draw_losses=losses_block(study, selection, axis),
+        draw_losses=draw_losses,
         extra_capacity=capacity_view(study, selection, axis, pair),
     )

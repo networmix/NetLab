@@ -470,8 +470,26 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
     study = ScreenStudy.from_summaries(
         summaries, report={**report, "coordinates": coordinates}
     )
-    block = study_view(study, selection={})["draw_losses"]
+    view = study_view(study, selection={})
+    block = view["draw_losses"]
     assert block["priorities"] == [None, 0, 1]
+    # The curve and the failures are not split by priority, so they say whose loss it is.
+    distribution = view["distribution"]
+    assert distribution["past"]["label"] == "Draws losing traffic, all demands"
+    assert (
+        distribution["label"] == "Delivery as a share of offered traffic, all demands"
+    )
+    pooled = {
+        item["variant"]: Fraction(item["past"]["share"]["exact"])
+        for item in distribution["series"]
+        if item["seed"] is None
+    }
+    for row in block["rows"]:
+        shares = {
+            item["priority"]: Fraction(item["cells"]["losing"]["value"]["exact"])
+            for item in row["classes"]
+        }
+        assert shares[0] < shares[None] == pooled[row["variant"]]
     assert block["limits"] == [
         {"text": "max_loss_ratio 10% for gold", "priorities": [None, 0]},
         {"text": "max_loss_ratio 50% for bulk", "priorities": [None, 1]},
