@@ -585,9 +585,8 @@ def test_a_group_with_other_members_is_another_law():
     group = law("upper", "direct")
     assert law_difference(group, law("direct", "upper")) is None
     for other in (law("upper", "lower"), law("upper", "direct", facet=False)):
-        assert (
-            law_difference(group, other) == "the groups of the failed elements differ"
-        )
+        reason = "other elements fail together with the failed ones"
+        assert law_difference(group, other) == reason
     # A group that no failed element is in is not in the law, nor one that stays.
     assert law_difference(law("lower"), law("direct")) is None
     still = [law("upper", name, expand=False) for name in ("lower", "direct")]
@@ -728,6 +727,70 @@ def test_the_segments_of_a_chain_are_in_the_law_and_what_it_holds_is_not():
     chain = law(["cut"])
     assert law_difference(chain, law(["cut"], ["port1", "port2"])) is None
     assert law_difference(chain, law(["other"]))
+
+
+def _road(capex, carriers, picks="road/s1", chain=("road",)):
+    """The line of the demand over a chain, and a road that holds carriers."""
+    document = _cut("another route", capex, True)
+    document["physical"] = {
+        "west": {},
+        "east": {},
+        "road": {"ends": ["west", "east"], "physical": dict.fromkeys(carriers, {})},
+        "rail": {"ends": ["west", "east"]},
+        "duct": {"segments": list(chain)},
+    }
+    document["network"]["links"]["main"]["via"] = "duct"
+    modes = [{"weight": 1, "failures": [{"physical": picks, "any": "all"}]}]
+    document["failures"]["cuts"] = {"modes": modes}
+    return document
+
+
+def test_a_second_carrier_that_keeps_the_road_up_is_another_law(tmp_path):
+    # The road falls with its only carrier. With two of them it stays, and so does
+    # the line: 10 more for 30 would be a price of 3 for another failure.
+    documents = _road(100, ["s1"]), _road(130, ["s1", "s2"])
+    assert [_failed_lines(document) for document in documents] == [("main",), ()]
+    pair = _added(tmp_path, *documents)
+    for field in (PRICE, "added_mean_delivery"):
+        assert pair[field]["status"] == "not comparable"
+        assert "fail together" in pair[field]["reason"]
+
+
+def test_what_two_carriers_fail_together_is_in_the_law():
+    # Neither carrier fails the road alone. Both do, and the chain over it.
+    both = ["road/s1", "road/s2"]
+    chained = _road(100, ["s1", "s2"], both)
+    apart = _road(100, ["s1", "s2"], both, ["rail"])
+    third = _road(100, ["s1", "s2", "s3"], both)
+    found = [_failed_lines(document) for document in (chained, apart, third)]
+    assert found == [("main",), (), ()]
+    for other in (apart, third):
+        assert law_difference(_read(chained), _read(other))
+    # A carrier in a conduit that no failure reaches is the design.
+    free = _road(100, ["s1", "s2"], both)
+    free["physical"]["rail"]["physical"] = {"s9": {}}
+    assert law_difference(_read(chained), _read(free)) is None
+
+
+@pytest.mark.parametrize("picks", [["west/x", "road/s1"], ["west/x"]])
+def test_a_cable_that_ends_in_another_place_is_another_law(tmp_path, picks):
+    # The road falls if the failed place ends the carriers that do not fail by
+    # themselves. The lines and the devices stay where they are.
+    def design(capex, places):
+        document = _road(capex, places, picks)
+        document["physical"]["west"] = {"physical": {"x": {}, "y": {}}}
+        for name, place in places.items():
+            ends = [f"/west/{place}", "/east"]
+            document["physical"]["road"]["physical"][name] = {"ends": ends}
+        return document
+
+    first = {"s1": "y", "s2": "x"} if len(picks) == 2 else {"s1": "x"}
+    other = {"s1": "x", "s2": "y"} if len(picks) == 2 else {"s1": "y"}
+    documents = design(100, first), design(130, other)
+    assert [_failed_lines(document) for document in documents] == [("main",), ()]
+    pair = _added(tmp_path, *documents)
+    for field in (PRICE, "added_mean_delivery"):
+        assert "fail together" in pair[field]["reason"]
 
 
 @pytest.mark.parametrize("seed", range(100))

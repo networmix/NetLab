@@ -2274,9 +2274,11 @@ class Workspace:
                 raise _unknown("job")
             if after is not None:
                 self._progress.wait_for(
-                    lambda: self._closing.is_set()
-                    or job.revision > after
-                    or job.status in _TERMINAL,
+                    lambda: (
+                        self._closing.is_set()
+                        or job.revision > after
+                        or job.status in _TERMINAL
+                    ),
                     timeout=min(max(timeout, 0), 15),
                 )
                 if job.revision <= after:
