@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Maintenance, health and automation in a time run**. `TimeRun.plans`, `tasks`
+  and `health` give what each plan finished, the phases of each task, when each
+  group broke its health policy and which bound, when automation drained it, and
+  what work and drains waited for. The answer's text, `--json` and
+  `timeline_view` say the same. A `disputed` run names the instant and the
+  members. The Case screen draws lost traffic, health, drains and work on one
+  time axis.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The
@@ -41,6 +48,10 @@
 
 ### Changed
 
+- **Maintenance gates look ahead**. A gate asks its questions on each state from
+  the start of the task to its return, and a blocking check has the instant `at`
+  of the state. Plans write `phases` and a list of names in `gate`. The fields
+  `drain` and `limits` of a plan and `mitigation_time` are gone.
 - **Study with several matching questions**. The refusal `Select one placement
   question from [...]` names the field to write, `study: {placement: ...}`. The
   same holds for the other kinds of question.

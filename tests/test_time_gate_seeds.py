@@ -73,8 +73,8 @@ def test_documented_outage(tmp_path, documented_time_run):
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
     ]
-    block, loads, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
-    for name, source in (("outage", block), ("loads", loads)):
+    block, loads, waits, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    for name, source in (("outage", block), ("loads", loads), ("waits", waits)):
         script = tmp_path / f"{name}.py"
         script.write_text(source, encoding="utf-8")
         result = subprocess.run(
@@ -85,6 +85,8 @@ def test_documented_outage(tmp_path, documented_time_run):
             timeout=60,
         )
         assert result.returncode == 0, result.stderr
+    # The last script prints the waits of one task as the page shows them.
+    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[3]
     result = subprocess.run(
         [
             sys.executable,
@@ -162,14 +164,14 @@ def test_e10_rechecks_on_the_proposed_state():
         assert event["instant"] == 0
         assert event["reason"]["kind"] == "gate"
         (check,) = event["reason"]["checks"]
-        assert check["question"] == "operating/one-more"
+        assert (check["question"], check["at"]) == ("operating/one-more", 0)
         assert check["violations"] == tuple(
             {
                 "state": (("upgrade", "nodes", "B"), ("upgrade", "nodes", candidate)),
                 "study": "one-link",
                 "case": index,
                 "bound": "max_loss",
-                "demands": "gold",
+                "key": 0,
                 "value": 8,
                 "limit": 0,
             }
@@ -202,6 +204,30 @@ def test_gate_includes_an_outage_before_any_task():
     assert study.value("lost", 0) == 0
 
 
+def test_gate_asks_about_the_later_phases_of_a_task():
+    # Only B leads to D until C-D is repaired at 30. A soft drain keeps B in use,
+    # and the hard one 20 later would lose all 8. So B may start at 30.
+    doc = yaml.safe_load(UPGRADE.read_text())
+    doc["domains"]["net"]["drain"]["soft"] = {"metric": 100}
+    doc["failures"]["ed"] = {"links": "E-D"}
+    del doc["questions"]["operating"]["questions"]["one-more"]["failures"]
+    doc["maintenance"]["upgrade"].update(
+        select={"nodes": "B"},
+        phases=[{"drain": "soft"}, {"after": 20, "drain": "hard"}],
+    )
+    doc["questions"]["timed"]["outages"] = [
+        {"failures": "cd", "start": 0, "end": 30},
+        {"failures": "ed", "start": 0, "end": 200},
+    ]
+    study = _time_study(nm.build_model(doc))
+    events = study.runs[0].events
+    (check,) = _first_wait(events, "B")["reason"]["checks"]
+    assert check["at"] == 20
+    assert [violation["value"] for violation in check["violations"]] == [8]
+    assert _tasks(events, "task_start") == [("B", 30)]
+    assert study.value("lost", 0) == 0
+
+
 def _screen_run(run):
     study = ScreenStudy.from_runs([run])
     (observation,) = study.rows[0].observations
@@ -228,7 +254,8 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
         f"Maintenance ends for upgrade on {node}" for node in ("B", "C", "E")
     ]
     assert any(
-        event["text"] == "Maintenance waits for upgrade on C" for event in events
+        event["text"] == "Maintenance waits for upgrade on C: gate operating/one-more"
+        for event in events
     )
     details = case["statement"]["details"]
     assert (
@@ -268,6 +295,7 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
         "places": (
             ("questions", "operating", "questions", "one-more", "forwarding", "table"),
         ),
+        "at": 10,
     }
     job = ModelJob(
         "refused", source, tmp_path / "refused.run.json", names="timed", workers=1
@@ -309,8 +337,8 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-@pytest.mark.parametrize(("command", "output"), [(1, 1), (4, 2)])
-def test_documented_loss_places(documented_time_run, command, output):
+@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (5, 4)])
+def test_documented_answers(documented_time_run, command, output):
     text, example, _ = documented_time_run
     result = example(command)
     assert result.returncode == 0, result.stderr
@@ -359,7 +387,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     for attempt in range(2):
         if attempt:
             out.rename(tmp_path / "previous")
-        command = example(3)
+        command = example(4)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
             "drawn_time__seed3 seed=3",

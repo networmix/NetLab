@@ -1,20 +1,50 @@
 """Time evidence shown in Case, using the checked run's events and observations."""
 
-from collections.abc import Mapping
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._screen_data import Object
+from ._screen_study import _quantity
 from ._view_summary import _element_text, _instant_text, tunnel_texts
+from ._view_work import (
+    dispute_text,
+    member_text,
+    reading_text,
+    reason_text,
+    target_text,
+)
 from .results import TimeRun
 from .views import _number, _time_reason, _unit_text, json_value
 
+if TYPE_CHECKING:
+    from netlab_model import Model
+
+    from ._time_work import GroupHealth, TaskWork
+    from .results import Quantity
+
+_Phase = Callable[[str, str, int], str]
+"""The action of a phase, by its section, the name of its record and its number."""
+
+_ROWS = 200
+"""The most elements with a track of their own."""
 _TASK_EVENTS = {
     "task_start": "Maintenance starts",
+    "task_phase": "Maintenance phase",
     "task_wait": "Maintenance waits",
+    "task_return": "Maintenance returns to the queue",
     "task_end": "Maintenance ends",
     "task_never_started": "Maintenance did not start",
     "task_still_running": "Maintenance still running",
+}
+_HEALTH_EVENTS = {
+    "health_broken": "Health breaks",
+    "health_restored": "Health returns",
+    "health_wait": "Drain waits",
+    "health_phase": "Drain phase",
+    "health_end": "Drain ends",
 }
 _FAILURE_EVENTS = {
     "outage_start": "Outage starts",
@@ -30,12 +60,12 @@ _BOUNDS = {
 
 
 def _gate_details(
-    reason: Any, rate_unit: str, decision: str, task: str = ""
+    reason: Any, rate_unit: str, time_unit: str, decision: str, task: str = ""
 ) -> list[str]:
     if not isinstance(reason, Mapping) or reason.get("kind") != "gate":
         return []
     details = []
-    for check in _time_reason(reason, rate_unit)["checks"]:
+    for check in _time_reason(reason, rate_unit, time_unit)["checks"]:
         target = f" for {task}" if task else ""
         lead = f"Maintenance gate {check['question']} {decision}{target}"
         if check.get("message"):
@@ -53,16 +83,46 @@ def _gate_details(
     return list(dict.fromkeys(details))
 
 
-def _task_text(event: Mapping[str, Any]) -> str:
-    name, _, target = event["element"]["task"]
-    where = _element_text(target) if isinstance(target, dict) else target
-    return f"{name} on {where}"
+def phase_reader(model: Model) -> _Phase:
+    """Read what each phase of a plan or a policy does, as its author wrote it."""
+
+    def action(section: str, name: str, phase: int) -> str:
+        table = getattr(model, section)
+        written = table.effective_at("phases", int(table.rows((name,))[0]))[0][phase]
+        return next(
+            f"{key}: {written[key]}" for key in ("effect", "drain") if key in written
+        )
+
+    return action
 
 
-def _event_text(event: Mapping[str, Any]) -> str | None:
+def _reason_text(reason: Mapping[str, Any]) -> str:
+    return " ".join(filter(None, (reason_text(reason), reading_text(reason))))
+
+
+def _work_text(event: Mapping[str, Any], action: _Phase) -> str:
     kind = event["kind"]
-    if kind in _TASK_EVENTS:
-        return f"{_TASK_EVENTS[kind]} for {_task_text(event)}"
+    is_task = kind in _TASK_EVENTS
+    member = event["element"]["task" if is_task else "group"]
+    text = f"{(_TASK_EVENTS | _HEALTH_EVENTS)[kind]} for {member_text(member)}"
+    if "reason" in event:
+        return f"{text}: {_reason_text(event['reason'])}"
+    if "phase" in event:
+        section = "maintenance" if is_task else "health"
+        return f"{text}: {action(section, member[0], event['phase'])}"
+    if "breaches" in event and kind == "health_broken":
+        return f"{text}: {_breaches_text(event['breaches'])}"
+    return text
+
+
+def _breaches_text(breaches: Iterable[Mapping[str, Any]]) -> str:
+    return ", ".join("{bound} {value} of {limit}".format_map(row) for row in breaches)
+
+
+def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
+    kind = event["kind"]
+    if kind in _TASK_EVENTS or kind in _HEALTH_EVENTS:
+        return _work_text(event, action)
     if kind in _FAILURE_EVENTS:
         cause = (
             event.get("cause", {}).get("cause", {})
@@ -84,17 +144,154 @@ def _event_text(event: Mapping[str, Any]) -> str | None:
     return None
 
 
-def timeline_facts(run: TimeRun) -> tuple[list[Object], list[str]]:
+def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
+    """Write the bounds of an interval exactly, as fractions if decimals cannot."""
+    first, last = (
+        str(value) if (text := _number(value)).startswith("about ") else text
+        for value in (start, stop)
+    )
+    return f"[{first}, {last}) {unit}"
+
+
+def _bar(
+    kind: str, interval: tuple[Quantity, Quantity], text: str, **more: object
+) -> Object:
+    start, stop = interval
+    return dict(
+        kind=kind,
+        start=_quantity(start.amount, str(start.unit)),
+        stop=_quantity(stop.amount, str(stop.unit)),
+        period=_period_text(start.amount, stop.amount, str(start.unit)),
+        text=text,
+        **more,
+    )
+
+
+def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
+    name = member_text((task.plan, task.kind, task.target))
+    bars = [
+        _bar("wait", wait.interval, f"{name} waits: {_reason_text(wait.reason)}")
+        for wait in task.waits
+    ]
+    for span in task.phases:
+        text = action("maintenance", task.plan, span.phase)
+        kind = "down" if text == "effect: down" else "work"
+        bars.append(_bar(kind, span.interval, f"{name}, {text}"))
+    return bars
+
+
+def _group_bars(group: GroupHealth, action: _Phase) -> list[Object]:
+    name = member_text((group.policy, group.kind, group.target))
+    return [
+        *(
+            _bar(
+                "unhealthy",
+                span.interval,
+                f"{name}, unhealthy: "
+                + ", ".join(f"{b.bound} {b.value} of {b.limit}" for b in span.breaches),
+            )
+            for span in group.unhealthy
+        ),
+        *(
+            _bar("held", wait.interval, f"{name} waits: {_reason_text(wait.reason)}")
+            for wait in group.waits
+        ),
+        *(
+            _bar(
+                "drained",
+                span.interval,
+                f"{name}, {action('health', group.policy, span.phase)}",
+            )
+            for span in group.drains
+        ),
+    ]
+
+
+def time_tracks(
+    run: TimeRun, action: _Phase, losing: Iterable[tuple[Fraction, Fraction]]
+) -> Object | None:
+    """Put each element's health, drains and work on one axis with the losses.
+
+    ``segments`` splits the covered time. In a ``quiet`` one no traffic is lost,
+    nothing is unhealthy or drained and no work runs, so a drawing may shorten it.
+    """
+    rows: dict[tuple[str, str], list[Object]] = {}
+    for group in run.health or ():
+        if bars := _group_bars(group, action):
+            rows.setdefault((group.kind, target_text(group.target)), []).extend(bars)
+    for task in run.tasks or ():
+        if bars := _task_bars(task, action):
+            rows.setdefault((task.kind, target_text(task.target)), []).extend(bars)
+    if not rows:
+        return None
+
+    def bounds(bar: Object) -> tuple[Fraction, Fraction]:
+        return Fraction(bar["start"]["exact"]), Fraction(bar["stop"]["exact"])
+
+    def first(bars: list[Object]) -> Fraction:
+        # An element that only waited goes last.
+        busy = [bounds(bar)[0] for bar in bars if bar["kind"] not in ("wait", "held")]
+        return min(busy, default=run.horizon.amount)
+
+    ordered = sorted(rows.items(), key=lambda row: first(row[1]))
+    active = sorted(
+        [
+            *losing,
+            *(
+                bounds(bar)
+                for bars in rows.values()
+                for bar in bars
+                if bar["kind"] != "wait"
+            ),
+        ]
+    )
+    segments: list[tuple[Fraction, Fraction, bool]] = []
+    reached, end = (at.amount for at in run.covered)
+    for start, stop in active:
+        if start > reached:
+            segments.append((reached, start, True))
+            reached = start
+        if stop > reached:
+            if segments and not segments[-1][2]:
+                segments[-1] = (segments[-1][0], stop, False)
+            else:
+                segments.append((reached, stop, False))
+            reached = stop
+    if end > reached:
+        segments.append((reached, end, True))
+    unit = run.time_unit
+    return dict(
+        segments=[
+            dict(
+                start=_quantity(start, unit),
+                stop=_quantity(stop, unit),
+                period=_period_text(start, stop, unit),
+                quiet=quiet,
+            )
+            for start, stop, quiet in segments
+        ],
+        rows=[dict(name=name, bars=bars) for (_, name), bars in ordered[:_ROWS]],
+        rows_omitted=len(ordered[_ROWS:]),
+    )
+
+
+def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str]]:
     """Project dated events and the run-level explanations from recorded facts."""
-    details = _gate_details(run.reason, run.rate_unit, "refused")
+    details = _gate_details(run.reason, run.rate_unit, run.time_unit, "refused")
+    if (dispute := dispute_text(run)) is not None:
+        details.append(dispute)
     events = []
     for event in run.events:
-        text = _event_text(event)
+        text = _event_text(event, action)
         if text is None:
             continue
         if event["kind"] == "task_wait":
             gate = _gate_details(
-                event.get("reason"), run.rate_unit, "held", _task_text(event)
+                event.get("reason"),
+                run.rate_unit,
+                run.time_unit,
+                "held",
+                member_text(event["element"]["task"]),
             )
             details.extend(gate)
         events.append(

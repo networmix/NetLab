@@ -22,6 +22,7 @@ from .results import (
 if TYPE_CHECKING:
     from netlab_model import (
         Answer,
+        EffectiveTimeCase,
         GateRefusal,
         GateResult,
         GateViolations,
@@ -36,6 +37,19 @@ if TYPE_CHECKING:
     from netlab_sim.frontend import ControllerRequest, GateRequest
     from netlab_sim.frontend import Outputs as TimeOutputs
     from ngraph import Outputs
+
+
+def _state_key(case: EffectiveTimeCase) -> tuple:
+    """What decides a state: its faults, and the phase of each task and reaction.
+
+    Equal consequences are not enough. A cut rail can leave every link up and
+    still decide what the next cut takes down.
+    """
+    return (
+        tuple((fault.causes, fault.expand_groups) for fault in case.causes),
+        tuple((task.identity, phase) for task, phase in case.tasks),
+        tuple((group.identity, phase) for group, phase in case.reactions),
+    )
 
 
 def _make_gate(
@@ -54,22 +68,30 @@ def _make_gate(
     )
     from ngraph.frontend import run
 
+    # A forecast passes the same states again for each candidate and each start.
+    asked: dict[tuple, GateViolations | GateRefusal | None] = {}
+
+    def check(
+        name: str, case: EffectiveTimeCase
+    ) -> GateViolations | GateRefusal | None:
+        try:
+            request = ask(model, name, answers=answers, results=results, base=case)
+            answer = attach(model, request, run(request, workers=workers))
+        except Refused as error:
+            return gate_refusal_reason(name, error)
+        return gate_violations(answer) if answer.verdict == "violated" else None
+
     def gate(call: GateRequest) -> GateResult:
+        """Give each blocking question with the first forecast state it blocks."""
         checks: list[GateViolations | GateRefusal] = []
         for name in call.questions:
-            try:
-                request = ask(
-                    model,
-                    name,
-                    answers=answers,
-                    results=results,
-                    base=call.candidate_case,
-                )
-                answer = attach(model, request, run(request, workers=workers))
-                if answer.verdict == "violated":
-                    checks.append(gate_violations(answer))
-            except Refused as error:
-                checks.append(gate_refusal_reason(name, error))
+            for at, case in call.states:
+                key = (name, *_state_key(case))
+                if key not in asked:
+                    asked[key] = check(name, case)
+                if (found := asked[key]) is not None:
+                    checks.append(cast("GateViolations", {**found, "at": at}))
+                    break
         return tuple(checks)
 
     return gate

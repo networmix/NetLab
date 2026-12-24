@@ -37,7 +37,9 @@ def answered(name, changes, **options):
 
 
 def line(name, changes):
-    (text,) = answer_text(answered(name, changes), "timed")
+    text, *work = answer_text(answered(name, changes), "timed")
+    # Only this model has maintenance, which the lines below the loss describe.
+    assert bool(work) == (name == "gated_upgrade")
     return text.partition(" [draw seeds: ")[0]
 
 

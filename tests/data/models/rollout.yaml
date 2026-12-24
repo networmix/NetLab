@@ -1,0 +1,50 @@
+units: {time: s, resolution: 1}
+network:
+  nodes:
+    A: {}
+    D: {}
+    S: {count: 4}
+  links:
+    in: {ends: [A, S], capacity: 10}
+    out: {ends: [S, D], capacity: 10}
+rules:
+  - {nodes: '**', set: {detection_time: 0, fib_update_time: 0}}
+  - {nodes: 'S[$k]', expand: {vars: [{k: [1, 2, 3, 4]}]}, set: {attrs: {turn: $k}}}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+    drain: {soft: {metric: 100}}
+  spines: {nodes: S, max_unavailable: {nodes: 1, counts: [maintenance, health]}}
+health:
+  silent:
+    nodes: S
+    require: {min_passing: 100%}
+    counts: [failures]
+    for: 60
+    hold: 600
+    respect_limits: spines
+    order: [attrs.turn]
+    phases: [{drain: soft}]
+maintenance:
+  os:
+    select: {nodes: S}
+    order: [attrs.turn]
+    duration: 1200
+    phases: [{drain: soft}, {after: 300, effect: down}, {after: 1080, drain: soft}]
+    windows: [{start: 0, end: 4800, period: 86400}]
+    gate: [operating]
+demands:
+  gold: {source: A, destination: D, rate: 18}
+failures:
+  one-more: {nodes: S, any: 1}
+  dark: {nodes: 'S[3]', effect: drop}
+questions:
+  operating: {questions: {n-1: {type: placement, demands: gold, failures: one-more, max_loss: 0}}}
+  nights:
+    type: loss_over_time
+    demands: gold
+    horizon: 172800
+    maintenance: [os]
+    outages: [{failures: dark, start: 1800, end: 5400}]

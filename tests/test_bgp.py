@@ -26,12 +26,16 @@ def test_static_questions_that_need_bgp_routes_are_refused():
     document["domains"]["dc"]["drain"] = {"soft": {"as_path_prepend": 1}}
     work = {
         "select": {"nodes": "spine[1]"},
-        "drain": "soft",
+        "phases": [{"drain": "soft"}],
         "duration": 9,
         "order": [],
     }
-    document["maintenance"] = {"work": work | {"gate": "gate"}}
-    fits = {"type": "placement", "demands": "web", "max_loss": {"web": 0}}
+    document["maintenance"] = {"work": work | {"gate": ["gate"]}}
+    fits = {
+        "type": "placement",
+        "demands": "web",
+        "max_loss": [{"demands": "web", "limit": 0}],
+    }
     ends = {"source": "leaf[65002]", "destination": "leaf[65001]"}
     timed = {"type": "loss_over_time", "demands": "web", "horizon": 99}
     document["questions"] = {

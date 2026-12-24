@@ -33,7 +33,7 @@ def records(tmp_path_factory):
     maintained["network"]["links"]["cd"]["capacity"] = 5
     maintained["demands"]["extra"] = {**maintained["demands"]["d"], "rate": 2}
     maintained["maintenance"] = {
-        "service": {"select": {"nodes": ["B", "C"]}, "drain": "hard"}
+        "service": {"select": {"nodes": ["B", "C"]}, "phases": [{"drain": "hard"}]}
     }
     maintained["questions"]["maintained"] = {
         "type": "placement",

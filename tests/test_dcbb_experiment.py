@@ -399,7 +399,9 @@ def test_report_needs_placement_in_addition_to_the_healthy_scale(runs, tmp_path)
 def _under_maintenance(document):
     # Draining bb-a1 leaves its plane's other wire: every study still delivers.
     document["domains"]["net"]["drain"] = {"hard": "exclude"}
-    document["maintenance"] = {"work": {"select": {"nodes": "bb-a1"}, "drain": "hard"}}
+    document["maintenance"] = {
+        "work": {"select": {"nodes": "bb-a1"}, "phases": [{"drain": "hard"}]}
+    }
     document["questions"]["placed"]["maintenance"] = {"work": {"any": 1}}
 
 

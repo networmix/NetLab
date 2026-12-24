@@ -29,8 +29,8 @@ maintenance:
     select: {nodes: [B, C, E]}
     duration: 60
     order: [attrs.rank]
-    drain: hard
-    gate: operating
+    phases: [{drain: hard}]
+    gate: [operating]
 questions:
   operating:
     questions:
@@ -38,7 +38,7 @@ questions:
         type: placement
         demands: gold
         failures: [one-link]
-        max_loss: {gold: 0}
+        max_loss: [{demands: gold, limit: 0}]
   timed:
     type: loss_over_time
     demands: gold

@@ -140,8 +140,8 @@ Each row has a place, volume, cause and demand priority:
 - `out` is where a router sends on a link, and `in` is where a router
   receives from it. `at` is the router where the lost traffic originated.
 - The cause is `capacity`, `down`, `drop`, `hard_drain`, `loop` or
-  `no_route`. Without `mitigation_time` on its element, a `drop` lasts
-  until the repair.
+  `no_route`. A `drop` lasts until the repair, or until a `health` policy
+  drains its element.
 
 At most five rows are printed. A last line counts the others and gives their
 volume. The volumes of all rows add up to the lost volume in the line. After
@@ -232,10 +232,12 @@ NetLab requires the current schema when opening a saved record.
 
 ## Maintenance gates
 
-A plan's `gate` names a group of static questions with bounds. For each
-candidate, NetLab asks those questions on the current failures and drains,
-including earlier admissions at that instant and the candidate's drain.
-A violated bound makes the task wait and records the violating cases.
+A plan's `gate` lists groups of static questions with bounds, and health
+policies. For each candidate, NetLab-Sim projects the network from the start of
+the task to its return: its phases, the work already admitted, the drains of
+automation and the current failures. NetLab asks the static questions on each
+state of that projection. A violated bound makes the task wait and records the
+violating cases with the instant `at` of the first state that breaks it.
 A refused question stops the run and records the reason and the window
 covered up to that decision.
 
@@ -247,6 +249,69 @@ In this example, three 10 Gb/s paths carry an 8 Gb/s offer. The gate checks
 that the traffic can still be carried after one more link cut. It admits B
 at 0 s, then C at 60 s and E at 120 s. Gold loses no traffic. Without the gate,
 all three drains would start at 0 s and the 60 s outage would lose 480 Gb.
+
+## Follow work, health and automation
+
+`rollout.yaml` upgrades four spines in nightly windows. Any two of them carry the
+18 Gb/s offer. The work on a spine takes 1200 s: a drain, a shutdown from 300 s
+to 1080 s and a drain again. One spine may be out at a time, and work must fit
+into the first 4800 s of a day. `S[3]` drops traffic silently from 1800 s to
+5400 s. A health policy drains a spine that drops traffic for 60 s and returns
+it after 600 healthy seconds.
+
+```bash
+netlab run tests/data/models/rollout.yaml --question nights --output-dir build/time
+```
+
+```text
+rollout
+  nights  lost 3600 Gb/s·s, stable from 87600 s
+          os: 4 done, ended at 87600 s
+          os waited for windows: 81000 s in 1 task
+          os waited for max_unavailable nodes of spines: 9000 s in 3 tasks
+          silent on S[3]: unhealthy 3600 s (min_passing 0 of 1), drained 3600 s, waited 540 s
+  build/time/rollout.run.json
+```
+
+- `S[1]` works until 1200 s and `S[2]` until 2400 s. The policy would drain
+  `S[3]` at 1860 s, but `S[2]` holds the only place, so automation waits 540 s.
+- From 1800 s to 2400 s the traffic uses three spines, and one of them drops its
+  third: 6 Gb/s for 600 s is 3600 Gb.
+- `S[3]` is healthy at 5400 s and returns at 6000 s. Its own work needs no
+  second place and runs from 2400 s to 3600 s.
+- `S[4]` can start no later than 3600 s, when `S[3]` still holds the place. It
+  works on the second night, from 86400 s to 87600 s.
+- The tasks wait 1200 s, 2400 s and 5400 s for the limit. The run records a new
+  reason when it reads a change, here the repair at 5400 s. `S[4]` waits for the
+  window for the other 81000 s.
+
+A summary shows the run with the greatest loss. A run in which nothing decides
+between two equal starts has the status `disputed` and names both.
+
+In Python, `TimeRun.plans` counts the tasks of each plan, `TimeRun.tasks` gives
+the phases and waits of each task, and `TimeRun.health` the unhealthy time,
+drains and waits of each group. `timeline_view` and `netlab inspect --timeline`
+have the tasks and the groups under `tasks` and `health`. The Case screen draws
+them under the lost traffic on one time axis. It shortens the time in which
+nothing is lost, unhealthy, drained or under work.
+
+```python
+from netlab_model import read_model
+
+from netlab import run
+
+model = read_model("tests/data/models/rollout.yaml")
+(study,) = run(model, names="nights")["nights"].time_studies
+(night,) = study.runs
+for wait in night.tasks[3].waits:
+    start, end = wait.interval
+    print(wait.reason["kind"], start.amount, end.amount)
+```
+
+```text
+limits 0 5400
+windows 5400 86400
+```
 
 ## Repeat a drawn time question with several seeds
 

@@ -27,6 +27,23 @@ const route = ({ from, to }) => {
   return (a === b ? by("name") : [a, b]).join(" → ");
 };
 
+const trackKinds = [["unhealthy", "unhealthy"], ["drained", "drained by automation"], ["work", "drained for work"], ["down", "down for work"], ["wait", "work waits"]];
+
+// Time in percent of the axis. A segment without a change is drawn no longer than a twentieth of the rest.
+function timeScale(segments) {
+  const long = ({ start, stop }) => stop.approx - start.approx;
+  const busy = segments.filter(item => !item.quiet).reduce((sum, item) => sum + long(item), 0);
+  const sizes = segments.map(item => item.quiet && busy ? Math.min(long(item), busy / 20) : long(item));
+  const all = sizes.reduce((a, b) => a + b, 0);
+  return at => {
+    let before = 0;
+    for (const [i, item] of segments.entries()) {
+      if (at <= item.stop.approx || i === segments.length - 1) return 100 * (before + sizes[i] * (at - item.start.approx) / long(item)) / all;
+      before += sizes[i];
+    }
+  };
+}
+
 export function mount(outlet, context) {
   const lifetime = new AbortController();
   const statement = element("section", { class: "case-statement", "aria-live": "polite" });
@@ -333,29 +350,67 @@ export function mount(outlet, context) {
   // The measured intervals of a run in time: a bar for each, as high as what was lost in it.
   function drawTime() {
     if (!facts.timeline) return time.replaceChildren();
-    const { intervals, unit, events, static: still } = facts.timeline;
+    const { intervals, unit, events, tracks, static: still } = facts.timeline;
     const eventList = events?.length ? element("details", {},
       element("summary", { "data-focus": "time-events" }, "Events over time"),
       element("ol", {}, ...events.map(({ instant, text }) =>
         element("li", {}, element("strong", {}, quantityText(instant, "number", true)), " · ", text)))) : "";
-    if (!intervals.length) return redraw(time, eventList);
-    const end = intervals.at(-1).stop.approx, start = intervals[0].start.approx;
-    const most = Math.max(...intervals.map(item => item.lost.approx));
+    if (!intervals.length && !tracks) return redraw(time, eventList);
+    const segments = tracks?.segments ?? [{ start: intervals[0].start, stop: intervals.at(-1).stop }];
+    const at = timeScale(segments);
+    const place = (node, { start, stop }) => {
+      node.style.insetInlineStart = `${at(start.approx)}%`;
+      node.style.inlineSize = `${at(stop.approx) - at(start.approx)}%`;
+      return node;
+    };
     const chosen = state.ref.interval ?? facts.timeline.interval;
+    const show = i => context.change({ ref: { ...state.ref, interval: i } }, { replace: true });
+    const most = Math.max(...intervals.map(item => item.lost.approx));
     const row = element("div", { class: "case-intervals", role: "group", "aria-label": "Time" }, ...intervals.map((item, i) => {
       const text = `${item.period}, ${quantityText(item.lost, "number", true)} lost`;
-      const bar = element("button", { type: "button", "aria-pressed": String(i === chosen), "aria-label": text, title: text, "data-focus": `interval:${i}` },
-        ...(item.lost.approx ? [element("span", {})] : []));
-      bar.style.flexGrow = (item.stop.approx - item.start.approx) / (end - start);
+      const bar = place(element("button", { type: "button", "aria-pressed": String(i === chosen), "aria-label": text, title: text, "data-focus": `interval:${i}` },
+        ...(item.lost.approx ? [element("span", {})] : [])), item);
       if (item.lost.approx) bar.firstChild.style.blockSize = `${100 * item.lost.approx / most}%`;
-      bar.addEventListener("click", () => context.change({ ref: { ...state.ref, interval: i } }, { replace: true }));
+      bar.addEventListener("click", () => show(i));
       return bar;
     }));
     const now = intervals[chosen];
-    redraw(time, element("h2", {}, "Traffic lost over time"), row, element("p", { class: "screen-note case-ends" },
-      element("span", {}, quantityText(intervals[0].start)), element("span", {},
-        now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
-      element("span", {}, `${quantityText(intervals.at(-1).stop)} ${unit}`)),
+    const barOf = (bar, name, i) => {
+      const text = `${bar.text}, ${bar.period}`;
+      const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, "aria-label": text, title: text, "data-focus": `bar:${name}:${i}` }), bar);
+      node.addEventListener("click", () => show(intervals.findIndex(item => item.stop.approx > bar.start.approx)));
+      return node;
+    };
+    const lanes = tracks ? tracks.rows.map(({ name, bars }) => [element("span", { class: "case-lane" }, name),
+      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, name, i)))]) : [];
+    if (intervals.length) lanes.unshift([...(tracks ? [element("span", { class: "case-lane" }, "lost")] : []), row]);
+    for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
+    const over = element("div", { class: "case-over", "aria-hidden": "true" },
+      ...segments.filter(item => item.quiet).map(item => place(element("i", { class: "case-quiet" }), item)),
+      ...(now && tracks ? [place(element("i", { class: "case-now" }), now)] : []));
+    over.style.gridRow = `1 / span ${lanes.length}`;
+    // Each stretch drawn to scale starts and ends with its time, or only starts with it if it is narrow.
+    let last = -Infinity, ended = true;
+    const labels = element("div", { class: "case-marks" }, ...(tracks ? segments : []).filter(item => !item.quiet).flatMap(({ start, stop }) => {
+      const from = at(start.approx), to = at(stop.approx);
+      return [[start, from, false], [stop, to, true]].flatMap(([mark, x, ends]) => {
+        if (ends ? x - last < 14 : !ended && x - last < 7) return [];
+        [last, ended] = [x, ends];
+        const node = element("span", ends ? { "data-end": "" } : {}, quantityText(mark));
+        node.style.insetInlineStart = `${x}%`;
+        return [node];
+      });
+    }));
+    redraw(time, element("h2", {}, tracks ? "Loss, health and work over time" : "Traffic lost over time"),
+      element("div", { class: "case-tracks", ...(tracks ? { "data-lanes": "" } : {}) },
+        ...lanes.flat(), over,
+        ...(tracks ? [element("span", { class: "case-lane" }, unit), labels] : [])),
+      ...(tracks ? [element("ul", { class: "case-track-key" }, ...trackKinds.map(([kind, label]) =>
+        element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)))] : []),
+      element("p", { class: "screen-note case-ends" },
+        element("span", {}, tracks ? "" : quantityText(segments[0].start)), element("span", {},
+          now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
+        element("span", {}, tracks ? "" : `${quantityText(segments.at(-1).stop)} ${unit}`)),
       element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref, axis: state.axis }) }, still.label), `: ${still.text}`] : [])), eventList);
   }
 

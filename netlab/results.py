@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     )
     from netlab_sim.frontend import Outputs as TimeOutputs
 
+    from ._time_work import GroupHealth, PlanWork, TaskWork
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .plan import StudyPlan
@@ -1535,6 +1536,33 @@ class TimeRun:
             )
             for row in captures
         )
+
+    @property
+    def plans(self) -> tuple[PlanWork, ...] | None:
+        """What each maintenance plan finished.
+
+        None without maintenance, or without a baseline.
+        """
+        from ._time_work import plan_work
+
+        return plan_work(self._row)
+
+    @property
+    def tasks(self) -> tuple[TaskWork, ...] | None:
+        """When each maintenance task worked and what it waited for."""
+        from ._time_work import task_work
+
+        return task_work(self._row)
+
+    @property
+    def health(self) -> tuple[GroupHealth, ...] | None:
+        """When each group broke its health policy and when automation drained it.
+
+        None without a health policy, or without a baseline.
+        """
+        from ._time_work import group_health
+
+        return group_health(self._row)
 
     @property
     def loads(self) -> TimeLoads:

@@ -104,7 +104,7 @@ def diamonds(tmp_path_factory):
     states["network"]["links"]["cd"]["capacity"] = 5
     states["domains"]["net"]["drain"] = {"hard": "exclude"}
     states["maintenance"] = {
-        "upgrade": {"select": {"nodes": ["B", "C"]}, "drain": "hard"}
+        "upgrade": {"select": {"nodes": ["B", "C"]}, "phases": [{"drain": "hard"}]}
     }
     one_at_a_time = {"upgrade": {"any": 1}}
     states["questions"] = {
