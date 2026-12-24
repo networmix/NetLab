@@ -15,7 +15,7 @@ from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
-from .results import Run
+from .results import Run, _cause_weights
 
 if TYPE_CHECKING:
     from netlab_model import FlagColumn
@@ -243,7 +243,6 @@ def _static(
             None if case["scale"] is None else Fraction(case["scale"]),
             reason="no-feasible-scale" if case["scale"] is None else None,
         )
-    cause_weights = case.get("cause_weights")
     loads = case.get("selected_loads", case.get("scopes", ()))
     return Observation(
         ref,
@@ -254,11 +253,7 @@ def _static(
         reading,
         ref.index == 0,
         tuple(case["causes"]),
-        None
-        if cause_weights is None
-        else tuple(
-            (tuple(row["causes"]), Fraction(row["weight"])) for row in cause_weights
-        ),
+        _cause_weights(case),
         failure=case.get("failed", {}).get("message"),
         has_loads=isinstance(loads, list)
         and any(scope.get("loads") for scope in loads),

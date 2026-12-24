@@ -238,6 +238,27 @@ study: {metrics: [bac], bw_levels: [0.9]}
         assert exc.value.refusals[0].places[0].line == len(text.splitlines())
 
 
+@pytest.mark.parametrize(
+    ("kind", "metric"), [("placement", "delivered"), ("max_scale", "alpha_star")]
+)
+def test_an_ambiguous_question_is_refused_with_the_field_that_selects_it(
+    tmp_path, kind, metric
+):
+    base = (EXAMPLES / "two-nodes.yaml").read_text().split("questions:")[0]
+    base += f"""questions:
+  one: {{type: {kind}, demands: d}}
+  two: {{type: {kind}, demands: d}}
+"""
+    file = study(tmp_path, base + f"study: {{metrics: [{metric}]}}")
+    with pytest.raises(Refused) as exc:
+        file.report_for(file.preview(next(file.jobs)))
+    assert (
+        f"Select one {kind} question from ['one', 'two'] in study: {{{kind}: ...}}"
+    ) in str(exc.value)
+    file = study(tmp_path, base + f"study: {{metrics: [{metric}], {kind}: one}}")
+    assert file.report_for(file.preview(next(file.jobs)))[kind] == "one"
+
+
 def test_settings_claims_and_retained_data(tmp_path):
     file = study(
         tmp_path,

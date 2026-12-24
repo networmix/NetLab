@@ -29,7 +29,7 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
 from ._view_moment import steps
-from .results import Outcome, Quantity, Run, TimeRun
+from .results import Outcome, Quantity, Run, TimeRun, _cause_weights
 from .views import RunExplorer, _number, _unit_text
 
 
@@ -339,7 +339,7 @@ def _failure_overlay(
 def _cause_statement(
     captions: Sequence[str],
     addresses: Sequence[str],
-    weights: Sequence[Object] | None,
+    weights: Sequence[tuple[tuple[int, ...], Fraction]] | None,
 ) -> Object:
     """Describe the recorded alternatives, preserving their addresses and exact weights."""
     if weights is None:
@@ -353,10 +353,9 @@ def _cause_statement(
 
     totals: dict[str, Fraction] = defaultdict(Fraction)
     combinations: dict[str, list[list[str]]] = defaultdict(list)
-    for row in weights:
-        indices: Sequence[int] = row["causes"]
+    for indices, weight in weights:
         label = " and ".join(sorted(captions[i] for i in indices)) or "No failure"
-        totals[label] += Fraction(row["weight"])
+        totals[label] += weight
         combinations[label].append([addresses[i] for i in indices])
     ordered = sorted(totals, key=lambda label: (-totals[label], label))
     shown = ordered[:3]
@@ -589,7 +588,7 @@ def record_case_view(
             _cause_statement(
                 FailureGroups(run.model).describe_causes(causes, source_study),
                 [cause_address(cause) for cause in causes],
-                None if timed else current.get("cause_weights"),
+                None if timed else _cause_weights(current),
             )
         )
     healthy, kind, weight, current_loss, control = case_data[position]
