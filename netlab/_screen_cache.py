@@ -15,7 +15,10 @@ from hashlib import file_digest, sha256
 from importlib.resources import files
 from pathlib import Path
 from secrets import token_hex
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .results import Run
 
 _LIMIT = 64 * 1024 * 1024
 _MAX_AGE = 30 * 24 * 60 * 60
@@ -75,9 +78,9 @@ def _code() -> str:
     return state.hexdigest()
 
 
-def _entry(kind: str, file_sha256: str, report: Mapping[str, Any] | None = None) -> str:
+def _entry(part: str, file_sha256: str, report: Mapping[str, Any] | None) -> str:
     settings = json.dumps(report or {}, sort_keys=True)
-    key = json.dumps([kind, file_sha256, settings, _code()])
+    key = json.dumps([part, file_sha256, settings, _code()])
     return f"screen-summary-{sha256(key.encode()).hexdigest()}.json"
 
 
@@ -87,8 +90,15 @@ def _encode(value: object) -> bytes:
     ).encode("utf-8", "backslashreplace")
 
 
-def _read(name: str, file_sha256: str, receipt: str | None) -> dict | None:
+def _read(
+    part: str,
+    file_sha256: str,
+    receipt: str | None,
+    report: Mapping[str, Any] | None = None,
+) -> dict | None:
+    """Return a sound entry. Any doubt or failure means that there is none."""
     try:
+        name = _entry(part, file_sha256, report)
         with _folder() as folder:
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(name, flags, dir_fd=folder), "rb") as file:
@@ -111,30 +121,37 @@ def _read(name: str, file_sha256: str, receipt: str | None) -> dict | None:
     return entry
 
 
-def _write(name: str, entry: Mapping[str, Any]) -> None:
-    payload = _encode(entry)
-    header = json.dumps([name, sha256(payload).hexdigest()]).encode()
-    if len(header) + 1 + len(payload) > _LIMIT:
-        return
+def _write(
+    part: str,
+    file_sha256: str,
+    value: Mapping[str, Any],
+    report: Mapping[str, Any] | None = None,
+) -> None:
     # A failed write only means that the record is read again.
-    with suppress(OSError, RuntimeError), _folder(create=True) as folder:
-        draft = f"{name}.{token_hex(8)}"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        fd = os.open(draft, flags, 0o600, dir_fd=folder)
-        try:
-            with os.fdopen(fd, "wb") as file:
-                file.write(header + b"\n" + payload)
-            os.replace(draft, name, src_dir_fd=folder, dst_dir_fd=folder)
-        except BaseException:
-            os.unlink(draft, dir_fd=folder)
-            raise
+    with suppress(OSError, RuntimeError):
+        name = _entry(part, file_sha256, report)
+        payload = _encode({**value, "_file_sha256": file_sha256})
+        header = json.dumps([name, sha256(payload).hexdigest()]).encode()
+        if len(header) + 1 + len(payload) > _LIMIT:
+            return
+        with _folder(create=True) as folder:
+            draft = f"{name}.{token_hex(8)}"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            fd = os.open(draft, flags, 0o600, dir_fd=folder)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(header + b"\n" + payload)
+                os.replace(draft, name, src_dir_fd=folder, dst_dir_fd=folder)
+            except BaseException:
+                os.unlink(draft, dir_fd=folder)
+                raise
 
 
 def read_summary(
     file_sha256: str, report: Mapping[str, Any], receipt: str | None = None
 ) -> dict | None:
     """Return the stored summary of a record file with these exact bytes."""
-    summary = _read(_entry("summary", file_sha256, report), file_sha256, receipt)
+    summary = _read("summary", file_sha256, receipt, report)
     if (
         summary is not None
         and isinstance(summary.get("row"), str)
@@ -148,13 +165,12 @@ def write_summary(
     file_sha256: str, report: Mapping[str, Any], summary: Mapping[str, Any]
 ) -> None:
     """Store the summary of a record that was read and checked in full."""
-    entry = {**summary, "_file_sha256": file_sha256}
-    _write(_entry("summary", file_sha256, report), entry)
+    _write("summary", file_sha256, summary, report)
 
 
 def read_part(part: str, file_sha256: str, receipt: str) -> dict | None:
     """Return a stored part of a record file: its ``composition`` or its ``loads``."""
-    entry = _read(_entry(part, file_sha256), file_sha256, receipt)
+    entry = _read(part, file_sha256, receipt)
     if entry is not None and isinstance(entry.get(part), dict):
         return entry[part]
     return None
@@ -164,8 +180,7 @@ def write_part(
     part: str, file_sha256: str, receipt: str, value: Mapping[str, Any]
 ) -> None:
     """Store a part of a record that was read and checked in full."""
-    entry = {"_file_sha256": file_sha256, "revision": receipt, part: value}
-    _write(_entry(part, file_sha256), entry)
+    _write(part, file_sha256, {"revision": receipt, part: value})
 
 
 def prune_summaries() -> None:
@@ -184,76 +199,84 @@ def prune_summaries() -> None:
 # Records by path
 
 
-def _file(path: Path) -> tuple[str, tuple[int, ...]] | None:
-    """Hash a regular file. A pipe can be read only once, so it is not hashed."""
+def _digest(path: Path) -> str | None:
+    """Hash a regular file. Reading a pipe here would leave nothing to check."""
     try:
         if not path.is_file():
             return None
         with path.open("rb") as file:
-            digest = file_digest(file, "sha256").hexdigest()
-            info = os.fstat(file.fileno())
+            return file_digest(file, "sha256").hexdigest()
     except OSError:
         return None  # Reading the record names the reason.
-    return digest, (
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-    )
+
+
+def _checked(
+    path: Path, stored: Callable[[str], dict | None], make: Callable[[Run, str], dict]
+) -> dict:
+    """Return what is stored for the bytes of a file, or check them and make it.
+
+    The file is read once. Its name can lead to another file a moment later, so
+    the hash of an entry has to belong to the very bytes that were checked.
+    """
+    from .run_record import _decode_record, _located, _read_record
+
+    data = path.read_bytes()
+    file_sha256 = sha256(data).hexdigest()
+    if (entry := stored(file_sha256)) is not None:
+        return entry
+    record = _read_record(path, data)
+    del data  # Building the model needs the memory.
+    with _located(str(path)):
+        run = _decode_record(record)
+    # A first answer goes through the same text as a repeated one.
+    return json.loads(_encode(make(run, file_sha256)))
 
 
 def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:
-    file = _file(path)
-    return None if file is None else read_summary(file[0], report)
+    file_sha256 = _digest(path)
+    return None if file_sha256 is None else read_summary(file_sha256, report)
 
 
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
     """Summarize a record. Unless its summary is stored, read and check it in full."""
     from ._screen_loads import recorded_loads
-    from .run_record import read_run
     from .views import screen_summary
 
-    file = _file(path)
-    if file is not None and (stored := read_summary(file[0], report)) is not None:
-        return stored
-    run = read_run(path)
-    summary = screen_summary(run, report=report)
-    if file is not None and _file(path) == file:
-        summary["_file_sha256"] = file[0]
-        write_summary(file[0], report, summary)
-        write_part("loads", file[0], summary["revision"], recorded_loads(run))
-    # A first answer goes through the same text as a repeated one.
-    return json.loads(_encode(summary))
+    def make(run: Run, file_sha256: str) -> dict:
+        summary = screen_summary(run, report=report)
+        write_summary(file_sha256, report, summary)
+        write_part("loads", file_sha256, summary["revision"], recorded_loads(run))
+        return summary
+
+    return _checked(path, lambda file: read_summary(file, report), make)
 
 
 def _stored_part(path: Path, part: str, summary: Mapping[str, Any]) -> dict | None:
-    file = _file(path)
-    if file is None or file[0] != summary.get("_file_sha256"):
+    file_sha256 = _digest(path)
+    if file_sha256 is None:
         return None
-    return read_part(part, file[0], summary["revision"])
+    return read_part(part, file_sha256, summary["revision"])
 
 
 def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
     """Read a part of a summarized record: failure populations or link loads."""
     from ._screen_loads import recorded_loads
-    from .run_record import read_run
     from .views import ScreenConflict, failure_population_view
 
-    stored = _stored_part(path, part, summary)
-    if stored is not None:
-        return stored
-    file, run = _file(path), read_run(path)
-    if run.content_sha256 != summary["revision"]:
-        raise ScreenConflict("The selected record changed")
-    value = (
-        recorded_loads(run)
-        if part == "loads"
-        else failure_population_view(run, summary)
-    )
-    if file is not None and _file(path) == file:
-        write_part(part, file[0], summary["revision"], value)
-    return json.loads(_encode(value))
+    revision = summary["revision"]
+
+    def make(run: Run, file_sha256: str) -> dict:
+        if run.content_sha256 != revision:
+            raise ScreenConflict("The selected record changed")
+        value = (
+            recorded_loads(run)
+            if part == "loads"
+            else failure_population_view(run, summary)
+        )
+        write_part(part, file_sha256, revision, value)
+        return value
+
+    return _checked(path, lambda file: read_part(part, file, revision), make)
 
 
 def _each(

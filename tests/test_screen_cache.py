@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 from dataclasses import replace
 
 import pytest
@@ -59,13 +61,13 @@ def folder(tmp_path, monkeypatch):
 @pytest.fixture
 def reads(monkeypatch):
     """The records that were read in full."""
-    original, found = run_record.read_run, []
+    original, found = run_record._decode_record, []
 
-    def counted(path):
-        found.append(path.name)
-        return original(path)
+    def counted(record):
+        found.append(record.get("row"))
+        return original(record)
 
-    monkeypatch.setattr(run_record, "read_run", counted)
+    monkeypatch.setattr(run_record, "_decode_record", counted)
     return found
 
 
@@ -101,7 +103,7 @@ def printed(answer):
 
 def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask):
     plan, paths = published
-    study, names = direct(plan, paths), [path.name for path in paths]
+    study, names = direct(plan, paths), [read_run(path).row for path in paths]
     options = ("--plan", str(plan))
     load = study._records.__getitem__
 
@@ -236,20 +238,73 @@ def test_code_identity_follows_the_source(tmp_path, monkeypatch):
     assert code() != first
 
 
-def test_a_record_replaced_during_reading_is_not_stored(
-    records, folder, ask, monkeypatch
+# A name that leads to the other record only while the file is opened once.
+SWITCH = """
+import os, sys
+from netlab.cli import main
+
+path, own, other, turn, *command = sys.argv[1:]
+opened = 0
+
+def lead_to(target):
+    os.symlink(target, path + ".next")
+    os.replace(path + ".next", path)
+
+def switch(event, args):
+    global opened
+    if event == "open" and str(args[0]) == path:
+        opened += 1
+        if opened in (int(turn), int(turn) + 1):
+            lead_to(other if opened == int(turn) else own)
+
+lead_to(own)
+sys.addaudithook(switch)
+main(command)
+"""
+
+
+@pytest.mark.parametrize("turn", [1, 2, 3])
+def test_a_summary_describes_the_bytes_that_were_checked(
+    records, tmp_path, monkeypatch, ask, capsys, turn
 ):
-    _, (path, other) = records
-    original = run_record.read_run
+    plan, (own, other) = records
+    current, request = tmp_path / "current.run.json", tmp_path / "request.json"
+    request.write_text(json.dumps(SELECTION))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    command = ["screens", "study", str(current), "--request", str(request)]
+    subprocess.run(
+        [sys.executable, "-c", SWITCH, current, own, other, str(turn), *command],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    for path in (own, other):
+        run = read_run(path)
+        study = ScreenStudy.from_runs([run])
+        assert ask("study", [path]) == printed(study_view(study, **SELECTION))
+    own.write_text("{}")
+    with pytest.raises(SystemExit) as refused:
+        ask("study", [own], SELECTION, "--plan", str(plan))
+    assert refused.value.code == 2 and str(own) in capsys.readouterr().err
 
-    def replaced(name):
-        run = original(name)
-        os.replace(other, path)
-        return run
 
-    monkeypatch.setattr(run_record, "read_run", replaced)
-    ask("study", [path])
-    assert not folder.exists()
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_without_a_key_for_the_code_every_record_is_read(
+    published, folder, reads, ask, monkeypatch, tmp_path
+):
+    _, paths = published
+    answer = ask("study", paths)
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "editors-note.txt").write_text("private")
+    (package / "editors-note.txt").chmod(0)
+    monkeypatch.setattr(_screen_cache, "files", lambda name: package)
+    monkeypatch.setattr(_screen_cache, "_code", _screen_cache._code.__wrapped__)
+    entries = set(folder.iterdir())
+    for _ in range(2):
+        reads.clear()
+        assert ask("study", paths) == answer and len(reads) == len(paths)
+    assert set(folder.iterdir()) == entries
 
 
 def test_a_question_needs_no_cache(published, tmp_path, monkeypatch, ask):
@@ -271,6 +326,7 @@ def test_jobs_read_in_parallel_what_is_not_stored(
     options = ("--plan", str(plan))
     alone = printed(study_view(direct(plan, paths), **SELECTION))
     parallel = (*options, "--jobs", "2")
+    reads.clear()
     assert ask("study", paths[:1], SELECTION, *options) and len(reads) == 1
     reads.clear()
     assert ask("study", paths, SELECTION, *parallel) == alone

@@ -393,7 +393,7 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         assert summary() == cold and len(reads) == 1
         # `netlab screens` takes the summary that the workspace has stored.
         with monkeypatch.context() as command:
-            command.setattr("netlab.run_record.read_run", None)
+            command.setattr("netlab.run_record._decode_record", None)
             assert list(_screen_cache.record_summaries([record], {})) == [cold]
         original_entry = entry.read_bytes()
         header, payload = original_entry.split(b"\n", 1)
