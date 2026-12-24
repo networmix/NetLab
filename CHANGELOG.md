@@ -2,28 +2,35 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-24
+
+### Changed
+
+- **Study plans**. New plans use the schema `netlab-plan/3`, which also keeps the
+  file paths as the study writes them. NetLab 0.10.0 cannot open them. Saved
+  `netlab-plan/2` plans still open.
+- **Screen summaries**. Summaries made by `netlab.views` 0.10.0 are refused with
+  a request to read the run records again.
+
 ### Fixed
 
-- Study, Tables and Case check declared studies and sealed inputs by content
-  across all opened records, before filtering or grouping. Recipe file facts
-  retain the path written in the study after variable substitution. Changed
-  inputs at the same written or resolved path conflict. Older records with
-  different paths and digests need a plan with matching receipts. New plans
-  use `netlab-plan/3` and saved `netlab-plan/2` plans remain readable.
-  At one coordinate point, publications can answer distinct questions about
-  the same effective model. Opening the
-  same publication twice counts it once. Reread the run records to regenerate
-  summaries from 0.10.0.
-- A row named like an axis value keeps its own variant in Study, Tables and Case.
-- Switching plans in the workspace keeps results and read errors tied to each
-  plan's row and publication receipt.
-- Case can load more losses and preserves the axis when paging through objects.
-- **Loss that was not recorded**. A time run whose load series says `"loss": null`
-  opens with its places of loss unknown. Before, reading them raised a `TypeError`.
+- **Records of different studies**. `netlab screens` and the workspace averaged
+  records of two studies, or of one study run before and after a change of an input
+  file, and showed one number that neither run had. They now refuse such a set and
+  name the difference. Records from 0.10.0 that do not say enough need the plan
+  of their run (`--plan`). The same record given twice counts once.
+- **Row names**. A row named like a value of an axis keeps its own variant in the
+  study, the tables and the case.
+- **Several plans**. After a switch between plans in the workspace, each result and
+  read error stays with the plan that it belongs to.
+- **Case screen**. "More" loads the rest of the losses and objects of the open
+  variant.
 - **Cases in several browser tabs**. A case waits for its turn when another tab is
   opening one. If the study advances while the case waits or draws, its answer
   uses the current snapshot or reports a stale link. Links to the archived
   snapshot still open it.
+- **Loss that was not recorded**. A time run whose load series says `"loss": null`
+  opens with its places of loss unknown. Before, reading them raised a `TypeError`.
 
 ## [0.10.0] - 2026-12-23
 

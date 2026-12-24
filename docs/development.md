@@ -105,7 +105,7 @@ source revisions, dependency versions and results under `build/ngraph-integratio
 
 [publish.yml](../.github/workflows/publish.yml) uploads to PyPI the files that
 are attached to a GitHub release. It starts when the release is published; a tag
-alone publishes nothing. The release must have a tag such as `v0.10.0` and
+alone publishes nothing. The release must have a tag such as `v0.10.1` and
 exactly three files: the wheel, the source archive and `SHA256SUMS` with the
 checksums of both. The workflow stops if a file is missing, extra or changed.
 
@@ -133,9 +133,9 @@ checksums of both. The workflow stops if a file is missing, extra or changed.
    cd build/installed/packages/dist
    shasum -a 256 netlab-* > SHA256SUMS
    python -m twine check --strict netlab-*
-   gh release create v0.10.0 --verify-tag --draft --title "NetLab 0.10.0" \
+   gh release create v0.10.1 --verify-tag --draft --title "NetLab 0.10.1" \
      --notes-file /path/to/notes.md netlab-* SHA256SUMS
    ```
 
-5. Publish the draft with `gh release edit v0.10.0 --draft=false`. When the
-   workflow has finished, check the index as in step 1, with `netlab==0.10.0`.
+5. Publish the draft with `gh release edit v0.10.1 --draft=false`. When the
+   workflow has finished, check the index as in step 1, with `netlab==0.10.1`.
