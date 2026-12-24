@@ -1,0 +1,111 @@
+"""Search small random networks for an answer that a second count contradicts.
+
+``networks`` writes documents, ``reference`` counts from the document what fails and
+what is lost, ``checks`` compares the packages with it, ``worker`` runs the checks in
+one watched process, ``shrink`` makes a failing case small, and ``fields`` lists what
+the documents do not write. Search longer than the suite does with::
+
+    python -m tests.nets failures --first 100000 --cases 5000
+
+A failing case is saved in the output directory. Its document and the counted value
+become a test in the repository that has the defect. A seed repeats a case only with
+the same version of ``networks``, so keep the document and not the seed.
+
+The search does not find:
+
+- what needs more than the sizes in ``networks.LIMITS``, such as a search that gives up
+  after 1500 pairs;
+- what needs a special number, such as two capacities that differ by one at 10**16;
+- a saved answer that somebody changed: the documents vary here, not the answers;
+- errors in fields that ``fields.NOT_WRITTEN`` names;
+- an error that the reference shares. It reads the same language description.
+
+More capacity is not always better, and other names can change an answer: shortest
+paths, tunnels and several priorities allow both, so nothing here assumes otherwise.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from itertools import combinations
+from pathlib import Path
+from typing import Any
+
+from . import networks
+from .fields import written
+from .shrink import shrink
+from .worker import Worker
+
+Object = dict[str, Any]
+
+
+@dataclass
+class Found:
+    """What a search has covered, and the first case that failed."""
+
+    cases: int = 0
+    counts: Counter[str] = field(default_factory=Counter)
+    fields: set[str] = field(default_factory=set)
+    pairs: set[tuple[str, str]] = field(default_factory=set)
+    failure: Object | None = None
+
+    def apart(self) -> list[tuple[str, str]]:
+        """The written fields that no document has together."""
+        return sorted(set(combinations(sorted(self.fields), 2)) - self.pairs)
+
+    def summary(self) -> Object:
+        found: Object = {"cases": self.cases, **dict(sorted(self.counts.items()))}
+        found["fields"] = len(self.fields)
+        found["pairs of fields never together"] = len(self.apart())
+        return found | ({"failure": self.failure} if self.failure else {})
+
+
+def _save(path: Path, case: Object) -> None:
+    path.write_text(json.dumps(case, indent=2) + "\n")
+
+
+def explore(
+    part: str,
+    first: int,
+    cases: int,
+    seconds: float,
+    output: Path,
+    *,
+    shorten: bool = False,
+) -> Found:
+    """Run cases one by one until one fails or the time has passed."""
+    found, end = Found(), time.monotonic() + seconds
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f"{part}-{first}.json"
+    with Worker(part) as worker:
+        for seed in range(first, first + cases):
+            if time.monotonic() > end:
+                break
+            case = networks.PARTS[part](random.Random(f"{part}:{seed}"))
+            _save(path, case)  # A case that stops the machine is then known.
+            result = worker.run(case)
+            found.cases += 1
+            found.counts[result["status"]] += 1
+            found.counts.update(f"compared {x}" for x in result.get("compared", ()))
+            for document in (x for x in case.values() if isinstance(x, dict)):
+                fields = written(document)
+                found.fields |= fields
+                found.pairs |= set(combinations(sorted(fields), 2))
+            if result["status"] not in ("ok", "refused"):
+                if shorten:
+
+                    def fails(smaller: Object, wanted: str = result["check"]) -> bool:
+                        _save(path, smaller)
+                        return worker.run(smaller).get("check") == wanted
+
+                    case = shrink(case, fails)
+                    result = worker.run(case)
+                _save(path, case)
+                found.failure = {"seed": seed, "case": str(path), **result}
+                return found
+    path.unlink(missing_ok=True)
+    return found

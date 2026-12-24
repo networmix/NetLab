@@ -40,6 +40,23 @@ and [metric verification guide](../dev/METRICS_VERIFICATION.md).
 To set up pre-commit hooks, run `python -m pre_commit install --install-hooks`.
 In Superset, the Run button executes `make check-ci`.
 
+## Search random networks
+
+`tests/test_nets.py` compares Model, the solvers, `netlab diff` and the price of
+capacity with a count made from the document alone, on small random networks. After
+a change to how failures are read or compared, search longer than the suite does:
+
+```bash
+python -m tests.nets failures --first 100000 --cases 5000
+```
+
+The search stops at the first wrong answer and saves a small network that shows it
+in `build/nets`. It checks the packages that are installed, so it also tests another
+checkout of NetLab-Model, NetGraph or NetLab-Sim. The [module](../tests/nets/__init__.py)
+says what it cannot find, and `NOT_WRITTEN` in
+[fields.py](../tests/nets/fields.py) lists the fields that no network uses. A new
+field of the language fails the suite until a network writes it or the list says why not.
+
 ## What CI runs
 
 [CI](../.github/workflows/python-test.yml) builds the packages once for each
