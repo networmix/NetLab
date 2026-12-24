@@ -189,6 +189,32 @@ keeps already published records. The [study summary](study_file.md) names
 rows with identical models in each `Same model` line.
 The comparison is descriptive unless the file declares claims.
 
+With a baseline, `run` shows the same table as `compare` even if a row or
+question was refused. It still reports the refusal and exits with code 1.
+The table requires a published record and matching plan receipt for every
+row. An interrupted study or one where no row completed has no table.
+If the comparison itself fails, `run` still gives the plan path and all
+readable answers and refusals. It reports the comparison error against
+the source file and identifies any record it cannot reopen. A comparison
+error alone gives exit code 2. A refusal keeps exit code 1. In a directory,
+the other studies still run.
+
+If any metric has gaps, each metric shows how many planned pairs have a
+usable difference across all variants and how many points the medians
+share. Suppose the baseline has readings at seeds 1 and 2 and the variant
+at 2 and 3. Both medians use just seed 2. A variant with no reading for
+the metric shows `none` and leaves the other variants' points intact.
+If the variants with readings have no point in common, no median is shown.
+Healthy load ranges cover each variant's available rows, with counts
+such as `(2 of 3)` when some are missing. The table does not rank variants.
+
+With `--json`, a refusal leaves `ok` false and the reason in `issues`.
+For a single study, each entry in `data.summary.metrics` gives `pairs`
+(`usable` and `planned`) and `common_points` for the medians. Each
+variant's `count` is the number of rows with a value before matching.
+See `data.comparison.pairs` for the individual differences and reasons.
+For a directory, each study has its own fields in `data.studies`.
+
 This recipe starts from the supplied placement model in `tests/data/models`.
 
 ```bash
@@ -269,10 +295,11 @@ Use [`netlab compare`](study_plan.md#compare-after-restart) with the
 original input grants, every planned record and the independently saved
 `--plan-sha256`. Standalone `inspect` needs just one published run.
 `compare` prints the median of each metric by variant and a line for each
-declared claim, with its interval when one is established. A median over
-fewer rows than planned shows the count, as in `0.97 (4 of 5)`. A row with no
-reliable delivery has an unbounded cost and power per unit of it, and counts
-in the median as the greatest value.
+declared claim, with its interval when one is established. Medians use
+the same common points as in `run`. An unbounded cost or power per unit
+of reliable delivery counts as the greatest value. Each claim uses its
+own pairs and normalization. A claim with a gap shows its usable count,
+for example `3 of 4 pairs: not established`.
 With `--json`, `data` is Python `comparison_view`: the rows, each pair's
 readings by metric with `delta` and `usable`, and the claims. Its `summary`
 holds the printed numbers.

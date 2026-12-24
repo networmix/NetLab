@@ -475,36 +475,66 @@ def _run_files(
         digest = write_plan(plan_path, plan)
         data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
     comparison = None
+    comparison_issues = []
     projections = {}
     digests = {}
     if (
         plan is not None
         and "axis" in plan.report
-        and all(published.get(j.row) == "completed" for j in jobs)
+        # A study refused before any solve may never select its questions.
+        and "completed" in published.values()
+        and plan.receipts.keys() == published.keys() == {job.row for job in jobs}
     ):
         # The comparison workers verify each receipt before reading its metrics
         # and CLI fields. Do not reopen every run or keep its full model here.
         started = perf_counter()
         _write("compare started", sys.stderr)
-        comparison = _compare(
-            plan,
-            [j.output for j in jobs],
-            processes=args.jobs,
-            project=partial(_present_row, machine=_machine),
-        )
-        projections = comparison.pop("projections")
-        _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
+        try:
+            comparison = _compare(
+                plan,
+                [j.output for j in jobs],
+                processes=args.jobs,
+                project=partial(_present_row, machine=_machine),
+            )
+        except (OSError, ValueError) as error:
+            # The plan and records are already published. Read them as for
+            # a study without a baseline, keeping each row's own diagnostics.
+            comparison_issues.append(
+                _Diagnostic(
+                    {"rule": "comparison", "message": str(error)}, source=source
+                )
+            )
+        else:
+            projections = comparison.pop("projections")
+            _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
     for job in jobs:
         if comparison is not None:
             diagnostics, summary, view, messages = projections[job.row]
         else:
-            run = batch[job.row]
+            try:
+                run = batch[job.row]
+            except (OSError, ValueError):
+                if not comparison_issues:
+                    raise
+                # A missing or replaced publication may itself have stopped
+                # the comparison. Keep the other receipt-checked answers.
+                failed |= published[job.row] != "completed"
+                comparison_issues.append(
+                    _Diagnostic(
+                        {
+                            "rule": "validation",
+                            "message": "Published answer unavailable",
+                        },
+                        job,
+                        source=job.output,
+                    )
+                )
+                continue
             if job._study is not None:
                 digests.setdefault(job._study["path"], {})[job.row] = _model_digest(run)
             diagnostics, summary, view, messages = _present_row(
                 job, run, machine=_machine
             )
-            failed |= run.status != "completed"
             if (
                 _machine
                 and plan is not None
@@ -525,6 +555,7 @@ def _run_files(
                     issues.append(
                         _Diagnostic({"rule": "save-model", "message": str(error)})
                     )
+        failed |= summary["status"] != "completed"
         issues.extend(diagnostics)
         warnings.extend(messages)
         if _machine:
@@ -541,14 +572,18 @@ def _run_files(
         lines.extend(_same_model_lines(data))
     if plan is not None:
         lines.append(f"Plan {data['plan']['path']} {data['plan']['sha256']}")
-        if comparison is not None and not issues:
+        if comparison is not None:
             result = summary_view(comparison, rows=plan.rows, report=plan.report)
             data["summary"] = result
             if _machine:
                 data["comparison"] = comparison_view(comparison, plan=plan)
             lines.append(summary_text(result))
     text = "\n".join(lines)
-    return _Reply(int(failed or bool(issues)), data, issues, text, warnings)
+    code = int(failed or bool(issues))
+    if comparison_issues:
+        issues.extend(comparison_issues)
+        code = code or 2
+    return _Reply(code, data, issues, text, warnings)
 
 
 def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:

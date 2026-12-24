@@ -2,6 +2,7 @@
 
 import json
 import textwrap
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from netlab import (
 )
 from netlab.cli import main
 from netlab.study_file import read_study_file
+from netlab.views import summary_text
 
 EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
 
@@ -731,6 +733,231 @@ study:
     gain = compare(plan, files)["claims"]["gain"]
     assert gain["estimate"] == 2
     assert not gain.get("post_hoc", False)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_comparison_error_keeps_each_plan_answers_and_refusal(
+    tmp_path, capsys, directory
+):
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    sources = [folder / "first.yaml"]
+    if directory:
+        sources.append(folder / "second.yaml")
+    for source in sources:
+        source.write_text(
+            (EXAMPLES / "repair.yaml").read_text().split("demands:")[0]
+            + """failures: {cut: {links: wire}}
+recipe:
+  - add:
+      demands: {gold: {source: $src, destination: B, rate: 2}}
+      questions:
+        timed:
+          type: loss_over_time
+          demands: gold
+          horizon: $h
+          outages: [{failures: cut, start: 1, end: 3}]
+study:
+  vars:
+    design:
+      a: {h: 4, src: A}
+      b: {h: 5, src: A}
+      c: {h: 4, src: Z}
+  shared_through: start
+  metrics: [time_metrics]
+  baseline: {design: a}
+  claims: {gain: {metric: time_metrics.worst_loss, variant: b, normalization: difference}}
+  family: [gain]
+  significance: 0.05
+"""
+        )
+    with pytest.raises(SystemExit) as failure:
+        main(
+            [
+                "run",
+                str(folder if directory else sources[0]),
+                "--output-dir",
+                str(tmp_path),
+                "--json",
+            ]
+        )
+    assert failure.value.code == 1
+    reply = json.loads(capsys.readouterr().out)
+    assert not reply["ok"]
+    data = reply["data"]
+    studies = data["studies"] if directory else [data]
+    assert len(data["rows"]) == 3 * len(sources)
+    for source, study in zip(sources, studies, strict=True):
+        assert "comparison" not in study and "summary" not in study
+        plan = study["plan"]
+        path = tmp_path / f"{source.stem}.plan.json"
+        assert Path(plan["path"]) == path
+        assert sha256(path.read_bytes()).hexdigest() == plan["sha256"]
+        rows = [r for r in data["rows"] if r["row"].startswith(source.stem)]
+        assert [r["status"] for r in rows] == ["completed", "completed", "refused"]
+        assert all(
+            r["summary"]["questions"][0]["status"] == "answered" for r in rows[:2]
+        )
+        refusal, error = [i for i in reply["issues"] if i["source"] == str(source)]
+        assert "'Z' names no record" in refusal["message"]
+        assert error["rule"] == "comparison"
+        assert "different observation horizons" in error["message"]
+
+
+def test_missing_record_keeps_the_other_answers_without_a_table(
+    tmp_path, capsys, monkeypatch
+):
+    from netlab.study import _compare
+
+    def remove_first(plan, paths, **kwargs):
+        paths[0].rename(tmp_path / "held.run.json")
+        return _compare(plan, paths, **kwargs)
+
+    monkeypatch.setattr("netlab.study._compare", remove_first)
+    with pytest.raises(SystemExit) as failure:
+        main(
+            [
+                "run",
+                str(EXAMPLES / "capacity.yaml"),
+                "--output-dir",
+                str(tmp_path),
+                "--json",
+            ]
+        )
+    assert failure.value.code == 2  # A validation error alone, no refusal.
+    reply = json.loads(capsys.readouterr().out)
+    data = reply["data"]
+    assert "comparison" not in data and "summary" not in data
+    assert Path(data["plan"]["path"]).is_file()
+    assert [row["row"] for row in data["rows"]] == ["capacity-2", "capacity-3"]
+    assert any(issue.get("row") == "capacity-1" for issue in reply["issues"])
+
+
+def test_cli_refused_question_keeps_the_other_metrics_and_pairs(tmp_path, capsys):
+    source = tmp_path / "study.yaml"
+    source.write_text(
+        (EXAMPLES / "capacity.yaml")
+        .read_text()
+        .split("questions:")[0]
+        .replace("$cap", "8")
+        + """questions:
+  placed: {type: placement, demands: d}
+  most: $q
+study:
+  vars:
+    design:
+      a: {q: {type: max_scale, resolution: 0.1, demands: d}}
+      b: {q: {type: max_scale, resolution: 0.2, demands: d}}
+      c: {q: {type: max_scale, resolution: 0.1}}
+  metrics: [delivered, alpha_star]
+  baseline: {design: a}
+  claims: {gain: {metric: alpha_star, variant: c, normalization: difference}}
+  family: [gain]
+  significance: 0.05
+"""
+    )
+    args = ["run", str(source), "--output-dir", str(tmp_path), "--jobs", "2"]
+    with pytest.raises(SystemExit) as failure:
+        main(args)
+    assert failure.value.code == 1
+    text = capsys.readouterr()
+    assert "must state demands" in text.err
+    assert "healthy delivery, Gb/s (2 of 2 pairs usable)" in text.out
+    assert "healthy scale (1 of 2 pairs usable)" in text.out
+    assert "none (0 of 1)" in text.out and "not established" in text.out
+
+    with pytest.raises(SystemExit) as failure:
+        main([*args, "--json"])
+    assert failure.value.code == 1
+    reply = json.loads(capsys.readouterr().out)
+    assert not reply["ok"] and "must state demands" in reply["issues"][0]["message"]
+    data = reply["data"]
+    saved = data["plan"]
+    compared = _invoke(
+        capsys,
+        "compare",
+        saved["path"],
+        *(row["output"] for row in data["rows"]),
+        "--plan-sha256",
+        saved["sha256"],
+        "--input",
+        source,
+    )
+    assert compared == {**data["comparison"], "summary": data["summary"]}
+    delivery, scale = data["summary"]["metrics"]
+    assert delivery["pairs"] == {"usable": 2, "planned": 2}
+    assert scale["pairs"] == {"usable": 1, "planned": 2}
+    assert scale["common_points"] == 1
+    assert [v["text"] for v in scale["variants"]] == ["0.6", "0.6", "none (0 of 1)"]
+    assert scale["variants"][2]["median"] is None
+    good, gap = compared["pairs"]
+    assert good["metrics"]["alpha_star"]["delta"]["exact"] == "0/1"
+    assert gap["metrics"]["delivered"]["usable"]
+    assert gap["metrics"]["alpha_star"]["delta"] is None
+    assert compared["claims"]["gain"]["conclusion"] == "not established"
+
+
+@pytest.mark.parametrize(
+    ("refused", "counts", "usable", "medians"),
+    [
+        ([6], [3, 2], [True, True, False], ["300", "300"]),
+        ([1, 4], [2, 2], [False, False, True], ["900", "990"]),
+        ([1, 3, 6], [1, 2], [False, False, False], ["none", "none"]),
+        ([1, 2, 3, 4, 5, 6], [], [], []),
+    ],
+)
+def test_cli_counts_matched_pairs_not_available_rows(
+    tmp_path, capsys, monkeypatch, refused, counts, usable, medians
+):
+    source = tmp_path / "rows.yaml"
+    source.write_text(
+        (EXAMPLES / "capacity.yaml")
+        .read_text()
+        .split("study:")[0]
+        .replace("rate: 12", "rate: $rate")
+        + """study:
+  vars: {rate: [100, 500, 990], cap: [900, 1000]}
+  metrics: [delivered]
+  baseline: {cap: 900}
+  claims: {gain: {metric: delivered, variant: 1000, normalization: difference}}
+  family: [gain]
+  significance: 0.05
+"""
+    )
+    names = [f"rows-{i}" for i in refused]
+
+    def refuse(rows, **kwargs):
+        return run_jobs(
+            [replace(job, workers=0) if job.row in names else job for job in rows],
+            **kwargs,
+        )
+
+    monkeypatch.setattr("netlab.jobs.run_jobs", refuse)
+    with pytest.raises(SystemExit) as failure:
+        main(["run", str(source), "--output-dir", str(tmp_path), "--json"])
+    assert failure.value.code == 1
+    response = json.loads(capsys.readouterr().out)
+    assert not response["ok"]
+    data = response["data"]
+    assert len(data["rows"]) == 6
+    assert [row["row"] for row in data["rows"] if row["status"] == "refused"] == names
+    if not counts:
+        assert "comparison" not in data and "summary" not in data
+        return
+    (delivery,) = data["summary"]["metrics"]
+    assert [v["count"] for v in delivery["variants"]] == counts
+    assert [v["text"] for v in delivery["variants"]] == medians
+    assert delivery["pairs"] == {"usable": sum(usable), "planned": 3}
+    assert delivery["common_points"] == sum(usable)
+    text = summary_text(data["summary"])
+    assert f"{sum(usable)} of 3 pairs: not established" in text
+    assert data["comparison"]["claims"]["gain"]["conclusion"] == "not established"
+    assert [
+        p["metrics"]["delivered"]["usable"] for p in data["comparison"]["pairs"]
+    ] == usable
+    if refused == [6]:
+        assert "2 common points" in text
+        assert text.count("100 to 500 (2 of 3)") == 2
 
 
 def _refusal(capsys, command, source, *args):

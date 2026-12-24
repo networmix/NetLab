@@ -35,6 +35,13 @@
 
 ### Fixed
 
+- **Comparisons with refused rows**. `netlab run` keeps the comparison
+  table when a row or question is refused, with the reason and exit code 1.
+  `run` and `compare` show how many planned pairs give a usable difference
+  for each metric, including in `--json`. Medians use the points shared
+  by variants with readings. Healthy loads and claims show their own
+  counts when incomplete. A comparison error leaves the published rows,
+  plan path and refusal diagnostics visible.
 - **Scale over several seeds**. Study gives the median of the seeds, as for
   delivery, and says so. Before, it gave their mean without a word, which can
   be a scale that no row reaches. Path stretch and loss now say that their mean is

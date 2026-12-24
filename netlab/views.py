@@ -410,8 +410,9 @@ def summary_view(
     loss among the cases with positive weight.
 
     A comparison needs the ``rows`` and ``report`` it was made with, such as
-    those of its ``StudyPlan``. It gives the median of each metric by variant,
-    and intervals only for declared claims.
+    those of its ``StudyPlan``. Medians use the points shared by all variants
+    with a value for the metric. Each metric and claim counts its own usable
+    and planned pairs. Only declared claims have intervals.
 
     Every ``text`` is written from the numbers beside it. ``summary_text``
     joins them.
@@ -2512,48 +2513,18 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
     their own units, the raw difference when the units agree, and whether each
     claim on the pair has an effect under its normalization.
     """
-    from .metrics.paired import paired_effect
-    from .study import (
-        _comparison_grid,
-        _scalar,
-        _scalar_metrics,
-        _scalar_unit,
-        _validate,
-    )
+    from .study import _comparison_grid, _scalar_metrics, _validate
 
     report = plan.report
-    claims = report.get("claims", {})
-    *_, claim_pairs = _comparison_grid(plan.rows, report)
+    rows, _, _, claim_pairs = _comparison_grid(plan.rows, report)
     levels = _validate(report)[1]
     scalars = _scalar_metrics(report["metrics"], levels)
     readings = result["rows"]
-    values = {
-        job.row: {
-            metric: (
-                _scalar(readings[job.row], metric, levels, job.row, job.coordinates),
-                _scalar_unit(readings[job.row], metric),
-            )
-            for metric in scalars
-        }
-        for job in plan.rows
-    }
-    usable = dict.fromkeys(claims, 0)
+    values = _metric_values(rows, readings, scalars, levels)
+    pair_claims: dict[tuple[str, str], dict] = {}
+    claims = _claim_views(result, report, claim_pairs, values, by_pair=pair_claims)
     pairs = []
     for base, variant in result["pairs"]:
-        pair_claims = {}
-        for name in claims:
-            if (base, variant) not in claim_pairs[name]:
-                continue
-            metric = claims[name]["metric"]
-            _, reasons = paired_effect(
-                values[variant][metric][0],
-                values[base][metric][0],
-                claims[name]["normalization"],
-                design_label=variant,
-                baseline_label=base,
-            )
-            pair_claims[name] = _usability(reasons)
-            usable[name] += not reasons
         pairs.append(
             {
                 "baseline": base,
@@ -2565,7 +2536,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
                     )
                     for metric in scalars
                 },
-                "claims": pair_claims,
+                "claims": pair_claims.get((base, variant), {}),
                 **_pair_offers(result, base, variant),
             }
         )
@@ -2600,15 +2571,43 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
             for job in plan.rows
         ],
         "pairs": pairs,
-        "claims": {
-            name: {
-                **_claim_view(claim, claims[name]["variant"]),
-                "planned": len(claim_pairs[name]),
-                "usable": usable[name],
-            }
-            for name, claim in result["claims"].items()
-        },
+        "claims": claims,
     }
+
+
+def _claim_views(
+    result: Mapping,
+    report: StudyReport,
+    claim_pairs: Mapping[str, Sequence[tuple[str, str]]],
+    values: dict,
+    *,
+    by_pair: dict[tuple[str, str], dict] | None = None,
+) -> dict:
+    """Count effects under each claim's normalization, including in the summary."""
+    from .metrics.paired import paired_effect
+
+    claims = {}
+    for name, claim in result["claims"].items():
+        declared = report.get("claims", {})[name]
+        metric = declared["metric"]
+        usable = 0
+        for base, variant in claim_pairs[name]:
+            _, reasons = paired_effect(
+                values[variant][metric][0],
+                values[base][metric][0],
+                declared["normalization"],
+                design_label=variant,
+                baseline_label=base,
+            )
+            usable += not reasons
+            if by_pair is not None:
+                by_pair.setdefault((base, variant), {})[name] = _usability(reasons)
+        claims[name] = {
+            **_claim_view(claim, declared["variant"]),
+            "planned": len(claim_pairs[name]),
+            "usable": usable,
+        }
+    return claims
 
 
 def _pair_offers(result: Mapping, base: str, variant: str) -> dict:
@@ -2628,10 +2627,27 @@ def _pair_offers(result: Mapping, base: str, variant: str) -> dict:
 _Unit = str | tuple[str, str] | None
 
 
-def _paired_metric(
-    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
+def _metric_values(
+    rows: Iterable[ModelJob], readings: Mapping, metrics: Sequence[str], levels: dict
 ) -> dict:
-    """Two rows' values of one scalar and their difference in one unit."""
+    from .study import _scalar, _scalar_unit
+
+    return {
+        job.row: {
+            metric: (
+                _scalar(readings[job.row], metric, levels, job.row, job.coordinates),
+                _scalar_unit(readings[job.row], metric),
+            )
+            for metric in metrics
+        }
+        for job in rows
+    }
+
+
+def _pair_difference(
+    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
+) -> tuple[Fraction | float | None, dict]:
+    """The raw difference and its usability, for both the table and the pair."""
     from .metrics.paired import paired_effect
 
     (base, before, base_unit), (name, after, unit) = baseline, variant
@@ -2649,6 +2665,15 @@ def _paired_metric(
             after, before, "difference", design_label=name, baseline_label=base
         )
         usability = _usability(reasons)
+    return delta, usability
+
+
+def _paired_metric(
+    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
+) -> dict:
+    """Two rows' values of one scalar and their difference in one unit."""
+    delta, usability = _pair_difference(baseline, variant)
+    (_, before, base_unit), (_, after, unit) = baseline, variant
     return {
         "baseline": _paired_value(before, base_unit),
         "variant": _paired_value(after, unit),
