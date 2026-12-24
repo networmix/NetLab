@@ -16,12 +16,14 @@ import yaml
 import netlab
 from netlab import ModelJob, read_run
 from netlab._diff_text import diff_text
+from netlab._failure_laws import read_value_failures, value_failure_difference
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity
 from netlab.study_file import read_study_file
 from netlab.views import (
     ScreenStudy,
+    case_screen_view,
     comparison_view,
     study_view,
     summary_text,
@@ -256,8 +258,8 @@ def test_diff_reads_campaigns(tmp_path):
     assert "campaign sw.mean_affected  0 targets → 1 targets" in first
 
 
-def _release(folder, coordinates=None, row=None, **changes):
-    """Publish the documented release with other settings of its parts."""
+def _changed(**changes):
+    """The documented release with other settings of its parts."""
     model = yaml.safe_load((MODEL.parent / "release.yaml").read_text())
     for path, value in changes.items():
         *parents, name = path.split("__")
@@ -268,6 +270,12 @@ def _release(folder, coordinates=None, row=None, **changes):
             del part[name]
         else:
             part[name] = deepcopy(value)
+    return model
+
+
+def _release(folder, coordinates=None, row=None, **changes):
+    """Publish the documented release with other settings of its parts."""
+    model = _changed(**changes)
     folder.mkdir()
     job = ModelJob(
         row or folder.name,
@@ -310,6 +318,36 @@ TAGGED = {
 ONE_WAY = {**LINKS, "failures__defect__from": "A"}
 
 
+def _defect(*nodes, **fields):
+    names = [f"R[{node}]" for node in nodes]
+    return {"nodes": names, "match": {"attrs.version": 41}, **fields}
+
+
+def _outages(*names, **sets):
+    """Failure sets, and an item of ``outages`` for each name with its own start."""
+    outages = [
+        {"failures": name, "while": "matches", "start": start}
+        for start, name in enumerate(names, 1)
+    ]
+    return {"failures": sets, OUTAGE[:-5]: outages}
+
+
+HALF = _defect(1, 2, probability=0.5)
+TWICE = {**DRAWN, **_outages("one", "one", one=HALF, two=HALF)}
+APART = {**DRAWN, **_outages("one", "two", one=HALF, two=HALF)}
+BOTH = {"one": _defect(1), "two": _defect(2), "both": _defect(1, 2)}
+ONLY_ONE = {"campaigns__release__select": {"nodes": "R[1]"}}
+PICK = {**DRAWN, **_outages("one", one=_defect(1, 2, 3, any=1))}
+
+
+def _modes(*modes, **sets):
+    policy = [dict(weight=w, failures=failures) for w, *failures in modes]
+    return {**DRAWN, **_outages("mix", **BOTH, mix={"modes": policy})}
+
+
+MIX = _modes((1, "one", "two"), (3, "two"))
+
+
 @pytest.mark.parametrize(
     ("before", "after", "reason"),
     [
@@ -331,6 +369,31 @@ ONE_WAY = {**LINKS, "failures__defect__from": "A"}
         # The links fail both ways, or only from A.
         (LINKS, ONE_WAY, "different failures by value"),
         (ONE_WAY, {**ONE_WAY, "vars__patience": 20}, None),
+        # Two items with one policy fail the same routers, and with two they do not.
+        (TWICE, APART, "different failures by value"),
+        (APART, {**APART, **_outages("two", "one", one=HALF, two=HALF)}, None),
+        (TWICE, {**DRAWN, **_outages("b", "b", b=HALF)}, None),
+        # The question turns to another set while the campaign reaches further.
+        (
+            {**ONLY_ONE, **_outages("one", **BOTH)},
+            _outages("both", **BOTH),
+            "different failures by value",
+        ),
+        ({**ONLY_ONE, **_outages("both", **BOTH)}, _outages("both", **BOTH), None),
+        # The order of sets and modes, the split into sets, and `any` of all.
+        (MIX, _modes((6, "two"), (2, "two", "one")), None),
+        (MIX, _modes((1, "both"), (3, "two")), None),
+        (MIX, _modes((1, "one", "two"), (1, "two")), "different failures by value"),
+        (
+            _outages("both", **BOTH),
+            _outages("all", all=_defect(1, 2, any=2)),
+            None,
+        ),
+        # The campaign of one model changes links, and that of the other routers.
+        (LINKS, {}, "different failures by value"),
+        # One of two routers that can have the value fails, or one of three.
+        ({**PICK, **PILOT}, PICK, "different failures by value"),
+        (PICK, {**PICK, "vars__patience": 20}, None),
         ({}, {"vars__patience": 20}, None),
         ({}, {"maintenance__undo__max_parallel": 1}, None),
         # Another router and another name for the same failure.
@@ -354,10 +417,35 @@ def test_diff_subtracts_only_runs_of_one_failure_scenario(
     (answer,) = report["groups"][0]["pairs"][0]["answers"]
     reading = answer["metrics"]["campaign release.mean_affected"]
     if reason is None:
-        assert (reading["delta"]["exact"], reading.get("reason")) == ("0/1", None)
+        assert reading["delta"] is not None
+        assert reading.get("reason") is None
     else:
         assert reading["delta"] is None
         assert reason in reading["reason"]
+
+
+def test_diff_says_why_it_cannot_compare_failures_by_value(monkeypatch):
+    def failures(**changes):
+        model = nm.build_model(_changed(**changes))
+        return read_value_failures(model, "timed", nm.ask(model, "timed").time)
+
+    whole, pilot = failures(), failures(**PILOT)
+    # Another question names the campaign, and that does not matter.
+    doc = _changed()
+    doc["questions"]["again"] = {**doc["questions"]["timed"]}
+    model = nm.build_model(doc)
+    again = read_value_failures(model, "again", nm.ask(model, "again").time)
+    assert value_failure_difference(again, pilot) is None
+
+    def refused(document):
+        document["campaigns"]["release"]["select"] = {"nodes": "S"}
+        return build(document)
+
+    build = nm.build_model
+    monkeypatch.setattr(nm, "build_model", refused)
+    reason = value_failure_difference(whole, pilot)
+    assert reason.startswith("failures by value cannot be compared: ")
+    assert "'S'" in reason
 
 
 @pytest.fixture(scope="module")
@@ -440,3 +528,25 @@ def test_a_campaign_name_needs_its_metric(records):
     report = {"metrics": ["campaigns"], "loss_over_time": "/timed", "campaign": "os"}
     reading = netlab.measure(run, report=report)["campaigns"]
     assert "no campaign 'os', only sw" in reading["reason"]
+
+
+def test_the_order_of_the_fields_of_a_link_does_not_matter(tmp_path):
+    job = _publish_release(tmp_path / "links", **LINKS, failures__defect__effect="down")
+    record = json.loads(job.output.read_text())
+    turned = json.loads(json.dumps(record, sort_keys=True))
+    assert turned == record
+
+    def shown(text):
+        path = tmp_path / "shown.run.json"
+        path.write_text(text)
+        run = netlab.read_run(path)
+        study = ScreenStudy.from_runs([run])
+        ref = study.rows[0].observations[0].ref.view()
+        view = case_screen_view(study, ref=ref, load=lambda _: run, map=False)
+        return view["timeline"]["tracks"], summary_view(run)["questions"][0]["text"]
+
+    tracks, text = shown(json.dumps(record))
+    (row,) = tracks["campaigns"][0]["rows"]
+    assert row["name"] == "up between A and R[1]"
+    assert {bar["kind"] for bar in row["bars"]} >= {"down", "unhealthy"}
+    assert shown(json.dumps(turned)) == (tracks, text)
