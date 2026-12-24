@@ -192,10 +192,11 @@ def test_the_healthy_scale_beside_another_question_says_it_pools_seeds(
             assert value == ("8/5" if note else "3/2")
 
 
-def test_study_medians_compare_only_shared_points(tmp_path):
-    # The third seed is missing for new. The first is missing for old.
+@pytest.mark.parametrize("dimension", ["seed", "load"])
+def test_study_medians_compare_only_shared_points(tmp_path, dimension):
+    # Only point 2 is shared. At the other points each design delivers a different share.
     jobs = []
-    for design, seed, capacity in (
+    for design, point, capacity in (
         ("old", 2, 4),
         ("old", 3, 8),
         ("new", 1, 2),
@@ -213,7 +214,7 @@ def test_study_medians_compare_only_shared_points(tmp_path):
             "placed": {"type": "placement", "demands": "d"},
             "most": {"type": "max_scale", "demands": "d", "resolution": 0.1},
         }
-        name = f"{design}-{seed}"
+        name = f"{design}-{point}"
         jobs.append(
             ModelJob(
                 name,
@@ -221,7 +222,7 @@ def test_study_medians_compare_only_shared_points(tmp_path):
                 tmp_path / f"{name}.json",
                 workers=1,
                 price_equipment=True,
-                coordinates={"design": design, "seed": seed},
+                coordinates={"design": design, dimension: point},
             )
         )
     runs = run_jobs(jobs)
@@ -234,7 +235,7 @@ def test_study_medians_compare_only_shared_points(tmp_path):
             "max_scale": "most",
         },
     )
-    for question, column in (("most", "scale"), ("placed", "area")):
+    for question, column in (("placed", "area"), ("most", "scale")):
         answer = study_view(study, selection={"question": question})
         for item in answer["variants"]:
             cap = 4 if item["key"] == "old" else 6
@@ -244,12 +245,15 @@ def test_study_medians_compare_only_shared_points(tmp_path):
                 assert Fraction(cell["value"]["exact"]) == expected
                 assert cell["seeds"] == {"used": 1, "total": 3}
         for item in answer["cost"]["variants"]:
-            assert [bound["seed"] for bound in item["bounds"]] == [2]
-    # The two remaining observations have no seed in common.
-    disjoint = study_view(study, selection={"question": "most", "seeds": [1, 3]})
-    for item in disjoint["variants"]:
-        for name in ("scale", "alpha_star", "capex", "power"):
-            assert item["values"][name]["value"]["reason"] == "no-common-points"
+            assert [bound["row"] for bound in item["bounds"]] == [
+                f"{item['variant']}-2"
+            ]
+        disjoint = study_view(
+            study, selection={"question": question, "coordinates": {dimension: [1, 3]}}
+        )
+        for item in disjoint["variants"]:
+            for name in (column, "alpha_star", "capex", "power"):
+                assert item["values"][name]["value"]["reason"] == "no-common-points"
 
 
 def test_source_and_exact_table_links_survive_summary_transport(checked):

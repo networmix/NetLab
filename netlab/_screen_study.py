@@ -1343,13 +1343,14 @@ def study_view(
     per_run: dict[str, dict[str, list[Observation]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    total_points = len(set(points.values()))
     by_point: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
     for run, variant, seed, row in selected:
         if row.basis == "control":
             continue
         tag = _key(variant)
         per_variant[tag, row.weight_kind].append(row)
-        if seed is not None:
+        if total_points > 1:
             by_point[row.weight_kind, tag, points[run.row]].append(row)
         if axis is not None and "baseline" in study.report:
             per_run[run.row][row.weight_kind].append(row)
@@ -1361,7 +1362,6 @@ def study_view(
             key = tag, _key([group, coordinate]), row.weight_kind
             cohorts[key].append(row)
             metadata[key] = variant, coordinate
-    total_points = len(set(points.values()))
     readings_by_point: dict[tuple[str, str], dict[str, dict[str, Fraction]]] = (
         defaultdict(lambda: defaultdict(dict))
     )

@@ -210,9 +210,10 @@
   limit can no longer turn a violation into a passing verdict.
 - The text of `diff` uses the same units for lost traffic as `inspect`.
   For example, 4 Gb/s lost for 1 ms is shown as 4 Mb.
-- Study compares medians on the same points as the terminal. If a variant
-  lacks a reading for a seed, that seed drops out of the column for the other
-  variants too. The screen gives the numbers used and excluded. Draw counts
+- Study compares medians on the same points as the terminal, including
+  **Delivered under failures** and **Scale** in studies without seeds.
+  For example, if one design has readings at loads 1 and 2 and the other
+  only at load 2, the column compares both designs at load 2. Draw counts
   still include every available draw.
 - `build_failure_policies` preserves exact probabilities when a weight fits
   in a float but its decimal spelling changes the value. For example, weights
