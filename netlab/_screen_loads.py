@@ -41,7 +41,7 @@ _LEAF = (
 
 
 def _weight(case: Object) -> Fraction:
-    return Fraction(case.get("occurrences", case.get("chance", 0)))
+    return Fraction(case["occurrences"] if "occurrences" in case else case["chance"])
 
 
 def _loss(case: Object) -> int:

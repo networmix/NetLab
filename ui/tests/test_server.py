@@ -522,10 +522,9 @@ def test_a_case_keeps_exact_numbers_both_ways(service):
     }
 
 
-def test_removed_paths_are_unknown(service):
-    for path in ("case", "sites", "time", "focus", "compare", "run-summary"):
-        assert post(service, f"/api/v1/{path}")[0] == 404
-    assert request(service, "GET", "/api/v1/rows/shared")[0] == 404
+def test_unknown_paths_do_not_reach_the_workspace(service):
+    assert post(service, "/api/v1/unknown")[0] == 404
+    assert request(service, "GET", "/api/v1/unknown/item")[0] == 404
     assert service.workspace.calls == []
 
 

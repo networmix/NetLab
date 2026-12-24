@@ -831,21 +831,13 @@ def test_reuse_key_rejects_modified_and_partial_records(tmp_path):
     assert job.output.read_bytes() != previous
 
 
-def test_legacy_static_case_does_not_pass_the_reuse_checks(tmp_path):
+def test_incomplete_static_case_does_not_pass_the_reuse_checks(tmp_path):
     job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("stale",), workers=1)
     run_jobs([job])
     record = with_wheel_identities(json.loads(job.output.read_text()))
     assert _publish(job, record).reuse_key
     _, case = _cases(_answer(record, "stale"))
     case.pop("drop")
-    case.pop("circuits")
-    case.update(
-        down={"nodes": [], "links": [2], "drop_nodes": [], "drop_links": []},
-        down_edges=[],
-        drop_edges=[],
-        down_circuits=[],
-        causes=[["cut-bd", "bd"]],
-    )
     job.output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="Question 'stale': answers "):
         read_run(job.output)

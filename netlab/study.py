@@ -787,9 +787,7 @@ def _holds_loads(
     return True
 
 
-def _check_declared_readings(
-    record: Run, report: StudyReport, selected: StudyReadings
-) -> None:
+def _check_declared_readings(record: Run, selected: StudyReadings) -> None:
     """Require the exact settings and metric versions named before the run."""
     payload = _published(record)
     label = f"Record {record.row!r}"
@@ -906,7 +904,7 @@ def _check_run(
     published = record._record is not None
     if published:
         if formal:
-            _check_declared_readings(record, report, selected)
+            _check_declared_readings(record, selected)
         else:
             _check_requested_outputs(record, report)
     label = f"Record {record.row!r}"

@@ -257,12 +257,6 @@ def holm_adjust(p_values: Sequence[tuple[K, float | None]]) -> dict[K, float | N
     return result
 
 
-def normalize_pair(
-    design: SeedValue, baseline: SeedValue, normalization: Normalization
-) -> float | None:
-    return _float_effect(_normalized_effect(design, baseline, normalization))
-
-
 def _normalized_effect(
     design: SeedValue, baseline: SeedValue, normalization: Normalization
 ) -> float | Fraction | None:

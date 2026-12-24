@@ -80,11 +80,10 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   failures in the model and measure connection retention from the run records.
 - **One family of metric results**: the study's metrics and `netlab.metrics.model` still use different
   conventions for unavailable readings (a reason or `None`). Revisit when one caller needs both in one report.
-- **Study specifications in the model language**: the choices that change a study's readings and verdicts (the failure
-  study read, the probability levels, the baseline, the significance level, the equivalence margin and the
-  normalisation of each claim) are supplied in a report that a study plan can retain separately from the model.
-  A language section for them would let a document
-  carry its study; it needs a NetLab-Model language decision first.
+- **Study specifications in NetLab-Model**. A [NetLab study file](study_file.md)
+  already carries the report settings and claims alongside a model or recipe.
+  A standalone NetLab-Model document would need a language decision to take
+  these settings itself.
 - **Dense fabrics with every node shown**. For a complete bipartite graph without declared tiers, check straight links between neighbouring columns that keep the node order, so that opening all nodes of a dense fabric does not draw false connections.
 - **Memory limit for concurrent jobs**. A user wants the largest `--jobs` that does not make the machine swap. Only
   `--jobs` and the number of ready rows or records limit the workers (`_execute_jobs` in `netlab/jobs.py`,

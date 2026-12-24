@@ -276,7 +276,7 @@ def losses_block(
     }
     return {
         "label": "How often and how much does the network lose?",
-        "notes": _notes(study, axis, variants, rows, lines, significance),
+        "notes": _notes(study, variants, rows, lines, significance),
         "priorities": list(priorities.values()),
         "columns": [
             {"key": key, "label": label, "note": note}
@@ -329,7 +329,6 @@ def draws_vary(study: ScreenStudy, selection: Mapping[str, Any], axis: str | Non
 
 def _notes(
     study: ScreenStudy,
-    axis: str | None,
     variants: Mapping[str, Any],
     rows: Mapping[str, Sequence[tuple[Object, ScreenRow, Object]]],
     lines: Sequence[Object],

@@ -708,13 +708,12 @@ def record_case_view(
         loss_rows, window if block == "losses" else {}, f"{context}:losses"
     )
     names = [row["demand"] for row in losses_page["rows"]]
-    ends_reader = getattr(explorer, "demand_ends", None)
-    if offset is not None and names and ends_reader is not None:
+    if offset is not None and names:
         ends = None
-        if not map and isinstance(explorer, RunExplorer) and explorer._graph is None:
+        if not map and explorer._graph is None:
             ends = _text_ends(run, names)
         if ends is None:
-            ends = ends_reader(question, offset, names)
+            ends = explorer.demand_ends(question, offset, names)
     else:
         ends = _demand_ends(run, names)
     for row in losses_page["rows"]:

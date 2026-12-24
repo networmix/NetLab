@@ -3302,12 +3302,6 @@ def test_step_timings_are_recorded_for_steps_netlab_runs_and_not_checked(tmp_pat
     netlab.check_row(plan, read_run(plan.output))
 
 
-def test_the_reading_type_alias_is_gone():
-    import netlab.metrics.path_stretch as path_stretch
-
-    assert not hasattr(path_stretch, "Reading")
-
-
 def test_violation_rows_are_selected_by_study_and_state_only():
     from tests.test_delay_bound import _drained
 

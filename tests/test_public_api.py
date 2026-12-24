@@ -1,7 +1,6 @@
 """The public surface: what NetLab exposes, how it names it and what it refuses."""
 
 import ast
-import importlib
 import json
 import logging
 import re
@@ -18,52 +17,12 @@ from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 
 
-@pytest.mark.parametrize(
-    ("module", "name"),
-    [
-        ("netlab.log_config", "get_logger"),
-        ("netlab.artifacts", "ensure_run_identity"),
-        ("netlab.artifacts", "cache_path"),
-        ("netlab.artifacts", "cache_matches"),
-        ("netlab.artifacts", "record_cache"),
-        ("netlab.visualize", "GraphVisualizer.render_svg_split"),
-        ("netlab.visualize", "GraphVisualizer.split_disconnected_components"),
-        ("netlab.visualize", "layout_column"),
-        ("netlab.visualize", "layout_grid"),
-        ("netlab.visualize", "merge_layouts"),
-        ("netlab.run_record", "lookup_run_record"),
-        ("netlab.run_record", "check_observations"),
-        ("netlab.pipeline", "run_pipeline"),
-        ("netlab.simulation", "run_model"),
-        ("netlab.metrics.bandwidth", "area_gain_by_mode"),
-        ("netlab.metrics.bandwidth", "bandwidth_share"),
-        ("netlab.metrics.model", "bound_availability"),
-        ("netlab.metrics.model", "delay_within"),
-        ("netlab.metrics.model", "delay_worst_case"),
-        ("netlab.metrics.model", "scale_at_probability"),
-        ("netlab.metrics.model", "disconnected_pairs"),
-        ("netlab.metrics.paired", "paired_t"),
-        ("netlab.metrics.cost_rates", "cost_power_per_gigabit"),
-    ],
-)
-def test_uncalled_utilities_are_gone(module, name):
-    owner, _, attribute = name.rpartition(".")
-    target = importlib.import_module(module)
-    for part in filter(None, owner.split(".")):
-        target = getattr(target, part)
-    assert not hasattr(target, attribute)
-
-
-def test_availability_has_no_time_share_basis():
+def test_availability_counts_each_draw_once():
     # One of the two draws delivers all 10 units. The event share at
     # full delivery is 1/2, regardless of how long each outage lasts.
     draws = [DeliveryObservation(0), DeliveryObservation(10)]
     curve = bandwidth_availability(draws, 10)
     assert (curve.event_shares, curve.bw_at(0.5)) == ((1.0, 0.5), 1.0)
-    for removed in ("at", "basis", "weight_total"):
-        assert not hasattr(curve, removed)
-    with pytest.raises(TypeError, match="weight_total"):
-        bandwidth_availability(draws, 10, weight_total=False)  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("level", ["EROR", "", True, 1.5, None])

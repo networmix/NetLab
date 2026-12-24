@@ -39,6 +39,8 @@ from ._screen_study import (
 from ._screen_study import (
     screen_snapshot as screen_snapshot,
 )
+from ._screen_study import study_view as study_view
+from ._screen_table import table_view as table_view
 from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
@@ -2999,20 +3001,6 @@ def failure_population_view(run: Run, summary: Mapping[str, Any]) -> dict:
         for key, group in summary["failure_groups"].items()
     }
     return failure_populations(run.model, groups, contexts)
-
-
-def study_view(study: ScreenStudy, **selection: Any) -> dict:
-    """Read distributions and their drill-downs from checked study rows."""
-    from ._screen_study import study_view as read
-
-    return read(study, **selection)
-
-
-def table_view(study: ScreenStudy, **selection: Any) -> dict | str:
-    """Read the selected table as JSON values or CSV."""
-    from ._screen_table import table_view as read
-
-    return read(study, **selection)
 
 
 def _case_screen_options(
