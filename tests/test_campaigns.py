@@ -19,7 +19,14 @@ import pytest
 import yaml
 
 import netlab
-from netlab._screen_time import EVENT_KINDS, phase_reader, time_tracks, timeline_facts
+from netlab._screen_time import (
+    EVENT_KINDS,
+    _period_text,
+    number_text,
+    phase_reader,
+    time_tracks,
+    timeline_facts,
+)
 from netlab._view_work import campaigns_view, work_lines, work_timeline, work_view
 from netlab.results import Quantity, TimeRun
 from netlab.views import event_view, summary_view
@@ -376,6 +383,81 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
         ("[0, 10800) s", False),
         ("[10800, 12000) s", True),
     ]
+
+
+def test_the_time_axis_shows_when_each_element_failed(closed):
+    down = {"change": {"down": {"nodes": ["A"], "links": [], "edges": []}}}
+    drop = {"change": {"drop": {"nodes": ["B"], "links": [], "edges": []}}}
+    cut = {"failure": "cut", "effect": "drop", "element": {"node": "B"}}
+    closed._row["events"] += [
+        {"instant": at, "element": {"node": name}, "kind": kind, "cause": cause, **more}
+        for at, name, kind, cause, more in (
+            (3600, "A", "failed", "defect", down),
+            (10800, "A", "repaired", "defect", {}),
+            (Fraction(34001, 3), "B", "outage_start", {"cause": cut}, drop),
+        )
+    ]
+    tracks = _track(closed)
+    assert [
+        (row["name"], [(bar["period"], bar["text"]) for bar in row["bars"]])
+        for row in tracks["failures"]["rows"]
+    ] == [
+        ("node A", [("[3600, 10800) s", "node A down, defect")]),
+        # A third of a second is written with the digits of the axis.
+        ("node B", [("[11334, 12000) s", "node B drop, cut")]),
+    ]
+    assert [step["counts"]["failed"] for step in tracks["failures"]["steps"]] == [1, 1]
+    # Nothing works or is unhealthy after 10800, but B fails there.
+    assert [(item["period"], item["quiet"]) for item in tracks["segments"]][-1] == (
+        "[11334, 12000) s",
+        False,
+    )
+
+
+def test_a_run_without_failures_has_no_line_for_them(closed):
+    assert _track(closed)["failures"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "digits", "text"),
+    [
+        (Fraction(17967249935181727, 562949953421312), 4, "31.92"),
+        (Fraction(7083752692430001, 10**15), 4, "7.084"),
+        (Fraction(1, 3), 4, "0.3333"),
+        (Fraction(1209600), 4, "1209600"),
+        (Fraction(3628801, 3), 4, "1209600"),
+        (Fraction(2, 3), 6, "0.666667"),
+        # What a person can have written stays as it is.
+        (Fraction(140625, 10**4), 4, "14.0625"),
+    ],
+)
+def test_the_screen_rounds_a_long_number_as_its_axis_does(value, digits, text):
+    assert number_text(value, digits) == text
+
+
+def test_a_short_interval_keeps_the_digits_that_tell_its_ends_apart():
+    start = Fraction(100, 3)
+    assert _period_text(start, start + Fraction(1, 1000), "s") == "[33.333, 33.334) s"
+
+
+@pytest.mark.parametrize(
+    ("end", "until"), [({"end": 9}, "to 9 s"), ({}, "to the end of the run")]
+)
+def test_an_announced_outage_says_when_it_starts_and_ends(closed, end, until):
+    cause = {"failure": "cut", "effect": "down", "element": {"node": "A"}}
+    closed._row["run"]["reason"] = None
+    closed._row["events"] = [
+        {
+            "instant": 2,
+            "element": {"node": "A"},
+            "kind": "outage_notice",
+            "cause": cause,
+            "start": 5,
+            **end,
+        }
+    ]
+    ((event,), _) = timeline_facts(closed, lambda *_: "")
+    assert event["text"] == f"Outage announced for node A: from 5 s {until}"
 
 
 def test_the_events_of_a_campaign_read_as_sentences(closed):

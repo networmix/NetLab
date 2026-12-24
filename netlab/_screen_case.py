@@ -27,7 +27,13 @@ from ._screen_groups import (
 )
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
-from ._screen_time import _period_text, phase_reader, time_tracks, timeline_facts
+from ._screen_time import (
+    _period_text,
+    number_text,
+    phase_reader,
+    time_tracks,
+    timeline_facts,
+)
 from ._view_moment import steps
 from .results import (
     Outcome,
@@ -49,7 +55,7 @@ if TYPE_CHECKING:
 
 def _traffic_text(amount: Fraction) -> str:
     if amount < 1000:
-        return _number(amount)
+        return number_text(amount)
     rounded = int(amount + Fraction(1, 2))
     return f"{rounded:,}".replace(",", "\u202f")
 

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from decimal import Context, Decimal
 from fractions import Fraction
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import unquote
 
-from ._screen_data import Object
+from ._screen_data import Object, failure_spans
 from ._screen_study import _quantity
 from ._time_work import field_value
-from ._view_summary import _element_text, _instant_text, tunnel_texts
+from ._view_summary import _element_text, tunnel_texts
 from ._view_work import (
     affected_count,
     dispute_text,
@@ -25,14 +27,13 @@ from ._view_work import (
     value_key,
     value_text,
 )
-from .results import TimeRun
+from .results import Quantity, TimeRun
 from .views import _number, _time_reason, _unit_text, json_value
 
 if TYPE_CHECKING:
     from netlab_model import Model
 
     from ._time_work import CampaignCourse, FieldValues, GroupHealth, TaskWork
-    from .results import Quantity
 
 _Phase = Callable[[str, str, int], str]
 """The action of a phase, by its section, the name of its record and its number."""
@@ -60,6 +61,7 @@ _HEALTH_EVENTS = {
     "health_end": "Drain ends",
 }
 _FAILURE_EVENTS = {
+    "outage_notice": "Outage announced",
     "outage_start": "Outage starts",
     "outage_end": "Outage ends",
     "failed": "Failure starts",
@@ -111,8 +113,8 @@ def _gate_details(
             subject = witness.get("demands")
             at = f" for {subject}" if subject else ""
             details.append(
-                f"{lead}. Observed {bound}{at} {_number(Fraction(observed['exact']))}{unit}, "
-                f"limit {_number(Fraction(limit['exact']))}{unit}."
+                f"{lead}. Observed {bound}{at} {number_text(Fraction(observed['exact']))}{unit}, "
+                f"limit {number_text(Fraction(limit['exact']))}{unit}."
             )
     return list(dict.fromkeys(details))
 
@@ -175,6 +177,17 @@ def _breaches_text(breaches: Iterable[Mapping[str, Any]]) -> str:
     return ", ".join("{bound} {value} of {limit}".format_map(row) for row in breaches)
 
 
+def _notice_text(event: Mapping[str, Any]) -> str:
+    """When an announced outage starts and ends, if it ends within the run."""
+    unit = event["instant"].unit
+    start, end = (
+        None if at is None else Quantity(Fraction(at), unit)
+        for at in (event["start"], event.get("end"))
+    )
+    until = "to the end of the run" if end is None else f"to {instant_text(end)}"
+    return f"from {instant_text(cast(Quantity, start))} {until}"
+
+
 def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
     kind = event["kind"]
     if kind in _TASK_EVENTS or kind in _HEALTH_EVENTS:
@@ -188,7 +201,8 @@ def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
             else {}
         )
         target = cause.get("element", event["element"])
-        return f"{_FAILURE_EVENTS[kind]} for {_element_text(target)}"
+        text = f"{_FAILURE_EVENTS[kind]} for {_element_text(target)}"
+        return f"{text}: {_notice_text(event)}" if kind == "outage_notice" else text
     if kind == "tunnel_down":
         tunnel = tunnel_texts(event)["text"]["tunnel"]
         return f"Tunnel breaks on {_element_text(event['cause'])}. {tunnel}"
@@ -196,7 +210,7 @@ def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
         domain = event["element"]["domain"]
         return (
             f"Controller cycle {event['cycle']} installed in {domain}. "
-            f"Read at {_instant_text(event['read'])}, "
+            f"Read at {instant_text(event['read'])}, "
             f"{len(event['removed'])} tunnels removed and {len(event['added'])} added"
         )
     if kind == "stop":
@@ -204,12 +218,26 @@ def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
     return f"{kind} for {_element_text(event['element'])}"
 
 
+def number_text(value: Fraction, digits: int = 4) -> str:
+    """Write a number exactly if 12 digits allow it, or rounded as the axis does."""
+    if not (text := _number(value)).startswith("about "):
+        return text
+    context = Context(prec=max(digits, len(str(int(abs(value))))))
+    top, bottom = Decimal(value.numerator), Decimal(value.denominator)
+    number = context.divide(top, bottom).normalize(context)
+    return f"{number:{'f' if -5 < number.adjusted() < 12 else 'e'}}"
+
+
+def instant_text(at: Quantity) -> str:
+    return f"{number_text(at.amount)} {at.unit}"
+
+
 def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
-    """Write the bounds of an interval exactly, as fractions if decimals cannot."""
-    first, last = (
-        str(value) if (text := _number(value)).startswith("about ") else text
-        for value in (start, stop)
-    )
+    """Write the bounds of an interval, with the digits that tell them apart."""
+    for digits in range(4, 17):
+        first, last = (number_text(value, digits) for value in (start, stop))
+        if first != last:
+            break
     return f"[{first}, {last}) {unit}"
 
 
@@ -304,7 +332,7 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
         now.update(changes[start])
         counts = {
             kind: sum(count for (name, _), count in now.items() if name == kind)
-            for kind in ("unhealthy", "drained", "work", "down", "service")
+            for kind in ("failed", "unhealthy", "drained", "work", "down", "service")
         }
         if any(counts.values()):
             if steps and (steps[-1]["counts"], steps[-1]["stop"]) == (counts, start):
@@ -364,6 +392,28 @@ def _groups(rows: list[Object], unit: str) -> list[Object]:
     return result
 
 
+def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
+    """Sum up when each element was failed. A later line has every one of them."""
+    covered, unit = run.covered[1], run.time_unit
+    found: dict[str, list[Object]] = {}
+    for cause, start, stop in failure_spans(run._row):
+        name = _element_text(cause["element"])
+        interval = (
+            Quantity(start, unit),
+            covered if stop is None else Quantity(stop, unit),
+        )
+        text = f"{name} {cause['effect']}, {unquote(cause['failure'])}"
+        found.setdefault(name, []).append(_bar("failed", interval, text))
+    rows = [
+        dict(name=name, group="failures", bars=bars) for name, bars in found.items()
+    ]
+    if not rows:
+        return None, rows
+    (group,) = _groups(rows, unit)
+    omitted = len(rows[_ROWS:])
+    return {**group, "rows": rows[:_ROWS], "rows_omitted": omitted}, rows
+
+
 def _campaign_track(
     course: CampaignCourse, covered: Quantity, rows: list[Object], omitted: int
 ) -> Object:
@@ -393,7 +443,7 @@ def _campaign_track(
         _bar("unhealthy", s.interval, f"{name}, {s.ill} of {s.of} targets unhealthy")
         for s in course.sick
     ]
-    ending = "" if course.end is None else f" at {_instant_text(course.end)}"
+    ending = "" if course.end is None else f" at {instant_text(course.end)}"
     affected = affected_count(course)
     notes = [f"{course.outcome.replace('_', ' ')}{ending}"]
     if affected:
@@ -417,7 +467,7 @@ def _affected_rows(
         name = target_text(target)
         lines = {key[0]: bars for key, bars in rows.items() if key[1:] == (kind, name)}
         bars = {
-            (b["kind"], b["period"], b["text"]): b
+            (b["kind"], *_bounds(b), b["text"]): b
             for plan, line in lines.items()
             for b in line
             if plan in plans or b["kind"] in ("unhealthy", "drained", "held")
@@ -459,7 +509,7 @@ def _value_track(field: FieldValues) -> Object:
     return dict(
         name=field.field,
         targets=targets,
-        note=f"max {field.most} at once, {_instant_text(field.most_time)}",
+        note=f"max {field.most} at once, {instant_text(field.most_time)}",
         values=labels[:_COLOURS],
         values_omitted=len(labels[_COLOURS:]),
         steps=steps,
@@ -472,7 +522,8 @@ def time_tracks(
     """Put each element's health, drains and work on one axis with the losses.
 
     ``segments`` splits the covered time. In a ``quiet`` one no traffic is lost,
-    nothing is unhealthy or drained and no work runs, so a drawing may shorten it.
+    nothing fails, is unhealthy or drained and no work runs, so a drawing may
+    shorten it. A failure that lasts the whole run has no event and no line.
     """
     health: dict[tuple[str, str], list[Object]] = {}
     policies: dict[tuple[str, str], str] = {}
@@ -501,6 +552,7 @@ def time_tracks(
         busy = [_bounds(bar)[0] for bar in bars if bar["kind"] not in ("wait", "held")]
         return min(busy, default=run.horizon.amount)
 
+    failures, failed = _failures(run)
     ordered = sorted(rows.items(), key=lambda row: first(row[1]))
     active = sorted(
         [
@@ -512,7 +564,7 @@ def time_tracks(
             ),
             *(
                 _bounds(bar)
-                for bars in rows.values()
+                for bars in (*rows.values(), *(row["bars"] for row in failed))
                 for bar in bars
                 if bar["kind"] != "wait"
             ),
@@ -541,6 +593,7 @@ def time_tracks(
             _campaign_track(course, run.covered[1], *_affected_rows(run, course, rows))
             for course in courses
         ],
+        failures=failures,
         values=[_value_track(field) for field in run.values or ()],
         groups=_groups(named, unit),
         segments=[
@@ -589,12 +642,12 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
             dict(kind=event["kind"], instant=json_value(event["instant"]), text=text)
         )
     if (stable := run.convergence) is not None:
-        details.append(f"Certified stable from {_instant_text(stable)}")
+        details.append(f"Certified stable from {instant_text(stable)}")
     if not run.complete:
         start, stop = run.covered
         status = run.status.replace("_", " ")
         details.append(
-            f"Incomplete window. Covered [{_number(start.amount)}, {_number(stop.amount)}) "
-            f"{run.time_unit} of {_instant_text(run.horizon)} ({status})."
+            f"Incomplete window. Covered [{number_text(start.amount)}, {number_text(stop.amount)}) "
+            f"{run.time_unit} of {instant_text(run.horizon)} ({status})."
         )
     return events, list(dict.fromkeys(details))

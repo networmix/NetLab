@@ -87,7 +87,9 @@ def _study(*draws, covered=100):
     run = {"status": "deadline_exceeded", "covered": [0, covered], "horizon": 100}
     run |= {"time_unit": "s", "rate_unit": "Gb/s"}
     runs = tuple(
-        TimeRun({"context": {"case": i}, "case": {"count": count}, "run": run, **row})
+        TimeRun(
+            {"context": {"case": i}, "case": {"count": count}, "run": run, **row}, None
+        )
         for i, (count, row) in enumerate(draws)
     )
     return TimeStudy(1, 4, runs, None, None, None)

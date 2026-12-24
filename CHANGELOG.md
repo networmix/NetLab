@@ -61,6 +61,11 @@
   that would lose traffic by day waits for the night. A state is solved again only
   if its demand differs. It needs a NetLab-Model and a NetLab-Sim with demand that
   changes with time.
+- **Failures on the time axis of Case**. If a run has work, health policies or
+  campaigns, a line shows when each element failed and was repaired, with its
+  failure set and effect. The list of events also names an announced outage and
+  the time from which it is known. Announced outages need a NetLab-Model and a
+  NetLab-Sim that read them.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The
@@ -173,6 +178,10 @@
   different demand. It now names the difference and gives both values.
 - **Replay of a table under drawn failures**. `netlab diff` and the Study screen
   stopped with `KeyError: 'rows'`.
+- **Numbers of a time run in Case**. A long number such as `about 31.9162473076`
+  had other digits than the axis and the tables. It is now rounded as they are.
+  The text of the answer and the record keep the exact value. The title of the
+  time axis promises the loss only if the run recorded it.
 - **Broken limit in a wait**. `TimeRun.tasks` and `health` now name the `demands`
   of a limit that a `gate` found broken, as `TimeRun.events` does.
 - **Replay of a table from a network with failures**. Its delivery no longer

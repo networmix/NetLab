@@ -326,6 +326,41 @@ def _drops(event: Object, events: Sequence[Object]) -> bool:
     return any(dropped.values()) and "down" not in change
 
 
+def _failure(event: Object, events: Sequence[Object]) -> Object:
+    """The cause that a failure event gives."""
+    name, element = event["cause"], event["element"]
+    if name == next(iter(element.values())):
+        name = "random_failures"
+    effect = "drop" if _drops(event, events) else "down"
+    return {"failure": name, "effect": effect, "element": element}
+
+
+def failure_spans(
+    row: Object,
+) -> list[tuple[Object, Fraction, Fraction | None]]:
+    """Each outage and failure of a run with its start and end, or None if it lasts."""
+    found: list[tuple[Object, Fraction, Fraction | None]] = []
+    active: dict[str, int] = {}
+    for event in row["events"]:
+        kind = event["kind"]
+        if kind not in ("outage_start", "outage_end", "failed", "repaired"):
+            continue
+        key = dumps([event["element"], event.get("cause")], sort_keys=True)
+        at = Fraction(event["instant"])
+        if kind in ("outage_end", "repaired"):
+            if (place := active.pop(key, None)) is not None:
+                found[place] = (*found[place][:2], at)
+        elif kind == "failed" or "cause" in event:
+            cause = (
+                _failure(event, row["events"])
+                if kind == "failed"
+                else event["cause"]["cause"]
+            )
+            active[key] = len(found)
+            found.append((cause, at, None))
+    return found
+
+
 def time_causes(row: Object) -> tuple[Object, ...]:
     """Every cause of this run: at its start, and each outage or failure after it.
 
@@ -339,14 +374,12 @@ def time_causes(row: Object) -> tuple[Object, ...]:
         if event["kind"] == "outage_start" and "cause" in event:
             causes.append(event["cause"]["cause"])
         elif event["kind"] == "failed":
-            name, element = event["cause"], event["element"]
             # The causes at the start of the run also have an event, at time 0.
-            if not Fraction(event["instant"]) and (name, element) in known:
+            if not Fraction(event["instant"]) and (
+                (event["cause"], event["element"]) in known
+            ):
                 continue
-            if name == next(iter(element.values())):
-                name = "random_failures"
-            effect = "drop" if _drops(event, row["events"]) else "down"
-            causes.append({"failure": name, "effect": effect, "element": element})
+            causes.append(_failure(event, row["events"]))
     return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
 
 

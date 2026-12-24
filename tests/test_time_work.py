@@ -155,9 +155,10 @@ def test_two_equal_starts_name_the_members_in_dispute():
 
 def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     # S[3] drops traffic from 100 on. One more failure then leaves 10 for 18 beside
-    # a drained S[1], so S[1] returns before it goes down at 300. Nobody else may
-    # start: work on S[3] would end by giving traffic back to a spine that drops it.
-    # Lost: 6 of 18 on [100, 300), then 4, the share of S[3] in 5 + 5 + 4 + 4.
+    # a drained S[1], so S[1] returns before it goes down at 300. S[3] carries nothing
+    # already, so its own work may start then, and its drain ends the loss. It is down
+    # from 600 and takes the only place of the limit until 1500.
+    # Lost: 6 of 18 on [100, 300).
     model = yaml.safe_load(ROLLOUT.read_text())
     del model["health"]
     model["questions"]["nights"].update(
@@ -165,13 +166,18 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     )
     (run,) = _run(model, "nights").time_studies[0].runs
     assert run.health is None
-    assert run.lost.amount == 6 * 200 + 4 * 1200
+    assert run.lost.amount == 6 * 200
     first = run.tasks[0]
     assert _spans(first.phases) == [(0, 300)]
-    assert _waits(first) == [(300, 1500, "gate")]
-    assert {task.status for task in run.tasks} == {"not_started"}
+    assert _waits(first) == [(300, 600, "gate"), (600, 1500, "limits")]
+    assert [task.status for task in run.tasks] == [
+        "not_started",
+        "not_started",
+        "done",
+        "not_started",
+    ]
     (plan,) = run.plans
-    assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (0, 4, 0, None)
+    assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (1, 3, 0, None)
 
 
 def test_work_that_ends_with_the_coverage_is_done():

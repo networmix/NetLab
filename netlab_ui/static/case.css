@@ -66,11 +66,12 @@
 .case-bar[data-kind="drained"] { inset-block-start: 5px; block-size: 5px; background: #8f6fc4; }
 .case-bar[data-kind="held"] { inset-block-start: 7px; block-size: 1px; background: #8f6fc4; }
 .case-bar:is([data-kind="work"], [data-kind="down"], [data-kind="service"]) { inset-block-end: 0; block-size: 9px; background: #9cc3cf; }
+.case-bar[data-kind="failed"] { inset-block-end: 0; block-size: 16px; background: var(--failed); }
 .case-bar[data-kind="down"] { background: #1f5c70; }
 .case-bar[data-kind="service"] { background: var(--surface); box-shadow: inset 0 0 0 1px #1f5c70; }
 .case-bar[data-kind="wait"] { inset-block-end: 0; block-size: 16px; border-block-end: 1px solid var(--muted); background: none; color: var(--ink, inherit); text-align: start; }
 .case-bar[data-kind="wait"] span { display: block; overflow: hidden; font-size: 12px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
-.case-sum .case-bar:is([data-kind="work"], [data-kind="down"], [data-kind="service"]) { inset-block-end: 17px; }
+.case-sum .case-bar:is([data-kind="failed"], [data-kind="work"], [data-kind="down"], [data-kind="service"]) { inset-block-end: 17px; }
 .case-bar[data-interrupted] { border-inline-end: 3px solid var(--failed); }
 .case-bar[data-kind="stage"] { inset-block-end: 0; block-size: 20px; border-inline-start: 2px solid var(--muted); background: #dfe6e9; color: var(--ink, inherit); text-align: start; }
 .case-bar[data-kind="stage"] span { display: block; padding-inline-start: 5px; overflow: hidden; font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
