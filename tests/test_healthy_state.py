@@ -307,6 +307,27 @@ def test_every_table_says_that_the_cause_of_a_replay_is_not_recorded(replayed):
         assert {row["kind"] for row in view["rows"]} == {"Cause not recorded"}
 
 
+def test_a_label_of_a_healthy_replay_finds_its_row(tmp_path):
+    run = _replay(tmp_path)
+    study = ScreenStudy.from_runs([run])
+    selection = {"question": "plan"}
+    for table in ("cases", "demands"):
+        for label, kinds, found in (
+            ("No failure", [], ["No failure"]),
+            ("Cause not recorded", None, []),
+        ):
+            for key, value in (("kind", label), ("failure_kinds", kinds)):
+                view = table_view(
+                    study,
+                    selection=selection,
+                    table=table,
+                    filters=[{"key": key, "op": "eq", "value": value}],
+                    load=lambda _: run,
+                )
+                kept = [row["kind"] for row in view["rows"]]
+                assert kept == found, (table, key, value)
+
+
 def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
     # The wire fails at 1 and at 3, and is repaired at 2.
     document = yaml.safe_load(DIAMOND.with_name("timed_outage.yaml").read_text())
