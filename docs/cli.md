@@ -345,9 +345,11 @@ odds and effect, when, and for how long. The names of failure sets and their ord
 do not matter, and another plan, stage, patience or rollback still allows
 comparison. If the campaigns of the two runs reach other elements or set other
 values, both models are asked what would fail at all of these. The runs are
-subtracted if that is the same. They are not if a set picks some of its elements
-(`any`) among others in each run, or if a model refuses that question. Then the
-reason is given. A different `quiet_time`, `finish_by` or `controller_phase`
+subtracted if that is the same, with the same equipment in the failure domains of
+these elements. They are not if a set picks some of its elements (`any`) among
+others in each run, or if a model refuses that question. Sets with `any` and modes
+must also be written alike, since other ways to write the same odds are not
+recognized. The reason is given each time. A different `quiet_time`, `finish_by` or `controller_phase`
 prevents subtraction too.
 
 Check the warnings for
