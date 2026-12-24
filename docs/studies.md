@@ -159,6 +159,7 @@ metrics can be read.
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
+| `campaigns` | `loss_over_time` question, `time_study` when the question has several studies, `campaign` when it has several campaigns, and `campaign_field` when they set several fields | How the runs of a study ended for one campaign, how many targets it affected, and how long its versions were mixed |
 
 Use the model's [question selectors](python.md#select-questions) in
 `ModelJob.names` and in the report. Leave the job's selection empty to run
@@ -227,6 +228,22 @@ loads, `measure` and `compare` refuse a record whose loads exceeded the size
 limit. Claims can select
 `time_metrics.worst_loss`, `time_metrics.weighted_loss` or
 `time_metrics.largest_convergence`.
+
+A claim on a campaign names one of these readings, for example
+`campaigns.mean_affected`. Each run of the study counts with its weight, and
+every run must cover its whole window.
+
+| Reading | Meaning |
+|---|---|
+| `finished`, `closed` | Share of runs in which the campaign ended so by the end of the window. The other runs were still open |
+| `time_to_finish` | Mean time from the start of the campaign to its first finish. It has a value only if every run finished: a mean over the runs that did would favour a campaign that fails often |
+| `mean_affected`, `most_affected` | Mean and largest number of different targets that were unhealthy with the values of the campaign |
+| `mean_sick` | Mean time in which the campaign was unhealthy |
+| `most_values` | Most different values of the field at once in any run |
+| `mean_mixed` | Mean time with more than one value of the field at once |
+
+`netlab diff` gives the same readings for every campaign and field without a
+report.
 
 ## Pairing and results
 

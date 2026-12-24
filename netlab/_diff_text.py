@@ -58,6 +58,12 @@ _INVENTORY = ("forwarding links", "capex")
 _HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
 
 
+def _is_highlight(name):
+    """Whether a reading stands in the first lines of an answer."""
+    outcome = name.endswith((".finished", ".closed", ".mean_affected"))
+    return name in _HIGHLIGHTS or (name.startswith("campaign ") and outcome)
+
+
 def _title(answer):
     title = answer["question"]
     if answer["study"]:
@@ -140,6 +146,13 @@ def _highlights(answer):
     if first != second:
         yield f"verdict {first or 'unavailable'} → {second or 'unavailable'}"
     yield from _readings({k: metrics[k] for k in _HIGHLIGHTS if k in metrics})
+    yield from _readings(
+        {
+            k: v
+            for k, v in metrics.items()
+            if _is_highlight(k) and k not in _HIGHLIGHTS and v["before"] != v["after"]
+        }
+    )
     changes = [
         (name, item)
         for name, item in answer["lost_by_demand"].items()
@@ -217,7 +230,10 @@ def _lines(report):
                     {
                         k: v
                         for k, v in answer["metrics"].items()
-                        if k not in _HIGHLIGHTS
+                        if not (
+                            k in _HIGHLIGHTS
+                            or (_is_highlight(k) and v["before"] != v["after"])
+                        )
                         and not (k == "healthy.offered" and v["before"] != v["after"])
                     }
                 ):

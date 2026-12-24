@@ -26,6 +26,12 @@ from .jobs import (
     _prepare_model,
     _table_inputs,
 )
+from .metrics.campaign import (
+    CAMPAIGN_FIELDS,
+    CAMPAIGN_METRICS_VERSION,
+    campaign_metrics,
+    partial_window,
+)
 from .metrics.cost_rates import (
     COST_POWER_RATES_VERSION,
     CostPowerObservation,
@@ -93,6 +99,8 @@ class StudyReport(TypedDict):
     time_outputs: NotRequired[TimeOutputs | TimeSelection | None]
     loss_over_time: NotRequired[str]
     time_study: NotRequired[str]
+    campaign: NotRequired[str]
+    campaign_field: NotRequired[str]
     shared_through: NotRequired[str | None]
 
 
@@ -110,6 +118,7 @@ _REQUIRED = {
     "cost_power": ("placement", "failure_study", "reliable_bw_level"),
     "latency_stretch": ("placement",),
     "time_metrics": ("loss_over_time",),
+    "campaigns": ("loss_over_time",),
 }
 # The report field that names the study each question is read in.
 _STUDY = {
@@ -119,6 +128,7 @@ _STUDY = {
 }
 _TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
 _Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
+_CAMPAIGN = ("campaign", "campaign_field")
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
 _VERSIONS = {
     "delivered": "1",
@@ -127,6 +137,7 @@ _VERSIONS = {
     "cost_power": COST_POWER_RATES_VERSION,
     "latency_stretch": "2",
     "time_metrics": TIME_METRICS_VERSION,
+    "campaigns": CAMPAIGN_METRICS_VERSION,
 }
 
 
@@ -203,9 +214,12 @@ def _validate(
                 continue
             if not report.get(key):
                 raise ValueError(f"Metric {metric!r} requires the {key!r} reading")
-    for key in ("axis", *_STUDY, *_STUDY.values()):
+    for key in ("axis", *_STUDY, *_STUDY.values(), *_CAMPAIGN):
         if key in report and not _name(report.get(key)):
             raise ValueError(f"{key} must name a nonempty string")
+    for key in _CAMPAIGN:
+        if key in report and "campaigns" not in metrics:
+            raise ValueError(f"{key} requires the campaigns metric")
     if (boundary := report.get("shared_through")) is not None and not _name(boundary):
         raise ValueError("shared_through must be None or a nonempty step name")
     for question, key in _STUDY.items():
@@ -289,6 +303,7 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
     """The scalar readings of the selected metrics, in report and field order."""
     parts = {
         "time_metrics": _TIME_FIELDS,
+        "campaigns": CAMPAIGN_FIELDS,
         "latency_stretch": tuple(
             f"{phase}_{name}" for phase in ("healthy", "failure") for name in _STRETCH
         ),
@@ -528,17 +543,9 @@ def _time_measurement(study: TimeStudy) -> dict[str, Any]:
     reasons = {}
     if study.worst_loss is None:
         for run in participating:
-            start, end = run.covered
-            if run.status == "incomplete_baseline":
-                reason = f"Case {run.index} has an incomplete baseline"
-            elif start.amount != 0 or end != run.horizon:
-                reason = f"Case {run.index} covers only part of its observation window"
-            else:
-                continue
-            if run.reason:
-                reason = f"{reason} ({run.reason})"
-            reasons.update(worst_loss=reason, weighted_loss=reason)
-            break
+            if reason := partial_window(run):
+                reasons.update(worst_loss=reason, weighted_loss=reason)
+                break
     if study.largest_convergence is None:
         missing = next(run for run in participating if run.convergence is None)
         reasons["largest_convergence"] = (
@@ -550,6 +557,15 @@ def _time_measurement(study: TimeStudy) -> dict[str, Any]:
             "reason": ". ".join(dict.fromkeys(reasons.values())),
         }
     return {"status": "established", "value": value, "reasons": reasons}
+
+
+def _campaign_measurement(study: TimeStudy, report: StudyReport) -> dict[str, Any]:
+    found = campaign_metrics(
+        study, report.get("campaign"), report.get("campaign_field")
+    )
+    value = {field: getattr(found, field) for field in CAMPAIGN_FIELDS}
+    reasons = {"reasons": found.reasons} if found.reasons else {}
+    return {"status": "established", "value": value, **reasons}
 
 
 def _measurements(
@@ -584,7 +600,11 @@ def _measurements(
                     outcome.reason or f"Question {outcome.name!r} is {outcome.status}"
                 )
             if isinstance(index, TimeStudy):
-                values[metric] = _time_measurement(index)
+                values[metric] = (
+                    _campaign_measurement(index, report)
+                    if metric == "campaigns"
+                    else _time_measurement(index)
+                )
             else:
                 reference = (
                     cases(kind)[0] if metric in ("alpha_star", "delivered") else None
@@ -640,7 +660,7 @@ def _check_unanswered_study(model: Model, question: str, study: str) -> None:
 def _metric_question(metric: str) -> str:
     if metric == "alpha_star":
         return "max_scale"
-    if metric.partition(".")[0] == "time_metrics":
+    if metric.partition(".")[0] in ("time_metrics", "campaigns"):
         return "loss_over_time"
     return "placement"
 
@@ -1108,6 +1128,12 @@ def _scalar_unit(result: dict, metric: str) -> str | tuple[str, str] | None:
     return component.unit if isinstance(component, Quantity) else None
 
 
+_DURATIONS = {
+    "time_metrics.largest_convergence",
+    "campaigns.time_to_finish",
+    "campaigns.mean_sick",
+    "campaigns.mean_mixed",
+}
 _ReadingUnits = tuple[str | None, str | None, Fraction | None]
 
 
@@ -1140,7 +1166,7 @@ def _check_claim_units(
                 rate_unit, time_unit, horizon = readings[row].get(
                     kind, (None, None, None)
                 )
-                if rate_unit is not None:
+                if rate_unit is not None and not metric.startswith("campaigns."):
                     rates.setdefault(rate_unit, row)
                 if time_unit is not None:
                     times.setdefault(time_unit, row)
@@ -1163,7 +1189,7 @@ def _check_claim_units(
             rate, time = next(iter(rates), None), next(iter(times), None)
             if metric == "delivered":
                 unit = rate
-            elif metric == "time_metrics.largest_convergence":
+            elif metric in _DURATIONS:
                 unit = time
             elif kind == "loss_over_time" and rate is not None and time is not None:
                 unit = (rate, time)

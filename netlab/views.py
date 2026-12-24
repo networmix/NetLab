@@ -2522,6 +2522,8 @@ def plan_view(plan: StudyPlan) -> dict:
             "max_scale_study",
             "loss_over_time",
             "time_study",
+            "campaign",
+            "campaign_field",
         ),
         "metrics": list(report["metrics"]),
     }
@@ -2573,6 +2575,8 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
             "max_scale_study",
             "loss_over_time",
             "time_study",
+            "campaign",
+            "campaign_field",
         ),
         "rows": [
             {
@@ -2811,6 +2815,8 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
         }
     elif metric == "time_metrics":
         value = _items(value, "worst_loss", "weighted_loss", "largest_convergence")
+    elif metric == "campaigns":
+        value = json_value(value)
     elif metric == "latency_stretch":
         fields = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")
         value = _items(

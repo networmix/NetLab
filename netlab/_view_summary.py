@@ -925,6 +925,18 @@ def _reading_unit(readings: dict, metric: str) -> str | tuple[str, str] | None:
     return _scalar_unit(readings, metric)
 
 
+_CAMPAIGN_LABELS = {
+    "finished": "share of runs with the campaign finished",
+    "closed": "share of runs with the campaign closed",
+    "time_to_finish": "mean time to finish",
+    "mean_affected": "mean affected targets",
+    "most_affected": "most affected targets",
+    "mean_sick": "mean unhealthy time",
+    "most_values": "most values at once",
+    "mean_mixed": "mean time with several values",
+}
+
+
 def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
     kind, _, part = metric.partition(".")
     suffix = "" if unit is None else f", {_unit_text(unit)}"
@@ -944,11 +956,16 @@ def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
     if kind == "latency_stretch":
         phase, _, name = part.partition("_")
         return f"stretch {name}, {_PHASES[phase]}"
+    if kind == "campaigns":
+        return f"{_CAMPAIGN_LABELS[part]}{suffix}"
     return f"{part.replace('_', ' ')}{suffix}"
 
 
 def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
-    if metric.startswith("bac."):
+    if metric.startswith("bac.") or metric in (
+        "campaigns.finished",
+        "campaigns.closed",
+    ):
         return _shares(values, 4)
     return _in_order(values, 6 if metric == "delivered" else 4)
 

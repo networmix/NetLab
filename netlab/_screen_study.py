@@ -93,6 +93,8 @@ def screen_report(
             "reliable_bw_level",
             "loss_over_time",
             "time_study",
+            "campaign",
+            "campaign_field",
             "claims",
             "family",
             "significance",

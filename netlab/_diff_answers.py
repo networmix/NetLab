@@ -11,8 +11,9 @@ from typing import Any
 from ._failure_laws import element, failure_spread, named_sets, one_cause, same_spread
 from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
+from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability
-from .results import Case, Run, TimeRun
+from .results import Case, Run, TimeRun, TimeStudy
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -313,6 +314,33 @@ def answers(run: Run, summary: Object, levels, costs) -> dict[tuple, Object]:
     return result
 
 
+def _campaign_readings(study: TimeStudy) -> Object:
+    """The readings of every campaign and of every field that campaigns set."""
+    first = next((run for run in study.runs if run.weight), None)
+    if first is None or not first.campaigns:
+        return {}
+    result = {}
+    fields = [item.field for item in first.values or ()]
+    shares = ("finished", "closed")
+    for course in first.campaigns:
+        found = campaign_metrics(study, course.campaign, fields[0])
+        for name in (*shares, "time_to_finish", "mean_affected", "most_affected"):
+            value = getattr(found, name)
+            unit = "share of runs" if name in shares else "targets"
+            result[f"campaign {course.campaign}.{name}"] = (
+                _exact(value, unit)
+                if isinstance(value, Fraction)
+                else json_value(value)
+            )
+        result[f"campaign {course.campaign}.mean_sick"] = json_value(found.mean_sick)
+    for field in fields:
+        found = campaign_metrics(study, first.campaigns[0].campaign, field)
+        assert found.most_values is not None
+        result[f"field {field}.most_values"] = _exact(found.most_values, "values")
+        result[f"field {field}.mean_mixed"] = json_value(found.mean_mixed)
+    return result
+
+
 def _question(
     result: dict[tuple, Object],
     run: Run,
@@ -376,7 +404,9 @@ def _question(
                 "mean.loss": json_value(timed.weighted_loss),
                 "largest.convergence": json_value(timed.largest_convergence),
             }
-            if not entry["details"]["complete"]:
+            if entry["details"]["complete"]:
+                entry["metrics"].update(_campaign_readings(timed))
+            else:
                 entry["details"]["reason"] = next(
                     (r.status for r in runs if not r.complete), "no draws"
                 )
