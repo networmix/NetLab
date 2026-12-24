@@ -203,7 +203,9 @@
 
 - `netlab.run` with `StaticSelection(loads=True)` keeps directional link loads
   at the best feasible scale. Published jobs also use the search's own readings.
-
+- Opening a run checks the stated limits and the capacity of the busiest
+  direction against the recorded model. Changing or removing a utilization
+  limit can no longer turn a violation into a passing verdict.
 - The text of `diff` uses the same units for lost traffic as `inspect`.
   For example, 4 Gb/s lost for 1 ms is shown as 4 Mb.
 - Study compares medians on the same points as the terminal. If a variant

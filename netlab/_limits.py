@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from fractions import Fraction
-from functools import cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -91,64 +89,3 @@ def named_gate(reason: Any, model: Model) -> Any:
         **reason,
         "checks": [named(check) for check in reason["checks"]],
     }
-
-
-def check_answer_limits(model: Model, answer: dict) -> None:
-    """Bind an internally valid answer to the limits of the recorded model."""
-
-    @cache
-    def limits(name: str):
-        return limits_by_key(model, name)
-
-    @cache
-    def percentile(name: str) -> Fraction:
-        value = model.questions.value("delay_percentile", model.questions.row(name))
-        return Fraction(100) if value is None else Fraction(str(value))
-
-    def witnesses(name: str, rows: list[dict]) -> None:
-        for row in rows:
-            field = row["bound"]
-            stated = limits(name).get((field, row.get("key")))
-            if stated is None:
-                raise ValueError(f"{name!r} has no {field} at this position")
-            # A delay witness compares the late share with the allowed share.
-            expected = (
-                1 - percentile(name) / 100 if field == "max_delay" else stated.limit
-            )
-            if Fraction(row["limit"]) != expected:
-                raise ValueError(
-                    f"{field} violation differs from the limit of {name!r}"
-                )
-
-    result = answer["result"]
-    if answer["type"] == "loss_over_time":
-        for study in result["studies"]:
-            for run in study["runs"]:
-                for entry in (run["run"], *run["events"]):
-                    reason = entry.get("reason")
-                    if isinstance(reason, dict) and reason.get("kind") == "gate":
-                        for check in reason["checks"]:
-                            witnesses(check["question"], check.get("violations", []))
-        return
-    name = answer["question"]
-    groups = {(g["bound"], g["key"]): g for g in result.get("loss_bounds", ())}
-    groups.update({("max_delay", g["key"]): g for g in result.get("delay_bounds", ())})
-    for key, limit in limits(name).items():
-        if limit.rows is None:
-            continue
-        group = groups.pop(key, None)
-        if (
-            group is None
-            or Fraction(group["limit"]) != limit.limit
-            or set(group["demands"]) != {model.demands.addresses[i] for i in limit.rows}
-        ):
-            raise ValueError(
-                f"{limit.bound} group {limit.key} differs from question {name!r}"
-            )
-    if groups:
-        raise ValueError(f"Unknown limit {next(iter(groups))} in answer to {name!r}")
-    if "delay_percentile" in result and Fraction(
-        result["delay_percentile"]
-    ) != percentile(name):
-        raise ValueError(f"delay_percentile differs from question {name!r}")
-    witnesses(name, answer.get("violations", []))

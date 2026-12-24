@@ -150,6 +150,45 @@ def test_every_view_gives_the_share_that_broke_the_bound(tmp_path, capsys):
     assert healthy["capacity"] == healthy["configured"] == _rate(41)
 
 
+@pytest.mark.parametrize("change", ["limit", "capacity", "omit"])
+def test_opening_a_run_checks_the_utilization_witness_against_the_model(
+    tmp_path, change
+):
+    from netlab.artifacts import fingerprint
+    from netlab.run_record import _content_digest
+
+    original = _publish(tmp_path, _model())
+    assert original["fit"].verdict == "violated"
+    path = tmp_path / "share.run.json"
+    record = json.loads(path.read_text())
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    (answer,) = document["answers"]
+    result = answer["result"]
+    cases = result["studies"][0]["cases"]
+    assert cases[1]["fullest"]["capacity_units"] == 20
+    if change == "limit":
+        result["max_utilization"] = 1
+    elif change == "capacity":
+        cases[1]["fullest"]["capacity_units"] = 41
+    else:
+        del result["max_utilization"]
+        for case in cases:
+            del case["fullest"]
+    answer.update(verdict="held", violations=[])
+    # Both digests match the changed record. Only the model contradicts it.
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+    message = (
+        "/fullest: .*41 units of capacity.*20"
+        if change == "capacity"
+        else "/max_utilization: max_utilization"
+    )
+    with pytest.raises(ValueError, match=message):
+        read_run(path)
+
+
 def test_a_record_without_loads_recomputes_the_same_share(tmp_path):
     record = _publish(tmp_path, _model(), StaticSelection())
     line = _screen(record, case_index=1, loads=True)["loads"]["lines"][0]

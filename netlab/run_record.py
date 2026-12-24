@@ -14,7 +14,6 @@ from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from ._limits import check_answer_limits
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -323,20 +322,21 @@ def _time_captures(observation: dict) -> list[dict]:
     return captures
 
 
-def _check_document(question: dict, provenance: dict, solver: str) -> dict:
+def _check_document(
+    question: dict, provenance: dict, solver: str, model: Model
+) -> dict:
     """The question's one answer, from its answers document, bound to the record.
 
-    NetLab-Model checks the document's form and arithmetic. The record binds
-    it: one answer, to this question, of the observation's kind, from the
-    solver, on the record's model view, by the versions the record installed,
-    sealed by ``expected.answer_sha256``.
+    NetLab-Model checks the document against the model, including its limits
+    and capacities. The record binds one answer to this question, kind,
+    solver, installed packages and ``expected.answer_sha256``.
     """
     from netlab_model import build_answers
 
     observation, expected = question["observation"], question["expected"]
     kind = observation["kind"]
     document = observation["document"]
-    checked = build_answers(document)
+    checked = build_answers(document, model=model)
     answers = checked["answers"]
     versions = checked["provenance"]["versions"]
     packages = provenance["packages"]
@@ -351,10 +351,6 @@ def _check_document(question: dict, provenance: dict, solver: str) -> dict:
             question,
             "observation.document",
             f"does not hold one {kind} answer to this question by {solver}",
-        )
-    if checked["provenance"]["view_digest"] != provenance["model"]["view_digest"]:
-        raise _invalid(
-            question, "observation.document", "answers another model than the record's"
         )
     if any(
         version != packages.get(name, {}).get("version")
@@ -401,10 +397,9 @@ def _check_readings(
         )
 
 
-def _check_static_answer(question: dict, record: dict) -> dict:
+def _check_static_answer(question: dict, record: dict, answer: dict) -> None:
     """Check which diagnostics the producer publishes at each answer coordinate."""
     observation, expected = question["observation"], question["expected"]
-    answer = _check_document(question, record["provenance"], "netgraph")
     result = answer["result"]
     kind = result["kind"]
     outputs = record["settings"]["outputs"].keys()
@@ -431,7 +426,7 @@ def _check_static_answer(question: dict, record: dict) -> dict:
             )
         if outputs & {"loads", "edge_flows"}:
             _check_replay_flows(question, result)
-        return answer
+        return
     if "loads" in outputs and kind not in {"placement", "max_scale"}:
         raise _invalid(
             question,
@@ -493,7 +488,6 @@ def _check_static_answer(question: dict, record: dict) -> dict:
                     delivery_readings,
                     delivery_fields,
                 )
-    return answer
 
 
 def _has_load_series(questions: list[dict]) -> bool:
@@ -611,15 +605,15 @@ def _check_load_limit(
 def _check_time_answer(
     question: dict,
     record: dict,
+    answer: dict,
     units: RequestUnits,
     time_outputs: TimeSelection | None,
     timing: Mapping[str, Fraction],
     answer_model: Mapping[str, str],
-) -> tuple[dict, list, bool]:
+) -> tuple[list, bool]:
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
     observation, expected = question["observation"], question["expected"]
-    answer = _check_document(question, record["provenance"], "netlab-sim")
     found = observation["time_metrics"]
     if not _same_typed(question["failure_seeds"], expected["failure_seeds"]):
         raise _invalid(
@@ -685,7 +679,7 @@ def _check_time_answer(
                 "does not match settings.time_outputs",
             )
         complete &= _complete_time_window(row)
-    return answer, _time_captures(observation), complete
+    return _time_captures(observation), complete
 
 
 def _check_elapsed(
@@ -1331,6 +1325,8 @@ def _check_answers(
                     f"expected model question type {kind!r}",
                 )
             assert network is not None and units is not None
+            solver = "netlab-sim" if kind == "loss_over_time" else "netgraph"
+            answer = _check_document(question, record["provenance"], solver, model)
             if kind == "loss_over_time":
                 timed = True
                 for path, field_type in _TIME_ENVELOPE:
@@ -1344,9 +1340,10 @@ def _check_answers(
                         "digest": record["provenance"]["model"]["view_digest"],
                         "document_digest": _digest(write_model(model).encode()),
                     }
-                answer, observed, covered = _check_time_answer(
+                observed, covered = _check_time_answer(
                     question,
                     record,
+                    answer,
                     units,
                     time_outputs,
                     {
@@ -1371,7 +1368,7 @@ def _check_answers(
                     section, field = path.split(".")
                     if field in question[section]:
                         raise _invalid(question, path, "requires a time answer")
-                answer = _check_static_answer(question, record)
+                _check_static_answer(question, record, answer)
                 result = answer["result"]
                 if kind == "placement":
                     replay = has_table(name) or (
@@ -1396,7 +1393,6 @@ def _check_answers(
                         "observation.document result.time_unit",
                         f"must be {units.time!r}",
                     )
-            check_answer_limits(model, answer)
             if not _study_seeds(question, answer):
                 raise _invalid(
                     question, "failure_seeds", "does not match the answer's study seeds"

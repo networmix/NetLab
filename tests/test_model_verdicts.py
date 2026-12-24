@@ -388,7 +388,7 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(
         (lambda doc, _: doc["answers"][0].update(question="margin_none"), one),
         (
             lambda doc, _: doc["provenance"].update(view_digest="sha256:" + "0" * 64),
-            "observation.document answers another model than the record's",
+            "answers /provenance/view_digest: the answers are for another network",
         ),
         (
             lambda doc, _: doc["provenance"]["versions"].update(ngraph="0.0.0"),
