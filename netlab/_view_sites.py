@@ -197,7 +197,7 @@ class SiteMap:
         self._rows: dict[frozenset[str], dict[Site, tuple[int | None, int | None]]] = {}
         self._capacities: dict[WireID, Fraction] = {}
         units = cast("_WireTable", base.wires).model.units
-        self._unit = getattr(units.rate, "value", "")
+        self._unit = units.effective_rate
         self._ends: dict[tuple[str, ...], tuple[set[Site], set[int | Site]]] = {}
         self._locate(graph)
 

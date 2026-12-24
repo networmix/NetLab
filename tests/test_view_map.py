@@ -730,6 +730,12 @@ questions:
 """
 
 
+def test_site_capacities_use_the_effective_rate_unit(model_from):
+    for units, expected in (("", "Gb/s"), ("units: {rate: Mb/s}", "Mb/s")):
+        model = model_from(SHARED.replace("units: {rate: Gb/s}", units))
+        assert preview_topology_view(model)["sites"]["unit"] == expected
+
+
 @pytest.fixture(scope="module")
 def shared(tmp_path_factory):
     folder = tmp_path_factory.mktemp("map")

@@ -201,6 +201,8 @@
 
 ### Fixed
 
+- Site capacities show the model's default rate unit, `Gb/s`, when the
+  network leaves it implicit.
 - `netlab.run` with `StaticSelection(loads=True)` keeps directional link loads
   at the best feasible scale. Published jobs also use the search's own readings.
 - Opening a run checks the stated limits and the capacity of the busiest
