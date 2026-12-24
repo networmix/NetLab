@@ -254,7 +254,7 @@ build. If FILE appears during the build, it keeps that file and exits with
 code 1. It writes nothing if the build fails.
 
 The available steps are `geography`, `geography_from_census`, `sites`,
-`site_links`, `traffic`, `sizing`, `ports`, `wiring` and `equipment`.
+`site_links`, `traffic`, `sizing`, `augment`, `ports`, `wiring` and `equipment`.
 For trusted custom Python steps, see [Compose recipe steps](python.md#compose-recipe-steps).
 Reading a saved geography works with the base installation. Add
 `'netlab-topogen[geography]'` to the [install command](../README.md#install)
@@ -299,7 +299,11 @@ original input grants, every planned record and the independently saved
 declared claim, with its interval when one is established. Medians use
 the same common points as in `run`. An unbounded cost or power per unit
 of reliable delivery counts as the greatest value. Each claim uses its
-own pairs and normalization. A claim with a gap shows its usable count,
+own pairs and normalization. If the report names a `max_scale` or `placement`, a
+table below says [what the extra capacity of each variant
+buys](studies.md#what-extra-capacity-buys). Without prices in the model it gives
+the gains alone.
+A claim with a gap shows its usable count,
 for example `3 of 4 pairs: not established`.
 With `--json`, `data` is Python `comparison_view`: the rows, each pair's
 readings by metric with `delta` and `usable`, and the claims. Its `summary`

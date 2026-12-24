@@ -378,6 +378,29 @@ def _placement_availability(
     return display, healthy, weighted / total, draw_count
 
 
+def mean_delivery(cases: Sequence[Case]) -> Fraction:
+    """The delivered rate averaged over the outcomes of one study by their weights.
+
+    Availability times the healthy delivery is another number: availability caps
+    each outcome at the healthy delivery, and a failure can move traffic to a
+    path that carries more.
+    """
+    total = weighted = Fraction(0)
+    for case in cases:
+        weight = Fraction(case.weight)
+        if weight <= 0:
+            continue
+        if case.failure is not None:
+            raise _UnavailableReading(
+                f"Case {case.index} failed: {case.failure.message}"
+            )
+        total += weight
+        weighted += weight * _delivered(case)
+    if not total:
+        raise _UnavailableReading("Failure study has no positively weighted cases")
+    return weighted / total
+
+
 _STRETCH = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")
 
 

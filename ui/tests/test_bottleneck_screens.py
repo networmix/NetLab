@@ -103,10 +103,10 @@ def test_study_shows_what_holds_each_row_beside_its_load(recorded, play):
     assert len(heads) == 1 and heads[0].count("at different offered loads") == 1
     assert not played["before"]["loads"]
     assert played["before"]["held"][0].startswith(
-        "light · scale 1.5×A and D, out50 Gb/s of capacity, 52 needed at 2×"
+        "light · scale 1.5×A and D, out50 Gb/s of capacity, 52 needed at 2.0×"
     )
     assert played["after"]["held"][0].startswith(
-        "heavy · scale 1.5×A and D, out50 Gb/s of capacity, 58 needed at 2×"
+        "heavy · scale 1.5×A and D, out50 Gb/s of capacity, 58 needed at 2.0×"
     )
     # The chosen row belongs to the page and is no part of the question to the server.
     assert played["requests"] and not any("held" in item for item in played["requests"])

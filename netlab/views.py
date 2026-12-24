@@ -51,6 +51,7 @@ from ._view_graph import (
 )
 from ._view_groups import group_json
 from .results import Quantity
+from .run_record import _STEP_FACTS
 
 # The workspace and the command keep the same summaries of checked records.
 screen_cache = _screen_cache
@@ -362,7 +363,7 @@ def _run_view(run: Run, *, detail: bool, paged: bool = False) -> dict:
                     "input_digest",
                     "output_digest",
                     "input_digests",
-                    "failure_pools",
+                    *_STEP_FACTS,
                 )
                 for step in build["steps"]
             ]
@@ -2537,6 +2538,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
                 },
                 "claims": pair_claims.get((base, variant), {}),
                 **_pair_offers(result, base, variant),
+                **json_value(result.get("added_capacity", {}).get((base, variant), {})),
             }
         )
     return {

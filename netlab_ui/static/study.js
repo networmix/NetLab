@@ -2,6 +2,7 @@
 // the limit, and which failures take part. Every number and sentence comes from the answer; the screen holds
 // only the choice, and the choice lives in the link.
 import { bottleneckBlock } from "./bottleneck.js";
+import { capacityBlock } from "./capacity.js";
 import { dataTable } from "./data-table.js";
 import { distributionChart, limitText, typedLimit } from "./distribution.js";
 import { chooser, element, issueDetails, redraw } from "./dom.js";
@@ -92,6 +93,7 @@ export function mount(outlet, context) {
     redraw(outlet, choices(view), progress(view), summary(view), loads(view), claims(answer),
       bottleneckBlock(answer, state.held, { onChoose: held => context.change({ held }, { replace: true }),
         caseOf: ref => context.link("case", { snapshot: answer.snapshot, ref }) }),
+      capacityBlock(answer, { onChoose: pair => context.change({ pair }, { replace: true }) }),
       lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
       lower.length > 1 ? involved(view) : "",
       answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),

@@ -13,6 +13,7 @@ import pytest
 
 import netlab
 from netlab import read_run
+from netlab._added_capacity import FIELDS
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGNS = ("shared", "upgraded", "rerouted")
@@ -221,6 +222,11 @@ def test_reopened_study(project):
     }
     compare_cli = compare.replace("DIGEST", digest)
     checked = _cli(project, compare_cli)["data"]
+    # The rerouted design keeps 80 Gb/s after the cut, and no design has a price.
+    for pair, gain in zip(checked["pairs"], (0, 80), strict=True):
+        added = {field: pair.pop(field) for field in FIELDS}
+        assert added["added_mean_delivery"]["value"]["approx"] == gain
+        assert added["added_capex"]["status"] == "no prices"
     assert checked["pairs"] == [
         {
             "baseline": "shared",
