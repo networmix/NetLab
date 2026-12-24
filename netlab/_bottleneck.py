@@ -286,6 +286,59 @@ def _leaving(
     return totals
 
 
+class _Need:
+    """What must leave a side at one scale, for many sides at once.
+
+    Sides are rows of a matrix with 1 for each place inside. Sums of units are
+    exact while they stay below 2**53.
+    """
+
+    def __init__(self, places: int, flows: Iterable[_Crossing]) -> None:
+        import numpy as np
+
+        self._single = np.zeros((places, places))
+        groups: dict[tuple[frozenset[int], frozenset[int]], int] = defaultdict(int)
+        for flow in flows:
+            if len(flow.sources) == len(flow.targets) == 1:
+                self._single[flow.sources[0], flow.targets[0]] += flow.amounts[0]
+            else:
+                groups[frozenset(flow.sources), frozenset(flow.targets)] += (
+                    flow.amounts[0]
+                )
+        np.fill_diagonal(self._single, 0)
+        # The order of the flows can differ between a live answer and its record.
+        self.groups = sorted(
+            (item for item in groups.items() if item[0][0].isdisjoint(item[0][1])),
+            key=lambda item: (-item[1], *map(sorted, item[0])),
+        )
+        self.spread = self._single.copy() if self.groups else self._single
+        """The same with each flow between groups in equal parts between their places."""
+        for (sources, targets), units in self.groups:
+            at = np.ix_(list(sources), list(targets))
+            self.spread[at] += units / len(sources) / len(targets)
+
+    def __call__(self, sides: Any) -> Any:
+        import numpy as np
+
+        total = _crossing(sides, self._single)
+        if self.groups:
+            flat, starts = [], []
+            for end in (0, 1):
+                sets = [ends[end] for ends, _ in self.groups]
+                flat.append([place for places in sets for place in places])
+                starts.append(np.cumsum([0, *map(len, sets)])[:-1])
+            inside = sides > 0
+            leaves = np.logical_and.reduceat(inside[:, flat[0]], starts[0], axis=1)
+            leaves &= ~np.logical_or.reduceat(inside[:, flat[1]], starts[1], axis=1)
+            total += leaves @ np.array([float(units) for _, units in self.groups])
+        return total
+
+
+def _crossing(sides: Any, amounts: Any) -> Any:
+    """What goes from inside each side to outside it, given amounts by two places."""
+    return ((sides @ amounts) * (1 - sides)).sum(axis=1)
+
+
 class _Search:
     """Looks for a side of a boundary that more traffic must leave than can.
 
@@ -305,43 +358,65 @@ class _Search:
         ends = [(link.sources[0], link.targets[0]) for link in links]
         pairs = {(min(pair), max(pair)) for pair in ends}
         groups = _groups(places, sorted(pairs, key=lambda at: (-width[at], at)))
-        inside = np.zeros((len(groups), places))
-        for row, group in enumerate(groups):
-            inside[row, list(group)] = 1
-        inside = inside[inside.sum(axis=1) < places]
+        inside = self._rows(group for group in groups if len(group) < places)
         self._starts = np.concatenate([inside, 1 - inside])
+        self._known: dict[frozenset[int], None] = {}
+        """The sides found so far. Every later search compares them too."""
+        self._open = False
+        """Whether the exact search could not decide."""
+
+    def _rows(self, sides: Iterable[frozenset[int]]) -> Any:
+        import numpy as np
+
+        listed = list(sides)
+        rows = np.zeros((len(listed), self._places))
+        for row, side in enumerate(listed):
+            rows[row, list(side)] = 1
+        return rows
+
+    def find(self, flows: Sequence[_Crossing]) -> tuple[frozenset[int] | None, bool]:
+        """A side that is short, if any is found, and whether none can be."""
+        side = self.quick(flows)
+        if side is not None or self._open:
+            return side, False
+        most, none = self.exact(flows)
+        if most is not None:
+            self._known[most] = None
+            side = None if none else self.quick(flows)
+        if side is None:
+            # Start from what the demands ask to separate too.
+            every = frozenset(range(self._places))
+            for (sources, targets), _ in _Need(self._places, flows).groups[:_SIDES]:
+                self._known |= {sources: None, every - targets: None}
+            if not none:
+                self._open = True
+                side = self.quick(flows)
+        return side, none
 
     def quick(self, flows: Sequence[_Crossing]) -> frozenset[int] | None:
         """The side with the least capacity for its need among those found, if short.
 
-        The search starts from the groups that joining over the widest links gives
-        and from the places outside them. It moves one place at a time into or out
-        of each side for as long as that adds to what the links lack. A flow
-        between groups counts here as equal parts between their places.
+        The search starts from the groups that joining over the widest links gives,
+        from the places outside them and from the sides that it knows. It moves one
+        place at a time into or out of each side for as long as that adds to what
+        the links lack.
         """
         import numpy as np
 
-        demand = np.zeros_like(self._capacity)
-        for flow in flows:
-            part = flow.amounts[0] / len(flow.sources) / len(flow.targets)
-            for start in flow.sources:
-                for end in flow.targets:
-                    demand[start, end] += part
-        np.fill_diagonal(demand, 0)
-        lack = demand - self._capacity
+        need = _Need(self._places, flows)
+        lack = need.spread - self._capacity
 
-        def crossing(sides: Any, amounts: Any) -> Any:
-            return ((sides @ amounts) * (1 - sides)).sum(axis=1)
+        def share(capacity: Any, needed: Any) -> Any:
+            """The capacity for the need, and no limit where nothing has to cross."""
+            shares = np.full(len(needed), inf)
+            return np.divide(capacity, needed, out=shares, where=needed > 0)
 
-        def best(sides: Any) -> Any:
-            """The sides with the least capacity for their need, as far as known."""
-            need = crossing(sides, demand)
-            share = np.full(len(sides), inf)
-            capacity = crossing(sides, self._capacity)
-            np.divide(capacity, need, out=share, where=need > 0)
-            return sides[np.argsort(share, kind="stable")[:_SIDES]]
-
-        sides = best(self._starts)
+        shares = share(
+            _crossing(self._starts, self._capacity),
+            _crossing(self._starts, need.spread),
+        )
+        first = self._starts[np.argsort(shares, kind="stable")[:_SIDES]]
+        sides = np.concatenate([self._rows(self._known), first])
         seen = [sides]
         for _ in range(2 * self._places):
             # What moving each place over would add. No side may take or lose all.
@@ -357,72 +432,74 @@ class _Search:
             moved = np.arange(len(sides)), place
             sides[moved] = 1 - sides[moved]
             seen.append(sides)
-        found = []
-        for side in {
-            frozenset(row.nonzero()[0].tolist()) for row in best(np.concatenate(seen))
-        }:
-            capacity, _ = _leaving(self._links, side, 2)
-            (needed,) = _leaving(flows, side, 1)
-            if needed > capacity:
-                places, direction = self.smaller(side)
-                key = len(places), direction == "in", sorted(places)
-                found.append((Fraction(capacity, needed), *key, side))
-        return min(found, default=(None,))[-1]
+        sides = np.concatenate(seen)
+        capacity = _crossing(sides, self._capacity)
+        needed = np.concatenate([need(part) for part in seen])
+        shares = share(capacity, needed)
+        order = [
+            row
+            for row in np.argsort(shares, kind="stable")
+            if needed[row] > capacity[row]
+        ]
+        if not order:
+            return None
+        found = {}
+        for place, row in enumerate(order):
+            # Only sides that are as short as the best can be the answer.
+            if place >= _SIDES and shares[row] > shares[order[0]] * (1 + 1e-9):
+                break
+            side = frozenset(sides[row].nonzero()[0].tolist())
+            found[side] = Fraction(int(capacity[row]), int(needed[row]))
+        self._known |= dict.fromkeys(list(found)[:_SIDES])
 
-    def short(
-        self, flows: Sequence[_Crossing]
-    ) -> tuple[frozenset[int] | None, frozenset[int] | None, bool]:
-        """A side that is short if any is found, the best side, and if none can be short."""
-        if (side := self.quick(flows)) is not None:
-            return side, side, False
-        side, none = self.exact(flows)
-        if side is None:
-            return None, None, False
-        capacity, _ = _leaving(self._links, side, 2)
-        short = _leaving(flows, side, 1)[0] > capacity
-        return (side if short else None), side, none and not short
+        def rank(side: frozenset[int]) -> tuple[Any, ...]:
+            places, direction = self.smaller(side)
+            return found[side], len(places), direction == "in", sorted(places)
+
+        best = min(found, key=rank)
+        self._known[best] = None
+        room, _ = _leaving(self._links, best, 2)
+        return best if _leaving(flows, best, 1)[0] > room else None
 
     def exact(self, flows: Sequence[_Crossing]) -> tuple[frozenset[int] | None, bool]:
         """The side that lacks the most, and whether no side at all can be short.
 
         This is an integer program. A place is inside or not. Capacity counts from
         a place inside to one outside, and a flow counts when all its sources are
-        inside and all its targets outside. The side can have room to spare. A
-        network too large for the limits gives no side or no certainty.
+        inside and all its targets outside. The side can have room to spare. There
+        is none if the network is too large or if no side has to be tried.
         """
         import numpy as np
         from scipy.optimize import Bounds, LinearConstraint, milp
         from scipy.sparse import csr_matrix
 
-        asked: dict[tuple[frozenset[int], frozenset[int]], int] = defaultdict(int)
-        for flow in flows:
-            ends = frozenset(flow.sources), frozenset(flow.targets)
-            if ends[0].isdisjoint(ends[1]):
-                asked[ends] += flow.amounts[0]
-        if len(asked) > _MOST_PAIRS:
-            return None, False
-        links = [link for link in self._links if link.amounts[0]]
-        n, first = self._places, self._places + len(links)
+        joined, room, asked = self._joined(flows)
+        if not asked or len(asked) > _MOST_PAIRS:
+            return None, not asked
+        links = sorted(room.items())
+        wanted = sorted(asked.items(), key=lambda item: [*map(sorted, item[0])])
+        n = max(joined) + 1
+        first = n + len(links)
         rows: list[tuple[dict[int, int], int]] = []
-        for at, link in enumerate(links, n):
-            rows.append(({link.sources[0]: 1, link.targets[0]: -1, at: -1}, 0))
-        for at, (sources, targets) in enumerate(asked, first):
+        for at, ((start, end), _) in enumerate(links, n):
+            rows.append(({start: 1, end: -1, at: -1}, 0))
+        for at, ((sources, targets), _) in enumerate(wanted, first):
             rows += [({at: 1, place: -1}, 0) for place in sources]
             rows += [({at: 1, place: 1}, 1) for place in targets]
-        rows.append((dict.fromkeys(range(first, first + len(asked)), -1), -1))
+        width = first + len(wanted)
+        rows.append((dict.fromkeys(range(first, width), -1), -1))
         entries = [
             (factor, row, column)
             for row, (factors, _) in enumerate(rows)
             for column, factor in factors.items()
         ]
         factors, *at = zip(*entries, strict=True)
-        total = sum(asked.values()) or 1
-        width = first + len(asked)
+        total = sum(asked.values())
         answer = milp(
             np.array(
                 [0] * n
-                + [link.amounts[0] / total for link in links]
-                + [-units / total for units in asked.values()]
+                + [units / total for _, units in links]
+                + [-units / total for _, units in wanted]
             ),
             constraints=LinearConstraint(
                 csr_matrix((factors, at), (len(rows), width)),
@@ -434,11 +511,61 @@ class _Search:
         )
         if answer.x is None:
             return None, False
-        side = frozenset((answer.x[:n] > 0.5).nonzero()[0].tolist())
+        side = frozenset(
+            place for place, group in enumerate(joined) if answer.x[group] > 0.5
+        )
         if answer.status != 0:
             return side, False
         most = -answer.mip_dual_bound * total
         return side, bool(most < 1 - _FLOAT_ERROR * total)
+
+    def _joined(
+        self, flows: Iterable[_Crossing]
+    ) -> tuple[
+        list[int],
+        dict[tuple[int, int], int],
+        dict[tuple[frozenset[int], frozenset[int]], int],
+    ]:
+        """Join the places that no side which is short can separate.
+
+        Links with room for all traffic are never short, so their start is not
+        inside without their end. Places that such links join both ways stay
+        together. This gives the group of each place, and the capacity and the
+        traffic between groups.
+        """
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import connected_components
+
+        joined = list(range(self._places))
+        room: dict[tuple[int, int], int] = defaultdict(int)
+        for link in self._links:
+            room[link.sources[0], link.targets[0]] += link.amounts[0]
+        asked: dict[tuple[frozenset[int], frozenset[int]], int] = defaultdict(int)
+        for flow in flows:
+            asked[frozenset(flow.sources), frozenset(flow.targets)] += flow.amounts[0]
+        count, groups = self._places, list(joined)
+        while True:
+            joined = [groups[group] for group in joined]
+            links, room = room, defaultdict(int)
+            for (start, end), units in links.items():
+                if units and groups[start] != groups[end]:
+                    room[groups[start], groups[end]] += units
+            flows_before, asked = asked, defaultdict(int)
+            for ends, units in flows_before.items():
+                sources, targets = (frozenset(groups[at] for at in end) for end in ends)
+                if units and sources.isdisjoint(targets):
+                    asked[sources, targets] += units
+            total = sum(asked.values())
+            wide = [ends for ends, units in room.items() if units >= total]
+            if not wide:
+                return joined, room, asked
+            graph = csr_matrix(
+                ([1] * len(wide), tuple(zip(*wide, strict=True))), (count,) * 2
+            )
+            left, labels = connected_components(graph, connection="strong")
+            if left == count:
+                return joined, room, asked
+            count, groups = left, labels.tolist()
 
     def smaller(self, side: frozenset[int]) -> tuple[frozenset[int], str]:
         """Name a boundary by its smaller side: out of one is into the other.
@@ -570,19 +697,10 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     if all(set(flow.sources) & set(flow.targets) for flow in flows):
         return {**view, "reason": "no-boundary-found"}
     search = _Search(len(names), links)
-    found, most, certain = search.short(asked(stops))
-    if found is None:
-        # Any side that some traffic has to leave will do to look for the nearest.
-        found = most or frozenset(
-            next(
-                flow.sources
-                for flow in flows
-                if set(flow.sources).isdisjoint(flow.targets)
-            )
-        )
-        capacity, _ = _leaving(links, found, 2)
-        while _leaving(asked(stops), found, 1)[0] <= capacity:
-            stops *= 2
+    found, certain = search.find(asked(stops))
+    while found is None:
+        stops *= 2
+        found = search.quick(asked(stops))
     while True:
         nearest = found
         capacity, load = _leaving(links, nearest, 2)
@@ -597,11 +715,9 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         if fits == now:
             break
         # Another side can stop the network sooner, or lack more at the same step.
-        # What was too large for the exact search at the next step still is.
-        sooner = asked(fits)
-        found = search.short(sooner)[0] if certain else search.quick(sooner)
-        if found is not None:
-            stops = fits
+        sooner, _ = search.find(asked(fits))
+        if sooner is not None:
+            stops, found = fits, sooner
         elif stops > over:
             stops, found = over, search.quick(asked(over)) or nearest
         else:
@@ -627,7 +743,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     return {
         **view,
         "status": "established" if fits == now else "not_established",
-        "reason": "placement-or-paths" if certain else None,
+        "reason": "boundaries-ruled-out" if certain else None,
         "boundary": {
             "id": _identity([sites[place] for place in inside], direction),
             "places": [names[place] for place in first[:_MAX_NAMED]],

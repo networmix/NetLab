@@ -421,7 +421,7 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     assert answer_text(backup, "two_sets") == [
         "scale 1.12 (worst: case 1 under mb-down, link mb down)",
         "healthy scale 1.25 · bottleneck not established: "
-        "no boundary explains it, placement or paths do",
+        "no boundary between places rules out the next step",
         "nearest: M, out: 190 Gb/s of capacity allow 2.37",
         "at 1.25: 100 must cross, 100 cross",
         "under mb-down: scale 1.12",
