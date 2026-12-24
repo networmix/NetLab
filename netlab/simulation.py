@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
-from importlib.metadata import Distribution, PackageNotFoundError, distribution
-from importlib.util import find_spec
-from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -157,43 +153,6 @@ def _make_controller(
     return controller
 
 
-def _release(version: str) -> tuple[int, ...]:
-    """The numbers of a version. A build made before a release counts as the release."""
-    return tuple(map(int, re.findall(r"\d+", version)[:3]))
-
-
-def _pip_installed(module: str) -> Distribution | None:
-    """The wheel that Python loads a package from, None for a source tree."""
-    try:
-        wheel = distribution(module.replace("_", "-"))
-    except PackageNotFoundError:
-        return None
-    spec = find_spec(module)
-    file = Path(str(wheel.locate_file(f"{module}/__init__.py")))
-    if wheel.read_text("RECORD") is None or spec is None or spec.origin is None:
-        return None
-    return wheel if Path(spec.origin).resolve() == file.resolve() else None
-
-
-def _sim_mismatch() -> tuple[str, str] | None:
-    """The versions of NetLab-Sim that NetLab needs and the installed one, if it is not one of them.
-
-    NetLab-Sim is optional, so pip keeps an earlier one when it updates NetLab
-    alone, and `pip check` does not report it. The bounds are those of the `sim`
-    extra in the metadata of the installed NetLab.
-    """
-    netlab, sim = _pip_installed("netlab"), _pip_installed("netlab_sim")
-    if netlab is None or sim is None:
-        return None
-    for needed in netlab.requires or ():
-        if needed.startswith("netlab-sim"):
-            bounds = dict(re.findall(r"(>=|<)([\d.]+)", needed))
-            low, high = bounds[">="], bounds["<"]
-            if not _release(low) <= _release(sim.version) < _release(high):
-                return f">={low},<{high}", sim.version
-    return None
-
-
 def run(
     model: Model,
     *,
@@ -253,6 +212,7 @@ def _run_questions(
         Results,
         ask,
         attach,
+        version_mismatch,
     )
 
     from ._planned import run_order
@@ -317,8 +277,8 @@ def _run_questions(
         if first_time is not None:
             name = model.questions.addresses[first_time]
             place = model.place(int(kinds.place[first_time]))
-            if mismatch := _sim_mismatch():
-                needed, installed = mismatch
+            if mismatch := version_mismatch("netlab", "netlab_sim"):
+                needed, installed = mismatch.needed, mismatch.installed
                 raise Refused(
                     (
                         Refusal(
