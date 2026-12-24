@@ -16,10 +16,9 @@ from pathlib import Path
 import netlab_model as nm
 import pytest
 import yaml
-from ngraph import Outputs
 
 import netlab
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
 from netlab._screen_time import timeline_facts
 from netlab.artifacts import fingerprint
@@ -755,7 +754,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         tmp_path / "replay.json",
         names=tuple(settings["names"]),
         workers=settings["workers"],
-        outputs=Outputs(**settings["outputs"]),
+        outputs=StaticSelection(**settings["outputs"]),
         timeout=settings["timeout"],
     )
     result = run_jobs([replay])[replay.row]
@@ -857,8 +856,7 @@ def test_seeded_question_errors_keep_original_places_and_row_context(tmp_path, s
 def test_run_record_checks_capture_offsets_and_metrics_independently(
     tmp_path, monkeypatch, offset
 ):
-    from netlab_sim.frontend import Outputs as TimeOutputs
-
+    from netlab import TimeSelection
     from netlab.metrics import time
 
     source = MODELS / "timed_outage.yaml"
@@ -868,7 +866,7 @@ def test_run_record_checks_capture_offsets_and_metrics_independently(
         tmp_path / "offset.json",
         workers=1,
         names="/timed",
-        time_outputs=TimeOutputs(delivery=True, tables_at=(offset,)),
+        time_outputs=TimeSelection(delivery=True, tables_at=(offset,)),
     )
     result = run_jobs([job])[job.row]
     reopened = read_run(job.output)

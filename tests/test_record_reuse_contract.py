@@ -14,11 +14,10 @@ from pathlib import Path
 import pytest
 import yaml
 from netlab_model import build_model
-from ngraph import Outputs
 
 import netlab.jobs as jobs
 from dev import verify_metrics
-from netlab import read_run
+from netlab import StaticSelection, read_run
 from netlab.artifacts import fingerprint
 from netlab.failure_law import build_failure_policies
 from netlab.jobs import ModelJob, run_jobs
@@ -340,7 +339,7 @@ def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path
         workers=1,
         timeout=8,
         names=("healthy",),
-        outputs=Outputs(loads=True),
+        outputs=StaticSelection(loads=True),
         coordinates={"site": "west", "generation_seed": 23},
     )
     bad = replace(good, row="bad", output=tmp_path / "bad.json", workers=0)
@@ -422,7 +421,9 @@ def _placed_and_capacity(tmp_path):
         tmp_path / "two.json",
         names=("capacity", "placement"),
         workers=1,
-        outputs=Outputs(cost_distribution=True, edge_flows=True, reference_cost=True),
+        outputs=StaticSelection(
+            cost_distribution=True, edge_flows=True, reference_cost=True
+        ),
     )
 
 
@@ -922,7 +923,7 @@ def _two_scope_load_job(tmp_path):
         tmp_path / "two.json",
         names=("fit",),
         workers=1,
-        outputs=Outputs(loads=True),
+        outputs=StaticSelection(loads=True),
     )
 
 

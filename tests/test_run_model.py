@@ -54,7 +54,7 @@ def test_diamond_computed_and_kept_forwarding():
 
 
 def test_cost_diamond_only_keeps_requested_distribution(diamond):
-    from ngraph import Outputs
+    from netlab import StaticSelection
 
     links = diamond["network"]["links"]
     links["bd"]["capacity"] = 5
@@ -66,7 +66,7 @@ def test_cost_diamond_only_keeps_requested_distribution(diamond):
         "source_allocation": "optimized",
     }
     model = nm.build_model(diamond)
-    for outputs in (None, Outputs(cost_distribution=True)):
+    for outputs in (None, StaticSelection(cost_distribution=True)):
         record = run(model, names="healthy", outputs=outputs)
         assert record.outputs == (
             {} if outputs is None else {"cost_distribution": True}
@@ -344,7 +344,7 @@ def test_external_tables_are_passed_to_the_module(diamond, tmp_path):
 
 
 def test_run_preserves_settings_and_attached_outcomes(monkeypatch):
-    from ngraph import Outputs
+    from netlab import StaticSelection
 
     calls = []
     known_at_ask = []
@@ -370,14 +370,17 @@ def test_run_preserves_settings_and_attached_outcomes(monkeypatch):
     monkeypatch.setattr(nm, "ask", observe_ask)
     monkeypatch.setattr(nm, "attach", observe_attach)
     model = nm.read_model(DIAMOND)
-    outputs = Outputs(edge_reservations=True)
+    outputs = StaticSelection(edge_reservations=True)
     record = run(model, names=iter(("stale", "healthy")), workers=2, outputs=outputs)
     assert record.model is model
     assert record.names == ("stale", "healthy")
     assert record.results is None
     assert record.workers == 2 and record.outputs == {"edge_reservations": True}
     # In memory NetGraph answers in its ordinary mode, without publication evidence.
-    assert calls == [("healthy", 2, outputs, False), ("stale", 2, outputs, False)]
+    from ngraph import Outputs
+
+    native = Outputs(edge_reservations=True)
+    assert calls == [("healthy", 2, native, False), ("stale", 2, native, False)]
     assert [name for name, _ in known_at_ask] == ["healthy", "stale"]
     assert known_at_ask[0][1] == {}
     assert tuple(known_at_ask[1][1]) == ("healthy",)
@@ -395,15 +398,27 @@ def test_run_preserves_settings_and_attached_outcomes(monkeypatch):
         assert _study(question).leaf_value("delivered", case) == [expected]
 
 
-def test_run_keeps_netgraphs_ordinary_answer():
+def test_engine_output_options_do_not_cross_the_sdk_boundary(tmp_path):
     from ngraph import Outputs
+
+    options = Outputs(loads=True)
+    with pytest.raises(ValueError, match="expected StaticSelection"):
+        run(nm.read_model(DIAMOND), outputs=options)
+    job = ModelJob("bad", DIAMOND, tmp_path / "bad.json", outputs=options)
+    result = run_jobs([job])[job.row]
+    assert result.status == "refused"
+    assert "expected StaticSelection" in result.issues[0]["message"]
+
+
+def test_run_keeps_netgraphs_ordinary_answer():
+    from netlab import StaticSelection
 
     # NetGraph's forwarding is an in-memory reading, and a cost no one asked
     # for is not computed: the answer is NetGraph's, as asked.
     model = nm.read_model(DIAMOND)
-    healthy = run(model, names="healthy", workers=1, outputs=Outputs(forwarding=True))[
-        "healthy"
-    ]
+    healthy = run(
+        model, names="healthy", workers=1, outputs=StaticSelection(forwarding=True)
+    )["healthy"]
     assert healthy.status == "answered", healthy.issues
     readings = healthy.answer.native.outputs
     assert readings.forwarding and readings.cost is None
@@ -411,11 +426,13 @@ def test_run_keeps_netgraphs_ordinary_answer():
 
 
 def test_replay_refuses_final_path_costs():
-    from ngraph import Outputs
+    from netlab import StaticSelection
 
     model = nm.read_model(DIAMOND)
     record = run(
-        model, names=("healthy", "stale"), outputs=Outputs(cost_distribution=True)
+        model,
+        names=("healthy", "stale"),
+        outputs=StaticSelection(cost_distribution=True),
     )
     healthy, stale = record["healthy"], record["stale"]
     assert healthy.status == "answered"

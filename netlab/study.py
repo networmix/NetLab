@@ -82,8 +82,6 @@ from .tasks import TaskQueue
 
 if TYPE_CHECKING:
     from netlab_model import Model
-    from netlab_sim.frontend import Outputs as TimeOutputs
-    from ngraph import Outputs
 
     from ._offers import Load
     from .metrics.paired import Normalization, SeedValue
@@ -111,8 +109,8 @@ class StudyReport(TypedDict):
     max_scale_study: NotRequired[str]
     bw_levels: NotRequired[Sequence[float]]
     reliable_bw_level: NotRequired[float]
-    outputs: NotRequired[Outputs | StaticSelection | None]
-    time_outputs: NotRequired[TimeOutputs | TimeSelection | None]
+    outputs: NotRequired[StaticSelection | None]
+    time_outputs: NotRequired[TimeSelection | None]
     loss_over_time: NotRequired[str]
     time_study: NotRequired[str]
     campaign: NotRequired[str]

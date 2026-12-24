@@ -17,11 +17,10 @@ import netlab_model as nm
 import numpy as np
 import pytest
 import yaml
-from ngraph import Outputs
 
 import netlab.jobs as jobs
 from dev.regenerate_fixtures import regenerate_fixtures
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
@@ -632,7 +631,7 @@ def test_requested_cost_bins_survive_as_plain_values(tmp_path):
         "source_allocation": "optimized",
     }
     a = replace(
-        _job(tmp_path, "with-cost", outputs=Outputs(cost_distribution=True)),
+        _job(tmp_path, "with-cost", outputs=StaticSelection(cost_distribution=True)),
         model=model,
     )
     b = replace(_job(tmp_path, "without-cost"), model=model)
@@ -666,7 +665,7 @@ def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
         "demands": "d",
     }
     base = replace(
-        _job(tmp_path, "paths", outputs=Outputs(reference_cost=True)),
+        _job(tmp_path, "paths", outputs=StaticSelection(reference_cost=True)),
         model=document,
         names=("healthy", "cut", "stale", "most"),
     )
@@ -700,7 +699,7 @@ def test_reference_costs_are_an_opt_in_output_of_computed_placements(tmp_path):
     ],
 )
 def test_reference_costs_are_one_per_placement_row(tmp_path, change, message):
-    job = _job(tmp_path, "paths", "cut", outputs=Outputs(reference_cost=True))
+    job = _job(tmp_path, "paths", "cut", outputs=StaticSelection(reference_cost=True))
     assert run_jobs([job])["paths"]["cut"].evidence["reference_cost"] == [2]
     record = _read(job.output)
     (question,) = record["questions"]
@@ -716,7 +715,7 @@ def test_reference_costs_are_one_per_placement_row(tmp_path, change, message):
 
 
 def test_reference_costs_are_kept_only_where_the_row_asks(tmp_path):
-    asked = _job(tmp_path, "asked", "cut", outputs=Outputs(reference_cost=True))
+    asked = _job(tmp_path, "asked", "cut", outputs=StaticSelection(reference_cost=True))
     plain = _job(tmp_path, "plain", "cut")
     records = run_jobs([asked, plain])
     assert records["asked"]["cut"].evidence["reference_cost"] == [2]
@@ -908,7 +907,7 @@ def test_quantized_counts_and_loads_keep_their_units(
         "questions": {"healthy": {"type": "placement", "demands": "d"}},
     }
     input_job = replace(
-        _job(tmp_path, "quarter", outputs=Outputs(loads=True)), model=model
+        _job(tmp_path, "quarter", outputs=StaticSelection(loads=True)), model=model
     )
     result = run_jobs((input_job,))["quarter"]
     (reading,) = result["healthy"].cases
@@ -964,7 +963,7 @@ def test_placement_job_records_shared_link_grants(tmp_path):
         model,
         tmp_path / "shared.json",
         workers=1,
-        outputs=Outputs(loads=True, drops_by_edge=True),
+        outputs=StaticSelection(loads=True, drops_by_edge=True),
     )
     records = run_jobs((job,))
     record = _read(job.output)
@@ -1121,7 +1120,7 @@ def test_a_scale_search_publishes_edge_flows_and_loads(tmp_path):
             tmp_path / f"{flag}.json",
             names=("healthy", "scaled"),
             workers=1,
-            outputs=Outputs(**{flag: True}),
+            outputs=StaticSelection(**{flag: True}),
         )
         for flag in ("loads", "edge_flows")
     ]
@@ -1187,7 +1186,7 @@ def test_the_request_keeps_the_readings_its_row_asked_for(tmp_path):
         tmp_path / "row.json",
         names=("healthy",),
         workers=1,
-        outputs=Outputs(residual=True, loads=True),
+        outputs=StaticSelection(residual=True, loads=True),
     )
     result = run_jobs([job])["row"]
     assert result.status == "completed", result.issues
@@ -1210,14 +1209,16 @@ def test_the_request_keeps_the_readings_its_row_asked_for(tmp_path):
     ("outputs", "path"),
     [
         ({"loads": True}, ["outputs"]),
-        (Outputs(forwarding=True), ["outputs", "forwarding"]),
+        (StaticSelection(forwarding=True), ["outputs", "forwarding"]),
     ],
 )
 def test_job_rejects_nonportable_or_untyped_outputs_before_dispatch(
     tmp_path, outputs, path
 ):
     invalid = _job(tmp_path, "invalid", outputs=outputs)
-    valid = _job(tmp_path, "valid", outputs=Outputs(loads=True, forwarding=False))
+    valid = _job(
+        tmp_path, "valid", outputs=StaticSelection(loads=True, forwarding=False)
+    )
     batch = run_jobs([invalid, valid])
     assert batch["invalid"].status == "refused" and not tuple(batch["invalid"])
     (issue,) = batch["invalid"].issues

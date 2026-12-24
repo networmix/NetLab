@@ -167,7 +167,7 @@ individual route cannot be recovered from those totals.
 
 Pass one or a sequence of prepared NetLab-Model `Results` to a direct
 `run` and set the NetGraph thread budget with `workers=`. For static
-diagnostics use `StaticSelection(loads=True)` or native `ngraph.Outputs`.
+diagnostics use `StaticSelection(loads=True)`.
 For a computed placement, `case.loads` gives physical rates keyed first by
 `(kind, address)` of the scope and then by `(link, sender, receiver)`
 of the wire. The receiver is `None` when the link and sender identify
@@ -178,8 +178,7 @@ It is the number that `max_utilization` is judged by: live circuits keep their
 share, rounded down to whole units of the answer's quantum `q`, and a direction
 that failed, drops its traffic or is hard-drained has zero. The bound reads the
 whole placement, so add the loads of all scopes before you divide. Every record
-gives these capacities, also one saved without loads. Use `TimeSelection` or
-`netlab_sim.frontend.Outputs` for [time outputs](time_runs.md).
+gives these capacities, also one saved without loads. Use `TimeSelection` for [time outputs](time_runs.md).
 The settings take typed selections. Their constructors validate flags,
 and `run` and `ModelJob` reject raw dictionaries as output settings.
 `Run.outputs` and `Run.time_outputs` expose reusable immutable
@@ -303,7 +302,7 @@ remain available. The batch and plan keep submission order.
 ```python
 from pathlib import Path
 
-from ngraph import Outputs
+from netlab import StaticSelection
 
 from netlab import ModelJob, read_run, run_jobs
 
@@ -323,7 +322,7 @@ if __name__ == "__main__":
         Path("build/partial.run.json"),
         names=("healthy", "stale"),
         workers=1,
-        outputs=Outputs(cost_distribution=True),
+        outputs=StaticSelection(cost_distribution=True),
         timeout=10,
     )
     batch = run_jobs([job, diagnostic_job], processes=2)

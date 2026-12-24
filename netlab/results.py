@@ -6,11 +6,10 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property, partial
 from math import isfinite
-from sys import modules
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
@@ -48,7 +47,6 @@ if TYPE_CHECKING:
     from netlab_model import (
         TimeStudy as ModelTimeStudy,
     )
-    from netlab_sim.frontend import Outputs as TimeOutputs
 
     from ._time_work import (
         CampaignCourse,
@@ -477,15 +475,7 @@ def _normalize_static_outputs(
     elif isinstance(value, StaticSelection):
         selection = value
     else:
-        from ngraph import Outputs
-
-        if not isinstance(value, Outputs):
-            raise ValueError(
-                f"outputs: expected ngraph.Outputs or StaticSelection, got {value!r}"
-            )
-        selection = StaticSelection(
-            **{option.name: getattr(value, option.name) for option in fields(Outputs)}
-        )
+        raise ValueError(f"outputs: expected StaticSelection, got {value!r}")
     if publish:
         from .run_record import OUTPUTS
 
@@ -500,18 +490,7 @@ def _normalize_time_outputs(value: object) -> TimeSelection | None:
     if value is None or isinstance(value, TimeSelection):
         return value
 
-    # A native option could only have been made by the already imported frontend.
-    frontend = modules.get("netlab_sim.frontend")
-    outputs = getattr(frontend, "Outputs", None)
-    if outputs is not None and isinstance(value, outputs):
-        native = cast("TimeOutputs", value)
-        return TimeSelection(
-            delivery=native.delivery, tables_at=native.tables_at, loads=native.loads
-        )
-    message = (
-        f"time_outputs: expected NetLab-Sim Outputs or TimeSelection, got {value!r}"
-    )
-    raise ValueError(message)
+    raise ValueError(f"time_outputs: expected TimeSelection, got {value!r}")
 
 
 def _time_settings(time: TimeSelection | None) -> _Data | None:

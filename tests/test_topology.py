@@ -16,10 +16,9 @@ from netlab_model import (
     read_document,
     read_model,
 )
-from ngraph import Outputs
 
 import netlab
-from netlab import ModelJob, read_run, run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run, run_jobs
 from netlab.results import Case, Quantity
 from netlab.topology import (
     Carrier,
@@ -240,7 +239,7 @@ questions:
             Quantity(Fraction(1, 10), "s"),
         ),
     )
-    cases = run(model, workers=1, outputs=Outputs(loads=True))["fit"].cases
+    cases = run(model, workers=1, outputs=StaticSelection(loads=True))["fit"].cases
     case = next(case for case in cases if case.study == "direction" and case.index == 0)
     xt = view.wires[("xt", "T", "X")].directions[1]
     for domain, node, other, rate in (

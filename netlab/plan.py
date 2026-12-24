@@ -377,14 +377,9 @@ def _read_law(value: object) -> DesignFailurePolicy:
 
 
 def _read_static(value: object, *, publish: bool):
-    from .results import StaticSelection, _normalize_static_outputs
+    from .results import _read_static_settings
 
-    if value is None:
-        return None
-    flags = _mapping(value)
-    if any(flag is not True for flag in flags.values()):
-        raise ValueError("expected enabled static flags")
-    return _normalize_static_outputs(StaticSelection(**flags), publish=publish)
+    return None if value is None else _read_static_settings(value, publish=publish)
 
 
 def _report_record(report: StudyReport) -> dict:

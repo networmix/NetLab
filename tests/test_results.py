@@ -12,7 +12,6 @@ from pathlib import Path
 import netlab_model as nm
 import pytest
 import yaml
-from ngraph import Outputs
 
 from netlab import ModelJob, StaticSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
@@ -71,7 +70,11 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
     source = tmp_path / "source.yaml"
     source.write_text(yaml.safe_dump(doc, sort_keys=False))
     job = ModelJob(
-        "west", source, tmp_path / "west.json", workers=1, outputs=Outputs(loads=True)
+        "west",
+        source,
+        tmp_path / "west.json",
+        workers=1,
+        outputs=StaticSelection(loads=True),
     )
     doc["demands"] = dict(reversed(tuple(doc["demands"].items())))
     local = run(nm.build_model(doc), workers=1, outputs=job.outputs)
@@ -428,7 +431,7 @@ def test_scale_diagnostics_and_batch_order(tmp_path):
     local = run(
         model,
         names=("placed", "capped", "healthy"),
-        outputs=Outputs(loads=True),
+        outputs=StaticSelection(loads=True),
         workers=1,
     )
     most = local["most"]
@@ -452,8 +455,8 @@ def test_scale_diagnostics_and_batch_order(tmp_path):
             outputs=outputs,
         )
         for name, outputs in (
-            ("loads", Outputs(loads=True)),
-            ("flows", Outputs(edge_flows=True)),
+            ("loads", StaticSelection(loads=True)),
+            ("flows", StaticSelection(edge_flows=True)),
         )
     )
     batch = run_jobs(jobs, processes=2)

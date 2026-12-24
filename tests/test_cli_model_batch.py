@@ -15,10 +15,9 @@ from pathlib import Path
 import pytest
 import yaml
 from netlab_model import read_model
-from ngraph import Outputs
 
 import netlab
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab.cli import main
 from netlab.jobs import _run_job
 from netlab.pipeline import _build_document
@@ -334,9 +333,9 @@ def test_readme_duct_cut_quickstart(tmp_path):
     assert result.stdout == cli_output
 
     shared = read_model(tmp_path / "plans/shared.yaml")
-    question = netlab.run(shared, names=("duct-cut",), outputs=Outputs(loads=True))[
-        "duct-cut"
-    ]
+    question = netlab.run(
+        shared, names=("duct-cut",), outputs=StaticSelection(loads=True)
+    )["duct-cut"]
     assert question.status == "answered"
     (study,) = question.answer.studies
     healthy_loads = study.load_rows(0, range(len(shared.links)))

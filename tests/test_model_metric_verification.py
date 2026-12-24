@@ -13,7 +13,7 @@ import yaml
 
 from dev import verify_metrics
 from dev.verify_metrics import diamond, verify_seeds, verify_subsets, verify_variants
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, TimeSelection, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.metrics.model import (
     EquipmentTotals,
@@ -108,7 +108,7 @@ def test_verifier_reports_five_matched_seeds(tmp_path):
 
 
 def test_reopened_capture_and_equipment_pricing_hold_together(tmp_path):
-    sim = pytest.importorskip("netlab_sim.frontend")
+    pytest.importorskip("netlab_sim.frontend")
     model = Path(__file__).parent / "data/models/timed_outage.yaml"
     document = yaml.safe_load(model.read_text(encoding="utf-8"))
     document["components"] = {
@@ -124,7 +124,7 @@ def test_reopened_capture_and_equipment_pricing_hold_together(tmp_path):
         tmp_path / "captures.run.json",
         workers=1,
         price_equipment=True,
-        time_outputs=sim.Outputs(tables_at=(Fraction(1, 2), 3)),
+        time_outputs=TimeSelection(tables_at=(Fraction(1, 2), 3)),
     )
     run_jobs([job])
     result = read_run(job.output)

@@ -58,9 +58,7 @@ from .tasks import TaskQueue
 
 if TYPE_CHECKING:
     from netlab_model import Answer, Model, Refused, Results, Source, Table, TimeStudy
-    from netlab_sim.frontend import Outputs as TimeOutputs
     from netlab_topogen import Step
-    from ngraph import Outputs
 
     from .artifacts import _OutputParent
     from .inputs import _Inputs, _Location
@@ -92,14 +90,14 @@ class ModelJob:
     names: str | tuple[str, ...] = ()
     results: tuple[ModelInput, ...] = ()
     workers: int | None = None
-    outputs: Outputs | StaticSelection | None = None
+    outputs: StaticSelection | None = None
     timeout: float | None = None
     coordinates: Mapping[str, Coordinate] = field(default_factory=dict)
     failure_laws: Mapping[str, DesignFailurePolicy] = field(default_factory=dict)
     metrics: Mapping[str, str] = field(default_factory=dict)
     price_equipment: bool = False
     build_steps: Sequence[Mapping[str, object]] = ()
-    time_outputs: TimeOutputs | TimeSelection | None = None
+    time_outputs: TimeSelection | None = None
     recipe: Sequence[Mapping[str, Mapping[str, object]]] | Path = ()
     build_input_files: tuple[Mapping[str, object], ...] = ()
     time_seed: int | None = None

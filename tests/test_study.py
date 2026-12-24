@@ -19,11 +19,10 @@ import netlab_model as nm
 import netlab_topogen as tg
 import pytest
 import yaml
-from ngraph import Outputs
 
 import netlab
 from dev import verify_metrics
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.metrics.model import placement_bandwidth, scale_worst_case
@@ -181,9 +180,9 @@ def test_cost_diamond(tmp_path):
     assert claims["more"]["effect_unit"] == "Gb/s"
     # (9/20) / (11/16) = 36/55.
     assert stretch["estimate"] == pytest.approx(36 / 55)
-    assert netlab.readings({**report, "outputs": Outputs(cost_distribution=True)}) == (
-        netlab.readings(report)
-    )
+    assert netlab.readings(
+        {**report, "outputs": StaticSelection(cost_distribution=True)}
+    ) == (netlab.readings(report))
 
 
 def _stretch_diamond(**changes):
@@ -683,7 +682,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
         changed_job = replace(
             variant,
             output=tmp_path / "changed-settings.json",
-            outputs=Outputs(**{**variant.outputs, **flags}),
+            outputs=StaticSelection(**{**variant.outputs, **flags}),
         )
         changed = run_jobs([changed_job], overwrite=True)["11"]
         assert changed.status == "completed", changed.issues
@@ -1007,9 +1006,12 @@ def test_toy_pairs_shared_sizing(tmp_path):
     ("change", "error"),
     [
         ({"metrics": ["unlisted"]}, "Unknown metric 'unlisted'"),
-        ({"outputs": ["unlisted"]}, "expected ngraph.Outputs"),
-        ({"outputs": {"reference_cost": True}}, "expected ngraph.Outputs"),
-        ({"outputs": Outputs(forwarding=True)}, "unsupported job outputs: forwarding"),
+        ({"outputs": ["unlisted"]}, "expected StaticSelection"),
+        ({"outputs": {"reference_cost": True}}, "expected StaticSelection"),
+        (
+            {"outputs": StaticSelection(forwarding=True)},
+            "unsupported job outputs: forwarding",
+        ),
         ({"metrics": ["alpha_star"]}, "alpha_star.*max_scale"),
         (
             {
@@ -1182,7 +1184,7 @@ def test_measure_reads_one_row(tmp_path):
     }
     extra = replace(
         jobs[0],
-        outputs=Outputs(edge_flows=True),
+        outputs=StaticSelection(edge_flows=True),
         metrics={**netlab.readings(claimed)["metrics"], "alpha_star": "9"},
     )
     extra_record = run_jobs([extra], overwrite=True)["5"]
@@ -1202,7 +1204,7 @@ def test_measure_reads_one_row(tmp_path):
         ([record], report, "published Run"),
         (
             record,
-            {**report, "outputs": Outputs(edge_flows=True)},
+            {**report, "outputs": StaticSelection(edge_flows=True)},
             "Record '5' was not run with the report's readings: it has no "
             "outputs edge_flows.*Run the row again with the options from readings",
         ),
@@ -1711,7 +1713,7 @@ def test_membership_binds_targets_even_when_their_dependency_order_agrees(tmp_pa
         netlab.check_row(replace(job, workers=2), record)
     with pytest.raises(ValueError, match="other settings than its planned row"):
         netlab.check_row(replace(job, timeout=1), record)
-    with pytest.raises(ValueError, match="expected ngraph.Outputs"):
+    with pytest.raises(ValueError, match="expected StaticSelection"):
         netlab.check_row(replace(job, outputs={"cost_distribution": True}), record)
 
 
@@ -1733,10 +1735,10 @@ def test_plain_membership_binds_the_original_model_path_and_bytes(tmp_path):
 
 
 def test_timed_membership_binds_typed_capture_settings(tmp_path):
-    from netlab_sim.frontend import Outputs as TimeOutputs
+    from netlab import TimeSelection
 
     model = Path(__file__).parent / "data/models/timed_outage.yaml"
-    options = TimeOutputs(delivery=True, tables_at=(Fraction(5, 2),))
+    options = TimeSelection(delivery=True, tables_at=(Fraction(5, 2),))
     job = ModelJob(
         "timed", model, tmp_path / "timed.json", workers=1, time_outputs=options
     )
@@ -1749,7 +1751,9 @@ def test_timed_membership_binds_typed_capture_settings(tmp_path):
         assert study.worst_loss.unit == ("Gb/s", "s")
         assert study.largest_convergence.amount == Fraction(3)
         assert study.largest_convergence.unit == "s"
-        changed = replace(job, time_outputs=TimeOutputs(delivery=True, tables_at=(2,)))
+        changed = replace(
+            job, time_outputs=TimeSelection(delivery=True, tables_at=(2,))
+        )
         with pytest.raises(ValueError, match="other settings than its planned row"):
             netlab.check_row(changed, run)
 

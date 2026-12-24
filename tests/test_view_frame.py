@@ -4,9 +4,8 @@ import json
 
 import pytest
 from netlab_model import build_model
-from ngraph import Outputs
 
-from netlab import ModelJob, read_run, run, run_jobs, topology, views
+from netlab import ModelJob, StaticSelection, read_run, run, run_jobs, topology, views
 from netlab.cli import main
 from netlab.views import (
     RunExplorer,
@@ -156,7 +155,9 @@ def test_trunk_cut_frame_is_full_and_shared_by_live_and_published_cases(tmp_path
     published = _publish(tmp_path, "trunk", _trunk())
     reopened = RunExplorer(published).case("probe", 1)
     live = case_view(
-        run(build_model(_trunk()), workers=1, outputs=Outputs(loads=True))["probe"],
+        run(build_model(_trunk()), workers=1, outputs=StaticSelection(loads=True))[
+            "probe"
+        ],
         1,
         include_topology=True,
     )

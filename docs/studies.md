@@ -220,8 +220,8 @@ outputs apply to static questions. NetLab requests `reference_cost` only
 for computed placements. Forwarding replay refuses `cost_distribution`,
 so run replay questions in rows without latency.
 
-The report may request additional engine readings through `ngraph.Outputs`.
-For example, set `report["outputs"] = Outputs(edge_flows=True)` before
+The report may request additional engine readings through `StaticSelection`.
+For example, set `report["outputs"] = StaticSelection(edge_flows=True)` before
 calling `readings(report)`. Use the outcome's `evidence` to inspect the
 published diagnostic detail.
 

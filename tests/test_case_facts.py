@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ngraph import Outputs
 
-from netlab import ModelJob, _case_facts, read_run, run_jobs, views
+from netlab import ModelJob, StaticSelection, _case_facts, read_run, run_jobs, views
 from netlab._screen_study import ScreenStudy
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
@@ -49,7 +48,7 @@ def records(tmp_path_factory):
             diamond,
             directory / "split.json",
             names=("split",),
-            outputs=Outputs(loads=True),
+            outputs=StaticSelection(loads=True),
             workers=1,
         ),
         ModelJob(

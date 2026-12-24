@@ -18,11 +18,10 @@ import numpy as np
 import pytest
 import yaml
 from netlab_topogen import Step
-from ngraph import Outputs
 
 import netlab.jobs as jobs
 import netlab.pipeline as pipeline
-from netlab import ModelJob, check_row, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, check_row, read_run, run_jobs
 from netlab.artifacts import atomic_path
 from netlab.jobs import _run_job
 from tests.record_samples import answer_of, units
@@ -383,7 +382,7 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
             names="healthy",
             workers=np.int64(1),
             timeout=np.int64(30),
-            outputs=Outputs(loads=np.bool_(True)),
+            outputs=StaticSelection(loads=True),
         ),
         model=document,
     )

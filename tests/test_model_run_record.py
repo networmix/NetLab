@@ -16,11 +16,10 @@ from pathlib import Path
 import netlab_model as nm
 import pytest
 import yaml
-from ngraph import Outputs
 from ngraph.frontend import run
 
 import netlab
-from netlab import PublicationError, read_run
+from netlab import PublicationError, StaticSelection, read_run
 from netlab.artifacts import fingerprint
 from netlab.failure_law import Rate, build_failure_policies
 from netlab.jobs import ModelJob, _publish, _snapshots, run_jobs
@@ -991,7 +990,7 @@ def test_resealed_record_requires_requested_readings_at_their_actual_locations(
         tmp_path / "readings.json",
         names="healthy",
         workers=1,
-        outputs=Outputs(
+        outputs=StaticSelection(
             loads=True,
             residual=True,
             edge_reservations=True,
@@ -1183,7 +1182,7 @@ def test_saved_question_selection_uses_model_addresses(tmp_path, names, expected
 
 
 def test_scale_links_reject_an_intact_answer_from_another_run(tmp_path):
-    from ngraph import Outputs
+    from netlab import StaticSelection
 
     jobs = []
     for row, cap, quantum in (("one", 1, 1), ("two", 2, "auto"), ("half", 2, 0.5)):
@@ -1206,7 +1205,7 @@ def test_scale_links_reject_an_intact_answer_from_another_run(tmp_path):
                 tmp_path / f"{row}.json",
                 names=("/scaled", "kept"),
                 workers=1,
-                outputs=Outputs(edge_flows=True),
+                outputs=StaticSelection(edge_flows=True),
             )
         )
     batch = run_jobs(jobs)
@@ -1296,7 +1295,7 @@ def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
 
 
 def test_explicit_scale_loads_at_the_best_placement(scale_job):
-    job = replace(scale_job, outputs=Outputs(loads=True))
+    job = replace(scale_job, outputs=StaticSelection(loads=True))
     run_jobs([job])
     record = json.loads(job.output.read_text())
     assert record["settings"]["outputs"]["loads"] is True

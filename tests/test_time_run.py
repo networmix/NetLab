@@ -114,7 +114,7 @@ def test_time_dispatch_uses_real_engines_and_exact_offsets(
     record = run(
         nm.build_model(two_nodes),
         workers=1,
-        time_outputs=sim.Outputs(delivery=True, tables_at=(Fraction(1, 2), 3)),
+        time_outputs=TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3)),
     )
     static, timed = record["static"], record["timed"]
     assert static.answer.studies[0].leaf_value("delivered", 0) == [2]
@@ -290,7 +290,7 @@ def test_refused_time_question_does_not_discard_static_or_time_answers(two_nodes
         "horizon": 1,
     }
     record = run(
-        nm.build_model(two_nodes), workers=1, time_outputs=sim.Outputs(tables_at=(2,))
+        nm.build_model(two_nodes), workers=1, time_outputs=TimeSelection(tables_at=(2,))
     )
     refusal, static, timed = record["a-short"], record["static"], record["timed"]
     assert refusal.status == "refused"
@@ -343,23 +343,24 @@ def test_gate_keeps_task_and_wait_witnesses_on_reopen(sim, tmp_path):
 
 
 def test_time_outputs_are_not_silently_ignored(two_nodes, sim, tmp_path):
-    refusal = run(nm.build_model(two_nodes), names="static", time_outputs=sim.Outputs())
+    refusal = run(
+        nm.build_model(two_nodes), names="static", time_outputs=TimeSelection()
+    )
     assert refusal.status == "refused" and not refusal
     assert refusal.issues[0]["rule"] == "unused-time-outputs"
-    with pytest.raises(ValueError, match=r"time_outputs: expected NetLab-Sim Outputs"):
+    with pytest.raises(ValueError, match=r"time_outputs: expected TimeSelection"):
         run(nm.build_model(two_nodes), time_outputs={"delivery": True})
-    # NetLab-Sim checks its outputs when they are made; NetLab adds no check.
-    with pytest.raises(
-        ValueError, match="outputs.delivery: expected True or False, got 1"
-    ):
-        sim.Outputs(delivery=1)
+    with pytest.raises(ValueError, match="expected TimeSelection"):
+        run(nm.build_model(two_nodes), time_outputs=sim.Outputs(delivery=True))
+    with pytest.raises(ValueError, match="time_outputs.delivery: expected a boolean"):
+        TimeSelection(delivery=1)
     job = ModelJob(
         "bad", two_nodes, tmp_path / "bad.json", time_outputs={"delivery": True}
     )
     record = run_jobs((job,))[job.row]
     assert record.status == "refused"
     assert record.issues[0]["message"].startswith(
-        "time_outputs: expected NetLab-Sim Outputs or TimeSelection"
+        "time_outputs: expected TimeSelection"
     )
     assert record.issues[0]["requested"] == {"entries": [["delivery", True]]}
     assert record.issues[0]["applied"] is None
@@ -447,7 +448,7 @@ def test_completed_record_preserves_selected_time_choices(
 def test_capture_settings_keep_the_same_exact_instant(
     two_nodes, sim, tmp_path, offset, expected
 ):
-    options = sim.Outputs(tables_at=(offset,))
+    options = TimeSelection(tables_at=(offset,))
     job = ModelJob(
         "timed",
         two_nodes,
@@ -853,7 +854,7 @@ def test_time_metrics_check_the_answers_document_first(sim):
     from netlab.metrics.time import TimeMetrics, time_metrics
 
     model = read_model(Path(__file__).parent / "data/models/timed_outage.yaml")
-    question = run(model, names=("timed",), time_outputs=sim.Outputs(delivery=True))[
+    question = run(model, names=("timed",), time_outputs=TimeSelection(delivery=True))[
         "timed"
     ]
     document = project_answers(
@@ -881,7 +882,7 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
         tmp_path / "run.json",
         names="timed",
         workers=1,
-        time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
+        time_outputs=TimeSelection(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
     result = run_jobs((job,))[job.row]
     assert result.status == "completed", result.issues
@@ -929,7 +930,7 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
         tmp_path / "replay.json",
         names=tuple(settings["names"]),
         workers=settings["workers"],
-        time_outputs=sim.Outputs(
+        time_outputs=TimeSelection(
             delivery=selected["delivery"],
             tables_at=tuple(
                 Fraction(v) if isinstance(v, str) else v for v in selected["tables_at"]
@@ -1012,7 +1013,7 @@ def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_p
         tmp_path / "run.json",
         names="timed",
         workers=1,
-        time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
+        time_outputs=TimeSelection(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
     batch = run_jobs((job,))
     line = "lost 4 Gb, stable from 3 s"

@@ -42,7 +42,6 @@ if TYPE_CHECKING:
     )
     from netlab_sim.frontend import ControllerRequest, GateRequest
     from netlab_sim.frontend import Outputs as TimeOutputs
-    from ngraph import Outputs
 
 
 def _state_key(case: EffectiveTimeCase) -> tuple:
@@ -201,8 +200,8 @@ def run(
     names: str | Iterable[str] = (),
     results: Results | Sequence[Results] | None = None,
     workers: int | None = None,
-    outputs: Outputs | StaticSelection | None = None,
-    time_outputs: TimeOutputs | TimeSelection | None = None,
+    outputs: StaticSelection | None = None,
+    time_outputs: TimeSelection | None = None,
 ) -> Run:
     """Answer selected model questions in-process and index them by address.
 
@@ -234,8 +233,8 @@ def _run_questions(
     names: str | Iterable[str],
     results: Results | Sequence[Results] | None,
     workers: int | None,
-    outputs: Outputs | StaticSelection | None,
-    time_outputs: TimeOutputs | TimeSelection | None,
+    outputs: StaticSelection | None,
+    time_outputs: TimeSelection | None,
     publish: bool,
 ) -> Run:
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.

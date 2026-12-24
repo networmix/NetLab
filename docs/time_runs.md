@@ -40,16 +40,15 @@ from fractions import Fraction
 from pathlib import Path
 
 from netlab_model import read_model
-from netlab_sim.frontend import Outputs
 
-from netlab import read_run, run
+from netlab import TimeSelection, read_run, run
 from netlab.results import Quantity
 
 model = read_model("tests/data/models/timed_outage.yaml")
 local = run(
     model,
     names="/timed",
-    time_outputs=Outputs(delivery=True, tables_at=(Fraction(1, 2), 3)),
+    time_outputs=TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3)),
 )
 saved = read_run(Path("build/time/timed_outage.run.json"))
 for result in (local, saved):
@@ -64,8 +63,7 @@ The offer is 2 Gb/s and the outage covers `[1, 3)` s, so the loss is 4 Gb.
 Delivery is stable again at 3 s. If the time unit is milliseconds, the same
 values mean 4 (Gb/s, ms), or 4 Mb, and convergence at 3 ms.
 `time_outputs` requests optional delivery intervals and post-event
-forwarding captures. Offsets use the model's time unit. Use native `Outputs`
-or `TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3))`.
+forwarding captures. Offsets use the model's time unit. Use `TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3))`.
 The selection preserves the order and types of integers, finite floats
 and fractions. `Fraction(1, 10)` specifies the exact tenth. Pass the same
 selection as `ModelJob.time_outputs` to publish those readings.

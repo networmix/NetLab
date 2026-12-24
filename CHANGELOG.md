@@ -119,6 +119,8 @@
 
 ### Changed
 
+- Pass `StaticSelection` and `TimeSelection` to `run`, `ModelJob` and study
+  reports. Engine-specific `Outputs` objects are no longer accepted.
 - Rerun studies to create `netlab-plan/4` plans. Each file used by a step in
   a YAML study requires both the written and resolved paths, even when the
   publications have receipts.

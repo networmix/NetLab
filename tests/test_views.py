@@ -220,7 +220,7 @@ def test_preview_topology_view_keeps_hidden_route_tails_out_of_the_slice(monkeyp
 
 @pytest.fixture(scope="module")
 def published(tmp_path_factory):
-    from ngraph import Outputs
+    from netlab import StaticSelection
 
     output = tmp_path_factory.mktemp("views")
     sources = output / "failover.yaml"
@@ -234,7 +234,7 @@ def published(tmp_path_factory):
             sources,
             output / "loads.run.json",
             coordinates={"bool": True, "int": 2**64, "float": 1.0, "text": "1"},
-            outputs=Outputs(loads=True),
+            outputs=StaticSelection(loads=True),
             names=("under_cut",),
             workers=1,
         ),
@@ -322,7 +322,7 @@ def test_case_views_keep_pair_scale_and_selection_boundaries(published):
 
 def test_timeline_view_preserves_exact_intervals_and_capture_instants(tmp_path):
     pytest.importorskip("netlab_sim")
-    from netlab_sim.frontend import Outputs
+    from netlab import TimeSelection
 
     job = ModelJob(
         "timed",
@@ -330,7 +330,7 @@ def test_timeline_view_preserves_exact_intervals_and_capture_instants(tmp_path):
         tmp_path / "timed.run.json",
         names="timed",
         workers=1,
-        time_outputs=Outputs(delivery=True, tables_at=(Fraction(1, 2), 3)),
+        time_outputs=TimeSelection(delivery=True, tables_at=(Fraction(1, 2), 3)),
     )
     run_jobs([job])
     record = read_run(job.output)

@@ -238,11 +238,14 @@ def test_reuse_key_covers_the_selection(tmp_path):
 
 
 @pytest.mark.parametrize("loads", [["A-C"], {"A-C"}, "A-C", 1, None, (1,)])
-def test_selection_checks_only_its_type(loads, tmp_path):
+def test_selection_checks_only_its_type(loads):
     with pytest.raises(ValueError, match=r"time_outputs\.loads: expected a boolean"):
         TimeSelection(loads=loads)
+
+
+def test_time_job_refuses_native_output_options(tmp_path):
     job = job_for(tmp_path / "bad.json", False)
-    native = frontend.Outputs(loads=loads)
+    native = frontend.Outputs(loads=True)
     refused = run_jobs([replace(job, time_outputs=native)])["row"]
     assert refused.status == "refused"
     assert refused.issues[0]["requested"]["type"].endswith("Outputs")

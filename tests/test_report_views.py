@@ -331,7 +331,7 @@ def test_paired_effect_names_the_kind_of_each_unusable_value():
 @pytest.fixture(scope="module")
 def timed(tmp_path_factory):
     pytest.importorskip("netlab_sim")
-    from netlab_sim.frontend import Outputs
+    from netlab import TimeSelection
 
     job = ModelJob(
         "timed",
@@ -339,7 +339,7 @@ def timed(tmp_path_factory):
         tmp_path_factory.mktemp("timed") / "timed.run.json",
         names="timed",
         workers=1,
-        time_outputs=Outputs(delivery=True),
+        time_outputs=TimeSelection(delivery=True),
     )
     run_jobs([job])
     return read_run(job.output)["timed"]

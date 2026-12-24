@@ -47,7 +47,7 @@ forwarding replay reports `engine-refused` when asked for `cost_distribution`.
 
 Choose the pool size with `processes=`. The default engine thread budget
 divides available CPUs among the pool slots, with at least one thread
-per slot. The row's `workers` setting overrides it. `ngraph.Outputs` selects
+per slot. The row's `workers` setting overrides it. `StaticSelection` selects
 readings such as `cost_distribution`, `min_cut` or `loads`. Use the
 in-process API for `calls`, `cost`, `forwarding` or `delay_distribution`.
 A maximum-scale question's grid and a drawn study's seed come from the
@@ -175,7 +175,7 @@ Opening a record builds its effective model under that limit, or under
 NetLab-Model's default when the record has none. A plan row keeps the
 limit in the same way. The limit takes part in the reuse key, as the other settings do.
 
-With `Outputs(reference_cost=True)`, each computed placement keeps
+With `StaticSelection(reference_cost=True)`, each computed placement keeps
 NetGraph's `reference_cost` in `observation.reference_cost`: per placement
 row, in row order, the least cost of a path the healthy network can forward
 from its sources to its destinations, or `null` if none reaches. The

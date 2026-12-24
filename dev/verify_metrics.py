@@ -11,9 +11,7 @@ from random import Random
 from statistics import mean, median, stdev
 from typing import TYPE_CHECKING
 
-from ngraph import Outputs
-
-from netlab import ModelJob, check_row, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, check_row, read_run, run_jobs
 from netlab.artifacts import write_json_atomic
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 from netlab.metrics.cost_rates import (
@@ -106,7 +104,7 @@ def _job(
         workers=1,
         timeout=10,
         coordinates=coordinates,
-        outputs=Outputs(cost_distribution=True),
+        outputs=StaticSelection(cost_distribution=True),
         metrics={"bandwidth_availability": BANDWIDTH_AVAILABILITY_VERSION}
         if metrics is None
         else metrics,
