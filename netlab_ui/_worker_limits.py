@@ -89,7 +89,8 @@ def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
 
 def stop_worker(process: Any) -> None:
     if process.is_alive():
-        with suppress(ProcessLookupError):
+        # macOS refuses a signal to a group whose processes have just exited.
+        with suppress(ProcessLookupError, PermissionError):
             if os.getpgid(process.pid) == process.pid:
                 os.killpg(process.pid, signal.SIGKILL)
         if process.is_alive():

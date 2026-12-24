@@ -56,6 +56,9 @@
 - **Column `Scale α*` in Study**. It was `α*`, and says that it is the median of
   seeds also when the chosen question has no case to show. For the maximum-scale
   question itself with no failures, it replaces the equal column `Scale`.
+- **Closing a workspace reader on macOS**. Starting a run or closing the
+  workspace no longer fails with `Operation not permitted` when the process that
+  read a record has just exited.
 
 ## [0.10.1] - 2026-12-24
 

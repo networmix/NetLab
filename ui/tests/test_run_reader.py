@@ -12,6 +12,7 @@ import pytest
 
 from netlab import _screen_cache
 from netlab_ui import _inspection as inspection
+from netlab_ui import _worker_limits
 from netlab_ui._project_files import ProjectFiles
 from netlab_ui.errors import WorkspaceError
 
@@ -360,3 +361,17 @@ def test_stalled_frame_reaps_real_child_and_next_open_succeeds(monkeypatch):
             ) == {"row": "next"}
         finally:
             fresh.close()
+
+
+def test_a_worker_that_has_just_exited_is_stopped_without_an_error(monkeypatch):
+    process = Mock(pid=12345)
+    process.is_alive.side_effect = [True, False]
+    monkeypatch.setattr(_worker_limits.os, "getpgid", lambda pid: pid)
+    refused = Mock(side_effect=PermissionError(1, "Operation not permitted"))
+    monkeypatch.setattr(_worker_limits.os, "killpg", refused)
+
+    _worker_limits.stop_worker(process)
+
+    refused.assert_called_once()
+    process.kill.assert_not_called()
+    process.join.assert_called_once_with()

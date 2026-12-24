@@ -565,8 +565,6 @@ class Workspace:
             if not (
                 (previous is not None and previous[0] == key)
                 or (key in self._run_sessions and self._preparing_run != record)
-                or self._reader.locked()
-                or self._waiting_cases
             ):
                 _check_cancelled(self._closing)
                 # A Case or the editor already waits for the record being prepared.

@@ -682,7 +682,7 @@ def test_cancelling_a_file_that_waits_for_preparation(ready_record_folder, monke
         assert preparing.result(20) == {}
 
 
-@pytest.mark.parametrize("unavailable", ["busy", "different plan", "removed file"])
+@pytest.mark.parametrize("unavailable", ["different plan", "removed file"])
 def test_http_preparation_skips_unavailable_records(three_records, unavailable):
     workspace, paths, requests = three_records
     service = SimpleNamespace(
@@ -698,49 +698,56 @@ def test_http_preparation_skips_unavailable_records(three_records, unavailable):
 
     invalid = {**request, "ref": {**request["ref"], "case_index": "one"}}
     assert send("prepare-case", invalid)[0] == 400
-    if unavailable == "busy":
-        with ThreadPoolExecutor(1) as pool, workspace._reading():
-            assert pool.submit(send, "prepare-case", request).result(2) == (200, {})
-    else:
-        if unavailable == "different plan":
-            plan = paths["a"].with_name("other.plan.json")
-            report = {
-                "metrics": ["delivered"],
-                "placement": "placed",
-                "failure_study": "cable",
-                "axis": "design",
-                "baseline": "other-a",
-            }
-            jobs = tuple(
-                ModelJob(
-                    name,
-                    plan.with_name("model.yaml"),
-                    plan.with_name(f"{name}.run.json"),
-                    workers=1,
-                    coordinates={"design": name},
-                    **readings(report),
-                )
-                for name in ("other-a", "other-b")
+    if unavailable == "different plan":
+        plan = paths["a"].with_name("other.plan.json")
+        report = {
+            "metrics": ["delivered"],
+            "placement": "placed",
+            "failure_study": "cable",
+            "axis": "design",
+            "baseline": "other-a",
+        }
+        jobs = tuple(
+            ModelJob(
+                name,
+                plan.with_name("model.yaml"),
+                plan.with_name(f"{name}.run.json"),
+                workers=1,
+                coordinates={"design": name},
+                **readings(report),
             )
-            write_plan(plan, run_jobs(jobs, report=report).study)
-            selected = next(
-                row["id"]
-                for row in workspace.refresh_files({})["files"]
-                if row["name"] == plan.name
-            )
-            workspace.open_file({"id": selected})
-            selection = {"selection": {"question": "placed", "study": "cable"}}
+            for name in ("other-a", "other-b")
+        )
+        write_plan(plan, run_jobs(jobs, report=report).study)
+        selected = next(
+            row["id"]
+            for row in workspace.refresh_files({})["files"]
+            if row["name"] == plan.name
+        )
+        workspace.open_file({"id": selected})
+        selection = {"selection": {"question": "placed", "study": "cable"}}
+        study = workspace.screen_study(selection)
+        if study["progress"]["running"]:
+            workspace._screen_reader.join(timeout=30)
             study = workspace.screen_study(selection)
-            if study["progress"]["running"]:
-                workspace._screen_reader.join(timeout=30)
-                study = workspace.screen_study(selection)
-            assert study["progress"] == {"ready": 2, "total": 2, "running": False}
-            assert study["snapshot"] != request["snapshot"]
-        else:
-            paths["a"].unlink()
-        assert send("case", request)[0] == 409
-        assert send("prepare-case", request) == (200, {})
+        assert study["progress"] == {"ready": 2, "total": 2, "running": False}
+        assert study["snapshot"] != request["snapshot"]
+    else:
+        paths["a"].unlink()
+    assert send("case", request)[0] == 409
+    assert send("prepare-case", request) == (200, {})
     assert not workspace._run_sessions
+
+
+def test_a_preparation_waits_for_the_case_that_is_being_read(three_records):
+    workspace, _, requests = three_records
+    with ThreadPoolExecutor(1) as pool:
+        with workspace._reading():
+            preparing = pool.submit(workspace.prepare_case, requests["a"])
+            with pytest.raises(TimeoutError):
+                preparing.result(0.5)
+        assert preparing.result(20) == {}
+    assert len(workspace._run_sessions) == 1
 
 
 def test_nothing_is_prepared_while_a_run_goes_on(ready_record_folder, monkeypatch):
