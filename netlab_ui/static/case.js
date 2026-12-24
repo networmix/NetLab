@@ -1,5 +1,6 @@
 // The case screen: one statement, one drawing and one table of losses. The link holds the record, the case,
 // the demand, what is picked on the drawing and which cities are open, so a copied link shows the same.
+import { boundaryDetails, boundaryLines, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
 import { createDrawing, describePick, drawingKey, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
@@ -34,7 +35,7 @@ export function mount(outlet, context) {
   const waiting = element("p", { class: "case-waiting", role: "status" });
   const figure = element("div", { class: "case-figure" }, drawing.root, waiting);
   const legend = element("div", { class: "case-legend" });
-  const losses = element("section", { class: "case-losses", "aria-label": "Demands that lose traffic" });
+  const losses = element("section", { class: "case-losses" });
   const time = element("section", { class: "case-time" });
   const details = element("section", { class: "case-details", "aria-label": "Details" });
   const where = element("div", { class: "case-choice" });
@@ -113,7 +114,10 @@ export function mount(outlet, context) {
   }
 
   let record;
-  const choice = () => ({ picked: filterOf(state.picked) ?? state.picked, marks: followed() && view.group.marks, layered: Boolean(state.layers) });
+  const choice = () => ({ picked: filterOf(state.picked) ?? state.picked, marks: followed() && view.group.marks, layered: Boolean(state.layers), boundary: boundary() });
+
+  // Only an established boundary is drawn: the closest one that was found holds nothing.
+  const boundary = () => facts.bottleneck?.status === "established" ? { ...facts.bottleneck.boundary, lines: [facts.bottleneck.text[0], ...boundaryLines(facts.bottleneck.name, facts.bottleneck)] } : undefined;
 
   // The group of failures that led to this case is followed until something else is picked.
   const followed = () => !state.picked && state.failure_group && view?.group || undefined;
@@ -168,7 +172,8 @@ export function mount(outlet, context) {
     const others = alike.next ? [" · ", element("a", { href: context.link("case", { ...state, ref: alike.next, opened: undefined, picked: undefined, loads: undefined, failure_group: undefined }),
       "data-focus": "alike" }, `same loss in ${alike.total === 2 ? "another case" : `${alike.total - 1} other cases`}`)] : [];
     const addresses = [...new Set(said.causes?.flatMap(cause => cause.addresses.flat()))].join("\n");
-    redraw(statement, element("h2", {}, said.text),
+    const held = facts.bottleneck;
+    redraw(statement, element("h2", {}, held ? [held.scale && `Scale ${scaleText(held.scale)}`, held.text[0]].filter(Boolean).join(" · ") : said.text),
       element("p", { class: "screen-note" }, said.details.join(" · "), ...others),
       said.cause_text ? element("p", { class: "screen-note", title: addresses }, said.cause_text) : "");
     const options = cases.rows.map(row => [JSON.stringify(row.ref), row.label]);
@@ -182,6 +187,10 @@ export function mount(outlet, context) {
   }
 
   function drawLosses(selected) {
+    losses.setAttribute("aria-label", facts.bottleneck ? "Bottleneck" : "Demands that lose traffic");
+    // The statement already names what holds the network.
+    if (facts.bottleneck) return redraw(losses, facts.bottleneck.status === "established" ? element("h2", {}, "Corridors") : "",
+      ...boundaryDetails(facts.bottleneck.name, facts.bottleneck));
     const { losses: page } = facts, timed = facts.timed;
     const unit = unitText(pages.find(row => !absent(row.lost))?.lost.unit);
     const columns = [{ key: "demand", label: "Demand", note: unit, kind: "dimension" }, ...(timed
@@ -224,6 +233,11 @@ export function mount(outlet, context) {
         svgElement("path", { class: "net-cross", d: "M6 3l8 8m0 -8l-8 8" })),
       (view.routes.length || states.includes("reduced")) && sign("net-sign-reduced", "some of the links failed", svgElement("path", { class: "net-part", d: "M1 7h18" })),
       view.losses?.total && sign("net-sign-lost", `lost on the way here${facts.timeline?.interval != null ? ` in ${facts.timeline.intervals[facts.timeline.interval].period}` : ""}, all demands`, svgElement("circle", { class: "net-lost", cx: 10, cy: 7, r: 6 }))].filter(Boolean);
+    const held = boundary();
+    const bounds = held ? [sign("net-sign-side", facts.bottleneck.name, svgElement("circle", { class: "net-side", cx: 10, cy: 7, r: 6 })),
+      sign("net-sign-corridor", `corridors: ${held.load && facts.bottleneck.scale ? `in use at ${scaleText(facts.bottleneck.scale)} of capacity` : "capacity"}, ${unitText(held.capacity.unit)}`,
+        svgElement("path", { class: "net-corridor", d: "M3 7h14", "stroke-width": 9 }), svgElement("path", { class: "net-corridor-inside", d: "M3 7h14", "stroke-width": 5 }),
+        svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 2 }))] : [];
     const layers = element("button", { class: "action", type: "button", "aria-pressed": String(Boolean(state.layers)), "data-focus": "layers" },
       state.layers ? "Back to map" : "Layers");
     layers.addEventListener("click", () => context.change({ layers: state.layers ? undefined : true }, { replace: true }));
@@ -249,7 +263,7 @@ export function mount(outlet, context) {
       measure.textContent = "Recomputing link loads…";
       context.change({ loads: true }, { replace: true });
     });
-    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...failed, ...drawingKey(view), ...loads),
+    redraw(legend, element("div", { class: "case-key" }, element("ul", {}, ...bounds, ...failed, ...drawingKey(view), ...loads),
       element("div", { class: "case-tools" }, find, mapped ? layers : "")),
     element("p", { class: "screen-note" }, view.text[1], ...(facts.healthy ? [] : [" · ", all]), hidden.length ? ` · ${hidden.join(" · ")}` : "",
       ...(rows ? [" · ", element("a", { href: context.link("tables", rows) }, source === "recomputed" ? "Link loads, recomputed" : "Link loads")]

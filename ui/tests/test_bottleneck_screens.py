@@ -1,4 +1,4 @@
-"""Study says what holds the maximum scale, in the words of a real answer."""
+"""Study and Case say what holds the maximum scale, in the words of a real answer."""
 
 import json
 import shutil
@@ -101,3 +101,29 @@ def test_study_shows_what_holds_each_row_beside_its_load(recorded, play):
         study, ref=case["ref"], load=lambda _: runs["heavy"], map=False
     )
     assert opened["variant"] == "heavy" and opened["healthy"]
+
+
+def test_a_healthy_case_names_the_boundary_once(recorded, play):
+    study, runs = recorded
+    ref = {
+        "record_revision": runs["light"].content_sha256,
+        "question": "most",
+        "study_index": 0,
+        "case_index": 0,
+    }
+    first, drawn = (
+        case_screen_view(study, ref=ref, load=lambda _: runs["light"], map=drawing)
+        for drawing in (False, True)
+    )
+    parts = {"screen": ".screen", "panel": ".case-losses"}
+    played = play(
+        screen="case",
+        state={"ref": ref},
+        answers={"first": first, "map": drawn},
+        parts=parts,
+    )
+    (screen,), (panel,) = played["after"]["screen"], played["after"]["panel"]
+    assert "Scale 1.5× · bottleneck: A and D, out, 2 corridors" in screen
+    assert screen.count("bottleneck") == 1
+    assert panel.startswith("Corridors50 Gb/s of capacity, 52 needed at 2×")
+    assert "A and D" not in panel

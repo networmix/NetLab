@@ -19,19 +19,21 @@ export function scaleBar(perKm, width) {
 }
 
 // Chooses which names fit: the first ones win, and each takes the first side of its mark that is free.
+// One that states its side stands there or nowhere.
 export function placeLabels(labels, width, height, taken = []) {
   const boxes = [...taken, ...labels.map(({ x, y, reach }) => [x - reach - 3, y - reach - 3, x + reach + 3, y + reach + 3])];
   const free = (box, own) => box[0] >= 0 && box[1] >= 0 && box[2] <= width && box[3] <= height &&
     !boxes.some((other, i) => i !== own && box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
   return labels.flatMap((label, index) => {
-    const { x, y, reach, label: text } = label;
+    const { x, y, reach, side, label: text } = label;
     const size = text.length * letter;
     const away = reach + 6;
-    for (const [left, base] of [[x - size / 2, y + away + 9], [x - size / 2, y - away], [x + away, y + 4], [x - away - size, y + 4]]) {
+    const sides = { under: [x - size / 2, y + away + 9], over: [x - size / 2, y - away], right: [x + away, y + 4], left: [x - away - size, y + 4] };
+    for (const [left, base] of side ? [sides[side]] : Object.values(sides)) {
       const box = [left, base - 10, left + size, base + 3];
       if (!free(box, taken.length + index)) continue;
       boxes.push(box);
-      return [{ ...label, left, base }];
+      return [{ ...label, left, base, box }];
     }
     return [];
   });
@@ -111,6 +113,32 @@ export function layoutNetwork({ map, cities, sites }, width, height, camera) {
   const points = [];
   for (const mark of marks) for (const i of mark.sites) points[i] = mark;
   return { marks, points, place };
+}
+
+const same = (found, a, b) => found.size === 2 && found.has(a) && found.has(b);
+
+// Where a boundary stands among the marks: those on its side, and its corridors between marks in the direction of the
+// traffic, with the routes of their links and the end outside the side. Its places go by the names of the map. The side is
+// marked only as a whole.
+export function corridorsOf({ cities, sites, lines }, { places, place_count: count, direction, corridors }, marks) {
+  const at = new Map(), stand = new Map(marks.flatMap(mark => mark.sites.map(site => [site, mark])));
+  // A place whose name another place shares goes by its address, or by the address with its kind.
+  const named = marks.map(mark => [sites[mark.sites[0]], mark]);
+  for (const [{ city }, mark] of named) if (city != null) {
+    const { label, name } = cities[city];
+    for (const key of [label, name, `${name} (physical)`, `${name} (node)`]) at.set(key, mark);
+  }
+  for (const [{ city, name, ref }, mark] of named) if (city == null) for (const key of [name, `${name} (${ref.kind})`]) at.set(key, mark);
+  const inside = places.flatMap(name => at.get(name) ?? []);
+  return {
+    inside: inside.length < count ? [] : inside,
+    corridors: corridors.flatMap(({ ends, capacity, load }) => {
+      const [from, to] = (direction === "in" ? [...ends].reverse() : ends).map(name => at.get(name));
+      if (!from || !to) return [];
+      const own = lines.filter(line => same(new Set(line.ends.map(end => stand.get(end))), from, to));
+      return [{ from, to, end: direction === "in" ? from : to, capacity, load, routes: [...new Set(own.flatMap(line => line.routes))] }];
+    }),
+  };
 }
 
 // The state of several things together.

@@ -219,6 +219,13 @@ questions, so a variant whose load differs from that of the baseline is marked
 `at different offered loads`, and the line under the table gives the loads of the
 selected one.
 
+The case with no failure of such a question names the boundary beside the scale.
+The drawing marks the places on its side with a blue disc and outlines the
+corridors in blue. The amount on a corridor is the traffic in use of its
+capacity. An amount without room is left out until you zoom in, and the table
+beside the drawing has them all. The nearest boundary of a case without an
+established one is only in the table.
+
 A case opens with the traffic lost and its cause, then the demands that lost it,
 then the network. **Case** lists the case without a failure first, then the
 greatest loss. Choose a demand to draw its route, and keep it while you

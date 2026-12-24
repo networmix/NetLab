@@ -19,6 +19,10 @@
   every corridor. If nothing is established, the screen says so and keeps the
   nearest boundary folded. A link opens the case with no failure. The offered and delivered load stands beside
   `Delivered under failures`.
+- **Bottleneck on the Case screen**. The case with no failure of a maximum-scale
+  question names what holds the network. The drawing marks the side, outlines the
+  corridors and writes their use and capacity on them. A table gives the same
+  numbers.
 
 ### Fixed
 

@@ -29,7 +29,7 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
 from ._view_moment import steps
-from .results import Quantity, Run, TimeRun
+from .results import Outcome, Quantity, Run, TimeRun
 from .views import RunExplorer, _number, _unit_text
 
 
@@ -694,8 +694,10 @@ def record_case_view(
             if count_losing
             else "No demand loses traffic"
         )
+    held = None if offset is None else _held(outcome, offset)
     response = {
         **common,
+        **({} if held is None else {"bottleneck": held}),
         "label": labels[position],
         "healthy": healthy,
         "statement": statement,
@@ -775,6 +777,25 @@ def record_case_view(
             explorer, map_view, response["failure_group"]
         )
     return response
+
+
+def _held(outcome: Outcome, offset: int) -> Object | None:
+    """What holds this case at its scale, if nothing failed in it."""
+    from ._bottleneck import healthy_bottleneck
+    from ._view_summary import bottleneck_lines, boundary_name
+
+    if outcome.type != "max_scale":
+        return None
+    found = healthy_bottleneck(outcome)
+    if found is None or found[0] is not outcome.cases[offset]:
+        return None
+    view = found[1]
+    boundary = view["boundary"]
+    return {
+        **view,
+        "name": None if boundary is None else boundary_name(boundary),
+        "text": bottleneck_lines(view),
+    }
 
 
 def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:

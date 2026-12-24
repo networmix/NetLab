@@ -60,6 +60,45 @@ def checked(tmp_path):
     return source, run, study, selection
 
 
+def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    document["network"]["links"]["ab2"] = {"ends": ["A", "B"], "capacity": 5}
+    document["questions"]["most"] = {
+        "type": "max_scale",
+        "demands": "d",
+        "failures": ["cable"],
+        "resolution": 0.1,
+    }
+    source = tmp_path / "scale.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("scale", source, tmp_path / "scale.run.json", workers=1)
+    run_jobs((job,))
+    run = read_run(job.output)
+    study = ScreenStudy.from_runs([run])
+
+    def case(question, index, **options):
+        ref = {
+            "record_revision": run.content_sha256,
+            "question": question,
+            "study_index": 0,
+            "case_index": index,
+        }
+        return case_screen_view(study, ref=ref, load=lambda _: run, **options)
+
+    held = case("most", 0)["bottleneck"]
+    assert (held["name"], held["status"]) == ("A, out", "established")
+    assert held["text"] == [
+        "bottleneck: A, out, 1 corridor",
+        "15 Gb/s of capacity, 16 needed at 1.6",
+    ]
+    (corridor,) = held["boundary"]["corridors"]
+    assert (corridor["ends"], corridor["load"]["exact"]) == (["A", "B"], "15/1")
+    assert case("most", 0, map=False)["bottleneck"] == held
+    for other in (("most", 1), ("placed", 0)):
+        assert "bottleneck" not in case(*other, map=False)
+
+
 def test_source_and_exact_table_links_survive_summary_transport(checked):
     source, run, study, selection = checked
     (row,) = study.rows

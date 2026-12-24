@@ -2,7 +2,7 @@
 // It draws an answer and reports what the person picks; the selection itself lives in the link.
 import { element, svgElement } from "./dom.js";
 import { quantityText } from "./quantity.js";
-import { insetSize, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, shortName, standInRows } from "./network-layout.js";
+import { corridorsOf, insetSize, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, shortName, standInRows } from "./network-layout.js";
 
 // A window narrower than this many km shows no outline: its detail is some kilometers.
 const outlineKm = 150;
@@ -21,6 +21,16 @@ const wire = (className, { state, load }, d, width) => [
   svgElement("path", { class: className, d, "stroke-width": width })];
 // The stretch of a followed group shows around a line whatever became of it.
 const halo = (marked, d, width) => marked ? [svgElement("path", { class: "net-mark", d, "stroke-width": Number(width) + 10 })] : [];
+// Sites of one row that do not stand side by side are joined by an arc, the others by a straight line.
+const course = (a, b) => {
+  const lift = a.row != null && a.row === b.row && a.network === b.network && Math.abs(a.y - b.y) < 1 ? Math.min(46, Math.abs(a.x - b.x) / 4) : 0;
+  const at = t => [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t - 2 * lift * t * (1 - t)];
+  return { at, middle: at(.5), d: lift ? `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${a.y - lift} ${b.x} ${b.y}` : `M${a.x} ${a.y}L${b.x} ${b.y}` };
+};
+// All edges come before all gaps, so that lines that meet have one outline.
+const edges = lines => [["net-corridor", 9], ["net-corridor-inside", 4]].flatMap(([className, more]) =>
+  lines.map(([d, width]) => svgElement("path", { class: className, d, "stroke-width": (width + more).toFixed(2) })));
+const corridorText = (capacity, load) => load ? `${quantityText(load)} of ${quantityText(capacity)}` : quantityText(capacity);
 const wide = (capacity, most, span = 4) => most ? 1 + span * Math.sqrt(capacity / most) : 1.5;
 const titleOf = ({ label, text, omitted: { parts, bundles } }) => [label, ...text,
   ...(parts + bundles ? [`${parts} nodes and ${bundles} connections not drawn`] : [])].join(" · ");
@@ -53,7 +63,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     return node;
   }
 
-  function drawGround() {
+  function drawGround(corridors) {
     const { outline, routes } = view.map;
     const lost = new Map(view.routes.map(item => [item.route, item]));
     const { picked } = chosen;
@@ -64,6 +74,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     return svgElement("g", { class: "net-ground" }, svgElement("g", { class: "net-outline" }, ...(outline ? [
       svgElement("path", { class: "net-land", d: outline.land.map(ring => `M${ring.join(" ")}Z`).join("") }),
       svgElement("path", { class: "net-state", d: outline.states.map(arc => `M${arc.join(" ")}`).join("") })] : [])),
+    ...edges([...corridors].map(i => [path(routes[i]), wide(routes[i].capacity, most)])),
     ...order.map(i => active(svgElement("g", { class: "net-route", "data-state": lost.has(i) ? "reduced" : "up", "data-load": view.routeLoads?.[i]?.load,
       "data-source": routes[i].source, "data-picked": marked.has(i) ? "" : null },
     tooltip(routeText(view, i)),
@@ -74,6 +85,55 @@ export function createDrawing({ signal, onPick, onOpen }) {
     ...view.breaks.map(item => svgElement("path", { class: "net-break", d: path(item) })));
   }
 
+  // Points along the routes that are in the window, one for each square of the step.
+  function pointsOf(routes, place, width, height, step) {
+    const found = new Map();
+    for (const line of routes.flatMap(i => view.map.routes[i].paths)) for (let i = 2; i < line.length; i += 2) {
+      const [a, b, x, y] = [0, 1, 2, 3].map(k => (k % 2 ? place.y : place.x) + line[i - 2 + k] * place.perKm);
+      const steps = Math.min(200, Math.ceil(Math.hypot(x - a, y - b) / step));
+      for (let k = 0; k < steps; k += 1) {
+        const at = [a + (x - a) * (k + .5) / steps, b + (y - b) * (k + .5) / steps];
+        if (at[0] > 0 && at[1] > 0 && at[0] < width && at[1] < height) found.set(at.map(value => Math.round(value / step)).join(), at);
+      }
+    }
+    return found;
+  }
+
+  // Where the amount of each corridor may stand, the best first: around the middle of the part that no other corridor
+  // runs along. If there is none, only its far end tells it from the others.
+  function spotsOf(corridors, place, width, height) {
+    const step = 10, near = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(y => [x, y]));
+    const lines = corridors.map(({ routes }) => pointsOf(routes, place, width, height, step));
+    const own = lines.map(line => [...line].filter(([key]) => {
+      const [x, y] = key.split(",").map(Number);
+      return !lines.some(other => other !== line && near.some(([dx, dy]) => other.has(`${x + dx},${y + dy}`)));
+    }).map(([, point]) => point));
+    return corridors.map(({ end }, i) => {
+      const mean = axis => own[i].reduce((sum, point) => sum + point[axis], 0) / own[i].length;
+      const [x, y] = own[i].length ? [mean(0), mean(1)] : [end.x, end.y];
+      const far = ([a, b]) => Math.hypot(a - x, b - y);
+      const points = own[i].length ? own[i] : [...lines[i].values()].filter(point => far(point) < 2 * step);
+      return { spots: points.sort((a, b) => far(a) - far(b)).slice(0, 12), others: own.flatMap((line, k) => k === i ? [] : line) };
+    });
+  }
+
+  // The amounts of the corridors, each at the first of its spots with room for it. It stands over or under the line and
+  // off the others, or it would seem to be theirs. One without room is left to the table until the drawing is closer.
+  function placeAmounts(corridors, marks, width, height) {
+    const around = (points, reach) => points.map(([x, y]) => [x - reach, y - reach, x + reach, y + reach]);
+    const taken = around(marks.map(({ x, y }) => [x, y]), 7);
+    return corridors.flatMap(({ spots, others, capacity, load }) => {
+      const boxes = [...taken, ...around(others, 3)];
+      for (const side of ["over", "under"]) for (const [x, y] of spots) {
+        const [found] = placeLabels([{ x, y, reach: 4, side, label: corridorText(capacity, load) }], width, height, boxes);
+        if (!found) continue;
+        taken.push(found.box);
+        return [found];
+      }
+      return [];
+    });
+  }
+
   function draw() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!view || !width) return;
@@ -81,9 +141,23 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const { points, marks, place } = layoutNetwork(view, width, height, camera);
     const layered = chosen.layered && place !== null;
     const plane = planes(width, height, layered);
+    const on = (which, spot) => spot.loose ? spot : { ...spot, ...plane[which].at(spot) };
+    const shown = marks.map(mark => on("routes", mark));
+    const links = layered ? marks.map(mark => on("links", mark)) : shown;
+    const upper = points.map(spot => links[marks.indexOf(spot)]);
+    const held = chosen.boundary && corridorsOf(view, chosen.boundary, links);
+    const room = layered ? height : place?.room ?? height;
+    // On a map the routes show the corridors; elsewhere, and between the layers, their lines do.
+    const straight = item => layered || !item.routes.length;
+    const along = held && !layered ? spotsOf(held.corridors, place, width, room) : [];
+    const corridors = (held?.corridors ?? []).map((item, i) => {
+      const { d, at } = course(item.from, item.to);
+      return { ...item, d, ...straight(item) ? { spots: [.5, .6, .4, .7, .3].map(at), others: [] } : along[i] };
+    });
+    const labels = placeAmounts(corridors, links, width, room);
     if (!ground) {
       targets = new Map();
-      ground = place && drawGround();
+      ground = place && drawGround(new Set(corridors.flatMap(item => item.routes)));
       ground?.setAttribute("data-count", targets.size);
     }
     const kept = Number(ground?.getAttribute("data-count") ?? 0);
@@ -99,27 +173,28 @@ export function createDrawing({ signal, onPick, onOpen }) {
         put(svgElement("rect", { class: "net-strip", x: 0, y: place.room, width, height: height - place.room }));
       }
     }
-    const on = (which, spot) => spot.loose ? spot : { ...spot, ...plane[which].at(spot) };
-    const shown = marks.map(mark => on("routes", mark));
-    const links = layered ? marks.map(mark => on("links", mark)) : shown;
     const spots = points.map(spot => shown[marks.indexOf(spot)]);
-    const upper = points.map(spot => links[marks.indexOf(spot)]);
     const ends = demandEnds(marks);
     const insets = layered ? [] : standInsets(shown, spots, width, height);
     const filled = new Set(insets.filter(item => item.whole).map(item => item.mark));
 
+    if (held) put(...held.inside.map(({ x, y }) => svgElement("circle", { class: "net-side", cx: x, cy: y, r: 15 })));
+    put(...edges(corridors.filter(straight).map(({ d }) => [d, 3])));
     put(...drawLosses(shown), ...drawLines(upper, layered, place), ...drawDemand(ends, links));
     if (layered) put(...drawUprights(marks, shown, links, ends));
     for (const [index, mark] of shown.entries()) if (!filled.has(mark)) put(drawMark(mark, ends[index]));
     if (layered) for (const [index, mark] of links.entries()) if (!mark.loose) put(drawMark(mark, ends[index]));
     if (place) put(...drawBreaks(marks, spot => on("routes", spot), place));
-    put(...drawNames(shown, ends, width, layered ? height : place?.room ?? height, insets, filled));
-    if (layered) put(...drawNames(links, ends, width, height, [], filled));
+    // The amounts of the corridors stand first, and the names keep off them.
+    const amounts = labels.map(item => item.box);
+    put(...drawNames(shown, ends, width, room, insets, filled, layered ? [] : amounts));
+    if (layered) put(...drawNames(links, ends, width, height, [], filled, amounts));
     if (place && !layered) {
       const bar = scaleBar(place.perKm, 110), y = place.room - 12;
       put(svgElement("path", { class: "net-scale", d: `M12 ${y}h${bar.width}` }),
         svgElement("text", { class: "net-label", x: 18 + bar.width, y: y + 4 }, bar.text));
     }
+    put(...labels.map(({ left, base, label }) => svgElement("text", { class: "net-label net-amount", x: left, y: base }, label)));
     put(...insets.map(drawInset));
     canvas.replaceChildren(...layers);
   }
@@ -158,16 +233,14 @@ export function createDrawing({ signal, onPick, onOpen }) {
       const [a, b] = line.ends.map(end => points[end]);
       if (!layered && line.routes.length || a === b || a.x === b.x && a.y === b.y) return [];
       const picked = same(chosen.picked?.sites, refsOf(line)) || line.routes.includes(chosen.picked?.route) || marked.has(line);
-      // Sites of one row that do not stand side by side are joined by an arc.
-      const arc = a.row != null && a.row === b.row && a.network === b.network && Math.abs(a.y - b.y) < 1;
-      const d = arc ? `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${a.y - Math.min(46, Math.abs(a.x - b.x) / 4)} ${b.x} ${b.y}` : `M${a.x} ${a.y}L${b.x} ${b.y}`;
+      const { d, middle } = course(a, b);
       return [active(svgElement("g", { class: "net-line", "data-state": line.state, "data-load": line.load, "data-picked": picked ? "" : null },
         tooltip(line.ends.map(i => view.sites[i].name).join(" ↔ "), line.text),
         svgElement("path", { class: "net-hit", d }),
         ...halo(marked.has(line), d, wide(line.capacity ?? 0, most, 2)),
         ...wire("net-wire", line, d, wide(line.capacity ?? 0, most, 2).toFixed(2)),
         // Without a map a broken piece of the followed group stands on its line, even if other links of it are up.
-        ...failed(marked.has(line) && !place && line.state !== "up" ? { state: "down" } : line, line.ends.map(i => view.sites[i]), (a.x + b.x) / 2, (a.y + b.y) / 2 - (arc ? Math.min(46, Math.abs(a.x - b.x) / 4) / 2 : 0))),
+        ...failed(marked.has(line) && !place && line.state !== "up" ? { state: "down" } : line, line.ends.map(i => view.sites[i]), ...middle)),
       () => onPick({ sites: refsOf(line) }))];
     });
   }
@@ -218,13 +291,13 @@ export function createDrawing({ signal, onPick, onOpen }) {
   }
 
   // Names that would cover each other are left to the tooltip; those the case is about come first.
-  function drawNames(marks, ends, width, height, insets, filled) {
+  function drawNames(marks, ends, width, height, insets, filled, others) {
     const side = { from: " · from", to: " · to" };
     const weight = i => ends[i].length ? 0 : marks[i].state !== "up" || marks[i].delivery?.lost.approx ? 1 : 2;
     const named = marks.map((mark, i) => ({ ...mark, weight: weight(i), reach: 4,
       label: shortName(mark.label) + ends[i].map(end => side[end]).join("") }))
       .filter((mark, i) => !filled.has(marks[i])).sort((a, b) => a.weight - b.weight);
-    const taken = insets.map(({ left, top, width: w, height: h }) => [left - 4, top - 18, left + w + 4, top + h + 2]);
+    const taken = [...others, ...insets.map(({ left, top, width: w, height: h }) => [left - 4, top - 18, left + w + 4, top + h + 2])];
     return placeLabels(named, width, height, taken).map(({ left, base, label, weight: first }) =>
       svgElement("text", { class: "net-label", x: left, y: base, "data-first": first === 0 ? "" : null }, label));
   }
@@ -333,13 +406,13 @@ export function createDrawing({ signal, onPick, onOpen }) {
 
   return {
     root,
-    // choice is { picked, marks, layered }, where marks are positions in the view. fresh starts from the whole network, as for another record.
+    // choice is { picked, marks, layered, boundary }, where marks are positions in the view and a boundary has its lines of text. fresh starts from the whole network, as for another record.
     show(next, choice, fresh) {
       if (fresh) camera = { x: 0, y: 0, scale: 1 };
       view = next;
       chosen = choice;
       ground = undefined;
-      canvas.setAttribute("aria-label", ["Network", ...view.text].join(". "));
+      canvas.setAttribute("aria-label", ["Network", ...view.text, ...choice.boundary?.lines ?? []].join(". "));
       draw();
     },
     clear() {
