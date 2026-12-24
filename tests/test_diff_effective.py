@@ -437,3 +437,124 @@ def test_numeric_spelling_does_not_make_another_edit_unexplained(tmp_path):
     b["demands"]["d"]["rate"] = 12
     _, pair, _ = _compare(tmp_path, a, b)
     assert "no source edit" not in " ".join(pair["warnings"])
+
+
+def _timed_model():
+    pytest.importorskip("netlab_sim")
+    a = _model()
+    a["units"]["time"] = "s"
+    a["domains"]["net"]["spf_delay"] = 0
+    for node in a["network"]["nodes"].values():
+        node.update(
+            detection_time=0, fib_update_time=0, local_repair=False, switchover=False
+        )
+    a["failures"]["one"] = {"links": "ab"}
+    a["questions"] = {
+        "timed": {"type": "loss_over_time", "demands": "d", "horizon": 10}
+    }
+    return a
+
+
+def _processes():
+    a = _timed_model()
+    for link in a["network"]["links"].values():
+        link.update(time_to_failure={"mean": 5}, time_to_repair={"mean": 2})
+    a["questions"]["timed"].update(
+        random_failures={"links": "**"}, iterations=5, seed=2
+    )
+    return a
+
+
+@pytest.mark.parametrize("with_other_sources", [False, True])
+def test_random_selection_on_shared_links(tmp_path, with_other_sources):
+    a = _processes()
+    if with_other_sources:
+        a["questions"]["timed"].update(
+            failures="cut", outages=[dict(failures="one", start=1, end=3)]
+        )
+    b = deepcopy(a)
+    b["questions"]["timed"]["random_failures"] = {"links": "ab"}
+    b["network"]["nodes"]["c"] = dict(
+        detection_time=0, fib_update_time=0, local_repair=False, switchover=False
+    )
+    _, _, answers = _compare(tmp_path, a, b)
+    timed = answers["timed"]
+    assert "random" in (timed["reason"] or "")
+    assert all(v["delta"] is None for v in timed["metrics"].values())
+
+
+@pytest.mark.parametrize("change", ["selection", "time_to_failure", "time_to_repair"])
+def test_idle_process_uses_resolved_selection_and_clocks(tmp_path, change):
+    a = _processes()
+    for link in a["network"]["links"].values():
+        link["time_to_failure"] = {"mean": 50, "distribution": "constant"}
+        link["attrs.fault"] = True
+    a["questions"]["timed"]["random_failures"]["match"] = {"attrs.fault": True}
+    b = deepcopy(a)
+    ab = b["network"]["links"]["ab"]
+    if change == "selection":
+        ab["attrs.fault"] = False
+    else:
+        ab[change]["mean"] = 60
+    _, _, answers = _compare(tmp_path, a, b)
+    timed = answers["timed"]
+    loss = timed["metrics"]["mean.loss"]
+    assert loss["before"]["exact"] == loss["after"]["exact"] == "0/1"
+    if change == "selection":
+        assert loss["delta"] is None and "random" in loss["reason"]
+    else:
+        assert loss["delta"]["exact"] == "0/1"
+        assert any(change in w and "weights" in w for w in timed["warnings"])
+
+
+def test_random_process_on_new_equipment_is_comparable(tmp_path):
+    a = _processes()
+    b = deepcopy(a)
+    links = b["network"]["links"]
+    links["extra"] = deepcopy(links["ab"])
+    links["cd"]["time_to_failure"]["distribution"] = "exponential"
+    _, _, answers = _compare(tmp_path, a, b)
+    timed = answers["timed"]
+    assert timed["metrics"]["mean.loss"]["delta"] is not None
+    assert any("Eligible" in w for w in timed["warnings"])
+    assert not any("time_to_failure" in w for w in timed["warnings"])
+
+
+def test_whole_trunk_outage_keeps_the_same_schedule_on_shared_links(tmp_path):
+    a = _timed_model()
+    a["network"]["links"]["cd"].update(count=2, capacity=4)
+    a["failures"]["all"] = {"links": "cd", "any": "all"}
+    a["questions"]["timed"]["outages"] = [dict(failures="all", start=1, end=3)]
+    b = deepcopy(a)
+    b["network"]["links"]["cd"]["count"] = 3
+    _, _, answers = _compare(tmp_path, a, b)
+    timed = answers["timed"]
+    assert timed["metrics"]["mean.loss"]["delta"] is not None
+    assert any("Eligible" in w for w in timed["warnings"])
+
+
+@pytest.mark.parametrize("source", ["set", "policy", "initial", "domain"])
+def test_initial_failure_sources_use_the_shared_inventory(tmp_path, source):
+    a = _timed_model() if source == "initial" else _model()
+    if source == "domain":
+        for name in ("ab", "cd"):
+            a["domains"]["group_" + name] = {"links": name, "failure": {}}
+        a["failures"]["cut"] = {"domains": "**", "any": 1}
+    if source == "policy":
+        a["failures"]["mix"] = {
+            "modes": [{"weight": 1, "failures": ["cut"]}, {"weight": 1, "failures": []}]
+        }
+        a["questions"]["placed"]["failures"] = "mix"
+    if source == "initial":
+        a["questions"]["timed"]["failures"] = "cut"
+    b = deepcopy(a)
+    b["failures"]["cut"] = (
+        {"domains": "group_ab", "any": 1}
+        if source == "domain"
+        else {"links": "ab", "any": 1}
+    )
+    b["network"]["links"]["extra"] = deepcopy(b["network"]["links"]["ab"])
+    _, _, answers = _compare(tmp_path, a, b)
+    answer = answers["timed" if source == "initial" else "placed"]
+    assert "failure" in (answer["reason"] or "")
+    assert all(v["delta"] is None for v in answer["metrics"].values())

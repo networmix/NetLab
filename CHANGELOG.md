@@ -8,8 +8,9 @@
   directories after edits to the original files. See which inputs changed,
   match rows by coordinates and read the shift in each comparable answer.
   The report checks effective demand matrices, denominators and search
-  grids, failure selections and outage schedules. It highlights verdict
-  changes and losses by demand, and explains omitted differences.
+  grids, failure selections and outage schedules on shared equipment.
+  It flags changes in failure and repair times, verdicts and losses by
+  demand, and explains omitted differences.
   The JSON report includes every case and the share of draws it represents.
 
 ### Changed

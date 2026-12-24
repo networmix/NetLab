@@ -77,8 +77,11 @@ def _context(answer):
             or (a is None and b is None)
         ):
             continue
-        if field == "outages":
-            yield "same outage schedule" if a == b else "changed outage schedule"
+        if field in ("outages", "random_failures"):
+            label = (
+                "outage details" if field == "outages" else "random failure processes"
+            )
+            yield f"same {label}" if a == b else f"changed {label}"
         elif field in ("failure_law", "demand_matrix"):
             label = (
                 "failure law settings" if field == "failure_law" else "demand matrix"

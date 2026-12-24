@@ -323,7 +323,10 @@ loss. For placement, `answer["lost_by_demand"]` maps demand addresses to
 readings of weighted mean loss, or healthy loss without a failure study.
 Each compared case also has `lost_by_demand` for that case. Unavailable
 losses carry no delta. A unique matching law under a new name has `study`
-and `after_study`.
+and `after_study`. For time studies, `before` and `after` include resolved
+`outages` and, when configured, `random_failures` with both duration
+distributions per selected member. Check `warnings` for changed durations
+even when the two loss values have a delta.
 No missing answer contributes a zero. The result describes the supplied
 publications. Use an independently pinned plan for verification of origin.
 

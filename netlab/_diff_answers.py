@@ -48,35 +48,95 @@ def _case_key(case: Case | TimeRun) -> str:
     return _key(sorted(map(_cause, case.causes), key=_key))
 
 
-def _candidates(model, question, study):
-    """Keep unselected elements too, so both sides can restrict to shared names."""
-    from netlab_model import FailureEffects
+_FAILURE_SOURCES = {
+    "failures": "different failure selections",
+    "outages": "different outage schedules",
+    "random_failures": "different random failure selections",
+}
+_CLOCKS = ("time_to_failure", "time_to_repair")
+
+
+def _duration(table, row, field):
+    """Resolve the default distribution even when a process never fired."""
+    value = table.effective_at(field, row)[0]
+    return {
+        "distribution": value.get("distribution", "exponential"),
+        **{k: str(Fraction(str(v))) for k, v in value.items() if k != "distribution"},
+    }
+
+
+def _failure_inputs(model, question, study, details):
+    """Record each source on the same inventory, including unselected members."""
+    from netlab_model import FailureEffects, select
 
     tables = model.tables()
-    inventory = {
-        (section, address): set()
-        for section in ("nodes", "links", "physical")
-        for address in tables[section].addresses
+
+    def member(section, row):
+        table = tables[section]
+        name = table.identity(row) if section == "links" else table.addresses[row]
+        return section, name
+
+    inventory: dict[tuple, Object] = {
+        member(section, row): {}
+        for section in ("nodes", "links", "physical", "domains")
+        for row in range(len(tables[section]))
     }
-    for choice in FailureEffects(model).choices(question, study, include_zero=True):
-        name = tables[choice.section].addresses[choice.row]
-        inventory[choice.section, name].add(_key(_cause(choice.cause)))
+    effects = FailureEffects(model)
+    if study:
+        for choice in effects.choices(question, study, include_zero=True):
+            target = inventory[member(choice.section, choice.row)]
+            target.setdefault("failures", set()).add(_key(_cause(choice.cause)))
+        details["candidates"] = dict(
+            inventory=_digest(sorted(inventory)),
+            selected=_digest(
+                sorted(
+                    c
+                    for values in inventory.values()
+                    for c in values.get("failures", ())
+                )
+            ),
+        )
+
+    if "outages" in details:
+        for outage in details["outages"]:
+            choice = effects.resolve(outage["cause"])
+            if choice is None:
+                raise ValueError(f"Unresolved outage in {question!r}")
+            target = inventory[member(choice.section, choice.row)]
+            outage["cause"] = _cause(choice.cause)
+            target.setdefault("outages", []).append(_key(outage))
+        details["outages"].sort(key=_key)
+        for target in inventory.values():
+            if "outages" in target:
+                target["outages"].sort()
+
+        row = int(model.questions.rows([question])[0])
+        selection = model.questions.effective_at("random_failures", row)
+        if selection:
+            pool = select(model, _plain(selection[0]))
+            processes = []
+            for index in pool.rows:
+                key = member(pool.kind, int(index))
+                clocks = {
+                    field: _duration(tables[pool.kind], int(index), field)
+                    for field in _CLOCKS
+                }
+                inventory[key].update(random_failures=True, **clocks)
+                processes.append(dict(kind=key[0], member=key[1], **clocks))
+            details["random_failures"] = sorted(processes, key=_key)
     return inventory
 
 
 def _outages(run: TimeRun):
     """Use the resolved target, effect and exact interval, independent of set names."""
-    return sorted(
-        [
-            dict(
-                cause=_cause(event["cause"]["cause"]),
-                interval=json_value(event["cause"]["interval"]),
-            )
-            for event in run.events
-            if event["kind"] == "outage_start"
-        ],
-        key=_key,
-    )
+    return [
+        dict(
+            cause=event["cause"]["cause"],
+            interval=json_value(event["cause"]["interval"]),
+        )
+        for event in run.events
+        if event["kind"] == "outage_start"
+    ]
 
 
 def _delivery(case: Case):
@@ -246,14 +306,9 @@ def _question(
         if key in result:
             raise ValueError(f"Ambiguous study for {name!r}: {study}")
         inventory = {}
+        if (study or "outages" in details) and run.model is not None:
+            inventory = _failure_inputs(run.model, name, study, details)
         if study and run.model is not None:
-            inventory = _candidates(run.model, name, study)
-            details["candidates"] = dict(
-                inventory=_digest(sorted(inventory)),
-                selected=_digest(
-                    sorted(c for values in inventory.values() for c in values)
-                ),
-            )
             details["failure_law"] = _settings(
                 run.model.failures,
                 study,
@@ -380,11 +435,11 @@ def _incompatible(a: Object, b: Object) -> str | None:
         return "different time windows"
     if left.get("failure_law") != right.get("failure_law"):
         return "different failure laws"
-    if left.get("outages") != right.get("outages"):
-        return "different outage schedules"
     old, new = a["inventory"], b["inventory"]
-    if any(old[key] != new[key] for key in old.keys() & new.keys()):
-        return "different failure selections"
+    shared = old.keys() & new.keys()
+    for field, reason in _FAILURE_SOURCES.items():
+        if any(old[key].get(field) != new[key].get(field) for key in shared):
+            return reason
     if left.get("grid") != right.get("grid"):
         return "different search grids"
     if left["goal"] != right["goal"]:
@@ -479,6 +534,36 @@ def _losses(left, right, a, b, reason):
     }
 
 
+def _failure_warnings(a, b):
+    if (
+        a["details"].get("status") != "answered"
+        or b["details"].get("status") != "answered"
+    ):
+        return
+    old, new = a["inventory"], b["inventory"]
+    for field in _FAILURE_SOURCES:
+        if {k for k, v in old.items() if field in v} != {
+            k for k, v in new.items() if field in v
+        }:
+            yield "Eligible failures changed."
+            break
+    shared = [
+        k
+        for k in old.keys() & new.keys()
+        if "random_failures" in old[k] and "random_failures" in new[k]
+    ]
+    changed = [
+        field
+        for field in _CLOCKS
+        if any(old[k][field] != new[k][field] for k in shared)
+    ]
+    if changed:
+        yield (
+            f"Changed {', '.join(changed)} may shift random failure weights. "
+            "Equal seeds do not guarantee equal failures."
+        )
+
+
 def compare_answers(before: Object, after: Object) -> list[Object]:
     output = []
     left, right = before["answers"], after["answers"]
@@ -512,12 +597,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 if sampled
                 else "Failure cases or probability weights changed."
             )
-        if (
-            "candidates" in first
-            and "candidates" in second
-            and first["candidates"]["selected"] != second["candidates"]["selected"]
-        ):
-            warnings.append("Eligible failures changed.")
+        warnings.extend(_failure_warnings(a, b))
         if sampled:
             warnings.append(
                 "Sampling noise is possible. Check equal demand and law with independent repeats."

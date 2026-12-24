@@ -326,9 +326,12 @@ demand. A priority change can shift all the loss to a different demand while
 total delivery stays the same. For failure studies, demand losses are weighted
 means over cases. Without failures they describe the healthy network.
 
-A different set of eligible failures on equipment present in both runs or a
-different outage schedule prevents subtraction. New equipment alone can
-change the failure population. Check the warnings alongside the readings.
+On equipment present in both runs, a change to the selection in `failures`
+or `random_failures`, or to the targets, effects or intervals in `outages`,
+prevents subtraction. If a scheduled outage cuts an entire trunk, adding a
+line to that trunk still allows comparison. Check the warnings for changes
+in the failure population, weights, `time_to_failure` or `time_to_repair`.
+The random process settings matter even when no failure occurred.
 Each answer lists up to three cases, ranked by absolute
 change in loss or flow and then in weight. Use `--json` for all cases.
 Sample weights are fractions of the draws in each run. A change in the
