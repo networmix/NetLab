@@ -161,6 +161,8 @@ def attribution_weights(
 ) -> tuple[tuple[tuple[int, ...], Fraction], ...] | None:
     if row.cause_weights is not None:
         return row.cause_weights
+    if row.healthy and not row.causes:
+        return (((), row.weight),)
     # A legacy answer lists the union of causes in each case. With one draw
     # that union is exact. A non-healthy case with just one group can only
     # contain nonempty combinations from that group.
