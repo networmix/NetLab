@@ -1515,7 +1515,6 @@ class _PendingStage:
     job: ModelJob
     build: _Build | None
     info: dict | None
-    places: dict | None
     clock: Path | None
     started: float | None = None
     preparing: bool = False
@@ -1618,6 +1617,55 @@ def _timed_out(
         {"rule": "timeout", "message": f"{stage} exceeded its {limit:g} s limit"}
     ]
     return record
+
+
+def _checked_build(
+    job: ModelJob, evidence: dict, duration: float, *, preparing: bool
+) -> tuple[ModelJob, dict, dict] | _JobRecord:
+    """Check a worker's evidence without changing the plan or the worker result."""
+    evidence = evidence.copy()
+    text, view = evidence.pop("prepared_model")
+    digest = _digest(text.encode())
+    if (
+        refusal := _refuse_changed_study_model(job, digest, view, duration)
+    ) is not None:
+        return refusal
+    prepared = {"document": text, "sha256": digest, "view_digest": view}
+    if preparing and "report" in evidence:
+        prepared["report"] = evidence["report"]
+    evidence.pop("report", None)
+    trace = _check_build_steps(
+        evidence["steps"], model_digest=evidence.pop("model_digest")
+    )
+    if trace[0]["input_digest"] != evidence.pop("start_digest"):
+        raise ValueError(
+            "First build step input digest does not match the starting model"
+        )
+    assert job._inputs is not None
+    expected_files = [
+        fact
+        for fact in job._inputs.files
+        if fact["kind"] in {"recipe", "step"}
+        or (fact["kind"] == "model" and fact["path"] == str(job.model))
+    ]
+    reported_files = evidence["input_files"]
+    if len(reported_files) != len(expected_files) or any(
+        fact not in reported_files for fact in expected_files
+    ):
+        raise PublicationError(
+            f"Worker build for row {job.row!r} has different input files"
+        )
+    planned = replace(
+        job,
+        model={},
+        recipe=(),
+        build_steps=tuple(
+            deepcopy({key: value for key, value in item.items() if key != "duration"})
+            for item in trace
+        ),
+        build_input_files=tuple(deepcopy(reported_files)),
+    )
+    return planned, prepared, evidence
 
 
 def _execute_jobs(
@@ -1727,7 +1775,6 @@ def _execute_jobs(
                 job,
                 build,
                 info,
-                places,
                 clock,
                 preparing=preparing,
                 lane=lanes.get(job.row, 0) if building else 0,
@@ -1746,6 +1793,156 @@ def _execute_jobs(
                 stage.started = start
                 emit(JobEvent("started", stage.job.row, stage.kind, None))
                 check_cancelled()
+
+        def finish_build(
+            stage: _PendingStage,
+            value: object,
+            reason: _JobRecord | None,
+            duration: float,
+        ) -> _JobRecord | None:
+            job, build = stage.job, stage.build
+            assert build is not None
+            metadata = {
+                "duration": duration,
+                "timeout": build.timeout,
+                "source": str(job.model) if isinstance(job.model, Path) else None,
+                "step": None,
+            }
+            if reason is None:
+                if not isinstance(value, tuple) or len(value) != 5:
+                    raise ValueError(f"Malformed build result for row {job.row!r}")
+                document, reason, metadata["step"], places, evidence = value
+                if reason is not None:
+                    metadata.update(evidence)
+                else:
+                    checked = _checked_build(
+                        job, evidence, duration, preparing=preparation is not None
+                    )
+                    if isinstance(checked, dict):
+                        reason = checked
+                    else:
+                        plan[job.row], prepared, evidence = checked
+                        if preparation is not None:
+                            _remember_model(preparation, job, prepared)
+                        emit(JobEvent("finished", job.row, "build", "completed"))
+                        if pairs is not None:
+                            from .study import _trace_from_steps
+
+                            pairs.check(job, _trace_from_steps(evidence["steps"]))
+                        submit(
+                            replace(job, model=document),
+                            build,
+                            {**metadata, **evidence},
+                            places,
+                            prepared,
+                            [],
+                        )
+                        return None
+            reason["build"] = {**metadata, "status": reason["status"]}
+            return reason
+
+        def finish_stage(
+            stage: _PendingStage, future: Future, arrived: float
+        ) -> _JobRecord | _SealedJob | None:
+            """Return the row to publish, or submit its next stage."""
+            if (
+                stage.expected is not None
+                and not future.cancelled()
+                and isinstance(error := future.exception(), ProcessExpired)
+            ):
+                if not stage.sealing:
+                    notice_start(stage)
+                    if stage.clock is not None:
+                        stage.clock.unlink(missing_ok=True)
+                    if stage.started is not None:
+                        emit(JobEvent("finished", stage.job.row, stage.kind, "failed"))
+                check_cancelled()
+                if preparation is not None:
+                    _forget_model(preparation, stage.job.row)
+                if stage.info is not None:
+                    job = plan[stage.job.row]
+                    plan[job.row] = replace(job, build_steps=(), build_input_files=())
+                return _error(stage.job, error)
+            if stage.sealing:
+                sealed = future.result()
+                if isinstance(sealed, _InvalidPublication):
+                    raise PublicationError(sealed.message)
+                return sealed
+            notice_start(stage)
+            if stage.clock is not None:
+                stage.clock.unlink(missing_ok=True)
+            job, build, info = stage.job, stage.build, stage.info
+            building = stage.kind == "build"
+            limit = build.timeout if building and build is not None else job.timeout
+            start = stage.started
+            reason = None
+            value = None
+            try:
+                start, value = future.result()
+            except TimeoutError:
+                assert limit is not None
+                reason = _timed_out(job, limit, "Build" if building else "Row", None)
+            except Exception as error:
+                reason = _error(job, error)
+
+            duration = None if start is None else arrived - start
+            if (
+                reason is None
+                and limit is not None
+                and duration is not None
+                and duration > limit
+            ):
+                reason = _timed_out(
+                    job, limit, "Build" if building else "Row", duration
+                )
+            if reason is None and isinstance(value, _WorkerTimeout):
+                reason = _error(job, value.error)
+
+            if stage.preparing and reason is None and isinstance(value, tuple):
+                assert preparation is not None
+                expected, source_files = value
+                _remember_model(preparation, job, expected)
+                submit(job, expected=expected, source_files=source_files)
+                return None
+
+            if building:
+                reason = finish_build(stage, value, reason, duration or 0.0)
+                if reason is None:
+                    return None
+            elif reason is None:
+                if isinstance(value, _InvalidPublication):
+                    raise PublicationError(value.message)
+                if not isinstance(value, _SealedJob):
+                    raise PublicationError(
+                        f"Malformed worker result for row {job.row!r}"
+                    )
+                reason = value.record
+                if info is not None and not _same_typed(
+                    reason.get("build"), {**info, "status": "completed"}
+                ):
+                    raise PublicationError(
+                        f"Worker solve for row {job.row!r} has different build evidence"
+                    )
+            elif info is not None:
+                reason["build"] = {**info, "status": "completed"}
+            if start is not None and not stage.preparing:
+                emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
+            check_cancelled()
+            if isinstance(value, _SealedJob) and reason is value.record:
+                return value
+            if stage.expected is not None:
+                _with_prepared_model(reason, stage.expected)
+                # Finalize on the slot just released by this row, ahead of queued work.
+                start_stage(
+                    _finish_worker_record,
+                    (job, reason, None, project_run)
+                    if project_run is not None
+                    else (job, reason),
+                    None,
+                    replace(stage, sealing=True),
+                )
+                return None
+            return reason
 
         # A long run of adjacent siblings must not fill the admission window.
         # Keep FIFO order per worker, including the last use of each prefix.
@@ -1788,203 +1985,11 @@ def _execute_jobs(
             check_cancelled()
             stage = pending.pop(future)
             active[stage.lane] -= 1
-            if (
-                stage.expected is not None
-                and not future.cancelled()
-                and isinstance(error := future.exception(), ProcessExpired)
-            ):
-                if not stage.sealing:
-                    notice_start(stage)
-                    if stage.clock is not None:
-                        stage.clock.unlink(missing_ok=True)
-                    if stage.started is not None:
-                        emit(JobEvent("finished", stage.job.row, stage.kind, "failed"))
-                check_cancelled()
-                if preparation is not None:
-                    _forget_model(preparation, stage.job.row)
-                if stage.info is not None:
-                    job = plan[stage.job.row]
-                    plan[job.row] = replace(job, build_steps=(), build_input_files=())
-                publish(stage.job, _error(stage.job, error))
+            result = finish_stage(stage, future, arrived)
+            if result is not None:
+                publish(stage.job, result)
                 if job := next(waiting, None):
                     submit(job, builds.get(job.row))
-                continue
-            if stage.sealing:
-                sealed = future.result()
-                if isinstance(sealed, _InvalidPublication):
-                    raise PublicationError(sealed.message)
-                publish(stage.job, sealed)
-                if job := next(waiting, None):
-                    submit(job, builds.get(job.row))
-                continue
-            notice_start(stage)
-            if stage.clock is not None:
-                stage.clock.unlink(missing_ok=True)
-            job, build, info, places = stage.job, stage.build, stage.info, stage.places
-            building = stage.kind == "build"
-            limit = build.timeout if building and build is not None else job.timeout
-            start = stage.started
-            reason = None
-            value = None
-            try:
-                start, value = future.result()
-            except TimeoutError:
-                assert limit is not None
-                reason = _timed_out(job, limit, "Build" if building else "Row", None)
-            except Exception as error:
-                reason = _error(job, error)
-
-            duration = None if start is None else arrived - start
-            if (
-                reason is None
-                and limit is not None
-                and duration is not None
-                and duration > limit
-            ):
-                reason = _timed_out(
-                    job, limit, "Build" if building else "Row", duration
-                )
-            if reason is None and isinstance(value, _WorkerTimeout):
-                reason = _error(job, value.error)
-
-            if stage.preparing and reason is None and isinstance(value, tuple):
-                assert preparation is not None
-                expected, source_files = value
-                _remember_model(preparation, job, expected)
-                submit(job, expected=expected, source_files=source_files)
-                continue
-
-            if building:
-                metadata = {
-                    "duration": 0.0 if duration is None else duration,
-                    "timeout": limit,
-                    "source": str(job.model) if isinstance(job.model, Path) else None,
-                    "step": None,
-                }
-                if reason is None:
-                    if not isinstance(value, tuple) or len(value) != 5:
-                        raise ValueError(f"Malformed build result for row {job.row!r}")
-                    document, reason, step, places, evidence = value
-                    metadata["step"] = step
-                    prepared: dict | None = None
-                    if reason is None:
-                        text, view = evidence.pop("prepared_model")
-                        digest = _digest(text.encode())
-                        prepared = {
-                            "document": text,
-                            "sha256": digest,
-                            "view_digest": view,
-                        }
-                        if preparation is not None and "report" in evidence:
-                            prepared["report"] = evidence.get("report")
-                        evidence.pop("report", None)
-                        reason = _refuse_changed_study_model(
-                            job, digest, view, duration or 0.0
-                        )
-                        if reason is not None:
-                            evidence = {}
-                    if reason is None:
-                        assert prepared is not None
-                        trace = _check_build_steps(
-                            evidence["steps"], model_digest=evidence.pop("model_digest")
-                        )
-                        if trace[0]["input_digest"] != evidence.pop("start_digest"):
-                            raise ValueError(
-                                "First build step input digest does not match the starting model"
-                            )
-                        assert job._inputs is not None
-                        expected_files = [
-                            fact
-                            for fact in job._inputs.files
-                            if fact["kind"] in {"recipe", "step"}
-                            or (
-                                fact["kind"] == "model"
-                                and fact["path"] == str(job.model)
-                            )
-                        ]
-                        reported_files = evidence["input_files"]
-                        if len(reported_files) != len(expected_files) or any(
-                            fact not in reported_files for fact in expected_files
-                        ):
-                            raise PublicationError(
-                                f"Worker build for row {job.row!r} has different input files"
-                            )
-                        plan[job.row] = replace(
-                            job,
-                            model={},
-                            recipe=(),
-                            build_steps=tuple(
-                                deepcopy(
-                                    {
-                                        key: value
-                                        for key, value in item.items()
-                                        if key != "duration"
-                                    }
-                                )
-                                for item in trace
-                            ),
-                            build_input_files=tuple(deepcopy(evidence["input_files"])),
-                        )
-                        if preparation is not None:
-                            _remember_model(preparation, job, prepared)
-                        emit(JobEvent("finished", job.row, "build", "completed"))
-                        if pairs is not None:
-                            from .study import _trace_from_steps
-
-                            pairs.check(job, _trace_from_steps(trace))
-                        submit(
-                            replace(job, model=document),
-                            build,
-                            {**metadata, **evidence},
-                            places,
-                            prepared,
-                            [],
-                        )
-                        continue
-                    metadata.update(evidence)
-                metadata["status"] = reason["status"]
-                reason["build"] = metadata
-            elif reason is None:
-                if isinstance(value, _InvalidPublication):
-                    raise PublicationError(value.message)
-                if not isinstance(value, _SealedJob):
-                    raise PublicationError(
-                        f"Malformed worker result for row {job.row!r}"
-                    )
-                reason = value.record
-                if info is not None and not _same_typed(
-                    reason.get("build"), {**info, "status": "completed"}
-                ):
-                    raise PublicationError(
-                        f"Worker solve for row {job.row!r} has different build evidence"
-                    )
-            elif info is not None:
-                reason["build"] = {**info, "status": "completed"}
-            if start is not None and not stage.preparing:
-                emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
-            check_cancelled()
-            if stage.expected is not None and not (
-                isinstance(value, _SealedJob) and reason is value.record
-            ):
-                _with_prepared_model(reason, stage.expected)
-                # Finalize on the slot just released by this row, ahead of queued work.
-                start_stage(
-                    _finish_worker_record,
-                    (job, reason, None, project_run)
-                    if project_run is not None
-                    else (job, reason),
-                    None,
-                    replace(stage, sealing=True),
-                )
-                continue
-            publish(
-                job,
-                value
-                if isinstance(value, _SealedJob) and reason is value.record
-                else reason,
-            )
-            if job := next(waiting, None):
-                submit(job, builds.get(job.row))
 
 
 def _run_jobs(
