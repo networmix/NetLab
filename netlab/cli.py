@@ -751,7 +751,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     def load(revision: str) -> Run:
         nonlocal retained
         if retained is None or retained.content_sha256 != revision:
-            retained = read_run(records[revision][0])
+            with screen_cache.record_allocations():
+                retained = read_run(records[revision][0])
             if retained.content_sha256 != revision:
                 raise ScreenConflict("The selected record changed")
         return retained

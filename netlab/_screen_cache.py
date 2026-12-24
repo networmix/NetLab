@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import re
@@ -199,6 +200,17 @@ def prune_summaries() -> None:
 # Records by path
 
 
+@contextmanager
+def record_allocations() -> Iterator[None]:
+    """Avoid rescanning a checked record while its objects are still in use."""
+    thresholds = gc.get_threshold()
+    gc.set_threshold(100_000, 50, 100)
+    try:
+        yield
+    finally:
+        gc.set_threshold(*thresholds)
+
+
 def _digest(path: Path) -> str | None:
     """Hash a regular file. Reading a pipe here would leave nothing to check."""
     try:
@@ -218,14 +230,15 @@ def _checked(path: Path, make: Callable[[Run, str], dict]) -> dict:
     """
     from .run_record import _decode_record, _located, _read_record
 
-    data = path.read_bytes()
-    file_sha256 = sha256(data).hexdigest()
-    record = _read_record(path, data)
-    del data  # Building the model needs the memory.
-    with _located(str(path)):
-        run = _decode_record(record)
-    # A first answer goes through the same text as a repeated one.
-    return json.loads(_encode(make(run, file_sha256)))
+    with record_allocations():
+        data = path.read_bytes()
+        file_sha256 = sha256(data).hexdigest()
+        record = _read_record(path, data)
+        del data  # Building the model needs the memory.
+        with _located(str(path)):
+            run = _decode_record(record)
+        # A first answer goes through the same text as a repeated one.
+        return json.loads(_encode(make(run, file_sha256)))
 
 
 def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:

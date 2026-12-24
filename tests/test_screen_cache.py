@@ -1,5 +1,6 @@
 """`netlab screens` keeps the summaries of records it has read and checked."""
 
+import gc
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ import pytest
 from netlab import _screen_cache, read_plan, read_run, run_jobs, run_record, write_plan
 from netlab.cli import main
 from netlab.study_file import read_study_file
+from netlab.tasks import TaskQueue
 from netlab.views import (
     ScreenStudy,
     case_screen_view,
@@ -355,3 +357,28 @@ def test_jobs_must_be_positive(published, ask, capsys):
         ask("study", published[1], SELECTION, "--jobs", "0")
     assert refused.value.code == 2
     assert "--jobs requires a positive integer" in capsys.readouterr().err
+
+
+def test_a_read_restores_the_garbage_collector(records, tmp_path, monkeypatch):
+    _, (path, other) = records
+    # Worker processes find the cache through the environment.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    before, during = gc.get_threshold(), []
+
+    def make(run, file_sha256):
+        during.append(gc.get_threshold())
+        return {}
+
+    _screen_cache._checked(path, make)
+    assert during != [before] and gc.get_threshold() == before
+    other.write_text("{}")
+    with pytest.raises(ValueError):
+        _screen_cache._checked(other, make)
+    assert gc.get_threshold() == before
+
+    # A worker process keeps its own setting between two records.
+    with TaskQueue(1) as queue:
+        first = queue.submit(gc.get_threshold).result()
+        queue.submit(_screen_cache._summary, path, {}).result()
+        assert queue.submit(gc.get_threshold).result() == first

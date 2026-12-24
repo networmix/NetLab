@@ -5,8 +5,7 @@ from __future__ import annotations
 import gc
 import json
 import tempfile
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
@@ -89,21 +88,11 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     return reply
 
 
-@contextmanager
-def _record_allocations() -> Iterator[None]:
-    """Avoid rescanning a checked record while its objects are still in use."""
-    thresholds = gc.get_threshold()
-    gc.set_threshold(100_000, 50, 100)
-    try:
-        yield
-    finally:
-        gc.set_threshold(*thresholds)
-
-
 def _read_run(path: Path) -> Any:
     from netlab import read_run
+    from netlab.views import screen_cache
 
-    with _record_allocations():
+    with screen_cache.record_allocations():
         return read_run(path)
 
 
@@ -314,7 +303,7 @@ def _screen(operation: str, values: tuple) -> dict:
             if cached is not None:
                 artifact.check()
                 return cached
-            with _record_allocations():
+            with screen_cache.record_allocations():
                 run, file_sha256 = checked(artifact, revision, receipt)
                 result = failure_population_view(run, summary)
             screen_cache.write_part("composition", file_sha256, receipt, result)
@@ -327,7 +316,7 @@ def _screen(operation: str, values: tuple) -> dict:
                 if revision is not None and artifact.read() != revision:
                     raise ScreenConflict("Records changed")
                 return cached
-            with _record_allocations():
+            with screen_cache.record_allocations():
                 run, file_sha256 = checked(artifact, file_sha256, receipt)
                 packed = {
                     **screen_summary(run, report=report),

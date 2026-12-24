@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
+from netlab import _screen_cache
 from netlab_ui import _inspection as inspection
 from netlab_ui._project_files import ProjectFiles
 from netlab_ui.errors import WorkspaceError
@@ -22,7 +23,8 @@ def steps(monkeypatch):
     """Record collector calls in order and leave pytest's own collector alone."""
     steps = Mock()
     steps.gc.get_threshold.return_value = _PRIOR_THRESHOLDS
-    monkeypatch.setattr(inspection, "gc", steps.gc)
+    for module in (inspection, _screen_cache):
+        monkeypatch.setattr(module, "gc", steps.gc)
     return steps
 
 
