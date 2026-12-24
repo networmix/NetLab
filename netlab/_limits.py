@@ -55,7 +55,7 @@ def limit_label(item: QuestionLimit) -> str | None:
     return None if item.demands is None else selection_text(item.demands)
 
 
-def limit_unit(bound: str, rate: str, time: str) -> str | None:
+def limit_unit(bound: str, rate: str, time: str | None) -> str | None:
     if bound in ("max_loss", "max_excused"):
         return rate
     return time if bound == "max_delay" else None
