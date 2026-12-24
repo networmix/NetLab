@@ -112,7 +112,14 @@ def _record(path, coordinates, stop, events, course):
         {"plan": "reload", "done": 1, "not_started": 0, "not_finished": 0, "end": stop}
     ]
     result["campaigns"] = [
-        {"campaign": "sw", "start": 0, "stages": 1, "targets": 1, "plans": ["reload"]}
+        {
+            "campaign": "sw",
+            "start": 0,
+            "stages": 1,
+            "targets": 1,
+            "plans": ["reload"],
+            "set": {"attrs.v": NEW},
+        }
     ]
     initial = [{**OLD, "targets": [["nodes", "A"]]}]
     result["fields"] = [{"field": "attrs.v", "initial": initial}]
