@@ -143,8 +143,8 @@ rate unit, the event area, BW at each probability, and the draw count of a
 drawn study. The caller states the probability levels, each in (0, 1]; there
 is no default set. Pass a list or tuple. An empty one omits BW thresholds
 but still returns the healthy delivery, area and draw count when available.
-The function returns `None` for a standalone healthy case or when
-availability cannot be established. Its `area` and the study report's
+The function returns `None` for a standalone healthy case, for drawn demand or
+when availability cannot be established. Its `area` and the study report's
 `bac.area` are exact fractions. Claims on bandwidth at a selected
 availability level use the exact share. The plotted curve uses
 approximations. If the question has several studies, such as

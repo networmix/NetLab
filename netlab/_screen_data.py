@@ -400,7 +400,7 @@ def summarize(
         screen_record_identity(run),
         bottlenecks,
         capacity_facts(run, report or {}),
-        loss_facts(run),
+        loss_facts(run, report or {}),
     )
 
 

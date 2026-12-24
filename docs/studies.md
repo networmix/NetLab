@@ -156,7 +156,7 @@ metrics can be read.
 |---|---|---|
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
-| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, exact area and bandwidth shares, with the healthy delivery and unit. |
+| `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, exact area and bandwidth shares, with the healthy delivery and unit. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
 | `draw_losses` | `placement` question with `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md): `loss_probability`, `lost_volume_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
@@ -237,7 +237,7 @@ compares the ends, the priority and the exact rate of every demand before
 exclusions, and the failures of the equipment that fails in both rows. Where only
 the failures are drawn, equal outcomes are one case, so their counts are compared
 and not their order. The summary says in how many pairs and draws the demand
-differs. The medians stay, and the added mean delivery has no value for such a
+differs, and in how many only the longer sample has further draws. The medians stay, and the added mean delivery has no value for such a
 pair. `netlab diff` matches the cases by the number of the draw and gives no
 change between answers to different demand.
 

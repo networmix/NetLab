@@ -1,5 +1,5 @@
 // How often and how much the draws of each variant lose: for all demands or one priority, and past each limit of the
-// question. The answer counts the draws and writes every number and word.
+// question that covers them. The answer counts the draws and writes every number and word.
 import { dataTable } from "./data-table.js";
 import { chooser, element } from "./dom.js";
 
@@ -7,8 +7,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function lossesBlock({ draw_losses: answer, axis_label: axis }, chosen, { onChoose }) {
   if (!answer) return "";
-  const { label, notes, priorities, limits, rows } = answer;
+  const { label, notes, priorities, rows } = answer;
   const at = Math.max(0, priorities.findIndex(item => same(item, chosen ?? null)));
+  const limits = answer.limits.filter(item => item.priorities.includes(priorities[at])).map(({ text }) => text);
   const cellsOf = row => row.classes?.find(item => same(item.priority, priorities[at]))?.cells;
   const columns = [{ key: "variant", label: axis ?? "Variant", kind: "dimension" },
     ...answer.columns.filter(({ key }) => rows.some(row => cellsOf(row)?.[key])).map(column => ({ ...column, kind: "metric" })),

@@ -18,6 +18,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .results import Case, Outcome
 
+Demand = str | Sequence[str]
+"""The digest that every draw of a study offers, or if demand is drawn, one for each
+draw in order. A sample of one draw is still a list."""
+
 _EXAMPLES = 20
 """The most differing pairs that one comparison lists."""
 
@@ -48,22 +52,17 @@ def draws_demand(case: Case) -> bool:
 class Draws:
     """What each draw of one study offers and fails.
 
-    ``demand`` has one digest for each draw, or a single one if every draw offers
-    the same. ``causes`` lists the draws in order if their demand is drawn.
-    Otherwise draws with one outcome are one case, and the order is not known.
+    ``causes`` lists the draws in order if their demand is drawn. Otherwise draws
+    with one outcome are one case, and the order is not known.
     """
 
     count: int
-    demand: tuple[str, ...]
+    demand: Demand
     causes: tuple[tuple[str, ...], ...]
-    ordered: bool
 
 
-def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> tuple[str, ...]:
-    """The digest of each draw's demand. Equal digests mean equal demand.
-
-    A study whose draws all offer the same has one digest.
-    """
+def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
+    """The digest of each draw's demand. Equal digests mean equal demand."""
     healthy = cases[0]
     offers = _offers(outcome, healthy)
     parts: dict[tuple, str] = {}
@@ -76,7 +75,7 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> tuple[str, ...]:
         return parts[keys]
 
     def draw(case: Case) -> str:
-        factors = case._case["demand_factors"]
+        factors = case._case.get("demand_factors", {})
         # Demands with one factor form one part, whichever record states it.
         equal: dict[Fraction, list[tuple[str, ...]]] = defaultdict(list)
         for key in offers:
@@ -89,18 +88,37 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> tuple[str, ...]:
         )
 
     if draws_demand(healthy):
-        return tuple(draw(case) for case in cases if case.weight)
-    return (part(tuple(offers)),)
+        return [draw(case) for case in cases if case.weight]
+    return draw(healthy)
 
 
-def differing_demand(before: Sequence[str], after: Sequence[str], draws: int) -> int:
-    """How many of these draws offer different demand, by the digests of two rows."""
-    if len(before) == len(after) == 1:
-        return 0 if before[0] == after[0] else draws
-    if 1 in (len(before), len(after)):
-        return draws
-    pairs = zip(before, after, strict=False)
-    return draws - sum(first == second for first, second in pairs)
+def _differing_demand(before: Demand, after: Demand, draws: int) -> int:
+    """How many of the first ``draws`` draws offer different demand."""
+    old, new = (
+        [demand] * draws if isinstance(demand, str) else demand[:draws]
+        for demand in (before, after)
+    )
+    return sum(first != second for first, second in zip(old, new, strict=True))
+
+
+def demand_difference(
+    before: tuple[Demand, int] | None, after: tuple[Demand, int] | None
+) -> str | None:
+    """Why the means of two rows with drawn demand belong to different traffic.
+
+    Each row gives its demand and its number of draws, or None without draws. The
+    answer is None if every draw of one row has its equal in the other, or if no
+    demand is drawn.
+    """
+    if all(row is None or isinstance(row[0], str) for row in (before, after)):
+        return None
+    if before is None or after is None:
+        return "drawn demand on one side only"
+    (old, count), (new, other) = before, after
+    shared = min(count, other)
+    if different := _differing_demand(old, new, shared):
+        return f"different demand in {different} of {shared} draws"
+    return None if count == other else f"{count} and {other} draws of demand"
 
 
 def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
@@ -148,24 +166,24 @@ def read_draws(outcome: Outcome, cases: Sequence[Case]) -> Draws | None:
         tuple(
             key for case in drawn for key in [cause_key(case.causes)] * int(case.weight)
         ),
-        draws_demand(healthy),
     )
 
 
 @dataclass(frozen=True, slots=True)
 class DrawDifference:
-    """How many draws of two rows differ, out of ``draws``.
+    """How many draws of two rows differ, out of the ``draws`` that both have.
 
     ``demand`` counts the draws that offer different traffic. ``failures`` counts
     those in which equipment that fails in both rows fails in one of them only.
     ``unshared`` counts the others that fail equipment which only one of the rows
-    ever fails.
+    ever fails. ``unpaired`` counts the draws that only the longer sample has.
     """
 
     draws: int
     demand: int
     failures: int
     unshared: int
+    unpaired: int
 
 
 def compare_draws(before: Draws | None, after: Draws | None) -> DrawDifference | None:
@@ -176,8 +194,8 @@ def compare_draws(before: Draws | None, after: Draws | None) -> DrawDifference |
     """
     if before is None or after is None:
         return None
-    draws = max(before.count, after.count)
-    demand = differing_demand(before.demand, after.demand, draws)
+    draws = min(before.count, after.count)
+    demand = _differing_demand(before.demand, after.demand, draws)
     shared = {c for key in before.causes for c in key} & {
         c for key in after.causes for c in key
     }
@@ -185,7 +203,7 @@ def compare_draws(before: Draws | None, after: Draws | None) -> DrawDifference |
     def common(key: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(cause for cause in key if cause in shared)
 
-    if before.ordered and after.ordered:
+    if not isinstance(before.demand, str) and not isinstance(after.demand, str):
         pairs = list(zip(before.causes, after.causes, strict=False))
         same = sum(a == b for a, b in pairs)
         alike = sum(common(a) == common(b) for a, b in pairs)
@@ -194,7 +212,8 @@ def compare_draws(before: Draws | None, after: Draws | None) -> DrawDifference |
         alike = (
             Counter(map(common, before.causes)) & Counter(map(common, after.causes))
         ).total()
-    return DrawDifference(draws, demand, draws - alike, alike - same)
+    unpaired = abs(before.count - after.count)
+    return DrawDifference(draws, demand, draws - alike, alike - same, unpaired)
 
 
 def draws_text(view: Mapping[str, Any]) -> str:
@@ -204,15 +223,20 @@ def draws_text(view: Mapping[str, Any]) -> str:
     total = view["pairs"]["total"]
     of = f"of {total} pair{'' if total == 1 else 's'}"
     parts = []
-    for name in ("demand", "failures"):
-        if not (count := view["pairs"][f"different_{name}"]):
+    labels = {
+        "demand": ("different_demand", "different demand draws"),
+        "failures": ("different_failures", "different failures draws"),
+        "unpaired": ("unpaired_draws", "draws of one row only"),
+    }
+    for name, (key, label) in labels.items():
+        if not (count := view["pairs"][key]):
             continue
         example = next(item for item in view["examples"] if item[name])
         where = " ".join(f"{k}={v}" for k, v in example["coordinates"].items())
         rows = " and ".join(map(_variant_name, example["variants"]))
+        draws = example["draws"] + (example["unpaired"] if name == "unpaired" else 0)
         parts.append(
-            f"different {name} draws in {count} {of}: {example[name]} of "
-            f"{example['draws']} draws between {rows}"
+            f"{label} in {count} {of}: {example[name]} of {draws} draws between {rows}"
             + (f" at {where}" if where else "")
         )
     return "; ".join(parts) or "the same demand draws in every pair"
@@ -228,7 +252,9 @@ def summarize_draws(
     examples: list[dict[str, Any]] = []
     kinds: set[str] = set()
     for where, names, item in found:
-        differs = {name for name in ("demand", "failures") if getattr(item, name)}
+        differs = {
+            name for name in ("demand", "failures", "unpaired") if getattr(item, name)
+        }
         # Each kind of difference keeps an example, past the limit too.
         if differs and (len(examples) < _EXAMPLES or differs - kinds):
             kinds |= differs
@@ -240,6 +266,7 @@ def summarize_draws(
                     "demand": item.demand,
                     "failures": item.failures,
                     "unshared_failures": item.unshared,
+                    "unpaired": item.unpaired,
                 }
             )
     view = {
@@ -248,6 +275,7 @@ def summarize_draws(
             "different_demand": sum(item.demand > 0 for *_, item in found),
             "different_failures": sum(item.failures > 0 for *_, item in found),
             "unshared_failures": sum(item.unshared > 0 for *_, item in found),
+            "unpaired_draws": sum(item.unpaired > 0 for *_, item in found),
         },
         "examples": examples,
     }

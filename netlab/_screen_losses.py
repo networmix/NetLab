@@ -27,19 +27,19 @@ Object = dict[str, Any]
 _COLUMNS = {
     "losing": ("Draws losing traffic", "share of all draws"),
     "volume": ("Volume lost", "share of the offered volume"),
-    "satisfied": ("Demand satisfied", "at least, in 90% of draws"),
     "bandwidth": ("BW@90", "share of the healthy delivery"),
     "area": ("BAC", "share of the healthy delivery"),
 }
-_LEVEL = Fraction(9, 10)
 
 
 # One record
 
 
-def loss_facts(run: Run) -> list[Object]:
+def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
     """What the draws of each placement study lose, and a digest of their demand."""
-    from ._view_summary import drawn_text, limit_text, limit_view
+    from ._view_summary import _LEVEL, limit_text, limit_view
+
+    levels = report.get("bw_levels") or (_LEVEL,)
 
     def text(value: Fraction | None) -> str | None:
         return None if value is None else str(value)
@@ -57,8 +57,15 @@ def loss_facts(run: Run) -> list[Object]:
                 "state": list(study.judged_cases[0]._study["state"]),
                 "draws": study.iterations,
                 "seed": study.seed,
-                "uncertain": drawn_text(outcome.drawn_scales),
-                "demand": list(demand_draws(outcome, study.judged_cases)),
+                "uncertain": [
+                    {
+                        "address": scale["address"],
+                        "distribution": scale["distribution"],
+                        "sigma": str(scale["sigma"]),
+                    }
+                    for scale in outcome.drawn_scales
+                ],
+                "demand": demand_draws(outcome, study.judged_cases),
             }
             found.append(facts)
             try:
@@ -72,10 +79,12 @@ def loss_facts(run: Run) -> list[Object]:
                     "priority": item.priority,
                     "losing": item.loss_probability.count,
                     "volume": text(item.lost_volume_ratio),
-                    "satisfied": text(item.satisfied_at(_LEVEL)),
+                    "satisfied": {
+                        str(level): text(item.satisfied_at(level)) for level in levels
+                    },
                     "bandwidth": None
                     if item.bandwidth is None
-                    else text(Fraction(item.bandwidth._bw_at(_LEVEL))),
+                    else text(Fraction(item.bandwidth.bw_at(_LEVEL))),
                     "area": text(item.area),
                 }
                 for item in losses.classes
@@ -84,6 +93,13 @@ def loss_facts(run: Run) -> list[Object]:
                 {
                     "text": limit_text(limit_view(item)),
                     "broken": item.violation_rate.count,
+                    # A limit of the utilization belongs to the links of all traffic.
+                    "priorities": [
+                        chosen.priority
+                        for chosen in losses.classes
+                        if item.demands is None
+                        or not set(item.demands).isdisjoint(chosen.demands)
+                    ],
                 }
                 for item in losses.limits
             ]
@@ -116,13 +132,12 @@ def _draws(row: ScreenRow, facts: Object) -> Draws:
     ]
     return Draws(
         facts["draws"],
-        tuple(facts["demand"]),
+        facts["demand"],
         tuple(
             key
             for entry in drawn
             for key in [cause_key(entry.causes)] * int(entry.weight)
         ),
-        len(facts["demand"]) > 1 or facts["draws"] == 1,
     )
 
 
@@ -154,15 +169,20 @@ def _cells(found: Sequence[Object], at: int, significance: float | None) -> Obje
         sum(facts["draws"] for facts in found),
         significance,
     )
-    cells = {"losing": _share_cell(losing, significance)}
-    # The other columns of the screen give these two for all demands.
-    names = ["volume", "satisfied"]
-    if rows[0]["priority"] is not None:
-        names += ["bandwidth", "area"]
-    for name in names:
-        cells[name] = _median_cell(
-            [row[name] for row in rows], percent=name in ("volume", "satisfied")
+    cells = {
+        "losing": _share_cell(losing, significance),
+        "volume": _median_cell([row["volume"] for row in rows], percent=True),
+    }
+    for level in rows[0]["satisfied"]:
+        cells[f"satisfied:{level}"] = _median_cell(
+            [row["satisfied"].get(level) for row in rows], percent=True
         )
+    # The other columns of the screen give these two for all demands.
+    if rows[0]["priority"] is not None:
+        for name in ("bandwidth", "area"):
+            values = [row[name] for row in rows]
+            if any(value is not None for value in values):
+                cells[name] = _median_cell(values, percent=False)
     return cells
 
 
@@ -185,6 +205,7 @@ def losses_block(
 ) -> Object | None:
     """The shares of draws of each variant, or None if the question has no draws."""
     from ._screen_study import _key, variant_label
+    from ._view_summary import level_text
 
     significance = study.report.get("significance")
     variants: dict[str, Any] = {}
@@ -205,7 +226,9 @@ def losses_block(
     if not rows:
         return None
 
-    lines, priorities, limits = [], {}, {}
+    lines, priorities = [], {}
+    limits: dict[str, list[int | None]] = {}
+    levels: dict[str, None] = {}
     for key, entries in rows.items():
         found = [facts for _, _, facts in entries]
         line: Object = {"variant": variants[key], "label": variant_label(variants[key])}
@@ -221,6 +244,7 @@ def losses_block(
         line["classes"] = []
         for at, item in enumerate(found[0]["classes"]):
             priorities.setdefault(_key(item["priority"]), item["priority"])
+            levels.update(dict.fromkeys(item["satisfied"]))
             line["classes"].append(
                 {
                     "priority": item["priority"],
@@ -229,7 +253,8 @@ def losses_block(
             )
         line["limits"] = {}
         for at, item in enumerate(found[0]["limits"]):
-            limits.setdefault(item["text"], None)
+            touched = limits.setdefault(item["text"], [])
+            touched.extend(p for p in item["priorities"] if p not in touched)
             line["limits"][item["text"]] = _share_cell(
                 draw_share(
                     sum(facts["limits"][at]["broken"] for facts in found),
@@ -238,17 +263,68 @@ def losses_block(
                 ),
                 significance,
             )
+    columns = {
+        **{key: _COLUMNS[key] for key in ("losing", "volume")},
+        **{
+            f"satisfied:{level}": (
+                "Demand satisfied",
+                f"at least, in {level_text(float(level))} of draws with positive demand",
+            )
+            for level in levels
+        },
+        **{key: _COLUMNS[key] for key in ("bandwidth", "area")},
+    }
     return {
         "label": "How often and how much does the network lose?",
         "notes": _notes(study, axis, variants, rows, lines, significance),
         "priorities": list(priorities.values()),
         "columns": [
             {"key": key, "label": label, "note": note}
-            for key, (label, note) in _COLUMNS.items()
+            for key, (label, note) in columns.items()
         ],
-        "limits": list(limits),
+        "limits": [
+            {"text": text, "priorities": touched} for text, touched in limits.items()
+        ],
         "rows": lines,
     }
+
+
+def _uncertain(rows: Sequence[Sequence[Object]]) -> str | None:
+    """Which demand the rows draw. Rows that differ only in sigma are named once."""
+    from ._view_summary import _number, drawn_text
+
+    alike = {
+        tuple((s["address"], s["distribution"]) for s in scales) for scales in rows
+    }
+    if len(alike) > 1:
+        texts = (
+            drawn_text([{**s, "sigma": Fraction(s["sigma"])} for s in scales])
+            for scales in rows
+        )
+        return " or ".join(dict.fromkeys(text or "none" for text in texts))
+    # The records with the same values of sigma form one part.
+    kinds: dict[tuple, list[str]] = defaultdict(list)
+    for scales in zip(*rows, strict=True):
+        sigmas = sorted({Fraction(scale["sigma"]) for scale in scales})
+        kinds[scales[0]["distribution"], *sigmas].append(scales[0]["address"])
+    return (
+        "; ".join(
+            f"{', '.join(names) if len(names) <= 3 else f'{len(names)} records'} "
+            f"{distribution}, sigma {', '.join(map(_number, sigmas))}"
+            for (distribution, *sigmas), names in kinds.items()
+        )
+        or None
+    )
+
+
+def draws_vary(study: ScreenStudy, selection: Mapping[str, Any], axis: str | None):
+    """Whether the selected cases draw demand, and whether they draw failures too."""
+    found = [
+        facts
+        for _, row, *_ in study.selected_rows(selection, axis, baseline=True)
+        if (facts := _chosen(row, selection)) is not None and facts["uncertain"]
+    ]
+    return bool(found), any(facts["study"] is not None for facts in found)
 
 
 def _notes(
@@ -264,9 +340,9 @@ def _notes(
     from ._view_summary import confidence_text
 
     notes = []
-    scales = {facts["uncertain"] for found in rows.values() for *_, facts in found}
-    if scales != {None}:
-        text = scales.pop() if len(scales) == 1 else "another in each variant"
+    if text := _uncertain(
+        [facts["uncertain"] for r in rows.values() for *_, facts in r]
+    ):
         notes.append(f"Uncertain demand: {text}")
     counts = {line["draws"] for line in lines if "draws" in line}
     if len(counts) == 1:

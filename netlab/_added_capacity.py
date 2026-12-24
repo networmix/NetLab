@@ -18,7 +18,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
-from ._draws import demand_draws, differing_demand
+from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
 from .metrics.cost_rates import middle_value
 from .metrics.model import (
@@ -215,7 +215,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         if not cases[0].iterations
         else {
             "count": cases[0].iterations,
-            "demand": list(demand_draws(outcome, cases)),
+            "demand": demand_draws(outcome, cases),
         },
     }
 
@@ -353,11 +353,13 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         return missing
     if (reason := _incomparable(kind, before, after)) is not None:
         return {"status": "not comparable", "reason": reason}
-    if kind == "delivery" and before["draws"] and after["draws"]:
-        count = max(before["draws"]["count"], after["draws"]["count"])
-        old, new = before["draws"]["demand"], after["draws"]["demand"]
-        if different := differing_demand(old, new, count):
-            reason = f"the rows draw different demand in {different} of {count} draws"
+    if kind == "delivery":
+        old, new = (
+            draws and (draws["demand"], draws["count"])
+            for draws in (before["draws"], after["draws"])
+        )
+        if difference := demand_difference(old, new):
+            reason = f"the rows have {difference}"
             return {"status": "not comparable", "reason": reason}
     reason = None
     if kind == "delivery" and (

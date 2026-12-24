@@ -15,7 +15,7 @@ from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab._draws import DrawDifference, Draws, compare_draws
 from netlab._screen_study import ScreenStudy, study_view
 from netlab.metrics.losses import draw_share, placement_losses
-from netlab.metrics.model import _UnavailableReading
+from netlab.metrics.model import _UnavailableReading, placement_bandwidth
 from netlab.views import screen_summary, summary_text, summary_view
 
 DRAWS = 40
@@ -111,8 +111,8 @@ def test_the_shares_of_draws_match_a_link_filled_by_hand(tmp_path):
         assert sorted(item.satisfied_demand.values(), reverse=True) == shares
         # Of 40 draws, 36 deliver at least the 36th greatest share.
         assert item.satisfied_at(0.9) == shares[35]
-        healthy = 60 if names == ("gold",) else 30 if names == ("bulk",) else 90
-        assert item.area == sum(min(Fraction(1), y / healthy) for y in delivered) / 40
+        # A draw that asks for less than the mean is no loss of availability.
+        assert (item.area, item.bandwidth) == (None, None)
     broken = [
         {i for i, case in enumerate(cases) if 1 - case[name][1] / case[name][0] > limit}
         for name, limit in (("gold", Fraction(1, 10)), ("bulk", Fraction(1, 2)))
@@ -273,6 +273,107 @@ def test_a_sweep_gives_the_shares_by_variant_and_pools_the_seeds(tmp_path):
     assert reasons == {"violation_rate": "Question 'asked' states no limit"}
 
 
+def test_drawn_demand_has_no_availability_against_the_healthy_delivery(tmp_path):
+    # The link carries every draw, so no draw loses anything. A draw below the
+    # mean would still count as a loss of availability.
+    report = {"metrics": ["bac", "cost_power", "delivered", "draw_losses"]}
+    result, view = _study(
+        tmp_path,
+        {"base": {"capacity": 10**6}, "wider": {"capacity": 2 * 10**6}},
+        (3,),
+        reliable_bw_level=0.9,
+        **report,
+    )
+    row = result["rows"]["base-3"]
+    assert row["bac"]["status"] == "not established"
+    assert "the demand is drawn" in row["bac"]["reason"]
+    assert row["delivered"]["value"]["amount"] == 90
+    cost = row["cost_power"]
+    assert cost["value"]["cost_per_healthy_delivery"] is not None
+    assert cost["value"]["cost_per_reliable_delivery"] is None
+    assert "the demand is drawn" in cost["reason"]
+    table = {item["metric"]: item for item in view["metrics"]}
+    assert "reason" in table["bac.area"]
+    run = read_run(tmp_path / "base-3.run.json")
+    assert placement_bandwidth(run, "asked", probabilities=[0.9]) is None
+    (question,) = summary_view(run)["questions"]
+    (study,) = question["studies"]
+    assert (study["area"], study["bandwidth_shares"]) == (None, [])
+    assert all(item["area"] is None for item in study["draw_losses"]["classes"])
+    assert "BAC" not in summary_text(summary_view(run))
+
+
+def test_the_levels_of_the_satisfied_demand_come_from_the_report(tmp_path):
+    path = _run(tmp_path)
+    shares = sorted(
+        (
+            Fraction(sum(y for _, y in case.values()), sum(x for x, _ in case.values()))
+            for case in _by_hand(path)
+        ),
+        reverse=True,
+    )
+    run = read_run(path)
+    # Of 40 draws, half are 20 and 90 % are 36.
+    for report, levels in (
+        ({}, {0.9: shares[35]}),
+        ({"bw_levels": [0.5, 0.9]}, {0.5: shares[19], 0.9: shares[35]}),
+    ):
+        view = summary_view(run, report={"metrics": ["draw_losses"], **report})
+        whole = view["questions"][0]["studies"][0]["draw_losses"]["classes"][0]
+        assert {
+            row["probability"]: Fraction(row["share"]["exact"])
+            for row in whole["satisfied_demand"]
+        } == levels
+        for level in levels:
+            assert f"{100 * level:g}%" in whole["text"]
+        summary = json.loads(json.dumps(screen_summary(run, report=report)))
+        study = ScreenStudy.from_summaries([summary], report=report)
+        block = study_view(study, selection={})["draw_losses"]
+        cells = block["rows"][0]["classes"][0]["cells"]
+        assert {
+            float(key.partition(":")[2]): Fraction(cell["value"]["exact"])
+            for key, cell in cells.items()
+            if key.startswith("satisfied:")
+        } == levels
+
+
+def test_a_draw_that_asks_for_nothing_has_no_part_in_the_satisfied_demand(tmp_path):
+    # The failure takes A, the source of all traffic, so its draws offer nothing.
+    model = _model(capacity=80)
+    model["failures"]["cut"]["modes"][1]["failures"] = [{"nodes": "A"}]
+    job = ModelJob("row", model, tmp_path / "row.run.json", workers=1)
+    assert run_jobs([job])["row"].status == "completed"
+    run = read_run(job.output)
+    whole = placement_losses(run, "asked").classes[0]
+    offers = [
+        sum(rate.amount for rate in case.offered.values())
+        for case in run["asked"].cases
+        if case.weight
+    ]
+    shares = sorted((min(1, Fraction(80, x)) for x in offers if x), reverse=True)
+    assert 0 < len(shares) < 40
+    assert whole.satisfied_at(0.9) == shares[ceil(Fraction(9, 10) * len(shares)) - 1]
+    text = summary_text(summary_view(run))
+    assert "90% of draws with positive demand deliver at least" in text
+
+
+def test_a_longer_sample_is_no_different_demand(tmp_path):
+    variants = {"short": {"iterations": 5}, "long": {"iterations": 9}}
+    _, view = _study(tmp_path, variants, (3,))
+    drawn = view["draw_comparison"]
+    assert drawn["pairs"] == {
+        "total": 1,
+        "different_demand": 0,
+        "different_failures": 0,
+        "unshared_failures": 0,
+        "unpaired_draws": 1,
+    }
+    assert drawn["text"] == (
+        "draws of one row only in 1 of 1 pair: 4 of 9 draws between short and long "
+        "at seed=3"
+    )
+
+
 def test_compare_says_which_draws_offer_other_demand(tmp_path):
     variants = {
         "base": {},
@@ -303,34 +404,51 @@ def test_other_demand_puts_no_number_on_added_capacity(tmp_path):
         item["added_mean_delivery"] for item in view["added_capacity"][-2:]
     )
     assert wider["median"] is not None and wilder["median"] is None
-    assert wilder["reasons"] == ["the rows draw different demand in 40 of 40 draws"]
+    assert wilder["reasons"] == ["the rows have different demand in 40 of 40 draws"]
 
 
-def _draws(demand, causes, ordered=True):
-    return Draws(len(causes), tuple(demand), tuple(map(tuple, causes)), ordered)
+def _draws(demand, causes):
+    return Draws(len(causes), demand, tuple(map(tuple, causes)))
 
 
 @pytest.mark.parametrize(
     ("before", "after", "expected"),
     [
         # The same failures in another order: draws 1 and 2 no longer pair.
-        (_draws("abc", ["x", "y", ""]), _draws("abc", ["y", "x", ""]), (3, 0, 2, 0)),
+        (
+            _draws([*"abc"], ["x", "y", ""]),
+            _draws([*"abc"], ["y", "x", ""]),
+            (3, 0, 2, 0, 0),
+        ),
         # Without an order only the number of each outcome can be compared.
         (
-            _draws("a", ["x", "y", ""], False),
-            _draws("a", ["y", "x", ""], False),
-            (3, 0, 0, 0),
+            _draws("a", ["x", "y", ""]),
+            _draws("a", ["y", "x", ""]),
+            (3, 0, 0, 0, 0),
         ),
         (
-            _draws("a", ["x", "x", "y"], False),
-            _draws("a", ["x", "y", "y"], False),
-            (3, 0, 1, 0),
+            _draws("a", ["x", "x", "y"]),
+            _draws("a", ["x", "y", "y"]),
+            (3, 0, 1, 0, 0),
         ),
         # Only the later design has z, so its failure is no change of a shared one.
-        (_draws("abc", ["x", "", ""]), _draws("abc", ["x", "z", ""]), (3, 0, 0, 1)),
-        (_draws("abc", ["", "", ""]), _draws("abd", ["", "", ""]), (3, 1, 0, 0)),
-        (_draws("a", ["", ""], False), _draws("ab", ["", ""]), (2, 2, 0, 0)),
-        (_draws("ab", ["", ""]), _draws("abc", ["", "", ""]), (3, 1, 1, 0)),
+        (
+            _draws([*"abc"], ["x", "", ""]),
+            _draws([*"abc"], ["x", "z", ""]),
+            (3, 0, 0, 1, 0),
+        ),
+        (
+            _draws([*"abc"], ["", "", ""]),
+            _draws([*"abd"], ["", "", ""]),
+            (3, 1, 0, 0, 0),
+        ),
+        # One digest for every draw, against one for each.
+        (_draws("a", ["", ""]), _draws([*"ab"], ["", ""]), (2, 1, 0, 0, 0)),
+        # A sample of one draw is drawn demand as well.
+        (_draws(["a"], [""]), _draws(["b"], [""]), (1, 1, 0, 0, 0)),
+        # The third draw has no pair. It differs from nothing.
+        (_draws([*"ab"], ["", "x"]), _draws([*"abc"], ["", "x", "x"]), (2, 0, 0, 0, 1)),
+        (_draws("a", ["", "x"]), _draws("a", ["", "x", "x"]), (2, 0, 0, 0, 1)),
     ],
 )
 def test_draws_are_compared_by_their_number(before, after, expected):
@@ -355,8 +473,8 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
     block = study_view(study, selection={})["draw_losses"]
     assert block["priorities"] == [None, 0, 1]
     assert block["limits"] == [
-        "max_loss_ratio 10% for gold",
-        "max_loss_ratio 50% for bulk",
+        {"text": "max_loss_ratio 10% for gold", "priorities": [None, 0]},
+        {"text": "max_loss_ratio 50% for bulk", "priorities": [None, 1]},
     ]
     for row in block["rows"]:
         first, second = found[row["variant"]]
@@ -374,13 +492,20 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
             block["limits"], first.limits, second.limits, strict=True
         ):
             count = a.violation_rate.count + b.violation_rate.count
-            assert row["limits"][name]["value"]["count"] == count
+            assert row["limits"][name["text"]]["value"]["count"] == count
     assert any("40 of 40 draws between 0.5 and 0.6" in note for note in block["notes"])
+    assert block["notes"][0] == "Uncertain demand: gold, bulk lognormal, sigma 0.5, 0.6"
     # Two capacities in one row of the table are two questions, not one sample.
     for name, capacity in zip(coordinates, (1, 2, 1, 2), strict=True):
         coordinates[name]["capacity"] = capacity
     mixed = ScreenStudy.from_summaries(
         summaries, report={**report, "coordinates": coordinates}
     )
-    rows = study_view(mixed, selection={})["draw_losses"]["rows"]
+    view = study_view(mixed, selection={})
+    # No pair of variants has a price, a scale or a comparable delivery.
+    assert view["extra_capacity"] is None
+    (delivered,) = [item for item in view["metrics"] if item["key"] == "area"]
+    assert delivered["label"] == "Delivered under failures and uncertain demand"
+    assert delivered["note"] == "mean of draws, median of seeds"
+    rows = view["draw_losses"]["rows"]
     assert {row["reason"] for row in rows} == {"choose one value of capacity"}

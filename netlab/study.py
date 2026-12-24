@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
-from ._draws import Draws, compare_draws, read_draws
+from ._draws import Draws, compare_draws, draws_demand, read_draws
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
 from .jobs import (
@@ -37,8 +37,10 @@ from .metrics.losses import DRAW_LOSSES_VERSION, check_significance, study_losse
 from .metrics.model import (
     _STRETCH,
     BANDWIDTH_AVAILABILITY_VERSION,
+    DRAWN_DEMAND,
     _case_groups,
     _delivered,
+    _healthy_delivery,
     _outcome,
     _placement_availability,
     _placement_latency,
@@ -446,12 +448,11 @@ def _measurement(
     probabilities: Sequence[float],
     outcome: Outcome,
     index: int | tuple[Case, ...],
-    reference: Case | None,
+    cases: Sequence[Case],
     availability,
 ) -> tuple[Any, str | None]:
     if metric in ("alpha_star", "delivered"):
-        healthy = reference
-        assert healthy is not None
+        healthy = cases[0]
         if healthy.failure is not None:
             raise ValueError(f"Healthy reference failed: {healthy.failure.message}")
         if healthy.causes:
@@ -488,9 +489,14 @@ def _measurement(
             record.outputs or (),
         )
         return {**stretch, "reference": STRETCH_REFERENCE}, reason
-    curve, healthy, area, draws = availability()
-    assert curve is not None
+    if metric == "cost_power" and draws_demand(case := cases[0]):
+        # The healthy delivery has a price. No share of it is a reliable delivery.
+        healthy, curve, area, draws = _healthy_delivery(case, None), None, None, None
+    else:
+        curve, healthy, area, draws = availability()
+        assert curve is not None
     if metric == "bac":
+        assert curve is not None
         return {
             "curve": curve,
             "area": area,
@@ -501,7 +507,7 @@ def _measurement(
         }, None
     prices = equipment_totals(record)
     level = _probability(report.get("reliable_bw_level"), "reliable_bw_level")
-    share = curve.bw_at(level)
+    share = None if curve is None else curve.bw_at(level)
     rates = asdict(
         cost_power_rates(
             (
@@ -515,6 +521,8 @@ def _measurement(
         )
     )
     value = {**rates, "rate_unit": outcome.rate_unit, "reliable_bw_level": level}
+    if share is None:
+        return value, DRAWN_DEMAND
     return value, None if share else f"no reliable delivery at level {level}"
 
 
@@ -642,9 +650,6 @@ def _measurements(
                     outcome, index, report.get("significance"), probabilities
                 )
             else:
-                reference = (
-                    cases(kind)[0] if metric in ("alpha_star", "delivered") else None
-                )
                 value, reason = _measurement(
                     record,
                     report,
@@ -652,7 +657,7 @@ def _measurements(
                     probabilities,
                     outcome,
                     index,
-                    reference,
+                    cases(kind),
                     availability,
                 )
                 values[metric] = {

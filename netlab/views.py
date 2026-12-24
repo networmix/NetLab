@@ -412,7 +412,8 @@ def summary_view(
     loss among the cases with positive weight. A study with draws also says how
     many of them lose traffic or break each limit, and how much they lose, for all
     demands and for each priority. These shares have an interval if ``report``
-    states a ``significance``.
+    states a ``significance``, and its ``bw_levels`` replace the 90 % of draws whose
+    satisfied demand the line gives.
 
     A comparison needs the ``rows`` and ``report`` it was made with, such as
     those of its ``StudyPlan``. Medians use the points shared by all variants
@@ -426,8 +427,7 @@ def summary_view(
     from .results import Run
 
     if isinstance(source, Run):
-        significance = None if report is None else report.get("significance")
-        return run_summary(source, significance)
+        return run_summary(source, report or {})
     if report is None:
         raise ValueError("The summary of a comparison needs its rows and report")
     return comparison_summary(source, rows=rows, report=report)
@@ -2811,11 +2811,7 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
 
         value = {
             "seed": _integer(value["seed"]),
-            **losses_view(value["losses"]),
-            "satisfied_demand": [
-                {"probability": json_value(level), "share": json_value(share)}
-                for level, share in value["satisfied_demand"].items()
-            ],
+            **losses_view(value["losses"], value["satisfied_demand"]),
         }
     elif metric == "time_metrics":
         value = _items(value, "worst_loss", "weighted_loss", "largest_convergence")

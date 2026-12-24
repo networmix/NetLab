@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
+from itertools import permutations
 from typing import TYPE_CHECKING, Any
 
-from ._added_capacity import added_capacity, summarize_pairs
+from ._added_capacity import added_capacity, says_something, summarize_pairs
 from ._screen_data import Object, Reading, ScreenRow
 from ._view_summary import (
     ADDED_LABELS,
@@ -113,24 +114,40 @@ def capacity_view(
     ):
         return None
 
-    before, after = _choose(study, variants, pair, _key)
-    rows, found = [], []
-    for shared, point in points.values():
-        if before not in point or after not in point:
-            continue
-        sides = [point[key] for key in (before, after)]
-        if study.running and any(row is None for side in sides for _, row in side):
-            continue
-        # Two rows at one point answer different questions, so neither is the one.
-        first, second = (side[0][1] if len(side) == 1 else None for side in sides)
-        found.append(
-            added_capacity(
-                *(None if row is None else row.capacity for row in (first, second))
+    def compare(before: str, after: str) -> tuple[list[Object], list[Object]]:
+        rows, found = [], []
+        for shared, point in points.values():
+            if before not in point or after not in point:
+                continue
+            sides = [point[key] for key in (before, after)]
+            if study.running and any(row is None for side in sides for _, row in side):
+                continue
+            # Two rows at one point answer different questions, so neither is the one.
+            first, second = (side[0][1] if len(side) == 1 else None for side in sides)
+            found.append(
+                added_capacity(
+                    *(None if row is None else row.capacity for row in (first, second))
+                )
             )
-        )
-        rows.append(
-            {"coordinates": shared, "before": _side(first), "after": _side(second)}
-        )
+            rows.append(
+                {"coordinates": shared, "before": _side(first), "after": _side(second)}
+            )
+        return rows, found
+
+    def answered(rows: Sequence[Object], found: Sequence[Object]) -> bool:
+        return any(
+            row[side]["scale"] for row in rows for side in ("before", "after")
+        ) or (bool(found) and says_something([summarize_pairs(found)]))
+
+    before, after = _choose(study, variants, pair, _key)
+    rows, found = compare(before, after)
+    # Another pair can have the answer, and the section is where to choose it.
+    if (
+        not study.running
+        and not answered(rows, found)
+        and not any(answered(*compare(*other)) for other in permutations(variants, 2))
+    ):
+        return None
     return {
         "label": "What does the extra capacity buy?",
         "before": variants[before],
