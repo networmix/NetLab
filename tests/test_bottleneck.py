@@ -12,7 +12,7 @@ import yaml
 
 import netlab
 from netlab import ModelJob, compare, read_run, readings, run_jobs
-from netlab._bottleneck import _places, bottleneck
+from netlab._bottleneck import _Crossing, _places, _Search, bottleneck
 from netlab._map import labels
 from netlab._offers import compare_offers, load_ranges
 from netlab._view_graph import Graph
@@ -256,6 +256,22 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
     ]
 
 
+def test_the_nearest_boundary_is_the_one_that_lacks_the_most():
+    # The equal split stops at 4. Both D and E are full at 10. At 20 D asks 40 of
+    # 20 and E 11 of 6, but at 11, the first step that stops them, 22 and 7.
+    links = {("A", "B"): 16, ("B", "D"): 16, ("A", "C"): 4, ("C", "D"): 4}
+    links |= {("A", "E"): 6}
+    demands = {
+        "d": {"source": "A", "destination": "D", "rate": 2},
+        "e": {"source": "A", "destination": "E", "rate": 0.55},
+    }
+    view = _bottleneck(_document(links, demands, resolution=1))
+    assert view["status"] == "not_established"
+    boundary = view["boundary"]
+    assert (boundary["places"], boundary["direction"]) == (["E"], "in")
+    assert _numbers(view, "scale", "limit") == (4, 10)
+
+
 def test_no_scale_that_fits_can_still_have_a_bottleneck():
     demand = {"source": "A", "destination": "B", "rate": 9}
     document = _document({("A", "B"): 4}, {"d": demand})
@@ -352,6 +368,10 @@ def test_an_established_boundary_stops_every_routing(seed):
         # The limit of a boundary is its last step that still fits.
         limit = Fraction(boundary["limit"]["exact"])
         assert limit >= following
+        # No other side stops the network sooner.
+        assert all(
+            need <= capacity for need, capacity in _oracle(document, limit).values()
+        )
         for step, fits in ((limit, True), (limit + Fraction(1, 2), False)):
             need, capacity = _oracle(document, step)[side]
             assert (need <= capacity) is fits
@@ -367,6 +387,75 @@ def test_the_search_finds_most_boundaries_that_exist():
         found += view["status"] == "established"
     assert existing >= 20
     assert found == existing
+
+
+def _grouped_network(rng):
+    """Capacities by direction, and demands from any of some places to any of others."""
+    count = rng.randint(4, 8)
+    pairs = {(rng.randrange(place), place) for place in range(1, count)}
+    share = rng.choice((0.15, 0.4))
+    pairs |= {pair for pair in combinations(range(count), 2) if rng.random() < share}
+    capacity = {
+        ends: rng.randint(1, 30)
+        for pair in sorted(pairs)
+        for ends in (pair, pair[::-1])
+    }
+    demands = []
+    for _ in range(rng.randint(1, 4)):
+        size = rng.randint(1, min(3, count - 1))
+        ends = rng.sample(range(count), size + rng.randint(1, min(3, count - size)))
+        demands.append((ends[:size], ends[size:], rng.randint(1, 12)))
+    return count, capacity, demands
+
+
+def _flows_that_stop(count, capacity, demands):
+    """The flows at the first scale that some side stops, and at the one before.
+
+    There the search has the fewest sides to find.
+    """
+    sides = [
+        (
+            sum(capacity[a, b] for a, b in capacity if a in side and b not in side),
+            sum(
+                rate
+                for ends, to, rate in demands
+                if side.issuperset(ends) and side.isdisjoint(to)
+            ),
+        )
+        for size in range(1, count)
+        for side in map(set, combinations(range(count), size))
+    ]
+    first = min(units // rate for units, rate in sides if rate) + 1
+    return [
+        [
+            _Crossing(tuple(ends), tuple(to), (rate * scale,))
+            for ends, to, rate in demands
+        ]
+        for scale in (first, first - 1)
+    ]
+
+
+@pytest.mark.parametrize("names", ["given", "shuffled"])
+def test_the_search_finds_what_stops_groups_of_places(names):
+    for seed in range(500):
+        rng = random.Random(seed)
+        count, capacity, demands = _grouped_network(rng)
+        if names == "shuffled":
+            other = rng.sample(range(count), count)
+            capacity = {
+                (other[a], other[b]): units for (a, b), units in capacity.items()
+            }
+            demands = [
+                ([other[place] for place in ends], [other[place] for place in to], rate)
+                for ends, to, rate in demands
+            ]
+        stopped, fitting = _flows_that_stop(count, capacity, demands)
+        links = [
+            _Crossing((a,), (b,), (units, 0)) for (a, b), units in capacity.items()
+        ]
+        search = _Search(count, links, stopped)
+        assert search.exceeded(stopped) is not None, seed
+        assert search.exceeded(fitting) is None, seed
 
 
 # Places and records
@@ -774,6 +863,25 @@ _SQUARE = {("A", "C"): 4, ("B", "D"): 4, ("A", "B"): 3, ("C", "D"): 3}
         (
             _SQUARE,
             [(["A", "B"], ["C", "D"], "combine", 8)],
+            "centralized_te",
+        ),
+        # The sources A and C have hardly any capacity between them, so joining
+        # places by capacity never puts them on one side.
+        (
+            {
+                ("A", "B"): 1,
+                ("A", "C"): 2,
+                ("A", "D"): 2,
+                ("B", "D"): 2,
+                ("C", "B"): 11,
+                ("C", "D"): 14,
+            },
+            [(["A", "C"], ["B", "D"], "combine", 28)],
+            "centralized_te",
+        ),
+        (
+            {("A", "B"): 1, ("A", "C"): 2, ("B", "D"): 2, ("C", "D"): 500},
+            [(["A", "C"], ["B", "D"], "combine", 501)],
             "centralized_te",
         ),
     ],
