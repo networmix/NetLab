@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `netlab diff BEFORE AFTER` and Python `diff` compare two saved run
+  directories after edits to the original files. See which inputs changed,
+  match rows by coordinates and read the shift in each comparable answer.
+  A change of denominator leaves both readings and a reason for omitting
+  the difference.
+
 ### Changed
 
 - Each `netlab run` or `netlab build` saves a new directory under `results/`.

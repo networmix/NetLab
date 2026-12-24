@@ -824,7 +824,7 @@ def test_external_source_count_and_file_slots_survive_equal_table_content(tmp_pa
         ((table, file, {}), 1, 3),
     ):
         row = replace(job, results=sources)
-        assert _amounts(run_jobs([row])[row.row], "healthy") == [10]
+        assert _amounts(run_jobs([row], overwrite=True)[row.row], "healthy") == [10]
         raw = _read(row.output)
         facts = raw["provenance"]
         assert facts["results_count"] == count

@@ -284,6 +284,45 @@ needs both
 `--input tests/data/models/placement_diamond.yaml` and
 `--input build/cli/recipes/metro.yaml` from the checkout root.
 
+## Compare two runs after an edit
+
+Start in a fresh directory with a copy of
+[`capacity.yaml`](examples/study/capacity.yaml). Run `netlab run capacity.yaml`,
+change `demands.d.rate` from 12 to 16, then run the same command again.
+The second invocation suggests the first command below.
+
+```sh
+netlab diff results/capacity-1 results/capacity-2
+netlab diff results/capacity-1 results/capacity-2 --jobs 2 --json
+```
+
+With 8 and 10 Gb/s of capacity the extra 4 Gb/s goes to capacity loss.
+With 16 Gb/s all four extra Gb/s arrive. Each pair shows after minus before.
+The loss shares use different offers, so the report gives both shares and
+explains why it omits their difference. BAC and BW@X depend on delivery
+without failures. A maximum scale depends on the demand matrix.
+
+`diff` reads the saved records and plans without opening the original inputs
+or solving again. Give it the two directories that contain the files directly.
+It checks each plan's membership and receipts. Missing or substituted records,
+duplicate coordinates, links to records and conflicting revisions within a
+source stop the comparison. A study with declared metrics but no plan is
+marked unfinished. Only available rows are compared. A valid report can
+contain refusals or no pairs. For claims within a study use [`compare`](study_plan.md).
+
+One source on each side pairs directly. Multiple sources pair by filename.
+Rows pair on all coordinate names and values, including any seed axis.
+Questions pair by address, type, study and state. Common edits appear once.
+For a generated model inspect the saved recipe parameters and equipment
+totals. An external file change appears by name and digest. A missing recipe,
+a changed package or an unknown build limits attribution.
+
+Read the law, seed and draw count alongside the answers. Under
+`weight_by: capacity`, expanding a link can increase how often it fails in
+the sample. Even an identical seed can select different objects. Check equal
+demand and failure conditions with independent repeats before attributing a
+change to resilience. The report keeps each run's own statistics separate.
+
 ## Inspect and compare saved results
 
 Use `netlab inspect records/shared.run.json` for the

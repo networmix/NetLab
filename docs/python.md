@@ -280,9 +280,44 @@ With `overwrite=False`, NetLab checks all run output names before
 dispatch or events, and checks the plan name before writing.
 An occupied name, including a file arriving during the write, prevents
 that commit and preserves the file already at that path. Publication
-requires atomic creation on the destination filesystem. NetLab refuses
+requires atomic creation on the destination filesystem. Use real directory
+components for exclusive publication. Resolve a trusted temporary directory
+with `Path(directory).resolve()` if its name traverses a symbolic link. NetLab refuses
 the write where that operation is unsupported. Previously committed
 outputs remain available.
+
+## Compare two result directories
+
+After the [two capacity runs](cli.md#compare-two-runs-after-an-edit), save
+this script beside `results/`.
+
+```python
+from netlab import diff
+
+if __name__ == "__main__":
+    report = diff("results/capacity-1", "results/capacity-2")
+    for group in report["groups"]:
+        for pair in group["pairs"]:
+            for answer in pair["answers"]:
+                value = answer["metrics"].get("healthy.delivered")
+                if value:
+                    print(pair["coordinates"], value["delta"] or value["reason"])
+```
+
+`diff(before, after, *, processes=1, cancel=None)` returns the same report
+as the CLI's JSON `data`. Each process reads a private temporary copy of one
+record at a time. Set the supplied `threading.Event` to cancel with
+`concurrent.futures.CancelledError`. Keep the main guard for spawned workers.
+
+Top-level `added` and `removed` list unmatched sources. Each entry in
+`groups` has the two source descriptions, shared `changes`, unpaired rows
+and `pairs` containing row edits, equipment, warnings and answers. Each
+answer carries its two statuses, summary `metrics` and per-case readings
+where available. A reading has `before`, `after`, `delta` and `reason`.
+Exact values are rational strings with a unit. Check for a null delta before
+using it. Group `coverage` counts usable summary deltas over matched rows.
+No missing answer contributes a zero. The result describes the supplied
+publications. Use an independently pinned plan for verification of origin.
 
 ## Preview and grant inputs
 

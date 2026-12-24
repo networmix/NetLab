@@ -850,7 +850,7 @@ if __name__ == "__mp_main__" and MARKER.is_file():
 
 def solve(label):
     job = ModelJob("same", Path(sys.argv[1]), ROOT / f"{label}.json", names=("stale",), workers=1)
-    run_jobs([job])
+    run_jobs([job], overwrite=True)
     record = json.loads(job.output.read_text())
     question, = [item for item in record["questions"] if item["name"] == "stale"]
     edited = question["observation"].get("edited", False)

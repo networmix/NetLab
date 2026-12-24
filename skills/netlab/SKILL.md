@@ -54,6 +54,15 @@ netlab --json build metro.yml --input metro.yaml --output-dir records
 
 `check` can read the named file and the paths explicitly granted by `--input`. Grant each recipe dependency, including files next to the recipe. Resolve dependency references relative to the recipe. `build` applies the same file restrictions when given `--input`. Reserve `build` without `--input` for trusted recipes with unrestricted access. For restricted SDK calls, pass authorized paths as `inputs`, or map each path to the SHA-256 of its selected revision. Keep destinations separate from inputs.
 
+## Compare two saved runs
+
+Repeat `netlab run` without `--output-dir` after an edit and use the suggested
+`netlab diff BEFORE AFTER` command. Read `--json` for the edit paths, coordinate
+pairs, unpaired rows and reasons for missing deltas. Check the healthy delivery
+behind BAC and the offered load behind loss shares. A changed failure population
+or a new draw can shift an answer even if the failure law looks the same.
+Use `compare` for a study against its pinned baseline.
+
 ## Reopen a comparison
 
 Save this as `study.py`. Declare the question, metrics and claim before dispatch. The first invocation creates a fresh `study/` directory. Keep the SHA-256 it prints separately from the project and supply that value for `DIGEST` after restart.

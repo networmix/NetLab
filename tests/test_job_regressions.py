@@ -385,7 +385,9 @@ def test_process_inputs_are_materialized_once_before_any_submission(tmp_path):
         "outputs": {"loads": True},
     }
     untouched = _row(tmp_path, "untouched", workers=1)
-    unknown = replace(job, model={"network": object()})
+    unknown = replace(
+        job, model={"network": object()}, output=tmp_path / "unknown.json"
+    )
     adjacent = run_jobs((untouched, unknown))
     assert _amounts(adjacent["untouched"], "healthy") == [10]
     assert adjacent[unknown.row].status == "refused"

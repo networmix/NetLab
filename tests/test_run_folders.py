@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from netlab import diff
 from netlab.cli import main
 from tests.test_cli_model_batch import DIAMOND, _cli
 
@@ -104,3 +105,5 @@ def test_interrupted_study_keeps_only_committed_rows(tmp_path, monkeypatch, caps
     assert {p.name: p.read_bytes() for p in first.iterdir()} == previous
     second = Path("results/capacity-2")
     assert [p.name for p in second.iterdir()] == ["capacity-1.run.json"]
+    (group,) = diff(first, second)["groups"]
+    assert group["after"]["unfinished"] and len(group["pairs"]) == 1

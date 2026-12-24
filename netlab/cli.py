@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import shlex
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -246,7 +247,7 @@ def _save_model(target: _AtomicTarget, run: Run) -> None:
         raise ValueError(f"{target.path}: model not written. {error}") from error
 
 
-def _new_run_directory(source: Path) -> Path:
+def _new_run_directory(source: Path) -> tuple[Path, Path | None]:
     root = Path("results")
     root.mkdir(exist_ok=True)
     if root.is_symlink():
@@ -256,11 +257,20 @@ def _new_run_directory(source: Path) -> Path:
         name = source.resolve().name or "root"
     prefix = f"{name}-"
     number = 0
+    previous = None
     for entry in root.iterdir():
         if entry.name.startswith(prefix):
             suffix = entry.name[len(prefix) :]
             if suffix.isascii() and suffix.isdecimal():
-                number = max(number, int(suffix))
+                index = int(suffix)
+                number = max(number, index)
+                if (
+                    (previous is None or index > previous[0])
+                    and not entry.is_symlink()
+                    and entry.is_dir()
+                    and any(entry.glob("*.run.json"))
+                ):
+                    previous = index, entry
     while True:
         number += 1
         folder = root / f"{prefix}{number}"
@@ -268,20 +278,30 @@ def _new_run_directory(source: Path) -> Path:
             folder.mkdir()
         except FileExistsError:
             continue
-        return folder
+        return folder, previous[1] if previous else None
 
 
 def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
     created = args.output_dir is None
+    previous = None
     args.output_parent = None
     if created:
-        args.output_dir = _new_run_directory(args.source)
+        args.output_dir, previous = _new_run_directory(args.source)
         info = args.output_dir.stat()
         args.output_parent = (info.st_dev, info.st_ino)
     folder: Path = args.output_dir
     try:
         _write(f"Results: {folder}", sys.stderr)
-        return _run_models(args, _machine)
+        reply = _run_models(args, _machine)
+        if (
+            previous is not None
+            and reply.code in (0, 1)
+            and any(folder.glob("*.run.json"))
+        ):
+            _write(
+                shlex.join(["netlab", "diff", str(previous), str(folder)]), sys.stderr
+            )
+        return reply
     finally:
         if created:
             # Remove only our own empty directory. Published rows survive a stop.
@@ -780,6 +800,14 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(data=data, text=text, warnings=messages)
 
 
+def _cmd_diff(args: argparse.Namespace, machine: bool) -> _Reply:
+    from ._diff import diff
+    from ._diff_text import diff_text
+
+    report = diff(args.before, args.after, processes=args.jobs)
+    return _Reply(data=report, text="" if machine else diff_text(report))
+
+
 def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .plan import read_plan
     from .study import compare
@@ -988,6 +1016,18 @@ def _parser() -> _Parser:
         nargs=2,
         metavar=("STUDY_INDEX", "RUN_INDEX"),
         help="Select a time run by study and run positions",
+    )
+
+    difference = command(
+        "diff", _cmd_diff, "Compare answers in two saved run directories"
+    )
+    difference.add_argument("before", type=Path, metavar="BEFORE")
+    difference.add_argument("after", type=Path, metavar="AFTER")
+    difference.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        help="Maximum concurrent record readers (default: 1)",
     )
 
     comparison = command(

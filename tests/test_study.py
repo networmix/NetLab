@@ -987,12 +987,14 @@ def test_toy_pairs_shared_sizing(tmp_path):
     baseline = rows[0]
     broken = deepcopy(baseline.build_steps)
     broken[-1]["output_digest"] = "sha256:" + "a" * 64
-    refused = run_jobs([replace(baseline, build_steps=broken)])[baseline.row]
-    assert refused.status == "refused" and not refused
-    assert "does not match the model document" in refused.issues[0]["message"]
-    duplicate = run_jobs([replace(baseline, recipe=({"analysis": {}},))], steps=steps)[
+    refused = run_jobs([replace(baseline, build_steps=broken)], overwrite=True)[
         baseline.row
     ]
+    assert refused.status == "refused" and not refused
+    assert "does not match the model document" in refused.issues[0]["message"]
+    duplicate = run_jobs(
+        [replace(baseline, recipe=({"analysis": {}},))], steps=steps, overwrite=True
+    )[baseline.row]
     assert duplicate.status == "refused"
     assert "cannot combine a recipe with build_steps" in duplicate.reason
 
@@ -1179,7 +1181,7 @@ def test_measure_reads_one_row(tmp_path):
         outputs=Outputs(edge_flows=True),
         metrics={**netlab.readings(claimed)["metrics"], "alpha_star": "9"},
     )
-    extra_record = run_jobs([extra])["5"]
+    extra_record = run_jobs([extra], overwrite=True)["5"]
     assert netlab.measure(extra_record, report=subset) == expected_delivery
     assert (
         netlab.measure(record, report=claimed)["delivered"]
@@ -1891,9 +1893,9 @@ def test_delivery_claim_rejects_mixed_rate_units(tmp_path):
         netlab.compare(rows, records, report=report)
     control = [rows[0], replace(rows[1], model=gbps)]
     assert (
-        netlab.compare(control, run_jobs(control), report=report)["claims"]["more"][
-            "estimate"
-        ]
+        netlab.compare(control, run_jobs(control, overwrite=True), report=report)[
+            "claims"
+        ]["more"]["estimate"]
         == 1
     )
 
@@ -2940,7 +2942,9 @@ def test_every_claim_compares_rows_in_one_rate_unit(tmp_path):
             ):
                 netlab.compare(mixed, recorded, report=one)
     same = rows(gbps)
-    result = netlab.compare(same, run_jobs(same), report=claimed("area"))
+    result = netlab.compare(
+        same, run_jobs(same, overwrite=True), report=claimed("area")
+    )
     assert result["claims"]["area"]["estimate"] == 1
 
 
@@ -2995,7 +2999,7 @@ def test_check_row_checks_the_planned_row_on_its_own(tmp_path):
         start=nm.build_model(eleven.model),
     )
     prebuilt = replace(five, model=nm.model_document(model), build_steps=trace)
-    record = run_jobs([prebuilt])["5"]
+    record = run_jobs([prebuilt], overwrite=True)["5"]
     netlab.check_row(prebuilt, record)
     with pytest.raises(ValueError, match=message):
         netlab.check_row(five, record)
@@ -3013,6 +3017,7 @@ def test_check_row_checks_the_planned_row_on_its_own(tmp_path):
             replace(eleven, recipe=({"identity": {}},)),
         ],
         steps=steps,
+        overwrite=True,
     )
     planned = [five, replace(eleven, model=five.model)]
     with pytest.raises(ValueError, match=message):
@@ -3046,7 +3051,7 @@ def test_check_row_compares_parameter_keys_by_type(tmp_path):
             start=nm.build_model(five.model),
         )
         row = replace(five, model=nm.model_document(model), build_steps=trace)
-        record = run_jobs([row])["5"]
+        record = run_jobs([row], overwrite=True)["5"]
         on_disk = read_run(row.output)
         for read in (record, on_disk):
             netlab.check_row(row, read)
@@ -3074,7 +3079,7 @@ def test_check_row_compares_parameter_keys_by_type(tmp_path):
     # record could not repeat it.
     declared = deepcopy(trace)
     declared[0]["parameters"]["weights"] = {1: 5}
-    refused = run_jobs([replace(row, build_steps=declared)])["5"]
+    refused = run_jobs([replace(row, build_steps=declared)], overwrite=True)["5"]
     assert refused.status == "refused"
     assert "parameters have a key that is not text" in refused.reason
 
@@ -3288,7 +3293,7 @@ def test_step_timings_are_recorded_for_steps_netlab_runs_and_not_checked(tmp_pat
         [{"identity": {}}], steps=steps, start=nm.build_model(five.model)
     )
     plan = replace(five, model=nm.model_document(model), build_steps=trace)
-    prebuilt = run_jobs([plan])["5"]
+    prebuilt = run_jobs([plan], overwrite=True)["5"]
     assert prebuilt.reuse_key is None
     assert all("duration" not in step for step in prebuilt.build["steps"])
     netlab.check_row(plan, read_run(plan.output))

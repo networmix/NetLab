@@ -336,7 +336,7 @@ def test_compare_reads_each_named_source_once_per_row(study, monkeypatch):
         for job in jobs
     ]
     batch = run_jobs(rows, report=REPORT, inputs=grants)
-    digest = write_plan(target, batch.study)
+    digest = write_plan(target, batch.study, overwrite=True)
     reopened = read_plan(target, inputs=grants, expected_sha256=digest)
     files = []
     read = _Inputs.read
@@ -427,14 +427,18 @@ def test_run_jobs_fails_the_row_that_reads_another_shared_version(
     with monkeypatch.context() as patch:
         patch.setattr(_Inputs, "read", change_after_read)
         batch = run_jobs(
-            jobs, inputs=grants if restricted else None, report=REPORT, processes=2
+            jobs,
+            inputs=grants if restricted else None,
+            report=REPORT,
+            processes=2,
+            overwrite=True,
         )
     assert observed[:2] == [original, original + b"# another version\n"]
     assert batch["base"].status == "completed"
     assert batch["repair"].status == "failed"
     assert batch["repair"].issues[0]["rule"] == "input-changed"
     assert "changed since preparation of row 'base'" in batch["repair"].reason
-    digest = write_plan(target, batch.study)
+    digest = write_plan(target, batch.study, overwrite=True)
     if kind == "hardlink":
         assert "hardlink.yaml" in batch["repair"].reason
         assert compare(
@@ -588,7 +592,9 @@ def test_unencodable_refusal_preserves_published_sibling(study, changes, field):
     target, jobs, grants, _, _ = study
     invalid = replace(jobs[0], **changes)
     permissions = (*grants, invalid.model) if "model" in changes else grants
-    batch = run_jobs([invalid, jobs[1]], report=REPORT, inputs=permissions)
+    batch = run_jobs(
+        [invalid, jobs[1]], report=REPORT, inputs=permissions, overwrite=True
+    )
     assert batch["base"].status == "refused"
     assert batch["repair"].status == "completed"
     assert read_run(jobs[1].output)["healthy"].cases[0].delivered["d"].amount == 7
@@ -625,8 +631,8 @@ def test_single_enum_question_selector_keeps_its_string_value(study):
         replace(jobs[0], names=Question.HEALTHY),
         replace(jobs[1], names=(Question.HEALTHY,)),
     ]
-    batch = run_jobs(selected, report=REPORT, inputs=grants)
-    digest = write_plan(target, batch.study)
+    batch = run_jobs(selected, report=REPORT, inputs=grants, overwrite=True)
+    digest = write_plan(target, batch.study, overwrite=True)
     plan = read_plan(target, inputs=grants, expected_sha256=digest)
     assert [row.names for row in plan.rows] == [("healthy",), ("healthy",)]
     assert all(type(row.names[0]) is str for row in plan.rows)

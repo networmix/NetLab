@@ -127,7 +127,9 @@ one with `read_run` to read answers by question name.
 
 For repeated runs, omit `--output-dir records`. Each invocation saves its
 own directory, starting with `results/plans-1`. With an explicit directory,
-choose unused filenames for all records and plans.
+choose unused filenames for all records and plans. After editing a model and
+running the directory a second time, use
+`netlab diff results/plans-1 results/plans-2` to see which answers changed.
 
 Use `netlab build` when you want to generate models from a TopoGen recipe
 and run their questions in one command. See the [command-line guide][cli]

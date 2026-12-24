@@ -1238,7 +1238,9 @@ def test_same_model_groups_and_summary(tmp_path, capsys):
     )
     source.write_text(text.split("  metrics:")[0])
     assert (
-        _invoke(capsys, "run", source, "--output-dir", tmp_path)["same_model_rows"]
+        _invoke(capsys, "run", source, "--output-dir", tmp_path / "second")[
+            "same_model_rows"
+        ]
         == groups
     )
 

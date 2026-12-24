@@ -54,7 +54,7 @@ if __name__ == "__main__":
                     "demands": {"d": {"source": "A", "destination": "B", "rate": 10}},
                     "questions": {"placed": {"type": "placement", "demands": "d"}},
                 },
-                Path(output) / f"{capacity}.json",
+                Path(output).resolve() / f"{capacity}.json",
                 names=("placed",),
                 coordinates={"capacity": capacity},
                 workers=1,
@@ -117,7 +117,7 @@ if __name__ == "__main__":
                     "most": {"type": "max_scale", "resolution": 0.01, "demands": "d"},
                 },
             },
-            Path(output) / "row.json",
+            Path(output).resolve() / "row.json",
             workers=1,
             **readings(report),
         )
@@ -283,7 +283,7 @@ if __name__ == "__main__":
         "shared_through": None,
     }
     with TemporaryDirectory() as output:
-        batch = run_experiment(Path(output))
+        batch = run_experiment(Path(output).resolve())
         plan = batch.plan
         reopened = {job.row: read_run(job.output) for job in plan}
         result = compare(plan, reopened, report=report)
