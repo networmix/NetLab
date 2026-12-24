@@ -201,7 +201,10 @@ def test_gate_limit_belongs_to_the_gate_question(tmp_path):
     (check,) = _first_wait(row["events"], "C")["reason"]["checks"]
     check["violations"][0]["key"] = 1
     question["expected"]["answer_sha256"] = fingerprint(document)
-    with pytest.raises(ValueError, match="max_loss"):
+    with pytest.raises(
+        ValueError,
+        match="checks/0/violations/0/limit: question 'operating/one-more' has another max_loss",
+    ):
         _publish(job, record)
 
 
