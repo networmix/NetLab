@@ -129,7 +129,7 @@ The `two_sets` question of `tests/data/models/backup_path.yaml` prints these lin
 
 ```text
   two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
-            healthy scale 1.25 · bottleneck not established: no boundary explains it, placement or paths do
+            healthy scale 1.25 · bottleneck not established: no boundary between places rules out the next step
             nearest: M, out: 190 Gb/s of capacity allow 2.37
             at 1.25: 100 must cross, 100 cross
             under mb-down: scale 1.12
@@ -147,8 +147,8 @@ site that stands in none. A corridor is all links between two places.
 | --- | --- |
 | `bottleneck: M1, out, 1 corridor` | The place `M1` and the direction. Two places are both named, as in `A and D`, and a larger group by its place with the most capacity across the boundary, as in `Denver Aurora and 8 more places`. The smaller side of the boundary is named: out of it is into the rest. |
 | `66 Gb/s of capacity, 66.6016 needed at 1.11` | Traffic whose sources are all inside and whose destinations are all outside, or the reverse for `in`, needs more than the links carry. Both numbers are whole units of the answer's `quantum`, rounded as in a placement. With this quantum no routing delivers all of it, so a change of routing cannot help. |
-| `bottleneck not established` | No such boundary was found, and the network is too large to rule one out: the exact search stops after a fixed amount of work. |
-| `no boundary explains it, placement or paths do` | The exact search ruled out every boundary at the next step. The rules of the paths, the way traffic is placed, or several corridors together stop the network. It does not say that other routing would deliver more. |
+| `bottleneck not established` | The search found no proof and could not rule one out within its work or numerical limits. |
+| `no boundary between places rules out the next step` | No group of places has to send or receive more than its links to the others carry, so the limit has another cause. The search does not name it. It can be the rules of the paths, the way traffic is placed, several corridors together or links inside a place. |
 | `nearest: M, out: 190 Gb/s of capacity allow 2.37` | The boundary found that is closest to its limit, and the last step of the search that it allows. Among the boundaries found that first fall short at the same step, NetLab chooses the one with the smallest capacity as a share of the traffic that must cross it at that step. Something else stops the network before it, such as the split over equal paths. |
 | `at 1.25: 100 must cross, 100 cross` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
 

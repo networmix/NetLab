@@ -527,8 +527,8 @@ boundary is one for the same places and direction in every record. Only `load`
 needs a record: `netlab.run` in Python keeps no loads of a scale search, so
 there it is `None`. `boundary` is `None` when the search finds no boundary that
 traffic has to cross, and `reason` says why. With a `boundary`, `reason` is
-`placement-or-paths` when an exact search ruled out every boundary at the next
-scale, and `None` otherwise. The
+`boundaries-ruled-out` when an exact search ruled out every boundary between
+places at the next scale, and `None` otherwise. The
 [command line guide](cli.md#what-holds-the-maximum-scale) explains the terms.
 A time question states `role`,
 `covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. On a

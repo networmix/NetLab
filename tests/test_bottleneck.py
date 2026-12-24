@@ -251,19 +251,19 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
     assert _numbers(view, "scale", "limit") == (Fraction(9, 2), 10)
     assert _text(document) == [
         "scale 4.5 · bottleneck not established: "
-        "no boundary explains it, placement or paths do",
+        "no boundary between places rules out the next step",
         "nearest: A, out: 20 Gb/s of capacity allow 10",
         "at 4.5: 9 must cross",
     ]
 
 
 def test_a_network_too_large_for_the_exact_search_stays_open(monkeypatch):
-    links = {("A", "B"): 16, ("B", "D"): 16, ("A", "C"): 4, ("C", "D"): 4}
-    document = _document(
-        links, {"d": {"source": "A", "destination": "D", "rate": 2}}, resolution=0.5
-    )
+    # No link alone has room for the 10 that the equal split cannot deliver at 5.
+    links = {("A", "B"): 6, ("B", "D"): 6, ("A", "C"): 4, ("C", "D"): 4}
+    demand = {"source": "A", "destination": "D", "rate": 2}
+    document = _document(links, {"d": demand})
     whole = _bottleneck(document)
-    assert whole["reason"] == "placement-or-paths"
+    assert whole["reason"] == "boundaries-ruled-out"
     monkeypatch.setattr("netlab._bottleneck._MOST_PAIRS", 0)
     assert _bottleneck(document) == whole | {"reason": None}
     assert _text(document)[0] == "scale 4.5 · bottleneck not established"
@@ -470,11 +470,65 @@ def test_the_search_finds_what_stops_groups_of_places(names):
         side, none = search.exact(stopped)
         assert side is not None and not none, seed
         assert _leaving(stopped, side, 1)[0] > _leaving(links, side, 2)[0], seed
-        assert search.short(stopped)[0] is not None, seed
+        assert search.find(stopped)[0] is not None, seed
         # Nothing stops the step before, and the search is sure of that.
-        assert (search.short(fitting)[0], search.short(fitting)[2]) == (None, True), (
-            seed
+        assert search.find(fitting) == (None, True), seed
+
+
+def _crossings(items):
+    return [_Crossing(tuple(ends), tuple(to), (units, 0)) for ends, to, units in items]
+
+
+@pytest.mark.parametrize("inner", [0, 1])
+def test_places_that_nothing_can_separate_do_not_count_as_work(inner):
+    # 40 places around A exchange traffic over links with room for all of it, in
+    # more pairs than the exact search takes. {A, C} is short for {B, D} at 502.
+    around = range(4, 44)
+    links = [(0, 1, 1), (0, 2, 2), (1, 3, 2), (2, 3, 500)]
+    links += [(0, place, 100_000) for place in around]
+    both = _crossings(
+        (ends, to, units)
+        for a, b, units in links
+        for ends, to in (([a], [b]), ([b], [a]))
+    )
+    pairs = [([a], [b], inner) for a in around for b in around if a != b]
+    search = _Search(44, both)
+    side, none = search.exact(_crossings([*pairs, ([0, 2], [1, 3], 502)]))
+    assert (side & {0, 1, 2, 3}, none) == ({0, 2}, False)
+    assert search.exact(_crossings([*pairs, ([0, 2], [1, 3], 501)]))[1]
+
+
+def test_a_wide_link_joins_its_ends_only_with_room_both_ways():
+    links = _crossings([([0], [1], 100), ([1], [0], 1)])
+    side, _ = _Search(2, links).exact(_crossings([([1], [0], 2)]))
+    assert side == {1}
+
+
+def test_a_better_side_that_was_found_stays():
+    # At 0.9 only two sides are short: {A, C, D} with 22 for 25 and {A, C, F} with
+    # 13 for 14. The first is the one that lacks the most also at 0.7.
+    links = {
+        ("A", "B"): 5,
+        ("A", "D"): 7,
+        ("B", "C"): 1,
+        ("B", "E"): (12, 4),
+        ("C", "F"): 6,
+        ("D", "E"): (10, 8),
+    }
+    demands = {
+        name: {"source": ends, "destination": to, "mode": "combine", "rate": rate}
+        for name, ends, to, rate in (
+            ("d0", ["F", "E", "B"], ["A", "C"], 13),
+            ("d1", ["F", "C", "D"], ["A", "E", "B"], 2),
+            ("d2", ["C", "A", "D"], ["B", "F"], 12),
+            ("d3", ["A", "C"], ["B", "E"], 15),
         )
+    }
+    view = _bottleneck(
+        _document(links, demands, resolution=0.1, routing="centralized_te")
+    )
+    assert sorted(view["boundary"]["places"]) == ["A", "C", "D"]
+    assert _numbers(view, "capacity", "limit") == (22, Fraction(4, 5))
 
 
 # Places and records
