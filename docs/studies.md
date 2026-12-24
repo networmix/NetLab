@@ -386,9 +386,17 @@ A field has the `status` `established` and a `value`, or another `status` and a
 | `no gain`, `worse` | The gain is zero or negative. It stands without a price. |
 | `saves` | The variant costs less. The sum and the gain or loss stand without a price. |
 | `no added cost` | The network gains and the priced equipment costs the same. |
-| `no prices` | Neither model prices any equipment. If this holds for all rows, the printed table leaves the block out. |
+| `no prices` | Neither model prices any equipment. The gains and the reconnected lines stand without a price. If the rows also have no gain, the printed table leaves the block out. |
 | `no answer` | One of the rows was refused or failed. |
 | `not established` | One of the values is missing. The reason names what: a price, a question or its answer. |
+
+Two failure laws are the same if they fail the same selections with the same
+relative weights, counts and effects. The values of variables count, their names
+do not, and a variable that the law does not use changes nothing. A law from
+[`build_failure_policies`](failure_law.md) can have pools of other sizes in each
+design: the rates, the common total, what each mode selects and how many it takes
+must agree. If a mode finds nothing in one of the designs, the record does not
+keep what it looked for there, so the gain in delivery is `not established`.
 
 Over several seeds a price is the median of the prices of the pairs that have one.
 The summary gives their `count`, the `planned` number and `excluded` by status.

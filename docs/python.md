@@ -31,7 +31,7 @@ has the rows with their own scale, limit and corridors.
 `extra_capacity` compares two variants by [what the extra capacity
 buys](studies.md#what-extra-capacity-buys): the baseline and the first other
 variant, or the `before` and `after` of `pair` in the request. It is `None` when no
-row prices its equipment.
+row has a price of equipment, a limit or a mean delivery at the planned demand.
 
 `healthy_load` of a variant is the traffic that its rows offer and deliver with
 nothing failed, even if that case has no weight. Shares such as `BAC` and

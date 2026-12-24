@@ -1289,7 +1289,16 @@ ADDED_LABELS = {
 
 PRICED_ONLY = "only the equipment that the author priced"
 
-PLAIN_STATUSES = {"no gain", "worse", "saves", "no added cost", "no answer"}
+NO_PRICES = "the models state no prices of equipment"
+
+PLAIN_STATUSES = {
+    "no gain",
+    "worse",
+    "saves",
+    "no added cost",
+    "no prices",
+    "no answer",
+}
 """The cells of the table that need no note."""
 
 
@@ -1316,17 +1325,23 @@ def added_rate(summaries: Iterable[Mapping]) -> str:
     return units.pop() if len(units) == 1 else "rate unit"
 
 
+def unpriced(entry: Mapping) -> bool:
+    """Whether every pair with an answer has no price of equipment on either side."""
+    found = entry["excluded"].keys()
+    return not entry["count"] and "no prices" in found <= {"no prices", "no answer"}
+
+
 def left_out(entry: Mapping) -> str:
     """Count the pairs without a value by what they have instead."""
     return ", ".join(f"{n} {status}" for status, n in entry["excluded"].items())
 
 
 def _added_lines(summary: Mapping) -> list[str]:
-    """Write what the extra capacity buys, if some row prices its equipment."""
-    from ._added_capacity import concerns_cost
+    """Write what the extra capacity buys, with a price if the equipment has one."""
+    from ._added_capacity import says_something
 
     variants = summary.get("added_capacity", ())
-    if not concerns_cost(variants):
+    if not says_something(variants):
         return []
     rows, notes = [], []
     told: set[tuple] = set()
@@ -1369,7 +1384,9 @@ def _added_lines(summary: Mapping) -> list[str]:
     head = f"extra capacity against {summary['baseline']['value']}"
     return [
         *_table([[head, *names], *rows]),
-        f"  CAPEX counts {PRICED_ONLY}",
+        f"  {NO_PRICES}"
+        if all(unpriced(item["added_capex"]) for item in variants)
+        else f"  CAPEX counts {PRICED_ONLY}",
         *notes,
     ]
 

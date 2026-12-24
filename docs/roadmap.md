@@ -91,6 +91,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   `_read_comparison_files` in `netlab/study.py`), and nothing reads free memory. Twenty DC–BB designs with 1,000 failure
   draws each peaked at 14.5 GiB with `--jobs 6`. The default of 1 is safe. A limit needs an estimate per row, for
   example from the first finished rows, and a reserve for the system.
+- **Warning about a line without a route when cuts fail**. A link without `via` belongs to no conduit, so a failure law
+  that cuts conduits never fails it. New capacity written this way looks more reliable than it is: in one backbone study
+  `BAC` rose from 0.733 to 0.990 only because the added lines had no `via`. A warning would name the links that no mode of
+  the failure study can reach while links between the same places can fail. Worth doing with the checks of a model
+  before a run. It must stay silent for links inside a building.
 - **Loss after an outage ends, by router**. A user wants the map of a time run to show which routers still forward by an
   old table after the link is back. The record holds only the last table update of the run and the tables at moments
   chosen in advance, so the map says `Forwarding updates by router were not recorded` (`netlab/_screen_case.py`).

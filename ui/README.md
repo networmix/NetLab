@@ -213,13 +213,12 @@ which is not what stops the network. [What holds the maximum
 scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
 with no failure** opens the case of that row.
 
-If the models price their equipment, **What does the extra capacity buy?** stands
-below. Choose any two variants in **From** and **To**. The block gives the added
+**What does the extra capacity buy?** stands below. Choose any two variants in **From** and **To**. The block gives the added
 CAPEX, which counts only the equipment that the author priced, the added limit
 and mean delivery with the CAPEX for each unit of them, and the earlier lines
 that now join other devices. Beside them stand the largest scale of both variants
-and what holds each. Where there is no price, a word says why, such as `no gain`
-or `one grid step`. [What extra capacity
+and what holds each. Where there is no price, a word says why, such as `no gain`,
+`one grid step` or `no prices` in a model that prices no equipment. [What extra capacity
 buys](../docs/studies.md#what-extra-capacity-buys) explains the numbers. Over
 several seeds they are medians, with the number of pairs left out.
 

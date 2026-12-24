@@ -82,7 +82,8 @@ def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(tmp_
         },
     }
     done = subprocess.run(
-        [node, TESTS / "client_screen.mjs", modules, json.dumps(steps)],
+        [node, TESTS / "client_screen.mjs", modules],
+        input=json.dumps(steps),
         capture_output=True,
         text=True,
         timeout=60,
@@ -97,9 +98,9 @@ def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(tmp_
     assert "Added CAPEXonly the equipment that the author priced300" in fields
     assert "CAPEX per Gb/s of added limit30" in fields
     (scales,) = played["before"]["scales"]
-    assert "1×A, out2×A, out" in scales
+    assert "1.0×A, out2.0×A, out" in scales
     (fields,) = played["after"]["fields"]
     assert "one grid step" in fields
     (scales,) = played["after"]["scales"]
-    assert "2×A, out2.5×A, out" in scales
+    assert "2.0×A, out2.5×A, out" in scales
     assert played["requests"][-1]["pair"] == later["pair"]

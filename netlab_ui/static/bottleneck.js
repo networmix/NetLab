@@ -21,25 +21,25 @@ function amounts(...values) {
 }
 
 // What the boundary carries and what needs it, in the numbers of the answer.
-export function boundaryLines(name, { status, scale, next_scale: next, boundary }) {
+export function boundaryLines(name, { status, scale, next_scale: next, boundary }, places) {
   const { capacity, needed, needed_next: following, load, limit } = boundary;
   const unit = unitText(capacity.unit);
   if (status === "established") {
     const [there, asked] = amounts(capacity, following);
-    return [`${there} ${unit} of capacity, ${asked} needed at ${scaleText(next)}`];
+    return [`${there} ${unit} of capacity, ${asked} needed at ${scaleText(next, places)}`];
   }
   const [must, crossing] = needed ? amounts(needed, ...load ? [load] : []) : [];
-  return [`${name}: ${quantityText(capacity)} ${unit} of capacity allow ${scaleText(limit)}`,
-    ...must ? [`At ${scaleText(scale)}: ${must} must cross${crossing ? `, ${crossing} cross` : ""}`] : []];
+  return [`${name}: ${quantityText(capacity)} ${unit} of capacity allow ${scaleText(limit, places)}`,
+    ...must ? [`At ${scaleText(scale, places)}: ${must} must cross${crossing ? `, ${crossing} cross` : ""}`] : []];
 }
 
 // The corridors in the direction of the boundary: from its places to the others, or the reverse. Their use is that of
 // the scale the network reaches, not of the next one.
-export function corridorTable({ direction, corridors, corridor_count: count, capacity, load }, scale) {
+export function corridorTable({ direction, corridors, corridor_count: count, capacity, load }, scale, places) {
   const known = !absent(load);
   const columns = [{ key: "corridor", label: "Corridor", kind: "dimension" },
     { key: "capacity", label: "Capacity", note: unitText(capacity.unit), kind: "metric" },
-    ...known ? [{ key: "load", label: scale ? `In use at ${scaleText(scale)}` : "In use", note: unitText(load.unit), kind: "metric" }] : []];
+    ...known ? [{ key: "load", label: scale ? `In use at ${scaleText(scale, places)}` : "In use", note: unitText(load.unit), kind: "metric" }] : []];
   const rows = corridors.map(({ ends: [inside, outside], ...item }, id) => ({ id, ...item,
     corridor: (direction === "in" ? [outside, inside] : [inside, outside]).join(" → ") }));
   const all = corridors.length < count ? `All ${count}, the first ${corridors.length} listed` : "All";
@@ -58,10 +58,10 @@ function placesOf({ places, place_count: count }) {
 
 // One row at its scale, below words that say whether it is established. The closest boundary of an answer that is not
 // is no cause, so it stays folded.
-export function boundaryDetails(name, row) {
+export function boundaryDetails(name, row, places) {
   const { status, boundary, scale } = row;
   if (!boundary) return [];
-  const parts = [...boundaryLines(name, row).map(line => element("p", {}, line)), corridorTable(boundary, scale), placesOf(boundary)];
+  const parts = [...boundaryLines(name, row, places).map(line => element("p", {}, line)), corridorTable(boundary, scale, places), placesOf(boundary)];
   return status === "established" ? parts
     : [element("details", {}, element("summary", { "data-focus": "bottleneck:nearest" }, "The nearest boundary found"), ...parts)];
 }
@@ -81,13 +81,22 @@ export function heldGroups({ boundaries, unnamed }) {
     .map(item => ({ ...item, rows: item.rows.map(row => ({ ...row, name: names.get(row) })) }));
 }
 
+// The decimals of the scales on the study screen, so that one scale reads alike in each of its tables.
+export function scalePlaces({ bottleneck, extra_capacity: extra }) {
+  const held = bottleneck ? [...bottleneck.boundaries.flatMap(item => item.rows), ...bottleneck.unnamed] : [];
+  const compared = extra ? extra.rows.flatMap(({ before, after }) => [before, after]) : [];
+  return Math.max(0, ...[...held, ...compared].map(({ scale }) => scale ? decimals(scale) : 0));
+}
+
 const reached = ({ scale }, places) => scale ? scaleText(scale, places) : "–";
 const refOf = ({ question, row }) => ({ question, row });
 
 // The block of the study screen: a line per seed under what holds it and a column per variant, then the corridors of
 // the chosen scale. A scale is chosen by its question and row.
-export function bottleneckBlock({ bottleneck: answer, variants, axes, axis_label: axisLabel }, chosen, { onChoose, caseOf }) {
+export function bottleneckBlock(study, chosen, { onChoose, caseOf }) {
+  const { bottleneck: answer, variants, axes, axis_label: axisLabel } = study;
   if (!answer) return "";
+  const places = scalePlaces(study);
   const axis = axes.find(item => item.label === axisLabel)?.key;
   // The coordinates that a row shares with those of other variants.
   const sharedText = ({ coordinates, variant }) => nameText(Object.fromEntries(Object.entries(coordinates).filter(([key]) =>
@@ -95,7 +104,6 @@ export function bottleneckBlock({ bottleneck: answer, variants, axes, axis_label
   const groups = heldGroups(answer);
   const entries = groups.flatMap(({ rows }) => rows);
   const shown = entries.find(row => same(refOf(row), chosen)) ?? entries[0];
-  const places = Math.max(...entries.map(({ scale }) => scale ? decimals(scale) : 0));
   const columnOf = row => variants.findIndex(item => same(item.key, row.variant));
   const lines = groups.flatMap(({ title, rows }, group) => {
     const found = new Map();
@@ -124,8 +132,8 @@ export function bottleneckBlock({ bottleneck: answer, variants, axes, axis_label
     element("p", { class: "screen-note" }, `The largest scale with no failure${entries.length > 1 ? ". Choose a number to see its corridors." : ""}`),
     element("div", { class: "bottleneck-pair" }, ...entries.length > 1 ? [table] : [],
       element("div", { class: "bottleneck-shown" },
-        element("p", { class: "screen-note" }, [variants[columnOf(shown)]?.label, sharedText(shown), `scale ${reached(shown)}`].filter(Boolean).join(" · ")),
+        element("p", { class: "screen-note" }, [variants[columnOf(shown)]?.label, sharedText(shown), `scale ${reached(shown, places)}`].filter(Boolean).join(" · ")),
         element("h3", {}, status === "established" ? shown.name : "Not established"),
-        shown.boundary ? "" : element("p", {}, first), ...boundaryDetails(shown.name, shown),
+        shown.boundary ? "" : element("p", {}, first), ...boundaryDetails(shown.name, shown, places),
         element("p", {}, element("a", { href: caseOf(shown.ref) }, "Case with no failure")))));
 }

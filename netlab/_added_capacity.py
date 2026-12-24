@@ -12,12 +12,14 @@ Everywhere else a status takes its place.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
+from .failure_law import _length_unit
 from .metrics.cost_rates import middle_value
 from .metrics.model import (
     _case_groups,
@@ -59,7 +61,7 @@ _SETTINGS = (
 
 
 class _NoPrices(ValueError):
-    """The model prices none of its equipment, so the study is not about cost."""
+    """The model prices none of its equipment, so a gain has no price."""
 
 
 # One record
@@ -189,21 +191,123 @@ def _planned_placement(
     return run[next(iter(planned))], study
 
 
-def _law(run: Run, document: Mapping[str, Any], study: str) -> Any:
-    """What a failure study draws from, whatever elements the design has."""
+_SELECTION = (
+    "nodes",
+    "links",
+    "physical",
+    "domains",
+    "match",
+    "from",
+    "any",
+    "probability",
+    "weight_by",
+)
+"""The fields of a failure set that say what it fails, other than its effect."""
+
+
+def _in_force(value: Any, names: Mapping[str, Any]) -> Any:
+    """A written value with its variables replaced, in one form for equal values."""
+    if isinstance(value, str) and "$" in value:
+        if value[1:] in names and value[0] == "$":
+            return _in_force(names[value[1:]], names)
+        return re.sub(
+            r"\$([^/.\[\]$*~,\s]+)",
+            lambda found: str(names.get(found[1], found[0])),
+            value,
+        )
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return {"number": str(Fraction(repr(value)))}
+    if isinstance(value, Mapping):
+        return {key: _in_force(item, names) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        items = [_in_force(item, names) for item in value]
+        return items[0] if len(items) == 1 else items
+    return value
+
+
+def _written_failure(document: Mapping[str, Any], address: str) -> Mapping[str, Any]:
+    """The failure record at an address, as the model document writes it."""
+    body: Mapping[str, Any] = document
+    for step in address.split("/"):
+        held = body.get("failures", {})
+        # A counted record is written once, under the name before its index.
+        found = [held[key] for key in (step.partition("[")[0], step) if key in held]
+        if not found:
+            raise _UnavailableReading(
+                f"the model document does not write failure {address!r} by its address"
+            )
+        body = {key: value for part in found for key, value in part.items()}
+    return body
+
+
+def _law(run: Run, model: Model, study: str) -> Object:
+    """The rule by which a failure study draws, whatever elements the design has."""
+    from netlab_model import failure_policy, model_document
+
+    document = cast("Mapping[str, Any]", model_document(model))
+    names = document.get("vars") or {}
+    written = _written_failure(document, study)
+    length = _length_unit(model)
+
+    def selection(body: Mapping[str, Any], *without: str) -> Object:
+        fields = {
+            field: _in_force(body[field], names)
+            for field in _SELECTION
+            if field in body and field not in without
+        }
+        # A length is a number in the model's own unit.
+        return fields | ({"unit": length} if "length" in json.dumps(fields) else {})
+
     recorded = _published(run)["provenance"].get("failure_laws", {}).get(study)
     if recorded is not None:
-        # The weights follow each design's pools; the rates and the scale do not.
-        return [recorded["rates_sha256"], str(recorded["common_total"])]
-    written = document["failures"][study]
-    names = "$" in json.dumps(written, default=str)
-    return [written, document.get("vars") if names else None]
+        modes = []
+        # The last mode fails nothing: it fills the weights up to the common total.
+        for mode, body in zip(recorded["modes"], written["modes"][:-1], strict=False):
+            view = {"name": mode["name"], "pool": mode["pool_size"]}
+            if body["failures"]:
+                (chosen,) = body["failures"]
+                view["take"] = mode["take"]
+                view["selection"] = _digest(selection(chosen, "any"))
+                if "weight_by" not in chosen:
+                    each = Fraction(mode["weight"]) / mode["pool_size"]
+                    view["weight_of_each"] = str(each)
+            modes.append(view)
+        rates = [recorded["rates_sha256"], str(recorded["common_total"])]
+        return {"digest": _digest(rates), "modes": modes}
+
+    def failure(body: Mapping[str, Any], effect: str) -> Object:
+        return selection(body) | {"effect": body.get("effect", effect)}
+
+    if "modes" not in written:
+        return {"digest": _digest(failure(written, "down"))}
+    resolved = failure_policy(model, study)
+    total = sum((Fraction(mode.weight) for mode in resolved), Fraction())
+    home = study.rpartition("/")[0]
+
+    def named(address: str) -> Mapping[str, Any]:
+        address = _in_force(address, names)
+        inside = home and not address.startswith("/")
+        return _written_failure(
+            document, f"{home}/{address}" if inside else address.removeprefix("/")
+        )
+
+    modes = [
+        [
+            str(Fraction(mode.weight) / total),
+            [
+                failure(named(item) if isinstance(item, str) else item, mode.effect)
+                for item in body["failures"]
+            ],
+        ]
+        for mode, body in zip(resolved, written["modes"], strict=True)
+    ]
+    table = model.failures
+    expand = table.effective_at("expand_groups", int(table.rows([study])[0]))
+    return {"digest": _digest([modes, bool(expand and expand[0])])}
 
 
 def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     """The delivery at the planned demand, averaged over the weighted outcomes."""
-    from netlab_model import model_document
-
     outcome, wanted = _planned_placement(run, model, report)
     _answered(outcome)
     groups = tuple(_case_groups(outcome.cases))
@@ -214,7 +318,6 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     if study is None:
         raise _UnavailableReading(f"question {outcome.name!r} has no failure study")
     settings = {field: _setting(model, outcome.name, field) for field in _SETTINGS}
-    document = cast("Mapping[str, Any]", model_document(model))
     return {
         "question": outcome.name,
         "study": study,
@@ -222,7 +325,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "unit": outcome.rate_unit,
         "demands": _demands(model, cases[0]),
         "settings": settings,
-        "law": _digest(_law(run, document, study)),
+        "law": _law(run, model, study),
     }
 
 
@@ -292,9 +395,10 @@ def _missing(*facts: Mapping[str, Any]) -> Object | None:
     found = [fact for fact in facts if "reason" in fact]
     if not found:
         return None
-    alike = all(fact.get("status") == "no prices" for fact in facts)
+    if all(fact.get("status") == "no prices" for fact in facts):
+        return {"status": "no prices", "reason": "neither row prices its equipment"}
     return {
-        "status": "no prices" if alike else "not established",
+        "status": "not established",
         "reason": ". ".join(fact["reason"] for fact in found),
     }
 
@@ -325,6 +429,39 @@ def _number(text: str) -> str:
     return str(value) if value.denominator == 1 else f"{float(value):g}"
 
 
+def _different_laws(before: Object, after: Object) -> bool:
+    """Whether one law cannot have written the draws of both rows.
+
+    A built law follows each design: a mode takes fewer elements where its pool
+    has fewer, and none where it has none.
+    """
+    old, new = before.get("modes"), after.get("modes")
+    if before["digest"] != after["digest"] or (old is None) != (new is None):
+        return True
+    if old is None or new is None:
+        return False
+    if [mode["name"] for mode in old] != [mode["name"] for mode in new]:
+        return True
+    for pair in zip(old, new, strict=True):
+        if any("take" not in mode for mode in pair):
+            continue
+        less, more = sorted(pair, key=lambda mode: mode["take"])
+        if less["take"] < more["take"] and less["take"] < less["pool"]:
+            return True
+        if any(less.get(f) != more.get(f) for f in ("selection", "weight_of_each")):
+            return True
+    return False
+
+
+def _unrecorded_mode(before: Object, after: Object) -> str | None:
+    """The mode that one row alone has elements for, so its rule is unknown there."""
+    pairs = zip(before.get("modes", ()), after.get("modes", ()), strict=True)
+    for pair in pairs:
+        if len({"take" in mode for mode in pair}) == 2:
+            return pair[0]["name"]
+    return None
+
+
 def _incomparable(kind: str, before: Object, after: Object) -> str | None:
     if before["unit"] != after["unit"]:
         return f"the rows use different units: {before['unit']} and {after['unit']}"
@@ -340,9 +477,9 @@ def _incomparable(kind: str, before: Object, after: Object) -> str | None:
             "the searches use different grids: steps of "
             f"{_number(before['step'])} and {_number(after['step'])}"
         )
-    if kind == "delivery" and (before["study"], before["law"]) != (
-        after["study"],
-        after["law"],
+    if kind == "delivery" and (
+        before["study"] != after["study"]
+        or _different_laws(before["law"], after["law"])
     ):
         return "the rows draw failures from different laws"
     changed = [
@@ -363,6 +500,12 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         return missing
     if (reason := _incomparable(kind, before, after)) is not None:
         return {"status": "not comparable", "reason": reason}
+    if kind == "delivery" and (mode := _unrecorded_mode(before["law"], after["law"])):
+        return {
+            "status": "not established",
+            "reason": f"failure mode {mode!r} finds nothing to fail in one row, and "
+            "the record does not keep what it looked for there",
+        }
     change = Fraction(after["value"]) - Fraction(before["value"])
     if kind == "limit":
         change *= _offered(before)
@@ -502,10 +645,10 @@ def summarize_pairs(pairs: Sequence[Mapping[str, Any]]) -> Object:
     return view
 
 
-def concerns_cost(summaries: Iterable[Mapping[str, Any]]) -> bool:
-    """Whether some row states a price. Without any, no one asked for a cost."""
+def says_something(summaries: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether some pair has a gain, or some row a price of its equipment."""
     return any(
-        pair["added_capex"]["count"]
-        or set(pair["added_capex"]["excluded"]) - {"no prices", "no answer"}
+        any(pair[field]["count"] for field in ("added_capex", *GAINS))
+        or pair["added_capex"]["excluded"].keys() - {"no prices", "no answer"}
         for pair in summaries
     )

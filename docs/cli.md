@@ -299,8 +299,10 @@ original input grants, every planned record and the independently saved
 declared claim, with its interval when one is established. Medians use
 the same common points as in `run`. An unbounded cost or power per unit
 of reliable delivery counts as the greatest value. Each claim uses its
-own pairs and normalization. If the model prices its equipment, a table below
-says [what the extra capacity of each variant buys](studies.md#what-extra-capacity-buys).
+own pairs and normalization. If the report names a `max_scale` or `placement`, a
+table below says [what the extra capacity of each variant
+buys](studies.md#what-extra-capacity-buys). Without prices in the model it gives
+the gains alone.
 A claim with a gap shows its usable count,
 for example `3 of 4 pairs: not established`.
 With `--json`, `data` is Python `comparison_view`: the rows, each pair's

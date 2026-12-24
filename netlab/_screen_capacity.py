@@ -10,12 +10,13 @@ from ._added_capacity import added_capacity, summarize_pairs
 from ._screen_data import Object, Reading, ScreenRow
 from ._view_summary import (
     ADDED_LABELS,
+    NO_PRICES,
     PLAIN_STATUSES,
     PRICED_ONLY,
     added_rate,
     boundary_name,
     left_out,
-    offered_text,
+    unpriced,
 )
 
 if TYPE_CHECKING:
@@ -39,18 +40,17 @@ def _side(row: ScreenRow | None) -> Object:
 
 def _fields(summary: Mapping[str, Any]) -> list[Object]:
     """Each field with its median, or the words that stand in its place."""
-    rate, loads = added_rate([summary]), offered_text([summary["added_mean_delivery"]])
+    rate = added_rate([summary])
+    loads = summary["added_mean_delivery"].get("offered", [])
     fields = []
     for key, label in ADDED_LABELS.items():
         entry = summary[key]
         median, excluded = entry["median"], entry["excluded"]
         text, notes = None, []
         if key == "added_capex":
-            notes.append(PRICED_ONLY)
+            notes.append(NO_PRICES if unpriced(entry) else PRICED_ONLY)
             if median is not None and Fraction(median["exact"]) < 0:
                 notes.append("the later network costs less")
-        elif key.endswith("mean_delivery"):
-            notes.append(loads.strip())
         if median is None:
             text = next(iter(excluded)) if len(excluded) == 1 else "none"
         elif key == "reconnected_lines":
@@ -61,15 +61,17 @@ def _fields(summary: Mapping[str, Any]) -> list[Object]:
             notes.append(f"left out: {left_out(entry)}")
         if excluded.keys() - PLAIN_STATUSES:
             notes.extend(entry["reasons"])
-        fields.append(
-            {
-                "key": key,
-                "label": f"{label[0].upper()}{label[1:]}".format(rate=rate),
-                "value": median,
-                "text": text,
-                "notes": notes,
-            }
-        )
+        field = {
+            "key": key,
+            "label": f"{label[0].upper()}{label[1:]}".format(rate=rate),
+            "value": median,
+            "text": text,
+            "notes": notes,
+        }
+        if key.endswith("mean_delivery"):
+            # The least and the greatest planned load of the pairs, if they are known.
+            field["planned"] = loads
+        fields.append(field)
     return fields
 
 
@@ -103,7 +105,7 @@ def capacity_view(
     if len(variants) < 2 or not any(
         row is not None
         and row.capacity is not None
-        and "value" in row.capacity["capex"]
+        and any("value" in row.capacity[k] for k in ("capex", "limit", "delivery"))
         for _, point in points.values()
         for rows in point.values()
         for _, row in rows
