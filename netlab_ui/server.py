@@ -94,7 +94,12 @@ class Workspace(Protocol):
 def load_assets() -> Assets:
     """Load the flat, packaged application assets once at startup."""
     directory = files("netlab_ui").joinpath("static")
-    assets = {}
+    assets = {
+        "/netlab/quantity.json": (
+            "application/json",
+            files("netlab").joinpath("quantity.json").read_bytes(),
+        )
+    }
     for entry in directory.iterdir():
         name = entry.name
         suffix = PurePosixPath(name).suffix

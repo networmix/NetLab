@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readLink, writeLink } from "../../netlab_ui/static/link.js";
 import { curveDomain, limitText, niceStep, shareAt, typedLimit } from "../../netlab_ui/static/distribution.js";
-import { exactDecimal, nameText, quantityText } from "../../netlab_ui/static/quantity.js";
+import { exactDecimal, isLong, nameText, quantityText } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
@@ -17,6 +17,14 @@ test("a link gives back the state it was made from", () => {
 test("a session key, a broken link and a state that is not an object are not links", () => {
   for (const text of ["", `#${"k".repeat(43)}`, "#/study?%7B", "#/study?%zz", "#/study?%5B1%5D", "#/study?null", "#/Study/x"]) {
     assert.equal(readLink(text), null, text);
+  }
+});
+
+test("units of volume and long times agree with the text of an answer", () => {
+  assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "ms"]), "number", true), "12 Mb");
+  for (const [unit, threshold] of [["s", 600], ["ms", 600000]]) {
+    assert.equal(isLong({ unit, approx: threshold - 1 }), false);
+    assert.equal(isLong({ unit, approx: threshold }), true);
   }
 });
 

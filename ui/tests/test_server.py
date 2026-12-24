@@ -232,6 +232,14 @@ def test_asset_headers_and_fixed_paths(service):
     assert service.workspace.calls == []
 
 
+def test_quantity_module_reads_only_the_shared_display_units(service):
+    service.assets = server.load_assets()
+    status, headers, body = request(service, "GET", "/netlab/quantity.json")
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert body == files("netlab").joinpath("quantity.json").read_bytes()
+    assert request(service, "GET", "/netlab/views.py")[0] == 404
+
+
 def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service):
     service.assets = server.load_assets()
     nonces = []

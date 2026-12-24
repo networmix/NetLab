@@ -1,0 +1,4 @@
+{
+  "longTime": {"s": 600, "ms": 600000},
+  "millisecondVolume": {"Tb": "Gb", "Gb": "Mb", "Mb": "kb", "kb": "b"}
+}

@@ -1,6 +1,8 @@
 // Text of the numbers an answer carries. The answer decides the number, its unit and how it is shown;
 // this module only rounds and groups digits.
 
+import displayUnits from "../../netlab/quantity.json" with { type: "json" };
+
 const grouped = options => {
   const format = new Intl.NumberFormat("en-US", options);
   return value => format.format(value).replaceAll(",", "\u202f").replace("-", "\u2212");
@@ -27,13 +29,11 @@ function percent(quantity) {
   return share === 0 ? "0%" : `${hundredths(share)}%`;
 }
 
-const smaller = { Tb: "Gb", Gb: "Mb", Mb: "kb", kb: "b" };
-
 // A rate times a time is a volume: Gb/s and ms give Mb.
 export function unitText(unit) {
   if (!Array.isArray(unit)) return unit ?? "";
   const [rate, time] = unit, volume = rate.replace(/\/s$/, "");
-  return time === "s" ? volume : smaller[volume];
+  return time === "s" ? volume : displayUnits.millisecondVolume[volume];
 }
 
 export function quantityText(quantity, display = "number", showUnit = false) {
@@ -84,7 +84,7 @@ export const distinctTexts = (...quantities) => distinct(quantities, (quantity, 
 export const timeTexts = times => distinct(times, timeText);
 
 // Whether a time is written in days, hours, minutes and seconds.
-export const isLong = ({ approx, unit }) => approx >= (unit === "ms" ? 600_000 : 600);
+export const isLong = ({ approx, unit }) => approx >= displayUnits.longTime[unit];
 
 // A time as "3 d 1 h 30 min" from ten minutes on, or in its own unit, as in the text of an answer.
 export function timeText(quantity, digits) {

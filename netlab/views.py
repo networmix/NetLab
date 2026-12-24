@@ -6,8 +6,10 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, replace
 from decimal import Context, Decimal, Inexact
 from fractions import Fraction
+from importlib.resources import files as _files
 from itertools import chain, islice, pairwise
 from json import JSONEncoder
+from json import loads as _loads
 from math import inf, isfinite
 from pathlib import Path
 from re import fullmatch
@@ -104,9 +106,12 @@ def _number(value: Fraction) -> str:
     return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
 
 
+_DISPLAY = _loads(_files("netlab").joinpath("quantity.json").read_bytes())
+
+
 def _is_long(amount: Fraction, unit: str) -> bool:
     """Whether a time is written in days, hours, minutes and seconds."""
-    return amount >= (600_000 if unit == "ms" else 600)
+    return amount >= _DISPLAY["longTime"][unit]
 
 
 def _time_text(
@@ -2760,17 +2765,13 @@ def _horizon_text(horizon: Quantity) -> str:
     return _time_text(horizon.amount, str(horizon.unit))
 
 
-# A rate over a time in milliseconds is a volume in the next smaller unit.
-_SMALLER = {"Tb": "Gb", "Gb": "Mb", "Mb": "kb", "kb": "b"}
-
-
 def _unit_text(unit: _Unit) -> str:
     """Name a unit. A rate times a time is a volume: Gb/s and ms give Mb."""
     if not isinstance(unit, tuple):
         return str(unit)
     rate, time = unit
     volume = rate.removesuffix("/s")
-    return volume if time == "s" else _SMALLER[volume]
+    return volume if time == "s" else _DISPLAY["millisecondVolume"][volume]
 
 
 def _paired_amount(amount: Fraction | float, unit: _Unit) -> dict:

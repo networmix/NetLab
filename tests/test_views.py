@@ -875,3 +875,12 @@ def test_exact_values_and_strict_json():
         with pytest.raises(ValueError):
             json_value({"nested": invalid})
     assert json_value(2**64) == "18446744073709551616"
+
+
+def test_volume_and_long_time_units():
+    assert views._unit_text(("Gb/s", "ms")) == "Mb"
+    for unit, threshold in (("s", 600), ("ms", 600_000)):
+        assert (
+            views._time_text(Fraction(threshold - 1), unit) == f"{threshold - 1} {unit}"
+        )
+        assert views._time_text(Fraction(threshold), unit) == "10 min"
