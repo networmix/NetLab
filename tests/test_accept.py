@@ -88,7 +88,8 @@ def test_skipped_test_names_the_reason(tmp_path):
     assert status == "SKIP" and "no socket" in detail
 
 
-def test_snapshot_leaves_uncommitted_work_alone(tmp_path):
+@pytest.fixture
+def repository(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
 
@@ -101,6 +102,11 @@ def test_snapshot_leaves_uncommitted_work_alone(tmp_path):
         ).strip()
 
     git("init", "--quiet")
+    return source, git
+
+
+def test_snapshot_leaves_uncommitted_work_alone(tmp_path, repository):
+    source, git = repository
     tracked = source / "file"
     tracked.write_text("requested")
     git("add", "file")
@@ -151,3 +157,95 @@ def test_same_version_different_code_is_rejected(tmp_path, monkeypatch):
     local.write_bytes(b"other wheel")
     with pytest.raises(ValueError, match="whl differs"):
         check_imports.check(packages, "fixture", "fixture")
+
+
+def test_skip_during_collection_explains_the_missing_file(tmp_path):
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        '<testsuite><testcase name="test_module"><skipped message="collection skipped">'
+        "('test_module.py', 2, 'Skipped: missing Cairo')</skipped></testcase></testsuite>"
+    )
+    status, detail = accept.test_result(report)
+    assert status == "SKIP" and "missing Cairo" in detail
+
+
+@pytest.mark.parametrize("scenario", ["release", "local", "lint", "setup"])
+def test_verdict_names_the_checked_sources_and_failures(
+    tmp_path, repository, monkeypatch, capsys, scenario
+):
+    repo, git = repository
+    (repo / "dev").mkdir()
+    git("commit", "--allow-empty", "-qm", "dependency")
+    pin = git("rev-parse", "HEAD")
+    requirements = repo / "dev/requirements-ci.txt"
+    requirements.write_text(f"ngraph @ git+https://example.org/repo.git@{pin}\n")
+    git("add", "dev")
+    git("commit", "-qm", "NetLab")
+    commit = git("rev-parse", "HEAD")
+    requirements.write_text("uncommitted")
+    (repo / "new file").touch()
+    work = (repo if scenario == "release" else tmp_path) / "work"
+    args = ["accept.py", str(work)]
+    if scenario != "release":
+        args.extend(["--netgraph", str(repo), "HEAD" if scenario == "local" else pin])
+
+    def checks(work, version, rows):
+        if scenario == "setup":
+            raise RuntimeError("no space")
+        for stage, row in rows.items():
+            row.status = "FAIL" if scenario == "lint" and stage == "lint" else "PASS"
+            row.note = ""
+
+    monkeypatch.setattr(accept, "CHECKOUT", repo)
+    monkeypatch.setattr(accept, "VERSIONS", ("3.12",))
+    monkeypatch.setattr(accept, "check_version", checks)
+    monkeypatch.setattr(accept.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(sys, "argv", args)
+    assert accept.main() == int(scenario in ("lint", "setup"))
+    output = capsys.readouterr().out
+    summary = output.splitlines()[-1]
+    assert "2 uncommitted paths ignored" in output
+    assert "each-test-once" in output
+    assert "Linux" in output and "port3.py" in output
+    if scenario == "release":
+        assert summary.startswith("PASSED") and "release check" in summary
+    else:
+        assert "local commits" in summary and "ngraph" in summary
+        assert pin[:7] in summary and "CI" in summary
+        if scenario == "local":
+            assert summary.startswith("PASSED") and commit[:7] in summary
+            assert "run without" in summary
+        else:
+            assert summary.startswith("FAILED") and f"3.12 {scenario}" in summary
+            assert "matches CI" in summary
+    if scenario == "setup":
+        assert "setup failed" in output
+        assert "sources unavailable" not in output
+
+
+def test_core_must_load_the_extension_from_its_wheel(tmp_path, monkeypatch):
+    import netgraph_core
+
+    packages = tmp_path / "packages"
+    (packages / "wheels").mkdir(parents=True)
+    package = tmp_path / "netgraph_core/__init__.py"
+    package.parent.mkdir()
+    extension = tmp_path / "native.so"
+    package.touch()
+    extension.write_bytes(b"selected extension")
+    with ZipFile(packages / "wheels/netgraph_core-1-example.whl", "w") as archive:
+        for path in (package, extension):
+            archive.write(path, path.relative_to(tmp_path))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(
+        check_imports,
+        "distribution",
+        lambda _: SimpleNamespace(version="1", locate_file=lambda _: tmp_path),
+    )
+    monkeypatch.setattr(netgraph_core, "import_files", lambda: (package, extension))
+    assert check_imports.check(packages, "netgraph-core") == "netgraph-core=1"
+    foreign = tmp_path / "other.so"
+    foreign.write_bytes(extension.read_bytes())
+    monkeypatch.setattr(netgraph_core, "import_files", lambda: (package, foreign))
+    with pytest.raises(ValueError, match="other.so does not belong"):
+        check_imports.check(packages, "netgraph-core")

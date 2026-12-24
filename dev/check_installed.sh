@@ -96,6 +96,9 @@ case "$2" in
     "$python" -I "$checkout/dev/check_distributions.py" default "$packages/dist"
     install_built "$python" "${wheel[0]}[sim]"
     "$python" -I "$checkout/dev/check_distributions.py" sim "$packages/dist"
+    # Keep Twine and its dependencies out of both distribution checks above.
+    install_built "$python" twine
+    "$python" -m twine check --strict "$packages/dist"/*
     ;;
   metrics)
     # Only dev comes from the checkout, so netlab can come only from its wheel.

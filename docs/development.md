@@ -51,9 +51,12 @@ package index and Chromium downloads and permission to bind a loopback port.
 python3.13 -I dev/accept.py /tmp/netlab-check
 ```
 
-With no pins, pip resolves published dependencies within the package
-requirements. To try local commits, give each project its checkout and a
-revision. For example, to check the current Model and TopoGen, run
+Run without switches for the **release check**. Pip resolves published
+dependencies within the package requirements. A passing run ends with
+`PASSED | release check with published dependencies`.
+
+To try local commits, give each project its checkout and a revision.
+For example, to check the current Model and TopoGen, run
 
 ```bash
 python3.13 -I dev/accept.py /tmp/netlab-check \
@@ -61,20 +64,35 @@ python3.13 -I dev/accept.py /tmp/netlab-check \
 ```
 
 The other switches are `--netgraph`, `--sim` and `--core`, each with the same
-two arguments. Use a work directory outside the source trees. The command
-exports NetLab HEAD and the requested commits once, ignoring uncommitted
-changes. It prints a new directory under the work directory for the logs,
+two arguments. Each switch replaces a published dependency for this run.
+The last line gives `PASSED` or `FAILED`, the failed checks, and each local
+commit alongside the revision pinned in the exported NetLab commit's
+[CI requirements](../dev/requirements-ci.txt). A local wheel can have the
+same version as a published wheel and contain different code. A pass with
+local commits applies only to that combination. To verify the CI dependency
+choices before merging, pass all five pinned revisions using the switches
+above. A different or unknown pin leaves that combination unverified.
+Before releasing, run without switches and require a passing release check.
+
+Use a work directory outside the source trees. The command exports NetLab
+HEAD and the requested commits once. Each exported source row counts the uncommitted
+paths it ignored, including untracked files visible to Git.
+The command prints a new directory under the work directory for the logs,
 sources, wheels and environments. Keep it to investigate failures.
 
 Python versions run in sequence. Within one version up to five jobs run
 together. The three test parts include Cairo rendering and CLI interrupts.
 The UI tests use real ports. Each test process has a private terminal, even
-when the command runs in the background. Chromium runs on 3.12 as in CI.
+when the command runs in the background. After the installs without and with
+Sim, the wheel job runs `twine check --strict` on both archives.
+Chromium runs the repository smoke scenario on 3.12 as in CI. The command
+does not run the Linux CI environment or the separate Chromium scenario
+`port3.py`.
 The final table gives source commits, installed versions, elapsed seconds
 and the result of each check. `INDEX` describes the source of a dependency.
 A skipped test, a missing result, a failed check or an interruption makes
 the command fail. See `VERSION/STAGE.log` in the printed directory and
-`VERSION/complete.log` for missing, skipped or duplicate cases.
+`VERSION/each-test-once.log` for missing, skipped or duplicate cases.
 
 ## What CI runs
 

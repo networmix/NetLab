@@ -3,6 +3,7 @@
 import argparse
 import os
 import pty
+import re
 import shutil
 import signal
 import subprocess
@@ -35,7 +36,7 @@ STAGES = (
     "metrics",
     "ui",
     "browser",
-    "complete",
+    "each-test-once",
     "coverage",
 )
 interrupted = False
@@ -120,7 +121,13 @@ def test_result(report: Path) -> tuple[str, str]:
     cases = list(ElementTree.parse(report).iter("testcase"))
     if not cases:
         raise ValueError("empty test report")
-    skips = [s.get("message", "unknown") for c in cases for s in c.findall("skipped")]
+    skips = []
+    for case in cases:
+        for skip in case.findall("skipped"):
+            reason = skip.get("message")
+            if not reason or reason == "collection skipped":
+                reason = skip.text or reason
+            skips.append(reason or "unknown")
     failures = sum(
         c.find("error") is not None or c.find("failure") is not None for c in cases
     )
@@ -153,6 +160,50 @@ def snapshot(repo: Path, revision: str, target: Path, env: dict[str, str]) -> st
     subprocess.run(["tar", "-xf", str(archive)], cwd=target, env=env, check=True)
     archive.unlink()
     return commit
+
+
+def uncommitted(repo: Path, env: dict[str, str]) -> int:
+    # NUL-delimited paths include embedded newlines. Count both paths of a rename.
+    return subprocess.check_output(
+        [
+            "git",
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ],
+        cwd=repo,
+        env=env,
+    ).count(b"\0")
+
+
+def scope(repo: Path, local: dict[str, str | None]) -> str:
+    if not local:
+        return "release check with published dependencies"
+    # Compare against the exported NetLab commit, even if the checkout has edits.
+    requirements = repo / "dev/requirements-ci.txt"
+    pins = {}
+    if requirements.is_file():
+        for line in requirements.read_text().splitlines():
+            match = re.fullmatch(r"(\S+)\s+@\s+git\+\S+@([0-9a-f]{40})", line.strip())
+            if match:
+                pins[match[1]] = match[2]
+    choices = []
+    for name, commit in local.items():
+        pin = pins.get(name)
+        comparison = f"CI pins {pin[:7]}" if pin else "CI pin unknown"
+        if commit and commit == pin:
+            comparison = "matches CI"
+        choices.append(
+            f"{name} {commit[:7] if commit else 'unavailable'} ({comparison})"
+        )
+    return (
+        "local commits "
+        + ", ".join(choices)
+        + ". For a release check, run without local commits."
+    )
 
 
 def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
@@ -211,7 +262,7 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
                     "--cov-report=",
                     *files,
                 ]
-            elif stage == "complete":
+            elif stage == "each-test-once":
                 command = [
                     python,
                     "dev/suite_parts.py",
@@ -255,7 +306,7 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
                 not in log.read_text().splitlines()
             ):
                 raise ValueError("browser did not finish")
-            elif stage in ("imports", "complete"):
+            elif stage in ("imports", "each-test-once"):
                 row.note = log.read_text().strip().splitlines()[-1]
         except subprocess.CalledProcessError as error:
             code = error.returncode
@@ -291,7 +342,7 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
                 break
         else:
             list(pool.map(check, [*PARTS, "ui", "collect", "lint", "metrics"]))
-            list(pool.map(check, ["complete", "coverage"]))
+            list(pool.map(check, ["each-test-once", "coverage"]))
         for future in independent:
             future.result()
 
@@ -314,11 +365,13 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     sources = {"netlab": Row()}
     selected = {"netlab": (CHECKOUT, "HEAD")}
+    local: dict[str, str | None] = {}
     for flag, name in PROJECTS.items():
         pin = getattr(args, flag)
         if pin:
             selected[name] = (Path(pin[0]), pin[1])
             sources[name] = Row(note=pin[1])
+            local[name] = None
         else:
             sources[name] = Row("INDEX", "published within dependency bounds")
     matrix = {
@@ -329,8 +382,13 @@ def main() -> int:
         row = sources[name]
         start = time.monotonic()
         try:
-            row.note = snapshot(repo, ref, root / name, environment())
+            env = environment()
+            ignored = uncommitted(repo, env)
+            commit = snapshot(repo, ref, root / name, env)
+            row.note = f"{commit}, {ignored} uncommitted paths ignored"
             row.status = "PASS"
+            if name in local:
+                local[name] = commit
         except Exception as error:
             row.status, row.note = "FAIL", f"{ref}: {error}"
         row.seconds = time.monotonic() - start
@@ -352,21 +410,34 @@ def main() -> int:
                 check_version(work, version, rows)
             except Exception as error:
                 rows["setup"] = Row("FAIL", str(error))
+                for row in rows.values():
+                    if row.status == "NOT RUN":
+                        row.note = "setup failed"
     print("Python  Check            Status    Seconds  Detail")
-    failed = interrupted
+    failures = []
+    unrun = []
     for label, group in [("source", sources), *matrix.items()]:
         for name, row in group.items():
             if row.status != "PASS" and not (
                 label == "source" and row.status == "INDEX"
             ):
-                failed = True
+                if row.status == "NOT RUN":
+                    unrun.append(f"{label} {name}")
+                else:
+                    failures.append(f"{label} {name}")
             if interrupted and row.status == "NOT RUN":
                 row.note = "interrupted"
             note = " ".join(row.note.splitlines())
             print(
                 f"{label:7} {name:16} {row.status:8} {row.seconds:8.2f}  {note}".rstrip()
             )
-    return 130 if interrupted else int(failed)
+    print("Not checked: Linux CI and the second Chromium scenario (port3.py).")
+    if interrupted:
+        failures.insert(0, "interrupted")
+    failures = failures or unrun
+    verdict = "FAILED: " + ", ".join(failures) if failures else "PASSED"
+    print(f"{verdict} | {scope(root / 'netlab', local)}")
+    return 130 if interrupted else int(bool(failures))
 
 
 if __name__ == "__main__":

@@ -22,8 +22,15 @@ def check(packages: Path, name: str, *modules: str) -> str:
         raise ValueError(f"{name} installed outside the environment at {root}")
     with ZipFile(wheel) as archive:
         members = set(archive.namelist())
-        for module in modules:
-            path = Path(str(import_module(module).__file__)).resolve()
+        if name == "netgraph-core":
+            import netgraph_core
+
+            package, extension = netgraph_core.import_files()
+            paths = [package, extension]
+        else:
+            paths = [Path(str(import_module(module).__file__)) for module in modules]
+        for path in paths:
+            path = path.resolve()
             if path.relative_to(root).as_posix() not in members:
                 raise ValueError(f"{path} does not belong to {wheel}")
         # A same-version installation can have the right __init__ and wrong code.
@@ -42,5 +49,5 @@ if __name__ == "__main__":
         check(packages, "netlab-topogen", "netlab_topogen"),
         check(packages, "ngraph", "ngraph"),
         check(packages, "netlab-sim", "netlab_sim", "netlab_sim.frontend"),
-        check(packages, "netgraph-core", "netgraph_core", "_netgraph_core"),
+        check(packages, "netgraph-core"),
     )
