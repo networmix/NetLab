@@ -305,14 +305,20 @@ def test_case_sentence_rounds_without_changing_loss_amounts():
 
     offered = 462154 * 32
     lost = 849277
-    healthy = {"demand": "d", "offered_units": offered, "delivered_units": offered}
+    healthy = {
+        "demand": "d",
+        "offered_units": offered,
+        "delivered_units": offered,
+        "lost_path_units": 0,
+        "lost_capacity_units": 0,
+    }
     affected = {
         **healthy,
         "delivered_units": offered - lost,
         "lost_capacity_units": lost,
     }
     statement, _, _ = _static_losses(
-        {"q": "1/32", "rate_unit": "Gb/s"},
+        {"q": "1/32", "rate_unit": "Gb/s", "result": {"kind": "placement"}},
         {
             "state": [],
             "drained": {"hard": {}, "soft": {}},

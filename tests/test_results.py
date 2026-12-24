@@ -546,7 +546,7 @@ def test_recorded_failure_is_distinct_from_a_measured_zero(tmp_path):
     wire = cases_of(record, "static")
     # A worker can report this typed solver failure in place of its measurements.
     # Begin with a real record and keep the case and population facts unchanged.
-    keep = ("index", "down", "drop", "circuits", "causes", "chance")
+    keep = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
     wire[1] = {field: wire[1][field] for field in keep}
     wire[1]["failed"] = {
         "kind": "reaction",

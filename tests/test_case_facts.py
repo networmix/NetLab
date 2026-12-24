@@ -265,7 +265,7 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
     record = json.loads(job.output.read_text())
     (question,) = record["questions"]
     wire = cases_of(record, "static")
-    kept = ("index", "down", "drop", "circuits", "causes", "chance")
+    kept = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
     wire[1] = {
         **{field: wire[1][field] for field in kept},
         "failed": {
