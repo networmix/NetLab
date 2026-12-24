@@ -210,10 +210,8 @@ def _digest(path: Path) -> str | None:
         return None  # Reading the record names the reason.
 
 
-def _checked(
-    path: Path, stored: Callable[[str], dict | None], make: Callable[[Run, str], dict]
-) -> dict:
-    """Return what is stored for the bytes of a file, or check them and make it.
+def _checked(path: Path, make: Callable[[Run, str], dict]) -> dict:
+    """Read and check a record in full, and make an entry for the hash of its bytes.
 
     The file is read once. Its name can lead to another file a moment later, so
     the hash of an entry has to belong to the very bytes that were checked.
@@ -222,8 +220,6 @@ def _checked(
 
     data = path.read_bytes()
     file_sha256 = sha256(data).hexdigest()
-    if (entry := stored(file_sha256)) is not None:
-        return entry
     record = _read_record(path, data)
     del data  # Building the model needs the memory.
     with _located(str(path)):
@@ -238,7 +234,6 @@ def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:
 
 
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
-    """Summarize a record. Unless its summary is stored, read and check it in full."""
     from ._screen_loads import recorded_loads
     from .views import screen_summary
 
@@ -248,7 +243,7 @@ def _summary(path: Path, report: Mapping[str, Any]) -> dict:
         write_part("loads", file_sha256, summary["revision"], recorded_loads(run))
         return summary
 
-    return _checked(path, lambda file: read_summary(file, report), make)
+    return _checked(path, make)
 
 
 def _stored_part(path: Path, part: str, summary: Mapping[str, Any]) -> dict | None:
@@ -276,7 +271,7 @@ def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
         write_part(part, file_sha256, revision, value)
         return value
 
-    return _checked(path, lambda file: read_part(part, file, revision), make)
+    return _checked(path, make)
 
 
 def _each(
@@ -285,10 +280,11 @@ def _each(
     tasks: Sequence[tuple[Any, ...]],
     processes: int,
 ) -> Iterator[dict]:
-    """Yield results in order. Extra processes read only what is not stored."""
+    """Yield results in order. Only what is not stored is read in full."""
     if processes == 1:
         for task in tasks:
-            yield read(*task)
+            result = stored(*task)
+            yield read(*task) if result is None else result
         return
     found = [stored(*task) for task in tasks]
     missing = found.count(None)
