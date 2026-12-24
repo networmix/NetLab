@@ -28,12 +28,12 @@ def target_text(target: Any) -> str:
     """Name an element, such as ``S[1]``, ``ab from A`` or ``ab between A and B``."""
     if not isinstance(target, Mapping):
         return str(target)
-    (_, name), *details = target.items()
-    parts = [
-        f"between {' and '.join(value)}" if key == "ends" else f"{key} {value}"
-        for key, value in details
-    ]
-    return " ".join([str(name), *parts])
+    parts = [str(target["link"])]
+    if "from" in target:
+        parts.append(f"from {target['from']}")
+    if "ends" in target:
+        parts.append(f"between {' and '.join(target['ends'])}")
+    return " ".join(parts)
 
 
 def names_text(names: Sequence[str]) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._screen_data import Object
 from ._screen_study import _quantity
-from ._time_work import field_value
+from ._time_work import field_value, member_key
 from ._view_summary import _element_text, _instant_text, tunnel_texts
 from ._view_work import (
     affected_count,
@@ -413,8 +414,8 @@ def _affected_rows(
     )
     joined = []
     for kind, target in course.affected_targets[:_ROWS]:
-        name = target_text(target)
-        lines = {key[0]: bars for key, bars in rows.items() if key[1:] == (kind, name)}
+        name, item = target_text(target), (kind, member_key(target))
+        lines = {key[0]: bars for key, bars in rows.items() if key[1:] == item}
         bars = {
             (b["kind"], b["period"], b["text"]): b
             for plan, line in lines.items()
@@ -477,7 +478,7 @@ def time_tracks(
     policies: dict[tuple[str, str], str] = {}
     for group in run.health or ():
         if bars := _group_bars(group, action):
-            key = group.kind, target_text(group.target)
+            key = group.kind, member_key(group.target)
             health.setdefault(key, []).extend(bars)
             policies.setdefault(key, group.policy)
     # An element that several plans work on has a line under each of them.
@@ -485,7 +486,7 @@ def time_tracks(
     worked = set()
     for task in run.tasks or ():
         if bars := _task_bars(task, action):
-            key = task.kind, target_text(task.target)
+            key = task.kind, member_key(task.target)
             rows[task.plan, key[0], key[1]] = [*health.get(key, ()), *bars]
             worked.add(key)
     for key, bars in health.items():
@@ -533,7 +534,8 @@ def time_tracks(
         segments.append((reached, end, True))
     unit = run.time_unit
     named = [
-        dict(name=name, group=group, bars=bars) for (group, _, name), bars in ordered
+        dict(name=target_text(json.loads(target)), group=group, bars=bars)
+        for (group, _, target), bars in ordered
     ]
     return dict(
         campaigns=[
