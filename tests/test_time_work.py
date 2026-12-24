@@ -156,8 +156,8 @@ def test_two_equal_starts_name_the_members_in_dispute():
 def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     # S[3] drops traffic from 100 on. One more failure then leaves 10 for 18 beside
     # a drained S[1], so S[1] returns before it goes down at 300. S[3] may start:
-    # its drain takes traffic off the spine that drops it, and its end changes
-    # nothing against a run without it. Lost: 6 of 18 on [100, 300).
+    # Sim asks no gate about a target that has failed already. Its drain takes the
+    # traffic off the spine that drops it. Lost: 6 of 18 on [100, 300).
     model = yaml.safe_load(ROLLOUT.read_text())
     del model["health"]
     model["questions"]["nights"].update(
