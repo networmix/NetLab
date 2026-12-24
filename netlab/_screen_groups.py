@@ -156,24 +156,6 @@ def combination_groups(row: Observation, indices: tuple[int, ...]) -> dict[str, 
     return {object_key(row.causes[i]): row.causes[i] for i in indices}
 
 
-def attribution_weights(
-    row: Observation,
-) -> tuple[tuple[tuple[int, ...], Fraction], ...] | None:
-    if row.cause_weights is not None:
-        return row.cause_weights
-    if row.healthy and not row.causes:
-        return (((), row.weight),)
-    # A legacy answer lists the union of causes in each case. With one draw
-    # that union is exact. A non-healthy case with just one group can only
-    # contain nonempty combinations from that group.
-    if row.causes and (
-        (row.weight_kind == "occurrences" and row.weight == 1)
-        or (not row.healthy and len(set(row.group_keys)) == 1)
-    ):
-        return ((tuple(range(len(row.causes))), row.weight),)
-    return None
-
-
 def member_length(members: Object) -> Fraction | None:
     lengths = [member["length_km"] for member in members.values()]
     if not lengths or None in lengths:

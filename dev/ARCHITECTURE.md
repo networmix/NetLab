@@ -143,9 +143,7 @@ reads the pool sizes and take counts from the sampler's resolved inputs.
 It refuses a law whose produced policy does not match the model.
 Use `ModelJob.metrics` to name the metric versions a report requests.
 For each answered question, `observation.document` is the
-`netlab-answers/2` document that NetLab-Model projects for that one answer.
-A time answer that holds link loads is `netlab-answers/4`. Records with
-`netlab-answers/3` documents from earlier NetLab-Model releases still open.
+`netlab-answers/7` document that NetLab-Model projects for that one answer.
 Each includes the model view digest and the versions of NetLab-Model and
 the engines that answered. A bounded placement includes the verdict and
 violations. A maximum-scale case includes its scale, search bound, stop
@@ -175,8 +173,7 @@ pricing fields, and `equipment_totals` prices the recorded model when read.
 A row submitted with `ModelJob.max_rows` keeps it in `settings.max_rows`.
 Opening a record builds its effective model under that limit, or under
 NetLab-Model's default when the record has none. A plan row keeps the
-limit in the same way. An earlier client cannot open a record that has
-this field. The limit takes part in the reuse key, as the other settings do.
+limit in the same way. The limit takes part in the reuse key, as the other settings do.
 
 With `Outputs(reference_cost=True)`, each computed placement keeps
 NetGraph's `reference_cost` in `observation.reference_cost`: per placement
@@ -196,7 +193,7 @@ including the checked Model answer and its optional diagnostics.
 
 Job, build, step and question durations and timeouts use wall-clock seconds,
 independent of the model's time unit. The record check first
-requires the record's current form: the `netlab-run/5` or `netlab-run/6`
+requires the record's current form: the `netlab-run/7`
 schema and a run status, then `duration` on the row, its build and each
 question, and `settings.timeout` on the row and `timeout` on its build. Each
 is a number of seconds or `null`. NetLab records `duration` for the steps it runs. The
@@ -217,10 +214,9 @@ content digest and view options. Jobs always execute when submitted.
 
 ### Link loads in a record
 
-Sealing a record chooses its schema. A record with a load series in any
-answer is `netlab-run/6` and keeps the selection in
-`settings.time_outputs.loads`. Every other record is `netlab-run/5`, and
-a row that asked for loads and captured no series keeps the selection in `provenance.loads.selection`. Reading requires the current schema.
+Every request for load series stays in `settings.time_outputs.loads`,
+including when the job times out, is refused or exceeds a size limit.
+When every requested series exceeds the limit, the record cannot be reused.
 
 `provenance.loads.questions` holds NetLab-Sim's size-limit diagnostic for
 each question that exceeded the limit, tied to its answer by

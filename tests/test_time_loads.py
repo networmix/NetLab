@@ -78,7 +78,7 @@ def test_live_and_recorded_loads_agree_without_netlab_sim(tmp_path, monkeypatch)
     reopened = read_run(tmp_path / "run.json")
     monkeypatch.undo()
 
-    assert record["schema"] == "netlab-run/6"
+    assert record["schema"] == "netlab-run/7"
     assert record["settings"]["time_outputs"]["loads"] is True
     assert "loads" not in record["provenance"]
     assert "size limit" not in record.get("reuse_refusal", "")
@@ -146,7 +146,7 @@ def test_stopped_run_reports_its_boundary(tmp_path, monkeypatch):
             ),
         )
         _, sealed, record = published(tmp_path / f"{budget}.json", ("A-C",))
-        assert record["schema"] == "netlab-run/6"
+        assert record["schema"] == "netlab-run/7"
         timed = cut_run(sealed)
         assert (timed.status, timed.covered[1].amount) == ("budget_exceeded", covered)
         outside = timed.loads.at(*AC, covered)
@@ -201,21 +201,19 @@ def test_unanswered_selection_stays_in_the_record(tmp_path):
     assert batch["late"].status == "timeout" and batch["broken"].status == "refused"
     for job in (typo, late, broken):
         record = json.loads(job.output.read_text())
-        assert record["schema"] == "netlab-run/5"
+        assert record["schema"] == "netlab-run/7"
+        selection = job.time_outputs.loads
         assert record["settings"]["time_outputs"] == {
             "delivery": False,
             "tables_at": [],
+            "loads": True if selection is True else list(selection),
         }
-        selection = job.time_outputs.loads
-        assert record["provenance"]["loads"] == {
-            "selection": True if selection is True else list(selection),
-            "questions": {},
-        }
+        assert "loads" not in record.get("provenance", {})
         reopened = read_run(job.output)
         assert reopened.time_outputs == job.time_outputs
         assert (
             views.run_view(reopened, detail=True)["settings"]["time_outputs"]["loads"]
-            == (record["provenance"]["loads"]["selection"])
+            == record["settings"]["time_outputs"]["loads"]
         )
         check_row(job, reopened)
     with pytest.raises(ValueError, match="other settings"):
@@ -278,15 +276,15 @@ def test_size_limit_replaces_loads_and_keeps_the_rest(
     limited(monkeypatch, limit)
     job, sealed, record = published(tmp_path / "limited.json", ("A-C",))
     live = run(nm.read_model(MODEL), workers=1, time_outputs=job.time_outputs)
-    assert record["schema"] == "netlab-run/5"
-    assert "loads" not in record["settings"]["time_outputs"]
+    assert record["schema"] == "netlab-run/7"
+    assert record["settings"]["time_outputs"]["loads"] == ["A-C"]
     assert record["reuse_key"] is None
     assert "load series exceeded their size limit" in record["reuse_refusal"]
     (timed,) = [item for item in record["questions"] if item["name"] == "timed"]
     (same,) = [item for item in before["questions"] if item["name"] == "timed"]
     assert timed["observation"] == same["observation"]
     found = record["provenance"]["loads"]
-    assert found["selection"] == ["A-C"]
+    assert set(found) == {"questions"}
     diagnostic = found["questions"]["timed"]
     assert diagnostic["answer_sha256"] == timed["expected"]["answer_sha256"]
     assert ("case" in diagnostic["context"]) == in_run
@@ -359,9 +357,8 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
     document["failures"]["other"] = {"links": "A-C"}
     limited(monkeypatch, 700)
     job, sealed, record = published(tmp_path / "mixed.json", ("A-C",), model=document)
-    assert record["schema"] == "netlab-run/6"
+    assert record["schema"] == "netlab-run/7"
     assert record["settings"]["time_outputs"]["loads"] == ["A-C"]
-    assert record["provenance"]["loads"]["selection"] == ["A-C"]
     assert set(record["provenance"]["loads"]["questions"]) == {"whole"}
     assert "exceeded" not in record.get("reuse_refusal", "")
     forms = {
@@ -369,9 +366,9 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
         for item in record["questions"]
     }
     assert forms == {
-        "static": "netlab-answers/6",
-        "timed": "netlab-answers/4",
-        "whole": "netlab-answers/2",
+        "static": "netlab-answers/7",
+        "timed": "netlab-answers/7",
+        "whole": "netlab-answers/7",
     }
     reopened = read_run(job.output)
     assert cut_run(reopened).loads.at(*AC, 50).value == gbps(10)
@@ -406,25 +403,14 @@ def drop_link(record):
         ]
 
 
-def test_a_record_with_version_3_answers_keeps_its_readings(tmp_path):
-    _, sealed, record = published(tmp_path / "new.json", True)
-    for question in record["questions"]:
-        if question["name"] == "timed":
-            question["observation"]["document"]["schema"] = "netlab-answers/3"
-    for row in series(record)["runs"]:
-        del row["loads"][0]["loss"]
-    seal_answer(record)
-    older, newer = (
-        cut_run(result) for result in (reopen(tmp_path / "old.json", record), sealed)
-    )
-    assert older.loads.directions == newer.loads.directions
-    assert older.lost == newer.lost == Quantity(Fraction(250), ("Gb/s", "ms"))
-
-
 CHANGES = {
-    "old version": (
-        lambda r: r.update(schema="netlab-run/5"),
-        r"loads does not belong in a netlab-run/5 record",
+    "wrong version": (
+        lambda r: r.update(schema="netlab-run/6"),
+        r"netlab-run/7 record, got 'netlab-run/6'. Rerun",
+    ),
+    "missing loss": (
+        lambda r: series(r)["runs"][0]["loads"][0].pop("loss"),
+        "loss",
     ),
     "smaller selection": (
         lambda r: r["settings"]["time_outputs"].update(loads=["A-C"]),
@@ -432,7 +418,7 @@ CHANGES = {
     ),
     "no selection": (
         lambda r: r["settings"]["time_outputs"].pop("loads"),
-        r"loads is required in a netlab-run/6 record",
+        "does not match the selected loads",
     ),
     "written off": (
         lambda r: r["settings"]["time_outputs"].update(loads=False),
@@ -465,24 +451,18 @@ CHANGES = {
     ),
     "unread diagnostic": (
         lambda r: r["provenance"].update(loads={"selection": True, "questions": {}}),
-        r"provenance\.loads does not match",
+        "must give only nonempty questions",
     ),
     "diagnostic beside series": (
-        lambda r: r["provenance"].update(
-            loads={"selection": True, "questions": {"timed": {}}}
-        ),
+        lambda r: r["provenance"].update(loads={"questions": {"timed": {}}}),
         "gives a size limit beside load series",
     ),
     "empty diagnostic beside series": (
-        lambda r: r["provenance"].update(
-            loads={"selection": True, "questions": {"timed": None}}
-        ),
+        lambda r: r["provenance"].update(loads={"questions": {"timed": None}}),
         "gives a size limit beside load series",
     ),
     "diagnostic for a static question": (
-        lambda r: r["provenance"].update(
-            loads={"selection": True, "questions": {"static": {}}}
-        ),
+        lambda r: r["provenance"].update(loads={"questions": {"static": {}}}),
         "names a question without a time answer",
     ),
 }
@@ -506,10 +486,13 @@ def test_changed_load_evidence_is_refused(complete, tmp_path, name):
 
 
 LIMIT_CHANGES = {
-    "selection lost": (lambda r: r["provenance"].pop("loads"), None),
+    "missing diagnostic": (
+        lambda r: r["provenance"].pop("loads"),
+        "does not match the selected loads",
+    ),
     "limit lost": (
         lambda r: r["provenance"]["loads"]["questions"].clear(),
-        "does not match the selected loads",
+        "must give only nonempty questions",
     ),
     "reuse allowed": (lambda r: r.pop("reuse_refusal"), "requires reuse_refusal"),
     "another reason": (
@@ -543,12 +526,12 @@ LIMIT_CHANGES = {
         "load size limit value",
     ),
     "unknown link": (
-        lambda r: r["provenance"]["loads"].update(selection=["A-X"]),
+        lambda r: r["settings"]["time_outputs"].update(loads=["A-X"]),
         "no wire has the link address 'A-X'",
     ),
-    "newer version": (
-        lambda r: r.update(schema="netlab-run/6"),
-        "is required in a netlab-run/6 record",
+    "no selection": (
+        lambda r: r["settings"]["time_outputs"].pop("loads"),
+        "requires settings.time_outputs.loads",
     ),
 }
 
@@ -566,11 +549,6 @@ def test_changed_size_limit_is_refused(overflowed, tmp_path, name):
     change, message = LIMIT_CHANGES[name]
     record = deepcopy(overflowed)
     change(record)
-    if message is None:
-        # Without its section the record is one that never asked for loads.
-        opened = reopen(tmp_path / "changed.json", record)
-        assert cut_run(opened).loads.status == "not_requested"
-        return
     with pytest.raises(ValueError, match=message):
         reopen(tmp_path / "changed.json", record)
 

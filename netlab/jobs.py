@@ -47,6 +47,7 @@ from .run_record import (
     _CheckedModel,
     _content_digest,
     _digest,
+    _has_load_series,
     _row_limit,
     _same_typed,
     _seal_record,
@@ -169,7 +170,6 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
         _time_settings,
     )
 
-    # Sealing moves a load selection that these settings cannot hold.
     time = _time_settings(_normalize_time_outputs(job.time_outputs))
     return {
         "row": job.row,
@@ -472,7 +472,7 @@ def _run_job(
     try:
         from netlab_model import model_cost, view_digest
 
-        from .results import _normalize_static_outputs, _written_loads
+        from .results import _normalize_static_outputs
 
         if checked is None:
             model, document, source_files = _prepare_model(job)
@@ -606,11 +606,7 @@ def _run_job(
             # stays the versions the row was run for.
             provenance["time_metrics_version"] = TIME_METRICS_VERSION
         if limits:
-            assert run.time_outputs is not None
-            provenance["loads"] = {
-                "selection": _written_loads(run.time_outputs.loads),
-                "questions": limits,
-            }
+            provenance["loads"] = {"questions": limits}
     except Exception as error:
         provenance.pop("time_captures", None)
         provenance.pop("time_metrics_version", None)
@@ -621,8 +617,11 @@ def _run_job(
         )
         record["issues"] = _located_issues(record["issues"], names)
         return {**record, "provenance": provenance}
+    record = _record(job, "completed", duration=perf_counter() - start)
+    if limits and not _has_load_series(questions):
+        record["reuse_refusal"] = "load series exceeded their size limit"
     return {
-        **_record(job, "completed", duration=perf_counter() - start),
+        **record,
         "questions": questions,
         "requested_questions": requested,
         "provenance": provenance,

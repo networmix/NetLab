@@ -108,11 +108,8 @@ def test_unknown_places_are_not_zero():
     assert (row.side, row.place, row.volume) == ("out", ("B-D", "B", "D"), 250)
     (loads,) = timed._row["loads"]
     short = loads | {"loss": [loads["loss"][0] | {"intervals": [[0, 48, 5]]}]}
-    # Answers of version 3 have no loss key. Later ones write null.
-    older = {key: value for key, value in loads.items() if key != "loss"}
     unrecorded = loads | {"loss": None}
     for changed, text in (
-        (older, "places unknown: the answer does not give them"),
         (unrecorded, "places unknown: the answer does not give them"),
         (short, "places unknown: they add up to 240 Mb"),
     ):

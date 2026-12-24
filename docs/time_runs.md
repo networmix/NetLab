@@ -179,8 +179,7 @@ changes of the traffic. In a run with many demands and changes, for example a
 full mesh whose rates change every hour, it can take most of the file.
 
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
-`None` when the places are unknown, including in records whose answers are
-`netlab-answers/3` or say `"loss": null`. An empty tuple is a measured zero.
+`None` when the places are unknown, recorded as `"loss": null`. An empty tuple is a measured zero.
 With a tuple of links in `loads`, the `out` and `in` rows cover only those
 links, so their sum can be below `run.lost`.
 
@@ -250,9 +249,9 @@ When there is no reading, `status` says why:
 | `size_limit` | The loads of the question outgrew NetLab-Sim's limit, so none were kept. `loads.limit` has the limit. The question's other results stay. |
 | `unknown` | The source does not say, as with an answers document read on its own. |
 
-`ModelJob.time_outputs` takes the same selection. A record that holds loads
-has the schema `netlab-run/6`. Other records use `netlab-run/5`.
-NetLab requires the current schema when opening a saved record.
+`ModelJob.time_outputs` takes the same selection. Records use `netlab-run/7`.
+The selection stays in `settings.time_outputs.loads` even if the question
+is refused or exceeds the size limit. Rerun jobs saved in another format.
 
 ## Maintenance gates
 

@@ -193,10 +193,9 @@ def _facts(value: Any) -> Any:
     return value
 
 
-def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] | None:
+def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...]:
     """Read each combination of a static case's causes, by position, and its weight."""
-    if (rows := case.get("cause_weights")) is None:
-        return None
+    rows = case["cause_weights"]
     return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
 
 
@@ -689,7 +688,7 @@ class Case:
     @property
     def cause_weights(
         self,
-    ) -> tuple[tuple[tuple[_Data, ...], Fraction | int], ...] | None:
+    ) -> tuple[tuple[tuple[_Data, ...], Fraction | int], ...]:
         """Each set of causes that happened together, with its exact weight.
 
         The weights read as `weight` does and add up to it: probabilities, or
@@ -697,8 +696,7 @@ class Case:
         `causes_known` before assigning its weight to no failure. A replayed
         table may have links down without recording why.
         """
-        if (weights := _cause_weights(self._case)) is None:
-            return None
+        weights = _cause_weights(self._case)
         causes = self._case["causes"]
         drawn = self.weight_kind == "occurrences"
         return tuple(
@@ -1355,7 +1353,7 @@ class TimeLoads:
         """
         if self.status != "observed":
             return None
-        rows = self._row["loads"][0].get("loss")
+        rows = self._row["loads"][0]["loss"]
         if rows is None:
             return None
         run, keys = self._row["run"], tuple(self._source.positions)

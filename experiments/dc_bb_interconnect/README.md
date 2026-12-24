@@ -11,7 +11,7 @@ From the root of a NetLab checkout, run
 experiment's renderer. SVG uses NetworkX for layout. Install native Cairo for PNG.
 Save the example as a Python script and run it from the checkout root,
 where the `experiments` package is available. The jobs publish two
-`netlab-run/3` records. The report reopens and checks the published runs.
+`netlab-run/7` records. The report reopens and checks the published runs.
 It shows each variant's secondary-wire capacity and draws one SVG of the
 shared topology without solving again. Repeating the example replaces its two
 records in `build/dc-bb-study`. Use a fresh directory to keep an earlier run.

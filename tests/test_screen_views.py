@@ -527,7 +527,7 @@ def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
         assert len(list(csv.reader(StringIO(csv_text)))) == 1
 
 
-def test_legacy_combination_can_hide_exposure_outside_the_selected_failures(tmp_path):
+def test_exposure_counts_only_combinations_with_the_selected_failure(tmp_path):
     doc = yaml.safe_load(STATIC)
     doc.pop("study")
     doc["network"] = {
@@ -550,38 +550,17 @@ def test_legacy_combination_can_hide_exposure_outside_the_selected_failures(tmp_
         },
     }
     doc["questions"]["placed"]["failures"] = ["mix"]
-    job = ModelJob("legacy", doc, tmp_path / "legacy.run.json", workers=1)
+    job = ModelJob("combined", doc, tmp_path / "combined.run.json", workers=1)
     run = _publish(job, _run_job(job))
     assert run.status == "completed", run.issues
     study = ScreenStudy.from_runs([run])
     query = dict(
         selection={"question": "placed", "study": "mix"},
-        focus={"variant": "legacy", "kinds": ["F"]},
+        focus={"variant": "combined", "kinds": ["F"]},
     )
     (known,) = study_view(study, **query)["participants"]["rows"]
     assert known["exposed"]["exact"] == "1/2"
     assert known["past_share"]["exact"] == "1/3"
-    (record,) = study.rows
-    legacy = ScreenStudy.from_rows(
-        [
-            replace(
-                record,
-                observations=tuple(
-                    replace(row, cause_weights=None) for row in record.observations
-                ),
-            )
-        ]
-    )
-    (unknown,) = study_view(legacy, **query)["participants"]["rows"]
-    assert known["past"] == unknown["past"]
-    assert unknown["exposed_query"] is None
-    for cell in (
-        unknown["exposed"],
-        unknown["shares"]["exposed"],
-        unknown["past_share"],
-    ):
-        assert cell["reason"] == "cause-weights-unpublished"
-        assert "exact" not in cell
 
 
 def test_study_checks_coordinate_points_before_aggregating_runs_and_summaries(tmp_path):
@@ -1753,7 +1732,7 @@ def test_case_cause_statement(indices, expected):
         assert all(item["weight"] is None for item in statement["causes"])
 
 
-def test_case_cause_statement_names_a_single_legacy_cause():
+def test_case_cause_statement_names_a_single_timed_cause():
     assert _cause_statement(["North down"], ["a"], None) == {
         "cause_text": "North down",
         "causes": [{"text": "North down", "addresses": [["a"]], "weight": None}],

@@ -16,6 +16,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import netlab_model as nm
+import pytest
 import yaml
 
 from netlab import ModelJob, read_run, run, run_jobs
@@ -221,18 +222,13 @@ def test_an_answer_without_weights_does_not_say_that_nothing_failed(tmp_path):
     )
     run_jobs((job,))
     record = json.loads(job.output.read_text())
-    # Answers older than version 6 have neither the weights nor the selected loads.
     for case in cases_of(record, "fit"):
         del case["cause_weights"]
-        case.pop("selected_loads", None)
     (question,) = record["questions"]
     document = question["observation"]["document"]
-    document["schema"] = "netlab-answers/2"
     question["expected"]["answer_sha256"] = fingerprint(document)
-    for result in (_publish(job, record), read_run(job.output)):
-        healthy, cut = result["fit"].cases
-        assert healthy.causes == () and healthy.cause_weights is None
-        assert cut.causes and cut.cause_weights is None
+    with pytest.raises(ValueError, match="cause_weights"):
+        _publish(job, record)
 
 
 def test_the_causes_of_a_combination_are_detached():

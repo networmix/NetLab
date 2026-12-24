@@ -23,7 +23,6 @@ from ._screen_data import (
     demand_units,
 )
 from ._screen_groups import (
-    attribution_weights,
     caption,
     cause_label,
     combination_groups,
@@ -473,7 +472,7 @@ def _base_rows(
             base.update(
                 failure_group=None, _failure_groups={}, failure_group_alone=None
             )
-        weights = attribution_weights(observation)
+        weights = observation.cause_weights
         if weights is None:
             yield {**base, "kind": "Cause not recorded", "failure_kinds": None}
             continue

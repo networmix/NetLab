@@ -141,7 +141,7 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
     seal = record.pop("content_sha256")
     assert seal == fingerprint(record)
     assert record == {
-        "schema": "netlab-run/5",
+        "schema": "netlab-run/7",
         "reuse_key": None,
         "row": "late",
         "coordinates": {},

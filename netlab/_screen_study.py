@@ -27,7 +27,6 @@ from ._screen_data import (
     unpack_summary,
 )
 from ._screen_groups import (
-    attribution_weights,
     caption,
     cause_address,
     cause_label,
@@ -741,7 +740,7 @@ def _attribution(
         if not row.weight:
             continue
         past = _past(row, limits)
-        weights = attribution_weights(row)
+        weights = row.cause_weights
         if weights is None:
             if past:
                 unknown += row.weight

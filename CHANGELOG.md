@@ -119,6 +119,10 @@
 
 ### Changed
 
+- Recalculate saved runs. NetLab reads and writes `netlab-run/7` with
+  `netlab-answers/7`. Requested link loads stay in `settings.time_outputs.loads`
+  even on refusal or overflow. A missing size-limit diagnostic now fails the
+  record check when an answered question lacks the requested series.
 - **Long times in text**. A time of ten minutes or more reads `3 d 1 h 30 min` and
   not `264600 s`, also on the Case screen and its time axis. `--json` keeps numbers in
   the unit of the model.

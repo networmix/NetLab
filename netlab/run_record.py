@@ -21,9 +21,7 @@ if TYPE_CHECKING:
 
     from .results import Run, StaticSelection, TimeSelection
 
-RUN_SCHEMA = "netlab-run/5"
-# The form of a record that holds at least one question's load series.
-LOAD_RUN_SCHEMA = "netlab-run/6"
+RUN_SCHEMA = "netlab-run/7"
 # The statuses run_jobs publishes; only a completed row has answers.
 STATUSES = ("completed", "timeout", "failed", "refused", "not_answered")
 # The readings a job may ask NetGraph to keep, as NetGraph's output flags.
@@ -525,11 +523,11 @@ def _check_static_answer(question: dict, record: dict) -> dict:
     return answer
 
 
-def _has_load_series(record: dict) -> bool:
+def _has_load_series(questions: list[dict]) -> bool:
     """Whether an answer in the record holds load series, even for no directions."""
     return any(
         "scopes" in study
-        for question in record["questions"]
+        for question in questions
         if question["status"] == "answered"
         and question["observation"]["kind"] == "loss_over_time"
         for answer in question["observation"]["document"]["answers"]
@@ -537,66 +535,21 @@ def _has_load_series(record: dict) -> bool:
     )
 
 
-def _set_form(record: dict) -> None:
-    """Choose a new record's schema and place its load selection for that schema.
-
-    A record without load series keeps the earlier form, whose settings cannot
-    hold the selection, so the selection moves to its provenance.
-    """
-    record["schema"] = RUN_SCHEMA
-    settings = record["settings"].get("time_outputs")
-    if not isinstance(settings, dict) or "loads" not in settings:
-        return
-    if _has_load_series(record):
-        record["schema"] = LOAD_RUN_SCHEMA
-        return
-    selection = settings.pop("loads")
-    loads = record.setdefault("provenance", {}).setdefault(
-        "loads", {"selection": selection, "questions": {}}
-    )
-    if loads["questions"]:
-        reasons = [record.get("reuse_refusal"), "load series exceeded their size limit"]
-        record["reuse_refusal"] = "; ".join(filter(None, reasons))
-
-
-def _check_load_selection(
-    record: dict, time_outputs: TimeSelection | None
-) -> TimeSelection | None:
-    """Check where the record keeps its load selection and return the full selection."""
-    from .results import TimeSelection, _read_loads
-
-    held = record["schema"] == LOAD_RUN_SCHEMA
-    selected = time_outputs is not None and time_outputs.loads is not False
-    if selected != held:
-        raise ValueError(
-            f"settings.time_outputs.loads {'is required in' if held else 'does not belong in'} "
-            f"a {record['schema']} record"
-        )
+def _load_limits(record: dict, time_outputs: TimeSelection | None) -> dict:
     provenance = record.get("provenance", {})
     if "loads" not in provenance:
-        return time_outputs
+        return {}
     loads = provenance["loads"]
     if (
         not isinstance(loads, dict)
-        or loads.keys() != {"selection", "questions"}
+        or loads.keys() != {"questions"}
         or not isinstance(loads["questions"], dict)
+        or not loads["questions"]
     ):
-        raise ValueError("provenance.loads must give selection and questions")
-    if time_outputs is None:
-        raise ValueError("provenance.loads requires settings.time_outputs")
-    selection = _read_loads(loads["selection"], "provenance.loads.selection")
-    if held:
-        if selection != time_outputs.loads or not loads["questions"]:
-            raise ValueError(
-                "provenance.loads does not match settings.time_outputs.loads"
-            )
-    elif loads["questions"] and "reuse_refusal" not in record:
-        raise ValueError("provenance.loads requires reuse_refusal")
-    return TimeSelection(
-        delivery=time_outputs.delivery,
-        tables_at=time_outputs.tables_at,
-        loads=selection,
-    )
+        raise ValueError("provenance.loads must give only nonempty questions")
+    if time_outputs is None or time_outputs.loads is False:
+        raise ValueError("provenance.loads requires settings.time_outputs.loads")
+    return loads["questions"]
 
 
 def _check_loads(
@@ -1515,11 +1468,11 @@ def _check_record(
 ) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
     from ._planned import run_order
 
-    if not isinstance(record, dict) or record.get("schema") not in (
-        RUN_SCHEMA,
-        LOAD_RUN_SCHEMA,
-    ):
-        raise ValueError(f"expected a {RUN_SCHEMA} or {LOAD_RUN_SCHEMA} record")
+    schema = record.get("schema") if isinstance(record, dict) else None
+    if schema != RUN_SCHEMA:
+        raise ValueError(
+            f"expected a {RUN_SCHEMA} record, got {schema!r}. Rerun the job."
+        )
     if record.get("status") not in STATUSES:
         raise ValueError("status is missing or invalid")
     row = record.get("row")
@@ -1551,8 +1504,7 @@ def _check_record(
     provenance = record.get("provenance", {})
     if not isinstance(provenance, dict):
         raise ValueError("provenance must be an object")
-    time_outputs = _check_load_selection(record, time_outputs)
-    limited = provenance.get("loads", {}).get("questions", {})
+    limited = _load_limits(record, time_outputs)
     build = record.get("build")
     final_step = None
     if "build" in record:
@@ -1609,7 +1561,7 @@ def _check_record(
             raise ValueError(
                 "provenance.time_captures and time_metrics_version require a time answer"
             )
-        if limited or record["schema"] == LOAD_RUN_SCHEMA:
+        if limited:
             raise ValueError("load series and their size limits require a time answer")
         return model, False, False, outputs, time_outputs
     if model is None:
@@ -1628,8 +1580,8 @@ def _check_record(
             f"requested_questions and questions must match model order {list(ordered)!r}"
         )
     captures, complete, timed = _check_answers(model, ordered, record, time_outputs)
-    if (record["schema"] == LOAD_RUN_SCHEMA) != _has_load_series(record):
-        raise ValueError(f"a {record['schema']} record does not match its load series")
+    if limited and not _has_load_series(questions) and "reuse_refusal" not in record:
+        raise ValueError("provenance.loads requires reuse_refusal")
     if limited.keys() - {
         question["name"]
         for question in questions
@@ -1743,7 +1695,7 @@ def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
 
     try:
         with _located(f"Record {record.get('row')!r}"):
-            _set_form(record)
+            record.setdefault("schema", RUN_SCHEMA)
             model, complete, timed, outputs, time_outputs = _check_record(
                 record, checked=checked
             )
@@ -1814,7 +1766,6 @@ def _read_published(path: Path, row: str, receipt: str) -> Run:
         ):
             raise ValueError("run does not match its publication receipt")
         outputs, time_outputs = _check_settings(record)
-        time_outputs = _check_load_selection(record, time_outputs)
         provenance = record.get("provenance", {})
         model = (
             _checked_model(provenance, record["settings"].get("max_rows"))
