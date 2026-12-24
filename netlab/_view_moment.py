@@ -107,6 +107,11 @@ class Moment:
     def causes(self) -> tuple[Mapping[str, Any], ...]:
         return self.step.causes
 
+    @property
+    def link_capacities(self) -> tuple[tuple[Mapping[str, Any], Fraction], ...]:
+        """The links whose capacity campaigns set, each with the one it has now."""
+        return self.step.capacities
+
     def __getattr__(self, name: str) -> Any:
         if name in _FIELDS:
             return self.step.consequences[name]

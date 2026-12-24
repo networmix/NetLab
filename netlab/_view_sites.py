@@ -276,7 +276,7 @@ class SiteMap:
         self, wires: Mapping[WireID, Fraction], state: CaseState | None
     ) -> dict[str, Any]:
         """Count links and add up the shares of their capacity."""
-        shares = (share * self._capacity([key]) for key, share in wires.items())
+        shares = (share * self._capacity([key], state) for key, share in wires.items())
         return {
             "text": self._wires_text(wires, state),
             "capacity": float(sum(shares, Fraction(0))),
@@ -370,6 +370,7 @@ class SiteMap:
                 state, received, losses, case.rate_unit, answer_lines(case)[:1], asked
             ),
             "routes": self._routes(state),
+            "route_capacities": self._route_capacities(state),
             "breaks": breaks,
             "breaks_omitted": omitted,
             "losses": losses,
@@ -384,6 +385,7 @@ class SiteMap:
             "ref": None,
             **self._view(None, None, None, "", [], asked),
             "routes": [],
+            "route_capacities": {},
             "breaks": [],
             "breaks_omitted": 0,
             "losses": None,
@@ -465,7 +467,7 @@ class SiteMap:
                     **self._line_view(self._between[pair], state),
                     "capacity": None
                     if self._map
-                    else float(self._capacity(self._between[pair])),
+                    else float(self._capacity(self._between[pair], state)),
                 }
                 for pair in lines
             ],
@@ -517,12 +519,30 @@ class SiteMap:
                 "text": self._wires_text(self._map.routes[index].wires, state),
                 "down": float(
                     self._map.capacity(
-                        {k: v for k, v in wires.items() if state.state(k) == "down"}
+                        {k: v for k, v in wires.items() if state.state(k) == "down"},
+                        state.capacities,
                     )
                 ),
             }
             for index, wires in sorted(reached.items())
         ]
+
+    def _route_capacities(self, state: CaseState) -> dict[int, float]:
+        """The capacity of each route with a link that campaigns gave another one."""
+        if self._map is None:
+            return {}
+        changed = {
+            index
+            for key in state.capacities
+            for index in self._map.over.get(key, ())
+            if index < MAX_ROUTES
+        }
+        return {
+            index: float(
+                self._map.capacity(self._map.routes[index].wires, state.capacities)
+            )
+            for index in sorted(changed)
+        }
 
     def _breaks(self, case: Case, state: CaseState) -> tuple[list[dict], int]:
         """Say where each thing that failed by itself stands.
@@ -793,10 +813,13 @@ class SiteMap:
             "objects_omitted": max(len(wires) - _MAX_OBJECTS, 0),
         }
 
-    def _capacity(self, wires: Iterable[WireID]) -> Fraction:
+    def _capacity(self, wires: Iterable[WireID], state: CaseState | None) -> Fraction:
         """What some links carry each way; of two directions, the larger."""
         total = Fraction(0)
         for key in wires:
+            if state is not None and key in state.capacities:
+                total += state.capacities[key]
+                continue
             if key not in self._capacities:
                 sides = self._base.wire_summary(key).directions
                 self._capacities[key] = max(side.capacity.amount for side in sides)
@@ -1016,7 +1039,7 @@ class SiteMap:
                 {
                     "ends": [position[a], position[b]],
                     **self._line_view(joined[a, b], state),
-                    "capacity": float(self._capacity(joined[a, b])),
+                    "capacity": float(self._capacity(joined[a, b], state)),
                 }
                 for a, b in bundles
             ],

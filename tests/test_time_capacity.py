@@ -1,5 +1,6 @@
 """Campaigns that give links another capacity, as a gate and the Case screen read it."""
 
+from dataclasses import replace
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from netlab._screen_case import _interval_readings
 from netlab._view_moment import steps
 from netlab.results import TimeSelection
 from netlab.simulation import _make_gate, _state_key
+from netlab.views import RunExplorer
 
 
 def test_a_gate_tells_apart_states_with_other_capacities():
@@ -163,3 +165,42 @@ def test_half_of_a_replaced_link_stays_open_in_coarse_units():
         outages=[{"failures": "cut", "start": 20, "end": 30}],
     )
     assert _shown(*_run(doc), 20, 30) == {"x": (8, 8, 8, 16), "y": (0, 0, 8, None)}
+
+
+def test_every_text_of_the_map_has_the_capacity_of_the_moment(tmp_path):
+    """One link between two cities gets 32 for 8 at 2 s, and is cut at 10 s."""
+    doc = yaml.safe_load(PORTS)
+    doc["physical"] = {
+        "A": {"attrs": {"lat": 40, "lon": -74}},
+        "B": {"attrs": {"lat": 48, "lon": -122}},
+    }
+    network = doc["network"]
+    network["nodes"] = {"a": {"location": "A"}, "b": {"location": "B"}}
+    network["links"] = {"x": {"ends": ["a", "b"], "capacity": 8}}
+    doc["maintenance"]["swap"] = {"duration": 2, "phases": []}
+    doc["campaigns"]["up"].update(select={"links": "x"}, set={"capacity": 32})
+    doc["failures"] = {"cut": {"links": "x"}}
+    doc["questions"]["timed"].update(
+        horizon=20, outages=[{"failures": "cut", "start": 10}]
+    )
+    selection = TimeSelection(delivery=True, loads=True)
+    path = tmp_path / "ports.run.json"
+    job = netlab.ModelJob("ports", doc, path, workers=1, names=("timed",))
+    result = netlab.run_jobs((replace(job, time_outputs=selection),))["ports"]
+    assert result.status == "completed", result.issues
+    explorer = RunExplorer(netlab.read_run(path))
+
+    def shown(instant):
+        view = explorer.sites_at("timed", 0, 0, Fraction(instant))
+        (route,) = view["map"]["routes"]
+        through = {"kind": "node", "id": "a"}
+        links = explorer.objects_at("timed", 0, 0, Fraction(instant), through=through)
+        down = [item["down"] for item in view["routes"]]
+        capacity = view["route_capacities"].get(0, route["capacity"])
+        return capacity, links["through"]["capacity"], down
+
+    assert [shown(at) for at in (0, 2, 10)] == [
+        (8, 8, []),
+        (32, 32, []),
+        (32, 32, [32]),
+    ]

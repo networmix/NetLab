@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from ._geography import Point, distance_km, estimate, leading, vector
@@ -591,12 +592,21 @@ class NetworkMap:
             simplified(line, self.width * _LINE_DETAIL).round(digits).ravel().tolist()
         )
 
-    def capacity(self, wires: Mapping[WireID, Fraction]) -> Fraction:
-        """Add up what the wires carry each way; of two directions, the larger."""
+    def capacity(
+        self,
+        wires: Mapping[WireID, Fraction],
+        given: Mapping[WireID, Fraction] = MappingProxyType({}),
+    ) -> Fraction:
+        """Add up what the wires carry each way; of two directions, the larger.
+
+        ``given`` has the capacity of links that is not the one in the model.
+        """
         total = Fraction(0)
         for key, share in wires.items():
-            sides = self._base.wire_summary(key).directions
-            total += share * max(side.capacity.amount for side in sides)
+            if (amount := given.get(key)) is None:
+                sides = self._base.wire_summary(key).directions
+                amount = max(side.capacity.amount for side in sides)
+            total += share * amount
         return total
 
     def routes_over(self, address: str) -> set[int]:

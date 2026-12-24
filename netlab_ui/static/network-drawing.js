@@ -64,23 +64,23 @@ export function createDrawing({ signal, onPick, onOpen }) {
   }
 
   function drawGround(corridors) {
-    const { outline, routes } = view.map;
+    const { outline, routes } = view.map, capacity = i => routeCapacity(view, i);
     const lost = new Map(view.routes.map(item => [item.route, item]));
     const { picked } = chosen;
     const line = picked?.sites?.length === 2 && view.lines.find(item => same(refsOf(item), picked.sites));
     const marked = new Set(chosen.marks?.routes ?? (line ? line.routes : picked?.route === undefined ? [] : [picked.route]));
-    const most = Math.max(...routes.map(route => route.capacity));
+    const most = Math.max(...routes.map((_, i) => capacity(i)));
     const order = routes.map((_, i) => i).sort((a, b) => lost.has(a) - lost.has(b) || marked.has(a) - marked.has(b));
     return svgElement("g", { class: "net-ground" }, svgElement("g", { class: "net-outline" }, ...(outline ? [
       svgElement("path", { class: "net-land", d: outline.land.map(ring => `M${ring.join(" ")}Z`).join("") }),
       svgElement("path", { class: "net-state", d: outline.states.map(arc => `M${arc.join(" ")}`).join("") })] : [])),
-    ...edges([...corridors].map(i => [path(routes[i]), wide(routes[i].capacity, most)])),
+    ...edges([...corridors].map(i => [path(routes[i]), wide(capacity(i), most)])),
     ...order.map(i => active(svgElement("g", { class: "net-route", "data-state": lost.has(i) ? "reduced" : "up", "data-load": view.routeLoads?.[i]?.load,
       "data-source": routes[i].source, "data-picked": marked.has(i) ? "" : null },
     tooltip(routeText(view, i)),
     svgElement("path", { class: "net-hit", d: path(routes[i]) }),
-    ...halo(chosen.marks && marked.has(i), path(routes[i]), wide(routes[i].capacity, most)),
-    ...wire("net-course", { state: lost.has(i) ? "reduced" : "up", load: view.routeLoads?.[i]?.load }, path(routes[i]), wide(routes[i].capacity, most).toFixed(2))),
+    ...halo(chosen.marks && marked.has(i), path(routes[i]), wide(capacity(i), most)),
+    ...wire("net-course", { state: lost.has(i) ? "reduced" : "up", load: view.routeLoads?.[i]?.load }, path(routes[i]), wide(capacity(i), most).toFixed(2))),
     () => onPick({ route: i }))),
     ...view.breaks.map(item => svgElement("path", { class: "net-break", d: path(item) })));
   }
@@ -490,9 +490,12 @@ export function loadText({ load, capacity, physical, configured, utilization }) 
   return `fullest link: ${quantityText(load)} of ${left} ${unit} (${quantityText(utilization, "percent")})${capacity.exact === configured.exact ? "" : `, ${whole} ${unit} configured`}`;
 }
 
+// The map is that of the model, and the view has the capacities that campaigns have given links by then.
+const routeCapacity = (view, index) => view.route_capacities?.[index] ?? view.map.routes[index].capacity;
+
 // What a shared route carries, in the words of the answer.
 export function routeText(view, index) {
-  const { links, capacity } = view.map.routes[index];
+  const { links } = view.map.routes[index], capacity = routeCapacity(view, index);
   const lost = view.routes.find(item => item.route === index);
   const rate = amount => quantityText({ exact: null, approx: amount, unit: view.unit }, "number", true);
   return [...(lost ? lost.text ? [lost.text].flat() : [] : [`${links} ${links === 1 ? "link" : "links"}`]),

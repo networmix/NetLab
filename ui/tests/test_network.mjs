@@ -76,6 +76,8 @@ test("a route says what it carries and what of it is down", () => {
     routes: [{ route: 1, text: "12 links, 2 down", down: 1200 }] };
   assert.deepEqual(routeText(view, 0), ["1 link", "capacity 800 Gb/s"]);
   assert.deepEqual(routeText(view, 1), ["12 links, 2 down", "capacity 70\u202f400 Gb/s, 1\u202f200 Gb/s of it down"]);
+  // A campaign has given a link of the first route another capacity.
+  assert.deepEqual(routeText({ ...view, route_capacities: { 0: 3200 } }, 0), ["1 link", "capacity 3\u202f200 Gb/s"]);
 });
 
 test("a load stands beside the capacity left, and beside the whole one if a failure took some", () => {

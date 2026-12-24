@@ -128,6 +128,15 @@ class CaseState:
         drained = (*effects.hard_drain.nodes, *effects.soft_drain.nodes)
         self.nodes_drained = dict.fromkeys(drained)
         self.causes = cast("Case", overlay.case).causes
+        # What campaigns have given links by now. Only a moment of a run has it.
+        self.capacities: dict[WireKey, Fraction] = {}
+        for link, amount in getattr(overlay.case, "link_capacities", ()):
+            ends = set(link.get("ends", ()))
+            self.capacities.update(
+                (key, amount)
+                for key in base.wires
+                if key[0] == link["link"] and (not ends or ends == set(key[1:]))
+            )
         self.physical_down = dict.fromkeys(
             cause["element"]["physical"]
             for cause in self.causes
