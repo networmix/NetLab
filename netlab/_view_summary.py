@@ -1373,7 +1373,8 @@ def _added_lines(summary: Mapping) -> list[str]:
             told.update((name, text) for text in reasons)
             if reasons and (entry["count"] or excluded.keys() - PLAIN_STATUSES):
                 notes.append(
-                    f"  {label}, {name}: {left_out(entry)}. {'; '.join(reasons)}"
+                    f"  {label}, {name}: "
+                    + ". ".join(filter(None, (left_out(entry), "; ".join(reasons))))
                 )
         if len(units) == 1:
             label += f", {units.pop()},"

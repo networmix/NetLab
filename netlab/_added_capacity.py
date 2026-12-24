@@ -327,10 +327,6 @@ def _incomparable(kind: str, before: Object, after: Object) -> str | None:
             "the searches use different grids: steps of "
             f"{_number(before['step'])} and {_number(after['step'])}"
         )
-    if kind == "delivery" and (
-        difference := law_difference(before["law"], after["law"])
-    ):
-        return f"the rows draw failures from different laws: {difference}"
     changed = [
         field
         for field, value in before["settings"].items()
@@ -349,13 +345,21 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         return missing
     if (reason := _incomparable(kind, before, after)) is not None:
         return {"status": "not comparable", "reason": reason}
+    reason = None
+    if kind == "delivery" and (
+        difference := law_difference(before["law"], after["law"])
+    ):
+        reason = f"the rows draw failures from different laws: {difference}"
+        # A design with other elements still delivers more or less, for no price.
+        if before["law"]["elements"] == after["law"]["elements"]:
+            return {"status": "not comparable", "reason": reason}
     change = Fraction(after["value"]) - Fraction(before["value"])
     if kind == "limit":
         change *= _offered(before)
     gain = _established(Quantity(change, before["unit"]))
     if kind == "delivery":
         gain["offered"] = Quantity(_offered(before), before["unit"])
-    return gain
+    return gain | ({"reason": reason} if reason else {})
 
 
 def _offered(facts: Object) -> Fraction:
@@ -364,8 +368,10 @@ def _offered(facts: Object) -> Fraction:
 
 def _price(capex: Object, gain: Object, within_step: bool) -> Object:
     """The added CAPEX for each added unit of rate, or why there is no such number."""
-    if gain["status"] == "not comparable":
-        return gain
+    if gain["status"] == "not comparable" or (
+        gain["status"] == "established" and "reason" in gain
+    ):
+        return {"status": "not comparable", "reason": gain["reason"]}
     for part in (capex, gain):
         if part["status"] != "established":
             return part

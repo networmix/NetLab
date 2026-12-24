@@ -59,7 +59,8 @@ def _fields(summary: Mapping[str, Any]) -> list[Object]:
             notes.append(f"median of {entry['count']} of {entry['planned']} pairs")
         if len(excluded) > 1 or (excluded and entry["count"]):
             notes.append(f"left out: {left_out(entry)}")
-        if excluded.keys() - PLAIN_STATUSES:
+        # A gain can stand with a reason why it has no price.
+        if excluded.keys() - PLAIN_STATUSES or not excluded:
             notes.extend(entry["reasons"])
         field = {
             "key": key,

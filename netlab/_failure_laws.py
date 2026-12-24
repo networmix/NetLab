@@ -1,295 +1,231 @@
-"""Compare the failure laws of two models by what they do, not by how they are written.
+"""Compare the failure laws of two models by the draws that they make.
 
-``read_law`` reads a failure study from the resolved model: variables, rules and
-defaults have their values there. Its canonical form is plain JSON data without the
-names and the order of modes. ``law_difference`` compares two of them.
+``read_law`` reads a failure study from the resolved model into plain JSON data,
+and ``law_difference`` compares two of them. Two laws are the same if each draw
+picks the same elements with the same probabilities.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from netlab_model import Model, PolicyMode, PolicySet
+    from netlab_model import LinkTable, Model, PolicySet, Table
 
 Object = dict[str, Any]
 
-_SECTIONS = ("nodes", "links", "physical", "domains")
-_VARIABLE = re.compile(r"\$([^/.\[\]$*~,\s]+)")
-
-
-def _same_form(value: Any) -> Any:
-    """One form for equal selections and conditions. Their lists have no order."""
-    if isinstance(value, Mapping):
-        return {key: _same_form(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        items = sorted(map(_same_form, value), key=_key)
-        return items[0] if len(items) == 1 else items
-    if isinstance(value, (int, float, Fraction)) and not isinstance(value, bool):
-        if value == int(value):
-            return int(value)
-        return str(value) if isinstance(value, Fraction) else value
-    return value
-
-
-def _addresses(value: Any) -> Any:
-    """A law selects from the root of the model, with or without a slash before it."""
-    if isinstance(value, Mapping):
-        return {key: _addresses(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_addresses(item) for item in value]
-    return value.removeprefix("/") if isinstance(value, str) else value
+_KINDS = ("nodes", "links", "physical", "domains")
 
 
 def _key(value: Any) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def _with_variables(value: Any, names: Mapping[str, Any]) -> Any:
-    if isinstance(value, str) and "$" in value:
-        if value.startswith("$") and value[1:] in names:
-            return names[value[1:]]
-        return _VARIABLE.sub(lambda name: str(names.get(name[1], name[0])), value)
-    if isinstance(value, Mapping):
-        return {key: _with_variables(item, names) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_with_variables(item, names) for item in value]
-    return value
+def _digest(value: Any) -> str:
+    return sha256(_key(value).encode()).hexdigest()
 
 
-class _Records:
-    """The failure sets of one model by address."""
-
-    def __init__(self, model: Model) -> None:
-        from netlab_model import model_document
-
-        self.table = model.failures
-        self.document = cast("Mapping[str, Any]", model_document(model))
-        self.names = self.document.get("vars") or {}
-
-    def value(self, field: str, address: str) -> Any:
-        fact = self.table.effective_at(field, int(self.table.rows([address])[0]))
-        return None if fact is None else fact[0]
-
-    def fields(self, address: str) -> Object:
-        """What a set selects. The table holds its members, and the document its words."""
-        found = {
-            field: value
-            for field in ("match", "from", "weight_by")
-            if (value := self.value(field, address)) is not None
-        }
-        body: Mapping[str, Any] = self.document
-        for step in address.split("/"):
-            held = body.get("failures", {})
-            # A counted record is written once, under the name before its index.
-            parts = [held[key] for key in (step.partition("[")[0], step) if key in held]
-            if not parts:
-                raise ValueError(
-                    f"the model document does not write failure {address!r} by its address"
-                )
-            body = {key: value for part in parts for key, value in part.items()}
-        if "expand" in body:
-            # The members of an expanded record can select by their own values.
-            found["member"] = address
-        (section,) = (key for key in _SECTIONS if key in body)
-        return found | {section: _with_variables(body[section], self.names)}
+def _exact(number: Any) -> Fraction:
+    return Fraction(repr(number) if isinstance(number, float) else number)
 
 
-def _pick(kind: str | None, amount: Any) -> Any:
-    """How many of the selected elements fail, or none of them if it is a zero."""
-    if kind is None or amount == "all":
-        return "all"
-    number = Fraction(repr(amount) if isinstance(amount, float) else amount)
-    if kind == "probability" and number in (0, 1):
-        return "all" if number else None
-    return {kind: _same_form(number)}
+def _value(table: Table, field: str, row: int) -> Any:
+    fact = table.effective_at(field, row)
+    return None if fact is None else fact[0]
 
 
-def _rule(model: Model, fields: Mapping[str, Any], pick: Any, effect: str) -> Object:
-    (section,) = (key for key in _SECTIONS if key in fields)
+def _element(model: Model, kind: str, row: int, sender: str | None = None) -> str:
+    """The address of an element. Parallel links share one, so a link has its ends."""
+    table = model.tables()[kind]
+    if kind != "links":
+        return f"{kind} {table.addresses[row]}"
+    links = cast("LinkTable", table)
+    ends = sorted(str(_value(links, end, row)) for end in ("end_a", "end_b"))
+    text = f"links {links.addresses[row]} ({', '.join(ends)})"
+    return text if sender is None else f"{text} from {sender}"
+
+
+def _rule(
+    model: Model, chosen: PolicySet, effect: str, weight_by: str | None, sent: Any
+) -> tuple[Object, list[str], list[tuple[str, int]]] | None:
+    """A rule over the elements that it can pick, or None if it can pick none."""
+    kind, rows = chosen.members.kind, [int(row) for row in chosen.members.rows]
+    sender = None
+    if sent is not None:
+        (node,) = model.nodes.rows([sent])
+        sender = model.nodes.addresses[int(node)]
+    pick, weights = "all", [Fraction(1)] * len(rows)
+    if weight_by is not None:
+        found = [_value(model.tables()[kind], weight_by, row) for row in rows]
+        weights = [
+            _exact(item[sender] if isinstance(item, Mapping) else item)
+            for item in found
+        ]
+        rows = [row for row, weight in zip(rows, weights, strict=True) if weight]
+        weights = [weight for weight in weights if weight]
+    if chosen.pick is not None and chosen.amount != "all":
+        amount = _exact(chosen.amount)
+        if not amount:
+            return None
+        if amount != (len(rows) if chosen.pick == "any" else 1):
+            pick = f"{chosen.pick} {amount}"
+    elements = [_element(model, kind, row, sender) for row in rows]
+    # Only an unequal choice of some elements depends on their weights.
+    unequal = pick.startswith("any") and len(set(weights)) > 1
+    shares = [str(weight / sum(weights)) if unequal else "" for weight in weights]
     rule = {
-        "section": section,
-        "select": _same_form(_addresses(fields[section])),
+        "kind": kind,
         "pick": pick,
-        "effect": effect,
-        **{
-            field: _same_form(fields[field])
-            for field in ("match", "from", "weight_by", "member")
-            if field in fields
-        },
+        "effect": chosen.effect or effect,
+        "size": len(rows),
+        "elements": _digest(sorted(zip(elements, shares, strict=True))),
     }
-    # A condition compares numbers in the units of its own model.
-    condition = json.dumps(rule.get("match"))
-    units = {
-        name: _unit(model, unit)
-        for name, unit in (("length", "length"), ("capacity", "rate"))
-        if name in condition
+    return rule, elements, [(kind, row) for row in rows]
+
+
+def _groups(model: Model, picked: Iterable[tuple[str, int]], expand: bool) -> Object:
+    """The members of each domain that can fail, as a pick or with a failed member."""
+    domains = model.domains
+    members = {
+        row: {
+            (kind, int(member))
+            for kind in _KINDS
+            for field in (kind, f"contains_{kind}")
+            if (relation := domains.get_relation(field)) is not None
+            for member in relation.targets_at(row)
+        }
+        for row in range(len(domains))
     }
-    return rule | ({"units": units} if units else {})
-
-
-def _unit(model: Model, name: str) -> str | None:
-    from netlab_model import Stated
-
-    unit = getattr(model.units, name)
-    if isinstance(unit, Stated):
-        return str(unit.value)
-    return "km" if name == "length" else None
-
-
-def _measure(model: Model, chosen: PolicySet, fields: Mapping[str, Any]) -> Any:
-    """The number of elements that a pick chooses from, or their total weight."""
-    rows = chosen.members.rows
-    if (field := fields.get("weight_by")) is None:
-        return Fraction(len(rows)), ""
-    if "from" in fields:
-        return None
-    table = model.tables()[chosen.members.kind]
-    values = [table.effective_at(field, int(row)) for row in rows]
-    amounts = [None if value is None else value[0] for value in values]
-    if not all(isinstance(amount, (int, float, Fraction)) for amount in amounts):
-        return None
-    total = sum((Fraction(str(amount)) for amount in amounts), Fraction())
-    return total, f" per {_unit(model, 'length')}" if "length" in field else ""
+    failing = [
+        row for row in members if expand and _value(domains, "failure", row) is not None
+    ]
+    seen, pending = set(picked), list(picked)
+    while pending:
+        kind, row = pending.pop()
+        found = {
+            ("domains", group) for group in failing if (kind, row) in members[group]
+        }
+        if kind == "domains":
+            found |= members[row]
+        pending.extend(found - seen)
+        seen |= found
+    return {
+        domains.addresses[row]: sorted(_element(model, *item) for item in members[row])
+        for kind, row in seen
+        if kind == "domains"
+    }
 
 
 def read_law(model: Model, name: str) -> Object:
-    """The canonical form of a failure study: what fails in which share of the draws.
+    """What a failure study can pick, in which share of the draws and with what effect.
 
-    ``share`` is the relative weight of a mode. ``per_element`` divides it by the
-    number, or the total weight, of the elements that a fixed pick chooses from.
+    Modes that never come and rules that never pick are left out, equal modes are one,
+    and neither names nor the order of modes and rules are kept.
     """
-    from netlab_model import failure_policy
+    from netlab_model import PolicySet, Rows, failure_policy
 
-    records = _Records(model)
-    written = records.value("modes", name)
-    if written is None:
-        kind = next(
-            (
-                key
-                for key in ("any", "probability")
-                if records.value(key, name) is not None
-            ),
-            None,
+    table = model.failures
+
+    def fields(address: str) -> Object:
+        (row,) = table.rows([address])
+        names = ("any", "probability", "effect", "weight_by", "from", "modes")
+        return {field: _value(table, field, int(row)) for field in names}
+
+    own = fields(name)
+    if own["modes"] is None:
+        (row,) = table.rows([name])
+        relations = {kind: table.get_relation(kind) for kind in _KINDS}
+        kind, pool = next(
+            (kind, targets)
+            for kind, relation in relations.items()
+            if relation is not None and len(targets := relation.targets_at(int(row)))
         )
-        pick = _pick(kind, None if kind is None else records.value(kind, name))
-        effect = records.value("effect", name) or "down"
-        rules = [_rule(model, records.fields(name), pick, effect)] if pick else []
-        return {"expand_groups": False, "modes": [{"rules": rules, "share": "1"}]}
+        pick = next(
+            (key for key in ("any", "probability") if own[key] is not None), None
+        )
+        chosen = PolicySet(Rows(kind, pool), pick, pick and own[pick], own["effect"])
+        modes = [(Fraction(1), "down", [(chosen, own)])]
+    else:
+        home = name.rpartition("/")[0]
 
-    resolved = failure_policy(model, name)
-    total = sum((Fraction(mode.weight) for mode in resolved), Fraction())
-    home = name.rpartition("/")[0]
+        def body(item: Any) -> Mapping[str, Any]:
+            if not isinstance(item, str):
+                return item
+            return fields(f"{home}/{item}" if home and item[0] != "/" else item)
 
-    def fields(item: Any) -> Mapping[str, Any]:
-        if not isinstance(item, str):
-            return item
-        inside = home and not item.startswith("/")
-        return records.fields(f"{home}/{item}" if inside else item.removeprefix("/"))
+        # The policy has the elements of each set, and the table how it weighs them.
+        modes = [
+            (
+                Fraction(mode.weight),
+                mode.effect,
+                list(zip(mode.failures, map(body, written["failures"]), strict=True)),
+            )
+            for mode, written in zip(
+                failure_policy(model, name), own["modes"], strict=True
+            )
+        ]
 
-    modes: dict[str, Object] = {}
-    for mode, body in zip(resolved, written, strict=True):
-        if not mode.weight:
+    total = sum(weight for weight, _, _ in modes)
+    shares: dict[str, Fraction] = {}
+    elements: set[str] = set()
+    picked: set[tuple[str, int]] = set()
+    for weight, effect, sets in modes:
+        if not weight:
             continue
-        found = _mode(model, mode, [fields(item) for item in body["failures"]], total)
-        held = modes.setdefault(_key(found["rules"]), found)
-        if held is not found:
-            for field in ("share", "per_element"):
-                if field in held:
-                    held[field] = str(Fraction(held[field]) + Fraction(found[field]))
+        rules = []
+        for chosen, written in sets:
+            given = written.get("weight_by"), written.get("from")
+            if (found := _rule(model, chosen, effect, *given)) is not None:
+                rules.append(found[0])
+                elements.update(found[1])
+                picked.update(found[2])
+        key = _key(sorted(rules, key=_key))
+        shares[key] = shares.get(key, Fraction()) + weight / total
+    expand = bool(
+        own["modes"] and _value(table, "expand_groups", int(table.rows([name])[0]))
+    )
     return {
-        "expand_groups": bool(records.value("expand_groups", name)),
-        "modes": [modes[key] for key in sorted(modes)],
+        "elements": _digest(sorted(elements)),
+        "groups": _digest(_groups(model, picked, expand)),
+        "modes": [
+            {"share": str(shares[key]), "rules": json.loads(key)}
+            for key in sorted(shares)
+        ],
     }
-
-
-def _mode(
-    model: Model, mode: PolicyMode, sets: list[Mapping[str, Any]], total: Fraction
-) -> Object:
-    share = Fraction(mode.weight) / total
-    rules = []
-    for chosen, fields in zip(mode.failures, sets, strict=True):
-        if (pick := _pick(chosen.pick, chosen.amount)) is not None:
-            rules.append(_rule(model, fields, pick, chosen.effect or mode.effect))
-    view: Object = {"rules": sorted(rules, key=_key), "share": str(share)}
-    if len(mode.failures) == 1 and rules and "any" in rules[0]["pick"]:
-        measure = _measure(model, mode.failures[0], sets[0])
-        if measure is not None and measure[0]:
-            view["per_element"] = str(share / measure[0])
-            if measure[1]:
-                view["per"] = measure[1]
-    return view
 
 
 def law_difference(before: Object, after: Object) -> str | None:
-    """Name the first difference of two laws in canonical form, or give None.
-
-    Two laws are the same in one of two readings. Either each mode has the same share
-    of the draws, whatever number of elements it chooses from, or each element fails
-    in the same share of the draws, so that a design with more of them has more
-    failures. In both readings a draw stands for the same thing in the two models.
-    """
-    if before["expand_groups"] != after["expand_groups"]:
-        return "only one of them also fails the groups of a failed element"
-    old, new = (
-        {_key(mode["rules"]): mode for mode in law["modes"]} for law in (before, after)
-    )
-    if _shares(old) == _shares(new) or _rates(old) == _rates(new):
+    """Name the first difference of two laws, or give None if they are the same."""
+    if before == after:
         return None
-    alone = [
-        f"only the {which} fails {_described(mode['rules'])}"
-        for which, modes, others in (("first", old, new), ("second", new, old))
-        for key, mode in modes.items()
-        if key not in others and mode["rules"]
+    if before["elements"] != after["elements"]:
+        return "different elements can fail"
+    if before["groups"] != after["groups"]:
+        return "different groups fail with a failed element"
+    texts = [
+        # A mode that fails something says more than the rest of the draws.
+        next(
+            (
+                _described(mode)
+                for mode in sorted(law["modes"], key=lambda mode: not mode["rules"])
+                if mode not in other["modes"]
+            ),
+            "",
+        )
+        for law, other in ((before, after), (after, before))
     ]
-    if alone:
-        # One of each side: a changed mode is alone on both.
-        first = [text for text in alone if text.startswith("only the first")]
-        second = [text for text in alone if text.startswith("only the second")]
-        return ", ".join([*first[:1], *second[:1]])
-    shares = _shares(old), _shares(new)
-    # A mode that fails something comes before the draws without a failure.
-    changed = [key for key in shares[0] if shares[0][key] != shares[1].get(key)]
-    key = next((key for key in changed if old[key]["rules"]), changed[0])
-    return (
-        f"they fail {_described(old[key]['rules'])} in {shares[0][key]} and "
-        f"{shares[1].get(key, 0)} of the draws"
-    )
+    if texts[0] == texts[1]:
+        return "the same elements fail with other probabilities"
+    return " against ".join(filter(None, texts))
 
 
-def _shares(modes: Mapping[str, Object]) -> dict[str, str]:
-    return {key: mode["share"] for key, mode in modes.items()}
-
-
-def _rates(modes: Mapping[str, Object]) -> dict[str, tuple]:
-    """How often one element fails. The draws without a failure are the rest."""
-    return {
-        key: (mode.get("per_element", mode["share"]), mode.get("per"))
-        for key, mode in modes.items()
-        if mode["rules"]
-    }
-
-
-def _described(rules: Iterable[Mapping[str, Any]]) -> str:
-    texts = []
-    for rule in rules:
-        pick = rule["pick"]
-        if pick == "all":
-            text = "all"
-        else:
-            ((kind, amount),) = pick.items()
-            text = f"{kind} {amount}"
-        text += f" of {rule['section']} {_written(rule['select'])}"
-        for field in ("match", "from", "weight_by"):
-            if field in rule:
-                text += f", {field} {_written(rule[field])}"
-        texts.append(f"{text} ({rule['effect']})")
-    return " and ".join(texts) or "nothing"
-
-
-def _written(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value)
+def _described(mode: Object) -> str:
+    rules = [
+        f"{rule['pick']} of {rule['size']} {rule['kind']} ({rule['effect']})"
+        for rule in mode["rules"]
+    ]
+    return f"{' and '.join(rules) or 'no failure'} in {mode['share']} of the draws"

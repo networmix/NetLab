@@ -358,7 +358,7 @@ baseline of its pair by what the variant adds. The fields are in each pair of
 |---|---|
 | `added_capex` | CAPEX of the variant less that of the baseline. It counts only the equipment that has a price in the model: not fiber, installation or the work of moving lines. |
 | `added_limit` | Growth of the maximum scale of the healthy network times the planned demand, for the report's `max_scale` question. |
-| `added_mean_delivery` | Growth of the delivery averaged over the weighted outcomes of the failure study, at the planned demand (`scale: 1`). `offered` gives that load. |
+| `added_mean_delivery` | Growth of the delivery averaged over the weighted outcomes of the failure study, at the planned demand (`scale: 1`). `offered` gives that load. A `reason` beside the value says why it has no price. |
 | `capex_per_added_limit`, `capex_per_added_mean_delivery` | `added_capex` over the gain. |
 | `reconnected_lines` | Earlier lines that now join another pair of devices between the same two places. Lines count by their devices, not by their names. |
 
@@ -390,30 +390,23 @@ A field has the `status` `established` and a `value`, or another `status` and a
 | `no answer` | One of the rows was refused or failed. |
 | `not established` | One of the values is missing. The reason names what: a price, a question or its answer. |
 
-The rows need one failure law, read from the resolved models: which elements each
-mode selects and how, how many fail, with which effect, in which share of the
-draws, and whether the groups of a failed element fail with it. How a law is
-written does not matter: the names and the order of modes, a scale of their
-weights, a variable in place of a value. If the laws differ, the reason names the
-first difference.
+A price of the added mean delivery needs one failure law in both rows: each draw
+picks the same elements with the same probabilities. The laws are read from the
+resolved models, so it does not matter how they are written: the names and the
+order of modes, a scale of their weights, a variable in place of a value, a mode or
+a rule that never fails anything. The same elements are the same addresses, and for
+a link also the same two devices. Their number that fails, their relative weights,
+the effect, the share of the draws and the groups that fail with them count too.
+If the laws differ, the reason names the first difference.
 
-A design may have more elements to choose from. The laws are then the same in one
-of two readings:
+If different elements can fail, the gain in delivery stands without a price and
+gives that reason. So a law such as "any one link" has a price only between designs
+with the same links, and a design with more devices that can fail has none. A price
+across them would mix the added capacity with other failures. The limit does not
+depend on failures and keeps its price.
 
-- Each mode has the same share of the draws. A law that always fails one link does
-  so in both designs. A draw is one such failure, not a period of time.
-- Each element fails in the same share of the draws. Laws that
-  [`build_failure_policies`](failure_law.md) writes for several designs in one call
-  are of this kind: the rate of one element is the same, the weights follow the
-  number or length of the elements, and the common total makes a draw stand for the
-  same period in each design. Its table of rates and the names of its modes explain
-  the law and are not compared.
-
-A mode without an element in one design is not in the law of that design, so the
-laws differ. So do built laws whose mode takes fewer elements in one design because
-it has no more. With drawn outcomes, the order of the modes decides which draws of
-two rows fall together. It changes the noise of a gain, not the law, so the price
-stands.
+With drawn outcomes, the order of the modes decides which draws of two rows fall
+together. It changes the noise of a gain, not the law, so the price stands.
 
 Over several seeds a price is the median of the prices of the pairs that have one.
 The summary gives their `count`, the `planned` number and `excluded` by status.
