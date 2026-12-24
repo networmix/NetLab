@@ -8,7 +8,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from ._failure_laws import element, failure_spread, named_sets
+from ._failure_laws import element, failure_spread, named_sets, one_cause, same_spread
 from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.model import _placement_availability
@@ -82,7 +82,10 @@ def _failure_inputs(model, question, study, details):
         for choice in effects.choices(question, study, include_zero=True):
             sources["failures"].append((choice.section, choice.row))
             target = inventory[element(model, choice.section, choice.row)]
-            target.setdefault("failures", set()).add(_key(_cause(choice.cause)))
+            # The set is a part of the cause. The name of the whole law is not.
+            place = choice.cause["failure"].removeprefix(study)
+            cause = _key(_cause(choice.cause) | {"set": place})
+            target.setdefault("failures", set()).add(cause)
         details["candidates"] = dict(
             inventory=_digest(sorted(inventory)),
             selected=_digest(
@@ -123,10 +126,13 @@ def _failure_inputs(model, question, study, details):
                 inventory[key].update(random_failures=True, **clocks)
                 processes.append(dict(kind=key[0], member=key[1], **clocks))
             details["random_failures"] = sorted(processes, key=_key)
+    together = bool(sources["outages"] or sources["random_failures"])
+    if study and not together:
+        together = not one_cause(model, study)
     for field, chosen in sources.items():
         # Only a failure policy can expand its groups.
         expand = field == "failures" and effects.expands(study)
-        for key, entry in failure_spread(model, chosen, expand).items():
+        for key, entry in failure_spread(model, chosen, expand, together).items():
             inventory[key].setdefault("spread", {})[field] = entry
     return inventory
 
@@ -286,6 +292,19 @@ def _settings(table, name, defaults: Object) -> Object:
     return result
 
 
+def _law(model, study) -> Object:
+    """The record of a failure study and of the sets that its modes name."""
+    fields = dict(any=None, probability=None, effect="down", weight_by=None)
+    law = _settings(
+        model.failures, study, dict(modes=None, expand_groups=False, **fields)
+    )
+    if named := named_sets(model, study):
+        # The effect of a set in a mode can come from the mode.
+        fields["effect"] = None
+        law["sets"] = [_settings(model.failures, item, fields) for item in named]
+    return law
+
+
 def answers(run: Run, summary: Object, levels, costs) -> dict[tuple, Object]:
     """Keep scalar readings, identity and basis. Release model and cases in the reader."""
     result = {}
@@ -313,18 +332,7 @@ def _question(
         if (study or "outages" in details) and run.model is not None:
             inventory = _failure_inputs(run.model, name, study, details)
         if study and run.model is not None:
-            fields = dict(any=None, probability=None, effect="down", weight_by=None)
-            details["failure_law"] = _settings(
-                run.model.failures,
-                study,
-                dict(modes=None, expand_groups=False, **fields),
-            )
-            if named := named_sets(run.model, study):
-                # The effect of a set in a mode can come from the mode.
-                fields["effect"] = None
-                details["failure_law"]["sets"] = [
-                    _settings(run.model.failures, item, fields) for item in named
-                ]
+            details["failure_law"] = _law(run.model, study)
         entry = {
             "details": {**base, **details},
             "metrics": {},
@@ -442,25 +450,14 @@ def _incompatible(a: Object, b: Object) -> str | None:
     old, new = a["inventory"], b["inventory"]
     shared = old.keys() & new.keys()
 
-    def spreads(target, field):
-        """What fails with an element, on the equipment that both rows have."""
-        entry = target.get("spread", {}).get(field)
-        return entry and (
-            entry["fails"] & shared,
-            {
-                holder: (part["carriers"], part["fails"] & shared)
-                for holder, part in entry["holders"].items()
-            },
-        )
-
     for field, reason in _FAILURE_SOURCES.items():
         if any(old[key].get(field) != new[key].get(field) for key in shared):
             return reason
         if any(
-            before != after
+            not same_spread(before[field], after[field], shared)
             for key in shared
-            if (before := spreads(old[key], field)) is not None
-            and (after := spreads(new[key], field)) is not None
+            if field in (before := old[key].get("spread", {}))
+            and field in (after := new[key].get("spread", {}))
         ):
             return f"{reason}: other elements fail together"
     if left.get("grid") != right.get("grid"):

@@ -772,6 +772,27 @@ def test_what_two_carriers_fail_together_is_in_the_law():
     assert law_difference(_read(chained), _read(free)) is None
 
 
+@pytest.mark.parametrize("picks", [["west/x", "road/s1"], ["west/x"]])
+def test_a_cable_that_ends_in_another_place_is_another_law(tmp_path, picks):
+    # The road falls if the failed place ends the carriers that do not fail by
+    # themselves. The lines and the devices stay where they are.
+    def design(capex, places):
+        document = _road(capex, places, picks)
+        document["physical"]["west"] = {"physical": {"x": {}, "y": {}}}
+        for name, place in places.items():
+            ends = [f"/west/{place}", "/east"]
+            document["physical"]["road"]["physical"][name] = {"ends": ends}
+        return document
+
+    first = {"s1": "y", "s2": "x"} if len(picks) == 2 else {"s1": "x"}
+    other = {"s1": "x", "s2": "y"} if len(picks) == 2 else {"s1": "y"}
+    documents = design(100, first), design(130, other)
+    assert [_failed_lines(document) for document in documents] == [("main",), ()]
+    pair = _added(tmp_path, *documents)
+    for field in (PRICE, "added_mean_delivery"):
+        assert "fail together" in pair[field]["reason"]
+
+
 @pytest.mark.parametrize("seed", range(100))
 def test_one_law_of_nested_groups_has_one_set_of_outcomes(seed):
     rng = random.Random(seed)

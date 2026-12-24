@@ -398,9 +398,11 @@ resolved models:
   counts, effects and `expand_groups`, and the sets that they name
 - the addresses that each selection finds, for a link with its two devices
 - the values of `weight_by` for these elements
-- what else fails with each of these elements: through the domains that contain it,
-  with their `failure` facet, the chains that have it as a segment, and a conduit
-  that fails when all the carriers in it have failed
+- the members of the domains that fail with each of these elements
+- the physical elements of both models that fail with it: what it holds, the carriers
+  that end in it, the chains that have it as a segment, and a conduit when all the
+  carriers in it have failed. For a conduit that loses only some of them, all its
+  carriers are compared, since the other failures can take the rest.
 
 Only variables are replaced by their values first. A law with its modes in another
 order, or with all weights doubled, draws the same outcomes and still counts as
@@ -411,6 +413,7 @@ lines run over a conduit and where a device stands are not compared. For example
 a variant moves a line out of a conduit that is cut, the line survives, and the
 gain in delivery has a price. A second carrier in the road of a cut one is not such
 a case: the road no longer fails with the first, so the failure itself is another one.
+The same holds for a cable that ends in another place when a place can fail.
 
 If different elements can fail, the gain in delivery stands without a price and
 gives that reason. So a law such as "any one link" has a price only between designs

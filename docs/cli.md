@@ -333,8 +333,10 @@ line to that trunk still allows comparison. A change to what fails together with
 failed element also prevents subtraction: through domains, chains of segments, or a
 conduit whose carriers have all failed. Only equipment present in both runs counts,
 so a new line in a domain of all lines still allows comparison. A new carrier in a
-conduit does not, if a failure can reach the carriers beside it. Changes to the sets
-that a policy names are changes to its law. Check the warnings for changes
+conduit allows it if the failure study fails one element at a time and nothing else
+fails in the run. Otherwise the carriers beside it could fail together and take down
+the conduit in only one of the runs. Changes to the sets that a policy names, or an
+element that moves from one set to another, are changes to its law. Check the warnings for changes
 in the failure population, weights, `time_to_failure` or `time_to_repair`.
 The random process settings matter even when no failure occurred.
 Each answer lists up to three cases, ranked by absolute

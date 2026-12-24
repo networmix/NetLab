@@ -565,7 +565,7 @@ def _reason(tmp_path, before, after, question="placed"):
     """Why the answers cannot be subtracted. Then no metric has a delta."""
     answer = _compare(tmp_path, before, after)[2][question]
     deltas = [value["delta"] for value in answer["metrics"].values()]
-    assert deltas and all((d is None) == bool(answer["reason"]) for d in deltas)
+    assert deltas and (answer["reason"] is None) == any(d is not None for d in deltas)
     return answer["reason"]
 
 
@@ -680,6 +680,47 @@ def test_a_new_carrier_changes_what_two_others_fail_together(tmp_path):
         model["failures"]["cut"] = {"physical": ["road/s1", "road/s2"], "any": "all"}
     reason = _reason(tmp_path, a, b)
     assert reason and "other elements fail together" in reason
+
+
+def test_a_new_carrier_beside_single_failures_is_comparable(tmp_path):
+    # One carrier fails at a time, so the road stays up with two of them or three.
+    a, b = (
+        _chained("failures", "road", held)[0]
+        for held in (["s1", "s2"], ["s1", "s2", "s3"])
+    )
+    for model in (a, b):
+        model["failures"]["cut"] = {"physical": ["road/s1", "road/s2"], "any": 1}
+    assert _reason(tmp_path, a, b) is None
+
+
+def test_carriers_that_change_places_are_not_subtracted(tmp_path):
+    # The place fails with s1. The road falls only if s2 ends in that place.
+    models = []
+    for places in ("yx", "xy"):
+        model, _ = _chained("failures", "road", ["s1", "s2"])
+        model["physical"]["west"] = {"physical": {"x": {}, "y": {}}}
+        for name, place in zip(("s1", "s2"), places, strict=True):
+            ends = [f"/west/{place}", "/east"]
+            model["physical"]["road"]["physical"][name] = {"ends": ends}
+        picks = [{"physical": "west/x"}, {"physical": "road/s1"}]
+        model["failures"]["cut"] = {"modes": [{"weight": 1, "failures": picks}]}
+        models.append(model)
+    reason = _reason(tmp_path, *models)
+    assert reason and "other elements fail together" in reason
+
+
+def test_lines_that_change_sets_are_not_subtracted(tmp_path):
+    # The first set fails three times as often as the second.
+    a = _model()
+    modes = [
+        {"weight": weight, "failures": [name]}
+        for name, weight in (("one", 3), ("two", 1))
+    ]
+    sets = {"one": {"links": "ab"}, "two": {"links": "cd"}}
+    a["failures"] = {**sets, "cut": {"modes": modes}}
+    b = deepcopy(a)
+    b["failures"] |= {"one": sets["two"], "two": sets["one"]}
+    assert _reason(tmp_path, a, b) == "different failure selections"
 
 
 @pytest.mark.parametrize("group", ["picked", "expanded"])

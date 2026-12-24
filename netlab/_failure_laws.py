@@ -1,16 +1,16 @@
 """Compare what Model draws the failures of two rows from.
 
 ``failure_spread`` says which elements fail together. ``read_law`` lists all inputs of
-a failure study in the resolved model as plain JSON data, and ``law_difference``
-compares two such lists. The laws are the same only if all inputs are. No two ways to
-write one law are matched with each other.
+a failure study in the resolved model, and ``law_difference`` compares two such lists.
+The laws are the same only if all inputs are, on the physical elements that both
+networks have. No two ways to write one law are matched with each other.
 """
 
 from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
@@ -28,7 +28,6 @@ _PARTS = {
     "elements": "different elements can fail",
     "record": "the failure records differ in their modes, selections or settings",
     "weights": "the elements have different weights",
-    "groups": "other elements fail together with the failed ones",
 }
 
 
@@ -93,11 +92,7 @@ class _Domains:
 
 
 class _Carriers:
-    """The physical elements that fail with others through chains and carriers.
-
-    What an element holds and which carriers end at a place are followed, but not
-    listed: they are the design that the failure meets.
-    """
+    """The physical elements that fail with others, by the rules of Model."""
 
     def __init__(self, model: Model) -> None:
         from netlab_model import ReferenceColumn, State
@@ -106,90 +101,109 @@ class _Carriers:
         ends = cast(Any, physical.effective("ends").value)
         self.parents = cast(ReferenceColumn, physical.column("holder")).targets
         segments = physical.relation("segments")
-        self.chains: dict[int, list[int]] = defaultdict(list)
-        self.below: dict[int, list[int]] = defaultdict(list)
+        # What fails with an element: what it holds or ends, and the chains over it.
+        self.next: dict[int, set[int]] = defaultdict(set)
         # A carrier that holds carriers fails when all of them have failed.
         self.holders: dict[int, set[int]] = defaultdict(set)
         for row in range(len(physical)):
             parent = int(self.parents[row])
             for above in (parent, int(ends.first[row]), int(ends.second[row])):
                 if above >= 0:
-                    self.below[above].append(row)
+                    self.next[above].add(row)
             for segment in segments.targets_at(row):
-                self.chains[int(segment)].append(row)
+                self.next[int(segment)].add(row)
             if parent >= 0 and ends.state[row] == State.STATED:
                 if ends.state[parent] != State.ABSENT:
                     self.holders[parent].add(row)
 
     def fail(self, rows: Iterable[int]) -> tuple[set[int], set[int]]:
-        """The chains and holders that fail with these, and the holders that lose a part."""
-        fallen, listed, pending = set(rows), set[int](), list(rows)
+        """All that fails with these, and the holders that lose only a part."""
+        fallen, pending = set(rows), list(rows)
         lost: dict[int, int] = defaultdict(int)
         while pending:
             row = pending.pop()
-            chains = self.chains.get(row, ())
-            found = {*self.below.get(row, ()), *chains}
-            listed.update(chains)
+            found = set(self.next.get(row, ()))
             holder = int(self.parents[row])
             if row in self.holders.get(holder, ()):
                 lost[holder] += 1
                 if lost[holder] == len(self.holders[holder]):
                     found.add(holder)
-                    listed.add(holder)
             pending.extend(found - fallen)
             fallen |= found
-        return listed, lost.keys() - fallen
+        return fallen, lost.keys() - fallen
 
 
 def failure_spread(
-    model: Model, sources: Iterable[Source], expand: bool
+    model: Model, sources: Iterable[Source], expand: bool, together: bool = True
 ) -> dict[Element, Object]:
-    """What fails together with each of these elements, whatever the design is.
+    """What fails with each of these elements before the design is asked.
 
-    ``fails`` lists the elements that fail with it through domains, chains of segments
-    and carriers. ``holders`` has the carriers that lose only some of the carriers they
-    hold: each fails when all of its ``carriers`` have failed, and ``fails`` with it.
-    The lines over a failed conduit and the devices in a failed place are not listed.
+    ``group`` lists the elements that fail with it through domains, and ``fallen`` all
+    physical elements that then fail. ``holders`` has the carriers that lose only some
+    of the carriers they hold: each fails when all of its ``carriers`` have failed, and
+    ``fallen`` with it. So the entries of several elements also say what fails when
+    these fail ``together``. Otherwise ``holders`` is empty. The lines over a failed conduit and the devices in a failed
+    place are the design. They are not listed.
     """
     domains, carriers = _Domains(model, expand), None
     partial: dict[int, tuple[Object, set[int]]] = {}
 
-    def names(kind: str, rows: Iterable[int]) -> frozenset[Element]:
-        return frozenset(element(model, kind, row) for row in rows)
+    def names(rows: Iterable[int]) -> frozenset[Element]:
+        return frozenset(element(model, "physical", row) for row in rows)
 
     found: dict[Element, Object] = {}
     for source in dict.fromkeys(sources):
-        fallen = domains.fail(source)
-        holders: dict[Element, Object] = {}
-        if rows := {row for kind, row in fallen if kind == "physical"}:
+        group = domains.fail(source)
+        fallen, holders = set[int](), dict[Element, Object]()
+        if rows := {row for kind, row in group if kind == "physical"}:
             carriers = carriers or _Carriers(model)
-            listed, pending = carriers.fail(rows)
-            fallen |= {("physical", row) for row in listed}
+            fallen, pending = carriers.fail(rows)
             seen: set[int] = set()
-            while pending:
+            while pending and together:
                 row = pending.pop()
                 seen.add(row)
                 if row not in partial:
-                    listed, further = carriers.fail([row])
-                    partial[row] = (
-                        {
-                            "carriers": names("physical", carriers.holders[row]),
-                            "fails": names("physical", listed - {row}),
-                        },
-                        further,
-                    )
+                    also, further = carriers.fail([row])
+                    held = names(carriers.holders[row])
+                    partial[row] = {"carriers": held, "fallen": names(also)}, further
                 entry, further = partial[row]
                 holders[element(model, "physical", row)] = entry
                 pending |= further - seen
         found[element(model, *source)] = {
-            "fails": frozenset(
-                element(model, *item)
-                for item in fallen - {source}
-                if item[0] != "domains"
+            "group": frozenset(
+                element(model, *item) for item in group if item[0] != "domains"
             ),
+            "fallen": names(fallen),
             "holders": holders,
         }
     return found
+
+
+def same_spread(
+    before: Object, after: Object, shared: Set[Element], whole: bool = False
+) -> bool:
+    """Whether an element fails the same ``shared`` equipment in two networks.
+
+    New equipment that fails too is no difference, except for the members of a domain
+    if the ``whole`` law is compared.
+    """
+
+    def seen(entry: Object) -> tuple[Any, ...]:
+        holders = {
+            holder: (part["carriers"], part["fallen"] & shared)
+            for holder, part in entry["holders"].items()
+        }
+        return (
+            entry["group"] if whole else entry["group"] & shared,
+            entry["fallen"] & shared,
+            {
+                holder: part
+                for holder, part in holders.items()
+                if holder in shared or part[1]
+            },
+        )
+
+    return seen(before) == seen(after)
 
 
 def named_sets(model: Model, name: str) -> list[str]:
@@ -202,6 +216,20 @@ def named_sets(model: Model, name: str) -> list[str]:
         for item in mode["failures"]
         if isinstance(item, str)
     ]
+
+
+def one_cause(model: Model, name: str) -> bool:
+    """Whether each outcome of a failure study has at most one failed element."""
+    from netlab_model import failure_policy
+
+    (row,) = map(int, model.failures.rows([name]))
+    if _value(model.failures, "modes", row) is None:
+        return _value(model.failures, "any", row) == 1
+    return all(
+        len(mode.failures) <= 1
+        and all(item.pick == "any" and item.amount == 1 for item in mode.failures)
+        for mode in failure_policy(model, name)
+    )
 
 
 def read_law(model: Model, name: str) -> Object:
@@ -246,28 +274,23 @@ def read_law(model: Model, name: str) -> Object:
         if (field := fields.get("weight_by")) is not None
     ]
     every = [item for items in picked for item in items]
-    spread = failure_spread(model, every, bool(own["expand_groups"]))
+    physical = range(len(model.physical))
     return {
         "elements": _digest(sorted({name for names in elements for name in names})),
         "record": _digest([own, [fields for fields, *_ in sets], elements]),
         "weights": _digest(weights),
-        "groups": _digest(
-            sorted(
-                (
-                    source,
-                    sorted(entry["fails"]),
-                    sorted(
-                        (holder, sorted(part["carriers"]), sorted(part["fails"]))
-                        for holder, part in entry["holders"].items()
-                    ),
-                )
-                for source, entry in spread.items()
-            )
-        ),
+        "physical": frozenset(element(model, "physical", row) for row in physical),
+        "spread": failure_spread(model, every, bool(own["expand_groups"])),
     }
 
 
 def law_difference(before: Object, after: Object) -> str | None:
     """Name the first difference of two laws, or give None if they are the same."""
-    changed = (text for part, text in _PARTS.items() if before[part] != after[part])
-    return next(changed, None)
+    for part, text in _PARTS.items():
+        if before[part] != after[part]:
+            return text
+    shared = before["physical"] & after["physical"]
+    for source, entry in before["spread"].items():
+        if not same_spread(entry, after["spread"][source], shared, whole=True):
+            return "other elements fail together with the failed ones"
+    return None
