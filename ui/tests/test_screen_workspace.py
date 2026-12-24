@@ -998,7 +998,7 @@ def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
     folder.mkdir()
     now = time.time()
     old = now - 31 * 86400
-    names = [_screen_cache._entry("summary", digest(bytes([i])), {}) for i in range(5)]
+    names = [_screen_cache._entry("loads", digest(bytes([i])), None) for i in range(5)]
     expired, used, untouched, linked, directory = (folder / name for name in names)
     unrelated = folder / "keep.json"
     for path in (expired, unrelated):
@@ -1009,10 +1009,10 @@ def test_server_prunes_only_old_cache_entries(tmp_path, monkeypatch):
     directory.mkdir()
     os.utime(directory, (old, old))
     file_hash = digest(b"\x01")
-    packed = {"row": "used", "observations": [], "_file_sha256": file_hash}
-    _screen_cache.write_summary(file_hash, {}, packed)
+    packed = {"row": "used"}
+    _screen_cache.write_part("loads", file_hash, "revision", packed)
     os.utime(used, (old, old))
-    assert _screen_cache.read_summary(file_hash, {}) == packed
+    assert _screen_cache.read_part("loads", file_hash, "revision") == packed
     assert used.stat().st_mtime > now - 60
 
     def bind(instance, address, handler):

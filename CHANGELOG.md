@@ -191,6 +191,8 @@
 
 ### Fixed
 
+- **Incomplete screen summaries**. NetLab rereads the record when a cached
+  summary lacks fields such as the flag that says link loads were recorded.
 - **Warnings in Python**. A live `Run.warnings` now reports unmatched link ends
   just as a published run does.
 - **Loss on a replayed table**. Case and Tables now distinguish the measured

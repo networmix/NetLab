@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cache
 from json import dumps
@@ -576,39 +576,77 @@ def pack_summary(row: ScreenRow) -> Object:
     )
 
 
+_SUMMARY_FIELDS = {item.name for item in fields(ScreenRow)} | {"failure_wires"}
+_OBSERVATION_FIELDS = {item.name for item in fields(Observation)} - {"group_keys"}
+
+
+def complete_summary(row: Object) -> bool:
+    """Check the transport before a cache hit or a partial projection can hide omissions."""
+    if not _SUMMARY_FIELDS <= row.keys():
+        return False
+    identity = row["identity"]
+    if (
+        not isinstance(identity, dict)
+        or not {"kind", "inputs", "model", "questions"} <= identity.keys()
+    ):
+        return False
+    source = row["source"]
+    kind = identity["kind"]
+    if source is None:
+        if kind != "standalone":
+            return False
+    elif (
+        not isinstance(source, dict)
+        or kind not in ("study", "model")
+        or source.get("kind") != kind
+    ):
+        return False
+    return (
+        isinstance(row["row"], str)
+        and isinstance(row["failure_wires"], list)
+        and isinstance(row["observations"], list)
+        and all(
+            isinstance(item, dict)
+            and _OBSERVATION_FIELDS <= item.keys()
+            and isinstance(item["has_loads"], bool)
+            for item in row["observations"]
+        )
+    )
+
+
 def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
     from ._screen_study import ScreenRecordConflict
 
-    identity = row.get("identity")
-    kind = identity.get("kind") if isinstance(identity, dict) else None
-    source = row.get("source")
-    kind_known = (
-        kind == "standalone"
-        if source is None
-        else isinstance(source, dict)
-        and kind in {"study", "model"}
-        and source.get("kind") == kind
-    )
-    synthetic = "identity" in row and identity is None and row["status"] == "refused"
-    if not synthetic and (
-        not isinstance(identity, dict)
-        or not kind_known
-        or not {"inputs", "model", "questions"} <= identity.keys()
+    # A workspace error before publication has no record to summarize.
+    if (
+        "identity" in row
+        and row["identity"] is None
+        and row["status"] == "refused"
+        and row["revision"] is None
+        and row["observations"] == []
     ):
+        return ScreenRow(
+            row["row"],
+            row["coordinates"],
+            row["revision"],
+            row["status"],
+            row["issues"],
+            tuple(row["warnings"]),
+            tuple(row["questions"]),
+            (),
+        )
+    if not complete_summary(row):
         raise ScreenRecordConflict(
-            f"Summary for {row['row']!r} lacks publication provenance. "
+            f"Summary for {row.get('row')!r} is incomplete. "
             "Reread the .run.json record to regenerate the summary."
         )
     fraction = cache(Fraction)
-    wires = row.get("failure_wires")
-    groups = row.get("failure_groups", {})
+    wires = row["failure_wires"]
+    groups = row["failure_groups"]
     if group is not None:
         groups = {group: groups[group]} if group in groups else {}
-    if wires is not None:
-        groups = {
-            key: unpack_failure_group(value, wires) for key, value in groups.items()
-        }
+    groups = {key: unpack_failure_group(value, wires) for key, value in groups.items()}
     return ScreenRow(
         row["row"],
         row["coordinates"],
@@ -645,7 +683,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                 ),
                 item["basis"],
                 item["failure"],
-                item.get("has_loads", False),
+                item["has_loads"],
                 tuple(item.get("group_keys", ())),
             )
             for item in row["observations"]
@@ -666,13 +704,13 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
             ],
         },
         row["nodes"],
-        row.get("source"),
-        row.get("plan_readings", {}),
-        row.get("demand_readings"),
+        row["source"],
+        row["plan_readings"],
+        row["demand_readings"],
         groups,
-        {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
-        identity,
-        [] if group is not None else row.get("bottlenecks", []),
-        None if group is not None else row.get("capacity"),
-        [] if group is not None else row.get("draw_losses", []),
+        {path: tuple(fact) for path, fact in row["failure_kind_facts"].items()},
+        row["identity"],
+        [] if group is not None else row["bottlenecks"],
+        None if group is not None else row["capacity"],
+        [] if group is not None else row["draw_losses"],
     )

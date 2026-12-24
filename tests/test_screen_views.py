@@ -938,16 +938,30 @@ def test_same_point_allows_disjoint_questions_on_one_effective_model(
             assert compared["pairs"] == {"total": 1, "different": 0, "unknown": 0}
 
 
-def test_summary_from_release_without_source_kind_requires_rereading(checked):
+def test_incomplete_summary_is_refused_and_misses_the_cache(
+    checked, tmp_path, monkeypatch
+):
+    from netlab import _screen_cache
+
     _, run, _, _ = checked
-    fresh = screen_summary(run)
-    legacy = {key: value for key, value in fresh.items() if key != "identity"}
-    legacy["source"] = {
-        key: value for key, value in legacy["source"].items() if key != "kind"
-    }
-    for rows in ([legacy], [fresh, legacy]):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path)
+    digest = "a" * 64
+    fresh = {**screen_summary(run), "_file_sha256": digest}
+    assert fresh["observations"][0]["has_loads"]
+    for field in (
+        "identity",
+        "source",
+        "failure_wires",
+        "draw_losses",
+        "demand_readings",
+        "has_loads",
+    ):
+        data = json.loads(json.dumps(fresh))
+        del (data["observations"][0] if field == "has_loads" else data)[field]
+        _screen_cache.write_summary(digest, {}, data)
+        assert _screen_cache.read_summary(digest, {}) is None, field
         with pytest.raises(ScreenRecordConflict, match=r"Reread the \.run\.json"):
-            ScreenStudy.from_summaries(rows)
+            ScreenStudy.from_summaries([data])
     assert ScreenStudy.from_summaries([fresh]).rows == ScreenStudy.from_runs([run]).rows
 
 

@@ -152,14 +152,10 @@ def read_summary(
     file_sha256: str, report: Mapping[str, Any], receipt: str | None = None
 ) -> dict | None:
     """Return the stored summary of a record file with these exact bytes."""
+    from ._screen_data import complete_summary
+
     summary = _read("summary", file_sha256, receipt, report)
-    if (
-        summary is not None
-        and isinstance(summary.get("row"), str)
-        and isinstance(summary.get("observations"), list)
-    ):
-        return summary
-    return None
+    return summary if summary is not None and complete_summary(summary) else None
 
 
 def write_summary(

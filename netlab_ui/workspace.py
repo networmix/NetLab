@@ -1082,14 +1082,7 @@ class Workspace:
         else:
             summaries = state.summaries.values()
             if request.get("table") != "demands":
-                summaries = (
-                    {
-                        key: value
-                        for key, value in row.items()
-                        if key != "demand_readings"
-                    }
-                    for row in summaries
-                )
+                summaries = ({**row, "demand_readings": None} for row in summaries)
             reply = inspect(
                 "screen_view",
                 action,
