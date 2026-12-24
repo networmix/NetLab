@@ -316,6 +316,10 @@ answer carries its two statuses, summary `metrics` and per-case readings
 where available. A reading has `before`, `after`, `delta` and `reason`.
 Exact values are rational strings with a unit. Check for a null delta before
 using it. Group `coverage` counts usable summary deltas over matched rows.
+For sampled cases, `before_count` and `after_count` retain the counts and
+`metrics["weight"]` compares the fractions of all draws. For exact cases the
+weight is a probability. Placement `mean.lost` weights each case's absolute
+loss. A unique matching law under a new name has `study` and `after_study`.
 No missing answer contributes a zero. The result describes the supplied
 publications. Use an independently pinned plan for verification of origin.
 

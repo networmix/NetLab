@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from ._diff_answers import Object, _digest, _key, answers, compare_answers, reading
+from ._diff_answers import Object, _key, answers, compare_answers, reading
 from ._screen_cost import summarize_cost
 from ._screen_data import screen_record_identity, screen_source_fact
 from ._screen_study import check_screen_records
@@ -89,6 +89,7 @@ def _plans(folder: Path, paths: list[Path], parent: tuple[int, int]) -> Object:
                 receipt=receipts[job.row],
                 model=plan._row_evidence(job.row)[0],
                 report=plan._study_plan_document["report"],
+                start=_read_document(stored["job"]["model"], paths=True),
                 recipe=_read_document(stored["job"]["recipe"], paths=True),
             )
     return expected
@@ -118,13 +119,14 @@ def _equipment(run: Run, unit: str, costs: Object | None) -> Object:
             continue
         label = kind if isinstance(kind, str) and kind else "(unclassified)"
         forward, reverse = effects.capacities(i)
+        forward, reverse = Fraction(str(forward)), Fraction(str(reverse))
         if forward == reverse:
             rates = str(forward)
-            capacities[label] += Fraction(rates)
+            capacities[label] += forward
         else:
             rates = f"{forward}/{reverse}"
-            capacities[f"{label} end_a"] += Fraction(str(forward))
-            capacities[f"{label} end_b"] += Fraction(str(reverse))
+            capacities[f"{label} end_a"] += forward
+            capacities[f"{label} end_b"] += reverse
         totals[(label, rates)] += 1
     for (kind, rate), count in totals.items():
         result[f"{kind} · {rate} {unit} links"] = _exact(Fraction(count), "links")
@@ -176,26 +178,26 @@ def _read_row(
     report = expected["report"] if expected else (study or {}).get("settings", {})
     document = json.loads(model["document"]) if model else {}
     costs = summarize_cost(run)
-    projected = answers(run, summary, document, report.get("bw_levels", ()), costs)
+    projected = answers(run, summary, report.get("bw_levels", ()), costs)
     rate_unit = document.get("units", {}).get("rate", "Gb/s")
     equipment = _equipment(run, rate_unit, costs)
-    network = _digest([document.get("network"), document.get("physical")])
     warnings = []
     if not model:
         warnings.append("Effective model unavailable.")
     if record.get("build"):
-        # Generated rules enumerate every wire. Compare the recipe itself and
-        # the inventory it produced, keeping authored questions and routing.
-        document.pop("rules", None)
-        document.pop("network", None)
-        document.pop("physical", None)
+        # The effective model includes generated wires and rules. Only the
+        # submitted job records which fields were present before the first step.
+        start = expected and expected["start"]
         recipe = expected and expected["recipe"]
+        document = {}
+        if isinstance(start, dict):
+            document = {key: _parameters(value) for key, value in start.items()}
+        else:
+            warnings.append("Initial model unavailable. Its edits are not shown.")
         if isinstance(recipe, list) and recipe:
             document["recipe"] = _parameters(recipe)
         else:
-            warnings.append(
-                "Authored recipe parameters unavailable without an inline recipe in the plan."
-            )
+            warnings.append("Recipe steps unavailable. Their edits are not shown.")
     files = {
         f.get("written_path") or f["path"]: f["sha256"]
         for f in identity["inputs"]
@@ -219,7 +221,7 @@ def _read_row(
         report=report,
         versions=versions,
         document=document,
-        network=network,
+        view=model and model["view_digest"],
         equipment=equipment,
         rate_unit=rate_unit,
         packages=packages,
@@ -315,6 +317,12 @@ def _folder(
 
 
 def _changes(a, b, path=()) -> Iterator[Object]:
+    if (
+        type(a) in (int, float)
+        and type(b) in (int, float)
+        and Fraction(str(a)) == Fraction(str(b))
+    ):
+        return
     if _same_typed(a, b):
         return
     if isinstance(a, dict) and isinstance(b, dict):
@@ -341,7 +349,16 @@ def _header(row: Object) -> Object:
 
 def _pair(a: Object, b: Object) -> Object:
     warnings = list(dict.fromkeys([*a["warnings"], *b["warnings"]]))
-    if a["packages"] != b["packages"]:
+    packages = a["packages"].keys() & b["packages"].keys()
+    changed = [
+        key
+        for key in sorted(packages)
+        if any(
+            x and y and x != y
+            for x, y in zip(a["packages"][key], b["packages"][key], strict=True)
+        )
+    ]
+    if changed:
         warnings.append("Package builds changed. The cause of the shift is uncertain.")
     if any(
         not row["packages"] or any(not v[1] for v in row["packages"].values())
@@ -354,8 +371,27 @@ def _pair(a: Object, b: Object) -> Object:
         else []
     )
     edits.extend(_changes(a["files"], b["files"], ("inputs",)))
-    edits.extend(_changes(a["versions"], b["versions"], ("versions",)))
-    edits.extend(_changes(a["packages"], b["packages"], ("packages",)))
+    if (
+        a["view"]
+        and b["view"]
+        and not edits
+        and (
+            a["view"] != b["view"]
+            or a["answers"] != b["answers"]
+            or a["equipment"] != b["equipment"]
+        )
+    ):
+        warnings.append(
+            "Effective model or answers changed, but no source edit was identified."
+        )
+    if a["view"] and b["view"]:
+        edits.extend(_changes(a["versions"], b["versions"], ("versions",)))
+    for package in changed:
+        edits.extend(
+            _changes(
+                a["packages"][package], b["packages"][package], ("packages", package)
+            )
+        )
     left, right = a["equipment"], b["equipment"]
     equipment = {}
     for key in dict.fromkeys((*left, *right)):
@@ -383,7 +419,7 @@ def _pair(a: Object, b: Object) -> Object:
         changes=edits,
         equipment=equipment,
         warnings=warnings,
-        answers=compare_answers(a, b, a["network"] != b["network"]),
+        answers=compare_answers(a, b),
     )
 
 

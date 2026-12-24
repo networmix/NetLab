@@ -13,7 +13,8 @@ Save the example as a Python script and run it from the checkout root,
 where the `experiments` package is available. The jobs publish two
 `netlab-run/3` records. The report reopens and checks the published runs.
 It shows each variant's secondary-wire capacity and draws one SVG of the
-shared topology without solving again.
+shared topology without solving again. Repeating the example replaces its two
+records in `build/dc-bb-study`. Use a fresh directory to keep an earlier run.
 
 ```python
 from pathlib import Path
@@ -24,7 +25,7 @@ from netlab import run_jobs
 if __name__ == "__main__":
     output = Path("build/dc-bb-study")
     rows = plan(output)
-    run_jobs(rows)
+    run_jobs(rows, overwrite=True)
     results = report(rows)
     for name, result in results.items():
         worst = result.failures["one-plane"].worst

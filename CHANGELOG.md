@@ -7,14 +7,15 @@
 - `netlab diff BEFORE AFTER` and Python `diff` compare two saved run
   directories after edits to the original files. See which inputs changed,
   match rows by coordinates and read the shift in each comparable answer.
-  A change of denominator leaves both readings and a reason for omitting
-  the difference.
+  The report checks effective demand matrices, denominators and search
+  grids, explains omitted differences and shows the largest case changes.
+  The JSON report includes every case and the share of draws it represents.
 
 ### Changed
 
 - Each `netlab run` or `netlab build` saves a new directory under `results/`.
-  Explicit `--output-dir` writes directly there and refuses occupied record or
-  plan names before solving. In Python, `run_jobs` and `write_plan` now require
+  Explicit `--output-dir` checks directory permissions and refuses occupied
+  record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
   an explicit `overwrite=True` to replace files.
 
 ## [0.11.0] - 2026-12-24

@@ -23,7 +23,7 @@ def _quantity(value) -> str:
 
 def _details(data) -> str:
     return " ".join(
-        f"{key}={_quantity(value) if key == 'horizon' else _show(value)}"
+        f"{key}={_quantity(value) if key in ('horizon', 'bound') else _show(value)}"
         for key, value in data.items()
         if value is not None
     )
@@ -50,7 +50,76 @@ def _readings(metrics):
 
 def _source(info):
     progress = "unfinished, expected count unknown, " if info["unfinished"] else ""
-    return f"{info['source']['path']} ({progress}{info['count']} records)"
+    unit = "record" if info["count"] == 1 else "records"
+    return f"{info['source']['path']} ({progress}{info['count']} {unit})"
+
+
+_INVENTORY = ("forwarding links", "capex", "power")
+_HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
+
+
+def _title(answer):
+    title = answer["question"]
+    if answer["study"]:
+        title += f" / {answer['study']}"
+    if answer["state"]:
+        title += f" {_show(answer['state'])}"
+    return title
+
+
+def _context(answer):
+    first, second = answer["before"], answer["after"]
+    for field in dict.fromkeys((*first, *second)):
+        a, b = first.get(field), second.get(field)
+        if field == "candidates" or (a is None and b is None):
+            continue
+        if field in ("failure_law", "demand_matrix"):
+            label = (
+                "failure law settings" if field == "failure_law" else "demand matrix"
+            )
+            if a == b:
+                total = (
+                    f" ({_quantity(a['total'])})" if field == "demand_matrix" else ""
+                )
+                yield f"same {label}{total}"
+            elif a and b:
+                yield f"changed {label}"
+        elif a == b:
+            if a != {}:
+                yield _details({field: a})
+        else:
+            show = _quantity if field in ("horizon", "bound") else _show
+            yield f"{field}={show(a)} → {show(b)}"
+
+
+def _magnitude(item):
+    delta = item.get("delta")
+    return abs(Fraction(delta["exact"])) if delta else -1
+
+
+def _case_summary(case):
+    metrics = case["metrics"]
+    # Show loss for placement, or the largest changed flow between endpoints.
+    values = {k: v for k, v in metrics.items() if k == "lost" or k.startswith("[")}
+    focus = max(values, key=lambda k: _magnitude(values[k]), default=None)
+    weight = metrics.get("weight", {})
+    rank = (_magnitude(values[focus]) if focus else -1, _magnitude(weight))
+    selected = {focus: values[focus]} if focus else {}
+    if weight:
+        selected["weight"] = weight
+    return rank, case, selected
+
+
+def _cases(cases):
+    ranked = sorted(map(_case_summary, cases), key=lambda x: x[0], reverse=True)
+    for _, case, selected in ranked[:3]:
+        failures = [case[k] for k in ("before_failure", "after_failure")]
+        message = f"  failures={_show(failures)}" if any(failures) else ""
+        yield f"    case {_show(case['causes'])}{message}  " + " · ".join(
+            _readings(selected)
+        )
+    if len(cases) > 3:
+        yield f"    {len(cases) - 3} more cases. Use --json for all cases and readings."
 
 
 def _lines(report):
@@ -60,43 +129,68 @@ def _lines(report):
     for group in report["groups"]:
         first, second = group["before"], group["after"]
         yield f"{_source(first)} → {_source(second)}"
-        yield f"{len(group['pairs'])} rows compared"
-        for label in ("source", "plan", "report"):
+        count = len(group["pairs"])
+        yield f"{count} {'row' if count == 1 else 'rows'} compared"
+        if first["source"] != second["source"]:
+            yield "Source changed. See --json for source details."
+        yield from _edits(group["changes"])
+        for pair in group["pairs"]:
+            left, right = pair["before"], pair["after"]
+            yield f"{left['row']} → {right['row']}  {_show(pair['coordinates'])}"
+            for row in (left, right):
+                if row["status"] != "completed":
+                    yield f"  {_details(row)}"
+            for edit in _edits(pair["changes"]):
+                yield f"  {edit}"
+            equipment = pair["equipment"]
+            summary = {k: equipment[k] for k in _INVENTORY if k in equipment}
+            for line in _readings(summary):
+                yield f"  {line}"
+            for answer in pair["answers"]:
+                metrics = answer["metrics"]
+                for line in _readings(
+                    {k: metrics[k] for k in _HIGHLIGHTS if k in metrics}
+                ):
+                    yield f"  {_title(answer)}  {line}"
+            for warning in pair["warnings"]:
+                yield f"  Warning: {warning}"
+        for pair in group["pairs"]:
+            for answer in pair["answers"]:
+                if answer["cases"]:
+                    yield f"Cases for {pair['before']['row']} → {pair['after']['row']}  {_title(answer)}"
+                    yield from _cases(answer["cases"])
+        for label in ("plan", "report"):
             if first[label] != second[label]:
                 yield f"{label}  {_show(first[label])} → {_show(second[label])}"
-        yield from _edits(group["changes"])
         for change in ("added", "removed"):
             for row in group[change]:
                 side = "before" if change == "removed" else "after"
                 yield f"Only {side}  {_details(row)}"
         for pair in group["pairs"]:
-            yield f"{_details(pair['before'])} → {_details(pair['after'])}"
-            for warning in pair["warnings"]:
-                yield f"  Warning: {warning}"
-            for line in (*_edits(pair["changes"]), *_readings(pair["equipment"])):
+            yield f"Details for {pair['before']['row']} → {pair['after']['row']}"
+            for line in _readings(
+                {k: v for k, v in pair["equipment"].items() if k not in _INVENTORY}
+            ):
                 yield f"  {line}"
             for answer in pair["answers"]:
-                yield f"  {answer['question']} ({answer['type']}) study={_show(answer['study'])} state={_show(answer['state'])}"
-                yield f"    {_details(answer['before'])} → {_details(answer['after'])}"
+                yield f"  {_title(answer)} ({answer['type']})  " + " · ".join(
+                    _context(answer)
+                )
                 if answer["reason"]:
                     yield f"    No comparison: {answer['reason']}"
                 for warning in answer["warnings"]:
                     yield f"    Warning: {warning}"
-                for line in _readings(answer["metrics"]):
+                for line in _readings(
+                    {k: v for k, v in answer["metrics"].items() if k not in _HIGHLIGHTS}
+                ):
                     yield f"    {line}"
+        coverage = {}
         for entry in group["coverage"]:
             if entry["usable"] != entry["paired"]:
-                yield f"Comparable in {entry['usable']} of {entry['paired']} pairs  {entry['question']} ({entry['type']}) study={_show(entry['study'])} state={_show(entry['state'])} {entry['metric']}"
-        for pair in group["pairs"]:
-            for answer in pair["answers"]:
-                if answer["cases"]:
-                    yield f"Cases for {pair['before']['row']} → {pair['after']['row']}  {answer['question']} ({answer['type']}) study={_show(answer['study'])} state={_show(answer['state'])}"
-                for case in answer["cases"]:
-                    failures = [case[k] for k in ("before_failure", "after_failure")]
-                    message = f"  failures={_show(failures)}" if any(failures) else ""
-                    yield f"    case {_show(case['causes'])}{message}  " + " · ".join(
-                        _readings(case["metrics"])
-                    )
+                key = (_title(entry), entry["usable"], entry["paired"])
+                coverage.setdefault(key, []).append(entry["metric"])
+        for (title, usable, paired), names in coverage.items():
+            yield f"Comparable in {usable} of {paired} pairs  {title}  {', '.join(names)}"
 
 
 def diff_text(report: dict) -> str:

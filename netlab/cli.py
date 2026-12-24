@@ -427,6 +427,17 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
             raise ValueError(f"{occupied}: {error}. {advice}") from error
         if occupied is not None:
             raise ValueError(f"{occupied} already exists. {advice}")
+    if args.output_parent is None:
+        # The explicit directory may be created later. Its nearest existing
+        # parent must allow publication even when all target names are free.
+        folder = args.output_dir
+        parent = next(
+            p for p in (folder.absolute(), *folder.absolute().parents) if p.exists()
+        )
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            raise ValueError(
+                f"{folder}: cannot write here. Omit --output-dir or choose a writable directory."
+            )
     if seeds:
         try:
             preview(jobs[0])

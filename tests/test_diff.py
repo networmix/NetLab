@@ -264,7 +264,8 @@ questions:
             (cause,) = case["causes"]
             assert cause["effect"] == "down"
             values = case["metrics"]
-            total += values["weight"][side]["approx"]
+            total += case[side + "_count"]
+            assert values["weight"][side]["approx"] == case[side + "_count"] / 64
             assert (
                 values["delivered"][side]["approx"]
                 == {"ab": 2, "cd": 10}[cause["element"]["link"]]

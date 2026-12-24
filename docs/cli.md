@@ -300,7 +300,9 @@ With 8 and 10 Gb/s of capacity the extra 4 Gb/s goes to capacity loss.
 With 16 Gb/s all four extra Gb/s arrive. Each pair shows after minus before.
 The loss shares use different offers, so the report gives both shares and
 explains why it omits their difference. BAC and BW@X depend on delivery
-without failures. A maximum scale depends on the demand matrix.
+without failures. Shares also require the same traffic per demand and flow.
+Equal totals can hide a change of destination or a shift between demands.
+A maximum scale requires the same demand matrix and resolved search grid.
 
 `diff` reads the saved records and plans without opening the original inputs
 or solving again. Give it the two directories that contain the files directly.
@@ -313,9 +315,16 @@ contain refusals or no pairs. For claims within a study use [`compare`](study_pl
 One source on each side pairs directly. Multiple sources pair by filename.
 Rows pair on all coordinate names and values, including any seed axis.
 Questions pair by address, type, study and state. Common edits appear once.
-For a generated model inspect the saved recipe parameters and equipment
-totals. An external file change appears by name and digest. A missing recipe,
-a changed package or an unknown build limits attribution.
+For a generated model the plan can supply both the initial model and the
+recipe steps. The report identifies missing source information. An external
+file change appears by name and digest. A changed package or an unknown
+build limits attribution.
+
+The first lines show equipment changes, price, scale, mean and worst loss
+when available. Each answer lists up to three cases, ranked by absolute
+change in loss or flow and then in weight. Use `--json` for all cases.
+Sample weights are fractions of the draws in each run. A change in the
+observed frequencies alone cannot establish that the failure law changed.
 
 Read the law, seed and draw count alongside the answers. Under
 `weight_by: capacity`, expanding a link can increase how often it fails in

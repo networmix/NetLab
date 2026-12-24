@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
 from ._view_summary import _amount, _delivery, _total
+from .jobs import _plain
 from .metrics.model import _placement_availability
-from .results import Case, Run
+from .results import Case, Run, TimeRun
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -37,17 +39,25 @@ def reading(
     return dict(before=before, after=after, delta=delta, reason=reason)
 
 
-def _case_key(case: Case) -> str:
+def _cause(cause):
+    return {k: v for k, v in cause.items() if k != "failure"}
+
+
+def _case_key(case: Case | TimeRun) -> str:
     # Ordering of draws and failure declarations can change across publications.
-    return _key(
-        sorted(
-            [
-                {k: v for k, v in cause.items() if k != "failure"}
-                for cause in case.causes
-            ],
-            key=_key,
-        )
-    )
+    return _key(sorted(map(_cause, case.causes), key=_key))
+
+
+def _candidates(model, question, study):
+    """Distinguish a changed selection on fixed equipment from a new inventory."""
+    from netlab_model import FailureEffects
+
+    choices = FailureEffects(model).choices(question, study, include_zero=True)
+    possible = sorted({_key(_cause(choice.cause)) for choice in choices})
+    inventory = [
+        sorted(table.addresses) for table in (model.nodes, model.links, model.physical)
+    ]
+    return dict(inventory=_digest(inventory), selected=_digest(possible))
 
 
 def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> None:
@@ -59,6 +69,8 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
 def _placement(item: Object, view: Object, cases, levels, costs) -> None:
     metrics = item["metrics"]
     details = item["details"]
+    if cases[0].failure is None:
+        details["demand_matrix"] = _offered_matrix(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
     healthy = metrics.get("healthy.delivered")
@@ -86,15 +98,16 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
         assert curve is not None
         for level in levels:
             metrics[f"BW@{level * 100:g}"] = json_value(curve._bw_at(level))
-    total = weighted = Fraction(0)
+    total = delivered = lost = Fraction(0)
     for case in cases:
         if not case.weight:
             continue
         key = _case_key(case)
-        data = {"weight": _exact(Fraction(case.weight), case.weight_kind)}
+        data = _weight(case, details["draws"])
         if case.failure is None:
             data.update(_delivery(case))
-            weighted += _amount(data["delivered"]) * case.weight
+            delivered += _amount(data["delivered"]) * case.weight
+            lost += _amount(data["lost"]) * case.weight
             total += case.weight
         else:
             data["failure"] = case.failure.message
@@ -102,7 +115,33 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
             raise ValueError(f"Ambiguous failure cases in {case.question!r}: {key}")
         item["cases"][key] = data
     if total and view["complete"]:
-        metrics["mean.delivered"] = _exact(weighted / total, cases[0].rate_unit)
+        metrics["mean.delivered"] = _exact(delivered / total, cases[0].rate_unit)
+        metrics["mean.lost"] = _exact(lost / total, cases[0].rate_unit)
+
+
+def _weight(case, draws) -> Object:
+    if case.weight_kind == "occurrences":
+        return dict(
+            count=int(case.weight),
+            weight=_exact(Fraction(case.weight) / draws, "share of draws"),
+        )
+    return dict(weight=_exact(Fraction(case.weight), "chance"))
+
+
+def _offered_matrix(case: Case) -> Object:
+    """The reference includes the applied scale and rounding of each split."""
+    flows = defaultdict(list)
+    for leaf in case.leaves:
+        flows[leaf.demand].append(
+            (sorted(leaf.sources), sorted(leaf.destinations), str(leaf.offered.amount))
+        )
+    offered = case.offered
+    demands = [
+        (str(rate.amount), sorted(flows[name])) for name, rate in offered.items()
+    ]
+    return dict(
+        sha256=_digest(sorted(demands)), total=_exact(_total(offered), case.rate_unit)
+    )
 
 
 def _matrix(case: Case) -> dict:
@@ -116,34 +155,43 @@ def _matrix(case: Case) -> dict:
     def split(tree):
         if isinstance(tree, DemandFlow):
             return [
-                [addresses[row] for row in side]
+                sorted(addresses[row] for row in side)
                 for side in (tree.sources, tree.targets)
             ]
         if isinstance(tree, DemandSplit):
-            return {"split": [split(child) for child in tree.children]}
+            return {
+                "split": sorted((split(child) for child in tree.children), key=_key)
+            }
         return {"unplaced": str(tree.reason)}
 
     demands = _demands(case)
     return dict(
-        sha256=_digest([(str(item.rate), split(item.tree)) for item in demands]),
+        sha256=_digest(
+            sorted(((str(item.rate), split(item.tree)) for item in demands), key=_key)
+        ),
         total=_exact(sum((d.rate for d in demands), Fraction()), case.rate_unit),
     )
 
 
-def _declaration(document: Object, address: str) -> Object:
-    node = document
-    for part in address.strip("/").split("/"):
-        node = node.get("questions", {}).get(part, {})
-    return node
+def _settings(table, name, defaults: Object) -> Object:
+    """Read resolved fields without asking or solving the question again."""
+    row = int(table.rows([name])[0])
+    result = {}
+    for field, default in defaults.items():
+        fact = table.effective_at(field, row)
+        value = _plain(fact[0]) if fact else default
+        if type(value) in (float, int):
+            value = str(Fraction(str(value)))
+        if value is not None:
+            result[field] = value
+    return result
 
 
-def answers(
-    run: Run, summary: Object, document: Object, levels, costs
-) -> dict[tuple, Object]:
+def answers(run: Run, summary: Object, levels, costs) -> dict[tuple, Object]:
     """Keep scalar readings, identity and basis. Release model and cases in the reader."""
     result = {}
     for question in summary["questions"]:
-        _question(result, run, question, document, levels, costs)
+        _question(result, run, question, levels, costs)
     return result
 
 
@@ -151,38 +199,35 @@ def _question(
     result: dict[tuple, Object],
     run: Run,
     question: Object,
-    document: Object,
     levels,
     costs,
 ) -> None:
     name, kind = question["name"], question["type"]
     outcome = run[name]
-    declaration = _declaration(document, name)
-    goal = {
-        k: v
-        for k, v in declaration.items()
-        if k not in ("seed", "iterations", "failures")
-    }
     base = dict(status=question["status"], reason=question["reason"])
 
     def add(study=None, state=None, **details):
         key = (name, kind, study, _key(state or []))
         if key in result:
             raise ValueError(f"Ambiguous study for {name!r}: {study}")
-        laws = document.get("failures", {})
-        if study in laws:
-            laws = laws[study]
-        if study and laws:
-            details["failure_law"] = laws
+        if study and run.model is not None:
+            details["candidates"] = _candidates(run.model, name, study)
+            details["failure_law"] = _settings(
+                run.model.failures,
+                study,
+                dict(
+                    modes=None,
+                    any=None,
+                    probability=None,
+                    effect="down",
+                    weight_by=None,
+                    expand_groups=False,
+                ),
+            )
         entry = {
             "details": {**base, **details},
             "metrics": {},
             "cases": {},
-            "goal": goal,
-            "law": [
-                declaration.get("failures"),
-                laws if study or declaration.get("failures") else None,
-            ],
             "units": outcome.rate_unit,
         }
         result[key] = entry
@@ -191,6 +236,18 @@ def _question(
     if base["status"] != "answered":
         add()
         return
+    assert run.model is not None
+    questions = run.model.questions
+    base["quantum"] = str(outcome.q)
+    goal: Object = dict(forwarding=None, exclude=None)
+    if kind == "max_scale":
+        base["grid"] = _settings(questions, name, dict(resolution=None, up_to=None))
+        goal.update(
+            max_loss=None, max_utilization=None, max_delay=None, delay_percentile=None
+        )
+    if kind == "max_flow":
+        goal["mode"] = "combine"
+    base["goal"] = _settings(questions, name, goal)
     if kind == "loss_over_time":
         for timed in outcome.time_studies:
             runs = [r for r in timed.runs if r.weight]
@@ -202,6 +259,7 @@ def _question(
                 horizon=json_value(runs[0].horizon) if runs else None,
                 complete=bool(runs) and all(r.complete for r in runs),
             )
+            entry["weights"] = _distribution(runs, timed.iterations)
             entry["metrics"] = {
                 "worst.loss": json_value(timed.worst_loss),
                 "mean.loss": json_value(timed.weighted_loss),
@@ -230,13 +288,14 @@ def _question(
                 bound=worst.get("bound"),
             )
             item["metrics"]["scale"] = worst.get("factor")
+            item["weights"] = _distribution(cases, static.iterations)
         elif kind == "max_flow":
             for case in cases:
                 data = case_view(outcome, offsets[id(case)])
                 key = _case_key(case)
                 if key in item["cases"]:
                     raise ValueError(f"Ambiguous flow case in {name!r}: {key}")
-                flows = {}
+                flows = _weight(case, static.iterations)
                 for pair in data["pairs"]["value"] or []:
                     ends = _key([pair["sources"], pair["destinations"]])
                     if ends in flows:
@@ -249,6 +308,24 @@ def _question(
                 item["cases"][key] = flows
 
 
+def _distribution(cases, draws):
+    weights = defaultdict(Fraction)
+    for case in cases:
+        if case.weight:
+            weights[_case_key(case)] += Fraction(case.weight) / (draws or 1)
+    return dict(weights)
+
+
+def _weights(item):
+    if "weights" in item:
+        return item["weights"]
+    return {
+        key: _amount(v["weight"])
+        for key, v in item["cases"].items()
+        if _amount(v["weight"])
+    }
+
+
 def _incompatible(a: Object, b: Object) -> str | None:
     left, right = a["details"], b["details"]
     if left.get("status") != "answered" or right.get("status") != "answered":
@@ -257,9 +334,15 @@ def _incompatible(a: Object, b: Object) -> str | None:
         return "different rate units"
     if left.get("horizon") != right.get("horizon"):
         return "different time windows"
-    if a["law"] != b["law"]:
+    if left.get("failure_law") != right.get("failure_law"):
         return "different failure laws"
-    if a["goal"] != b["goal"]:
+    if "candidates" in left and "candidates" in right:
+        old, new = left["candidates"], right["candidates"]
+        if old["inventory"] == new["inventory"] and old["selected"] != new["selected"]:
+            return "different failure selections"
+    if left.get("grid") != right.get("grid"):
+        return "different search grids"
+    if left["goal"] != right["goal"]:
         return "different question objectives"
     if left.get("fit") or right.get("fit"):
         if left.get("fit") != "largest" or right.get("fit") != "largest":
@@ -272,11 +355,16 @@ def _incompatible(a: Object, b: Object) -> str | None:
 
 
 def _metrics(
-    left: Object, right: Object, reason: str | None, incomplete: bool = False
+    left: Object,
+    right: Object,
+    reason: str | None,
+    incomplete: bool = False,
+    *,
+    matrix_changed: bool,
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
-        if name == "failure":
+        if name in ("failure", "count"):
             continue
         why = reason
         if incomplete and name.startswith(("worst.", "mean.", "BW@", "BAC")):
@@ -292,6 +380,8 @@ def _metrics(
             basis, label = None, None
         if basis and (left.get(basis) is None or left.get(basis) != right.get(basis)):
             why = why or f"different or missing {label}"
+        if basis and matrix_changed:
+            why = why or "different or missing demand matrices"
         item = reading(left.get(name), right.get(name), why)
         if basis:
             item["basis"] = basis
@@ -299,33 +389,93 @@ def _metrics(
     return result
 
 
-def compare_answers(
-    before: Object, after: Object, network_changed: bool
-) -> list[Object]:
+def _matches(left, right):
+    """Allow a unique study rename within one question and state."""
+    removed = left.keys() - right.keys()
+    added = right.keys() - left.keys()
+
+    def signature(key, row):
+        name, kind, _, state = key
+        details = row["details"]
+        return (
+            name,
+            kind,
+            state,
+            details.get("failure_law"),
+            details.get("candidates"),
+            _weights(row),
+        )
+
+    for key, row in left.items():
+        match = key
+        if key in removed and key[2]:
+            target = signature(key, row)
+            candidates = [k for k in added if k[2] and signature(k, right[k]) == target]
+            if (
+                len(candidates) == 1
+                and sum(signature(k, left[k]) == target for k in removed) == 1
+            ):
+                match = candidates[0]
+                added.remove(match)
+        yield key, match
+    for key in right:
+        if key in added:
+            yield key, key
+
+
+def compare_answers(before: Object, after: Object) -> list[Object]:
     output = []
     left, right = before["answers"], after["answers"]
     empty = dict(details={"status": "missing"}, metrics={}, cases={})
-    for key in dict.fromkeys((*left, *right)):
+    for key, match in _matches(left, right):
         question, kind, study, state = key
-        a, b = left.get(key, empty), right.get(key, empty)
+        a, b = left.get(key, empty), right.get(match, empty)
         first, second = a["details"], b["details"]
         reason = _incompatible(a, b)
         if before["versions"] != after["versions"]:
             reason = reason or "different metric versions"
         warnings = []
-        if study and network_changed and not reason:
+        if key != match:
+            warnings.append(f"Failure law renamed from {study} to {match[2]}.")
+        if (
+            first.get("quantum")
+            and second.get("quantum")
+            and first["quantum"] != second["quantum"]
+        ):
             warnings.append(
-                "Failure candidates or weights may have changed. Equal seeds do not guarantee equal failures."
+                f"Traffic quantum changed from {first['quantum']} to {second['quantum']}."
             )
-        if first.get("draws") or second.get("draws"):
+        sampled = first.get("draws") or second.get("draws")
+        if (
+            study
+            and first.get("status") == second.get("status") == "answered"
+            and _weights(a) != _weights(b)
+        ):
+            warnings.append(
+                "Observed cases or sample weights changed. Equal seeds do not guarantee equal failures."
+                if sampled
+                else "Failure cases or probability weights changed."
+            )
+        if (
+            "candidates" in first
+            and "candidates" in second
+            and first["candidates"]["selected"] != second["candidates"]["selected"]
+        ):
+            warnings.append("Eligible failures changed.")
+        if sampled:
             warnings.append(
                 "Sampling noise is possible. Check equal demand and law with independent repeats."
             )
+        matrix_changed = kind == "placement" and (
+            "demand_matrix" not in first
+            or first["demand_matrix"] != second.get("demand_matrix")
+        )
         metrics = _metrics(
             a["metrics"],
             b["metrics"],
             reason,
             first.get("complete") is False or second.get("complete") is False,
+            matrix_changed=matrix_changed,
         )
         cases = []
         for identity in dict.fromkeys((*a["cases"], *b["cases"])):
@@ -335,7 +485,9 @@ def compare_answers(
                     causes=json.loads(identity),
                     before_failure=x.get("failure"),
                     after_failure=y.get("failure"),
-                    metrics=_metrics(x, y, reason),
+                    before_count=x.get("count"),
+                    after_count=y.get("count"),
+                    metrics=_metrics(x, y, reason, matrix_changed=matrix_changed),
                 )
             )
         output.append(
@@ -343,6 +495,7 @@ def compare_answers(
                 question=question,
                 type=kind,
                 study=study,
+                after_study=match[2],
                 state=json.loads(state),
                 before=first,
                 after=second,
