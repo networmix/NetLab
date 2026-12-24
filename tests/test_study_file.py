@@ -345,12 +345,15 @@ def test_file_refusals(tmp_path, text, key):
 
 
 def test_external_add_is_a_row_input(tmp_path):
-    from netlab import read_run, run_jobs
+    from netlab import write_plan
 
     base, questions = (EXAMPLES / "two-nodes.yaml").read_text().split("questions:")
     path = tmp_path / "questions.yaml"
     path.write_text("questions:" + questions)
-    file = study(tmp_path, base + "recipe: [{add: {file: questions.yaml}}]")
+    file = study(
+        tmp_path,
+        base + "recipe: [{add: {file: questions.yaml}}]\nstudy: {metrics: [delivered]}",
+    )
     (job,) = file.jobs
     batch = run_jobs([job], steps=file.steps)
     assert batch[job.row]["placed"].status == "answered"
@@ -363,6 +366,22 @@ def test_external_add_is_a_row_input(tmp_path):
         "written_path": "questions.yaml",
         "sha256": "sha256:" + sha256(path.read_bytes()).hexdigest(),
     }
+
+    plan = tmp_path / "study.json"
+    write_plan(plan, batch.study)
+    assert read_plan(plan).rows[0].build_input_files == (fact,)
+    data = json.loads(plan.read_bytes())
+    for item in data["rows"][0]["files"]:
+        if item["kind"] == "step":
+            del item["written_path"]
+    plan.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="written_path"):
+        read_plan(plan)
+    record = json.loads(job.output.read_bytes())
+    del record["build"]["input_files"][0]["written_path"]
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="written_path"):
+        read_run(job.output)
 
 
 def test_missing_variant_and_unplanned_baseline_name_the_coordinate(tmp_path):

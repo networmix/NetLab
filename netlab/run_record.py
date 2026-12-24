@@ -839,11 +839,20 @@ def _check_files(files: object, label: str, kinds: set[str]) -> list[dict]:
     return files
 
 
+def _valid_written_path(item: Mapping, *, study: bool) -> bool:
+    """Only a study file guarantees an authored path for every step input."""
+    if "written_path" not in item:
+        return not study or item["kind"] != "step"
+    path = item["written_path"]
+    return item["kind"] == "step" and _input_name(path) and "\0" not in path
+
+
 def _check_build_inputs(
     files: object,
     steps: Sequence[Mapping] | None,
     *,
     require_bindings: bool = False,
+    study: bool = False,
 ) -> None:
     """Check build file facts and bind them to a validated trace when present."""
     checked = _check_files(
@@ -853,11 +862,7 @@ def _check_build_inputs(
     for index, item in enumerate(checked):
         if not _text_keys(item):
             raise ValueError(f"build.input_files[{index}] must have text-only keys")
-        if "written_path" in item and (
-            item["kind"] != "step"
-            or not _input_name(item["written_path"])
-            or "\0" in item["written_path"]
-        ):
+        if not _valid_written_path(item, study=study):
             raise ValueError(f"build.input_files[{index}] has an invalid written_path")
         if item["kind"] != "step":
             continue
@@ -882,7 +887,7 @@ def _check_build_inputs(
             )
 
 
-def _check_build(build: dict) -> Mapping | None:
+def _check_build(build: dict, *, study: bool) -> Mapping | None:
     status = build.get("status")
     if status not in STATUSES:
         raise ValueError("build.status is missing or invalid")
@@ -901,6 +906,7 @@ def _check_build(build: dict) -> Mapping | None:
             build.get("input_files"),
             steps,
             require_bindings=bool(build.get("packages")),
+            study=study,
         )
     timings = build.get("step_timings", [])
     if not isinstance(timings, list):
@@ -1512,7 +1518,7 @@ def _check_record(
             raise ValueError("build must be an object")
         if completed and build.get("status") != "completed":
             raise ValueError("build.status must be completed for a completed run")
-        final_step = _check_build(build)
+        final_step = _check_build(build, study="study" in record)
     model = (
         _checked_model(provenance, record["settings"].get("max_rows"), checked=checked)
         if "model" in provenance

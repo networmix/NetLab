@@ -715,17 +715,14 @@ def test_study_compares_sealed_recipe_inputs_by_content(
         summary["row"]: summary["revision"]
         for summary in (first_summary, second_summary)
     }
-    for summaries in ([first_summary, second_summary], [second_summary, first_summary]):
-        with pytest.raises(
-            ScreenRecordConflict, match=r"lack an original path.*--plan"
-        ):
-            ScreenStudy.from_summaries(summaries)
-        assert (
-            ScreenStudy.from_summaries(summaries, plan_receipts=receipts).progress[
-                "ready"
-            ]
-            == 2
-        )
+    for summaries in (
+        [second_summary],
+        [first_summary, second_summary],
+        [second_summary, first_summary],
+    ):
+        for proof in (None, receipts):
+            with pytest.raises(ScreenRecordConflict, match="incomplete"):
+                ScreenStudy.from_summaries(summaries, plan_receipts=proof)
 
 
 @pytest.mark.parametrize(

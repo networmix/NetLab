@@ -577,6 +577,18 @@ _SUMMARY_FIELDS = {item.name for item in fields(ScreenRow)} | {"failure_wires"}
 _OBSERVATION_FIELDS = {item.name for item in fields(Observation)} - {"group_keys"}
 
 
+def valid_inputs(identity: Object) -> bool:
+    from .run_record import _valid_written_path
+
+    inputs = identity.get("inputs")
+    return isinstance(inputs, list) and all(
+        isinstance(fact, dict)
+        and {"kind", "path", "sha256"} <= fact.keys()
+        and _valid_written_path(fact, study=identity["kind"] == "study")
+        for fact in inputs
+    )
+
+
 def complete_summary(row: Object) -> bool:
     """Check the transport before a cache hit or a partial projection can hide omissions."""
     if not _SUMMARY_FIELDS <= row.keys():
@@ -585,6 +597,7 @@ def complete_summary(row: Object) -> bool:
     if (
         not isinstance(identity, dict)
         or not {"kind", "inputs", "model", "questions"} <= identity.keys()
+        or not valid_inputs(identity)
     ):
         return False
     source = row["source"]

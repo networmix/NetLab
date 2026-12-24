@@ -33,14 +33,14 @@ from .run_record import (
     _located,
     _row_limit,
     _same_typed,
+    _valid_written_path,
 )
 
 if TYPE_CHECKING:
     from .inputs import _Inputs
     from .study import StudyReport
 
-_SCHEMA = "netlab-plan/3"
-_LEGACY_SCHEMA = "netlab-plan/2"
+_SCHEMA = "netlab-plan/4"
 _JOB_FIELDS = (
     "row",
     "model",
@@ -459,10 +459,6 @@ def _file_facts(value: object) -> list[dict]:
             raise ValueError("invalid results slot")
         if kind == "step":
             _text(item["parameter"])
-            if "written_path" in item:
-                written = item["written_path"]
-                if type(written) is not str or not written or "\0" in written:
-                    raise ValueError("invalid written step path")
             if _integer(item["step"]) < 0:
                 raise ValueError("invalid step index")
     return facts
@@ -625,6 +621,8 @@ def _source_references(job: ModelJob, files: Sequence[dict]) -> Iterator[Path]:
         if isinstance(value, Path):
             yield value
     for fact in (*files, *job.build_input_files):
+        if not _valid_written_path(fact, study=job._study is not None):
+            raise ValueError("invalid or missing written_path for a recipe step")
         path = _path(fact["path"])
         if fact["kind"] == "results":
             slot = _integer(fact["input"])
@@ -988,8 +986,10 @@ def read_plan(
             ),
             ("schema", "report", "rows", "receipts"),
         )
-        if data["schema"] not in (_SCHEMA, _LEGACY_SCHEMA):
-            raise ValueError("unsupported study plan schema")
+        if data["schema"] != _SCHEMA:
+            raise ValueError(
+                f"Expected {_SCHEMA}, got {data['schema']!r}. Rerun the study to write a new plan."
+            )
         jobs = []
         unavailable = []
         originals = {}

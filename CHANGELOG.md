@@ -119,6 +119,9 @@
 
 ### Changed
 
+- Rerun studies to create `netlab-plan/4` plans. Each file used by a step in
+  a YAML study requires both the written and resolved paths, even when the
+  publications have receipts.
 - Recalculate saved runs. NetLab reads and writes `netlab-run/7` with
   `netlab-answers/7`. Requested link loads stay in `settings.time_outputs.loads`
   even on refusal or overflow. A missing size-limit diagnostic now fails the

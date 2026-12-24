@@ -782,7 +782,10 @@ def test_closed_plan_schema(study, key_path, value):
         entry = entry[part]
     entry[key_path[-1]] = value
     target.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError):
+    message = (
+        r"netlab-plan/4.*netlab-plan/9.*Rerun" if key_path == ("schema",) else None
+    )
+    with pytest.raises(ValueError, match=message):
         read_plan(target, inputs=grants)
 
 

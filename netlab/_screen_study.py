@@ -25,6 +25,7 @@ from ._screen_data import (
     source_view,
     summarize,
     unpack_summary,
+    valid_inputs,
 )
 from ._screen_groups import (
     caption,
@@ -174,8 +175,6 @@ def _check_declared_sources(
         return
     paths: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
     written_paths: dict[tuple, tuple[str, Mapping[str, Any]]] = {}
-    step_versions: dict[tuple, dict[str, Mapping[str, Any]]] = defaultdict(dict)
-    legacy_versions: dict[tuple, dict[str, Mapping[str, Any]]] = defaultdict(dict)
     for row in records:
         if row["identity"]["kind"] != "study":
             _require_study_receipts(
@@ -208,34 +207,14 @@ def _check_declared_sources(
             if fact["kind"] != "step":
                 continue
 
-            written = fact.get("written_path")
-            if written is not None:
-                previous_sha, previous_row = written_paths.setdefault(
-                    (*slot, written), (digest, row)
+            written = fact["written_path"]
+            previous_sha, previous_row = written_paths.setdefault(
+                (*slot, written), (digest, row)
+            )
+            if previous_sha != digest:
+                _require_study_receipts(
+                    previous_row, row, f"have different sealed inputs at {written!r}"
                 )
-                if previous_sha != digest:
-                    _require_study_receipts(
-                        previous_row,
-                        row,
-                        f"have different sealed inputs at {written!r}",
-                    )
-                versions = legacy_versions[slot]
-            else:
-                versions = step_versions[slot]
-
-            # At most the first two distinct digests are needed to find a mismatch.
-            for previous_sha, previous_row in versions.items():
-                if previous_sha != digest:
-                    _require_study_receipts(
-                        previous_row,
-                        row,
-                        "have different sealed step inputs at different paths "
-                        "and lack an original path needed to match them",
-                    )
-
-            step_versions[slot].setdefault(digest, row)
-            if written is None:
-                legacy_versions[slot].setdefault(digest, row)
 
 
 def check_screen_records(
@@ -265,6 +244,8 @@ def check_screen_records(
         if identity is None:
             # Workspace summaries can be pending or contain a read refusal.
             continue
+        if not valid_inputs(identity):
+            raise ScreenRecordConflict(f"Record {name!r} has incomplete input paths.")
         publications.append(row)
         address_sets = ((published, published_points),)
         if coordinates is not None:
