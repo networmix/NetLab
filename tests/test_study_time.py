@@ -50,6 +50,7 @@ def test_time_reading_is_a_compatible_subset_with_exact_capture_instants(tmp_pat
                 "weighted_loss": Quantity(Fraction(4), ("Gb/s", "s")),
                 "largest_convergence": Quantity(Fraction(3), "s"),
             },
+            "horizon": Quantity(Fraction(4), "s"),
         }
     }
     assert netlab.measure(preview, report=REPORT) == expected
@@ -88,6 +89,7 @@ def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
             "largest_convergence": None,
         },
         "reasons": {"largest_convergence": "Case 0 has no certified convergence start"},
+        "horizon": Quantity(Fraction(4), "s"),
     }
 
 
