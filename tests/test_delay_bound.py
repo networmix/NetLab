@@ -1085,7 +1085,7 @@ def _answers_of(question: dict) -> list[dict]:
         (
             "flow",
             lambda q: _answers_of(q)[0].update(question="loss"),
-            "observation.document does not hold one max_flow answer to this question",
+            "answers /answers/0/type: the question of the model has another type",
         ),
     ],
 )
