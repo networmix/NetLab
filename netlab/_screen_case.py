@@ -1001,7 +1001,7 @@ def _interval_readings(
         # The record has the capacity of the live circuits. NetGraph decides which
         # directions a drop or a hard drain closes to traffic, as in a placement.
         closed = (
-            _without_capacity(model, held, q)
+            _without_capacity(model, held, q, state.capacities)
             if any(held["drop"].values()) or any(held["drained"]["hard"].values())
             else ()
         )

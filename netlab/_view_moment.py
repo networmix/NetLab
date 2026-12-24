@@ -11,6 +11,7 @@ from fractions import Fraction
 from itertools import groupby, pairwise
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from ._time_work import field_value
 from .results import Quantity, Run, TimeDelivery, TimeRun
 from .topology import _case_effects
 
@@ -28,6 +29,12 @@ class Step(NamedTuple):
     start: Fraction
     causes: tuple[Mapping[str, Any], ...]
     consequences: Mapping[str, Any]
+    # The links whose capacity campaigns set, each with its configured capacity.
+    capacities: tuple[tuple[Mapping[str, Any], Fraction], ...] = ()
+
+
+def _link(name: Any) -> Mapping[str, Any]:
+    return name if isinstance(name, Mapping) else {"link": name}
 
 
 def steps(run: TimeRun) -> list[Step]:
@@ -41,7 +48,16 @@ def steps(run: TimeRun) -> list[Step]:
         key = json.dumps(cause, sort_keys=True)
         named[key] = cause
         active[key] += 1
-    found = [Step(Fraction(0), tuple(first["causes"]), dict(held))]
+    nominal = {
+        json.dumps(name, sort_keys=True): (_link(name), Fraction(field_value(form)))
+        for field in run._fields
+        if field["field"] == "capacity"
+        for form in field["initial"]
+        for _, name in form["targets"]
+    }
+    found = [
+        Step(Fraction(0), tuple(first["causes"]), dict(held), (*nominal.values(),))
+    ]
     for at, batch in groupby(run._row["events"], key=lambda row: row["instant"]):
         for event in batch:
             if event["kind"] in ("outage_start", "outage_end"):
@@ -50,9 +66,13 @@ def steps(run: TimeRun) -> list[Step]:
                 named[key] = cause
                 active[key] += 1 if event["kind"] == "outage_start" else -1
             held.update(event.get("change", {}))
+            if event["kind"] == "task_end" and "capacity" in event.get("set", {}):
+                name = event["element"]["task"][2]
+                value = Fraction(field_value(event["set"]["capacity"]))
+                nominal[json.dumps(name, sort_keys=True)] = _link(name), value
         causes = tuple(cause for key, cause in named.items() if active[key] > 0)
-        if (causes, held) != (found[-1].causes, found[-1].consequences):
-            step = Step(Fraction(at), causes, dict(held))
+        step = Step(Fraction(at), causes, dict(held), (*nominal.values(),))
+        if step[1:] != found[-1][1:]:
             if step.start == found[-1].start:
                 found.pop()
             found.append(step)

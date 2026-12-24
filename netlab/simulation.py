@@ -45,7 +45,8 @@ def _state_key(case: EffectiveTimeCase) -> tuple:
     """Keep the faults, task actions and reaction phases of a forecast state.
 
     Equal consequences are not enough. A cut rail can leave every link up and
-    still decide what the next cut takes down. For a task, Model adds its
+    still decide what the next cut takes down. Finished work leaves no task, but
+    the capacity that it gave a link stays. For a task, Model adds its
     target to the failures when down and applies its drain otherwise. The
     phase start only sets the forecast instant, supplied on each cache hit.
     What the state offers at that instant is a key of its own.
@@ -59,6 +60,7 @@ def _state_key(case: EffectiveTimeCase) -> tuple:
             if task.phases
         ),
         tuple((group.cause, phase) for group, phase in case.reactions),
+        case.capacities,
     )
 
 

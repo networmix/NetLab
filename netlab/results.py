@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
-from functools import cached_property
+from functools import cached_property, partial
 from math import isfinite
 from sys import modules
 from types import MappingProxyType
@@ -1010,9 +1010,15 @@ def _capacities(
 
 
 def _without_capacity(
-    model: Model, held: Mapping[str, Any], q: Fraction
+    model: Model,
+    held: Mapping[str, Any],
+    q: Fraction,
+    capacities: Iterable[tuple[Mapping[str, Any], Fraction]],
 ) -> set[tuple[str, str, str]]:
-    """Name the directions, as link, sender and receiver, that a state leaves none."""
+    """Name the directions, as link, sender and receiver, that a state leaves none.
+
+    ``capacities`` are those of whole links that campaigns set, as configured then.
+    """
     from netlab_model import resolved_network
     from ngraph.frontend import available_capacities
 
@@ -1022,7 +1028,9 @@ def _without_capacity(
         model.nodes.addresses,
     )
     closed = set()
-    for i, pair in enumerate(available_capacities(model, _closed(model, held), q)):
+    nominal = tuple(sorted((_link_row(model, link), c) for link, c in capacities))
+    left = available_capacities(model, _closed(model, held), q, nominal)
+    for i, pair in enumerate(left):
         if all(pair):
             continue
         link = names[int(network.link_rows[i])]
@@ -1033,20 +1041,22 @@ def _without_capacity(
     return closed
 
 
+def _link_row(model: Model, reference: Mapping[str, Any]) -> int:
+    link, links = reference["link"], model.links
+    rows = (
+        links.link_rows([(link, *reference["ends"])])
+        if "ends" in reference
+        else links.rows(link)
+    )
+    return int(rows[0])
+
+
 def _closed(model: Model, held: Mapping[str, Any]) -> CaseRows:
     """Name by model row what a recorded state and its hard drain take away."""
     from netlab_model import CaseRows
 
-    links, nodes = model.links, model.nodes
-
-    def link_row(reference: _Data) -> int:
-        link = reference["link"]
-        rows = (
-            links.link_rows([(link, *reference["ends"])])
-            if "ends" in reference
-            else links.rows(link)
-        )
-        return int(rows[0])
+    nodes = model.nodes
+    link_row = partial(_link_row, model)
 
     def edge(reference: _Data) -> tuple[int, int]:
         sender, receiver = reference["from"], reference.get("to")
@@ -1374,6 +1384,7 @@ class TimeRun:
     _row: _Data = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
     _campaigns: Sequence[_Data] = field(default=(), repr=False)
+    _fields: Sequence[_Data] = field(default=(), repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1637,8 +1648,8 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    campaigns = result.get("campaigns", ())
-    runs = tuple(TimeRun(row, source, campaigns) for row in study["runs"])
+    stated = result.get("campaigns", ()), result.get("fields", ())
+    runs = tuple(TimeRun(row, source, *stated) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
