@@ -26,7 +26,7 @@ from ._screen_groups import (
     size_note,
 )
 from ._screen_loads import case_loads, load_readings
-from ._screen_study import ScreenConflict, _key, _quantity, variant_label
+from ._screen_study import ScreenConflict, _key, _quantity, page_start, variant_label
 from ._screen_time import (
     _period_text,
     number_text,
@@ -75,24 +75,14 @@ def _percent_text(share: Fraction) -> str:
 def _position(
     options: Object, context: str, *, maximum: int = 500
 ) -> tuple[str, int, int]:
-    start = 0
     limit = options.get("limit", min(50, maximum))
     if type(limit) is not int or not 1 <= limit <= maximum:
         raise ValueError(f"Choose a page size from 1 to {maximum}")
     tag = sha256(context.encode()).hexdigest()
     cursor = options.get("cursor")
-    if cursor is not None:
-        if not isinstance(cursor, str):
-            raise ValueError("Choose a case page cursor")
-        marker, _, number = cursor.partition(":")
-        if (
-            marker != tag
-            or not number.isascii()
-            or not number.isdecimal()
-            or len(number) > 12
-        ):
-            raise ScreenConflict("This cursor belongs to another case page")
-        start = int(number)
+    if cursor is not None and not isinstance(cursor, str):
+        raise ValueError("Choose a case page cursor")
+    start = page_start(cursor, tag, "This cursor belongs to another case page")
     return tag, start, limit
 
 
@@ -760,7 +750,7 @@ def record_case_view(
         )
         measured = case_loads(run, answer, index, position, replay=loads)
         if "scopes" not in measured:
-            response["loads"] = _without_loads(measured)
+            response["loads"] = measured
         else:
             response["loads"] = {
                 "source": measured["source"],
@@ -850,11 +840,6 @@ def _marks(explorer: RunExplorer, view: Object, group: Object) -> Object:
     if any(ref["kind"] == "link" for ref in members):
         refs.extend(("wire", wire) for wire in wires)
     return graph.marks(view, [ref for ref in refs if ref is not None], wires)
-
-
-def _without_loads(measured: Object) -> Object:
-    reason = measured.get("reason", "No loads are available for this case.")
-    return {**measured, "message": measured.get("message", reason)}
 
 
 def _text_ends(run: Run, names: list[str]) -> Mapping[str, Object] | None:

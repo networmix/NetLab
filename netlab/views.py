@@ -753,12 +753,11 @@ def _take(
     window: _CaseWindow | None,
     name: str,
     items: Iterable[_T],
-    limit: int = _FACT_PREVIEW_LIMIT,
 ) -> Iterable[_T]:
     if window is None:
         return items
     iterator = iter(items)
-    visible = list(islice(iterator, limit))
+    visible = list(islice(iterator, _FACT_PREVIEW_LIMIT))
     window.note(name, sum(1 for _ in iterator))
     return visible
 
@@ -2543,6 +2542,8 @@ def _plan_header(report: StudyReport) -> dict:
 
 def plan_view(plan: StudyPlan) -> dict:
     """Project the declared structure of a plan using its public properties."""
+    from .study import REPORT_SELECTORS
+
     report = plan.report
     return {
         **(_plan_header(report) if "axis" in report else {}),
@@ -2553,19 +2554,7 @@ def plan_view(plan: StudyPlan) -> dict:
             }
             for job in plan.rows
         },
-        "readings": _items(
-            report,
-            "placement",
-            "failure_study",
-            "max_scale",
-            "max_scale_study",
-            "loss_over_time",
-            "time_study",
-            "campaign",
-            "campaign_field",
-            "maintenance_plan",
-            "health_policy",
-        ),
+        "readings": _items(report, *REPORT_SELECTORS),
         "metrics": list(report["metrics"]),
     }
 
@@ -2577,7 +2566,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
     their own units, the raw difference when the units agree, and whether each
     claim on the pair has an effect under its normalization.
     """
-    from .study import _comparison_grid, _scalar_metrics, _validate
+    from .study import REPORT_SELECTORS, _comparison_grid, _scalar_metrics, _validate
 
     report = plan.report
     rows, _, _, claim_pairs = _comparison_grid(plan.rows, report)
@@ -2608,19 +2597,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
     return {
         **_plan_header(report),
         **_items(result, "same_model_rows"),
-        "selectors": _items(
-            report,
-            "placement",
-            "failure_study",
-            "max_scale",
-            "max_scale_study",
-            "loss_over_time",
-            "time_study",
-            "campaign",
-            "campaign_field",
-            "maintenance_plan",
-            "health_policy",
-        ),
+        "selectors": _items(report, *REPORT_SELECTORS),
         "rows": [
             {
                 "row": job.row,

@@ -32,12 +32,7 @@ def set_global_log_level(level: int | str, *, setting: str = "log level") -> Non
     logging.getLogger("netlab").setLevel(level)
 
 
-def configure_from_env(
-    var_name: str = "NETLAB_LOG_LEVEL", default: int | str = logging.INFO
-) -> None:
-    """Set the level from ``var_name``, or ``default`` when it is unset or empty."""
-    value = os.environ.get(var_name)
-    if value is None or value.strip() == "":
-        set_global_log_level(default)
-        return
-    set_global_log_level(value.strip(), setting=var_name)
+def configure_from_env() -> None:
+    """Use NETLAB_LOG_LEVEL, defaulting to INFO for a blank or missing value."""
+    value = os.environ.get("NETLAB_LOG_LEVEL", "").strip()
+    set_global_log_level(value or logging.INFO, setting="NETLAB_LOG_LEVEL")

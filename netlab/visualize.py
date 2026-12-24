@@ -266,18 +266,15 @@ class GraphVisualizer(ABC):
         x: float,
         y: float,
         color: str,
-        radius: Optional[float] = None,
         stroke: str = "white",
         stroke_width: float = 1.0,
     ) -> ET.Element:
-        """Append and return a circle; default its radius to style.node_radius."""
-        if radius is None:
-            radius = self.style.node_radius
+        """Append a circle with the configured node radius."""
 
         attrib = {
             "cx": str(x),
             "cy": str(y),
-            "r": str(radius),
+            "r": str(self.style.node_radius),
             "fill": color,
             "stroke": stroke,
             "stroke-width": str(stroke_width),
@@ -314,19 +311,17 @@ class GraphVisualizer(ABC):
         height: float,
         fill: str,
         stroke: str,
-        rx: float = 6,
-        stroke_width: float = 1,
     ) -> ET.Element:
-        """Append and return an SVG rectangle with corner radius ``rx``."""
+        """Append and return a rounded rectangle."""
         attrib = {
             "x": str(x),
             "y": str(y),
             "width": str(width),
             "height": str(height),
-            "rx": str(rx),
+            "rx": "6",
             "fill": fill,
             "stroke": stroke,
-            "stroke-width": str(stroke_width),
+            "stroke-width": "1",
         }
         return ET.SubElement(parent, "rect", attrib)
 
@@ -337,17 +332,15 @@ class GraphVisualizer(ABC):
         y: float,
         text: str,
         color: str = "#616161",
-        font_size: int = 11,
-        font_weight: str = "500",
     ) -> ET.Element:
         """Append and return a text label centered horizontally at (x, y)."""
         attrib = {
             "x": str(x),
             "y": str(y),
             "text-anchor": "middle",
-            "font-size": str(font_size),
+            "font-size": "11",
             "font-family": "sans-serif",
-            "font-weight": font_weight,
+            "font-weight": "500",
             "fill": color,
         }
         elem = ET.SubElement(parent, "text", attrib)
@@ -357,14 +350,12 @@ class GraphVisualizer(ABC):
     def compute_bounds(
         self,
         nodes: List[str],
-        padding: Optional[float] = None,
     ) -> Tuple[float, float, float, float]:
         """Return (x_min, y_min, x_max, y_max) for positioned nodes.
 
-        Default padding is node_radius + group_padding / 2.
+        Padding is node_radius + group_padding / 2.
         """
-        if padding is None:
-            padding = self.style.node_radius + self.style.group_padding / 2
+        padding = self.style.node_radius + self.style.group_padding / 2
 
         xs = [self.positions[n][0] for n in nodes if n in self.positions]
         ys = [self.positions[n][1] for n in nodes if n in self.positions]

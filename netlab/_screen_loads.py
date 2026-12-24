@@ -276,7 +276,11 @@ def case_loads(
     case = answer["result"]["studies"][study_index]["cases"][index]
     recorded = case.get("selected_loads")
     if isinstance(recorded, dict):
-        return {"source": "unavailable", "reason": recorded["unavailable"]}
+        return {
+            "source": "unavailable",
+            "reason": recorded["unavailable"],
+            "message": recorded["unavailable"],
+        }
     unit = answer["rate_unit"]
     if recorded is not None or any("loads" in row for row in case.get("scopes", ())):
         return {
@@ -307,5 +311,5 @@ def case_loads(
             _request(record, answer["question"]), answer, study_index, index
         )
     except (Refused, InputError, ValueError) as error:
-        return {"source": "unavailable", "reason": str(error)}
+        return {"source": "unavailable", "reason": str(error), "message": str(error)}
     return {"source": "recomputed", "unit": unit, "scopes": scopes}

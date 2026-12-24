@@ -119,11 +119,7 @@ def apply_offers(
         for name, _, coordinates, variant, _ in study.selected_rows(
             selection, axis, baseline=True
         ):
-            shared = {
-                key: value
-                for key, value in coordinates.items()
-                if (key == "seed" if axis is None else key != axis)
-            }
+            shared = study.shared(coordinates, axis)
             point = points.setdefault(
                 (_key(shared), _key(variant)), (shared, variant, [])
             )

@@ -96,11 +96,7 @@ def capacity_view(
     for name, row, coordinates, variant, _ in study.selected_rows(
         selection, axis, baseline=True
     ):
-        shared = {
-            key: value
-            for key, value in coordinates.items()
-            if (key == "seed" if axis is None else key != axis)
-        }
+        shared = study.shared(coordinates, axis)
         variants.setdefault(_key(variant), variant)
         point = points.setdefault(_key(shared), (shared, {}))[1]
         point.setdefault(_key(variant), []).append((name, row))

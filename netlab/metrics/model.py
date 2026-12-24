@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -356,6 +356,18 @@ def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fract
     return healthy
 
 
+def _weighted(cases: Sequence[Case]) -> Iterator[tuple[Case, Fraction]]:
+    for case in cases:
+        weight = Fraction(case.weight)
+        if weight <= 0:
+            continue
+        if case.failure is not None:
+            raise _UnavailableReading(
+                f"Case {case.index} failed: {case.failure.message}"
+            )
+        yield case, weight
+
+
 def _placement_availability(
     cases: Sequence[Case], *, curve: bool, demands: Collection[str] | None = None
 ) -> tuple[Availability | None, Fraction, Fraction, int | None]:
@@ -370,14 +382,7 @@ def _placement_availability(
     weighted = Fraction(0)
     multiplier = 1
     draws = []
-    for case in cases:
-        weight = Fraction(case.weight)
-        if weight <= 0:
-            continue
-        if case.failure is not None:
-            raise _UnavailableReading(
-                f"Case {case.index} failed: {case.failure.message}"
-            )
+    for case, weight in _weighted(cases):
         volume = healthy if case is reference else _delivered(case, demands)
         share = min(Fraction(1), volume / healthy)
         total += weight
@@ -404,14 +409,7 @@ def mean_delivery(cases: Sequence[Case]) -> Fraction:
     path that carries more.
     """
     total = weighted = Fraction(0)
-    for case in cases:
-        weight = Fraction(case.weight)
-        if weight <= 0:
-            continue
-        if case.failure is not None:
-            raise _UnavailableReading(
-                f"Case {case.index} failed: {case.failure.message}"
-            )
+    for case, weight in _weighted(cases):
         total += weight
         weighted += weight * _delivered(case)
     if not total:

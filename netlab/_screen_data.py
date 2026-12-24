@@ -387,9 +387,7 @@ def time_causes(row: Object) -> tuple[Object, ...]:
     return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
 
 
-def summarize(
-    run: Run, *, report: Mapping[str, Any] | None = None, keep_demands: bool = True
-) -> ScreenRow:
+def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow:
     """Extract screen readings and retain only their published case addresses."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
@@ -402,7 +400,7 @@ def summarize(
     revision = doc["content_sha256"]
     observations = []
     failure_groups = FailureGroups(run.model)
-    demands = {} if keep_demands else None
+    demands = {}
     bottlenecks = []
     issues = issues_view(run.issues)
     for question in doc["questions"]:
@@ -456,7 +454,7 @@ def summarize(
                         ),
                     )
                 observations.append(entry)
-                if demands is not None and not timed:
+                if not timed:
                     demands[demand_address(ref.question, index, i)] = [
                         answer["rate_unit"],
                         answer["q"],

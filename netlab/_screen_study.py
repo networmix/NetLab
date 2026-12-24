@@ -134,6 +134,20 @@ class ScreenConflict(ValueError):
     """The client chose rows from a superseded study snapshot."""
 
 
+def page_start(cursor: object, tag: str, message: str) -> int:
+    if cursor is None:
+        return 0
+    mark, _, number = cursor.partition(":") if isinstance(cursor, str) else ("", "", "")
+    if (
+        mark != tag
+        or not number.isascii()
+        or not number.isdecimal()
+        or len(number) > 12
+    ):
+        raise ScreenConflict(message)
+    return int(number)
+
+
 class ScreenRecordConflict(ValueError):
     """The selected records cannot belong to one study snapshot."""
 
@@ -1071,20 +1085,9 @@ def _member_page(
     tag = sha256(
         _key([snapshot, selection, focus, group, sorted(members)]).encode()
     ).hexdigest()
-    offset = 0
-    cursor = options.get("cursor")
-    if cursor is not None:
-        mark, _, number = (
-            cursor.partition(":") if isinstance(cursor, str) else ("", "", "")
-        )
-        if (
-            mark != tag
-            or not number.isascii()
-            or not number.isdecimal()
-            or len(number) > 12
-        ):
-            raise ScreenConflict("This cursor belongs to another failure group")
-        offset = int(number)
+    offset = page_start(
+        options.get("cursor"), tag, "This cursor belongs to another failure group"
+    )
     stop = offset + size
     keys = sorted(members, key=lambda key: (member_label(members[key]), key))
     return dict(

@@ -33,6 +33,7 @@ from ._screen_study import (
     ScreenStudy,
     _group_facts,
     _key,
+    page_start,
     screen_title,
     variant_label,
 )
@@ -1289,17 +1290,9 @@ def table_view(
             ]
         ).encode()
     ).hexdigest()
-    offset = 0
-    if cursor:
-        mark, _, number = cursor.partition(":")
-        if (
-            mark != tag
-            or not number.isascii()
-            or not number.isdecimal()
-            or len(number) > 12
-        ):
-            raise ScreenConflict("This cursor belongs to another table selection")
-        offset = int(number)
+    offset = page_start(
+        cursor or None, tag, "This cursor belongs to another table selection"
+    )
     stop = offset + limit
     if demand_cases is None:
         page, total, matched_count = rows[offset:stop], len(rows), len(matched)

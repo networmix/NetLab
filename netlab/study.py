@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache
+from itertools import chain
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -158,6 +159,7 @@ _NAMED: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] =
     "finish_by": (finish_metrics, FINISH_FIELDS, ()),
 }
 _PART_METRIC = {key: metric for metric, (*_, keys) in _NAMED.items() for key in keys}
+REPORT_SELECTORS = (*chain.from_iterable(_STUDY.items()), *_PART_METRIC)
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
 _VERSIONS = {
     "delivered": "1",

@@ -67,12 +67,8 @@ class Attributes:
         self.rejected: list[dict] = []
         nodes, physical = model.nodes, model.physical
         node_names, place_names = tuple(base.nodes), tuple(base.physical)
-        self.role = cast(
-            "dict[str, str]", self._valid(nodes, "node", node_names, "attrs.role")
-        )
-        self.tier = cast(
-            "dict[str, int]", self._valid(nodes, "node", node_names, "attrs.tier")
-        )
+        self.role = cast("dict[str, str]", self._valid(nodes, node_names, "attrs.role"))
+        self.tier = cast("dict[str, int]", self._valid(nodes, node_names, "attrs.tier"))
         node_pairs = self._pairs(nodes, "node", node_names)
         place_pairs = self._pairs(physical, "physical", place_names)
 
@@ -122,9 +118,9 @@ class Attributes:
         )
 
     def _valid(
-        self, table: Table, kind: str, names: tuple[str, ...], field: str
+        self, table: Table, names: tuple[str, ...], field: str
     ) -> dict[str, object]:
-        read = self._column(table, kind, names, field)
+        read = self._column(table, "node", names, field)
         return {address: value for address, (ok, value) in read.items() if ok}
 
     def _pairs(
