@@ -659,6 +659,23 @@ def test_a_failure_that_spreads_in_another_way_has_no_price(tmp_path):
             assert pair[field]["status"] == "not comparable"
 
 
+@pytest.mark.parametrize("named", [False, True], ids=["held", "named"])
+def test_what_lies_in_a_group_that_fails_is_in_the_law(named):
+    def design(line):
+        """The line fails its group, and with it what the domain in the group has."""
+        group = {"failure": {}, "links": "main"}
+        inner = {"links": line}
+        domains = {"group": group | {"domains": ["inner"]}, "inner": inner}
+        if not named:
+            domains = {"group": group | {"domains": {"inner": inner}}}
+        modes = [{"weight": 1, "failures": [{"links": "main", "any": 1}]}]
+        return _grouped(100, domains, modes, True)
+
+    documents = [design("idle"), design("main")]
+    assert [len(_failed_lines(document)) for document in documents] == [2, 1]
+    assert "fail together" in law_difference(*map(_read, documents))
+
+
 def _failed_lines(document):
     ((nodes, lines, *_), _) = max(_outcomes(document).items(), key=lambda item: item[1])
     return lines
