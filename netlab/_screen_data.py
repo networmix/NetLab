@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
+from ._time_work import element_name
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
@@ -329,7 +330,7 @@ def _drops(event: Object, events: Sequence[Object]) -> bool:
 def _failure(event: Object, events: Sequence[Object]) -> Object:
     """The cause that a failure event gives."""
     name, element = event["cause"], event["element"]
-    if name == next(iter(element.values())):
+    if name == element_name(element)[1]:
         name = "random_failures"
     effect = "drop" if _drops(event, events) else "down"
     return {"failure": name, "effect": effect, "element": element}

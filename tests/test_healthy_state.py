@@ -9,8 +9,8 @@ import yaml
 from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
 from netlab._added_capacity import capacity_facts
 from netlab._diff_text import diff_text
-from netlab._screen_data import time_causes
-from netlab._view_summary import case_lines, time_run_lines
+from netlab._screen_data import _failure, time_causes
+from netlab._view_summary import _element_text, case_lines, time_run_lines
 from netlab.cli import main
 from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
 from tests.test_jobs import DIAMOND, _snap
@@ -567,3 +567,11 @@ def test_diff_calls_the_loss_of_the_draws_of_a_healthy_network_a_mean(tmp_path):
     text = diff_text(report)
     assert "demand d mean loss" in text
     assert "demand d healthy loss" not in text
+
+
+def test_the_order_of_the_fields_of_a_link_does_not_change_its_name():
+    link = {"link": "up", "ends": ["A", "B"]}
+    turned = {"ends": ["A", "B"], "link": "up"}
+    assert _element_text(link) == _element_text(turned) == "link up between A and B"
+    failure = {"element": turned, "cause": "up", "change": {}}
+    assert _failure(failure, ())["failure"] == "random_failures"

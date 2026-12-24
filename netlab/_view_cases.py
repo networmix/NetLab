@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from ._time_work import element_name
 from ._view_summary import (
     _delivery,
     _in_order,
@@ -46,7 +47,7 @@ def link_name(link: str) -> str:
 def _cause_name(cause: Mapping, ends: Ends) -> str:
     """Name what failed. An escaped link address gives way to the link's ends."""
     element = cause["element"]
-    name = str(next(iter(element.values())))
+    name = str(element_name(element)[1])
     if "link" in element:
         pairs = ends.get(name, ())
         pair = element.get("ends") or (pairs[0] if len(pairs) == 1 else None)

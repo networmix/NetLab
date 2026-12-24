@@ -218,6 +218,14 @@ _WAITS = ("task_wait", "task_return", "health_wait")
 _PHASES = ("task_start", "task_phase", "health_phase")
 
 
+def element_name(element: Mapping[str, Any]) -> tuple[str, Any]:
+    """The kind and the name of an element, whose fields can have any order."""
+    ((kind, name),) = (
+        item for item in element.items() if item[0] not in ("from", "to", "ends")
+    )
+    return kind, name
+
+
 def member_key(member: Any) -> str:
     """The key of a task or a group. The address of a link can be a mapping."""
     return json.dumps(member, sort_keys=True)

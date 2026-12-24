@@ -12,6 +12,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
+from ._time_work import element_name
 from ._view_work import campaigns_view, health_view, work_lines, work_view
 from .views import (
     _case_ref,
@@ -105,14 +106,12 @@ def _percent(value: Fraction) -> str:
 
 def _element_text(element: Mapping[str, Any]) -> str:
     """Format a public element such as a link and its endpoints."""
-    (kind, name), *details = element.items()
-    text = f"{kind} {name}"
-    for key, value in details:
-        text += (
-            f" between {value[0]} and {value[1]}"
-            if key == "ends"
-            else f" {key} {value}"
-        )
+    text = " ".join(map(str, element_name(element)))
+    for key in ("from", "to"):
+        if key in element:
+            text += f" {key} {element[key]}"
+    if "ends" in element:
+        text += f" between {' and '.join(element['ends'])}"
     return text
 
 
