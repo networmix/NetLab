@@ -1,7 +1,7 @@
 """Compare what Model draws the failures of two rows from.
 
 ``failure_spread`` says which elements fail together. ``read_law`` lists all inputs of
-a failure study in the resolved model, and ``law_difference`` compares two such lists.
+a failure study in the resolved model as plain JSON data, and ``law_difference`` compares two such lists.
 The laws are the same only if all inputs are, on the physical elements that both
 networks have. No two ways to write one law are matched with each other.
 """
@@ -28,6 +28,7 @@ _PARTS = {
     "elements": "different elements can fail",
     "record": "the failure records differ in their modes, selections or settings",
     "weights": "the elements have different weights",
+    "groups": "other elements fail together with the failed ones",
 }
 
 
@@ -179,14 +180,8 @@ def failure_spread(
     return found
 
 
-def same_spread(
-    before: Object, after: Object, shared: Set[Element], whole: bool = False
-) -> bool:
-    """Whether an element fails the same ``shared`` equipment in two networks.
-
-    New equipment that fails too is no difference, except for the members of a domain
-    if the ``whole`` law is compared.
-    """
+def same_spread(before: Object, after: Object, shared: Set[Element]) -> bool:
+    """Whether an element fails the same ``shared`` equipment in two networks."""
 
     def seen(entry: Object) -> tuple[Any, ...]:
         holders = {
@@ -194,7 +189,7 @@ def same_spread(
             for holder, part in entry["holders"].items()
         }
         return (
-            entry["group"] if whole else entry["group"] & shared,
+            entry["group"] & shared,
             entry["fallen"] & shared,
             {
                 holder: part
@@ -204,6 +199,27 @@ def same_spread(
         )
 
     return seen(before) == seen(after)
+
+
+def _causes(model: Model, spread: Mapping[Element, Object]) -> dict[str, str]:
+    """For each physical element, a digest of all that fails it, alone or together.
+
+    Two networks can so be compared later on the elements that both have.
+    """
+    found: dict[str, list[Any]] = defaultdict(list)
+    held: dict[Element, Object] = {}
+    for source, entry in spread.items():
+        for _, name in entry["fallen"]:
+            found[name].append(["with", source])
+        held |= entry["holders"]
+    for holder, part in held.items():
+        found[holder[1]].append(["holds", sorted(part["carriers"])])
+        for _, name in part["fallen"]:
+            found[name].append(["after", holder])
+    return {
+        name: _digest(sorted(found[name], key=_digest)) if name in found else ""
+        for name in model.physical.addresses
+    }
 
 
 def named_sets(model: Model, name: str) -> list[str]:
@@ -222,12 +238,17 @@ def one_cause(model: Model, name: str) -> bool:
     """Whether each outcome of a failure study has at most one failed element."""
     from netlab_model import failure_policy
 
-    (row,) = map(int, model.failures.rows([name]))
-    if _value(model.failures, "modes", row) is None:
-        return _value(model.failures, "any", row) == 1
+    table = model.failures
+    (row,) = map(int, table.rows([name]))
+    if _value(table, "modes", row) is None:
+        size = sum(len(table.relation(kind).targets_at(row)) for kind in _KINDS)
+        return size <= 1 or _value(table, "any", row) == 1
     return all(
         len(mode.failures) <= 1
-        and all(item.pick == "any" and item.amount == 1 for item in mode.failures)
+        and all(
+            len(item.members.rows) <= 1 or (item.pick == "any" and item.amount == 1)
+            for item in mode.failures
+        )
         for mode in failure_policy(model, name)
     )
 
@@ -274,13 +295,14 @@ def read_law(model: Model, name: str) -> Object:
         if (field := fields.get("weight_by")) is not None
     ]
     every = [item for items in picked for item in items]
-    physical = range(len(model.physical))
+    spread = failure_spread(model, every, bool(own["expand_groups"]))
+    groups = [(source, sorted(entry["group"])) for source, entry in spread.items()]
     return {
         "elements": _digest(sorted({name for names in elements for name in names})),
         "record": _digest([own, [fields for fields, *_ in sets], elements]),
         "weights": _digest(weights),
-        "physical": frozenset(element(model, "physical", row) for row in physical),
-        "spread": failure_spread(model, every, bool(own["expand_groups"])),
+        "groups": _digest(sorted(groups)),
+        "physical": _causes(model, spread),
     }
 
 
@@ -289,8 +311,7 @@ def law_difference(before: Object, after: Object) -> str | None:
     for part, text in _PARTS.items():
         if before[part] != after[part]:
             return text
-    shared = before["physical"] & after["physical"]
-    for source, entry in before["spread"].items():
-        if not same_spread(entry, after["spread"][source], shared, whole=True):
-            return "other elements fail together with the failed ones"
+    old, new = before["physical"], after["physical"]
+    if any(old[name] != new[name] for name in old.keys() & new.keys()):
+        return _PARTS["groups"]
     return None

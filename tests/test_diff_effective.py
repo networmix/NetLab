@@ -670,26 +670,38 @@ def test_another_spread_over_carriers_is_not_subtracted(tmp_path, source, change
     assert reason and "other elements fail together" in reason
 
 
-def test_a_new_carrier_changes_what_two_others_fail_together(tmp_path):
+@pytest.mark.parametrize("moded", [False, True])
+def test_a_new_carrier_changes_what_two_others_fail_together(tmp_path, moded):
     # Both carriers fail. The road falls with them, unless it holds a third one.
     a, b = (
         _chained("failures", "road", held)[0]
         for held in (["s1", "s2"], "s1 s2 s3".split())
     )
+    law = {"physical": ["road/s1", "road/s2"], "any": "all"}
+    if moded:
+        law = {"modes": [{"weight": 1, "failures": [law]}]}
     for model in (a, b):
-        model["failures"]["cut"] = {"physical": ["road/s1", "road/s2"], "any": "all"}
+        model["failures"]["cut"] = law
     reason = _reason(tmp_path, a, b)
     assert reason and "other elements fail together" in reason
 
 
-def test_a_new_carrier_beside_single_failures_is_comparable(tmp_path):
+@pytest.mark.parametrize(
+    "law",
+    [
+        {"physical": ["road/s1", "road/s2"], "any": 1},
+        {"physical": "road/s1"},
+        {"modes": [{"weight": 1, "failures": [{"physical": "road/s1"}]}]},
+    ],
+)
+def test_a_new_carrier_beside_single_failures_is_comparable(tmp_path, law):
     # One carrier fails at a time, so the road stays up with two of them or three.
     a, b = (
         _chained("failures", "road", held)[0]
         for held in (["s1", "s2"], ["s1", "s2", "s3"])
     )
     for model in (a, b):
-        model["failures"]["cut"] = {"physical": ["road/s1", "road/s2"], "any": 1}
+        model["failures"]["cut"] = law
     assert _reason(tmp_path, a, b) is None
 
 
