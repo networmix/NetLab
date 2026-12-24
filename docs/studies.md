@@ -160,6 +160,8 @@ metrics can be read.
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
 | `campaigns` | `loss_over_time` question, `time_study` when the question has several studies, `campaign` when it has several campaigns, and `campaign_field` when they set several fields | How the runs of a study ended for one campaign, how many targets it affected, and how long its versions were mixed |
+| `maintenance` | `loss_over_time` question, `time_study` when the question has several studies, and `maintenance_plan` when it has several plans | What the work of one plan came to and how long it waited |
+| `health` | `loss_over_time` question, `time_study` when the question has several studies, and `health_policy` when it has several policies | How many groups broke one policy and for how long |
 
 Use the model's [question selectors](python.md#select-questions) in
 `ModelJob.names` and in the report. Leave the job's selection empty to run
@@ -229,11 +231,11 @@ limit. Claims can select
 `time_metrics.worst_loss`, `time_metrics.weighted_loss` or
 `time_metrics.largest_convergence`.
 
-A claim on a campaign names one of these readings, for example
-`campaigns.mean_affected`. Each run of the study counts with its weight, and
+A claim on a campaign, a plan or a policy names one of these readings, for
+example `campaigns.mean_affected` or `maintenance.mean_left`. Each run of the study counts with its weight, and
 every run must cover its whole window.
 
-| Reading | Meaning |
+| Reading of `campaigns` | Meaning |
 |---|---|
 | `finished`, `closed` | Share of runs in which the campaign ended so by the end of the window. The other runs were still open |
 | `time_to_finish` | Mean time from the start of the campaign to its first finish. It has a value only if every run finished: a mean over the runs that did would favour a campaign that fails often |
@@ -242,8 +244,21 @@ every run must cover its whole window.
 | `most_values` | Most different values of the field at once in any run |
 | `mean_mixed` | Mean time with more than one value of the field at once |
 
-`netlab diff` gives the same readings for every campaign and field without a
-report.
+| Reading of `maintenance` | Meaning |
+|---|---|
+| `mean_done`, `mean_left` | Mean number of tasks that finished, and that did not start or finish by the end of the window. A campaign can give an element several tasks |
+| `mean_interrupted` | Mean number of times that a failure ended the work |
+| `mean_end` | Mean time at which the last task ended. It has a value only if every run had work of the plan and finished it |
+| `mean_waited` | Mean of the waits of all tasks added up: two tasks that wait together for 60 s give 120 s |
+
+| Reading of `health` | Meaning |
+|---|---|
+| `mean_broken` | Mean number of groups that broke the policy at some time |
+| `mean_unhealthy` | Mean time in which at least one group broke it |
+| `mean_drained` | Mean time in which automation drained at least one group |
+
+`netlab diff` gives the same readings for every campaign, field, plan and policy
+without a report.
 
 ## Pairing and results
 

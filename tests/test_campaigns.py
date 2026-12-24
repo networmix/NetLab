@@ -16,12 +16,13 @@ from pathlib import Path
 
 import netlab_model as nm
 import pytest
+import yaml
 
 import netlab
 from netlab._screen_time import EVENT_KINDS, phase_reader, time_tracks, timeline_facts
 from netlab._view_work import campaigns_view, work_lines, work_timeline, work_view
 from netlab.results import Quantity, TimeRun
-from netlab.views import event_view
+from netlab.views import event_view, summary_view
 
 OLD, NEW = {"value": 40}, {"value": 41}
 
@@ -612,24 +613,47 @@ def test_an_event_that_the_screen_does_not_know_keeps_its_name():
     assert shown["text"] == "campaign_new for campaign sw"
 
 
+RELEASE = Path(__file__).parent / "data/models/release.yaml"
+
+
+def _release(**plans):
+    doc = yaml.safe_load(RELEASE.read_text())
+    for name, change in plans.items():
+        doc["maintenance"][name].update(change)
+    model = nm.build_model(doc)
+    result = netlab.run(model, names="timed", workers=1)
+    (run,) = result["timed"].time_studies[0].runs
+    return model, result, run
+
+
+def test_the_documented_release_reads_as_written():
+    _, result, _ = _release()
+    text = (RELEASE.parents[3] / "docs/time_runs.md").read_text()
+    lines = summary_view(result)["questions"][0]["text"]
+    assert len(lines) == 8
+    assert all(f"  {line}\n" in text for line in lines)
+
+
+def test_a_way_back_one_by_one_starts_beside_the_broken_router():
+    # R[1] is down on [140, 150) while R[2] is broken, and R[2] on [150, 160).
+    _, _, run = _release(undo={"max_parallel": 1})
+    assert (run.lost.amount, run.plans[1].end) == (40, _seconds(160))
+
+
 def test_work_without_phases_is_shown_in_service():
-    # Installing the release changes no forwarding. Returning from it takes 3 s down.
-    path = Path(__file__).parent / "data/models/release_rollback.yaml"
-    model = nm.read_model(path)
-    question = netlab.run(model, names="timed", workers=1)["timed"]
-    (run,) = question.time_studies[0].runs
+    # Here installing the release changes no forwarding. The way back does.
+    model, _, run = _release(install={"phases": []})
     tracks = time_tracks(run, phase_reader(model), ())
     (affected,) = tracks["campaigns"][0]["rows"]
-    assert affected["name"] == "R1"
+    assert affected["name"] == "R[2]"
     assert [
         (bar["kind"], bar["period"], bar["text"])
         for bar in affected["bars"]
         if bar["kind"] != "unhealthy"
     ] == [
-        ("service", "[0, 4) s", "install on R1, attrs.version 41, no phases"),
-        ("down", "[7, 10) s", "undo on R1, attrs.version 40, effect: down"),
+        ("service", "[80, 100) s", "install on R[2], attrs.version 41, no phases"),
+        ("down", "[140, 150) s", "undo on R[2], attrs.version 40, effect: down"),
     ]
-    # Both routers work together each time.
     install, undo = tracks["groups"]
-    assert install["steps"][0]["counts"]["service"] == 2
+    assert install["steps"][0]["counts"]["service"] == 1
     assert undo["steps"][-1]["counts"]["down"] == 2

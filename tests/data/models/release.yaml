@@ -1,0 +1,43 @@
+# Release 41 goes to a pilot router, then to the other three, and breaks R[2].
+# Any three routers carry the 24 Gb/s offer, and two carry 20.
+vars: {patience: 40}
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0}
+    R: {count: 4, detection_time: 0, fib_update_time: 0, attrs: {version: 40}}
+  links:
+    up: {ends: [A, R], capacity: 10}
+    down: {ends: [R, B], capacity: 10}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    drain: {hard: exclude}
+    forwarding: {routing: shortest_paths, admission: none}
+health:
+  watch: {nodes: R, require: {min_up: 100%}, counts: [failures]}
+maintenance:
+  install: {duration: 20, phases: [{effect: down}], max_parallel: 1}
+  undo: {duration: 10, phases: [{effect: down}], max_parallel: 2}
+campaigns:
+  release:
+    select: {nodes: R}
+    set: {attrs.version: 41}
+    start: 0
+    via: [install]
+    stages: [{first: 1, order: [name], hold: 60}, {first: 100%, order: [name]}]
+    healthy: [watch]
+    rollback: {after: $patience, via: [undo]}
+failures:
+  defect: {nodes: 'R[2]', match: {attrs.version: 41}}
+demands:
+  d: {source: A, destination: B, rate: 24}
+questions:
+  timed:
+    type: loss_over_time
+    demands: d
+    horizon: 200
+    campaigns: [release]
+    outages: [{failures: defect, while: matches}]

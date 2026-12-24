@@ -164,8 +164,17 @@ def test_compare_reads_campaigns(records):
         "faster": _claim("fast", "campaigns.time_to_finish"),
         "hurt": _claim("bad", "campaigns.mean_affected"),
         "late": _claim("bad", "campaigns.time_to_finish"),
+        "sooner": _claim("fast", "maintenance.mean_end"),
+        "same": _claim("fast", "maintenance.mean_done"),
     }
-    report = {**REPORT, "claims": claims, "family": list(claims), "significance": 0.05}
+    metrics = ["campaigns", "maintenance"]
+    report = {
+        **REPORT,
+        "metrics": metrics,
+        "claims": claims,
+        "family": list(claims),
+        "significance": 0.05,
+    }
     result = netlab.compare(
         jobs, {j.row: r for j, r in records.values()}, report=report
     )
@@ -182,14 +191,19 @@ def test_compare_reads_campaigns(records):
     found = result["claims"]
     assert (found["faster"]["estimate"], found["faster"]["effect_unit"]) == (-1, "s")
     assert (found["hurt"]["estimate"], found["hurt"].get("effect_unit")) == (1, None)
+    assert (found["sooner"]["estimate"], found["sooner"]["effect_unit"]) == (-1, "s")
+    assert (found["same"]["estimate"], found["same"].get("effect_unit")) == (0, None)
     assert found["late"]["estimate"] is None
     assert "left the campaign closed" in json.dumps(found["late"], default=str)
 
 
 def test_a_study_compares_the_patience_of_a_campaign(tmp_path):
-    text = (MODEL.parent / "release_rollback.yaml").read_text()
+    text = (MODEL.parent / "release.yaml").read_text()
     file = tmp_path / "patience.yaml"
-    study = "study: {vars: {patience: [3, 1]}, metrics: [campaigns]}\n"
+    study = (
+        "study: {vars: {patience: [40, 20]}, metrics: [campaigns, maintenance, health],"
+        " maintenance_plan: undo}\n"
+    )
     file.write_text(text + study)
     source = read_study_file(file, output_dir=tmp_path)
     jobs = list(source.jobs)
@@ -197,16 +211,24 @@ def test_a_study_compares_the_patience_of_a_campaign(tmp_path):
     rows = {}
     for job in jobs:
         result = netlab.run(source.preview(job), workers=1)
-        value = netlab.measure(result, report=report)["campaigns"]["value"]
-        rows[job.coordinates["patience"]] = value, result["timed"]
-    # R1 fails when it gets the release at 4 s, and the campaign closes on time.
-    for patience, (value, question) in rows.items():
+        found = netlab.measure(result, report=report)
+        rows[job.coordinates["patience"]] = found, result["timed"]
+    # R[2] fails when it gets the release at 100 s, and the campaign closes on time.
+    for patience, (found, question) in rows.items():
+        value = found["campaigns"]["value"]
         (run,) = question.time_studies[0].runs
-        assert run.campaigns[0].end == Quantity(Fraction(4 + patience), "s")
+        assert run.campaigns[0].end == Quantity(Fraction(100 + patience), "s")
         assert value["mean_sick"] == Quantity(Fraction(patience), "s")
         assert (value["closed"], value["mean_affected"]) == (1, 1)
-        # Both routers are down together for 3 s and lose all 8 Gb/s.
-        assert run.lost.amount == 24
+        # Two of four routers are down together for 10 s and lose 4 of 24 Gb/s.
+        assert run.lost.amount == 40
+        undo = found["maintenance"]["value"]
+        assert (undo["mean_done"], undo["mean_left"]) == (2, 0)
+        assert undo["mean_end"] == Quantity(Fraction(110 + patience), "s")
+        # R[2] is unhealthy until it has 40 again.
+        health = found["health"]["value"]
+        assert health["mean_broken"] == 1
+        assert health["mean_unhealthy"] == Quantity(Fraction(10 + patience), "s")
 
 
 def test_diff_reads_campaigns(tmp_path):
@@ -219,6 +241,9 @@ def test_diff_reads_campaigns(tmp_path):
     assert metrics["campaign sw.mean_sick"]["delta"]["exact"] == "2/1"
     assert metrics["campaign sw.time_to_finish"]["after"] is None
     assert metrics["field attrs.v.most_values"]["delta"]["exact"] == "0/1"
+    # The job ends at 2 in one record and at 1 in the other.
+    assert metrics["plan reload.mean_end"]["delta"]["exact"] == "-1/1"
+    assert metrics["plan reload.mean_done"]["delta"]["exact"] == "0/1"
     text = diff_text(report)
     first = text[: text.index("Details for")]
     assert "campaign sw.closed  0 share of runs → 1 share of runs" in first
@@ -229,6 +254,10 @@ def test_a_campaign_name_needs_its_metric(records):
     _, run = records["slow"]
     report = {"metrics": ["time_metrics"], "loss_over_time": "/timed", "campaign": "sw"}
     with pytest.raises(ValueError, match="campaign requires the campaigns metric"):
+        netlab.measure(run, report=report)
+    report = {**report, "health_policy": "x"}
+    del report["campaign"]
+    with pytest.raises(ValueError, match="health_policy requires the health metric"):
         netlab.measure(run, report=report)
     report = {"metrics": ["campaigns"], "loss_over_time": "/timed", "campaign": "os"}
     reading = netlab.measure(run, report=report)["campaigns"]

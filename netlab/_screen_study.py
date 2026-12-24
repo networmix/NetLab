@@ -95,6 +95,8 @@ def screen_report(
             "time_study",
             "campaign",
             "campaign_field",
+            "maintenance_plan",
+            "health_policy",
             "claims",
             "family",
             "significance",

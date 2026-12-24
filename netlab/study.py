@@ -52,6 +52,14 @@ from .metrics.model import (
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
 from .metrics.time import TIME_METRICS_VERSION
+from .metrics.work import (
+    HEALTH_FIELDS,
+    HEALTH_METRICS_VERSION,
+    MAINTENANCE_FIELDS,
+    MAINTENANCE_METRICS_VERSION,
+    health_metrics,
+    maintenance_metrics,
+)
 from .results import (
     Quantity,
     Run,
@@ -101,6 +109,8 @@ class StudyReport(TypedDict):
     time_study: NotRequired[str]
     campaign: NotRequired[str]
     campaign_field: NotRequired[str]
+    maintenance_plan: NotRequired[str]
+    health_policy: NotRequired[str]
     shared_through: NotRequired[str | None]
 
 
@@ -119,6 +129,8 @@ _REQUIRED = {
     "latency_stretch": ("placement",),
     "time_metrics": ("loss_over_time",),
     "campaigns": ("loss_over_time",),
+    "maintenance": ("loss_over_time",),
+    "health": ("loss_over_time",),
 }
 # The report field that names the study each question is read in.
 _STUDY = {
@@ -128,7 +140,14 @@ _STUDY = {
 }
 _TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
 _Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
-_CAMPAIGN = ("campaign", "campaign_field")
+# How to read a metric that concerns one named part of a time question: the
+# function, its readings and the report fields that name the part.
+_NAMED: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
+    "campaigns": (campaign_metrics, CAMPAIGN_FIELDS, ("campaign", "campaign_field")),
+    "maintenance": (maintenance_metrics, MAINTENANCE_FIELDS, ("maintenance_plan",)),
+    "health": (health_metrics, HEALTH_FIELDS, ("health_policy",)),
+}
+_PART_METRIC = {key: metric for metric, (*_, keys) in _NAMED.items() for key in keys}
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
 _VERSIONS = {
     "delivered": "1",
@@ -138,6 +157,8 @@ _VERSIONS = {
     "latency_stretch": "2",
     "time_metrics": TIME_METRICS_VERSION,
     "campaigns": CAMPAIGN_METRICS_VERSION,
+    "maintenance": MAINTENANCE_METRICS_VERSION,
+    "health": HEALTH_METRICS_VERSION,
 }
 
 
@@ -214,12 +235,12 @@ def _validate(
                 continue
             if not report.get(key):
                 raise ValueError(f"Metric {metric!r} requires the {key!r} reading")
-    for key in ("axis", *_STUDY, *_STUDY.values(), *_CAMPAIGN):
+    for key in ("axis", *_STUDY, *_STUDY.values(), *_PART_METRIC):
         if key in report and not _name(report.get(key)):
             raise ValueError(f"{key} must name a nonempty string")
-    for key in _CAMPAIGN:
-        if key in report and "campaigns" not in metrics:
-            raise ValueError(f"{key} requires the campaigns metric")
+    for key, metric in _PART_METRIC.items():
+        if key in report and metric not in metrics:
+            raise ValueError(f"{key} requires the {metric} metric")
     if (boundary := report.get("shared_through")) is not None and not _name(boundary):
         raise ValueError("shared_through must be None or a nonempty step name")
     for question, key in _STUDY.items():
@@ -303,7 +324,7 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
     """The scalar readings of the selected metrics, in report and field order."""
     parts = {
         "time_metrics": _TIME_FIELDS,
-        "campaigns": CAMPAIGN_FIELDS,
+        **{metric: fields for metric, (_, fields, _) in _NAMED.items()},
         "latency_stretch": tuple(
             f"{phase}_{name}" for phase in ("healthy", "failure") for name in _STRETCH
         ),
@@ -559,13 +580,18 @@ def _time_measurement(study: TimeStudy) -> dict[str, Any]:
     return {"status": "established", "value": value, "reasons": reasons}
 
 
-def _campaign_measurement(study: TimeStudy, report: StudyReport) -> dict[str, Any]:
-    found = campaign_metrics(
-        study, report.get("campaign"), report.get("campaign_field")
-    )
-    value = {field: getattr(found, field) for field in CAMPAIGN_FIELDS}
-    reasons = {"reasons": found.reasons} if found.reasons else {}
-    return {"status": "established", "value": value, **reasons}
+def _named_measurement(
+    metric: str, study: TimeStudy, report: StudyReport
+) -> dict[str, Any]:
+    read, names, keys = _NAMED[metric]
+    found = read(study, *(report.get(key) for key in keys))
+    value = {name: getattr(found, name) for name in names}
+    reasons = getattr(found, "reasons", None)
+    return {
+        "status": "established",
+        "value": value,
+        **({"reasons": reasons} if reasons else {}),
+    }
 
 
 def _measurements(
@@ -601,8 +627,8 @@ def _measurements(
                 )
             if isinstance(index, TimeStudy):
                 values[metric] = (
-                    _campaign_measurement(index, report)
-                    if metric == "campaigns"
+                    _named_measurement(metric, index, report)
+                    if metric in _NAMED
                     else _time_measurement(index)
                 )
             else:
@@ -660,7 +686,7 @@ def _check_unanswered_study(model: Model, question: str, study: str) -> None:
 def _metric_question(metric: str) -> str:
     if metric == "alpha_star":
         return "max_scale"
-    if metric.partition(".")[0] in ("time_metrics", "campaigns"):
+    if metric.partition(".")[0] in ("time_metrics", *_NAMED):
         return "loss_over_time"
     return "placement"
 
@@ -1133,6 +1159,10 @@ _DURATIONS = {
     "campaigns.time_to_finish",
     "campaigns.mean_sick",
     "campaigns.mean_mixed",
+    "maintenance.mean_end",
+    "maintenance.mean_waited",
+    "health.mean_unhealthy",
+    "health.mean_drained",
 }
 _ReadingUnits = tuple[str | None, str | None, Fraction | None]
 
@@ -1166,7 +1196,7 @@ def _check_claim_units(
                 rate_unit, time_unit, horizon = readings[row].get(
                     kind, (None, None, None)
                 )
-                if rate_unit is not None and not metric.startswith("campaigns."):
+                if rate_unit is not None and metric.partition(".")[0] not in _NAMED:
                     rates.setdefault(rate_unit, row)
                 if time_unit is not None:
                     times.setdefault(time_unit, row)

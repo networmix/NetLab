@@ -7,14 +7,13 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from ._time_work import covered_time, total
+from ._time_work import covered_time, total, unhealthy_time
 from .views import _exact, _fields, _number, _time_reason, json_value
 
 if TYPE_CHECKING:
     from ._time_work import (
         CampaignCourse,
         FieldValues,
-        GroupHealth,
         PhaseSpan,
         TaskWork,
         WorkWait,
@@ -205,15 +204,6 @@ def work_timeline(run: TimeRun) -> dict:
             for field in run.values
         ],
     }
-
-
-def unhealthy_time(groups: Iterable[GroupHealth]) -> Fraction:
-    """The time in which at least one group broke its policy."""
-    return covered_time(
-        (span.interval[0].amount, span.interval[1].amount)
-        for group in groups
-        for span in group.unhealthy
-    )
 
 
 def _held(tasks: Iterable[TaskWork], unit: str) -> list[dict]:

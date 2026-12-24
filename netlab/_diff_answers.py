@@ -13,6 +13,7 @@ from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability
+from .metrics.work import health_metrics, maintenance_metrics
 from .results import Case, Run, TimeRun, TimeStudy
 from .views import _exact, case_view, json_value
 
@@ -341,6 +342,32 @@ def _campaign_readings(study: TimeStudy) -> Object:
     return result
 
 
+def _work_readings(study: TimeStudy) -> Object:
+    """The readings of every maintenance plan and of every health policy."""
+    first = next((run for run in study.runs if run.weight), None)
+    if first is None:
+        return {}
+    policies = dict.fromkeys(group.policy for group in first.health or ())
+    found = [
+        *(
+            (f"plan {p.plan}", "tasks", maintenance_metrics(study, p.plan))
+            for p in first.plans or ()
+        ),
+        *(
+            (f"policy {policy}", "groups", health_metrics(study, policy))
+            for policy in policies
+        ),
+    ]
+    return {
+        f"{name}.{part}": _exact(value, "times" if part == "mean_interrupted" else unit)
+        if isinstance(value := getattr(readings, part), Fraction)
+        else json_value(value)
+        for name, unit, readings in found
+        for part in type(readings).__annotations__
+        if part != "reasons"
+    }
+
+
 def _question(
     result: dict[tuple, Object],
     run: Run,
@@ -406,6 +433,7 @@ def _question(
             }
             if entry["details"]["complete"]:
                 entry["metrics"].update(_campaign_readings(timed))
+                entry["metrics"].update(_work_readings(timed))
             else:
                 entry["details"]["reason"] = next(
                     (r.status for r in runs if not r.complete), "no draws"

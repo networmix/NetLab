@@ -317,15 +317,40 @@ limits 0 5400
 windows 5400 86400
 ```
 
-A campaign gives a field of its targets a new value, one stage after another. For
-example, version 41 goes to both of two devices at once and breaks one of them.
-The work takes an hour. After an hour of sickness the campaign is closed, and
-another hour puts 40 back. The summary says:
+## Follow a release in stages
+
+A campaign gives a field of its targets a new value, one stage after another. In
+`release.yaml` version 41 goes to four routers. The work on one takes it down for
+20 s, one router at a time. Any three of them carry the 24 Gb/s offer. The first
+stage is a pilot on one router, and the campaign watches it for 60 s. Version 41
+breaks `R[2]`.
+
+```bash
+netlab run tests/data/models/release.yaml --question timed --output-dir build/time
+```
 
 ```text
-sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets, from 3600 s), 1 of 2 targets affected: A
-attrs.version: at most 1 value at once, 12000 s; 40 on at most 2 of 2, 4800 s; 41 on at most 2 of 2, 7200 s
+release
+  timed  lost 40 Gb/s·s, stable from 150 s
+         release: closed at 140 s, 2 of 2 stages began, sick 40 s (at most 1 of 4 targets, from 100 s), 1 of 4 targets affected: R[2]
+         attrs.version: at most 2 values at once, 130 s; 40 on at most 4 of 4, 200 s; 41 on at most 2 of 4, 130 s
+         install: 2 done, ended at 100 s
+         undo: 2 done, ended at 150 s
+         install waited for campaign release: 80 s in 2 tasks
+         install waited for max_parallel of install: 40 s in 2 tasks
+         watch on R[2]: unhealthy 50 s (min_up 0 of 1)
+  build/time/release.run.json
 ```
+
+- `R[1]` has 41 at 20 s and stays healthy, so the second stage begins at 80 s.
+- `R[2]` has 41 at 100 s and fails. The other three carry the offer. `R[3]` and
+  `R[4]` wait, because the campaign is unhealthy.
+- The campaign allows 40 s of that. It closes at 140 s, and `R[1]` and `R[2]`
+  return to 40.
+- The way back takes two routers down at once for 10 s. The other two carry 20 of
+  24 Gb/s, which loses 40 Gb. The release itself lost nothing. With
+  `max_parallel: 1` in `undo` the loss is the same: `R[1]` goes back first, while
+  `R[2]` is still broken, so two routers are out for 10 s again.
 
 The first count is the most targets that were unhealthy at one time, with the time
 when there were first so many. The second, `affected`, counts the different targets

@@ -201,6 +201,15 @@ def covered_time(intervals: Iterable[tuple[Fraction, Fraction]]) -> Fraction:
     return result
 
 
+def unhealthy_time(groups: Iterable[GroupHealth]) -> Fraction:
+    """The time in which at least one group broke its policy."""
+    return covered_time(
+        (span.interval[0].amount, span.interval[1].amount)
+        for group in groups
+        for span in group.unhealthy
+    )
+
+
 _WAITS = ("task_wait", "task_return", "health_wait")
 _PHASES = ("task_start", "task_phase", "health_phase")
 

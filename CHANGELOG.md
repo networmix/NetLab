@@ -26,6 +26,11 @@
   targets affected, the unhealthy time, and how many values of a field were mixed
   and for how long. Claims can use each of them. `netlab diff` gives them for
   every campaign and field.
+- **Maintenance and health in `compare` and `diff`**. The new study metrics
+  `maintenance` and `health` give the tasks done, left and interrupted, the end of
+  the work and its waits for one plan, and the unhealthy groups, their time and
+  the drains of automation for one policy. `netlab diff` gives them for every plan
+  and policy.
 - **A gate reads the demand of its time**. If demand changes with time, each
   check of a `gate` places the demand of the forecast's instant. For example, work
   that would lose traffic by day waits for the night. A state is solved again only

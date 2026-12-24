@@ -1,0 +1,159 @@
+"""Readings of a plan and of a policy over the draws of a study, counted by hand.
+
+Three draws are calm. Both tasks of ``swap`` run, on A over [0, 20) and on B, which
+waits for A, over [20, 40). No group is unhealthy.
+
+One draw is hard. A failure interrupts the work on A at 10. It waits for the rest
+of the window, as B does from the start. Group A is unhealthy on [10, 50) and B on
+[30, 60). Automation drains A on [20, 50).
+"""
+
+from fractions import Fraction
+
+import pytest
+
+from netlab.metrics.work import health_metrics, maintenance_metrics
+from netlab.results import Quantity, TimeRun, TimeStudy
+
+LIMIT = {"reason": {"kind": "limits"}}
+
+
+def _events(*steps, plan="swap"):
+    return [
+        {
+            "instant": at,
+            "position": position,
+            "element": {"task": [plan, "nodes", node]},
+            "kind": f"task_{kind}",
+            **(LIMIT if kind == "wait" else {}),
+        }
+        for position, (at, node, kind) in enumerate(steps, 1)
+    ]
+
+
+def _plan(done, left, end, plan="swap"):
+    counts = {"done": done, "not_started": left, "not_finished": 0}
+    return {"plan": plan, **counts, "end": end}
+
+
+def _groups(a=(), b=(), drained=(), policy="up"):
+    return [
+        {"group": [policy, "nodes", "A"], "broken": a, "drained": drained},
+        {"group": [policy, "nodes", "B"], "broken": b, "drained": []},
+    ]
+
+
+def _broken(node, at, policy="up"):
+    breach = {"bound": "min_up", "index": 0, "value": 0, "limit": 1}
+    return {
+        "instant": at,
+        "position": 9,
+        "element": {"group": [policy, "nodes", node]},
+        "kind": "health_broken",
+        "breaches": [breach],
+    }
+
+
+CALM = {
+    "events": _events(
+        (0, "A", "start"),
+        (0, "B", "wait"),
+        (20, "A", "end"),
+        (20, "B", "start"),
+        (40, "B", "end"),
+    ),
+    "tasks": [_plan(2, 0, 40)],
+    "health": _groups(),
+}
+HARD = {
+    "events": [
+        *_events(
+            (0, "A", "start"),
+            (0, "B", "wait"),
+            (10, "A", "interrupt"),
+            (10, "A", "wait"),
+            (100, "A", "never_started"),
+            (100, "B", "never_started"),
+        ),
+        _broken("A", 10),
+        _broken("B", 30),
+    ],
+    "tasks": [_plan(0, 2, None)],
+    "health": _groups([[10, 50]], [[30, 60]], [[20, 50, 0]]),
+}
+
+
+def _study(*draws, covered=100):
+    run = {"status": "deadline_exceeded", "covered": [0, covered], "horizon": 100}
+    run |= {"time_unit": "s", "rate_unit": "Gb/s"}
+    runs = tuple(
+        TimeRun({"context": {"case": i}, "case": {"count": count}, "run": run, **row})
+        for i, (count, row) in enumerate(draws)
+    )
+    return TimeStudy(1, 4, runs, None, None, None)
+
+
+def _s(amount):
+    return Quantity(Fraction(amount), "s")
+
+
+def test_the_work_of_a_plan_weighs_every_draw():
+    # A case without weight, such as the baseline, does not count.
+    found = maintenance_metrics(_study((3, CALM), (1, HARD), (0, HARD)))
+    assert (found.mean_done, found.mean_left) == (Fraction(3, 2), Fraction(1, 2))
+    assert found.mean_interrupted == Fraction(1, 4)
+    # B waits 20 s in three draws. In the last, A waits 90 s and B 100 s.
+    assert found.mean_waited == _s(Fraction(3 * 20 + 190, 4))
+    # The mean of only the draws that ended would favour the worse plan.
+    assert found.mean_end is None
+    assert found.reasons == {"mean_end": "Case 1 left 2 tasks of swap"}
+
+
+def test_the_mean_end_needs_work_that_ended_in_every_draw():
+    late = {**CALM, "tasks": [_plan(2, 0, 60)]}
+    found = maintenance_metrics(_study((3, CALM), (1, late)))
+    assert (found.mean_end, found.reasons) == (_s(45), {})
+    # A plan of a campaign may get no work, for example when nothing goes back.
+    idle = {**CALM, "events": [], "tasks": [_plan(0, 0, None)]}
+    found = maintenance_metrics(_study((3, CALM), (1, idle)))
+    assert found.mean_end is None
+    assert found.reasons == {"mean_end": "Case 1 had no work of swap"}
+
+
+def test_time_in_which_groups_overlap_counts_once():
+    found = health_metrics(_study((3, CALM), (1, HARD)))
+    assert found.mean_broken == Fraction(1, 2)
+    # [10, 50) and [30, 60) cover 50 s.
+    assert found.mean_unhealthy == _s(Fraction(50, 4))
+    assert found.mean_drained == _s(Fraction(30, 4))
+
+
+def test_several_plans_or_policies_need_a_name():
+    row = {
+        "events": [
+            *HARD["events"],
+            *_events((0, "A", "start"), (5, "A", "end"), plan="fix"),
+            _broken("A", 0, policy="fast"),
+        ],
+        "tasks": [*HARD["tasks"], _plan(1, 0, 5, plan="fix")],
+        "health": [*HARD["health"], *_groups([[0, 5]], policy="fast")],
+    }
+    study = _study((1, row))
+    with pytest.raises(ValueError, match="Name one maintenance plan .*: swap, fix"):
+        maintenance_metrics(study)
+    with pytest.raises(ValueError, match="no health policy 'x', only up, fast"):
+        health_metrics(study, "x")
+    assert maintenance_metrics(study, "fix").mean_end == _s(5)
+    assert maintenance_metrics(study, "fix").mean_interrupted == 0
+    assert health_metrics(study, "fast").mean_unhealthy == _s(5)
+    assert health_metrics(study, "up").mean_unhealthy == _s(50)
+
+
+@pytest.mark.parametrize("read", [maintenance_metrics, health_metrics])
+def test_a_study_that_cannot_be_judged_says_why(read):
+    with pytest.raises(ValueError, match="covers only part"):
+        read(_study((1, CALM), covered=90))
+    with pytest.raises(ValueError, match="no positive case weight"):
+        read(_study((0, CALM)))
+    with pytest.raises(ValueError, match="The question has no (maint|health)"):
+        read(_study((1, {"events": []})))
