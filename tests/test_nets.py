@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from netlab import _bottleneck, _diff_answers, _failure_laws, results
+from netlab import _bottleneck, _diff_answers, results
 
 from . import nets
 from .nets import explore, limits, networks
@@ -28,7 +28,7 @@ from .nets.reference import Network
 from .nets.shrink import _candidates, shrink
 from .nets.worker import Worker, _result
 
-pytest.importorskip("netlab_model")
+nm = pytest.importorskip("netlab_model")
 
 
 @pytest.mark.parametrize("part", range(8))
@@ -573,19 +573,15 @@ def _refused_difference(monkeypatch):
 
 
 def _other_modes(monkeypatch, **fields):
-    from netlab_model import _failures
+    build = nm.build_model
 
-    policy = _failures.FailureReader.policy
+    def changed(document, *args, **options):
+        other = deepcopy(document)
+        for mode in other["failures"]["cut"]["modes"]:
+            mode.update({name: value(mode) for name, value in fields.items()})
+        return build(other, *args, **options)
 
-    def changed(self, *args, **options):
-        found = policy(self, *args, **options)
-        modes = (
-            replace(mode, **{name: value(mode) for name, value in fields.items()})
-            for mode in found.modes
-        )
-        return replace(found, modes=tuple(modes))
-
-    monkeypatch.setattr(_failures.FailureReader, "policy", changed)
+    monkeypatch.setattr(nm, "build_model", changed)
 
 
 def _no_drop(monkeypatch):
@@ -593,18 +589,20 @@ def _no_drop(monkeypatch):
 
 
 def _equal_modes(monkeypatch):
-    _other_modes(monkeypatch, weight=lambda mode: int(mode.weight > 0))
+    _other_modes(monkeypatch, weight=lambda mode: int(mode["weight"] > 0))
 
 
 def _line_in_two_groups(monkeypatch):
     """A line in several groups takes none of them down."""
-    fail = _failure_laws._Domains.fail
+    shared = nm.FailureEffects.shared
 
-    def alone(self, source):
-        several = source[0] == "links" and len(self.groups.get(source, ())) > 1
-        return {source} if several else fail(self, source)
+    def alone(self, elements, *, expand_groups=False):
+        result = shared(self, elements, expand_groups=expand_groups)
+        if elements[0][0] == "links" and len(result.members["domains"]) > 1:
+            return shared(self, elements)
+        return result
 
-    monkeypatch.setattr(_failure_laws._Domains, "fail", alone)
+    monkeypatch.setattr(nm.FailureEffects, "shared", alone)
 
 
 def _hidden_drops(monkeypatch):

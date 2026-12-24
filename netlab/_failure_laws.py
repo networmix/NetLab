@@ -54,82 +54,6 @@ def element(model: Model, kind: str, row: int) -> Element:
     return kind, table.addresses[row]
 
 
-class _Domains:
-    """The elements that fail with a picked one through domains, by the rules of Model."""
-
-    def __init__(self, model: Model, expand: bool) -> None:
-        from netlab_model import ReferenceColumn
-
-        domains = model.domains
-        self.expand = expand
-        self.contained = {kind: domains.relation(f"contains_{kind}") for kind in _KINDS}
-        # The failure domains of each direct member. A held domain is one of them.
-        self.groups: dict[Source, list[Source]] = defaultdict(list)
-        holders = cast(ReferenceColumn, domains.column("holder")).targets
-        for row in range(len(domains)) if expand else ():
-            holder = int(holders[row])
-            if holder >= 0 and _value(domains, "failure", holder) is not None:
-                self.groups["domains", row].append(("domains", holder))
-            if _value(domains, "failure", row) is not None:
-                for kind in _KINDS:
-                    for member in domains.relation(kind).targets_at(row):
-                        self.groups[kind, int(member)].append(("domains", row))
-
-    def fail(self, source: Source) -> set[Source]:
-        fallen, pending = {source}, [source]
-        while pending:
-            kind, row = pending.pop()
-            found = set(self.groups.get((kind, row), ()))
-            if kind == "domains":
-                for inner, relation in self.contained.items():
-                    found |= {(inner, int(item)) for item in relation.targets_at(row)}
-            pending.extend(found - fallen)
-            fallen |= found
-        return fallen
-
-
-class _Carriers:
-    """The physical elements that fail with others, by the rules of Model."""
-
-    def __init__(self, model: Model) -> None:
-        from netlab_model import ReferenceColumn, State
-
-        physical = model.physical
-        ends = cast(Any, physical.effective("ends").value)
-        self.parents = cast(ReferenceColumn, physical.column("holder")).targets
-        segments = physical.relation("segments")
-        # What fails with an element: what it holds or ends, and the chains over it.
-        self.next: dict[int, set[int]] = defaultdict(set)
-        # A carrier that holds carriers fails when all of them have failed.
-        self.holders: dict[int, set[int]] = defaultdict(set)
-        for row in range(len(physical)):
-            parent = int(self.parents[row])
-            for above in (parent, int(ends.first[row]), int(ends.second[row])):
-                if above >= 0:
-                    self.next[above].add(row)
-            for segment in segments.targets_at(row):
-                self.next[int(segment)].add(row)
-            if parent >= 0 and ends.state[row] == State.STATED:
-                if ends.state[parent] != State.ABSENT:
-                    self.holders[parent].add(row)
-
-    def fail(self, rows: Iterable[int]) -> tuple[set[int], set[int]]:
-        """All that fails with these, and the holders that lose only a part."""
-        fallen, pending = set(rows), list(rows)
-        lost: dict[int, int] = defaultdict(int)
-        while pending:
-            row = pending.pop()
-            found = set(self.next.get(row, ()))
-            holder = int(self.parents[row])
-            if row in self.holders.get(holder, ()):
-                lost[holder] += 1
-                if lost[holder] == len(self.holders[holder]):
-                    found.add(holder)
-            pending.extend(found - fallen)
-            fallen |= found
-        return fallen, lost.keys() - fallen
-
-
 def failure_spread(
     model: Model, sources: Iterable[Source], expand: bool, together: bool = True
 ) -> dict[Element, Object]:
@@ -142,35 +66,40 @@ def failure_spread(
     these fail ``together``. Otherwise ``holders`` is empty. The lines over a failed conduit and the devices in a failed
     place are the design. They are not listed.
     """
-    domains, carriers = _Domains(model, expand), None
-    partial: dict[int, tuple[Object, set[int]]] = {}
+    from netlab_model import FailureEffects
+
+    effects = FailureEffects(model)
+    partial: dict[int, tuple[Object, Mapping[int, tuple[int, ...]]]] = {}
 
     def names(rows: Iterable[int]) -> frozenset[Element]:
         return frozenset(element(model, "physical", row) for row in rows)
 
     found: dict[Element, Object] = {}
     for source in dict.fromkeys(sources):
-        group = domains.fail(source)
-        fallen, holders = set[int](), dict[Element, Object]()
-        if rows := {row for kind, row in group if kind == "physical"}:
-            carriers = carriers or _Carriers(model)
-            fallen, pending = carriers.fail(rows)
-            seen: set[int] = set()
-            while pending and together:
-                row = pending.pop()
-                seen.add(row)
-                if row not in partial:
-                    also, further = carriers.fail([row])
-                    held = names(carriers.holders[row])
-                    partial[row] = {"carriers": held, "fallen": names(also)}, further
-                entry, further = partial[row]
-                holders[element(model, "physical", row)] = entry
-                pending |= further - seen
+        shared = effects.shared([source], expand_groups=expand)
+        holders: dict[Element, Object] = {}
+        pending = dict(shared.partial)
+        while together and pending:
+            row, carriers = pending.popitem()
+            holder = element(model, "physical", row)
+            if holder in holders:
+                continue
+            if row not in partial:
+                also = effects.shared([("physical", row)])
+                partial[row] = (
+                    {"carriers": names(carriers), "fallen": names(also.physical)},
+                    also.partial,
+                )
+            holders[holder], further = partial[row]
+            pending.update(further)
         found[element(model, *source)] = {
             "group": frozenset(
-                element(model, *item) for item in group if item[0] != "domains"
+                element(model, kind, row)
+                for kind, members in shared.members.items()
+                if kind != "domains"
+                for row in members
             ),
-            "fallen": names(fallen),
+            "fallen": names(shared.physical),
             "holders": holders,
         }
     return found
@@ -221,12 +150,15 @@ def _causes(model: Model, spread: Mapping[Element, Object]) -> dict[str, str]:
 def named_sets(model: Model, name: str) -> list[str]:
     """The addresses of the sets that the modes of a policy name, in their order."""
     (row,) = model.failures.rows([name])
-    home = name.rpartition("/")[0]
+    from netlab_model import failure_policy
+
+    if _value(model.failures, "modes", int(row)) is None:
+        return []
     return [
-        f"{home}/{item}" if home and item[0] != "/" else item
-        for mode in _value(model.failures, "modes", int(row)) or ()
-        for item in mode["failures"]
-        if isinstance(item, str)
+        item.name
+        for mode in failure_policy(model, name)
+        for item in mode.failures
+        if item.name is not None
     ]
 
 
@@ -269,11 +201,10 @@ def read_law(model: Model, name: str) -> Object:
         pools = {kind: table.relation(kind).targets_at(row) for kind in _KINDS}
         sets = [(own, *next(item for item in pools.items() if len(item[1])))]
     else:
-        named = iter(named_sets(model, name))
         # The policy resolves the elements of a set, but not weight_by and from.
         sets = [
             (
-                record(next(named))[1] if isinstance(item, str) else item,
+                record(found.name)[1] if found.name is not None else item,
                 found.members.kind,
                 found.members.rows,
             )
