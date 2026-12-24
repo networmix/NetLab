@@ -1,0 +1,33 @@
+# One link carries a demand of 80 Gb/s that the forecast may have missed.
+vars: {capacity: 100, sigma: 0.2, headroom: 1}
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    line: {ends: [A, B], capacity: $capacity}
+domains:
+  backbone:
+    nodes: "**"
+    forwarding:
+      routing: centralized_te
+      admission: controlled
+      traffic_matrix: forecast
+      headroom: $headroom
+demands:
+  traffic:
+    source: A
+    destination: B
+    rate: 80
+    scale: {mean: 1, distribution: lognormal, sigma: $sigma}
+questions:
+  risk:
+    type: placement
+    demands: traffic
+    iterations: 1000
+    seed: 7
+    max_loss_ratio: 0.01
+study:
+  vars: {capacity: [100, 120, 140]}
+  baseline: {capacity: 100}
+  metrics: [draw_losses]
+  significance: 0.05

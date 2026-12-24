@@ -34,6 +34,7 @@ from .views import (
 
 if TYPE_CHECKING:
     from .jobs import ModelJob
+    from .metrics.losses import ClassLosses, DrawShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
     from .results import Case, Delay, Outcome, Run, TimeRun
     from .study import StudyReport
@@ -42,6 +43,11 @@ _LEVEL = 0.9
 _SEARCH_LIMITS = ("up_to", "offer_range")
 _ROWS = 5
 """The most demands, tunnel events and tunnels of one event in a summary."""
+_LOSS_LABELS = {
+    "loss_probability": "share of draws losing traffic",
+    "lost_volume_ratio": "share of the volume lost",
+    "violation_rate": "share of draws breaking a limit",
+}
 _PHASES = {"healthy": "healthy", "failure": "failures"}
 
 
@@ -233,7 +239,7 @@ def _verdict_text(study: StaticStudy) -> str:
 
 def _delay_text(case: Case, view: Mapping, delay: Delay) -> str:
     assert delay.within is not None and delay.offered is not None
-    group = "" if delay.key is None else f" for {delay.key}"
+    group = "" if delay.demands is None else f" for {delay.demands}"
     return (
         f" (worst: case {view['ref']['offset']}, {_case_causes(case, view)}; "
         f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
@@ -241,10 +247,26 @@ def _delay_text(case: Case, view: Mapping, delay: Delay) -> str:
     )
 
 
+def _draw_losses(
+    outcome: Outcome, study: StaticStudy, report: Mapping
+) -> tuple[dict | None, list[str]]:
+    from .metrics.losses import study_losses
+
+    try:
+        losses = study_losses(outcome, study, report.get("significance"))
+    except ValueError as error:
+        return {"unavailable": str(error)}, [f"no shares of draws: {error}"]
+    if losses is None:
+        return None, []
+    view = losses_view(losses, report.get("bw_levels") or (_LEVEL,))
+    return view, [row["text"] for name in ("classes", "limits") for row in view[name]]
+
+
 def _placement_study(
     outcome: Outcome, study: StaticStudy, offsets: Mapping[int, int]
 ) -> tuple[dict, str]:
-    from .metrics.model import _placement_availability
+    from ._draws import draws_demand
+    from .metrics.model import DRAWN_DEMAND, _placement_availability
 
     reference, *_ = judged = study.judged_cases
     view: dict = {
@@ -280,7 +302,7 @@ def _placement_study(
                 "ref": _case_ref(case, offsets[id(case)]),
                 "causes": causes,
                 "causes_omitted": omitted,
-                **_fields(delay, "key", "limit", "within", "offered"),
+                **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
             text += _delay_text(case, worst_delay, delay)
         parts.append(text)
@@ -329,6 +351,10 @@ def _placement_study(
             if excuses:
                 line += " (that of failed sites is excused)"
             parts.append(line)
+    if draws_demand(reference):
+        # The lines of the draws compare each with its own offer.
+        view["unavailable"] = DRAWN_DEMAND
+        return view, " · ".join(parts)
     try:
         curve, _, area, _ = _placement_availability(judged, curve=True)
     except ValueError as error:
@@ -344,11 +370,173 @@ def _placement_study(
     return view, " · ".join(parts)
 
 
+def _percents(values: Sequence[Fraction | float]) -> list[str]:
+    """Write shares that a reader compares as percents, and keep them apart."""
+    texts = _shares([100 * value for value in values], 1, 100)
+    return [
+        f"{100 * int(value) if value in (0, 1) else text}%"
+        for value, text in zip(values, texts, strict=True)
+    ]
+
+
+def confidence_text(significance: float) -> str:
+    return f"{_rounded(100 * (1 - Fraction(str(significance))), 4)}%"
+
+
+def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | None]:
+    """Write a share of draws, and its interval if the author stated a significance."""
+    interval = view["interval"]
+    if interval is None or significance is None:
+        return _percents([_amount(view)])[0], None
+    share, low, high = _percents([_amount(view), interval["low"], interval["high"]])
+    return share, f"{low} to {high}"
+
+
+def share_text(view: Mapping, significance: float | None) -> str:
+    share, interval = share_parts(view, significance)
+    if interval is None or significance is None:
+        return f"in {share} of draws"
+    return f"in {share} of draws ({confidence_text(significance)} interval {interval})"
+
+
+def share_view(share: DrawShare) -> dict:
+    interval = share.interval
+    return {
+        "count": share.count,
+        "draws": share.draws,
+        **_exact(share.share),
+        "interval": None
+        if interval is None
+        else dict(zip(("low", "high"), interval, strict=True)),
+    }
+
+
+def limit_view(row: LimitLosses) -> dict:
+    return {
+        "bound": row.limit.bound,
+        "key": row.limit.key,
+        "demands": row.limit.demands,
+        "limit": _exact(row.limit.value, row.unit),
+    }
+
+
+def limit_text(view: Mapping) -> str:
+    """Name a limit by its field, its threshold and what it selects."""
+    value, bound = _amount(view["limit"]), view["bound"]
+    unit = view["limit"]["unit"]
+    amount = f"{_number(value)} {unit}" if unit else f"{_rounded(100 * value, 6)}%"
+    chosen = f" for {view['demands']}" if view["demands"] else ""
+    return f"{bound} {amount}{chosen}"
+
+
+def level_text(probability: float) -> str:
+    return f"{_rounded(100 * Fraction(str(probability)), 4)}%"
+
+
+def _class_text(view: Mapping, significance: float | None) -> str:
+    who = "" if view["priority"] is None else f"priority {view['priority']}: "
+    text = f"{who}traffic lost {share_text(view['loss_probability'], significance)}"
+    losing = view["loss_probability"]["count"] > 0
+    if losing and view["lost_volume_ratio"] is not None:
+        volume = _percents([_amount(view["lost_volume_ratio"])])[0]
+        text += f", {volume} of the offered volume"
+    satisfied = [row for row in view["satisfied_demand"] if row["share"] is not None]
+    if losing and satisfied:
+        shares = _percents([_amount(row["share"]) for row in satisfied])
+        (first, *others) = (
+            (level_text(row["probability"]), share)
+            for row, share in zip(satisfied, shares, strict=True)
+        )
+        text += (
+            f" · {first[0]} of draws with positive demand deliver at least "
+            f"{first[1]} of their demand"
+        )
+        text += "".join(f", {level} at least {share}" for level, share in others)
+    if view["priority"] is not None and view["area"] is not None:
+        share = _shares([view["bandwidth_shares"][0]["share"]["approx"]])[0]
+        text += f" · BW@{_LEVEL * 100:g} {share}"
+        text += f" · BAC {_shares([_amount(view['area'])])[0]}"
+    return text
+
+
+def losses_view(losses: PlacementLosses, levels: Iterable[float]) -> dict:
+    """Give how often and how much the draws lose, for each priority and limit.
+
+    ``levels`` are the shares of the draws whose satisfied demand the view states.
+    """
+
+    def group(row: ClassLosses) -> dict:
+        known = [found for found in row.satisfied_demand.values() if found is not None]
+        view: dict = {
+            "priority": row.priority,
+            "demand_count": len(row.demands),
+            "loss_probability": share_view(row.loss_probability),
+            "lost_volume_ratio": None
+            if row.lost_volume_ratio is None
+            else _exact(row.lost_volume_ratio),
+            "satisfied_demand": [
+                {
+                    "probability": level,
+                    "share": None if share is None else _exact(share),
+                }
+                for level in levels
+                for share in [row.satisfied_at(level)]
+            ],
+            "least_satisfied_demand": None if not known else _exact(min(known)),
+            "area": None if row.area is None else _exact(row.area),
+            "bandwidth_shares": []
+            if row.bandwidth is None
+            else [
+                {
+                    "probability": _LEVEL,
+                    "share": json_value(row.bandwidth._bw_at(_LEVEL)),
+                }
+            ],
+        }
+        return {**view, "text": _class_text(view, losses.significance)}
+
+    def limit(row: LimitLosses) -> dict:
+        view = {
+            **limit_view(row),
+            "covers": None if row.demands is None else list(row.demands),
+            "violation_rate": share_view(row.violation_rate),
+        }
+        rate = share_text(view["violation_rate"], losses.significance)
+        return {**view, "text": f"{limit_text(view)} broken {rate}"}
+
+    rate = losses.violation_rate
+    return {
+        "draws": losses.draws,
+        "significance": losses.significance,
+        "classes": [group(row) for row in losses.classes],
+        "limits": [limit(row) for row in losses.limits],
+        "violation_rate": None if rate is None else share_view(rate),
+    }
+
+
+def drawn_text(scales: Sequence[Mapping]) -> str | None:
+    """Say which demand is uncertain, and how much."""
+    kinds: dict[tuple, list[str]] = {}
+    for scale in scales:
+        kinds.setdefault((scale["distribution"], scale["sigma"]), []).append(
+            scale["address"]
+        )
+    parts = []
+    for (distribution, sigma), names in kinds.items():
+        who = ", ".join(names) if len(names) <= 3 else f"{len(names)} records"
+        parts.append(f"{who} {distribution}, sigma {_number(sigma)}")
+    return "; ".join(parts) or None
+
+
+def _drawn_view(scales: Sequence[Mapping]) -> list[dict]:
+    return [{**scale, "sigma": _exact(scale["sigma"])} for scale in scales]
+
+
 def _lost(case: Case) -> Fraction:
     return _total(case.offered) - _total(case.delivered)
 
 
-def _placement(outcome: Outcome) -> dict:
+def _placement(outcome: Outcome, report: Mapping) -> dict:
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
     studies, text = [], []
     several = len(outcome.static_studies) > 1
@@ -356,8 +544,16 @@ def _placement(outcome: Outcome) -> dict:
         view, line = _placement_study(outcome, study, offsets)
         studies.append(view)
         label = _study_label(study.name, study.state).strip()
-        text.append(f"{label}: {line}" if several else line)
-    return {"studies": studies, "text": text}
+        view["draw_losses"], lines = _draw_losses(outcome, study, report)
+        text.extend(f"{label}: {item}" if several else item for item in (line, *lines))
+    drawn = drawn_text(outcome.drawn_scales)
+    if drawn is not None:
+        text.append(f"uncertain demand: {drawn}")
+    return {
+        "drawn_scales": _drawn_view(outcome.drawn_scales),
+        "studies": studies,
+        "text": text,
+    }
 
 
 # Maximum scale and flow
@@ -482,6 +678,9 @@ def _scale(outcome: Outcome) -> dict:
     worst = worst_scale_case(studies)
     several = len(studies) > 1
     line = _scale_text(worst)
+    drawn = drawn_text(outcome.drawn_scales)
+    if drawn is not None:
+        line += " of the mean demand"
     view = _scale_view(worst, offsets)
     if worst is not None and (
         several or any(len(study.judged_cases) > 1 for study in studies)
@@ -506,8 +705,11 @@ def _scale(outcome: Outcome) -> dict:
             f"{_scale_text(study.worst_scale_case)}"
             for study in studies
         )
+    if drawn is not None:
+        text.append(f"uncertain demand, taken at its mean: {drawn}")
     return {
         **view,
+        "drawn_scales": _drawn_view(outcome.drawn_scales),
         "bottleneck": held,
         "studies": [
             {
@@ -824,12 +1026,13 @@ def _refusal(source: Run | Outcome) -> str:
     return f"{source.status.replace('_', ' ')}: {reason}"
 
 
-def _question(outcome: Outcome) -> dict:
+def _question(outcome: Outcome, report: Mapping) -> dict:
     header = _fields(outcome, "name", "type", "status", "reason")
     if outcome.status != "answered":
         return {**header, "text": [_refusal(outcome)]}
+    if outcome.type == "placement":
+        return {**header, **_placement(outcome, report)}
     readers = {
-        "placement": _placement,
         "max_scale": _scale,
         "max_flow": _flow,
         "loss_over_time": _time,
@@ -837,13 +1040,13 @@ def _question(outcome: Outcome) -> dict:
     return {**header, **readers[outcome.type](outcome)}
 
 
-def run_summary(run: Run) -> dict:
+def run_summary(run: Run, report: Mapping) -> dict:
     return {
         **_fields(run, "row", "status", "reason"),
         "coordinates": {
             name: _coordinate(value) for name, value in run.coordinates.items()
         },
-        "questions": [_question(run[name]) for name in run],
+        "questions": [_question(run[name], report) for name in run],
         "text": [
             row_label(run.row, run.coordinates),
             *([] if run.status == "completed" else [f"  {_refusal(run)}"]),
@@ -924,6 +1127,11 @@ def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
     if kind == "bac":
         level = part.removeprefix("bw_at_").replace("_", ".")
         return "BAC" if part == "area" else f"BW@{level}"
+    if kind == "draw_losses":
+        if part.startswith("satisfied_at_"):
+            level = part.removeprefix("satisfied_at_").replace("_", ".")
+            return f"demand satisfied in {level}% of draws with positive demand"
+        return _LOSS_LABELS[part]
     if kind == "cost_power":
         # The unit is an amount over a rate, such as W/(Gb/s).
         amount, _, basis = part.partition("_per_")
@@ -937,9 +1145,48 @@ def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
 
 
 def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
-    if metric.startswith("bac."):
+    if metric.startswith(("bac.", "draw_losses.")):
         return _shares(values, 4)
     return _in_order(values, 6 if metric == "delivered" else 4)
+
+
+def _pooled_draws(
+    metric: str,
+    jobs: Sequence[ModelJob],
+    readings: Mapping[str, dict],
+    significance: float | None,
+) -> dict | None:
+    """Count the draws of rows that differ only by their seed as one sample.
+
+    Rows of different points estimate different probabilities, and rows with one
+    seed repeat the same draws, so neither are added up.
+    """
+    from .metrics.losses import draw_share
+
+    kind, _, part = metric.partition(".")
+    if kind != "draw_losses" or part not in ("loss_probability", "violation_rate"):
+        return None
+    others = [name for name in jobs[0].coordinates if name != "seed"]
+    if any(len({str(job.coordinates[name]) for job in jobs}) > 1 for name in others):
+        return None
+    found = [readings[job.row][kind].get("value") for job in jobs]
+    if None in found or len({value["seed"] for value in found}) < len(found):
+        return None
+    shares = [
+        value["losses"].violation_rate
+        if part == "violation_rate"
+        else value["losses"].classes[0].loss_probability
+        for value in found
+    ]
+    if None in shares:
+        return None
+    pooled = draw_share(
+        sum(share.count for share in shares),
+        sum(share.draws for share in shares),
+        significance,
+    )
+    view = share_view(pooled)
+    return {**view, "text": share_text(view, significance)}
 
 
 def _medians(
@@ -950,6 +1197,7 @@ def _medians(
     readings: Mapping[str, dict],
     values: dict,
     levels: dict[str, float],
+    significance: float | None,
 ) -> dict:
     from .metrics.cost_rates import middle_value
     from .metrics.paired import Unavailable
@@ -1016,6 +1264,10 @@ def _medians(
             "text": "none",
             "notes": [],
         }
+        pooled = _pooled_draws(metric, jobs, readings, significance)
+        if pooled is not None:
+            item["draws"] = pooled
+            item["notes"].append(f"{pooled['text']}, {pooled['draws']} draws")
         if known:
             middle = middle_value(known)
             if middle == inf:
@@ -1180,6 +1432,37 @@ def _compared_offers(
     )
 
 
+def _compared_draws(
+    result: Mapping,
+    plan: Iterable[ModelJob],
+    pairs: Iterable[tuple[str, str]],
+    report: StudyReport,
+) -> dict | None:
+    from ._draws import summarize_draws
+
+    if "draw_differences" not in result:
+        return None
+    axis = report.get("axis")
+    assert axis is not None
+    coordinates = {job.row: job.coordinates for job in plan}
+    chosen = set(pairs)
+    return summarize_draws(
+        (
+            {key: value for key, value in coordinates[pair[0]].items() if key != axis},
+            [coordinates[row][axis] for row in pair],
+            difference,
+        )
+        for pair, difference in zip(
+            result["pairs"], result["draw_differences"], strict=True
+        )
+        if pair in chosen
+    )
+
+
+def _draws_differ(view: Mapping | None) -> bool:
+    return view is not None and bool(view["examples"])
+
+
 def comparison_summary(
     result: Mapping, *, rows: Iterable[ModelJob], report: StudyReport
 ) -> dict:
@@ -1199,7 +1482,16 @@ def comparison_summary(
     scalars = _scalar_metrics(report["metrics"], levels)
     values = _metric_values(plan, result["rows"], scalars, levels)
     metrics = [
-        _medians(metric, groups, keys, pairs, result["rows"], values, levels)
+        _medians(
+            metric,
+            groups,
+            keys,
+            pairs,
+            result["rows"],
+            values,
+            levels,
+            report.get("significance"),
+        )
         for metric in scalars
     ]
     labels = {item["metric"]: item["label"] for item in metrics}
@@ -1212,6 +1504,12 @@ def comparison_summary(
                 view["load_comparison"] = compared
                 if compared["status"] != "same_total":
                     view["text"] += f"; {compared['text']}"
+        if view["metric"].startswith(("bac.", "draw_losses.")):
+            draws = _compared_draws(result, plan, claim_pairs[name], report)
+            if draws is not None:
+                view["draw_comparison"] = draws
+                if _draws_differ(draws):
+                    view["text"] += f"; {draws['text']}"
     return {
         "axis": report.get("axis"),
         "baseline": _coordinate(baseline[1]),
@@ -1223,6 +1521,11 @@ def comparison_summary(
         **(
             {"load_comparison": _compared_offers(result, plan, pairs, report)}
             if "healthy_loads" in result
+            else {}
+        ),
+        **(
+            {"draw_comparison": draws}
+            if (draws := _compared_draws(result, plan, pairs, report)) is not None
             else {}
         ),
         **_added_capacity(result, groups, keys, pairs),
@@ -1428,6 +1731,9 @@ def _comparison_lines(summary: Mapping) -> list[str]:
     if compared is not None and compared["status"] != "same_total":
         subject = "BAC and BW@: " if True in shares else ""
         lines.append(f"  {subject}{compared['text']}")
+    if _draws_differ(drawn := summary.get("draw_comparison")):
+        assert drawn is not None
+        lines.append(f"  {drawn['text']}")
     lines.extend(_added_lines(summary))
     for item in summary["metrics"]:
         if "reason" in item:

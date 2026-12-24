@@ -91,6 +91,8 @@ failover
   margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck: M1, out, 1 corridor
                  66 Gb/s of capacity, 66.6016 needed at 1.11
   sampled_links  violated in 11 of 16 draws · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
+                 traffic lost in 68.8% of draws, 30.0% of the offered volume · 90% of draws with positive demand deliver at least 40.0% of their demand
+                 max_loss 0 Gb/s broken in 68.8% of draws
   under_cut      violated in 1 of 2 cases · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
   build/cli/records/failover.run.json
 ```
@@ -106,6 +108,7 @@ left out or replaced by the reason.
 | `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer, and still lowers `BAC`. |
 | `BW@90 0.700` | The share of the healthy delivery available with probability 90%. |
 | `BAC 0.700` | The [average share](../metrics.md#bandwidth-at-an-availability-level) over all cases. |
+| `traffic lost in 68.8% of draws` | For a study with draws: how often and how much they lose. See [what the lines say](uncertain_demand.md#what-the-lines-say). |
 
 In Python, `summary_view` gives the same numbers and `summary_text` the same
 lines. See [the summary of a run](python.md#read-the-summary-of-a-run).
@@ -324,7 +327,10 @@ The first lines show equipment changes, price, scale, a changed healthy offer,
 mean and worst loss, verdict changes and the largest changes in loss by
 demand. A priority change can shift all the loss to a different demand while
 total delivery stays the same. For failure studies, demand losses are weighted
-means over cases. Without failures they describe the healthy network.
+means over cases. Without failures they describe the healthy network, or the mean
+of the draws if the demand is drawn. Such draws are matched by their number: a draw
+is subtracted from the one with the same demand and failures, and the means only
+if all draws of both runs match.
 
 On equipment present in both runs, a change to the selection in `failures` or
 `random_failures`, or to the targets, effects or intervals in `outages`,

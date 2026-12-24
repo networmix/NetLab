@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import pytest
 
-from netlab import _diff_answers, diff
+from netlab import ModelJob, _diff_answers, diff, run_jobs
 from netlab.cli import main
 
 
@@ -377,7 +377,7 @@ def test_priority_swap_names_the_losing_demand(tmp_path, bound):
     a["demands"]["d"].update(rate=10, priority=0)
     a["demands"]["e"] = dict(a["demands"]["d"], rate=6, priority=1)
     if bound:
-        a["questions"]["placed"]["max_loss"] = {"d": 0}
+        a["questions"]["placed"]["max_loss"] = [{"demands": "d", "limit": 0}]
     b = deepcopy(a)
     b["demands"]["d"]["priority"], b["demands"]["e"]["priority"] = 1, 0
     group, _, answers = _compare(tmp_path, a, b)
@@ -559,6 +559,143 @@ def test_initial_failure_sources_use_the_shared_inventory(tmp_path, source):
     answer = answers["timed" if source == "initial" else "placed"]
     assert "failure" in (answer["reason"] or "")
     assert all(v["delta"] is None for v in answer["metrics"].values())
+
+
+def _uncertain(capacity=100, sigma=0.5, iterations=40, fails=True):
+    """One link whose demand is drawn, and which one draw in four cuts."""
+    model = {
+        "network": {
+            "nodes": {"A": {}, "B": {}},
+            "links": {"main": {"ends": ["A", "B"], "capacity": capacity}},
+        },
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {
+            "tm": {
+                "source": "A",
+                "destination": "B",
+                "rate": 90,
+                "scale": {"mean": 1, "distribution": "lognormal", "sigma": sigma},
+            }
+        },
+        "failures": {
+            "cut": {
+                "modes": [
+                    {"weight": 3, "failures": []},
+                    {"weight": 1, "failures": [{"links": "**", "any": 1}]},
+                ]
+            }
+        },
+        "questions": {
+            "asked": {
+                "type": "placement",
+                "demands": "**",
+                "failures": "cut",
+                "iterations": iterations,
+                "seed": 3,
+            }
+        },
+    }
+    if not fails:
+        del model["failures"], model["questions"]["asked"]["failures"]
+    return model
+
+
+def test_drawn_demand_is_compared_draw_by_draw(tmp_path):
+    def answer(name, **changes):
+        folder = tmp_path / name
+        folder.mkdir()
+        job = ModelJob("row", _uncertain(**changes), folder / "row.run.json", workers=1)
+        assert run_jobs([job])["row"].status == "completed"
+        return folder
+
+    base, wider, wilder = (
+        answer("base"),
+        answer("wider", capacity=120),
+        answer("wilder", sigma=0.6),
+    )
+    (pair,) = diff(base, wider)["groups"][0]["pairs"]
+    (same,) = pair["answers"]
+    # Several draws fail alike, and each keeps its own demand and number.
+    assert [case["draw"] for case in same["cases"]] == list(range(1, 41))
+    assert {str(case["causes"]) for case in same["cases"]} != {"[]"}
+    for case in same["cases"]:
+        offered = Fraction(case["metrics"]["offered"]["before"]["exact"])
+        assert case["metrics"]["offered"]["delta"]["exact"] == "0/1"
+        room = [0, 0] if case["causes"] else [100, 120]
+        lost = [max(Fraction(0), offered - amount) for amount in room]
+        assert Fraction(case["metrics"]["lost"]["delta"]["exact"]) == lost[1] - lost[0]
+    assert same["metrics"]["loss_probability"]["delta"] is not None
+
+    (pair,) = diff(base, wilder)["groups"][0]["pairs"]
+    (other,) = pair["answers"]
+    reason = "different demand in 40 of 40 draws"
+    for name, item in other["metrics"].items():
+        if name.startswith("healthy."):
+            assert item["reason"] is None, name
+        else:
+            assert (item["delta"], item["reason"]) == (None, reason), name
+    assert other["lost_by_demand"]["tm"]["reason"] == reason
+    assert all(
+        item["reason"] == "different demand in this draw"
+        for case in other["cases"]
+        for item in case["metrics"].values()
+    )
+
+
+def _diff_of_draws(tmp_path, *changes):
+    """The answer of one row before and after, and its report as text."""
+    from netlab._diff_text import diff_text
+
+    folders = [tmp_path / name for name in ("before", "after")]
+    for folder, change in zip(folders, changes, strict=True):
+        folder.mkdir()
+        model = change if "network" in change else _uncertain(**change)
+        job = ModelJob("row", model, folder / "row.run.json", workers=1)
+        assert run_jobs([job])["row"].status == "completed"
+    report = diff(*folders)
+    (pair,) = report["groups"][0]["pairs"]
+    (answer,) = pair["answers"]
+    return answer, diff_text(report)
+
+
+@pytest.mark.parametrize("draws", [1, 9])
+def test_draws_without_a_failure_are_compared_as_draws(tmp_path, draws):
+    # One draw is a sample as well as nine are.
+    answer, text = _diff_of_draws(
+        tmp_path,
+        *(dict(sigma=s, iterations=draws, fails=False) for s in (0.3, 0.9)),
+    )
+    assert [case["draw"] for case in answer["cases"]] == [*range(1, draws + 1)]
+    reason = f"different demand in {draws} of {draws} draws"
+    for name in ("mean.lost", "mean.delivered", "loss_probability"):
+        item = answer["metrics"][name]
+        assert None not in (item["before"], item["after"]), name
+        assert (item["delta"], item["reason"]) == (None, reason), name
+    assert answer["metrics"]["healthy.offered"]["delta"]["exact"] == "0/1"
+    assert "same mean demand matrix (90 Gb/s)" in text
+
+
+def test_a_longer_sample_repeats_the_draws_of_the_shorter(tmp_path):
+    answer, _ = _diff_of_draws(tmp_path, {"iterations": 5}, {"iterations": 9})
+    # The means are over other traffic, but each of the five draws has its pair.
+    item = answer["metrics"]["mean.lost"]
+    assert (item["delta"], item["reason"]) == (None, "5 and 9 draws of demand")
+    deltas = [case["metrics"]["lost"]["delta"] for case in answer["cases"]]
+    assert [delta and delta["exact"] for delta in deltas] == ["0/1"] * 5 + [None] * 4
+
+
+def test_drawn_demand_is_not_subtracted_from_a_constant_one(tmp_path):
+    constant = _uncertain(capacity=80, fails=False)
+    del constant["demands"]["tm"]["scale"]
+    for field in ("iterations", "seed"):
+        del constant["questions"]["asked"][field]
+    answer, _ = _diff_of_draws(tmp_path, constant, {"capacity": 80, "fails": False})
+    # The healthy loss of 10 is no mean of draws.
+    lost = answer["lost_by_demand"]["tm"]
+    assert lost["before"]["exact"] == "10/1"
+    assert (lost["delta"], lost["reason"]) == (None, "drawn demand on one side only")
 
 
 def _reason(tmp_path, before, after, question="placed"):

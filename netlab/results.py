@@ -24,6 +24,8 @@ from typing import (
     overload,
 )
 
+from ._limits import limit_demands, named_gate, named_violation
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -58,6 +60,7 @@ _OutcomeStatus = Literal["answered", "refused", "not_answered"]
 _CaseKind = Literal["placement", "replay", "max_scale", "max_flow"]
 _Task = tuple[str, str, str | Mapping[str, Any]]
 _Direction = tuple[str, str, str | None]
+_DelayBound = tuple["int | str | None", "str | None", Fraction]
 _Offset = int | float | Fraction
 _Loads = bool | tuple[str, ...]
 _Default = TypeVar("_Default")
@@ -127,9 +130,14 @@ class Pair:
 
 @dataclass(frozen=True, slots=True)
 class Delay:
-    """Measured delivery within a group's limit, or the group's refusal."""
+    """Measured delivery within a group's limit, or the group's refusal.
 
-    key: str | None
+    ``key`` is the place of the limit in the question's list and ``demands`` says
+    what it selects. Both are None for a single number, which covers every demand.
+    """
+
+    key: int | str | None
+    demands: str | None
     limit: Quantity
     within: Quantity | None = None
     delivered: Quantity | None = None
@@ -577,9 +585,7 @@ class Case:
     _time_unit: str | None = field(repr=False)
     _has_loads: bool = field(repr=False)
     _live: _LiveStudy | None = field(default=None, repr=False)
-    _delay_bounds: tuple[tuple[str | None, Fraction], ...] = field(
-        default=(), repr=False
-    )
+    _delay_bounds: tuple[_DelayBound, ...] = field(default=(), repr=False)
 
     @property
     def kind(self) -> _CaseKind:
@@ -908,12 +914,13 @@ class Case:
             raise self._error("delay_within", "no delay bound was measured")
         assert self._time_unit is not None
         readings = []
-        for group, (key, limit) in zip(groups, self._delay_bounds, strict=True):
+        for group, (key, chosen, limit) in zip(groups, self._delay_bounds, strict=True):
             quantity = Quantity(limit, self._time_unit)
             if "within" in group:
                 readings.append(
                     Delay(
                         key,
+                        chosen,
                         quantity,
                         self._rate(group["within"]),
                         self._rate(group["delivered"]),
@@ -930,6 +937,7 @@ class Case:
                 readings.append(
                     Delay(
                         key,
+                        chosen,
                         quantity,
                         refusal={
                             "kind": group["kind"],
@@ -1365,6 +1373,7 @@ class TimeRun:
     """One exact or sampled time run, including incomplete covered intervals."""
 
     _row: _Data = field(repr=False)
+    _model: Model = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
 
     @property
@@ -1414,7 +1423,7 @@ class TimeRun:
 
     @property
     def reason(self) -> str | _Data | None:
-        return _facts(self._row["run"].get("reason"))
+        return named_gate(_facts(self._row["run"].get("reason")), self._model)
 
     @property
     def covered(self) -> tuple[Quantity, Quantity]:
@@ -1553,6 +1562,8 @@ class TimeRun:
                 cause["interval"] = _period(cause["interval"], unit)
             if "read" in event:
                 event["read"] = Quantity(Fraction(source["read"]), unit)
+            if "reason" in event:
+                event["reason"] = named_gate(event["reason"], self._model)
             events.append(event)
         return tuple(events)
 
@@ -1577,6 +1588,7 @@ class TimeStudy:
 
 def _time_study(
     study: _Data,
+    model: Model,
     limit: LoadSizeLimit | None,
     *,
     worst_loss: _Amount | None,
@@ -1584,7 +1596,7 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    runs = tuple(TimeRun(row, source) for row in study["runs"])
+    runs = tuple(TimeRun(row, model, source) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
@@ -1675,10 +1687,16 @@ class Outcome:
 
     @property
     def violations(self) -> tuple[_Data, ...]:
+        """Each broken limit of each judged case.
+
+        A limit from the question's list has ``key``, its place there, and
+        ``demands``, which says what it selects.
+        """
         if self._inner is not None:
+            assert self._model is not None
             return tuple(
                 {
-                    **_facts(row),
+                    **named_violation(_facts(row), self._model, self.name),
                     "value": Fraction(row["value"]),
                     "limit": Fraction(row["limit"]),
                 }
@@ -1700,12 +1718,58 @@ class Outcome:
                 "value": Fraction(witness.value),
                 "limit": Fraction(witness.limit),
             }
-            if witness.demands is not None:
-                row["demands"] = witness.demands
+            if witness.key is not None:
+                row["key"] = witness.key
             if witness.edge is not None:
                 row["edge"] = _violation_edge(request, witness.edge)
-            violations.append(row)
+            violations.append(named_violation(row, request.model, self.name))
         return tuple(violations)
+
+    @property
+    def _applied_scale(self) -> Fraction:
+        """The factor of the question's ``scale``, also when another question gave it."""
+        if self._inner is not None:
+            return Fraction(self._inner["result"]["scale"])
+        assert self.answer is not None and self.answer.request is not None
+        return Fraction(self.answer.request.scale)
+
+    @cached_property
+    def drawn_scales(self) -> tuple[_Data, ...]:
+        """The uncertain scales of the question's demands, and what each multiplies.
+
+        Each has the ``address`` of the demand or set that states it, its
+        ``distribution``, its ``sigma`` and the ``demands`` it multiplies. A
+        maximum scale uses their means.
+        """
+        if self.status != "answered" or self.type == "loss_over_time":
+            return ()
+        if self._inner is not None:
+            rows = self._inner["result"].get("drawn_scales", ())
+            return tuple({**row, "sigma": Fraction(row["sigma"])} for row in rows)
+        assert self.answer is not None and self.answer.request is not None
+        request = self.answer.request
+        names = request.model.demands.address(request.demands.rows)
+        return tuple(
+            {
+                "address": scale.address,
+                "distribution": "lognormal",
+                "sigma": Fraction(scale.sigma),
+                "demands": [
+                    name
+                    for name, drawn_by in zip(
+                        names, request.demands.drawn_by, strict=True
+                    )
+                    if index in drawn_by
+                ],
+            }
+            for index, scale in enumerate(request.demands.drawn_scales)
+        )
+
+    def _delay_bound(
+        self, model: Model, key: int | str | None, limit: _Amount
+    ) -> _DelayBound:
+        named = limit_demands(model, self.name, "max_delay", key)
+        return key, named, Fraction(limit)
 
     def _published_cases(self, index: int | None = None) -> tuple[Case, ...]:
         """Read the checked cases of one study, or all studies in order."""
@@ -1715,7 +1779,7 @@ class Outcome:
         result = self._inner["result"]
         studies = result["studies"]
         bounds = tuple(
-            (group["key"], Fraction(group["limit"]))
+            self._delay_bound(self._model, group["key"], group["limit"])
             for group in result.get("delay_bounds", ())
         )
         return tuple(
@@ -1750,7 +1814,8 @@ class Outcome:
         kind = "replay" if request.replays else cast(_CaseKind, self.type)
         demands = tuple(request.model.demands.address(request.demands.rows))
         bounds = tuple(
-            (bound.key, Fraction(bound.limit)) for bound in request.delay_bounds
+            self._delay_bound(request.model, bound.key, bound.limit)
+            for bound in request.delay_bounds
         )
         cases = []
         for index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
@@ -1788,9 +1853,9 @@ class Outcome:
         if self.status != "answered" or self.type != "loss_over_time":
             return ()
         if self._inner is not None:
-            assert self._observation is not None
+            assert self._observation is not None and self._model is not None
             return tuple(
-                _time_study(study, self._load_limit, **metrics)
+                _time_study(study, self._model, self._load_limit, **metrics)
                 for study, metrics in zip(
                     self._inner["result"]["studies"],
                     self._observation["time_metrics"],
@@ -1818,6 +1883,7 @@ class Outcome:
             studies.append(
                 _time_study(
                     study,
+                    answer.request.model,
                     answer.load_size_limit,
                     worst_loss=metrics.worst_loss,
                     weighted_loss=metrics.weighted_loss,

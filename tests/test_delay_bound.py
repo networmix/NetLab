@@ -243,9 +243,7 @@ def _cases(record: dict, question: str, study: int = 0) -> list[dict]:
 def test_the_answer_keeps_the_stated_bounds_and_groups(delay_wire):
     record = delay_wire
     result = answer_of(record, "mixed")["result"]
-    assert result["delay_bounds"] == [
-        {"key": "ny-chi", "limit": 10, "demands": ["ny-chi"]}
-    ]
+    assert result["delay_bounds"] == [{"key": 0, "limit": 10, "demands": ["ny-chi"]}]
     assert (result["delay_percentile"], result["time_unit"]) == (95, "ms")
     # A single number bounds all demands: one group without a key.
     assert answer_of(record, "two_sets")["result"]["delay_bounds"] == [
@@ -267,7 +265,7 @@ def test_each_case_keeps_the_module_counts(delay_wire):
     assert [case["delay_within"] for case in cases] == [
         [
             {
-                "key": "ny-chi",
+                "key": 0,
                 "within": within,
                 "delivered": 0 if case == 3 else 80,
                 "offered": 80,
@@ -286,9 +284,9 @@ def test_each_case_keeps_the_module_counts(delay_wire):
     ]
 
 
-def test_an_empty_loss_map_states_no_bound(delay_wire):
+def test_an_empty_loss_list_states_no_bound(delay_wire):
     record = delay_wire
-    # `max_loss: {}` names no demands: the module judges the delay bound only.
+    # `max_loss: []` names no demands: the module judges the delay bound only.
     answer = answer_of(record, "empty_loss")
     assert {row["bound"] for row in answer["violations"]} == {"max_delay"}
     # A question without any bound has no verdict at all.
@@ -313,6 +311,7 @@ def test_share_within_the_bound_per_case(record):
         },
     )
     assert delay == Delay(
+        0,
         "ny-chi",
         Quantity(Fraction(10), "ms"),
         Quantity(Fraction(40), "Gb/s"),
@@ -494,7 +493,11 @@ def groups_job(tmp_path_factory):
             "groups": {
                 "type": "placement",
                 "demands": "gold",
-                "max_delay": {"gold/ny-small": 13, "gold/ny-chi": 7, "gold": 10},
+                "max_delay": [
+                    {"demands": "gold", "limit": 10},
+                    {"demands": "gold/ny-chi", "limit": 7},
+                    {"demands": "gold/ny-small", "limit": 13},
+                ],
                 "delay_percentile": 95,
             }
         }
@@ -523,9 +526,9 @@ def groups_wire(groups_job):
 
 
 def test_each_group_keeps_its_own_counts(groups, groups_wire):
-    keys = ["gold", "gold/ny-chi", "gold/ny-small"]
+    names = ["gold", "gold/ny-chi", "gold/ny-small"]
     answer = answer_of(groups_wire, "groups")
-    assert [g["key"] for g in answer["result"]["delay_bounds"]] == keys
+    assert [g["key"] for g in answer["result"]["delay_bounds"]] == [0, 1, 2]
     # Cleveland drained: both demands split equally over Pittsburgh (6.8 ms)
     # and Atlanta (12.5 ms). Within 10 ms the parent keeps 40 + 10 of 100,
     # within 7 ms ny-chi keeps 40 of 80, within 13 ms ny-small keeps 20 of 20.
@@ -541,13 +544,21 @@ def test_each_group_keeps_its_own_counts(groups, groups_wire):
     for index, study in enumerate(answer["result"]["studies"]):
         (((_, _, node),),) = (study["state"],)
         expected = [
-            (case, key, within, offered)
+            (case, key, name, within, offered)
             for case, counts in enumerate(wanted[(study["name"], node)])
-            for key, within, offered in zip(keys, counts, (100, 80, 20), strict=True)
+            for key, (name, within, offered) in enumerate(
+                zip(names, counts, (100, 80, 20), strict=True)
+            )
         ]
         found = _delays(groups, "groups", study=index)
         assert [
-            (case.index, delay.key, delay.within.amount, delay.offered.amount)
+            (
+                case.index,
+                delay.key,
+                delay.demands,
+                delay.within.amount,
+                delay.offered.amount,
+            )
             for case, delay in found
         ] == expected
         assert all(delay.delivered == delay.offered for _, delay in found)
@@ -556,7 +567,7 @@ def test_each_group_keeps_its_own_counts(groups, groups_wire):
 def test_the_worst_case_is_the_first_least_share(groups):
     # Shares of 0 tie in the parent and ny-chi: the first group wins.
     case, worst = _worst(groups, "groups", study=1)
-    assert (case.study, case.state, case.index, worst.key) == (
+    assert (case.study, case.state, case.index, worst.demands) == (
         "pit-once",
         (("upgrade", "nodes", "cle"),),
         1,
@@ -569,7 +580,7 @@ def test_the_worst_case_is_the_first_least_share(groups):
     )
     # Within one case the parent and ny-chi tie at 1/2: the parent comes first.
     case, first = _worst(groups, "groups", study=0)
-    assert (case.index, first.key, first.within.amount, first.offered.amount) == (
+    assert (case.index, first.demands, first.within.amount, first.offered.amount) == (
         0,
         "gold",
         50,
@@ -1123,7 +1134,9 @@ def test_verdict_line_names_the_worst_delay_case(record):
     ]
     assert verdicts(record, "drawn") == [
         "violated in 2 of 16 draws (worst: case 1, physical NYC-CLE down; "
-        "40 of 80 Gb/s for ny-chi within 10 ms)"
+        "40 of 80 Gb/s for ny-chi within 10 ms)",
+        "traffic lost in 0% of draws",
+        "max_delay 10 ms for ny-chi broken in 12.5% of draws",
     ]
     assert verdicts(record, "two_sets") == [
         "under cle-once: violated in 1 of 2 cases (worst: case 1, "

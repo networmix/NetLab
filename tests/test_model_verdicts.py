@@ -501,7 +501,7 @@ def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
         ("drawn", "held in 4 of 4 draws"),
         ("sampled_links", "violated in 11 of 16 draws"),
     ):
-        assert verdicts(failover, name) == [verdict]
+        assert verdicts(failover, name)[0] == verdict
 
 
 def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
@@ -524,6 +524,8 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
         "  reference_lost  violated in the healthy reference (all 4 draws held) "
         "· healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
         "excused) · BW@90 0.000 · BAC 0.000",
+        "                  traffic lost in 0% of draws",
+        "                  max_loss 0 Gb/s broken in 0% of draws",
     ]
     main(["run", str(tmp_path / "drawn.yaml"), "--output-dir", str(tmp_path / "run")])
     assert capsys.readouterr().out.splitlines() == [
@@ -558,6 +560,8 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
     assert [line.split(" · ")[0] for line in lines] == [
         "failover",
         "  drawn          held in 4 of 4 draws",
+        "                 traffic lost in 0% of draws",
+        "                 max_loss 0 Gb/s broken in 0% of draws",
         "  flow_cut       least of 3 pairs: healthy 33 Gb/s",
         "  healthy        healthy 100 Gb/s",
         "  margin_m3      scale 1.1 (worst: case 0, no failure)",
@@ -566,6 +570,9 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
         "  none           held",
         "  sampled_links  violated in 11 of 16 draws",
+        # 11 of 16 draws is 68.75%.
+        "                 traffic lost in 68.8% of draws, 30.0% of the offered volume",
+        "                 max_loss 0 Gb/s broken in 68.8% of draws",
         "  under_cut      violated in 1 of 2 cases",
         "  under_m3       held in 2 of 2 cases",
         f"  {tmp_path / 'failover.run.json'}",

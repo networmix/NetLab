@@ -176,6 +176,8 @@ Each delivery has an exact `amount` and the model's rate `unit`.
 - [Save and reopen a checked comparison](https://github.com/networmix/NetLab/blob/v0.11.0/docs/study_plan.md) with its original
   inputs, published runs and independently retained plan digest.
 - [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
+- [Plan for a forecast that can be wrong][uncertain]: how often the network loses traffic
+  and how much, with the interval of each share.
 - [Modelling patterns][patterns] answer questions that have no field of their own: a service
   at two sites, one that needs a data centre, the operators' access during an outage.
 - Try [Static and timed cut](https://github.com/networmix/NetLab/blob/v0.11.0/ui/README.md#compare-a-case-with-recorded-delivery)
@@ -200,6 +202,7 @@ and the [run record format][records]. [Changelog][changelog] · [MIT license][li
 [metrics]: metrics.md
 [time]: docs/time_runs.md
 [patterns]: docs/patterns.md
+[uncertain]: docs/uncertain_demand.md
 [model]: https://github.com/networmix/NetLab-Model/blob/v0.4.1/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/v0.29.0/README.md
 [topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.10.1/README.md

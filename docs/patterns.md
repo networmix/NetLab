@@ -138,8 +138,8 @@ demands:
 failures:
   cut: {links: primary}
 questions:
-  last: {type: placement, demands: [users, tools-last], failures: cut, max_loss: {tools-last: 0}}
-  first: {type: placement, demands: [users, tools-first], failures: cut, max_loss: {tools-first: 0}}
+  last: {type: placement, demands: [users, tools-last], failures: cut, max_loss: [{demands: tools-last, limit: 0}]}
+  first: {type: placement, demands: [users, tools-first], failures: cut, max_loss: [{demands: tools-first, limit: 0}]}
 YAML
 netlab run tools.yaml --output-dir build/patterns
 ```

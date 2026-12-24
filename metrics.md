@@ -143,13 +143,27 @@ rate unit, the event area, BW at each probability, and the draw count of a
 drawn study. The caller states the probability levels, each in (0, 1]; there
 is no default set. Pass a list or tuple. An empty one omits BW thresholds
 but still returns the healthy delivery, area and draw count when available.
-The function returns `None` for a standalone healthy case or when
-availability cannot be established. Its `area` and the study report's
+The function returns `None` for a standalone healthy case, for drawn demand or
+when availability cannot be established. Its `area` and the study report's
 `bac.area` are exact fractions. Claims on bandwidth at a selected
 availability level use the exact share. The plotted curve uses
 approximations. If the question has several studies, such as
 `cut` and `partial`, name one with `study`. A name shared across
 maintenance states is ambiguous and raises `ValueError`.
+
+`placement_losses(record, question, *, study=None, significance=None)` in
+`netlab.metrics.losses` counts the draws of one study, without the healthy
+reference. For all demands and for each value of `priority` it gives
+`loss_probability`, the share of draws that lose traffic;
+`lost_volume_ratio`, the volume lost over all draws divided by the volume
+offered; `satisfied_demand`, the delivered share of each draw's offer after
+exclusions, or `None` where nothing is offered; and the area and BW above. For
+each limit of the question it gives `violation_rate`, the share of draws that
+break it. A `significance` adds the exact binomial (Clopper-Pearson) interval at
+confidence 1 − `significance`. There is no default, and without it the result
+holds the count and the number of draws. A draw without an answer leaves no
+share and raises `ValueError`. The metric `draw_losses` of a study report reads
+the same numbers, with `satisfied_at_…` for each of its `bw_levels`.
 
 `equipment_totals(record)` reads the exact CAPEX and power of a completed row.
 A row run with `price_equipment=True` keeps them in its record. Any other row
@@ -164,8 +178,8 @@ traffic. The bound counts this loss, recorded in `lost_path_units`.
 
 ### Delay within a bound
 
-`max_delay` gives a time limit in the model's time unit, one number for all
-the question's demands or one per demand key. `delay_percentile` (100 when
+`max_delay` gives a time limit in the model's time unit: one number for all
+the question's demands, or a list of `demands` and their `limit`. `delay_percentile` (100 when
 omitted) is the share of a group's offered volume that must arrive within
 the limit. NetGraph supplies the units delivered within each limit.
 NetLab-Model reports that count alongside the group's delivered and offered

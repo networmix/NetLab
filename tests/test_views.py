@@ -468,8 +468,11 @@ def test_case_view_distinguishes_delay_presence_from_a_declared_bound(monkeypatc
     detail = case_view(outcome, 3)
     assert detail["targets"] == {
         "max_loss": None,
+        "max_loss_ratio": None,
         "max_utilization": None,
-        "max_delay": [{"demands": "ny-chi", "limit": exact("10/1", 10.0, "ms")}],
+        "max_delay": [
+            {"key": 0, "demands": "ny-chi", "limit": exact("10/1", 10.0, "ms")}
+        ],
         "delay_percentile": exact("95/1", 95.0, "%"),
     }
     measured = detail["delay_within"]
@@ -503,11 +506,11 @@ def test_saved_case_view_exposes_passing_targets(tmp_path):
     questions.update(
         strict={**questions["cut"], "max_loss": 0, "max_utilization": 0.95},
         tolerant={**questions["cut"], "max_loss": 12},
-        scoped={**questions["cut"], "max_loss": {"d": 12}},
+        scoped={**questions["cut"], "max_loss": [{"demands": "d", "limit": 12}]},
         replayed={
             **questions["cut"],
             "forwarding": {"table": "snap"},
-            "max_loss": {"d": 12},
+            "max_loss": [{"demands": "d", "limit": 12}],
         },
     )
     job = ModelJob(
@@ -533,8 +536,13 @@ def test_saved_case_view_exposes_passing_targets(tmp_path):
         assert detail["violations"] == []
         assert detail["targets"] == {
             "max_loss": [
-                {"demands": selector, "limit": exact(f"{loss}/1", loss, "Gb/s")}
+                {
+                    "key": None if selector is None else 0,
+                    "demands": selector,
+                    "limit": exact(f"{loss}/1", loss, "Gb/s"),
+                }
             ],
+            "max_loss_ratio": None,
             "max_utilization": utilization,
             "max_delay": None,
             "delay_percentile": None,

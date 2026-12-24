@@ -350,7 +350,8 @@ def _with_run(outcome, change):
     row = deepcopy(study.runs[0]._row)
     change(row)
     return SimpleNamespace(
-        name=outcome.name, time_studies=(replace(study, runs=(TimeRun(row),)),)
+        name=outcome.name,
+        time_studies=(replace(study, runs=(TimeRun(row, study.runs[0]._model),)),),
     )
 
 

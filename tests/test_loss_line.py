@@ -194,7 +194,7 @@ def test_a_stopped_run_says_what_it_covered(status, end, volume, expected):
     run = {"status": status, "horizon": 200, "covered": [0, end]}
     row = {"run": run | {"rate_unit": "Gb/s", "time_unit": "s"}, "convergence": {}}
     loss = [{"period": [0, end], "volume": volume}]
-    assert loss_text(TimeRun(row | {"loss": loss})) == expected
+    assert loss_text(TimeRun(row | {"loss": loss}, None)) == expected
 
 
 def test_rounding_is_visible():

@@ -41,13 +41,13 @@ failures:
   cle-once: {physical: NYC-CLE, any: 1}
   pit-once: {physical: NYC-PIT, any: 1}
 questions:
-  ny-chi-10ms: {type: placement, demands: '**', failures: cable-cut, max_delay: {ny-chi: 10}, delay_percentile: 95}
-  ny-chi-6ms: {type: placement, demands: '**', failures: cable-cut, max_delay: {ny-chi: 6}, delay_percentile: 95}
-  mixed: {type: placement, demands: '**', failures: cable-cut, max_loss: 0, max_delay: {ny-chi: 10}, delay_percentile: 95}
-  drawn: {type: placement, demands: '**', failures: often-cut, iterations: 16, seed: 6, max_delay: {ny-chi: 10}, delay_percentile: 95}
-  no_draws: {type: placement, demands: '**', failures: often-cut, iterations: 0, seed: 6, max_delay: {ny-chi: 10}, delay_percentile: 95}
+  ny-chi-10ms: {type: placement, demands: '**', failures: cable-cut, max_delay: [{demands: ny-chi, limit: 10}], delay_percentile: 95}
+  ny-chi-6ms: {type: placement, demands: '**', failures: cable-cut, max_delay: [{demands: ny-chi, limit: 6}], delay_percentile: 95}
+  mixed: {type: placement, demands: '**', failures: cable-cut, max_loss: 0, max_delay: [{demands: ny-chi, limit: 10}], delay_percentile: 95}
+  drawn: {type: placement, demands: '**', failures: often-cut, iterations: 16, seed: 6, max_delay: [{demands: ny-chi, limit: 10}], delay_percentile: 95}
+  no_draws: {type: placement, demands: '**', failures: often-cut, iterations: 0, seed: 6, max_delay: [{demands: ny-chi, limit: 10}], delay_percentile: 95}
   two_sets: {type: placement, demands: '**', failures: [cle-once, pit-once], max_delay: 10, delay_percentile: 95}
   loss_only: {type: placement, demands: '**', failures: cable-cut, max_loss: 80}
   utilization_only: {type: placement, demands: '**', failures: cable-cut, max_utilization: 1}
-  empty_loss: {type: placement, demands: '**', failures: cable-cut, max_loss: {}, max_delay: {ny-chi: 10}, delay_percentile: 95}
-  empty_only: {type: placement, demands: '**', failures: cable-cut, max_loss: {}}
+  empty_loss: {type: placement, demands: '**', failures: cable-cut, max_loss: [], max_delay: [{demands: ny-chi, limit: 10}], delay_percentile: 95}
+  empty_only: {type: placement, demands: '**', failures: cable-cut, max_loss: []}

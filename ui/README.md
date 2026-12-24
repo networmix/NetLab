@@ -202,6 +202,13 @@ variant with its metrics. Choose a metric to see its distribution over the
 failures. Type a limit or drag it to see the share past it, the kinds of failure
 that take part, and each failed object with its worst case.
 
+If the question has draws, **How often and how much does the network lose?** gives
+for each variant the share of draws that lose traffic, the share of the volume lost,
+what 90% of the draws deliver of their demand and how often each limit of the
+question is broken. The study settings add intervals with `significance` and other
+levels with `bw_levels`. Choose a priority to see its traffic alone, with the limits
+that cover it.
+
 If a question asks for the maximum scale, **Bottleneck** under the variants says
 what holds the network with no failure. Rows that one boundary holds stand
 together, with a line for each seed and a column for each variant. The number is
@@ -213,7 +220,8 @@ which is not what stops the network. [What holds the maximum
 scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
 with no failure** opens the case of that row.
 
-**What does the extra capacity buy?** stands below. Choose any two variants in **From** and **To**. The block gives the added
+**What does the extra capacity buy?** stands below if some two variants have an
+answer to it. Choose any two variants in **From** and **To**. The block gives the added
 CAPEX, which counts only the equipment that the author priced, the added limit
 and mean delivery with the CAPEX for each unit of them, and the earlier lines
 that now join other devices. Beside them stand the largest scale of both variants

@@ -393,8 +393,8 @@ def _settings(
                 raise ValueError(f"Unknown metric {metric!r}")
         field = "bw_levels"
         _levels(settings.get(field, ()))
-        if field in settings and not any(field in _REQUIRED[m] for m in metrics):
-            raise ValueError("bw_levels requires the bac metric")
+        if field in settings and not {"bac", "draw_losses"} & set(metrics):
+            raise ValueError("bw_levels requires the bac or draw_losses metric")
         field = "reliable_bw_level"
         if field in settings:
             _probability(settings[field], field)
@@ -405,7 +405,11 @@ def _settings(
                 raise ValueError(f"Expected a name for {field}")
         if not metrics:
             if formal:
-                _fail(doc, "Claims require selected metrics", ("study", formal[0]))
+                _fail(
+                    doc,
+                    "Claims and significance require selected metrics",
+                    ("study", formal[0]),
+                )
             return settings, {
                 k: settings[k] for k in ("outputs", "time_outputs") if k in settings
             }

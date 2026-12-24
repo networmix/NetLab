@@ -116,7 +116,8 @@ A list in common `vars` is one value.
 Select [study readings](studies.md) with the report fields, including
 `metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
 comparison as a one-entry `baseline` mapping. The settings expose its axis
-and value separately. Supply `bw_levels` only when selecting `bac`.
+and value separately. Supply `bw_levels` only when selecting `bac` or
+`draw_losses`.
 
 Generated pairs require an explicit `shared_through`. Write
 `shared_through: start` for a common starting model when the first step
@@ -134,7 +135,8 @@ each row separately. Use `report_for(model)` with a completed model to
 resolve omitted question and failure study names. Without metrics it
 returns `None` and you can read the results directly. Name questions and studies explicitly
 when several match. For formal comparisons specify `claims`, `family` and
-`significance`. Without claims the comparison is descriptive.
+`significance`. Without claims the comparison is descriptive, and `significance`
+sets the interval of the [shares of draws](uncertain_demand.md).
 
 ## Repeat a comparison
 

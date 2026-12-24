@@ -4,6 +4,24 @@
 
 ### Added
 
+- **How often does the network fail if the forecast is wrong?** A placement with
+  draws says in which share of them it loses traffic, how much of the offered
+  volume is lost, what 90% of the draws with positive demand deliver of it, and how
+  often each limit is broken. The numbers are given for all demands and for each
+  `priority`. `bw_levels` in the study settings gives other shares than 90%.
+  `significance` adds
+  exact binomial intervals, and it no longer needs claims. The healthy network at the
+  mean demand stays apart. The text, `--json`, `placement_losses` in Python and the
+  study metric `draw_losses` give the same numbers, and so does the Study screen:
+  **How often and how much does the network lose?** has a row for each variant
+  and a choice of the priority. See
+  [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
+- **Do two answers rest on the same draws?** `compare` and `diff` compare the
+  demand and the common failures of each draw. A comparison says in how many draws
+  the demand differs and gives no added mean delivery for such a pair. `diff`
+  matches the cases of drawn demand by the number of the draw, also without
+  failures, and gives no change between answers to different demand. Draws that only
+  the longer of two samples has are counted apart.
 - [Local acceptance](docs/development.md#check-a-commit-before-merging).
   `python3.13 -I dev/accept.py WORK` runs the CI checks against published
   dependencies or selected local commits and reports any missing checks.
@@ -46,6 +64,16 @@
 
 ### Changed
 
+- **No availability for drawn demand**. `BAC`, `BW@X` and the reliable rates of
+  `cost_power` divide by the healthy delivery at the mean demand. A draw that asks
+  for less counted as a loss, so these readings are now not established and say why.
+- **What does the extra capacity buy?** on the Study screen is left out if no two
+  variants have an answer to it.
+- **Limits by class**. `max_loss`, `max_loss_ratio` and `max_delay` are read as a
+  number or a list of `{demands, limit}`. Every answer, screen and gate names
+  what a limit selects as the author wrote it, such as `priority <= 1`. `Delay`,
+  `Outcome.violations` and `targets` give the place of the limit in the list as
+  `key` and the selection as `demands`. The map from an address is gone.
 - **Study with several matching questions**. The refusal `Select one placement
   question from [...]` names the field to write, `study: {placement: ...}`. The
   same holds for the other kinds of question.

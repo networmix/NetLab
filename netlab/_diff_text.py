@@ -69,6 +69,8 @@ def _title(answer):
 
 def _context(answer):
     first, second = answer["before"], answer["after"]
+    # The draws offer other traffic than the matrix of the healthy case.
+    drawn = first.get("uncertain_demand") or second.get("uncertain_demand")
     for field in dict.fromkeys((*first, *second)):
         a, b = first.get(field), second.get(field)
         if (
@@ -84,7 +86,11 @@ def _context(answer):
             yield f"same {label}" if a == b else f"changed {label}"
         elif field in ("failure_law", "demand_matrix"):
             label = (
-                "failure law settings" if field == "failure_law" else "demand matrix"
+                "failure law settings"
+                if field == "failure_law"
+                else "mean demand matrix"
+                if drawn
+                else "demand matrix"
             )
             if a == b:
                 total = (
@@ -124,7 +130,8 @@ def _cases(cases):
     for _, case, selected in ranked[:3]:
         failures = [case[k] for k in ("before_failure", "after_failure")]
         message = f"  failures={_show(failures)}" if any(failures) else ""
-        yield f"    case {_show(case['causes'])}{message}  " + " · ".join(
+        draw = "" if case["draw"] is None else f"draw {case['draw']} "
+        yield f"    case {draw}{_show(case['causes'])}{message}  " + " · ".join(
             _readings(selected)
         )
     if len(cases) > 3:
@@ -140,13 +147,24 @@ def _highlights(answer):
     if first != second:
         yield f"verdict {first or 'unavailable'} → {second or 'unavailable'}"
     yield from _readings({k: metrics[k] for k in _HIGHLIGHTS if k in metrics})
+    yield from _readings(
+        {
+            name: item
+            for name, item in metrics.items()
+            if name.endswith(
+                ("loss_probability", "lost_volume_ratio", "violation_rate")
+            )
+            and item["before"] != item["after"]
+        }
+    )
     changes = [
         (name, item)
         for name, item in answer["lost_by_demand"].items()
         if item["before"] != item["after"]
     ]
     changes.sort(key=lambda pair: _magnitude(pair[1]), reverse=True)
-    label = "mean loss" if answer["study"] else "healthy loss"
+    sampled = answer["before"].get("draws") or answer["after"].get("draws")
+    label = "mean loss" if answer["study"] or sampled else "healthy loss"
     shown = changes if len(changes) <= 3 else changes[:1]
     for name, item in shown:
         (line,) = _readings({f"demand {name} {label}": item})

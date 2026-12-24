@@ -40,7 +40,7 @@ def records(tmp_path_factory):
         "demands": ["d", "extra"],
         "failures": ["cut-bd"],
         "maintenance": {"service": {"any": 1}},
-        "max_loss": {"d": 0, "extra": 0},
+        "max_loss": [{"demands": "d", "limit": 0}, {"demands": "extra", "limit": 0}],
     }
 
     jobs = (
@@ -242,6 +242,7 @@ questions:
     assert facts(partial, 1, section="delay_within")["items"] == [
         {
             "key": None,
+            "demands": None,
             "limit": {"exact": "2/1", "approx": 2, "unit": "ms"},
             "within": _rate(3),
             "delivered": _rate(3),

@@ -169,7 +169,7 @@ def test_e10_rechecks_on_the_proposed_state():
                 "study": "one-link",
                 "case": index,
                 "bound": "max_loss",
-                "demands": "gold",
+                "key": 0,
                 "value": 8,
                 "limit": 0,
             }

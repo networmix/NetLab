@@ -18,6 +18,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
+from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
 from .metrics.cost_rates import middle_value
 from .metrics.model import (
@@ -50,6 +51,7 @@ _SETTINGS = (
     "forwarding",
     "maintenance",
     "max_loss",
+    "max_loss_ratio",
     "max_utilization",
     "max_delay",
     "delay_percentile",
@@ -209,6 +211,12 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "demands": _demands(model, cases[0]),
         "settings": settings,
         "law": read_law(model, study),
+        "draws": None
+        if not cases[0].iterations
+        else {
+            "count": cases[0].iterations,
+            "demand": demand_draws(outcome, cases),
+        },
     }
 
 
@@ -345,6 +353,14 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         return missing
     if (reason := _incomparable(kind, before, after)) is not None:
         return {"status": "not comparable", "reason": reason}
+    if kind == "delivery":
+        old, new = (
+            draws and (draws["demand"], draws["count"])
+            for draws in (before["draws"], after["draws"])
+        )
+        if difference := demand_difference(old, new):
+            reason = f"the rows have {difference}"
+            return {"status": "not comparable", "reason": reason}
     reason = None
     if kind == "delivery" and (
         difference := law_difference(before["law"], after["law"])

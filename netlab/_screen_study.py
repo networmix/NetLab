@@ -1170,6 +1170,7 @@ def study_view(
     from ._screen_capacity import capacity_view
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view
+    from ._screen_losses import draws_vary, losses_block
     from ._screen_offers import apply_offers, bottleneck_view
 
     study.verify(snapshot)
@@ -1518,6 +1519,12 @@ def study_view(
         if observations
         else "unavailable"
     )
+    drawn, failing = draws_vary(study, selection, axis)
+    delivered = "Delivered under failures"
+    if drawn:
+        delivered += " and uncertain demand"
+        if not failing:
+            delivered = "Delivered under uncertain demand"
     metrics = []
     for key in ("delivery", "p99", "loss", "scale"):
         if key not in available:
@@ -1527,13 +1534,14 @@ def study_view(
         metrics.append(
             dict(
                 key="area" if key == "delivery" else key,
-                label="Delivered under failures" if key == "delivery" else METRICS[key],
+                label=delivered if key == "delivery" else METRICS[key],
                 unit=list(unit) if isinstance(unit, tuple) else unit,
                 distribution=key,
                 display=DISPLAY.get(key, "number"),
                 note=(
-                    "mean, median of seeds"
-                    if key == "delivery" and pooled
+                    ("mean of draws" if drawn else "mean")
+                    + (", median of seeds" if pooled else "")
+                    if key == "delivery" and (pooled or drawn)
                     else "mean of runs"
                     if key == "loss" and timed
                     else "mean of draws, all seeds together"
@@ -1669,5 +1677,6 @@ def study_view(
         claims=claims,
         load_comparison=load_comparison,
         bottleneck=bottleneck_view(study, selection, axis),
+        draw_losses=losses_block(study, selection, axis),
         extra_capacity=capacity_view(study, selection, axis, pair),
     )

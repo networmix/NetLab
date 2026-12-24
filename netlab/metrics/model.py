@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
+from .._draws import draws_demand
 from ..run_record import priced_totals
 from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
@@ -306,9 +307,11 @@ def placement_bandwidth(
     )
 
 
-def _delivered(case: Case) -> Fraction:
-    """A case's exact total delivered rate over its demands."""
-    return sum((rate.amount for rate in case.delivered.values()), Fraction(0))
+def _delivered(case: Case, demands: Collection[str] | None = None) -> Fraction:
+    """A case's exact total delivered rate over these demands, or over all."""
+    rates = case.delivered
+    chosen = rates.values() if demands is None else (rates[name] for name in demands)
+    return sum((rate.amount for rate in chosen), Fraction(0))
 
 
 def _case_counts(study: dict) -> list[int]:
@@ -332,22 +335,36 @@ class _UnavailableReading(ValueError):
     """A valid study without the evidence needed to establish a measurement."""
 
 
-def _placement_availability(
-    cases: Sequence[Case], *, curve: bool
-) -> tuple[Availability | None, Fraction, Fraction, int | None]:
-    """Reduce one event population against its separately measured reference."""
-    reference = cases[0]
-    if reference.study is None:
-        raise _UnavailableReading("Availability requires a named failure study")
+DRAWN_DEMAND = (
+    "the demand is drawn: against the healthy delivery at the mean demand, a draw "
+    "that asks for less would count as a loss. draw_losses compares each draw with "
+    "its own offer"
+)
+
+
+def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fraction:
     if reference.causes:
         raise ValueError("Placement study has no healthy reference")
     if reference.failure is not None:
         raise _UnavailableReading(
             f"Healthy reference failed: {reference.failure.message}"
         )
-    healthy = _delivered(reference)
+    healthy = _delivered(reference, demands)
     if healthy <= 0:
         raise _UnavailableReading("Healthy reference delivers no traffic")
+    return healthy
+
+
+def _placement_availability(
+    cases: Sequence[Case], *, curve: bool, demands: Collection[str] | None = None
+) -> tuple[Availability | None, Fraction, Fraction, int | None]:
+    """Reduce one event population against its separately measured reference."""
+    reference = cases[0]
+    if reference.study is None:
+        raise _UnavailableReading("Availability requires a named failure study")
+    healthy = _healthy_delivery(reference, demands)
+    if draws_demand(reference):
+        raise _UnavailableReading(DRAWN_DEMAND)
     total = Fraction(0)
     weighted = Fraction(0)
     multiplier = 1
@@ -360,7 +377,7 @@ def _placement_availability(
             raise _UnavailableReading(
                 f"Case {case.index} failed: {case.failure.message}"
             )
-        volume = healthy if case is reference else _delivered(case)
+        volume = healthy if case is reference else _delivered(case, demands)
         share = min(Fraction(1), volume / healthy)
         total += weight
         weighted += share * weight
