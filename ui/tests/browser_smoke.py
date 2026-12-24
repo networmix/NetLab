@@ -1,9 +1,12 @@
 """Smoke-test the installed UI and SDK from outside the checkout.
 
 Run with python -IB after installing the NetLab wheel with the sim extra,
-Python Playwright, and its Chromium browser.
+Python Playwright, and its Chromium browser. Use --section to run one independent section
+(repeat it for several sections). Use --single-process if Chromium cannot
+start its renderer subprocesses.
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -15,7 +18,7 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from fractions import Fraction
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
@@ -27,6 +30,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
+    BrowserContext,
+    BrowserType,
     ConsoleMessage,
     Dialog,
     Locator,
@@ -131,8 +136,24 @@ def cancelled_preview(response: Response) -> bool:
 
 
 @contextmanager
+def browser_context(
+    browser: Browser | BrowserType, *, touch: bool = False
+) -> Iterator[BrowserContext]:
+    if isinstance(browser, BrowserType):
+        # Single-process Chromium can exit when its context closes. Give each
+        # context its own browser and close the browser directly.
+        with closing(browser.launch(args=["--single-process"])) as single:
+            yield single.new_context(service_workers="block", has_touch=touch)
+    else:
+        with closing(
+            browser.new_context(service_workers="block", has_touch=touch)
+        ) as context:
+            yield context
+
+
+@contextmanager
 def workspace(
-    browser: Browser,
+    browser: Browser | BrowserType,
     entrypoint: Path,
     directory: Path,
     project: Path | None = None,
@@ -167,9 +188,7 @@ def workspace(
             origin, _, token = url.partition("/#")
             errors: list[str] = []
             rejected: list[str] = []
-            with closing(
-                browser.new_context(service_workers="block", has_touch=touch)
-            ) as context:
+            with browser_context(browser, touch=touch) as context:
                 context.set_default_timeout(WAIT)
 
                 def route_request(route: Route) -> None:
@@ -973,7 +992,9 @@ def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> 
     assert model.read_text(encoding="utf-8") == commented
 
 
-def keyboard_line_edits(browser: Browser, entrypoint: Path, root: Path) -> None:
+def keyboard_line_edits(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
     project = root / "keyboard-lines"
     project.mkdir()
     model = "network: {nodes: {A: {}}}"
@@ -1111,7 +1132,7 @@ demands: {d: {source: b, destination: c, rate: 10}}
 """
 
 
-def draft_map(browser: Browser, entrypoint: Path, root: Path) -> None:
+def draft_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     """The map of a draft leads to its text and stays, marked, while the draft is wrong."""
     project = root / "map-project"
     project.mkdir()
@@ -1179,7 +1200,9 @@ def draft_map(browser: Browser, entrypoint: Path, root: Path) -> None:
         expect(graph.locator(".net-canvas")).to_be_hidden()
 
 
-def draft_and_recovery(browser: Browser, entrypoint: Path, root: Path) -> None:
+def draft_and_recovery(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
     project = root / "guarded-project"
     project.mkdir()
     first, second, library = (
@@ -2379,7 +2402,212 @@ def demo_study(page: Page) -> None:
         ).to_be_visible()
 
 
+def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    studies = root / "studies"
+    studies.mkdir()
+    (studies / "triangle.yaml").write_text(STUDY, encoding="utf-8")
+    with workspace(
+        browser,
+        entrypoint,
+        root / "screens",
+        studies,
+        refusals=("/api/v1/screens/table", "/api/v1/screens/table"),
+    ) as page:
+        run_study(page, "triangle.yaml", rows=3)
+        link = study_screen(page)
+        table = table_screen(page)
+        case_screen(page, link)
+        edited_study(page)
+        changed_record(page, table, studies)
+    print("PASS study, tables, case and the previous answer", flush=True)
+
+
+def check_later_runs(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    runs = root / "runs"
+    runs.mkdir()
+    for name, rate in (("triangle", 10), ("lighter", 8), ("lightest", 7)):
+        text = STUDY.replace("rate: 10", f"rate: {rate}")
+        (runs / f"{name}.yaml").write_text(text, encoding="utf-8")
+    with workspace(
+        browser,
+        entrypoint,
+        root / "later-runs",
+        runs,
+        refusals=("/api/v1/screens/case",),
+    ) as page:
+        later_runs(page)
+        incomplete_study(page, runs)
+    print("PASS links after later runs and recomputed link loads", flush=True)
+
+
+def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    outages = root / "outages"
+    outages.mkdir()
+    (outages / "outage.yaml").write_text(OUTAGE_STUDY, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "outage-screens", outages) as page:
+        run_study(page, "outage.yaml", rows=2)
+        outage_study(page)
+    print("PASS study of a time question to its interval", flush=True)
+
+
+def check_held_run(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    held = root / "held"
+    held.mkdir()
+    (held / "held.yaml").write_text(HELD_STUDY, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "held-run", held) as page:
+        running_study(page)
+    print("PASS tables and a case opened during a run follow it", flush=True)
+
+
+def check_failure_groups(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    grouped = root / "grouped"
+    grouped.mkdir()
+    for name, text in (
+        ("grouped.yaml", GROUPED_STUDY),
+        ("bundled.yaml", BUNDLED_STUDY),
+    ):
+        (grouped / name).write_text(text, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
+        grouped_failures(page)
+        page.get_by_role("banner").get_by_role(
+            "link", name="Edit study", exact=True
+        ).click()
+        bundled_failures(page)
+    print("PASS groups of failures, their cases and their stretch", flush=True)
+
+
+def check_failure_weights(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    weighed = root / "weighed"
+    weighed.mkdir()
+    for name, text in (
+        ("pooled.yaml", POOLED_STUDY),
+        ("mixed.yaml", MIXED_STUDY),
+    ):
+        (weighed / name).write_text(text, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "weighed-run", weighed) as page:
+        weighed_failures(page)
+    print("PASS shares of several seeds and of draws and probabilities", flush=True)
+
+
+def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    with workspace(browser, entrypoint, root / "demo") as page:
+        # Another browser has no key of this session, even with the same link.
+        with browser_context(browser) as stranger:
+            anonymous = stranger.new_page()
+            anonymous.goto(page.url, wait_until="domcontentloaded")
+            gate = anonymous.get_by_role("heading", name="Launch NetLab")
+            expect(gate).to_be_visible(timeout=WAIT)
+        demo_study(page)
+    print("PASS the first launch opens the study it runs", flush=True)
+
+
+def check_workbench(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    fresh = root / "fresh-project"
+    fresh.mkdir()
+    with workspace(
+        browser,
+        entrypoint,
+        root / "editor",
+        fresh,
+        refusals=("/api/v1/save", "/api/v1/save", "/api/v1/preview"),
+    ) as page:
+        replacement = edit_run_reopen(page, fresh)
+    print("PASS source edit, publication and reopening", flush=True)
+    duct = fresh / "shared.yaml"
+    duct.write_bytes(
+        package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
+    )
+    (fresh / "library.yaml").write_text(
+        "blueprints: {duct-wire: {capacity: 90, metric: 2}}\n", encoding="utf-8"
+    )
+    with workspace(
+        browser,
+        entrypoint,
+        root / "workbench",
+        fresh,
+        refusals=(
+            "/api/v1/preview",
+            "/api/v1/preview",
+            "/api/v1/preview",
+            "/api/v1/jobs",
+            "/api/v1/preview",
+        ),
+    ) as page:
+        workbench_boundaries(page, duct, replacement)
+    print(
+        "PASS workbench modes, exact selection, late replies, input roles and refused run",
+        flush=True,
+    )
+    with workspace(browser, entrypoint, root / "beside", fresh) as page:
+        source_beside_views(page)
+    print("PASS unsaved source and selection kept beside each panel", flush=True)
+    earlier = fresh / "earlier.run.json"
+    shutil.copyfile(replacement, earlier)
+    trial = fresh / "trial.yaml"
+    trial.write_text(MODEL.replace("rate: 3", "rate: 7"), encoding="utf-8")
+    with workspace(
+        browser,
+        entrypoint,
+        root / "transitions",
+        fresh,
+        refusals=("/api/v1/jobs", "/api/v1/open"),
+    ) as page:
+        workbench_inputs_and_records(page, trial, earlier)
+    print("PASS synchronized inputs and a draft kept until released", flush=True)
+
+
+def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    draft_map(browser, entrypoint, root)
+    print("PASS map of a draft, its last valid network and layers", flush=True)
+
+
+def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    study = publish_study(root / "study-project")
+    with workspace(browser, entrypoint, root / "study", study.parent) as page:
+        refreshed_files(page, study)
+    print("PASS refreshed files and a slow opening", flush=True)
+
+
+SECTIONS = {
+    "studies": check_studies,
+    "later-runs": check_later_runs,
+    "outages": check_outages,
+    "held-run": check_held_run,
+    "failure-groups": check_failure_groups,
+    "failure-weights": check_failure_weights,
+    "launch": check_launch,
+    "workbench": check_workbench,
+    "keyboard": keyboard_line_edits,
+    "draft-recovery": draft_and_recovery,
+    "map": check_map,
+    "refresh": check_refresh,
+}
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--section",
+        action="append",
+        choices=SECTIONS,
+        help="run a named section (repeat to select several, default: all)",
+    )
+    parser.add_argument(
+        "--single-process",
+        action="store_true",
+        help="launch a separate single-process Chromium for each context",
+    )
+    options = parser.parse_args()
     for key in ("DEBUG", "PWDEBUG", "NODE_DEBUG"):
         os.environ.pop(key, None)
     entrypoint = installed_entrypoint()
@@ -2387,152 +2615,19 @@ def main() -> None:
     with (
         TemporaryDirectory(prefix="netlab-ui-smoke-") as temporary,
         sync_playwright() as pw,
-        closing(pw.chromium.launch()) as browser,
     ):
         root = Path(temporary).resolve()
-        studies = root / "studies"
-        studies.mkdir()
-        (studies / "triangle.yaml").write_text(STUDY, encoding="utf-8")
-        with workspace(
-            browser,
-            entrypoint,
-            root / "screens",
-            studies,
-            refusals=("/api/v1/screens/table", "/api/v1/screens/table"),
-        ) as page:
-            run_study(page, "triangle.yaml", rows=3)
-            link = study_screen(page)
-            table = table_screen(page)
-            case_screen(page, link)
-            edited_study(page)
-            changed_record(page, table, studies)
-        print("PASS study, tables, case and the previous answer", flush=True)
-        runs = root / "runs"
-        runs.mkdir()
-        for name, rate in (("triangle", 10), ("lighter", 8), ("lightest", 7)):
-            text = STUDY.replace("rate: 10", f"rate: {rate}")
-            (runs / f"{name}.yaml").write_text(text, encoding="utf-8")
-        with workspace(
-            browser,
-            entrypoint,
-            root / "later-runs",
-            runs,
-            refusals=("/api/v1/screens/case",),
-        ) as page:
-            later_runs(page)
-            incomplete_study(page, runs)
-        print("PASS links after later runs and recomputed link loads", flush=True)
-        outages = root / "outages"
-        outages.mkdir()
-        (outages / "outage.yaml").write_text(OUTAGE_STUDY, encoding="utf-8")
-        with workspace(browser, entrypoint, root / "outage-screens", outages) as page:
-            run_study(page, "outage.yaml", rows=2)
-            outage_study(page)
-        print("PASS study of a time question to its interval", flush=True)
-        held = root / "held"
-        held.mkdir()
-        (held / "held.yaml").write_text(HELD_STUDY, encoding="utf-8")
-        with workspace(browser, entrypoint, root / "held-run", held) as page:
-            running_study(page)
-        print("PASS tables and a case opened during a run follow it", flush=True)
-        grouped = root / "grouped"
-        grouped.mkdir()
-        for name, text in (
-            ("grouped.yaml", GROUPED_STUDY),
-            ("bundled.yaml", BUNDLED_STUDY),
-        ):
-            (grouped / name).write_text(text, encoding="utf-8")
-        with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
-            grouped_failures(page)
-            page.get_by_role("banner").get_by_role(
-                "link", name="Edit study", exact=True
-            ).click()
-            bundled_failures(page)
-        print("PASS groups of failures, their cases and their stretch", flush=True)
-        weighed = root / "weighed"
-        weighed.mkdir()
-        for name, text in (
-            ("pooled.yaml", POOLED_STUDY),
-            ("mixed.yaml", MIXED_STUDY),
-        ):
-            (weighed / name).write_text(text, encoding="utf-8")
-        with workspace(browser, entrypoint, root / "weighed-run", weighed) as page:
-            weighed_failures(page)
-        print("PASS shares of several seeds and of draws and probabilities", flush=True)
-
-        with workspace(browser, entrypoint, root / "demo") as page:
-            # Another browser has no key of this session, even with the same link.
-            with closing(browser.new_context(service_workers="block")) as stranger:
-                anonymous = stranger.new_page()
-                anonymous.goto(page.url, wait_until="domcontentloaded")
-                gate = anonymous.get_by_role("heading", name="Launch NetLab")
-                expect(gate).to_be_visible(timeout=WAIT)
-            demo_study(page)
-        print("PASS the first launch opens the study it runs", flush=True)
-
-        fresh = root / "fresh-project"
-        fresh.mkdir()
-        with workspace(
-            browser,
-            entrypoint,
-            root / "editor",
-            fresh,
-            refusals=("/api/v1/save", "/api/v1/save", "/api/v1/preview"),
-        ) as page:
-            replacement = edit_run_reopen(page, fresh)
-        print("PASS source edit, publication and reopening", flush=True)
-        duct = fresh / "shared.yaml"
-        duct.write_bytes(
-            package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
-        )
-        (fresh / "library.yaml").write_text(
-            "blueprints: {duct-wire: {capacity: 90, metric: 2}}\n", encoding="utf-8"
-        )
-        with workspace(
-            browser,
-            entrypoint,
-            root / "workbench",
-            fresh,
-            refusals=(
-                "/api/v1/preview",
-                "/api/v1/preview",
-                "/api/v1/preview",
-                "/api/v1/jobs",
-                "/api/v1/preview",
-            ),
-        ) as page:
-            workbench_boundaries(page, duct, replacement)
-        with workspace(browser, entrypoint, root / "beside", fresh) as page:
-            source_beside_views(page)
-        print("PASS unsaved source and selection kept beside each panel", flush=True)
-        print(
-            "PASS workbench modes, exact selection, late replies, input roles and refused run",
-            flush=True,
-        )
-        earlier = fresh / "earlier.run.json"
-        shutil.copyfile(replacement, earlier)
-        trial = fresh / "trial.yaml"
-        trial.write_text(MODEL.replace("rate: 3", "rate: 7"), encoding="utf-8")
-        with workspace(
-            browser,
-            entrypoint,
-            root / "transitions",
-            fresh,
-            refusals=("/api/v1/jobs", "/api/v1/open"),
-        ) as page:
-            workbench_inputs_and_records(page, trial, earlier)
-        print("PASS synchronized inputs and a draft kept until released", flush=True)
-
-        keyboard_line_edits(browser, entrypoint, root)
-        draft_and_recovery(browser, entrypoint, root)
-        draft_map(browser, entrypoint, root)
-        print("PASS map of a draft, its last valid network and layers", flush=True)
-
-        study = publish_study(root / "study-project")
-        with workspace(browser, entrypoint, root / "study", study.parent) as page:
-            refreshed_files(page, study)
-        print("PASS refreshed files and a slow opening", flush=True)
-    print("PASS installed NetLab UI browser smoke", flush=True)
+        with (
+            nullcontext(pw.chromium)
+            if options.single_process
+            else closing(pw.chromium.launch())
+        ) as browser:
+            for name, section in SECTIONS.items():
+                if options.section is None or name in options.section:
+                    print(f"RUN {name}", flush=True)
+                    section(browser, entrypoint, root)
+    if options.section is None:
+        print("PASS installed NetLab UI browser smoke", flush=True)
 
 
 if __name__ == "__main__":
