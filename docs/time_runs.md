@@ -373,11 +373,16 @@ A run meets the deadline if every task is over by then and every campaign has
 finished or was displaced by a later one. A campaign that was closed did not meet
 it, even if all its tasks are over. Work that was not over when the run ended has
 missed it by an unknown time. A run that stopped before the deadline does not say
-whether it was met. With several draws or failures the line gives the share of the
-runs, for example `met in 75.0% of runs, at most 2 h late`.
+whether it was met.
+
+With several draws or failures the line gives the share of the runs, for example
+`met in 75.0% of runs, at most 2 h late`. If work was not over in some of them, the
+line counts the late ones and gives no greatest delay. If some stopped before the
+deadline, it gives the bounds of the share, such as `met in at least 90.0% of runs`.
 
 In Python, `TimeRun.finish` has the `status` of one run, the `end` of its work and
-how `late` it was, and `TimeStudy.in_time` the share. The study metric
+how `late` it was. `TimeStudy.in_time` has the share, or None if some runs stopped
+before the deadline, and `in_time_bounds` its bounds. The study metric
 [`finish_by`](studies.md#what-a-report-can-read) compares variants.
 
 ## Follow a release in stages

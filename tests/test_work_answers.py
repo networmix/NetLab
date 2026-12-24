@@ -15,11 +15,16 @@ import yaml
 
 import netlab
 from netlab._screen_time import phase_reader, timeline_facts
-from netlab._view_summary import _question, loss_time, time_run_lines
+from netlab._view_summary import (
+    _question,
+    _write_times,
+    loss_time,
+    time_run_lines,
+)
 from netlab._view_work import schedule_lines, schedule_view, work_view
 from netlab.metrics.work import finish_metrics
 from netlab.results import Quantity, TimeRun
-from netlab.views import _time_text
+from netlab.views import _exact, _time_text
 
 pytest.importorskip("netlab_sim")
 
@@ -178,6 +183,51 @@ def test_each_start_of_the_same_work_has_a_row():
         "  swap  A   30 s  50 s                            windows 20 s",
         "  swap  B               not started               windows 30 s",
     ]
+
+
+def test_targets_with_other_values_have_rows_of_their_own():
+    # One tag of A reads like the tag and the version of B. C has the text 41.
+    tag = "prod, attrs.version=2a"
+    sets = {
+        "A": {"attrs.tag": {"value": tag}},
+        "B": {"attrs.tag": {"value": "prod"}, "attrs.version": {"value": "2a"}},
+        "C": {"attrs.version": {"value": "41"}},
+        "D": {"attrs.version": {"number": "41/1"}},
+    }
+    run = _work(
+        10,
+        *(_event(0, node, "start", set=values) for node, values in sets.items()),
+        *(_event(10, node, "end") for node in sets),
+    )
+    rows = schedule_view(run)
+    assert [(row["cells"][1], row["cells"][5]) for row in rows] == [
+        ("A", 'attrs.tag="prod, attrs.version=2a"'),
+        ("B", "attrs.tag=prod, attrs.version=2a"),
+        ("C", 'attrs.version="41"'),
+        ("D", "attrs.version=41"),
+    ]
+    assert [row["set"] for row in rows] == list(sets.values())
+
+
+def test_the_median_of_a_time_is_not_rounded_to_the_deadline():
+    # The work ends 0.2 s after a deadline of 270000 s.
+    def item(*amounts):
+        cells = [
+            {"median": _exact(Fraction(amount), "s"), "text": f"{float(amount):.4g}"}
+            for amount in amounts
+        ]
+        return {"metric": "maintenance.mean_end", "label": "l, s", "variants": cells}
+
+    late = item(Fraction(1350001, 5), 183600)
+    _write_times(late)
+    assert [cell["text"] for cell in late["variants"]] == ["3 d 3 h 0.2 s", "2 d 3 h"]
+    assert late["label"] == "mean end of the work"
+    short = item(Fraction(1002, 10) + Fraction(1, 100))
+    _write_times(short)
+    assert short["variants"][0]["text"] == "100.21 s"
+    whole = item(40)
+    _write_times(whole)
+    assert (whole["variants"][0]["text"], whole["label"]) == ("40", "l, s")
 
 
 def _long(count):

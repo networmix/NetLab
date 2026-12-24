@@ -667,6 +667,24 @@ def _study_document(job: ModelJob) -> Document:
     return read_document(job._inputs.read(path), name=str(path))
 
 
+def record_loads(job: ModelJob) -> ModelJob:
+    """Have a row record its delivery and the loads of all links over time.
+
+    The report of a study states what its rows record, so its settings change too.
+    """
+    from .results import TimeSelection, _normalize_time_outputs, _time_settings
+
+    stated = _normalize_time_outputs(job.time_outputs)
+    outputs = TimeSelection(
+        delivery=True, tables_at=stated.tables_at if stated else (), loads=True
+    )
+    study = job._study
+    if study is not None and "metrics" in study["settings"]:
+        settings = {**study["settings"], "time_outputs": _time_settings(outputs)}
+        study = {**study, "settings": settings}
+    return replace(job, time_outputs=outputs, _study=study)
+
+
 def _model_report(job: ModelJob, model: Model) -> dict | None:
     if job._study is None or "metrics" not in job._study["settings"]:
         return None

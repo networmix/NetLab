@@ -173,6 +173,14 @@
 
 ### Fixed
 
+- **`netlab run --loads` of a study with metrics** was refused with `settings do not
+  match the report's readings`. It now records the loads of every row and keeps the
+  tables that `time_outputs` of the study asks for.
+- **Case screen after a failure of one of several links with one address**. If a
+  static question of the same record had cases, the screen failed with
+  `unhashable type: 'list'`.
+- **Median of a time** in the table of a study was rounded to four digits. Work that
+  ended just after a deadline seemed to end at the deadline.
 - **Place of a missing field in a study**. A refusal about a field that a record
   does not have named `<records#1>` in place of the file, line and column.
 - **`netlab diff` of a file** failed with `[Errno 20] Not a directory`.

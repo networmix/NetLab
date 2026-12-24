@@ -321,8 +321,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     from .jobs import ModelJob, _check_paths
     from .pipeline import InputError, preview
-    from .results import TimeSelection
-    from .study_file import read_study_file
+    from .study_file import read_study_file, record_loads
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -370,6 +369,8 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                     _read_refusal=error.refusals,
                 )
             ]
+        if loads:
+            expanded = [record_loads(job) for job in expanded]
         for job in expanded:
             if seeds and job._study is not None:
                 args.parser.error(
@@ -386,9 +387,6 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                         timeout=args.deadline,
                         coordinates=job.coordinates if seed is None else {"seed": seed},
                         time_seed=seed,
-                        time_outputs=TimeSelection(delivery=True, loads=True)
-                        if loads
-                        else job.time_outputs,
                     )
                 )
         groups.append((path, jobs[offset:]))

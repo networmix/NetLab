@@ -107,7 +107,8 @@ class RunFinish:
 
     Every task must be over by then, and every campaign finished or displaced.
     ``end`` is when that was so, or None if the run left work ``unfinished`` or a
-    campaign ``closed``, or ``stopped`` with work left before ``finish_by``.
+    campaign ``closed``. A run that ``stopped`` before ``finish_by`` does not say
+    whether work that was left, or a campaign that can still close, would meet it.
     """
 
     status: Literal["in_time", "late", "unfinished", "closed", "stopped"]
@@ -401,15 +402,17 @@ def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
     deadline = Quantity(Fraction(finish_by), unit)
     ends = [entry.get("end") for entry in row.get("tasks", ())]
     courses = row.get("campaigns", ())
-    if (
+    if any(course["outcome"] == "closed" for course in courses):
+        return RunFinish("closed", deadline, None)
+    left = (
         not ends
         or None in ends
         or any(course["outcome"] in ("not_started", "running") for course in courses)
-    ):
-        stopped = Fraction(row["run"]["covered"][1]) < deadline.amount
-        return RunFinish("stopped" if stopped else "unfinished", deadline, None)
-    if any(course["outcome"] == "closed" for course in courses):
-        return RunFinish("closed", deadline, None)
+    )
+    if (left or courses) and Fraction(row["run"]["covered"][1]) < deadline.amount:
+        return RunFinish("stopped", deadline, None)
+    if left:
+        return RunFinish("unfinished", deadline, None)
     ends += [c["finished"] for c in courses if c["outcome"] == "finished"]
     end = max(map(Fraction, ends))
     status: Any = "in_time" if end <= deadline.amount else "late"
