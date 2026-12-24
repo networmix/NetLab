@@ -27,8 +27,7 @@ from netlab_model import (
     read_document,
     valid_name,
 )
-from netlab_topogen import Step, add
-from netlab_topogen._add import Origins
+from netlab_topogen import Origins, Step, add
 
 from .inputs import _AccessError, _Fact, _Grant, _Inputs, _located
 from .jobs import Coordinate, ModelJob, _plain

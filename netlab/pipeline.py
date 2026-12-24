@@ -51,8 +51,7 @@ from .run_record import _digest, _file_inputs, _row_limit, _same_typed
 
 if TYPE_CHECKING:
     from netlab_model import Document, Model, Place, Refused
-    from netlab_topogen import Step
-    from netlab_topogen._recipe import _StepRecord
+    from netlab_topogen import Step, StepRecord
 
     from .jobs import _OutputCheck
     from .results import Issue
@@ -235,7 +234,7 @@ _SharedPrefixes = dict[int, tuple[str, bool]]
 @dataclass(frozen=True, slots=True)
 class _RecipePrefix:
     model: Model
-    steps: tuple[_StepRecord, ...]
+    steps: tuple[StepRecord, ...]
     places: tuple[Place, ...]
     origins: _StudyOrigins | None
     names: dict[str, str]
@@ -356,8 +355,7 @@ def _build_document(
         view_digest,
         write_model,
     )
-    from netlab_topogen import RecipePosition
-    from netlab_topogen._recipe import _run_steps
+    from netlab_topogen import RecipePosition, run
 
     places: tuple[Place, ...] = ()
     previous: Mapping[str, object] | None = None
@@ -440,7 +438,7 @@ def _build_document(
             if last:
                 _recipe_prefixes.pop((package_key, key))
 
-    def checkpoint(model: Model, trace: list[_StepRecord]) -> None:
+    def checkpoint(model: Model, trace: list[StepRecord]) -> None:
         slot = checkpoints.get(len(trace))
         if slot is not None and not slot[1]:
             _recipe_prefixes[package_key, slot[0]] = _RecipePrefix(
@@ -487,7 +485,7 @@ def _build_document(
                     # Another file may have supplied this common prefix.
                     origins.doc = recipe_document
             staged_recipe = prepare_recipe(staging)
-            model, build = _run_steps(
+            model, build = run(
                 staged_recipe[len(prefix) :],
                 steps=tracked,
                 start=start_model.pop(),
@@ -596,24 +594,9 @@ def _build_document(
 
 def builtin_steps() -> dict[str, Step]:
     """Return the built-in TopoGen step set, ready for explicit SDK composition."""
-    import netlab_topogen
+    from netlab_topogen import builtin_steps as definitions
 
-    return {
-        name: getattr(netlab_topogen, name)
-        for name in (
-            "add",
-            "geography",
-            "geography_from_census",
-            "sites",
-            "site_links",
-            "traffic",
-            "sizing",
-            "augment",
-            "ports",
-            "wiring",
-            "equipment",
-        )
-    }
+    return definitions()
 
 
 def _validate_steps(steps: Mapping[str, Step] | None) -> None:

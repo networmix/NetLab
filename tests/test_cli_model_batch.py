@@ -1094,7 +1094,6 @@ def test_refusal_after_a_step_returns_keeps_all_places_and_names_the_entry(
     tmp_path, monkeypatch
 ):
     import netlab_model as nm
-    import netlab_topogen._recipe as recipes
     from netlab_topogen import Step
 
     result = nm.build_model({"physical": {"A": {}, "B": {}}})
@@ -1109,8 +1108,10 @@ def test_refusal_after_a_step_returns_keeps_all_places_and_names_the_entry(
             raise nm.Refused((nm.Refusal("test", "cannot read result", model_places),))
         return original(model)
 
-    monkeypatch.setattr(recipes, "model_document", document)
-    job = ModelJob("edit", {}, tmp_path / "edit.run.json")
+    monkeypatch.setattr(nm, "model_document", document)
+    source = tmp_path / "start.yaml"
+    source.write_text("physical: {A: {}}")
+    job = ModelJob("edit", source, tmp_path / "edit.run.json")
     recipe = nm.read_document(b"recipe:\n  - edit: {}\n", name="edit.yml")
     _, record, step, _, _ = _build_document(
         job,

@@ -175,8 +175,15 @@ def _private_members() -> frozenset[str]:
 
 
 def _private_uses(source: str, members: frozenset[str]) -> list[int]:
-    """Lines that import a private part of NetLab-Model or Core, or read a private member."""
-    packages = ("netlab_model", "netgraph_core", "_netgraph_core")
+    """Lines that import a private part of a dependency, or read a private member."""
+    packages = (
+        "netlab_model",
+        "netgraph_core",
+        "_netgraph_core",
+        "netlab_topogen",
+        "ngraph",
+        "netlab_sim",
+    )
 
     def private(module: str) -> bool:
         parts = module.split(".")
@@ -204,10 +211,12 @@ def _private_uses(source: str, members: frozenset[str]) -> list[int]:
     return found
 
 
-_PRIVATE_TEXT = re.compile(r"netlab_model\._|_netgraph_core|reportPrivateUsage")
+_PRIVATE_TEXT = re.compile(
+    r"(?:netlab_model|netlab_topogen|netlab_sim|ngraph|netgraph_core)\._|_netgraph_core|reportPrivateUsage"
+)
 
 
-def test_netlab_reads_no_private_part_of_the_module_or_core():
+def test_netlab_reads_no_private_part_of_dependencies():
     # The model's sources, places and failure policies, the results' sources
     # and Core's files are public operations; no NetLab file reaches past them.
     members = _private_members()
@@ -215,6 +224,9 @@ def test_netlab_reads_no_private_part_of_the_module_or_core():
         "from netlab_model import _model",
         "from netlab_model._model import Model",
         "import netlab_model._model",
+        "from netlab_topogen._recipe import run",
+        "import ngraph._engine",
+        "from netlab_sim import _private",
         "import _netgraph_core",
         "plans = model._maintenance_plans",
         "rows = table._model",
