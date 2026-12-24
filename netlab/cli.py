@@ -386,7 +386,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                         timeout=args.deadline,
                         coordinates=job.coordinates if seed is None else {"seed": seed},
                         time_seed=seed,
-                        time_outputs=TimeSelection(loads=True)
+                        time_outputs=TimeSelection(delivery=True, loads=True)
                         if loads
                         else job.time_outputs,
                     )
@@ -1000,7 +1000,7 @@ def _parser() -> _Parser:
     run.add_argument(
         "--loads",
         action="store_true",
-        help="Record link loads over time and print where traffic was lost",
+        help="Record delivery and link loads over time and print where traffic was lost",
     )
     inputs(run)
     inputs(build)

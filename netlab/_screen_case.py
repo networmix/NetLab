@@ -737,7 +737,8 @@ def record_case_view(
     message = None
     if chosen is not None and timeline is None:
         message = response["timeline_message"] = (
-            "Delivery over time was not recorded for this run."
+            "Delivery over time was not recorded for this run. "
+            "`netlab run --loads` records it."
             if chosen._row.get("delivery") is None
             else "The recorded delivery does not cover all demands over time."
         )

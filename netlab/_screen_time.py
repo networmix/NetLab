@@ -234,10 +234,10 @@ def instant_text(at: Quantity) -> str:
 
 def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
     """Write the bounds of an interval, with the digits that tell them apart."""
-    for digits in range(4, 17):
-        first, last = (number_text(value, digits) for value in (start, stop))
-        if first != last:
-            break
+    digits, first, last = 4, number_text(start), number_text(stop)
+    while first == last and start != stop:
+        digits += 1
+        first, last = number_text(start, digits), number_text(stop, digits)
     return f"[{first}, {last}) {unit}"
 
 

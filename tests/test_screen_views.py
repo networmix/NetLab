@@ -1387,8 +1387,9 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
         "outage_start",
         "outage_end",
     ]
-    assert (
-        case["timeline_message"] == "Delivery over time was not recorded for this run."
+    assert case["timeline_message"] == (
+        "Delivery over time was not recorded for this run. "
+        "`netlab run --loads` records it."
     )
 
 

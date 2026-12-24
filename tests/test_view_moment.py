@@ -8,6 +8,7 @@ import yaml
 
 from netlab import ModelJob, TimeSelection, read_run, run_jobs
 from netlab._screen_case import record_case_view
+from netlab.cli import main
 from netlab.views import RunExplorer
 
 pytest.importorskip("netlab_sim")
@@ -107,6 +108,20 @@ def test_a_failure_before_the_start_is_down_on_the_map(loaded):
     assert set(_states(healthy).values()) == {"up"}
 
 
+def test_the_command_records_the_loss_that_the_time_axis_shows(tmp_path):
+    model = _MODELS / "timed_loads.yaml"
+    main(["run", str(model), "--loads", "--output-dir", str(tmp_path)])
+    run = read_run(tmp_path / "timed_loads.run.json")
+    position, _ = _failed_run(run)
+    view = _shown(run, "timed", position)
+    assert "timeline_message" not in view
+    # B sends 5 Gb/s to the failed link until its new route at 50 ms.
+    assert [
+        (part["period"], part["lost"]["exact"])
+        for part in view["timeline"]["intervals"]
+    ] == [("[0, 50) ms", "5/1"), ("[50, 100) ms", "0/1")]
+
+
 def test_the_map_follows_the_events_between_intervals(tmp_path):
     model = yaml.safe_load((_MODELS / "timed_outage.yaml").read_text())
     run = _publish(tmp_path, model)
@@ -142,7 +157,10 @@ def test_missing_delivery_leaves_the_recorded_total_and_explains_the_missing_map
         ("outage_start", "1/1", "Outage starts for link wire"),
         ("outage_end", "3/1", "Outage ends for link wire"),
     ]
-    message = "Delivery over time was not recorded for this run."
+    message = (
+        "Delivery over time was not recorded for this run. "
+        "`netlab run --loads` records it."
+    )
     assert view["timeline_message"] == message
     assert view["map"] == {"status": "unavailable", "message": message}
     assert view["loads"] == {"source": "unavailable", "message": message}

@@ -119,8 +119,9 @@ The command prints no average. `TimeStudy.weighted_loss` has it.
 
 ## See where traffic was lost
 
-Add `--loads` to record every link's traffic and print the greatest losses
-of the run that the line describes.
+Add `--loads` to record the delivery of every demand and the traffic of every
+link over time, and to print the greatest losses of the run that the line
+describes.
 
 ```bash
 netlab run tests/data/models/timed_loads.yaml --question timed --loads \
@@ -151,8 +152,14 @@ exact volumes do not add up, or the loads outgrew NetLab-Sim's limit of
 needs a `loss_over_time` question. With `--json`, the places are in the
 question's `summary`.
 
-`netlab ui RECORD` opens the same run as a case. Choose an interval to see the
-network and its link loads in that part of the window.
+`netlab ui RECORD` opens the same run as a case. Its time axis shows when
+traffic was lost. Choose an interval to see the network and its link loads in
+that part of the window. Without `--loads` the case has the lost volume and the
+events, but not the loss over time.
+
+The recorded delivery has a row for each demand in each interval between two
+changes of the traffic. In a run with many demands and changes, for example a
+full mesh whose rates change every hour, it can take most of the file.
 
 In Python, `loads.loss` holds the same rows with their `intervals`. It is
 `None` when the places are unknown, including in records whose answers are
