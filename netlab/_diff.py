@@ -439,6 +439,8 @@ def _pair(a: Object, b: Object) -> Object:
         unit = (old or new)["unit"]
         if (
             unit == "links"
+            and a["rate_unit"] is not None
+            and b["rate_unit"] is not None
             and a["rate_unit"] != b["rate_unit"]
             and key != "forwarding links"
         ):

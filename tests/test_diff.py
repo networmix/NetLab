@@ -8,6 +8,7 @@ from shutil import copyfile
 from threading import Event
 
 import pytest
+import yaml
 
 import netlab
 from netlab._diff_text import diff_text
@@ -127,6 +128,29 @@ def test_diff_stops_before_reading(tmp_path):
             netlab.diff(tmp_path, tmp_path, processes=count)
     with pytest.raises(ValueError, match="no records"):
         netlab.diff(tmp_path, tmp_path)
+
+
+def test_link_counts_distinguish_missing_models_from_different_units(tmp_path):
+    doc = yaml.safe_load(CAPACITY.read_text().split("study:")[0].replace("$cap", "20"))
+
+    def save(name, model):
+        path = tmp_path / name / "row.run.json"
+        path.parent.mkdir()
+        netlab.run_jobs([netlab.ModelJob("row", model, path, workers=1)])
+        return path
+
+    ready = save("ready", doc)
+    refused = save("refused", {**doc, "network": 5})
+    other = save("other", {**doc, "units": {**doc["units"], "rate": "Mb/s"}})
+    for left, right, reason in (
+        (ready, other, "different rate units"),
+        (ready, refused, "reading unavailable"),
+        (refused, ready, "reading unavailable"),
+    ):
+        (pair,) = netlab.diff(left, right)["groups"][0]["pairs"]
+        counts = pair["equipment"]["(unclassified) · 20 Gb/s links"]
+        assert counts["delta"] is None
+        assert counts["reason"] == reason
 
 
 def test_change_in_reference_delivery_is_not_a_gain(tmp_path, monkeypatch):
