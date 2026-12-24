@@ -19,10 +19,14 @@ _Member = tuple[str, str, Any]
 
 @dataclass(frozen=True, slots=True)
 class PhaseSpan:
-    """The time an element spent in one phase, counted from zero."""
+    """The time an element spent in one phase, counted from zero.
+
+    ``values`` are those that work of a campaign installs, by field.
+    """
 
     interval: Interval
     phase: int
+    values: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +120,10 @@ class CampaignStage:
 
 @dataclass(frozen=True, slots=True)
 class SickSpan:
-    """The time in which ``ill`` of the ``of`` targets of a campaign were unhealthy."""
+    """The time in which a campaign was sick: ``ill`` of ``of`` targets unhealthy.
+
+    ``of`` counts the targets of the stages that began and that it still controls.
+    """
 
     interval: Interval
     ill: int
@@ -128,6 +135,8 @@ class CampaignCourse:
     """The stages of one campaign, when it was sick, and how it stood at the end.
 
     ``stage_count`` counts all its stages, and ``stages`` holds those that began.
+    ``target_count`` counts all its targets. ``affected`` says how many different
+    ones had been unhealthy with its values, at each time that the number grew.
     ``finished`` is when it first finished. It can be displaced or closed later,
     so ``outcome`` is how it stood at the end of the covered time and ``end`` is
     when that began. ``end`` is None for ``not_started`` and ``running``.
@@ -135,8 +144,10 @@ class CampaignCourse:
 
     campaign: str
     stage_count: int
+    target_count: int
     stages: tuple[CampaignStage, ...]
     sick: tuple[SickSpan, ...]
+    affected: tuple[tuple[Quantity, int], ...]
     displaced: tuple[Interval, ...]
     finished: Quantity | None
     outcome: Literal["not_started", "running", "finished", "displaced", "closed"]
@@ -209,6 +220,7 @@ def _spans(
     phases: list[PhaseSpan] = []
     waits: list[WorkWait] = []
     opened: tuple[Mapping, Fraction] | None = None
+    values: Mapping[str, Any] | None = None
 
     def close(end: Fraction) -> None:
         if opened is None or opened[1] == end:
@@ -218,7 +230,7 @@ def _spans(
         if event["kind"] in _WAITS:
             waits.append(WorkWait(interval, _facts(event["reason"])))
         else:
-            phases.append(PhaseSpan(interval, event.get("phase", 0)))
+            phases.append(PhaseSpan(interval, event.get("phase", 0), values))
 
     for event in events:
         if event["kind"] == "health_broken" or (
@@ -229,6 +241,8 @@ def _spans(
             continue
         at = Fraction(event["instant"])
         close(at)
+        if event["kind"] == "task_start" and "set" in event:
+            values = {name: field_value(form) for name, form in event["set"].items()}
         opened = (event, at) if event["kind"] in (*_WAITS, *_PHASES) else None
     close(Fraction(row["run"]["covered"][1]))
     return tuple(phases), tuple(waits)
@@ -315,11 +329,12 @@ def group_health(row: Mapping) -> tuple[GroupHealth, ...] | None:
 
 
 def campaign_courses(
-    row: Mapping, stage_counts: Mapping[str, int]
+    row: Mapping, stated: Iterable[Mapping]
 ) -> tuple[CampaignCourse, ...] | None:
     if "campaigns" not in row:
         return None
     unit = row["run"]["time_unit"]
+    whole = {item["campaign"]: item for item in stated}
 
     def moment(value: Any) -> Quantity | None:
         return None if value is None else Quantity(Fraction(value), unit)
@@ -327,7 +342,8 @@ def campaign_courses(
     return tuple(
         CampaignCourse(
             entry["campaign"],
-            stage_counts[entry["campaign"]],
+            whole[entry["campaign"]]["stages"],
+            whole[entry["campaign"]]["targets"],
             tuple(
                 CampaignStage(item["stage"], Quantity(Fraction(item["start"]), unit))
                 for item in entry["stages"]
@@ -335,6 +351,9 @@ def campaign_courses(
             tuple(
                 SickSpan(_period((start, stop), unit), ill, of)
                 for start, stop, ill, of in entry["sick"]
+            ),
+            tuple(
+                (Quantity(Fraction(at), unit), count) for at, count in entry["affected"]
             ),
             tuple(_period(period, unit) for period in entry["displaced"]),
             moment(entry["finished"]),

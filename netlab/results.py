@@ -1373,7 +1373,7 @@ class TimeRun:
 
     _row: _Data = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
-    _stage_counts: Mapping[str, int] = field(default_factory=dict, repr=False)
+    _campaigns: Sequence[_Data] = field(default=(), repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1569,7 +1569,7 @@ class TimeRun:
         """
         from ._time_work import campaign_courses
 
-        return campaign_courses(self._row, self._stage_counts)
+        return campaign_courses(self._row, self._campaigns)
 
     @property
     def values(self) -> tuple[FieldValues, ...] | None:
@@ -1637,8 +1637,8 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    stages = {item["campaign"]: item["stages"] for item in result.get("campaigns", ())}
-    runs = tuple(TimeRun(row, source, stages) for row in study["runs"])
+    campaigns = result.get("campaigns", ())
+    runs = tuple(TimeRun(row, source, campaigns) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None

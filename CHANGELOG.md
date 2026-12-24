@@ -12,13 +12,15 @@
   members. The Case screen draws lost traffic, health, drains and work on one
   time axis.
 - **Campaigns in a time run**. `TimeRun.campaigns` gives the stages of each
-  campaign, when it was sick or displaced and how it ended. `TimeRun.values`
+  campaign, when it was sick or displaced, how many different targets were
+  affected and how it ended. `TimeRun.values`
   gives how many targets had each value of a field over time, the largest number
   of different values at once and how long there were so many. A task shows each
   time it worked and when a failure interrupted it. The answer's text, `--json`
   and `timeline_view` say the same. The Case screen draws the stages and the share
   of targets with each value on its time axis. An element that several plans work
-  on has a line under each plan. It needs a NetLab-Model that reads campaigns.
+  on has a line under each plan, and the campaign lists those that were
+  unhealthy. It needs a NetLab-Model that reads campaigns.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The

@@ -11,7 +11,14 @@ from ._time_work import covered_time, total
 from .views import _exact, _fields, _number, _time_reason, json_value
 
 if TYPE_CHECKING:
-    from ._time_work import FieldValues, GroupHealth, PhaseSpan, TaskWork, WorkWait
+    from ._time_work import (
+        CampaignCourse,
+        FieldValues,
+        GroupHealth,
+        PhaseSpan,
+        TaskWork,
+        WorkWait,
+    )
     from .results import Quantity, TimeRun
 
 _ROWS = 5
@@ -32,6 +39,7 @@ def member_text(member: Sequence[Any]) -> str:
     return f"{name} on {target_text(target)}"
 
 
+_NOT_WRITTEN = "not written"
 _SUBJECTS = {"require": "bound", "campaign": "campaign"}
 
 
@@ -81,7 +89,17 @@ def _duration(amount: Quantity) -> str:
 
 
 def _phases(spans: Iterable[PhaseSpan]) -> list[dict]:
-    return [_fields(span, "interval", "phase") for span in spans]
+    return [
+        {
+            **_fields(span, "interval", "phase"),
+            **(
+                {}
+                if span.values is None
+                else {"set": {k: _value_form(v) for k, v in span.values.items()}}
+            ),
+        }
+        for span in spans
+    ]
 
 
 def _waits(waits: Iterable[WorkWait], run: TimeRun) -> list[dict]:
@@ -140,6 +158,7 @@ def work_timeline(run: TimeRun) -> dict:
                     course,
                     "campaign",
                     "stage_count",
+                    "target_count",
                     "displaced",
                     "finished",
                     "outcome",
@@ -148,6 +167,10 @@ def work_timeline(run: TimeRun) -> dict:
                 "stages": [_fields(item, "stage", "start") for item in course.stages],
                 "sick": [
                     _fields(span, "interval", "ill", "of") for span in course.sick
+                ],
+                "affected": [
+                    {"instant": json_value(at), "affected": count}
+                    for at, count in course.affected
                 ],
             }
             for course in run.campaigns
@@ -289,16 +312,26 @@ def _value_form(value: Any) -> dict:
     return {"value": json_value(value)}
 
 
+def value_key(value: Any) -> str:
+    """A key that only the same value of the same type has."""
+    return json.dumps(_value_form(value), sort_keys=True)
+
+
 def value_text(value: Any) -> str:
     """Write a value, in quotes where a text would read as another value."""
     if value is None:
-        return "not written"
+        return _NOT_WRITTEN
     if isinstance(value, Fraction):
-        return _number(value)
-    if isinstance(value, str):
-        try:
-            json.loads(value)
-        except ValueError:
+        text = _number(value)
+        return str(value) if text.startswith("about ") else text
+    if isinstance(value, str) and value != _NOT_WRITTEN:
+        for read in (json.loads, Fraction):
+            try:
+                read(value)
+            except (ValueError, ZeroDivisionError):
+                continue
+            break
+        else:
             return value
     return json.dumps(json_value(value), ensure_ascii=False)
 
@@ -310,11 +343,10 @@ def _value_spread(field: FieldValues, unit: str) -> list[dict]:
         start, stop = (end.amount for end in step.interval)
         targets = sum(item.count for item in step.counts)
         for item in step.counts:
-            form = _value_form(item.value)
             entry = found.setdefault(
-                json.dumps(form, sort_keys=True),
+                value_key(item.value),
                 {
-                    **form,
+                    **_value_form(item.value),
                     "most": 0,
                     "targets": targets,
                     "time": Fraction(0),
@@ -334,6 +366,11 @@ def _value_spread(field: FieldValues, unit: str) -> list[dict]:
     ]
 
 
+def affected_count(course: CampaignCourse) -> int:
+    """How many different targets were unhealthy with the values of the campaign."""
+    return course.affected[-1][1] if course.affected else 0
+
+
 def campaigns_view(run: TimeRun) -> dict | None:
     """How each campaign ended and the values it left, or None without campaigns."""
     if not run.campaigns:
@@ -341,12 +378,11 @@ def campaigns_view(run: TimeRun) -> dict | None:
     unit = run.time_unit
     courses = []
     for course in run.campaigns:
-        sick, ill = (
-            total(course.sick, unit),
-            max((s.ill for s in course.sick), default=0),
-        )
+        sick = total(course.sick, unit)
+        peak = max(course.sick, key=lambda span: span.ill, default=None)
         displaced = covered_time((a.amount, b.amount) for a, b in course.displaced)
         first = course.finished
+        affected = affected_count(course)
         parts = [
             course.outcome.replace("_", " ")
             + ("" if course.end is None else f" at {_duration(course.end)}"),
@@ -354,9 +390,11 @@ def campaigns_view(run: TimeRun) -> dict | None:
             f"first finished at {_duration(first)}"
             if first is not None and first != course.end
             else "",
-            f"sick {_duration(sick)} (at most {ill} of {course.sick[0].of} targets)"
-            if course.sick
+            f"sick {_duration(sick)} (at most {peak.ill} of {peak.of} targets, "
+            f"from {_duration(peak.interval[0])})"
+            if peak
             else "",
+            f"{affected} of {course.target_count} targets affected" if affected else "",
             f"displaced {_number(displaced)} {unit}" if displaced else "",
         ]
         courses.append(
@@ -366,7 +404,14 @@ def campaigns_view(run: TimeRun) -> dict | None:
                 ),
                 "stages_begun": len(course.stages),
                 "sick": json_value(sick),
-                "most_ill": ill,
+                "most_ill": None
+                if peak is None
+                else {
+                    **_fields(peak, "ill", "of"),
+                    "start": json_value(peak.interval[0]),
+                },
+                "target_count": course.target_count,
+                "affected": affected,
                 "displaced": _exact(displaced, unit),
                 "text": f"{course.campaign}: {', '.join(filter(None, parts))}",
             }
