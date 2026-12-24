@@ -172,8 +172,7 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     assert [wait[::2] for wait in _waits(first)] == [(300, "gate"), (600, "limits")]
     assert _spans(third.phases) == [(300, 600), (600, 1380), (1380, 1500)]
     (plan,) = run.plans
-    assert (plan.done, plan.not_started, plan.not_finished) == (1, 3, 0)
-    assert plan.end.amount == 1500
+    assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (1, 3, 0, None)
 
 
 def test_work_that_ends_with_the_coverage_is_done():
