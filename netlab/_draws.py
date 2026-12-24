@@ -15,8 +15,12 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
+from ._planned import demand_ends, planned_rates, planned_request
+
 if TYPE_CHECKING:
-    from .results import Case, Outcome
+    from netlab_model import Model, Request
+
+    from .results import Case, Outcome, TimeRun
 
 Demand = str | Sequence[str]
 """The digest that every draw of a study offers, or if demand is drawn, one for each
@@ -92,6 +96,65 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
     return draw(healthy)
 
 
+def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
+    """The digest of what each weighted run of a time study offers over its horizon.
+
+    A demand is its ends, its priority, its rate, how its mean changes, and what draws
+    its factor. A run records the factor at its start. A later one also follows from
+    the seed, the draw and the address that states it. Runs with one demand need no
+    more than to differ from drawn ones.
+    """
+    weighted = [run for run in runs if run.weight]
+    if not weighted or "demand_factors" not in weighted[0]._row:
+        return "one demand"
+    request = planned_request(model, question)
+    demands, names = request.demands, model.nodes.addresses
+    scales, profiles = demands.drawn_scales, demands.profiles
+    means = _mean_steps(request)
+    offers = defaultdict(list)
+    for i in range(len(demands.rows)):
+        ends = [
+            sorted(str(names[end]) for end in side.targets_at(i))
+            for side in (demands.source, demands.destination)
+        ]
+        rate = str(Fraction(demands.rate.value_at(i)) * Fraction(demands.scale[i]))
+        steps = sorted(means[k] for k in profiles.means_by[i]) if profiles else []
+        priority = str(demands.priority.value_at(i))
+        offers[demands.drawn_by[i]].append([ends, priority, rate, steps])
+    groups = {drawn: _digest(sorted(x, key=str)) for drawn, x in offers.items()}
+
+    def offer(factors: Mapping[str, Any], *draw: int | None) -> str:
+        found = []
+        for drawn, demand in groups.items():
+            product, later = Fraction(1), []
+            for scale in (scales[k] for k in drawn):
+                product *= Fraction(factors[scale.address])
+                if scale.spread or scale.redraw:
+                    law = str(scale.spread), str(scale.redraw)
+                    later.append([scale.address, *law, *draw])
+            found.append([demand, str(product), later])
+        return _digest(sorted(found, key=str))
+
+    seed = request.studies[0].seed
+    return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
+
+
+def _mean_steps(request: Request) -> list[str]:
+    """The digest of each mean that changes with time: its steps over the horizon."""
+    profiles = request.demands.profiles
+    if profiles is None or not profiles.means:
+        return []
+    clock = request.demand_timeline(0, 0, mean=True)
+    steps: list[list[list[str]]] = [[] for _ in profiles.means]
+    at = 0
+    while at is not None:
+        for found, value in zip(steps, profiles.mean_factors(at), strict=True):
+            if not found or found[-1][1] != str(value):
+                found.append([str(at), str(value)])
+        at = clock.next_change(at)
+    return [_digest(found) for found in steps]
+
+
 def _differing_demand(before: Demand, after: Demand, draws: int) -> int:
     """How many of the first ``draws`` draws offer different demand."""
     old, new = (
@@ -132,23 +195,17 @@ def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
     ]
     model = case.model
     table = model.demands
-    flows: dict[str, set[tuple]] = defaultdict(set)
-    for row in case._case["rows"]:
-        flows[row["demand"]].add((tuple(row["sources"]), tuple(row["destinations"])))
+    flows = demand_ends(case)
     names = sorted(flows)
 
-    def exact(value: Any) -> Fraction:
-        return Fraction(repr(value) if isinstance(value, float) else value)
-
-    def effective(field: str, row: int, default: Any) -> Any:
-        fact = table.effective_at(field, row)
-        return default if fact is None else fact[0]
-
+    planned = planned_rates(case)
     found = defaultdict(list)
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rate = outcome._applied_scale * exact(effective("rate", row, 1))
-        rate *= exact(effective("scale", row, 1))
-        priority = effective("priority", row, None)
+        rate = planned(row)
+        if case.kind != "replay":  # A replay offers its table as recorded.
+            rate *= outcome._applied_scale
+        fact = table.effective_at("priority", row)
+        priority = None if fact is None else fact[0]
         drawn_by = tuple(address for address, drawn in scales if name in drawn)
         found[drawn_by].append([sorted(flows[name]), priority, str(rate)])
     return {key: sorted(offers, key=str) for key, offers in found.items()}

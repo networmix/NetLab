@@ -147,6 +147,22 @@
 - **Random failures in the list of runs**. A run whose links failed only after its
   start was shown as `No failure`. The screens now count every random failure of
   a run, under the kind `random_failures`.
+- **Failures of an installed version**. The text and the screens named a failure
+  that follows a value of a campaign `random_failures` and always said `down`.
+  They now give its failure set and its effect, `down` or `drop`, also for a failure
+  at the start of the run.
+- **Reference of a state with work**. If maintenance took an element down with
+  `effect: down`, `alpha_star`, `delivered` and `bac` of that state were `not
+  established`. They now read the state without further failures.
+- **Demand of a question with `at`**. If demand changes with time, the bottleneck
+  of a `max_scale` counted the demand at scale 1 and not at `at`. `compare` and
+  `diff` took draws at different times of day for the same demand.
+- **`netlab diff` of time runs with drawn demand** subtracted runs that offer
+  different demand. It now names the difference and gives both values.
+- **Replay of a table under drawn failures**. `netlab diff` and the Study screen
+  stopped with `KeyError: 'rows'`.
+- **Broken limit in a wait**. `TimeRun.tasks` and `health` now name the `demands`
+  of a limit that a `gate` found broken, as `TimeRun.events` does.
 - **Replay of a table from a network with failures**. Its delivery no longer
   counts as the healthy one in summaries, reports and screens.
 - `run` stopped with `unhashable type: 'dict'` when automation had drained a link

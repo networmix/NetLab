@@ -645,6 +645,31 @@ def _no_cases(monkeypatch):
     _changed_answers(monkeypatch, lambda row: {"cases": []})
 
 
+def _changed_share(monkeypatch, change):
+    def changed(row):
+        first, *others = row["cases"] or [None]
+        if first is None or "lost_share" not in first["metrics"]:
+            return {}
+        metrics = change(dict(first["metrics"]))
+        return {"cases": [first | {"metrics": metrics}, *others]}
+
+    _changed_answers(monkeypatch, changed)
+
+
+def _no_share(monkeypatch):
+    """The first case does not say which share of its traffic it loses."""
+    _changed_share(
+        monkeypatch, lambda x: {k: v for k, v in x.items() if k != "lost_share"}
+    )
+
+
+def _share_of_nothing(monkeypatch):
+    """Both sides lose traffic, and the share says none."""
+    zero = {"exact": "0"}
+    share = {"before": zero, "after": zero, "delta": zero, "reason": None}
+    _changed_share(monkeypatch, lambda x: x | {"lost_share": share})
+
+
 def _no_demands(monkeypatch):
     _changed_answers(monkeypatch, lambda row: {"lost_by_demand": {}})
 
@@ -684,6 +709,8 @@ def _silent_difference(monkeypatch):
         (_hidden_drops, "answered state"),
         (_joined_draws, "weight of a draw"),
         (_no_cases, "compared cases"),
+        (_no_share, "compared cases"),
+        (_share_of_nothing, "compared cases"),
         (_no_demands, "compared demands"),
         (_no_mean, "compared readings"),
         (_silent_difference, "parts of a reading"),

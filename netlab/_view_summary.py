@@ -839,13 +839,9 @@ def loss_text(run: TimeRun) -> str:
 
 def _time_causes(run: TimeRun) -> list[str]:
     """Name what failed at the start of the run and during it."""
-    causes = list(run.causes)
-    for event in run.events:
-        if event["kind"] == "outage_start":
-            causes.append(event["cause"]["cause"])
-        elif event["kind"] == "failed" and event["instant"].amount:
-            causes.append({"element": event["element"], "effect": "down"})
-    return list(dict.fromkeys(_cause_names(causes)))
+    from ._screen_data import time_causes
+
+    return list(dict.fromkeys(_cause_names(time_causes(run._row))))
 
 
 def loss_places(run: TimeRun) -> Iterator[str]:

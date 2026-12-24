@@ -12,7 +12,7 @@ Everywhere else a status takes its place.
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
+from ._planned import demand_ends, planned_rates
 from .metrics.cost_rates import middle_value
 from .metrics.model import (
     _case_groups,
@@ -82,24 +83,18 @@ def _setting(model: Model, question: str, field: str) -> Any:
 def _demands(model: Model, case: Case) -> dict[str, list[str]]:
     """The planned rate of each demand of a case, and a digest of the rest of it."""
     table = model.demands
-    flows: dict[str, set[tuple]] = defaultdict(set)
-    for row in case._case["rows"]:
-        flows[row["demand"]].add((tuple(row["sources"]), tuple(row["destinations"])))
+    flows = demand_ends(case)
     names = sorted(flows)
 
     def value(field: str, row: int) -> Any:
         fact = table.effective_at(field, row)
         return None if fact is None else fact[0]
 
-    def exact(number: Any) -> Fraction:
-        return Fraction(repr(number) if isinstance(number, float) else number)
-
+    rate = planned_rates(case)
     found = {}
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        scale = value("scale", row)
-        rate = exact(value("rate", row)) * exact(1 if scale is None else scale)
         rest = [sorted(flows[name]), *(value(f, row) for f in ("priority", "exclude"))]
-        found[name] = [str(rate), _digest(rest)[:16]]
+        found[name] = [str(rate(row)), _digest(rest)[:16]]
     return found
 
 

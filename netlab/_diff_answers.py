@@ -8,7 +8,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from ._draws import demand_difference, demand_draws, draws_demand
+from ._draws import demand_difference, demand_draws, draws_demand, run_demand
 from ._failure_laws import element, failure_spread, named_sets, one_cause, same_spread
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
@@ -437,6 +437,11 @@ def _question(
                 complete=bool(runs) and all(r.complete for r in runs),
             )
             entry["weights"] = _distribution(runs, timed.iterations)
+            if timed.iterations:
+                entry["demand_draws"] = (
+                    run_demand(run.model, name, runs),
+                    timed.iterations,
+                )
             entry["metrics"] = {
                 "worst.loss": json_value(timed.worst_loss),
                 "mean.loss": json_value(timed.weighted_loss),

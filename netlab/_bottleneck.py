@@ -19,6 +19,8 @@ from hashlib import sha256
 from math import ceil, floor, inf
 from typing import TYPE_CHECKING, Any, cast
 
+from ._planned import planned_rates
+
 if TYPE_CHECKING:
     from netlab_model import DemandTree, Model, ReferenceColumn, ValueColumn
 
@@ -180,15 +182,7 @@ def _demands(case: Case) -> list[_Demand]:
 
     model = case.model
     table = model.demands
-    rates, scales = table.column("rate"), table.effective("scale").value
-
-    def rate(row: int) -> Fraction:
-        value = Fraction(1)
-        for column in (rates, scales) if len(cast("Any", scales).exact) else (rates,):
-            number = cast("Any", column).value_at(row)
-            value *= Fraction(repr(number) if isinstance(number, float) else number)
-        return value
-
+    rate = planned_rates(case)
     recorded = case._case.get("rows")
     if recorded and max(Counter(row["demand"] for row in recorded).values()) == 1:
         # One flow takes a demand whole, so the record alone gives the split.

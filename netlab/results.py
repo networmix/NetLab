@@ -200,19 +200,21 @@ def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] 
 
 
 def _takes_nothing(study: _Data, index: int = 0) -> bool:
-    """Whether a static case has nothing down, dropping, drained or without a circuit.
+    """Whether a static case has nothing out of service but what named work takes.
 
     Causes do not tell. A failure of an element that carries nothing leaves the
     network whole, and its case merges with the healthy one. A replayed table can
     come from a network with failures or drains, and its case has no causes.
-    Drains of named work belong to the state of its study, which has a reference
-    of its own.
+    Named work drains elements or takes them down in every case of its state. The
+    first case has this work alone and is the reference of the state.
     """
     case = study["cases"][index]
+    if study["state"]:
+        alone = study["cases"][0]
+        return all(case[key] == alone[key] for key in ("circuits", "down", "drop"))
     if case["circuits"] or any(any(case[key].values()) for key in ("down", "drop")):
         return False
-    drained = study["drained"].values()
-    return bool(study["state"]) or not any(any(kind.values()) for kind in drained)
+    return not any(any(kind.values()) for kind in study["drained"].values())
 
 
 def _read_only(value: Any) -> Any:
@@ -1584,7 +1586,7 @@ class TimeRun:
         """When each maintenance task worked and what it waited for."""
         from ._time_work import task_work
 
-        return task_work(self._row)
+        return task_work(self._row, self._model)
 
     @property
     def campaigns(self) -> tuple[CampaignCourse, ...] | None:
@@ -1611,7 +1613,7 @@ class TimeRun:
         """
         from ._time_work import group_health
 
-        return group_health(self._row)
+        return group_health(self._row, self._model)
 
     @property
     def loads(self) -> TimeLoads:

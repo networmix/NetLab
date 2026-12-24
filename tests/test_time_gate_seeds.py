@@ -618,6 +618,13 @@ def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):
     (answer,) = cli["questions"][0]["observation"]["document"]["answers"]
     (run,) = answer["result"]["studies"][0]["runs"]
     assert _tasks(run["events"], "task_start") == [("B", 0), ("C", 60), ("E", 120)]
+    # A task waits for the reason that the events give, with the demands of its bound.
+    (saved,) = read_run(job.output)["timed"].time_studies[0].runs
+    waiting = next(task for task in saved.tasks if "C" in str(task.target))
+    (wait,) = waiting.waits
+    told = _first_wait(saved.events, "C")["reason"]
+    assert wait.reason["checks"][0]["violations"] == told["checks"][0]["violations"]
+    assert [row["demands"] for row in told["checks"][0]["violations"]] == ["gold"] * 2
 
 
 @pytest.mark.timeout(120)

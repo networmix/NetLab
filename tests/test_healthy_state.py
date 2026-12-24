@@ -9,7 +9,8 @@ import yaml
 from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
 from netlab._added_capacity import capacity_facts
 from netlab._diff_text import diff_text
-from netlab._view_summary import case_lines
+from netlab._screen_data import time_causes
+from netlab._view_summary import case_lines, time_run_lines
 from netlab.cli import main
 from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
 from tests.test_jobs import DIAMOND, _snap
@@ -171,6 +172,46 @@ def test_diff_pairs_the_healthy_network_with_itself(tmp_path):
         "used": ["1/100", "1/100"],
         "empty": [None, "1/50"],
     }
+
+
+DRAINED, TAKEN_DOWN = {"drain": "hard"}, {"effect": "down"}
+
+
+@pytest.fixture(scope="module", params=[DRAINED, TAKEN_DOWN], ids=["drain", "down"])
+def at_work(request, tmp_path_factory):
+    """Work on one of two links of 40. 60 are offered, and the other link can fail."""
+    document = _two_ducts((97, ()), (1, ("used",)), (2, ("empty",)))
+    link = {"ends": ["A", "B"], "capacity": 40}
+    document["network"]["links"] = {"ab": {**link, "via": "used"}, "other": link}
+    document["units"]["time"] = "s"
+    document["domains"]["net"]["drain"] = {"hard": "exclude"}
+    document["maintenance"] = {
+        "swap": {"select": {"links": "other"}, "duration": 9, "phases": [request.param]}
+    }
+    for question in document["questions"].values():
+        question["maintenance"] = {"swap": {"any": 1}}
+    path = tmp_path_factory.mktemp("work")
+    return _record(path, "row", document, **readings(REPORT))
+
+
+def test_work_that_takes_a_link_down_leaves_the_reference_of_its_state(at_work):
+    # The state alone carries 40 of 60, whether the link is drained or down. A cut of
+    # the empty duct changes nothing in it, and a cut of the used one takes the rest.
+    alone, cut, *same = at_work["plan"].cases
+    delivered = [case.delivered["d"].amount for case in (alone, cut, *same)]
+    assert delivered == [40, 0, 40][: len(delivered)]
+    values = measure(at_work, report=REPORT)
+    assert {name: values[name]["status"] for name in METRICS} == dict.fromkeys(
+        METRICS, "established"
+    )
+    # 40 / 60 = 0.66 is 0.6 on a grid of 0.1.
+    assert values["alpha_star"]["value"] == Fraction(6, 10)
+    assert values["delivered"]["value"]["amount"] == 40
+    assert values["bac"]["value"]["area"] == Fraction(99, 100)
+    study = ScreenStudy.from_runs([at_work])
+    rows = table_view(study, selection={"question": "plan"}, table="cases")["rows"]
+    kinds = {row["kind"]: row["healthy"] for row in rows}
+    assert kinds["No failure"] and "Cause not recorded" not in kinds
 
 
 def _replay(directory, **state):
@@ -348,6 +389,46 @@ def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
     assert not case["healthy"]
     shown = {item["label"]: item["healthy"] for item in case["cases"]["rows"]}
     assert shown == {"No failure": True, "Run 1": False}
+
+
+def test_faults_of_one_instant_each_have_their_own_effect(tmp_path):
+    path = DIAMOND.with_name("release_rollback.yaml")
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    of = {"match": {"attrs.version": 41}}
+    faults = [{"nodes": "R1", **of, "effect": "drop"}, {"nodes": "R2", **of}]
+    document["failures"]["defect"] = {"modes": [{"weight": 1, "failures": faults}]}
+    run = _record(tmp_path, "row", document)
+    (timed,) = run["timed"].time_studies[0].runs
+    found = [(x["element"]["node"], x["effect"]) for x in time_causes(timed._row)]
+    assert found == [("R1", "drop"), ("R2", "down")]
+    assert time_run_lines(run["timed"], 0, 0)[-2:] == [
+        "  node R1 drop",
+        "  node R2 down",
+    ]
+
+
+# Version 41 is installed at 4. Version 40 is there from the start.
+@pytest.mark.parametrize("version", [41, 40])
+@pytest.mark.parametrize("effect", [None, "drop"])
+def test_a_fault_of_a_version_is_named_by_its_failure_set(tmp_path, version, effect):
+    path = DIAMOND.with_name("release_rollback.yaml")
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["failures"]["defect"] = {
+        "nodes": "R1",
+        "match": {"attrs.version": version},
+    }
+    if effect is None:
+        effect = "down"
+    else:
+        document["failures"]["defect"]["effect"] = effect
+    run = _record(tmp_path, "row", document)
+    study = ScreenStudy.from_runs([run])
+    (row,) = table_view(study, selection={"question": "timed"}, table="runs")["rows"]
+    assert (row["healthy"], row["kind"]) == (False, "defect")
+    (timed,) = run["timed"].time_studies[0].runs
+    (cause,) = time_causes(timed._row)
+    assert cause == {"failure": "defect", "effect": effect, "element": {"node": "R1"}}
+    assert time_run_lines(run["timed"], 0, 0)[-1] == f"  node R1 {effect}"
 
 
 # Each draw of an uncertain demand is a case of its own, and case 0 holds the mean.

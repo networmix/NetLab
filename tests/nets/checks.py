@@ -134,6 +134,7 @@ class Answered:
                     "offered": _rate(case.offered),
                     "delivered": _rate(case.delivered),
                     "lost": lost,
+                    "lost_share": lost / self.network.rate(),
                 }
             if not case.causes:
                 _equal("healthy", (state, lost), (State(), self.network.lost(State())))
@@ -435,6 +436,9 @@ def _compared(before: Answered, after: Answered) -> Iterator[Object]:
         yield answer
 
 
+_CASE_READINGS = ("weight", "offered", "delivered", "lost", "lost_share")
+
+
 def _check_rows(answer: Object, sides: list[Answered | None]) -> None:
     """A comparison has every reading, case and demand of the two answers."""
     name = answer["question"]
@@ -463,7 +467,7 @@ def _check_rows(answer: Object, sides: list[Answered | None]) -> None:
     _equal("compared demands", losses, {"d": means} if placed else {}, question=name)
     found = {}
     for case in answer["cases"]:
-        values = shown(case["metrics"], ("weight", "offered", "delivered", "lost"))
+        values = shown(case["metrics"], _CASE_READINGS)
         _equal(
             "demands of a case",
             shown(case["lost_by_demand"], "d"),
@@ -473,7 +477,7 @@ def _check_rows(answer: Object, sides: list[Answered | None]) -> None:
     expected = {
         key: {
             part: [x[key][part] if key in x else None for x in cases]
-            for part in ("weight", "offered", "delivered", "lost")
+            for part in _CASE_READINGS
         }
         for key in cases[0].keys() | cases[1].keys()
     }

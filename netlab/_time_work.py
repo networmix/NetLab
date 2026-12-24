@@ -9,9 +9,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+from ._limits import named_gate
 from .results import Quantity, _facts, _period
+
+if TYPE_CHECKING:
+    from netlab_model import Model
 
 Interval = tuple[Quantity, Quantity]
 _Member = tuple[str, str, Any]
@@ -213,7 +217,7 @@ def _steps(row: Mapping, kind: str) -> dict[_Member, list[Mapping]]:
 
 
 def _spans(
-    row: Mapping, events: Iterable[Mapping]
+    row: Mapping, events: Iterable[Mapping], model: Model
 ) -> tuple[tuple[PhaseSpan, ...], tuple[WorkWait, ...]]:
     """Close each phase and each wait at the element's next change."""
     unit = row["run"]["time_unit"]
@@ -228,7 +232,7 @@ def _spans(
         event, start = opened
         interval = _period((start, end), unit)
         if event["kind"] in _WAITS:
-            waits.append(WorkWait(interval, _facts(event["reason"])))
+            waits.append(WorkWait(interval, named_gate(_facts(event["reason"]), model)))
         else:
             phases.append(PhaseSpan(interval, event.get("phase", 0), values))
 
@@ -274,7 +278,7 @@ _LAST = {
 }
 
 
-def task_work(row: Mapping) -> tuple[TaskWork, ...] | None:
+def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
     if "tasks" not in row:
         return None
     result = []
@@ -287,12 +291,14 @@ def task_work(row: Mapping) -> tuple[TaskWork, ...] | None:
             if event["kind"] == "task_interrupt"
         )
         result.append(
-            TaskWork(plan, kind, target, status, *_spans(row, events), interrupted)
+            TaskWork(
+                plan, kind, target, status, *_spans(row, events, model), interrupted
+            )
         )
     return tuple(result)
 
 
-def group_health(row: Mapping) -> tuple[GroupHealth, ...] | None:
+def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
     if "health" not in row:
         return None
     unit = row["run"]["time_unit"]
@@ -322,7 +328,7 @@ def group_health(row: Mapping) -> tuple[GroupHealth, ...] | None:
                     PhaseSpan(_period((start, end), unit), phase)
                     for start, end, phase in entry["drained"]
                 ),
-                _spans(row, events)[1],
+                _spans(row, events, model)[1],
             )
         )
     return tuple(result)
