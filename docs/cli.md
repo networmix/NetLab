@@ -326,23 +326,24 @@ demand. A priority change can shift all the loss to a different demand while
 total delivery stays the same. For failure studies, demand losses are weighted
 means over cases. Without failures they describe the healthy network.
 
-On equipment present in both runs, a change to the selection in `failures`
-or `random_failures`, or to the targets, effects or intervals in `outages`,
+On equipment present in both runs, a change to the selection in `failures` or
+`random_failures`, or to the targets, effects or intervals in `outages`,
 prevents subtraction. If a scheduled outage cuts an entire trunk, adding a
-line to that trunk still allows comparison. A change to what fails together with a
-failed element also prevents subtraction: through domains, chains of segments, or a
-conduit whose carriers have all failed. Only equipment present in both runs counts,
-so a new line in a domain of all lines still allows comparison. A new carrier in a
-conduit allows it if the failure study fails one element at a time and nothing else
-fails in the run. Otherwise the carriers beside it could fail together and take down
-the conduit in only one of the runs. Changes to the sets that a policy names, or an
-element that moves from one set to another, are changes to its law. Check the warnings for changes
-in the failure population, weights, `time_to_failure` or `time_to_repair`.
-The random process settings matter even when no failure occurred.
-Each answer lists up to three cases, ranked by absolute
-change in loss or flow and then in weight. Use `--json` for all cases.
-Sample weights are fractions of the draws in each run. A change in the
-observed frequencies alone cannot establish that the failure law changed.
+line to that trunk still allows comparison. A change to what fails together
+with a failed element also prevents subtraction: through domains, chains of
+segments, or a conduit whose carriers have all failed. Only equipment present
+in both runs counts, so a new line in a domain of all lines still allows
+comparison. A new carrier in a conduit allows it if the failure study fails
+one element at a time and nothing else fails in the run. Otherwise the
+carriers beside it could fail together and take down the conduit in only one
+of the runs. Changes to the sets that a policy names, or an element that moves
+from one set to another, are changes to its law. Check the warnings for
+changes in the failure population, weights, `time_to_failure` or
+`time_to_repair`. The random process settings matter even when no failure
+occurred. Each answer lists up to three cases, ranked by absolute change in
+loss or flow and then in weight. Use `--json` for all cases. Sample weights
+are fractions of the draws in each run. A change in the observed frequencies
+alone cannot establish that the failure law changed.
 
 Read the law, seed and draw count alongside the answers. Under
 `weight_by: capacity`, expanding a link can increase how often it fails in

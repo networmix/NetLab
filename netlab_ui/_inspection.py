@@ -353,8 +353,6 @@ def _screen(operation: str, values: tuple) -> dict:
         raise WorkspaceError(str(error), code="mixed_records", status=409) from error
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
-    except TypeError as error:
-        raise WorkspaceError("Invalid screen selection.") from error
 
 
 def _send_result(
@@ -391,8 +389,10 @@ def _send_result(
         ]
     except RecursionError:
         failure = ["The document is nested too deeply.", "invalid", [], 400]
-    except Exception:
-        failure = ["The checked view could not be prepared.", "failed", [], 500]
+    except Exception as error:
+        name = type(error).__name__
+        message = f"The view could not be prepared: internal error {name}."
+        failure = [message, "failed", [], 500]
     else:
         if limit is None or len(encoded) <= limit:
             send.send_bytes(encoded)

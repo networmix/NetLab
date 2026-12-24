@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 from fractions import Fraction
 
@@ -24,7 +25,8 @@ class _Read:
         inventory = _diff_answers._failure_inputs(model, "placed", "cut", details)
         details |= {"goal": None, "failure_law": _diff_answers._law(model, "cut")}
         self.answer = {"details": details, "units": "Gb/s", "inventory": inventory}
-        self.law = read_law(model, "cut")
+        # A saved summary keeps the law as JSON.
+        self.law = json.loads(json.dumps(read_law(model, "cut")))
         cases = netlab_model.ask(model, "placed").studies[0].cases
         names = model.links.addresses
         self.causes, self.outcomes = {}, {}
