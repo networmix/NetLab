@@ -43,7 +43,7 @@ def test_invalid_output_paths_are_refused_before_any_row_publishes(tmp_path):
         bad = replace(_job(tmp_path, "bad", names="healthy"), output=target)
         for plan in ((bad, good), (good, bad)):
             with pytest.raises(ValueError, match=problem) as caught:
-                run_jobs(plan)
+                run_jobs(plan, overwrite=True)
             assert str(target) in str(caught.value) and str(segment) in str(
                 caught.value
             )
@@ -60,7 +60,7 @@ def test_output_can_use_a_parent_directory_symlink(tmp_path):
     link.symlink_to(actual, target_is_directory=True)
     row = _job(link, "variant.json", names="healthy")
 
-    record = run_jobs([row])[row.row]
+    record = run_jobs([row], overwrite=True)[row.row]
     assert _amounts(record, "healthy") == [10]
     assert _amounts(read_run(actual / row.output.name), "healthy") == [10]
     assert link.is_symlink()
@@ -82,7 +82,7 @@ def test_parent_directory_symlink_does_not_hide_output_alias(tmp_path, existing)
         with pytest.raises(
             ValueError, match="Output overlaps an input or another output"
         ) as caught:
-            run_jobs(plan)
+            run_jobs(plan, overwrite=True)
         assert str(plain.output) in str(caught.value)
         assert str(alias.output) in str(caught.value)
         if existing:
@@ -104,13 +104,13 @@ def test_parent_directory_symlink_and_hard_link_do_not_hide_input_alias(tmp_path
     with pytest.raises(
         ValueError, match="Output overlaps an input or another output"
     ) as caught:
-        run_jobs([row])
+        run_jobs([row], overwrite=True)
     assert str(row.output) in str(caught.value) and str(source) in str(caught.value)
     assert source.read_bytes() == original
     hard_link = tmp_path / "model-copy.yaml"
     hard_link.hardlink_to(source)
     with pytest.raises(ValueError, match="Output overlaps an input or another output"):
-        run_jobs([replace(row, output=hard_link)])
+        run_jobs([replace(row, output=hard_link)], overwrite=True)
     assert hard_link.samefile(source) and hard_link.read_bytes() == original
 
 

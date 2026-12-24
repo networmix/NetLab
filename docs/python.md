@@ -271,10 +271,9 @@ an error. Keep a `Run` returned by indexing if you need it after replacing
 the output file.
 
 `run_jobs` and `write_plan` take a keyword-only boolean `overwrite`.
-The default, `True`, atomically replaces an existing eligible
-destination. Pass `overwrite=False` to publish only to unused names.
-For example, use `run_jobs(jobs, overwrite=False)` for a new batch or
-`write_plan(path, batch.study, overwrite=False)` for a new plan.
+The default, `False`, publishes only to unused names. Use a fresh
+directory for each batch. Explicit `overwrite=True` atomically replaces
+an eligible destination and can invalidate an earlier plan's receipts.
 Other values raise `ValueError` before work starts.
 
 With `overwrite=False`, NetLab checks all run output names before

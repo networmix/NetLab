@@ -784,7 +784,7 @@ def test_record_keys_hash_file_contents_and_require_known_package_identity(tmp_p
     run_jobs([job])
     before = json.loads(job.output.read_text())
     source.write_bytes(source.read_bytes() + b"# Same model, different bytes.\n")
-    run_jobs([job])
+    run_jobs([job], overwrite=True)
     after = json.loads(job.output.read_text())
     assert _deliveries(before, "healthy") == _deliveries(after, "healthy") == [10]
     a, b = before["provenance"], after["provenance"]
@@ -826,7 +826,7 @@ def test_reuse_key_rejects_modified_and_partial_records(tmp_path):
     job.output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="Question 'stale': answers "):
         read_run(job.output)
-    refused = run_jobs([replace(job, names="absent")])[job.row]
+    refused = run_jobs([replace(job, names="absent")], overwrite=True)[job.row]
     assert refused.status == "refused" and refused.reuse_key is None
     assert read_run(job.output).status == "refused"
     assert job.output.read_bytes() != previous

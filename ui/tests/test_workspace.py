@@ -1835,3 +1835,31 @@ def test_new_study_file_is_checked_before_it_is_created(tmp_path):
         assert (tmp_path / "new.yaml").read_text() == STUDY
     finally:
         workspace.close()
+
+
+def test_open_cli_results_in_project(tmp_path, monkeypatch):
+    from netlab.cli import main
+
+    source = Path(__file__).resolve().parents[2] / "docs/examples/study/capacity.yaml"
+    monkeypatch.chdir(tmp_path)
+    copyfile(source, "capacity.yaml")
+    main(["check", "capacity.yaml"])
+    assert not Path("results").exists()
+    main(["build", "capacity.yaml"])
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.project_view()
+        for name in ("results", "capacity-1", "capacity.plan.json"):
+            entry = next(item for item in view["files"] if item["name"] == name)
+            view = workspace.open_file({"id": entry["id"]})
+        request = {"selection": {"question": "placed"}}
+        screen = workspace.screen_study(request)
+        if screen["progress"]["running"]:
+            workspace._screen_reader.join(timeout=20)
+            screen = workspace.screen_study(request)
+        assert screen["progress"] == {"ready": 3, "total": 3, "running": False}
+        assert [
+            row["values"]["area"]["value"]["exact"] for row in screen["variants"]
+        ] == ["2/3", "5/6", "1/1"]
+    finally:
+        workspace.close()

@@ -246,7 +246,56 @@ def _save_model(target: _AtomicTarget, run: Run) -> None:
         raise ValueError(f"{target.path}: model not written. {error}") from error
 
 
+def _new_run_directory(source: Path) -> Path:
+    root = Path("results")
+    root.mkdir(exist_ok=True)
+    if root.is_symlink():
+        raise ValueError(f"{root}: choose a real directory with --output-dir")
+    name = source.name if source.is_dir() else source.stem
+    if not name or name == "..":
+        name = source.resolve().name or "root"
+    prefix = f"{name}-"
+    number = 0
+    for entry in root.iterdir():
+        if entry.name.startswith(prefix):
+            suffix = entry.name[len(prefix) :]
+            if suffix.isascii() and suffix.isdecimal():
+                number = max(number, int(suffix))
+    while True:
+        number += 1
+        folder = root / f"{prefix}{number}"
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+
+
 def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
+    created = args.output_dir is None
+    args.output_parent = None
+    if created:
+        args.output_dir = _new_run_directory(args.source)
+        info = args.output_dir.stat()
+        args.output_parent = (info.st_dev, info.st_ino)
+    folder: Path = args.output_dir
+    try:
+        _write(f"Results: {folder}", sys.stderr)
+        return _run_models(args, _machine)
+    finally:
+        if created:
+            # Remove only our own empty directory. Published rows survive a stop.
+            try:
+                info = folder.lstat()
+                if (info.st_dev, info.st_ino) == args.output_parent:
+                    folder.rmdir()
+            except OSError:
+                pass
+        if folder.is_dir():
+            _write(f"Results: {folder}", sys.stderr)
+
+
+def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
     from netlab_model import Refused
 
     from .jobs import ModelJob, _check_paths
@@ -329,6 +378,35 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
         if build and args.save_model is not None
         else None
     )
+    outputs = [*(job.output for job in jobs), *plans]
+    occupied = next((path for path in outputs if os.path.lexists(path)), None)
+    if plans or saved is not None or occupied is not None:
+        from .inputs import _Inputs
+        from .pipeline import _map_recipe_files, builtin_steps
+
+        def remember(_index, _key, value):
+            dependencies.add(Path(value))
+            return value
+
+        steps = builtin_steps()
+        for job in jobs:
+            if not isinstance(job.recipe, Path):
+                _map_recipe_files(job.recipe, steps, remember)
+        advice = "Omit --output-dir or choose another directory."
+        try:
+            _check_paths(
+                dependencies,
+                [*outputs, *([saved.path] if saved else [])],
+                locate_source=_Inputs.from_paths(grants).location
+                if grants is not None
+                else None,
+            )
+        except ValueError as error:
+            if occupied is None:
+                raise
+            raise ValueError(f"{occupied}: {error}. {advice}") from error
+        if occupied is not None:
+            raise ValueError(f"{occupied} already exists. {advice}")
     if seeds:
         try:
             preview(jobs[0])
@@ -350,25 +428,6 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
                 ],
             )
 
-    if plans or saved is not None:
-        from .inputs import _Inputs
-        from .pipeline import _map_recipe_files, builtin_steps
-
-        def remember(_index, _key, value):
-            dependencies.add(Path(value))
-            return value
-
-        steps = builtin_steps()
-        for job in jobs:
-            if not isinstance(job.recipe, Path):
-                _map_recipe_files(job.recipe, steps, remember)
-        _check_paths(
-            dependencies,
-            [*(job.output for job in jobs), *plans, *([saved.path] if saved else [])],
-            locate_source=_Inputs.from_paths(grants).location
-            if grants is not None
-            else None,
-        )
     if not directory or not plans:
         return _run_files(args, _machine, source, jobs, grants, saved)
 
@@ -449,6 +508,7 @@ def _run_files(
             build_timeout=args.deadline,
             inputs=grants,
             on_event=on_event,
+            output_parent=args.output_parent,
         )
     except Refused as error:
         return replace(_file_error(error, source), data=committed())
@@ -472,7 +532,7 @@ def _run_files(
     data: dict[str, Any] = {"rows": rendered}
     if plan is not None:
         plan_path = args.output_dir / f"{source.stem}.plan.json"
-        digest = write_plan(plan_path, plan)
+        digest = write_plan(plan_path, plan, output_parent=args.output_parent)
         data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
     comparison = None
     comparison_issues = []
@@ -872,8 +932,7 @@ def _parser() -> _Parser:
         child.add_argument(
             "--output-dir",
             type=Path,
-            default=Path("."),
-            help="Destination directory (default: current directory)",
+            help="Destination directory (default: new results/NAME-N)",
         )
         child.add_argument(
             "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"

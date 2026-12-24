@@ -47,7 +47,7 @@ def test_case_aliases_do_not_overwrite_inputs_or_missing_outputs(tmp_path):
             ((replace(a, model=authored, output=upper),), (authored, upper)),
         ):
             with pytest.raises(ValueError) as error:
-                run_jobs(rows, processes=2)
+                run_jobs(rows, processes=2, overwrite=True)
             assert all(str(path) in str(error.value) for path in names)
             assert authored.read_bytes() == DIAMOND.read_bytes()
             assert not output.exists()
@@ -81,7 +81,7 @@ def test_a_recipe_file_is_an_input_of_the_entire_plan(tmp_path):
     for output, other in ((ready, build), (build, ready)):
         rows = (replace(output, output=data), other)
         with pytest.raises(ValueError) as error:
-            run_jobs(rows, steps=steps, processes=2)
+            run_jobs(rows, steps=steps, processes=2, overwrite=True)
         assert str(error.value).count(str(data)) == 2
         assert data.read_bytes() == b"7\n"
         assert not output.output.exists() and not other.output.exists()
@@ -108,7 +108,9 @@ def test_effective_plan_keeps_ordered_builder_inputs_and_detaches_them(tmp_path)
         prior = protected.read_bytes()
         neighbor = _row(tmp_path, "plain", workers=1)
         with pytest.raises(ValueError, match="Output overlaps"):
-            run_jobs([job, replace(neighbor, output=protected)], steps=steps)
+            run_jobs(
+                [job, replace(neighbor, output=protected)], steps=steps, overwrite=True
+            )
         assert protected.read_bytes() == prior
         assert not job.output.exists() and not calls.exists()
 
@@ -263,7 +265,7 @@ def test_inconsistent_build_trace_cannot_publish(tmp_path, monkeypatch, part, me
     original = job.output.read_bytes()
     monkeypatch.setattr(pipeline, "_build_document", partial(_corrupt_build, part=part))
     with pytest.raises(ValueError, match=message):
-        run_jobs([job], steps=steps)
+        run_jobs([job], steps=steps, overwrite=True)
     assert job.output.read_bytes() == original
     assert list(tmp_path.iterdir()) == [job.output]
 
@@ -314,7 +316,7 @@ def test_malformed_worker_result_preserves_previous_row(tmp_path, monkeypatch, r
     previous = job.output.read_bytes()
     monkeypatch.setattr(jobs, "_run_job", _damaged_solve)
     with pytest.raises(ValueError, match="duration"):
-        run_jobs([job], steps=steps)
+        run_jobs([job], steps=steps, overwrite=True)
     assert job.output.read_bytes() == previous
     assert _amounts(read_run(job.output), "healthy") == [10]
     assert list(tmp_path.iterdir()) == [job.output]
@@ -355,6 +357,7 @@ def test_build_limit_runs_in_its_own_process_without_holding_ready_rows(tmp_path
         (replace(slow, recipe=({"identity": {}},)),),
         steps={"identity": Step(_identity)},
         build_timeout=5,
+        overwrite=True,
     )["slow"]
     assert _amounts(okay, "healthy") == [10]
     assert 0 <= okay.build["duration"] <= 5 and 0 <= okay.duration <= 5
@@ -601,7 +604,7 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
     sys.settrace(at_creation)
     try:
         with pytest.raises(KeyboardInterrupt):
-            run_jobs((job,))
+            run_jobs((job,), overwrite=True)
     finally:
         sys.settrace(previous_trace)
     assert list(tmp_path.iterdir()) == [job.output]
@@ -632,7 +635,7 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
 
     monkeypatch.setattr(Path, "open", open_path)
     with pytest.raises(KeyboardInterrupt):
-        run_jobs((job,))
+        run_jobs((job,), overwrite=True)
     assert list(tmp_path.iterdir()) == [job.output]
     assert job.output.read_bytes() == original
     assert _amounts(prior, "healthy") == [10]
@@ -675,7 +678,7 @@ def test_worker_evidence_cannot_replace_the_previous_record(
 
     monkeypatch.setattr(jobs, "_run_job", solve)
     with pytest.raises(ValueError, match=message):
-        run_jobs([job])
+        run_jobs([job], overwrite=True)
     assert job.output.read_bytes() == previous
 
 
@@ -701,7 +704,9 @@ def test_temporary_run_changed_after_writing_cannot_replace_previous_bytes(
     monkeypatch.setattr(_AtomicTarget, "open", open_and_change)
     directory = tmp_path.stat()
     with pytest.raises(OSError, match="Temporary output changed"):
-        run_jobs([job], output_parent=(directory.st_dev, directory.st_ino))
+        run_jobs(
+            [job], output_parent=(directory.st_dev, directory.st_ino), overwrite=True
+        )
     assert job.output.read_bytes() == previous
     assert set(tmp_path.iterdir()) == {job.output}
 
@@ -763,7 +768,7 @@ def test_study_plan_does_not_take_model_from_solver_result(tmp_path, monkeypatch
 
     monkeypatch.setattr(jobs, "_run_job", _solve_other_model)
     with pytest.raises(ValueError, match="independently prepared model"):
-        run_jobs([job, sibling], report=report)
+        run_jobs([job, sibling], report=report, overwrite=True)
     assert job.output.read_bytes() == original
 
 

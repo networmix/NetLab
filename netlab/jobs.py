@@ -2126,7 +2126,7 @@ def run_jobs(
     inputs: Collection[Path] | Mapping[Path, str] | None = None,
     output_parent: _OutputParent | None = None,
     input_max_bytes: int | None = None,
-    overwrite: bool = True,
+    overwrite: bool = False,
 ) -> Batch:
     """Run independent rows and publish each finalized row atomically.
 
@@ -2136,7 +2136,7 @@ def run_jobs(
     and raises concurrent.futures.CancelledError if any rows remain unpublished.
     When supplied, output_parent pins every destination's immediate directory
     to the caller's selected (device, inode). input_max_bytes bounds each
-    authorized source read. With overwrite=False every destination must be
+    authorized source read. By default every destination must be
     absent, and publication fails if another writer occupies it before commit.
     A picklable project_run callable can extract a small projection from the
     checked Run. The published event carries that projection and the exact

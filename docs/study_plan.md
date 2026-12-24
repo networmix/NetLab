@@ -24,8 +24,8 @@ unestablished.
    every published run and the original source files. A cancelled batch
    with unpublished rows does not produce a complete plan.
 
-Use `write_plan("study/plan.json", batch.study, overwrite=False)` to
-require an unused plan name. This protects the saved destination. The
+Both publication calls require unused names by default. Explicit
+`overwrite=True` can invalidate receipts in an earlier plan. The
 [independent digest and input grants](#compare-after-restart) still
 govern comparison.
 

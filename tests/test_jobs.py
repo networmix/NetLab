@@ -235,7 +235,7 @@ def test_retry_replaces_only_the_late_row(tmp_path, monkeypatch):
     assert records["late"].status == "timeout"
     before = [(job.output.read_bytes(), job.output.stat().st_ino) for job in good]
 
-    retried = run_jobs((replace(late, timeout=30),))
+    retried = run_jobs((replace(late, timeout=30),), overwrite=True)
     assert tuple(retried) == ("late",)
     assert retried["late"].timeout == 30
     # Both before and after the cut, the surviving path can carry the full 10.
@@ -454,10 +454,10 @@ def test_atomic_replace_preserves_previous_row_on_writer_failure(tmp_path, monke
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", fail_replace)
         with pytest.raises(OSError, match="injected replace failure"):
-            run_jobs((replacement,))
+            run_jobs((replacement,), overwrite=True)
     assert job.output.read_bytes() == before
     assert list(tmp_path.iterdir()) == [job.output]
-    new = run_jobs((replacement,))["fit"]
+    new = run_jobs((replacement,), overwrite=True)["fit"]
     assert _amounts(new, "stale") == [10, 5]
     assert _amounts(read_run(job.output), "stale") == [10, 5]
 
@@ -474,7 +474,7 @@ def test_compact_writer_rejects_nonfinite_values_without_replacing(tmp_path):
     assert job.output.read_bytes() == before
     assert list(tmp_path.iterdir()) == [job.output]
     # A legitimate refusal still replaces a completed row.
-    refusal = run_jobs([replace(job, workers=0)])[job.row]
+    refusal = run_jobs([replace(job, workers=0)], overwrite=True)[job.row]
     assert refusal.status == "refused" and not tuple(refusal)
     assert refusal.reuse_key is None
     assert read_run(job.output).issues == refusal.issues
@@ -503,7 +503,7 @@ def test_pricing_reports_exact_installed_totals_and_identity(tmp_path):
     assert run_jobs([job])[job.row].status == "completed"
     plain = _read(job.output)
     priced_job = replace(job, price_equipment=True)
-    assert run_jobs([priced_job])[job.row].status == "completed"
+    assert run_jobs([priced_job], overwrite=True)[job.row].status == "completed"
     priced = _read(job.output)
     source.unlink()
     assert read_run(job.output).status == "completed"
@@ -1092,12 +1092,12 @@ def test_invalid_batch_cannot_overwrite_model_or_another_output(tmp_path):
     competing = replace(_job(tmp_path, "second"), output=valid.output)
     for conflict in (competing, replace(competing, output=source)):
         with pytest.raises(ValueError, match="Output overlaps"):
-            run_jobs((valid, conflict))
+            run_jobs((valid, conflict), overwrite=True)
     with pytest.raises(ValueError, match="steps must map nonempty names"):
         run_jobs([valid], steps={"bad": object()})
     for timeout in (0, -1, float("inf"), float("nan")):
         rejected = replace(_job(tmp_path, "rejected"), timeout=timeout)
-        record = run_jobs((rejected,))["rejected"]
+        record = run_jobs((rejected,), overwrite=True)["rejected"]
         assert record.status == "refused"
         assert "finite positive timeout" in record.issues[0]["message"]
     assert source.read_bytes() == DIAMOND.read_bytes()

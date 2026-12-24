@@ -259,9 +259,15 @@ def test_local_plan_reruns_only_rows_with_reproducible_models(tmp_path):
     )
     assert changed_settings["file"].status == "refused"
     source.write_bytes(source.read_bytes().replace(b"rate: 10", b"rate: 9"))
-    assert "inputs have changed" in run_jobs(rows[:1])["file"].issues[0]["message"]
+    assert (
+        "inputs have changed"
+        in run_jobs(rows[:1], overwrite=True)["file"].issues[0]["message"]
+    )
     source.unlink()
-    assert "cannot read document" in run_jobs(rows[:1])["file"].issues[0]["message"]
+    assert (
+        "cannot read document"
+        in run_jobs(rows[:1], overwrite=True)["file"].issues[0]["message"]
+    )
 
 
 def test_named_model_is_checked_against_source_even_with_matching_plan_and_record(
@@ -744,7 +750,7 @@ def test_plan_output_parent_authority_at_commit(study, tmp_path, monkeypatch):
 
     monkeypatch.setattr(plan_module, "_check_paths", swap_at_final_overlap_check)
     with pytest.raises((ValueError, OSError), match="parent|directory"):
-        write_plan(target, batch.study, output_parent=identity)
+        write_plan(target, batch.study, output_parent=identity, overwrite=True)
     assert checks == 2
     assert not target.exists()
     assert set(evacuated.iterdir()) == {evacuated / target.name}
@@ -801,13 +807,13 @@ def test_atomic_plan_keeps_previous_bytes_on_replace_error(study, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", fail)
         with pytest.raises(OSError, match="replacement failed"):
-            write_plan(target, batch.study)
+            write_plan(target, batch.study, overwrite=True)
     assert target.read_bytes() == old
     assert set(target.parent.iterdir()) == before
     for path in (jobs[0].model, jobs[0].output):
         old = path.read_bytes()
         with pytest.raises(ValueError, match="overlap"):
-            write_plan(path, batch.study)
+            write_plan(path, batch.study, overwrite=True)
         assert path.read_bytes() == old
 
 
@@ -816,7 +822,7 @@ def test_create_only_plan_leaves_existing_plan_and_runs_untouched(study, tmp_pat
     run_bytes = {job.output: job.output.read_bytes() for job in jobs}
     prior = target.read_bytes()
     with pytest.raises(FileExistsError):
-        write_plan(target, batch.study, overwrite=False)
+        write_plan(target, batch.study)
     assert target.read_bytes() == prior
 
     new = tmp_path / "new.json"
@@ -827,7 +833,7 @@ def test_create_only_plan_leaves_existing_plan_and_runs_untouched(study, tmp_pat
     assert {output: output.read_bytes() for output in run_bytes} == run_bytes
 
     new.write_bytes(b"old plan")
-    assert write_plan(new, batch.study, output_parent=parent) == digest
+    assert write_plan(new, batch.study, output_parent=parent, overwrite=True) == digest
     assert new.read_bytes() == prior
 
 
@@ -1069,6 +1075,7 @@ def test_generated_plan_keeps_start_and_step_inputs(tmp_path):
             )
         },
         inputs=grants,
+        overwrite=True,
     )
     assert all(
         run.status == "refused"

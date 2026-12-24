@@ -402,7 +402,7 @@ def test_cancellation_after_writer_closes_preserves_previous_record(
     monkeypatch.setattr(Path, "open", open_path)
     updated = replace(job, names="stale")
     with pytest.raises(CancelledError):
-        run_jobs([updated], cancel=cancel, on_event=events.append)
+        run_jobs([updated], cancel=cancel, on_event=events.append, overwrite=True)
     assert events == [
         JobEvent("queued", "a", None, None),
         *_events("a"),
@@ -473,7 +473,7 @@ def test_seeded_alias_is_rejected_before_publication(tmp_path):
     b = ModelJob("seed4", source, target, time_seed=4)
     events = []
     with pytest.raises(ValueError, match="overlap"):
-        run_jobs([a, b], on_event=events.append)
+        run_jobs([a, b], on_event=events.append, overwrite=True)
     assert events == []
     assert target.read_bytes() == old
     assert source.is_symlink() and source.read_bytes() == old
@@ -534,7 +534,10 @@ def test_restricted_run_rechecks_source_revision_before_commit(tmp_path):
 
     with pytest.raises(ValueError, match="changed"):
         run_jobs(
-            [replace(job, names="stale")], inputs=inputs, on_event=edit_after_solve
+            [replace(job, names="stale")],
+            inputs=inputs,
+            on_event=edit_after_solve,
+            overwrite=True,
         )
     assert job.output.read_bytes() == prior
     assert set(tmp_path.iterdir()) == {job.output, source}
@@ -781,7 +784,10 @@ def test_pinned_output_parent_runs_and_rechecks_after_solve(tmp_path):
 
     with pytest.raises(OSError, match="Output directory changed"):
         run_jobs(
-            [replace(job, names="stale")], output_parent=parent, on_event=substitute
+            [replace(job, names="stale")],
+            output_parent=parent,
+            on_event=substitute,
+            overwrite=True,
         )
     assert job.output.read_bytes() == b"other directory"
     assert (original / job.output.name).read_bytes() == old
@@ -807,7 +813,9 @@ def test_restricted_run_forwards_the_source_read_limit(tmp_path):
         JobEvent("queued", job.row, None, None),
         JobEvent("published", job.row, None, "refused"),
     ]
-    accepted = run_jobs([job], inputs=inputs, input_max_bytes=len(authored))
+    accepted = run_jobs(
+        [job], inputs=inputs, input_max_bytes=len(authored), overwrite=True
+    )
     assert accepted[job.row].status == "completed"
 
 
@@ -847,7 +855,7 @@ def test_existing_output_cannot_be_an_ancestor_of_a_declared_input(tmp_path):
     job = replace(_job(tmp_path), model=source, output=output)
     events = []
     with pytest.raises(ValueError, match="Output overlaps"):
-        run_jobs([job], on_event=events.append)
+        run_jobs([job], on_event=events.append, overwrite=True)
     assert events == []
     assert output.read_bytes() == b"previous record"
 
@@ -861,18 +869,18 @@ def test_overwrite_requires_a_boolean(tmp_path, overwrite):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_create_only_rejects_an_occupied_target_and_keeps_default_replace(tmp_path):
+def test_create_only_rejects_an_occupied_target_and_allows_explicit_replace(tmp_path):
     a, b = _job(tmp_path), _job(tmp_path, "b")
     b.output.write_bytes(b"occupied")
     events = []
     with pytest.raises(FileExistsError, match=b.output.name):
-        run_jobs([a, b], overwrite=False, on_event=events.append)
+        run_jobs([a, b], on_event=events.append)
     assert not a.output.exists()
     assert b.output.read_bytes() == b"occupied"
     assert events == []
 
-    original = run_jobs([b])["b"]
-    updated = run_jobs([replace(b, names="cut")])["b"]
+    original = run_jobs([b], overwrite=True)["b"]
+    updated = run_jobs([replace(b, names="cut")], overwrite=True)["b"]
     assert original.content_sha256 != updated.content_sha256
     assert read_run(b.output).content_sha256 == updated.content_sha256
 
@@ -992,7 +1000,12 @@ def test_late_source_access_failure_preserves_committed_row_and_old_destination(
             source.symlink_to(a.model)
 
     with pytest.raises(PublicationError, match="regular file|symbolic"):
-        run_jobs([a, replace(b, names="cut")], inputs=inputs, on_event=substitute)
+        run_jobs(
+            [a, replace(b, names="cut")],
+            inputs=inputs,
+            on_event=substitute,
+            overwrite=True,
+        )
     assert b.output.read_bytes() == old
     published = [event for event in events if event.kind == "published"]
     assert published == [JobEvent("published", a.row, None, "completed")]
@@ -1019,7 +1032,7 @@ def test_late_output_backup_is_a_publication_error_and_retains_committed_rows(tm
 
     update = replace(b, names="cut")
     with pytest.raises(PublicationError, match="regular file without aliases"):
-        run_jobs([a, update], inputs=inputs, on_event=make_backup)
+        run_jobs([a, update], inputs=inputs, on_event=make_backup, overwrite=True)
 
     published = [event for event in events if event.kind == "published"]
     assert published == [JobEvent("published", a.row, None, "completed")]
@@ -1031,12 +1044,12 @@ def test_late_output_backup_is_a_publication_error_and_retains_committed_rows(tm
 
     early = []
     with pytest.raises(ValueError, match="regular file without aliases") as caught:
-        run_jobs([update], inputs=inputs, on_event=early.append)
+        run_jobs([update], inputs=inputs, on_event=early.append, overwrite=True)
     assert type(caught.value) is ValueError
     assert not early and b.output.read_bytes() == original
 
     backup.unlink()
-    replacement = run_jobs([update], inputs=inputs)["b"]
+    replacement = run_jobs([update], inputs=inputs, overwrite=True)["b"]
     assert replacement.content_sha256 != old.content_sha256
     assert read_run(b.output).content_sha256 == replacement.content_sha256
 

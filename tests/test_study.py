@@ -681,7 +681,7 @@ def test_comparison_requires_record_coordinates_and_reading_settings(tmp_path):
             output=tmp_path / "changed-settings.json",
             outputs=Outputs(**{**variant.outputs, **flags}),
         )
-        changed = run_jobs([changed_job])["11"]
+        changed = run_jobs([changed_job], overwrite=True)["11"]
         assert changed.status == "completed", changed.issues
         with pytest.raises(ValueError, match="'11' was run with other settings"):
             netlab.compare(rows, {**records, "11": changed}, report=report)
@@ -2379,7 +2379,9 @@ def test_recipe_comparison_binds_start_prefix_and_actual_file_reads(tmp_path):
     assert netlab.compare([base, *matching.plan], {**batch, **matching}, report=named)[
         "pairs"
     ] == (("base", "other"),)
-    duplicate = run_jobs([replace(same, recipe=recipe(10) * 2)], steps={"wan": set_wan})
+    duplicate = run_jobs(
+        [replace(same, recipe=recipe(10) * 2)], steps={"wan": set_wan}, overwrite=True
+    )
     with pytest.raises(ValueError, match="exactly one build step named 'wan'"):
         netlab.compare([base, *duplicate.plan], {**batch, **duplicate}, report=named)
 
@@ -2476,12 +2478,20 @@ def test_study_checks_shared_boundary_before_events_or_publication(tmp_path, kin
     events = []
     set_wan = tg.Step(_wan_capacity, files=("marker",), writes=("network.links",))
     with pytest.raises(ValueError, match=error):
-        run_jobs(rows, steps={"wan": set_wan}, report=report, on_event=events.append)
+        run_jobs(
+            rows,
+            steps={"wan": set_wan},
+            report=report,
+            on_event=events.append,
+            overwrite=True,
+        )
     assert events == []
     assert [row.output.read_bytes() for row in rows] == [b"previous publication\n"] * 2
     if kind == "mixed":
         refused = replace(rows[1], workers=0)
-        batch = run_jobs([rows[0], refused], steps={"wan": set_wan}, report=report)
+        batch = run_jobs(
+            [rows[0], refused], steps={"wan": set_wan}, report=report, overwrite=True
+        )
         assert [run.status for run in batch.values()] == ["completed", "refused"]
         result = netlab.compare(batch.study, batch)
         assert result["pairs"] == (("0", "1"),)
@@ -2550,12 +2560,16 @@ def test_study_checks_one_shared_boundary_across_all_pairs(
     steps = {"identity": tg.Step(_identity)}
     if error is not None:
         with pytest.raises(ValueError, match=error):
-            run_jobs(rows, steps=steps, report=report, on_event=events.append)
+            run_jobs(
+                rows, steps=steps, report=report, on_event=events.append, overwrite=True
+            )
         assert events == []
         assert [row.output.read_bytes() for row in rows] == [previous] * 4
         return
 
-    batch = run_jobs(rows, steps=steps, report=report, on_event=events.append)
+    batch = run_jobs(
+        rows, steps=steps, report=report, on_event=events.append, overwrite=True
+    )
     path = tmp_path / "plan.json"
     digest = netlab.write_plan(path, batch.study)
     plan = netlab.read_plan(path, expected_sha256=digest)

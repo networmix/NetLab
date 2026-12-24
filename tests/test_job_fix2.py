@@ -39,7 +39,7 @@ def test_file_and_required_output_directory_conflict_before_either_publication(
             parent.output.write_bytes(b"prior contents")
         for plan in ((parent, child), (child, parent)):
             with pytest.raises(ValueError) as error:
-                run_jobs(plan)
+                run_jobs(plan, overwrite=True)
             assert all(str(job.output) in str(error.value) for job in plan)
             assert list(folder.iterdir()) == ([parent.output] if existing else [])
             if existing:
@@ -156,7 +156,7 @@ def test_build_rejects_an_edited_source_and_maps_refusals_from_each_revision(tmp
             {"append": {}},
         )
         with pytest.raises(ValueError, match="changed since preparation"):
-            run_jobs((replace(job, recipe=recipe),), steps=steps)
+            run_jobs((replace(job, recipe=recipe),), steps=steps, overwrite=True)
     finally:
         edit.join(25)
     assert edited.exists()
@@ -203,7 +203,7 @@ def test_atomic_publication_accepts_a_long_final_name(tmp_path):
     name = "r" * (allowed - 5)
     job = replace(_job(tmp_path, "long-name", names="stale"), output=tmp_path / name)
     job.output.write_bytes(b"previous contents")
-    result = run_jobs((job,))[job.row]
+    result = run_jobs((job,), overwrite=True)[job.row]
     assert _amounts(result, "stale") == [10, 5]
     assert _amounts(read_run(job.output), "stale") == [10, 5]
     assert list(tmp_path.iterdir()) == [job.output]

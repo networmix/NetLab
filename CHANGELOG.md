@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Each `netlab run` or `netlab build` saves a new directory under `results/`.
+  Explicit `--output-dir` writes directly there and refuses occupied record or
+  plan names before solving. In Python, `run_jobs` and `write_plan` now require
+  an explicit `overwrite=True` to replace files.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
