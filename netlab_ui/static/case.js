@@ -253,7 +253,7 @@ export function mount(outlet, context) {
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       undrawnText(view)].filter(Boolean);
     const { source, reason, message, table_query: rows, steps } = facts.loads;
-    const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link:", ...steps.map((text, i) => element("span", {},
+    const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link, all domains and meshes added:", ...steps.map((text, i) => element("span", {},
       svgElement("svg", { class: "net-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
         svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 4 }))), text)))] : [];
     const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");

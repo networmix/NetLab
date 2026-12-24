@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
-from typing import cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from ._case_time import static_case
 from ._screen_data import (
@@ -29,8 +29,13 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
 from ._view_moment import steps
-from .results import Outcome, Quantity, Run, TimeRun
+from .results import Outcome, Quantity, Run, TimeRun, _capacities
 from .views import RunExplorer, _number, _unit_text
+
+if TYPE_CHECKING:
+    from netlab_model import Model
+
+    from .results import Case
 
 
 def _traffic_text(amount: Fraction) -> str:
@@ -732,7 +737,9 @@ def record_case_view(
                 **_map_loads(
                     explorer,
                     map_view,
-                    _case_readings(measured, outcome.cases[offset].capacities),
+                    _case_readings(
+                        measured, outcome.cases[offset], Fraction(answer["q"])
+                    ),
                     measured["unit"],
                 ),
             }
@@ -764,7 +771,8 @@ def record_case_view(
         ):
             map_view["text"][1] += " · Forwarding updates by router were not recorded"
         if chosen.loads.status == "observed":
-            readings = _interval_readings(chosen, start, stop)
+            assert run.model is not None and outcome.q is not None
+            readings = _interval_readings(run.model, outcome.q, chosen, start, stop)
             response["loads"] = {
                 "source": "recorded",
                 **_map_loads(explorer, map_view, readings, chosen.rate_unit),
@@ -926,42 +934,75 @@ _LOAD_STEPS = ("under 25%", "25–50%", "50–75%", "75–100%", "full")
 _Direction = tuple[str, str, str | None]
 
 
-def _case_readings(
-    measured: Object, capacities: Mapping[_Direction, Quantity]
+class _Reading(NamedTuple):
+    """The load of a direction, the capacity open to it and the physical one."""
+
+    load: Fraction
+    capacity: Fraction
+    physical: Fraction
+
+    @property
+    def filled(self) -> Fraction:
+        """The share of the capacity in use, below any share if none is open."""
+        return self.load / self.capacity if self.capacity else Fraction(-1)
+
+
+def _open_and_physical(
+    model: Model, held: Mapping[str, Any], q: Fraction, unit: str
 ) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    """What a state leaves to traffic, and what its live circuits could carry.
+
+    They differ where a hard drain or a drop closes a direction that still works.
+    """
+    nothing = {"nodes": (), "links": (), "edges": ()}
+    left = _capacities(model, held, q, unit)
+    working = {**held, "drop": nothing, "drained": {"hard": nothing}}
+    closed = any(held["drop"].values()) or any(held["drained"]["hard"].values())
+    physical = _capacities(model, working, q, unit) if closed else left
+    return {key: (left[key].amount, physical[key].amount) for key in left}
+
+
+def _case_readings(
+    measured: Object, case: Case, q: Fraction
+) -> dict[_Direction, _Reading]:
     """The load of each direction over all scopes, and the capacity left to it."""
     loads: dict[_Direction, Fraction] = defaultdict(Fraction)
     for row in load_readings({"selected_loads": measured["scopes"]}):
         loads[row["link"], row["from"], row["to"]] += Fraction(row["load"])
-    return {key: (load, capacities[key].amount) for key, load in loads.items()}
+    held = {name: getattr(case, name) for name in ("down", "drop", "circuits")}
+    left = _open_and_physical(
+        case.model, {**held, "drained": case.drained}, q, case.rate_unit
+    )
+    return {key: _Reading(load, *left[key]) for key, load in loads.items()}
 
 
 def _interval_readings(
-    run: TimeRun, start: Fraction, stop: Fraction
-) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    model: Model, q: Fraction, run: TimeRun, start: Fraction, stop: Fraction
+) -> dict[_Direction, _Reading]:
     """The load and capacity of each direction where it is fullest in an interval."""
-    readings = {}
-    for key, periods in run.loads.directions.items():
-        held = [
-            (row.value.amount, row.capacity.amount)
-            for row in periods
-            if row.interval[0].amount < stop and start < row.interval[1].amount
-        ]
-        if held:
-            readings[key] = max(held, key=_filled)
+    states = steps(run)
+    ends = [*(state.start for state in states[1:]), stop]
+    readings: dict[_Direction, _Reading] = {}
+    for state, end in zip(states, ends, strict=True):
+        first, last = max(start, state.start), min(stop, end)
+        if first >= last:
+            continue
+        left = _open_and_physical(model, state.consequences, q, run.rate_unit)
+        for key, periods in run.loads.directions.items():
+            amounts = left.get(key) or left[key[0], key[1], None]
+            for row in periods:
+                if row.interval[0].amount < last and first < row.interval[1].amount:
+                    reading = _Reading(row.value.amount, *amounts)
+                    held = readings.get(key)
+                    if held is None or reading.filled > held.filled:
+                        readings[key] = reading
     return readings
-
-
-def _filled(reading: tuple[Fraction, Fraction]) -> Fraction:
-    """The share of its capacity that a load fills, below any share if none is left."""
-    load, capacity = reading
-    return load / capacity if capacity else Fraction(-1)
 
 
 def _map_loads(
     explorer: RunExplorer,
     view: Object,
-    readings: Mapping[_Direction, tuple[Fraction, Fraction]],
+    readings: Mapping[_Direction, _Reading],
     unit: str,
 ) -> Object:
     """Give each line, route and inner bundle the load of its fullest direction."""
@@ -976,13 +1017,14 @@ def _map_loads(
                 reading = readings.get(key, readings.get((*key[:2], None)))
                 if reading is None or side.capacity.unit != unit:
                     continue
-                found.append((_filled(reading), *reading, key, side.capacity.amount))
+                found.append((reading.filled, *reading, key, side.capacity.amount))
         if not found:
             return None
-        share, load, capacity, direction, configured = max(found)
+        share, load, capacity, physical, direction, configured = max(found)
         return dict(
             load=_quantity(load, unit),
             capacity=_quantity(capacity, unit),
+            physical=_quantity(physical, unit),
             configured=_quantity(configured, unit),
             **(
                 dict(utilization=_quantity(share), step=min(int(4 * share), 4))

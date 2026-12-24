@@ -138,6 +138,7 @@ def test_every_view_gives_the_share_that_broke_the_bound(tmp_path, capsys):
         {
             "load": _rate(20),
             "capacity": _rate(20),
+            "physical": _rate(20),
             "configured": _rate(41),
             "utilization": {"exact": "1/1", "approx": 1.0, "unit": None},
             "step": 4,
@@ -260,3 +261,92 @@ def test_a_run_in_time_shows_the_same_share(tmp_path):
     assert lines[Fraction(0)] == static[0]
     assert lines[Fraction(1)] == static[1]
     assert lines[Fraction(3)] == static[0]
+
+
+def _timed(model, outages, **question):
+    for node in model["network"]["nodes"].values():
+        node.update(detection_time=0, fib_update_time=0)
+    model["domains"]["net"].update(spf_delay=0)
+    model["domains"]["net"]["forwarding"]["admission"] = "none"
+    model["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "d",
+        "horizon": 6,
+        "outages": outages,
+        **question,
+    }
+    return model
+
+
+def _moments(record):
+    count = len(_screen(record, "timed", run_index=0)["timeline"]["intervals"])
+    found = {}
+    for interval in range(count):
+        view = _screen(record, "timed", run_index=0, interval=interval)
+        start = Fraction(view["timeline"]["intervals"][interval]["start"]["exact"])
+        found[start] = view["loads"]["lines"][0]
+    return found
+
+
+def test_a_hard_drain_closes_a_link_in_time_as_in_a_placement(tmp_path):
+    """The drain holds on [0, 3) and the cut on [1, 4): 17 fits in 20 from 3 s."""
+    pytest.importorskip("netlab_sim")
+    drained = {"maintenance": {"work": {"any": 1}}}
+    model = _timed(_model(), [{"failures": "cut", "start": 1, "end": 4}], **drained)
+    model["demands"]["d"]["rate"] = 17
+    model["domains"]["net"]["drain"] = {"hard": "exclude", "soft": "last_resort"}
+    model["maintenance"] = {
+        "work": {"select": {"links": "m"}, "drain": "hard", "duration": 3}
+    }
+    model["questions"]["fit"].update(drained)
+    record = _publish(
+        tmp_path, model, time_outputs=TimeSelection(delivery=True, loads=True)
+    )
+    fit = record["fit"]
+    (index, case), *_ = (
+        (i, case)
+        for i, case in enumerate(fit.cases)
+        if case.circuits and case.drained["hard"]["links"]
+    )
+    study = next(
+        i for i, item in enumerate(fit.static_studies) if case in item.judged_cases
+    )
+    static = _screen(record, study_index=study, case_index=index - study * 2)
+    (closed,) = static["loads"]["lines"]
+    assert closed["utilization"] is closed["step"] is None
+    assert (closed["capacity"], closed["physical"]) == (_rate(0), _rate(20))
+    lines = _moments(record)
+    assert lines[Fraction(1)] == closed
+    assert lines[Fraction(0)]["utilization"] is None
+    assert lines[Fraction(0)]["physical"] == _rate(41)
+    assert lines[Fraction(3)]["utilization"]["exact"] == "17/20"
+    assert lines[Fraction(4)]["utilization"]["exact"] == "17/41"
+
+
+def test_a_drop_closes_a_direction_in_time_as_in_a_placement(tmp_path):
+    pytest.importorskip("netlab_sim")
+    model = _model()
+    model["failures"]["cut"] = {"links": "m", "effect": "drop"}
+    model = _timed(model, [{"failures": "cut", "start": 1, "end": 4}])
+    record = _publish(
+        tmp_path, model, time_outputs=TimeSelection(delivery=True, loads=True)
+    )
+    (static,) = _screen(record, case_index=1)["loads"]["lines"]
+    assert (static["capacity"], static["physical"]) == (_rate(0), _rate(41))
+    lines = _moments(record)
+    assert lines[Fraction(1)] == static
+    assert lines[Fraction(4)]["utilization"]["exact"] == "20/41"
+
+
+def test_a_share_just_below_one_is_not_full(tmp_path):
+    """Half of 2**55 is 2**54, one unit more than the load."""
+    model = _model(m={"capacity": 2**55, "via": _CARRIERS})
+    model["demands"]["d"]["rate"] = 2**54 - 1
+    record = _publish(tmp_path, model)
+    (line,) = _screen(record, case_index=1)["loads"]["lines"]
+    assert line["utilization"] == {
+        "exact": f"{2**54 - 1}/{2**54}",
+        "approx": 1.0,
+        "unit": None,
+    }
+    assert line["step"] == 3

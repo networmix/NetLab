@@ -206,6 +206,9 @@ direction's periods, which fill the covered window. An observed zero is a
 value. `utilization` divides the traffic by the capacity in force, after
 failures. With zero capacity there is none, and `reason` is
 `zero_capacity`. Full use alone does not show that traffic was lost.
+This is the physical capacity: a hard drain or a drop does not reduce it. The
+Case screen closes such a direction to traffic, as a placement does, and gives
+the physical capacity beside it.
 
 `loop_intervals` lists when the scope lost traffic to a forwarding loop,
 and a reading in such a period has `in_loop`. The mark does not say that

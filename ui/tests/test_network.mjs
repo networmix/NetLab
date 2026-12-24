@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadText, routeText } from "../../netlab_ui/static/network-drawing.js";
+import { distinctTexts, quantityText } from "../../netlab_ui/static/quantity.js";
 import { insetSize, joint, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, standInRows } from "../../netlab_ui/static/network-layout.js";
 
 const still = { x: 0, y: 0, scale: 1 };
@@ -79,9 +80,28 @@ test("a route says what it carries and what of it is down", () => {
 
 test("a load stands beside the capacity left, and beside the whole one if a failure took some", () => {
   const rate = approx => ({ exact: `${approx}/1`, approx, unit: "Gb/s" });
-  const reading = (load, capacity, configured) => ({ load: rate(load), capacity: rate(capacity), configured: rate(configured),
-    utilization: capacity ? { exact: null, approx: load / capacity, unit: null } : null });
+  const reading = (load, capacity, configured, physical = capacity) => ({ load: rate(load), capacity: rate(capacity), physical: rate(physical), configured: rate(configured),
+    utilization: capacity ? { exact: load === capacity ? "1/1" : `${load}/${capacity}`, approx: load / capacity, unit: null } : null });
   assert.equal(loadText(reading(20, 20, 41)), "fullest link: 20 of 20 Gb/s (100%), 41 Gb/s configured");
   assert.equal(loadText(reading(10, 40, 40)), "fullest link: 10 of 40 Gb/s (25.00%)");
   assert.equal(loadText(reading(0, 0, 40)), "link load: unavailable, no capacity left");
+  assert.equal(loadText(reading(0, 0, 41, 20)), "link load: unavailable, closed to traffic, 20 Gb/s physically left");
+  // The two capacities round to one text, so they get the decimals that tell them apart.
+  const near = { ...reading(500, 1000, 1000), configured: { exact: "4001/4", approx: 1000.25, unit: "Gb/s" } };
+  assert.equal(loadText(near), "fullest link: 500 of 1\u202f000 Gb/s (50.00%), 1\u202f000.3 Gb/s configured");
+});
+
+test("a share reads 100% only if its exact fraction is one", () => {
+  const share = (exact, approx) => quantityText({ exact, approx, unit: null }, "percent");
+  const huge = 2n ** 54n;
+  assert.equal(share(`${huge - 1n}/${huge}`, 1), ">99.99%");
+  assert.equal(share(`${huge + 1n}/${huge}`, 1), ">100%");
+  assert.equal(share("1/1", 1), "100%");
+  assert.equal(share("0/1", 0), "0%");
+  assert.equal(share("1/100000", 1e-5), "<0.01%");
+  assert.equal(share("17/20", 0.85), "85.00%");
+  assert.equal(share(null, 0.99999), ">99.99%");
+  const amount = exact => ({ exact: `${exact}/1`, approx: Number(exact), unit: "Gb/s" });
+  assert.deepEqual(distinctTexts(amount(huge), amount(huge + 1n)), ["18\u202f014\u202f398\u202f509\u202f481\u202f984", "18\u202f014\u202f398\u202f509\u202f481\u202f985"]);
+  assert.deepEqual(distinctTexts(amount(5n), amount(5n)), ["5", "5"]);
 });

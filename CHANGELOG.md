@@ -9,7 +9,9 @@
   one. The Case screen, `case_view`, `facts` and `--json inspect` divide by the
   number that `max_utilization` is judged by, so a link that breaks the bound at
   100% no longer reads 50%. The screen adds the configured capacity if it
-  differs. A link without capacity left has no share. Load rows give `capacity`
+  differs. A link without capacity left has no share, and a hard drain or a drop
+  closes its direction in a run in time too. The text reads 100% only if the
+  exact share is one. Load rows give `capacity`
   and `configured`, and their `basis` is `in_force`, as in a run in time. Old
   records give the new numbers too.
 - **Load of several scopes on the Case screen**. The color and the share of a
