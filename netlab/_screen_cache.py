@@ -152,20 +152,20 @@ def write_summary(
     _write(_entry("summary", file_sha256, report), entry)
 
 
-def read_composition(file_sha256: str, receipt: str) -> dict | None:
-    """Return the stored failure populations of a record file."""
-    entry = _read(_entry("composition", file_sha256), file_sha256, receipt)
-    if entry is not None and isinstance(entry.get("population"), dict):
-        return entry["population"]
+def read_part(part: str, file_sha256: str, receipt: str) -> dict | None:
+    """Return a stored part of a record file: its ``composition`` or its ``loads``."""
+    entry = _read(_entry(part, file_sha256), file_sha256, receipt)
+    if entry is not None and isinstance(entry.get(part), dict):
+        return entry[part]
     return None
 
 
-def write_composition(
-    file_sha256: str, receipt: str, population: Mapping[str, Any]
+def write_part(
+    part: str, file_sha256: str, receipt: str, value: Mapping[str, Any]
 ) -> None:
-    """Store the failure populations of a record that was checked in full."""
-    entry = dict(_file_sha256=file_sha256, revision=receipt, population=population)
-    _write(_entry("composition", file_sha256), entry)
+    """Store a part of a record that was read and checked in full."""
+    entry = {"_file_sha256": file_sha256, "revision": receipt, part: value}
+    _write(_entry(part, file_sha256), entry)
 
 
 def prune_summaries() -> None:
@@ -210,47 +210,56 @@ def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:
 
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
     """Summarize a record. Unless its summary is stored, read and check it in full."""
+    from ._screen_loads import recorded_loads
     from .run_record import read_run
     from .views import screen_summary
 
     file = _file(path)
     if file is not None and (stored := read_summary(file[0], report)) is not None:
         return stored
-    summary = screen_summary(read_run(path), report=report)
+    run = read_run(path)
+    summary = screen_summary(run, report=report)
     if file is not None and _file(path) == file:
         summary["_file_sha256"] = file[0]
         write_summary(file[0], report, summary)
+        write_part("loads", file[0], summary["revision"], recorded_loads(run))
     # A first answer goes through the same text as a repeated one.
     return json.loads(_encode(summary))
 
 
-def _stored_population(path: Path, summary: Mapping[str, Any]) -> dict | None:
+def _stored_part(path: Path, part: str, summary: Mapping[str, Any]) -> dict | None:
     file = _file(path)
     if file is None or file[0] != summary.get("_file_sha256"):
         return None
-    return read_composition(file[0], summary["revision"])
+    return read_part(part, file[0], summary["revision"])
 
 
-def _population(path: Path, summary: Mapping[str, Any]) -> dict:
+def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
+    """Read a part of a summarized record: failure populations or link loads."""
+    from ._screen_loads import recorded_loads
     from .run_record import read_run
     from .views import ScreenConflict, failure_population_view
 
-    stored = _stored_population(path, summary)
+    stored = _stored_part(path, part, summary)
     if stored is not None:
         return stored
     file, run = _file(path), read_run(path)
     if run.content_sha256 != summary["revision"]:
         raise ScreenConflict("The selected record changed")
-    population = failure_population_view(run, summary)
+    value = (
+        recorded_loads(run)
+        if part == "loads"
+        else failure_population_view(run, summary)
+    )
     if file is not None and _file(path) == file:
-        write_composition(file[0], summary["revision"], population)
-    return json.loads(_encode(population))
+        write_part(part, file[0], summary["revision"], value)
+    return json.loads(_encode(value))
 
 
 def _each(
-    stored: Callable[[Path, Any], dict | None],
-    read: Callable[[Path, Any], dict],
-    tasks: Sequence[tuple[Path, Any]],
+    stored: Callable[..., dict | None],
+    read: Callable[..., dict],
+    tasks: Sequence[tuple[Any, ...]],
     processes: int,
 ) -> Iterator[dict]:
     """Yield results in order. Extra processes read only what is not stored."""
@@ -273,7 +282,7 @@ def _each(
             queue.submit(read, *task) if result is None else None
             for task, result in zip(tasks, found, strict=True)
         ]
-        for (path, _), result, future in zip(tasks, found, futures, strict=True):
+        for (path, *_), result, future in zip(tasks, found, futures, strict=True):
             if future is not None:
                 try:
                     result = future.result()
@@ -291,9 +300,10 @@ def record_summaries(
     return _each(_stored_summary, _summary, tasks, processes)
 
 
-def record_populations(
-    rows: Mapping[str, tuple[Path, Mapping[str, Any]]], *, processes: int = 1
+def record_parts(
+    part: str, rows: Mapping[str, tuple[Path, Mapping[str, Any]]], *, processes: int = 1
 ) -> dict[str, dict]:
-    """Read failure populations by record revision from paths and summaries."""
-    found = _each(_stored_population, _population, list(rows.values()), processes)
+    """Read one part of several records, given by revision with their summaries."""
+    tasks = [(path, part, summary) for path, summary in rows.values()]
+    found = _each(_stored_part, _part, tasks, processes)
     return dict(zip(rows, found, strict=True))

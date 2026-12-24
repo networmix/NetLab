@@ -119,6 +119,16 @@ def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask
     )
     assert reads == []
 
+    # Reading a record has also stored its link loads.
+    table["table"] = "link_loads"
+    expected = printed(table_view(study, load=load, **table))
+    assert json.loads(expected)["rows"]
+    assert ask("table", paths, table, *options) == expected and reads == []
+    for entry in folder.iterdir():
+        if b'"loads":' in entry.read_bytes()[:400]:
+            entry.unlink()
+    assert ask("table", paths, table, *options) == expected and reads == names
+
     # The size of a failure group in the model needs its records once more.
     (group,) = whole["participants"]["rows"]
     query = group["composition_query"]
@@ -177,7 +187,11 @@ def test_an_unreliable_summary_leads_to_the_record(
 ):
     _, paths = published
     answers = [ask("study", [path]) for path in paths]
-    entry, other = sorted(folder.iterdir())
+    entry, other = (
+        path
+        for path in sorted(folder.iterdir())
+        if b'"observations":' in path.read_bytes()
+    )
     reads.clear()
     change(entry, other)
     assert [ask("study", [path]) for path in paths] == answers

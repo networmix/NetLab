@@ -310,14 +310,14 @@ def _screen(operation: str, values: tuple) -> dict:
     try:
         if operation == "screen_composition":
             artifact, revision, receipt, summary = args
-            cached = screen_cache.read_composition(revision, receipt)
+            cached = screen_cache.read_part("composition", revision, receipt)
             if cached is not None:
                 artifact.check()
                 return cached
             with _record_allocations():
                 run, file_sha256 = checked(artifact, revision, receipt)
                 result = failure_population_view(run, summary)
-            screen_cache.write_composition(file_sha256, receipt, result)
+            screen_cache.write_part("composition", file_sha256, receipt, result)
             return result
         if operation == "screen_summary":
             artifact, revision, receipt, report = args

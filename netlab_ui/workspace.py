@@ -1081,7 +1081,7 @@ class Workspace:
                 if revision not in revisions:
                     continue
                 identity = row["_file_sha256"], revision
-                cached = screen_cache.read_composition(*identity)
+                cached = screen_cache.read_part("composition", *identity)
                 if cached is not None:
                     result[revision] = cached
                     continue

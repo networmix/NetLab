@@ -756,16 +756,18 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
                 raise ScreenConflict("The selected record changed")
         return retained
 
-    def populations(revisions: set[str]) -> dict[str, dict]:
+    def parts(part: str, revisions: set[str]) -> dict[str, dict]:
         rows = {key: row for key, row in records.items() if key in revisions}
-        return screen_cache.record_populations(rows, processes=args.jobs)
+        return screen_cache.record_parts(part, rows, processes=args.jobs)
 
     if args.screen == "study":
+        populations = partial(parts, "composition")
         answer = study_view(study, load=load, populations=populations, **request)
     elif args.screen == "case":
         answer = case_screen_view(study, load=load, **request)
     else:
-        answer = table_view(study, load=load, **request)
+        loads = partial(parts, "loads")
+        answer = table_view(study, load=load, loads=loads, **request)
     if isinstance(answer, str):
         return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
