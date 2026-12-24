@@ -88,7 +88,7 @@ export function mount(outlet, context) {
       const still = known && same({ ...next, snapshot: undefined }, shown.state);
       growing = answer.progress.running;
       if (still && growing) return;
-      facts = known ? { ...answer, losses: facts.losses, loads: facts.loads } : answer;
+      facts = known ? { ...answer, losses: facts.losses } : answer;
       if (!known) pages = facts.losses.rows;
       // The link of a finished answer now names this snapshot too.
       if (!growing) snapshot = answer.snapshot;
@@ -110,8 +110,7 @@ export function mount(outlet, context) {
       const fresh = record !== ref.record_revision;
       record = ref.record_revision;
       waiting.textContent = map.status === "unavailable" ? map.message : "";
-      view = map.status === "unavailable" ? undefined : { ...withLoads(map, loads), group: failed };
-      facts = { ...facts, loads };
+      view = map.status === "unavailable" ? undefined : { ...withLoads(map, loads), loads, group: failed };
       shown.map = mapKey;
       figure.toggleAttribute("data-empty", !view);
       if (view) drawing.show(view, choice(), fresh);
@@ -273,7 +272,9 @@ export function mount(outlet, context) {
     const failing = view.insets.filter(({ parts, bundles }) => [...parts, ...bundles].some(item => item.state !== "up")).length;
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       undrawnText(view)].filter(Boolean);
-    const { source, reason, message, table_query: rows, steps } = facts.loads;
+    // The loads came with the drawing, which outlives an answer. Their table is among the records of the answer now shown.
+    const { source, reason, message, table_query: measured, steps } = view.loads;
+    const { table_query: current } = facts.cases, rows = measured && { ...measured, snapshot: current.snapshot, selection: current.selection };
     const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link, all domains and meshes added:", ...steps.map((text, i) => element("span", {},
       svgElement("svg", { class: "net-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
         svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 4 }))), text)))] : [];

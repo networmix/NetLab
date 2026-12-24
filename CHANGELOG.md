@@ -191,6 +191,9 @@
 
 ### Fixed
 
+- **Case after a link to the case already open**. If the link named no snapshot, another
+  one or another axis, the Case screen said that it could not show the answer. The link
+  from Case to the link loads could also name records from before the last run.
 - **`netlab run --loads` of a study with metrics** was refused with `settings do not
   match the report's readings`. It now records the loads of every row and keeps the
   tables that `time_outputs` of the study asks for.

@@ -167,3 +167,46 @@ test("Case keeps the axis when a person asks for more losses or objects", async 
     [name, snapshot, record, axis, page.block, page.cursor]),
   [["case", "s", ref, "design", "losses", "losses"], ["case", "s", ref, "design", "objects", "objects"]]);
 });
+
+// A study of one record opens its case by itself, with a snapshot. A link to that case may name none, or another one.
+test("the same case at another snapshot or axis keeps its map and links to the current records", async () => {
+  await import("./client_page.mjs");
+  const outlet = document.createElement("main");
+  const ref = { record_revision: "record", case_index: 3, question: "placed" };
+  const asked = [], links = [];
+  let current = "s", running = false;
+  const screen = mount(outlet, {
+    crumbs() {},
+    link(name, state) {
+      if (state.table === "link_loads") links.push([state.snapshot, state.selection.axis]);
+      return "#";
+    },
+    change() {},
+    async request(_, { map, axis }) {
+      asked.push(map);
+      const table_query = { snapshot: current, table: "cases", selection: { question: "placed", axis }, filters: [] };
+      return {
+        ref, snapshot: current, progress: { running }, title: "Test", label: "Case",
+        statement: { text: "Loss", details: [] }, same_loss: {}, losses: { rows: [], next: null, total: 0, text: "None" },
+        cases: { rows: [], total: 1, table_query },
+        // Only the answer with the map has the loads.
+        ...map ? { loads: { source: "recorded", table_query: { ...table_query, table: "link_loads" } },
+          map: { text: ["Network", "1 link"], sites: [], lines: [], insets: [], routes: [], breaks: [], omitted: {}, map: {} } } : {},
+      };
+    },
+  });
+  const show = async state => {
+    await screen.update({ ref, ...state }, new AbortController().signal);
+    assert.match(outlet.querySelector(".case-legend").textContent, /1 link.*Link loads/);
+    return links.at(-1);
+  };
+  assert.deepEqual(await show({ snapshot: "s", axis: "design" }), ["s", "design"]);
+  assert.deepEqual(await show({ axis: "design" }), ["s", "design"]);
+  assert.deepEqual(await show({ snapshot: "s", axis: "seed" }), ["s", "seed"]);
+  // Other rows of the study were added meanwhile, and then the last one.
+  [current, running] = ["t", true];
+  assert.deepEqual(await show({ snapshot: "t", axis: "seed" }), ["t", "seed"]);
+  [current, running] = ["u", false];
+  assert.deepEqual(await show({ snapshot: "t", axis: "seed" }), ["u", "seed"]);
+  assert.deepEqual(asked.filter(Boolean), [true]);
+});
