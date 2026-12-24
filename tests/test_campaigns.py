@@ -14,6 +14,7 @@ from fractions import Fraction
 
 import pytest
 
+from netlab._screen_time import time_tracks, timeline_facts
 from netlab._view_work import campaigns_view, work_lines, work_timeline, work_view
 from netlab.results import Quantity, TimeRun
 
@@ -285,3 +286,105 @@ def test_different_values_read_differently(form, text):
 def test_a_run_without_campaigns_has_none():
     run = _run(10, {}, events=[])
     assert (run.campaigns, run.values, campaigns_view(run)) == (None, None, None)
+
+
+def _track(run, losing=()):
+    return time_tracks(run, lambda section, name, phase: "drain: hard", losing)
+
+
+def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(closed):
+    tracks = _track(closed)
+    (campaign,) = tracks["campaigns"]
+    assert (campaign["name"], campaign["state"]) == ("sw", "closed at 7200 s")
+    assert [(b["kind"], b["period"], b["text"]) for b in campaign["bars"]] == [
+        ("stage", "[0, 7200) s", "sw, stage 1 of 1"),
+        ("unhealthy", "[3600, 7200) s", "sw, 1 of 2 targets unhealthy"),
+    ]
+    (field,) = tracks["values"]
+    assert (field["values"], field["targets"], field["most"]) == (["40", "41"], 2, 1)
+    assert [
+        [(part["colour"], part["count"], part["text"]) for part in step["parts"]]
+        for step in field["steps"]
+    ] == [
+        [(0, 2, "attrs.version 40 on 2 of 2")],
+        [(1, 2, "attrs.version 41 on 2 of 2")],
+        [(0, 2, "attrs.version 40 on 2 of 2")],
+    ]
+    # Both plans work on A and B, so each has a line of its own for them.
+    assert [(row["group"], row["name"]) for row in tracks["rows"]] == [
+        ("reload", "A"),
+        ("reload", "B"),
+        ("urgent", "A"),
+        ("urgent", "B"),
+    ]
+    assert [bar["period"] for bar in tracks["rows"][2]["bars"]] == ["[7200, 10800) s"]
+    # The sickness is not quiet although no work runs in it.
+    assert [(item["period"], item["quiet"]) for item in tracks["segments"]] == [
+        ("[0, 10800) s", False),
+        ("[10800, 12000) s", True),
+    ]
+
+
+def test_the_events_of_a_campaign_read_as_sentences(closed):
+    closed._row["run"]["reason"] = None
+    closed._row["convergence"] = {}
+    events, _ = timeline_facts(closed, lambda *_: "")
+    texts = [event["text"] for event in events]
+    assert texts[:2] == [
+        "Campaign sw: stage 1 begins",
+        "Maintenance starts for reload on A: attrs.version 41",
+    ]
+    assert "Campaign sw: 1 of 2 targets unhealthy" in texts
+    assert "Campaign sw: closed in stage 1" in texts
+
+
+def test_a_field_with_many_values_keeps_the_first_three_colours():
+    counts = [{"value": f"v{i}", "count": i + 1} for i in range(5)]
+    course = {
+        "campaign": "sw",
+        "stages": [{"stage": 0, "start": 0}],
+        "sick": [],
+        "displaced": [[2, 4]],
+        "finished": 1,
+        "outcome": "displaced",
+        "end": 2,
+    }
+    step = {"start": 0, "stop": 10, "counts": counts}
+    values = [{"field": "f", "steps": [step], "most": 5, "most_time": 10}]
+    run = _run(10, {"sw": 1}, campaigns=[course], values=values, events=[])
+    tracks = _track(run)
+    (field,) = tracks["values"]
+    assert (field["values"], field["values_omitted"]) == (["v0", "v1", "v2"], 2)
+    # The parts stack: 1, 2, 3, 4 and 5 of the 15 targets.
+    assert [
+        (p["colour"], p["below"], p["count"]) for p in field["steps"][0]["parts"]
+    ] == [
+        (0, 0, 1),
+        (1, 1, 2),
+        (2, 3, 3),
+        (None, 6, 4),
+        (None, 10, 5),
+    ]
+    (campaign,) = tracks["campaigns"]
+    assert [(b["kind"], b["period"]) for b in campaign["bars"]] == [
+        ("stage", "[0, 2) s"),
+        ("displaced", "[2, 4) s"),
+    ]
+
+
+def test_a_wait_ends_when_the_work_is_no_longer_needed():
+    # The campaign is closed at 40 while B still waits, so nothing holds B after it.
+    task = ("os", "nodes", "B")
+    run = _run(
+        100,
+        {},
+        events=_events(
+            (10, task, "task_wait", {"reason": {"kind": "busy"}}),
+            (40, task, "task_withdrawn", {}),
+        ),
+        tasks=[],
+    )
+    (work,) = run.tasks
+    assert (work.status, work.phases) == ("withdrawn", ())
+    ((start, stop),) = [wait.interval for wait in work.waits]
+    assert (start, stop) == (_seconds(10), _seconds(40))

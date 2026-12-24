@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._screen_data import Object
 from ._screen_study import _quantity
+from ._time_work import field_value
 from ._view_summary import _element_text, _instant_text, tunnel_texts
 from ._view_work import (
     dispute_text,
@@ -18,6 +19,7 @@ from ._view_work import (
     reason_text,
     subject_text,
     target_text,
+    value_text,
 )
 from .results import TimeRun
 from .views import _number, _time_reason, _unit_text, json_value
@@ -25,12 +27,14 @@ from .views import _number, _time_reason, _unit_text, json_value
 if TYPE_CHECKING:
     from netlab_model import Model
 
-    from ._time_work import GroupHealth, TaskWork
+    from ._time_work import CampaignCourse, FieldValues, GroupHealth, TaskWork
     from .results import Quantity
 
 _Phase = Callable[[str, str, int], str]
 """The action of a phase, by its section, the name of its record and its number."""
 
+_COLOURS = 3
+"""The most values of a field with a colour of their own."""
 _ROWS = 200
 """The most elements with a track of their own."""
 _TASK_EVENTS = {
@@ -39,6 +43,8 @@ _TASK_EVENTS = {
     "task_wait": "Maintenance waits",
     "task_return": "Maintenance returns to the queue",
     "task_end": "Maintenance ends",
+    "task_interrupt": "A failure interrupts maintenance",
+    "task_withdrawn": "Maintenance is no longer needed",
     "task_never_started": "Maintenance did not start",
     "task_still_running": "Maintenance still running",
 }
@@ -110,12 +116,36 @@ def _work_text(event: Mapping[str, Any], action: _Phase) -> str:
     text = f"{(_TASK_EVENTS | _HEALTH_EVENTS)[kind]} for {member_text(member)}"
     if "reason" in event:
         return f"{text}: {_reason_text(event['reason'])}"
+    if "set" in event:
+        return f"{text}: {_set_text(event['set'])}"
     if "phase" in event:
         section = "maintenance" if is_task else "health"
         return f"{text}: {action(section, member[0], event['phase'])}"
     if "breaches" in event and kind == "health_broken":
         return f"{text}: {_breaches_text(event['breaches'])}"
     return text
+
+
+def _set_text(values: Mapping[str, Mapping[str, Any]]) -> str:
+    return ", ".join(
+        f"{name} {value_text(field_value(form))}" for name, form in values.items()
+    )
+
+
+def _campaign_text(event: Mapping[str, Any]) -> str:
+    kind = event["kind"].removeprefix("campaign_")
+    texts = {
+        "stage": "stage {stage} begins",
+        "sick": "{ill} of {of} targets unhealthy",
+        "well": "healthy again",
+        "displaced": "displaced by later campaigns",
+        "restored": "restored",
+        "closed": "closed in stage {stage}",
+        "finished": "finished",
+    }
+    # Stages count from zero in an answer and from one for a reader.
+    facts = {**event, "stage": event.get("stage", 0) + 1}
+    return f"Campaign {event['element']['campaign']}: {texts[kind].format_map(facts)}"
 
 
 def _breaches_text(breaches: Iterable[Mapping[str, Any]]) -> str:
@@ -126,6 +156,8 @@ def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
     kind = event["kind"]
     if kind in _TASK_EVENTS or kind in _HEALTH_EVENTS:
         return _work_text(event, action)
+    if kind.startswith("campaign_"):
+        return _campaign_text(event)
     if kind in _FAILURE_EVENTS:
         cause = (
             event.get("cause", {}).get("cause", {})
@@ -188,7 +220,11 @@ def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
     for span in task.phases:
         text = action("maintenance", task.plan, span.phase)
         kind = "down" if text == "effect: down" else "work"
-        bars.append(_bar(kind, span.interval, f"{name}, {text}"))
+        cut = span.interval[1] in task.interrupted
+        ending = ", interrupted by a failure" if cut else ""
+        bars.append(
+            _bar(kind, span.interval, f"{name}, {text}{ending}", interrupted=cut)
+        )
     return bars
 
 
@@ -297,6 +333,72 @@ def _groups(rows: list[Object], unit: str) -> list[Object]:
     return result
 
 
+def _campaign_track(course: CampaignCourse, covered: Quantity) -> Object:
+    """Draw the stages of a campaign, and when it was unhealthy or displaced."""
+    name, count = course.campaign, course.stage_count
+    starts = [item.start for item in course.stages]
+    # The last stage lasts until the campaign ends in some way.
+    stops = [*starts[1:], course.end or covered]
+    bars = [
+        _bar(
+            "stage",
+            (start, stop),
+            f"{name}, stage {item.stage + 1} of {count}",
+            label=f"stage {item.stage + 1}",
+        )
+        for item, start, stop in zip(course.stages, starts, stops, strict=True)
+        if start.amount < stop.amount
+    ]
+    bars += [
+        _bar("displaced", interval, f"{name}, displaced by later campaigns")
+        for interval in course.displaced
+    ]
+    bars += [
+        _bar("unhealthy", s.interval, f"{name}, {s.ill} of {s.of} targets unhealthy")
+        for s in course.sick
+    ]
+    ending = "" if course.end is None else f" at {_instant_text(course.end)}"
+    return dict(
+        name=name, state=f"{course.outcome.replace('_', ' ')}{ending}", bars=bars
+    )
+
+
+def _value_track(field: FieldValues) -> Object:
+    """Stack the targets at each value of a field, in the order values occur."""
+    order: dict[str, int] = {}
+    steps = []
+    targets = sum(item.count for item in field.steps[0].counts) if field.steps else 0
+    for step in field.steps:
+        parts = []
+        below = 0
+        found = [
+            (order.setdefault(value_text(item.value), len(order)), item)
+            for item in step.counts
+        ]
+        for place, item in sorted(found, key=lambda pair: pair[0]):
+            text = (
+                f"{field.field} {value_text(item.value)} on {item.count} of {targets}"
+            )
+            parts.append(
+                dict(
+                    colour=place if place < _COLOURS else None,
+                    text=text,
+                    count=item.count,
+                    below=below,
+                )
+            )
+            below += item.count
+        steps.append({**_bar("value", step.interval, ""), "parts": parts})
+    return dict(
+        name=field.field,
+        targets=targets,
+        most=field.most,
+        values=list(order)[:_COLOURS],
+        values_omitted=len(order) - len(list(order)[:_COLOURS]),
+        steps=steps,
+    )
+
+
 def time_tracks(
     run: TimeRun, action: _Phase, losing: Iterable[tuple[Fraction, Fraction]]
 ) -> Object | None:
@@ -305,19 +407,26 @@ def time_tracks(
     ``segments`` splits the covered time. In a ``quiet`` one no traffic is lost,
     nothing is unhealthy or drained and no work runs, so a drawing may shorten it.
     """
-    rows: dict[tuple[str, str], list[Object]] = {}
-    owners: dict[tuple[str, str], str] = {}
+    health: dict[tuple[str, str], list[Object]] = {}
+    policies: dict[tuple[str, str], str] = {}
     for group in run.health or ():
         if bars := _group_bars(group, action):
             key = group.kind, target_text(group.target)
-            rows.setdefault(key, []).extend(bars)
-            owners.setdefault(key, group.policy)
+            health.setdefault(key, []).extend(bars)
+            policies.setdefault(key, group.policy)
+    # An element that several plans work on has a line under each of them.
+    rows: dict[tuple[str, str, str], list[Object]] = {}
+    worked = set()
     for task in run.tasks or ():
         if bars := _task_bars(task, action):
             key = task.kind, target_text(task.target)
-            rows.setdefault(key, []).extend(bars)
-            owners[key] = task.plan
-    if not rows:
+            rows[task.plan, key[0], key[1]] = [*health.get(key, ()), *bars]
+            worked.add(key)
+    for key, bars in health.items():
+        if key not in worked:
+            rows[policies[key], key[0], key[1]] = bars
+    courses = run.campaigns or ()
+    if not rows and not courses:
         return None
 
     def first(bars: list[Object]) -> Fraction:
@@ -329,6 +438,11 @@ def time_tracks(
     active = sorted(
         [
             *losing,
+            *(
+                (span.interval[0].amount, span.interval[1].amount)
+                for course in courses
+                for span in course.sick
+            ),
             *(
                 _bounds(bar)
                 for bars in rows.values()
@@ -352,8 +466,12 @@ def time_tracks(
     if end > reached:
         segments.append((reached, end, True))
     unit = run.time_unit
-    named = [dict(name=key[1], group=owners[key], bars=bars) for key, bars in ordered]
+    named = [
+        dict(name=name, group=group, bars=bars) for (group, _, name), bars in ordered
+    ]
     return dict(
+        campaigns=[_campaign_track(course, run.covered[1]) for course in courses],
+        values=[_value_track(field) for field in run.values or ()],
         groups=_groups(named, unit),
         segments=[
             dict(

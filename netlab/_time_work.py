@@ -59,13 +59,14 @@ class TaskWork:
 
     A campaign can work on an element several times. ``phases`` then has every
     time, ``interrupted`` the instants at which a failure ended the work, and
-    ``status`` is that of the last time.
+    ``status`` is that of the last time. It is ``withdrawn`` if the element stopped
+    waiting because the campaign no longer needed the work.
     """
 
     plan: str
     kind: str
     target: Any
-    status: Literal["done", "not_started", "not_finished", "interrupted"]
+    status: Literal["done", "not_started", "not_finished", "interrupted", "withdrawn"]
     phases: tuple[PhaseSpan, ...]
     waits: tuple[WorkWait, ...]
     interrupted: tuple[Quantity, ...] = ()
@@ -255,6 +256,7 @@ _LAST = {
     "task_never_started": "not_started",
     "task_still_running": "not_finished",
     "task_interrupt": "interrupted",
+    "task_withdrawn": "withdrawn",
 }
 
 
@@ -343,7 +345,7 @@ def campaign_courses(
     )
 
 
-def _field_value(form: Mapping) -> Any:
+def field_value(form: Mapping) -> Any:
     """Read a recorded value. An answer has no null, so None is free for absence."""
     if "number" in form:
         return Fraction(form["number"])
@@ -361,7 +363,7 @@ def field_values(row: Mapping) -> tuple[FieldValues, ...] | None:
                 ValueStep(
                     _period((step["start"], step["stop"]), unit),
                     tuple(
-                        ValueCount(_field_value(item), item["count"])
+                        ValueCount(field_value(item), item["count"])
                         for item in step["counts"]
                     ),
                 )

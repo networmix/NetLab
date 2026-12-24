@@ -335,6 +335,12 @@ written, and a decimal is an exact `Fraction`. `timeline_view` has both under
 `TimeRun.tasks` entry then has the phases of every time, and `interrupted` has the
 instants at which a failure ended the work.
 
+The Case screen draws both on the time axis. One line has the stages of the
+campaign, with its unhealthy time above them. Another line has the share of the
+targets with each value: its first three values have a colour each, and later ones
+share a grey. Point at a part to read the value and the count. Work that a failure
+ended has a red edge.
+
 ## Repeat a drawn time question with several seeds
 
 ```bash

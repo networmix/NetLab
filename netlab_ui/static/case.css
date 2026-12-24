@@ -70,6 +70,20 @@
 .case-bar[data-kind="wait"] { inset-block-end: 0; block-size: 16px; border-block-end: 1px solid var(--muted); background: none; color: var(--ink, inherit); text-align: start; }
 .case-bar[data-kind="wait"] span { display: block; overflow: hidden; font-size: 12px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .case-sum .case-bar:is([data-kind="work"], [data-kind="down"]) { inset-block-end: 17px; }
+.case-bar[data-interrupted] { border-inline-end: 3px solid var(--failed); }
+.case-bar[data-kind="stage"] { inset-block-end: 0; block-size: 20px; border-inline-start: 2px solid var(--muted); background: #dfe6e9; color: var(--ink, inherit); text-align: start; }
+.case-bar[data-kind="stage"] span { display: block; padding-inline-start: 5px; overflow: hidden; font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.case-bar[data-kind="displaced"] { inset-block-end: 0; block-size: 20px; background: repeating-linear-gradient(45deg, var(--muted) 0 1px, transparent 1px 5px); }
+.case-shares { block-size: 40px; }
+.case-shares .case-bar { border: solid var(--surface); border-width: 0 1px 1px 0; }
+.case-lane .case-values { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--ink, inherit); }
+.case-value { display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 4px; }
+/* The first three differ for every kind of colour vision and stay clear of the red and violet of this axis. */
+.case-tracks [data-colour="0"] { background: #257de0; }
+.case-tracks [data-colour="1"] { background: #00b894; }
+.case-tracks [data-colour="2"] { background: #f2a600; }
+.case-tracks [data-colour="rest"] { background: #9aa7ad; }
+.case-track-key .case-bar:is([data-kind="stage"], [data-kind="displaced"]) { block-size: 10px; }
 .case-track-key .case-bar[data-kind="wait"] { block-size: 1px; }
 .case-lane + * { grid-column: 2; }
 .case-over { position: relative; grid-column: 2; align-self: stretch; pointer-events: none; }

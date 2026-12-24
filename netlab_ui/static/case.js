@@ -28,6 +28,7 @@ const route = ({ from, to }) => {
 };
 
 const trackKinds = [["unhealthy", "unhealthy"], ["drained", "drained by automation"], ["work", "drained for work"], ["down", "down for work"], ["wait", "work waits"]];
+const campaignKinds = [["stage", "campaign stage"], ["displaced", "displaced by later campaigns"]];
 
 // Time in percent of the axis. A segment without a change is drawn no longer than a twentieth of the rest.
 function timeScale(segments) {
@@ -381,12 +382,27 @@ export function mount(outlet, context) {
     const now = intervals[chosen];
     const barOf = (bar, focus, label = "") => {
       const text = `${bar.text}, ${bar.period}`;
-      const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, "aria-label": text, title: text, "data-focus": focus }, ...(label ? [element("span", {}, label)] : [])), bar);
+      const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, ...(bar.interrupted ? { "data-interrupted": "" } : {}), "aria-label": text, title: text, "data-focus": focus }, ...(label ? [element("span", {}, label)] : [])), bar);
       node.addEventListener("click", () => show(intervals.findIndex(item => item.stop.approx > bar.start.approx)));
       return node;
     };
-    const rowLane = ({ name, bars }) => [element("span", { class: "case-lane case-member" }, name),
-      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${name}:${i}`, bar.reason?.[2])))];
+    const track = (kind, ...bars) => element("div", { class: `case-track ${kind}` }, ...bars);
+    const campaignLane = ({ name, state: ending, bars }) => [element("span", { class: "case-lane" }, name, element("small", {}, ending)),
+      track("case-campaign", ...bars.map((bar, i) => barOf(bar, `campaign:${name}:${i}`, bar.label)))];
+    // The height of a colour is the share of the targets with that value. More values than colours share a grey.
+    const swatch = colour => element("i", { class: "case-value", "data-colour": String(colour ?? "rest") });
+    const valueLane = ({ name, targets, most, values, values_omitted: rest, steps }) => [
+      element("span", { class: "case-lane" }, name, element("small", {}, `max ${most} at once`),
+        element("small", { class: "case-values" }, ...values.map((value, i) => element("span", {}, swatch(i), value)), ...(rest ? [element("span", {}, swatch(null), `${rest} more`)] : []))),
+      track("case-shares", ...steps.flatMap(({ parts, ...step }, i) => parts.map(({ colour, text, count, below }, j) => {
+        const node = barOf({ ...step, text }, `value:${name}:${i}:${j}`);
+        node.dataset.colour = String(colour ?? "rest");
+        node.style.blockSize = `${100 * count / targets}%`;
+        node.style.insetBlockEnd = `${100 * below / targets}%`;
+        return node;
+      })))];
+    const rowLane = ({ name, group, bars }) => [element("span", { class: "case-lane case-member" }, name),
+      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`, bar.reason?.[2])))];
     // The height of a step is how many elements work at once. Health is a strip, as in the line of one element.
     const groupLane = ({ name, members, steps, waits }) => {
       const open = openGroups.names.has(name), top = Math.max(...steps.map(({ counts }) => counts.work + counts.down), 0);
@@ -406,7 +422,7 @@ export function mount(outlet, context) {
       return [element("span", { class: "case-lane" }, control, ...(top ? [element("small", {}, `max ${top} at once`)] : [])),
         element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`, wait.label)))];
     };
-    const lanes = tracks ? tracks.groups.flatMap(group => [groupLane(group), ...(openGroups.names.has(group.name) ? tracks.rows.filter(item => item.group === group.name).map(rowLane) : [])]) : [];
+    const lanes = tracks ? [...tracks.values.map(valueLane), ...tracks.campaigns.map(campaignLane), ...tracks.groups.flatMap(group => [groupLane(group), ...(openGroups.names.has(group.name) ? tracks.rows.filter(item => item.group === group.name).map(rowLane) : [])])] : [];
     if (intervals.length) lanes.unshift([...(tracks ? [element("span", { class: "case-lane case-scale" }, element("span", {}, most ? quantityText(intervals.find(item => item.lost.approx === most).lost, "number", true) : ""), element("span", {}, "lost"), element("span", {}, "0"))] : []), row]);
     // The chosen interval says what it lost right above its own bar.
     if (now && tracks) {
@@ -419,10 +435,12 @@ export function mount(outlet, context) {
     for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
     // The ends of each stretch drawn to scale come first, then changes of the loss, then those of health and work.
     // A moment is left out where its number would touch one that is already there.
-    const taken = [], wide = 6;
+    // A number takes about 48 pixels of the axis, which has the page without the names on its left.
+    const taken = [], wide = Math.max(6, 4800 / Math.max(time.clientWidth - 110, 48));
     const moments = tracks ? [
       ...segments.filter(item => !item.quiet).flatMap(item => [[item.start, 0], [item.stop, 1]]),
       ...intervals.filter((item, i) => i && item.lost.approx !== intervals[i - 1].lost.approx).map(item => [item.start, 0.5]),
+      ...tracks.campaigns.flatMap(({ bars }) => bars.map(item => [item.start, 0.5])),
       ...tracks.groups.flatMap(({ steps }) => steps.flatMap(item => [[item.start, 0.5], [item.stop, 0.5]])),
     ].flatMap(([mark, side]) => {
       const x = at(mark.approx), from = x - side * wide;
@@ -446,7 +464,7 @@ export function mount(outlet, context) {
       element("div", { class: "case-tracks", ...(tracks ? { "data-lanes": "" } : {}) },
         ...(tracks ? [under] : []), ...lanes.flat(), ...(tracks ? [over] : []),
         ...(tracks ? [element("span", { class: "case-lane" }, unit), labels] : [])),
-      ...(tracks ? [element("ul", { class: "case-track-key" }, ...trackKinds.map(([kind, label]) =>
+      ...(tracks ? [element("ul", { class: "case-track-key" }, ...[...campaignKinds.filter(([kind]) => tracks.campaigns.some(({ bars }) => bars.some(bar => bar.kind === kind))), ...trackKinds].map(([kind, label]) =>
         element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)))] : []),
       element("p", { class: "screen-note case-ends" },
         element("span", {}, tracks ? "" : quantityText(segments[0].start)), element("span", {},

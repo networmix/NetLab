@@ -32,7 +32,7 @@ def member_text(member: Sequence[Any]) -> str:
     return f"{name} on {target_text(target)}"
 
 
-_SUBJECTS = {"parallel": "plan", "require": "bound", "campaign": "campaign"}
+_SUBJECTS = {"require": "bound", "campaign": "campaign"}
 
 
 def subject_text(reason: Mapping[str, Any]) -> str:
@@ -46,6 +46,8 @@ def subject_text(reason: Mapping[str, Any]) -> str:
         return ", ".join(check["question"] for check in reason["checks"])
     if kind == "order":
         return " and ".join(map(member_text, reason["members"]))
+    if kind == "parallel":
+        return "max_parallel"
     return str(reason[_SUBJECTS[kind]]) if kind in _SUBJECTS else kind
 
 
@@ -55,7 +57,7 @@ def reason_text(reason: Mapping[str, Any]) -> str:
     if kind == "limits":
         return f"max_unavailable {reason['of']} of {subject}"
     if kind == "parallel":
-        return f"max_parallel of {subject}"
+        return f"{subject} of {reason['plan']}"
     if kind in ("health", "gate", "require", "campaign"):
         return f"{kind} {subject}"
     return f"order of {subject}" if kind == "order" else kind
@@ -287,7 +289,7 @@ def _value_form(value: Any) -> dict:
     return {"value": json_value(value)}
 
 
-def _value_text(value: Any) -> str:
+def value_text(value: Any) -> str:
     """Write a value, in quotes where a text would read as another value."""
     if value is None:
         return "not written"
@@ -316,7 +318,7 @@ def _value_spread(field: FieldValues, unit: str) -> list[dict]:
                     "most": 0,
                     "targets": targets,
                     "time": Fraction(0),
-                    "text": _value_text(item.value),
+                    "text": value_text(item.value),
                 },
             )
             entry["most"] = max(entry["most"], item.count)
