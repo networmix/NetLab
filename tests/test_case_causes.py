@@ -219,7 +219,7 @@ def test_an_answer_without_weights_does_not_say_that_nothing_failed(tmp_path):
     job = ModelJob(
         "fit", _document({"links": "ac"}), tmp_path / "fit.run.json", workers=1
     )
-    run_jobs((job,))
+    run_jobs((job,), overwrite=True)
     record = json.loads(job.output.read_text())
     # Answers older than version 6 have neither the weights nor the selected loads.
     for case in cases_of(record, "fit"):
