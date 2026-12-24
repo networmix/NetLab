@@ -1,15 +1,12 @@
 """Study says what extra capacity buys, in the words of a real answer."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import yaml
 
-import netlab_ui
 from netlab import ModelJob, _screen_cache, read_run, readings, run_jobs
 from netlab.views import ScreenStudy, study_view
 from netlab_ui import _inspection
@@ -121,10 +118,10 @@ def test_an_internal_error_is_not_a_wrong_selection(tmp_path, monkeypatch):
     assert "internal error TypeError" in message
 
 
-def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(tmp_path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js runs the client modules, and it is not installed")
+def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(
+    tmp_path, client_modules
+):
+    node, modules = client_modules
     jobs = []
     for name, capacity, capex in (("now", 10, 100), ("x2", 20, 400), ("x3", 25, 500)):
         document = yaml.safe_load(LINE)
@@ -146,9 +143,6 @@ def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(tmp_
         [read_run(job.output) for job in jobs],
         report=REPORT,
     )
-    modules = tmp_path / "modules"
-    shutil.copytree(Path(netlab_ui.__file__).parent / "static", modules)
-    (modules / "package.json").write_text('{"type": "module"}')
     first = {"selection": {"question": "placed"}}
     later = {**first, "pair": {"before": "x2", "after": "x3"}}
     steps = {

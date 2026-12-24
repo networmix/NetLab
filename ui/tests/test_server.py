@@ -283,7 +283,11 @@ def test_packaged_favicon_is_served_as_svg(service, monkeypatch, tmp_path):
     (directory / "index.html").write_bytes(b"<!doctype html>")
     (directory / "netlab.svg").write_bytes(mark)
     (directory / "other.svg").write_bytes(mark)
-    monkeypatch.setattr(server, "files", lambda package: tmp_path)
+    monkeypatch.setattr(
+        server,
+        "files",
+        lambda package: tmp_path if package == "netlab_ui" else files(package),
+    )
     service.assets = server.load_assets()
 
     status, headers, body = request(service, "GET", "/static/netlab.svg")

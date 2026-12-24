@@ -21,7 +21,7 @@ KEYWORDS = set(
     """async await break case catch class const continue default delete do else
     export extends false finally for function get if import in instanceof let new
     null of return set static super switch this throw true try typeof undefined
-    void while yield""".split()
+    void while with yield""".split()
 )
 BUILT_IN = set(
     """AbortController AbortSignal Array BigInt Boolean CSS CustomEvent Element

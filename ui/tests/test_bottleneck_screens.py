@@ -1,7 +1,6 @@
 """Study and Case say what holds the maximum scale, in the words of a real answer."""
 
 import json
-import shutil
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -9,11 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-import netlab_ui
 from netlab import ModelJob, read_run, run_jobs
 from netlab.views import ScreenStudy, case_screen_view, study_view
 
-STATIC = Path(netlab_ui.__file__).parent / "static"
 TESTS = Path(__file__).parent
 RING = """
 units: {rate: Gb/s, resolution: 1}
@@ -53,20 +50,8 @@ def recorded(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory):
-    """Node.js and a copy of the client modules that it can import."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js runs the client modules, and it is not installed")
-    modules = tmp_path_factory.mktemp("screens") / "modules"
-    shutil.copytree(STATIC, modules)
-    (modules / "package.json").write_text('{"type": "module"}')
-    return node, modules
-
-
-@pytest.fixture(scope="module")
-def play(client):
-    node, modules = client
+def play(client_modules):
+    node, modules = client_modules
 
     def run(**steps):
         done = subprocess.run(
@@ -187,7 +172,9 @@ def test_a_healthy_case_names_the_boundary_once(recorded, play):
 
 
 @pytest.mark.parametrize("ends", ["AB", "BA"])
-def test_the_map_marks_the_side_of_two_places_with_one_name(client, tmp_path, ends):
+def test_the_map_marks_the_side_of_two_places_with_one_name(
+    client_modules, tmp_path, ends
+):
     # Node A has its own coordinates, and node B stands in the physical place A.
     document = yaml.safe_load(RING)
     document["physical"] = {"A": {"attrs": {"lat": 41, "lon": 10}}}
@@ -213,7 +200,7 @@ def test_the_map_marks_the_side_of_two_places_with_one_name(client, tmp_path, en
     }
     study = ScreenStudy.from_runs([run])
     view = case_screen_view(study, ref=ref, load=lambda _: run, map=True)
-    node, modules = client
+    node, modules = client_modules
     script = """
       const { readFileSync } = await import("node:fs");
       const { layoutNetwork, corridorsOf } = await import(process.argv[1] + "/network-layout.js");

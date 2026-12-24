@@ -1,15 +1,11 @@
 """The page keeps what a person chose, whatever they do before the reply arrives."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-import netlab_ui
-
-STATIC = Path(netlab_ui.__file__).parent / "static"
 TESTS = Path(__file__).parent
 PROJECT = {
     "name": "study",
@@ -35,15 +31,9 @@ STATE = [[path, {}] for path in ("/source", "/input", "/preview", "/save", "/fil
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory):
+def client(client_modules):
     """Run a script against the client modules."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js runs the client modules, and it is not installed")
-    folder = tmp_path_factory.mktemp("order")
-    modules = folder / "modules"
-    shutil.copytree(STATIC, modules)
-    (modules / "package.json").write_text('{"type": "module"}')
+    node, modules = client_modules
 
     def play(script, steps):
         done = subprocess.run(
