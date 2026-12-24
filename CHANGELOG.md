@@ -44,6 +44,11 @@
   of targets with each value on its time axis. An element that several plans work
   on has a line under each plan, and the campaign lists those that were
   unhealthy. It needs a NetLab-Model that reads campaigns.
+- **Campaigns in `compare` and `diff`**. The new study metric `campaigns` gives
+  the share of runs that finished or closed a campaign, the time to finish, the
+  targets affected, the unhealthy time, and how many values of a field were mixed
+  and for how long. Claims can use each of them. `netlab diff` gives them for
+  every campaign and field.
 - **A gate reads the demand of its time**. If demand changes with time, each
   check of a `gate` places the demand of the forecast's instant. For example, work
   that would lose traffic by day waits for the night. A state is solved again only

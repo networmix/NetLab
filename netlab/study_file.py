@@ -40,6 +40,7 @@ from .pipeline import (
 from .results import StaticSelection, TimeSelection
 from .run_record import _digest, _row_limit, _same_typed
 from .study import (
+    _CAMPAIGN,
     _REQUIRED,
     _STUDY,
     StudyReport,
@@ -398,11 +399,14 @@ def _settings(
         field = "reliable_bw_level"
         if field in settings:
             _probability(settings[field], field)
-        for field in (*_STUDY, *_STUDY.values()):
+        for field in (*_STUDY, *_STUDY.values(), *_CAMPAIGN):
             if field in settings and (
                 not isinstance(settings[field], str) or not settings[field].strip()
             ):
                 raise ValueError(f"Expected a name for {field}")
+        for field in _CAMPAIGN:
+            if field in settings and "campaigns" not in metrics:
+                raise ValueError(f"{field} requires the campaigns metric")
         if not metrics:
             if formal:
                 _fail(

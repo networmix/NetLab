@@ -1352,3 +1352,15 @@ questions:
     for name in ("gold", "rest"):
         first, second = (result[name].answer.studies[0] for result in results)
         assert first.leaf_value("delivered", 0) == second.leaf_value("delivered", 0)
+
+
+def test_a_study_file_selects_a_campaign(tmp_path):
+    text = (EXAMPLES / "repair.yaml").read_text()
+    file = study(tmp_path, text + "\nstudy: {metrics: [campaigns], campaign: sw}")
+    report = file.report_for(file.preview(next(file.jobs)))
+    assert (report["loss_over_time"], report["campaign"]) == ("timed", "sw")
+    with pytest.raises(Refused) as exc:
+        study(tmp_path, text + "\nstudy: {metrics: [time_metrics], campaign: sw}")
+    refusal = exc.value.refusals[0]
+    assert refusal.places[0].key_path == ("study", "campaign")
+    assert "requires the campaigns metric" in str(exc.value)

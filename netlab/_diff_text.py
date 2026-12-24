@@ -56,6 +56,17 @@ def _source(info):
 
 _INVENTORY = ("forwarding links", "capex")
 _HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
+_DRAW_READINGS = ("loss_probability", "lost_volume_ratio", "violation_rate")
+
+
+def _is_highlight(name):
+    """Whether a reading stands in the first lines of an answer."""
+    outcome = name.endswith((".finished", ".closed", ".mean_affected"))
+    return (
+        name in _HIGHLIGHTS
+        or name.endswith(_DRAW_READINGS)
+        or (name.startswith("campaign ") and outcome)
+    )
 
 
 def _title(answer):
@@ -149,12 +160,9 @@ def _highlights(answer):
     yield from _readings({k: metrics[k] for k in _HIGHLIGHTS if k in metrics})
     yield from _readings(
         {
-            name: item
-            for name, item in metrics.items()
-            if name.endswith(
-                ("loss_probability", "lost_volume_ratio", "violation_rate")
-            )
-            and item["before"] != item["after"]
+            k: v
+            for k, v in metrics.items()
+            if _is_highlight(k) and k not in _HIGHLIGHTS and v["before"] != v["after"]
         }
     )
     changes = [
@@ -243,7 +251,10 @@ def _lines(report):
                     {
                         k: v
                         for k, v in answer["metrics"].items()
-                        if k not in _HIGHLIGHTS
+                        if not (
+                            k in _HIGHLIGHTS
+                            or (_is_highlight(k) and v["before"] != v["after"])
+                        )
                         and not (k == "healthy.offered" and v["before"] != v["after"])
                     }
                 ):
