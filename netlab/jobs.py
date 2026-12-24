@@ -39,7 +39,6 @@ from .artifacts import (
 from .failure_law import DesignFailurePolicy, _resolved_law
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
-    _STEP_FACTS,
     PublicationError,
     _check_build_inputs,
     _check_build_steps,
@@ -417,6 +416,17 @@ def _prepare_model(
     return model, write_model(model, compact=True), files
 
 
+def _refuse_changed_build(job: ModelJob, digest: str) -> _JobRecord | None:
+    if job.build_steps:
+        from netlab_topogen import check_records
+
+        try:
+            check_records(job.build_steps, model_digest=digest)
+        except ValueError as error:
+            return _refuse_input(job, "build_steps", error)
+    return None
+
+
 def _refuse_changed_study_model(
     job: ModelJob, digest: str, view: str, duration: float
 ) -> _JobRecord | None:
@@ -479,16 +489,8 @@ def _run_job(
             assert source_files is not None
         names = _source_names(model.sources, source_files)
         document_digest = _digest(document.encode("utf-8"))
-        if job.build_steps:
-            last_step = job.build_steps[-1]
-            if last_step["output_digest"] != document_digest:
-                return _refuse_input(
-                    job,
-                    "build_steps",
-                    ValueError(
-                        f"step {last_step['name']!r} output digest does not match the model document"
-                    ),
-                )
+        if refusal := _refuse_changed_build(job, document_digest):
+            return refusal
         digest = view_digest(model)
         if refusal := _refuse_changed_study_model(
             job, document_digest, digest, perf_counter() - start
@@ -1137,18 +1139,7 @@ def _normalize_job(
         if not isinstance(build_steps, list):
             raise _InputError(f"{prefix} build_steps must be a sequence")
         if build_steps:
-            for step in _check_build_steps(build_steps):
-                if step.keys() - {
-                    "name",
-                    "parameters",
-                    "input_digest",
-                    "input_digests",
-                    "output_digest",
-                    *_STEP_FACTS,
-                }:
-                    raise _InputError(
-                        f"{prefix} build_steps has unsupported step fields"
-                    )
+            _check_build_steps(build_steps)
             json.dumps(build_steps, allow_nan=False)
         clean = replace(clean, build_steps=tuple(build_steps))
         field_name = "build_input_files"
@@ -1566,15 +1557,7 @@ def _prepare_study_model(
         model, document, files = _prepare_model(job)
         data = document.encode()
         digest = _digest(data)
-        if job.build_steps and job.build_steps[-1]["output_digest"] != digest:
-            step = job.build_steps[-1]["name"]
-            record = _refuse_input(
-                job,
-                "build_steps",
-                ValueError(
-                    f"step {step!r} output digest does not match the model document"
-                ),
-            )
+        if record := _refuse_changed_build(job, digest):
             record["duration"] = perf_counter() - start
             return _finish_worker_record(job, record)
         view = view_digest(model)
@@ -1635,7 +1618,7 @@ def _checked_build(
         prepared["report"] = evidence["report"]
     evidence.pop("report", None)
     trace = _check_build_steps(
-        evidence["steps"], model_digest=evidence.pop("model_digest")
+        evidence["steps"], model_digest=evidence.pop("model_digest"), timed=True
     )
     if trace[0]["input_digest"] != evidence.pop("start_digest"):
         raise ValueError(
@@ -1659,10 +1642,7 @@ def _checked_build(
         job,
         model={},
         recipe=(),
-        build_steps=tuple(
-            deepcopy({key: value for key, value in item.items() if key != "duration"})
-            for item in trace
-        ),
+        build_steps=tuple(deepcopy(trace)),
         build_input_files=tuple(deepcopy(reported_files)),
     )
     return planned, prepared, evidence

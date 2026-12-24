@@ -169,8 +169,9 @@ def test_preview_overlays_the_named_start_of_an_inline_recipe(tmp_path):
     assert source.read_bytes() == b"physical: {West: {}}\n"
 
 
-def test_inline_recipe_failure_exposes_job_step_location(tmp_path):
-    job = ModelJob("metro", {}, tmp_path / "unused", recipe=({"unregistered": {}},))
+@pytest.mark.parametrize("name", ["unregistered", 17])
+def test_inline_recipe_failure_exposes_job_step_location(tmp_path, name):
+    job = ModelJob("metro", {}, tmp_path / "unused", recipe=({name: {}},))
     with pytest.raises(InputError) as caught:
         preview(job, steps={})
     assert caught.value.issues[0]["rule"] == "invalid-recipe"
@@ -179,7 +180,7 @@ def test_inline_recipe_failure_exposes_job_step_location(tmp_path):
             "source": "<job:metro>",
             "line": 0,
             "column": 0,
-            "key_path": ["recipe", {"position": 0}, "unregistered"],
+            "key_path": ["recipe", {"position": 0}, name],
         }
     ]
 

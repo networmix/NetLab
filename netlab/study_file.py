@@ -34,7 +34,7 @@ from .jobs import Coordinate, ModelJob, _plain
 from .pipeline import (
     _MAPPING_SOURCE,
     InputError,
-    _entry_error,
+    _check_recipe,
     _field,
     _map_recipe_files,
     preview,
@@ -850,8 +850,7 @@ def read_study_file(
             )
         )
     recipe = root.pop("recipe", [])
-    if error := _entry_error(doc, path.stem, recipe, definitions):
-        raise error
+    _check_recipe(doc, path.stem, recipe, definitions)
     study = _mapping(doc, ("study",), root.pop("study", {}))
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
     axes, owners = _axes(doc, study.pop("vars", {}), defaults)

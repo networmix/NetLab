@@ -83,37 +83,24 @@ _STEP_FACTS = ("failure_pools", "augmented_links")
 
 
 def _check_build_steps(
-    steps: object, *, model_digest: str | None = None
+    steps: object, *, model_digest: str | None = None, timed: bool = False
 ) -> Sequence[Mapping]:
-    """Validate a TopoGen trace and optionally bind it to the effective document."""
-    digest = re.compile(r"sha256:[0-9a-f]{64}").fullmatch
+    """Check NetLab's timing and JSON fields and return the TopoGen records."""
+    from netlab_topogen import check_records
+
     if not isinstance(steps, (list, tuple)) or not steps:
         raise ValueError("missing build steps")
-    previous = None
+    records = []
     for index, step in enumerate(steps):
         if not isinstance(step, Mapping):
             raise ValueError(f"build step {index + 1} must be a mapping")
-        name = step.get("name")
-        if type(name) is not str or not name:
-            raise ValueError(f"build step {index + 1} must name the step")
-        inputs = step.get("input_digests")
-        if (
-            not isinstance(step.get("parameters"), Mapping)
-            or not isinstance(inputs, Mapping)
-            or any(type(key) is not str for key in inputs)
-            or any(
-                type(value) is not str or not digest(value)
-                for value in (
-                    step.get("input_digest"),
-                    step.get("output_digest"),
-                    *inputs.values(),
-                )
-            )
-        ):
-            raise ValueError(f"step {name!r} has malformed parameters or digests")
-        pools = step.get("failure_pools")
-        if "failure_pools" in step and not isinstance(pools, dict):
-            raise ValueError(f"build.steps[{index}].failure_pools must be an object")
+        if timed and "duration" in step:
+            _check_elapsed(step, "duration", f"build.steps[{index}]")
+            step = dict(step)
+            del step["duration"]
+        records.append(step)
+    check_records(records, model_digest=model_digest)
+    for index, step in enumerate(records):
         raised = step.get("augmented_links", {})
         if not isinstance(raised, dict) or any(
             not isinstance(change, dict) or change.keys() != {"before", "after"}
@@ -123,29 +110,17 @@ def _check_build_steps(
                 f"build.steps[{index}].augmented_links must give each link's "
                 "capacity before and after"
             )
-        if not _text_keys(step):
-            if not _text_keys(step["parameters"]):
-                raise ValueError(
-                    f"step {name!r} parameters have a key that is not text at some "
-                    "level; the record's JSON would write it as text"
-                )
-            field = next(
-                (f".{name}" for name in _STEP_FACTS if not _text_keys(step.get(name))),
-                "",
-            )
-            raise ValueError(f"build.steps[{index}]{field} must have text-only keys")
-        if "duration" in step:
-            _check_elapsed(step, "duration", f"build.steps[{index}]")
-        if previous is not None and step["input_digest"] != previous:
+        if not _text_keys(step["parameters"]):
             raise ValueError(
-                f"step {name!r} does not continue the preceding step digest"
+                f"step {step['name']!r} parameters have a key that is not text at some "
+                "level; the record's JSON would write it as text"
             )
-        previous = step["output_digest"]
-    if model_digest is not None and previous != model_digest:
-        raise ValueError(
-            f"step {steps[-1]['name']!r} output digest does not match the model document"
-        )
-    return steps
+        for field in _STEP_FACTS:
+            if not _text_keys(step.get(field)):
+                raise ValueError(
+                    f"build.steps[{index}].{field} must have text-only keys"
+                )
+    return records
 
 
 def _file_inputs(sources: Iterable[Source], kind: str) -> list[dict]:
@@ -885,7 +860,7 @@ def _check_build_inputs(
             )
 
 
-def _check_build(build: dict, *, study: bool) -> Mapping | None:
+def _check_build(build: dict, *, study: bool, model_digest: str | None) -> None:
     status = build.get("status")
     if status not in STATUSES:
         raise ValueError("build.status is missing or invalid")
@@ -898,7 +873,11 @@ def _check_build(build: dict, *, study: bool) -> Mapping | None:
             raise ValueError(f"build.{field} is missing or invalid")
     if status != "completed" and "steps" in build:
         raise ValueError("build.steps on an incomplete build")
-    steps = _check_build_steps(build.get("steps")) if status == "completed" else None
+    steps = (
+        _check_build_steps(build.get("steps"), timed=True, model_digest=model_digest)
+        if status == "completed"
+        else None
+    )
     if "input_files" in build or status == "completed":
         _check_build_inputs(
             build.get("input_files"),
@@ -919,7 +898,6 @@ def _check_build(build: dict, *, study: bool) -> Mapping | None:
         _check_packages(build["packages"], "build.packages")
         if not _text_keys(build["packages"]):
             raise ValueError("build.packages must have text-only keys")
-    return None if steps is None else steps[-1]
 
 
 class _RowLimit(TypedDict, total=False):
@@ -1511,23 +1489,21 @@ def _check_record(
         raise ValueError("provenance must be an object")
     limited = _load_limits(record, time_outputs)
     build = record.get("build")
-    final_step = None
-    if "build" in record:
-        if not isinstance(build, dict):
-            raise ValueError("build must be an object")
-        if completed and build.get("status") != "completed":
-            raise ValueError("build.status must be completed for a completed run")
-        final_step = _check_build(build, study="study" in record)
     model = (
         _checked_model(provenance, record["settings"].get("max_rows"), checked=checked)
         if "model" in provenance
         else None
     )
-    if final_step is not None and model is not None:
-        if final_step["output_digest"] != provenance["model"]["sha256"]:
-            raise ValueError(
-                f"build step {final_step['name']!r} output_digest does not match the model document"
-            )
+    if "build" in record:
+        if not isinstance(build, dict):
+            raise ValueError("build must be an object")
+        if completed and build.get("status") != "completed":
+            raise ValueError("build.status must be completed for a completed run")
+        _check_build(
+            build,
+            study="study" in record,
+            model_digest=provenance["model"]["sha256"] if model is not None else None,
+        )
     _check_sources(provenance, required=completed)
     sources = [f for f in provenance.get("input_files", ()) if f["kind"] == "study"]
     if "study" in record:

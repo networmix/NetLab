@@ -936,7 +936,7 @@ def test_toy_pairs_shared_sizing(tmp_path):
     original = _wire(planted.output)
     malformed = deepcopy(original)
     malformed["build"]["steps"][0]["output_digest"] = "missing"
-    with pytest.raises(ValueError, match="geography.*malformed parameters or digests"):
+    with pytest.raises(ValueError, match="geography.*missing.*not a SHA-256 digest"):
         _record_file(tmp_path / "malformed.json", malformed)
 
     edited = deepcopy(original)
@@ -947,9 +947,7 @@ def test_toy_pairs_shared_sizing(tmp_path):
     model_evidence.update(
         document=document, sha256="sha256:" + sha256(document.encode()).hexdigest()
     )
-    with pytest.raises(
-        ValueError, match="output_digest does not match the model document"
-    ):
+    with pytest.raises(ValueError, match="output_digest does not match the model"):
         _record_file(tmp_path / "edited.json", edited)
 
     no_boundary = {
@@ -994,7 +992,10 @@ def test_toy_pairs_shared_sizing(tmp_path):
         baseline.row
     ]
     assert refused.status == "refused" and not refused
-    assert "does not match the model document" in refused.issues[0]["message"]
+    assert (
+        "record[7]['analysis']: output_digest does not match the model"
+        == refused.issues[0]["message"]
+    )
     duplicate = run_jobs(
         [replace(baseline, recipe=({"analysis": {}},))], steps=steps, overwrite=True
     )[baseline.row]

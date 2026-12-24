@@ -205,30 +205,31 @@ def _bad_entry(
     return Refused((Refusal("invalid-recipe", f"{label}: {message}", (place,)),))
 
 
-def _entry_error(
+def _check_recipe(
     document: Document | None,
     row: str,
-    recipe: Iterable[object],
+    recipe: Sequence[object],
     steps: Mapping[str, Step],
-) -> Refused | None:
-    def bad(index: int, message: str, step: str | int | float | None = None) -> Refused:
-        return _bad_entry(
-            index, step, message, _recipe_place(document, row, index, step)
-        )
+) -> None:
+    """Locate TopoGen's refusal at the original recipe entry."""
+    from netlab_topogen import RecipePosition, check_recipe
 
-    for index, entry in enumerate(recipe):
-        if not isinstance(entry, Mapping):
-            return bad(index, "expected a mapping of one step")
-        if len(entry) != 1:
-            names = ", ".join(map(str, entry)) or "none"
-            return bad(index, f"expected one step, got {names}")
-        ((name, parameters),) = entry.items()
-        if not isinstance(name, str) or name not in steps:
-            key = name if type(name) in (str, int, float) else None
-            return bad(index, "not a registered step", key)
-        if not isinstance(parameters, Mapping):
-            return bad(index, "expected a parameter mapping", name)
-    return None
+    try:
+        check_recipe(recipe, steps)
+    except ValueError as error:
+        position = getattr(error, "recipe_position", None)
+        if not isinstance(position, RecipePosition):
+            raise
+        index = position.index
+        entry = recipe[index]
+        key = (
+            next(iter(entry))
+            if isinstance(entry, Mapping) and len(entry) == 1
+            else None
+        )
+        step = key if type(key) in (str, int, float) else None
+        place = _recipe_place(document, row, index, step)
+        raise _bad_entry(index, step, str(error), place) from None
 
 
 _SharedPrefixes = dict[int, tuple[str, bool]]
@@ -811,8 +812,7 @@ def _build_request(
         if isinstance(recipe, Sequence) and not isinstance(recipe, (str, bytes))
         else []
     )
-    if error := _entry_error(document, job.row, entries, steps):
-        raise error
+    _check_recipe(document, job.row, entries, steps)
     if job.build_steps or job.build_input_files:
         raise ValueError(
             f"Row {job.row!r} cannot combine a recipe with build_steps or build_input_files"

@@ -23,7 +23,6 @@ from .jobs import ModelJob, _check_paths, _input, _job_coordinates, _path_locati
 from .run_record import (
     _RECORD_DIGEST,
     _SOURCE_DIGEST,
-    _STEP_FACTS,
     _check_build_inputs,
     _check_build_steps,
     _check_study_source,
@@ -407,18 +406,6 @@ def _read_report(value: object) -> StudyReport:
 def _trace(value: object) -> list[dict]:
     steps = _array(value)
     if steps:
-        for step in steps:
-            _object(
-                step,
-                (
-                    "name",
-                    "parameters",
-                    "input_digest",
-                    "input_digests",
-                    "output_digest",
-                ),
-                _STEP_FACTS,
-            )
         _check_build_steps(steps)
     return steps
 
@@ -633,7 +620,7 @@ def _built_job(job: ModelJob, value: object, effective: dict | None) -> ModelJob
     if not job.recipe or job.build_steps or job.libraries or effective is None:
         raise ValueError(f"{job.row!r} has unexpected generated build evidence")
     build = _object(value, ("trace", "files"))
-    trace = _trace(build["trace"])
+    trace = _array(build["trace"])
     _check_build_steps(trace, model_digest=effective["sha256"])
     files = _file_facts(build["files"])
     _check_build_inputs(files, trace, require_bindings=True)
@@ -1042,7 +1029,7 @@ def read_plan(
                 raise ValueError(
                     f"{job.row!r} has a generated model digest without a build trace"
                 )
-            if effective is not None and job.build_steps:
+            elif effective is not None and job.build_steps:
                 _check_build_steps(job.build_steps, model_digest=effective["sha256"])
             jobs.append(job)
         _receipts(data["receipts"], tuple(job.row for job in jobs))

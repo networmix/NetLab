@@ -735,7 +735,12 @@ def test_bad_recipe_fields_have_file_locations(tmp_path):
 def test_bad_recipe_entries_are_located_refusals(tmp_path):
     folder = _recipes(tmp_path)
     cases = {
-        "unknown": ("- geograhpy: {file: metro.map}", 0, "geograhpy", "registered"),
+        "unknown": (
+            "- geograhpy: {file: metro.map}",
+            0,
+            "geograhpy",
+            "no step definition",
+        ),
         "scalar": ("- geography", 0, None, "mapping"),
         "multiple": (
             "- {geography: {file: metro.map}, sites: {}}",

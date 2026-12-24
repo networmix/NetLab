@@ -234,8 +234,7 @@ def test_invalid_prebuilt_evidence_refuses_only_its_row(tmp_path, with_files):
     assert issue["rule"] == "process-input"
     assert issue["places"][0]["key_path"] == ["build_steps"]
     assert (
-        issue["message"]
-        == "step 'same' output digest does not match the model document"
+        issue["message"] == "record[0]['same']: output_digest does not match the model"
     )
     for row in (good, sibling):
         assert _amounts(runs[row.row], "healthy") == [10]
@@ -262,8 +261,8 @@ def _corrupt_build(*args, part):
     ("part", "message"),
     [
         ("first", "First build step input digest"),
-        ("middle", "does not continue the preceding step digest"),
-        ("last", "output digest does not match the model document"),
+        ("middle", "does not continue the digest of the step before"),
+        ("last", "output_digest does not match the model"),
     ],
 )
 def test_inconsistent_build_trace_cannot_publish(tmp_path, monkeypatch, part, message):
