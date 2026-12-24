@@ -178,6 +178,12 @@ def test_invalid_prebuilt_evidence_refuses_only_its_row(tmp_path, with_files):
             ("nested-key", {"outer": [{1: 3}]}),
         )
     ]
+    half_told = replace(
+        good,
+        row="half-told",
+        output=tmp_path / "half-told.json",
+        build_steps=({**step, "augmented_links": {"a-b": {"before": 1}}},),
+    )
     invalid_files = []
     if with_files:
         (file,) = good.build_input_files
@@ -202,7 +208,12 @@ def test_invalid_prebuilt_evidence_refuses_only_its_row(tmp_path, with_files):
     )
     sibling = _row(tmp_path, "sibling", workers=1)
 
-    runs = run_jobs([*invalid_steps, *invalid_files, wrong_digest, good, sibling])
+    runs = run_jobs(
+        [*invalid_steps, *invalid_files, half_told, wrong_digest, good, sibling]
+    )
+    (issue,) = read_run(half_told.output).issues
+    assert issue["places"][0]["key_path"] == ["build_steps"]
+    assert "capacity before and after" in issue["message"]
     for rows, field in (
         (invalid_steps, "build_steps"),
         (invalid_files, "build_input_files"),

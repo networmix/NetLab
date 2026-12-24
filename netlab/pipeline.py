@@ -604,6 +604,7 @@ def builtin_steps() -> dict[str, Step]:
             "site_links",
             "traffic",
             "sizing",
+            "augment",
             "ports",
             "wiring",
             "equipment",

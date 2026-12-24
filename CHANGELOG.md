@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- **What extra capacity buys**. `netlab run` and `netlab compare` give, for each
+  variant against the baseline, the added CAPEX, the added limit, the added mean
+  delivery at the planned demand and the CAPEX per unit of each gain. Only the
+  equipment that the author priced is counted. A pair without a price says why:
+  the rows carry different demand, the limit grew by one step of the search, there
+  is no gain, or the variant saves money. Over several seeds the price is the
+  median of the pairs that have one, with the count of the others by reason. The
+  answer also says how many earlier lines now join other devices. The numbers are
+  in `--json`, `comparison_view` and `summary_view`.
+- **Recipe step `augment`** in the built-in steps. A run keeps the capacity of
+  each raised link before and after. It needs a version of NetLab-TopoGen that has
+  the step.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

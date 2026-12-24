@@ -746,6 +746,32 @@ def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
     return {"offered": total(healthy.offered), "delivered": total(healthy.delivered)}
 
 
+def _capacity(record: Run, report: StudyReport) -> dict[str, Any] | None:
+    """What the row gives a comparison of capacity and cost, if the report asks."""
+    from ._added_capacity import capacity_facts
+
+    if not report.keys() & {"max_scale", "placement"}:
+        return None
+    return capacity_facts(record, report)
+
+
+def _added_capacity(
+    pairs: Iterable[tuple[str, str]],
+    facts: Mapping[str, dict[str, Any] | None],
+    report: StudyReport,
+) -> dict[str, Any]:
+    """What each variant adds to its baseline, by pair of rows."""
+    from ._added_capacity import added_capacity
+
+    if not report.keys() & {"max_scale", "placement"}:
+        return {}
+    return {
+        "added_capacity": {
+            pair: added_capacity(facts[pair[0]], facts[pair[1]]) for pair in pairs
+        }
+    }
+
+
 def _check_run(
     record: Run, report: StudyReport, selected: StudyReadings, *, formal: bool
 ) -> dict[str, _Target]:
@@ -1263,6 +1289,7 @@ class _FileReadings:
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
     healthy_load: Load | None = None
+    capacity: dict[str, Any] | None = None
     projection: Any = None
 
 
@@ -1315,6 +1342,7 @@ def _read_comparison_row(
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
         _healthy_load(checks),
+        _capacity(record, report),
         project(row, record) if project is not None else None,
     )
 
@@ -1507,6 +1535,7 @@ def _compare(
             for row in keys
         }
         loads = {name: _healthy_load(checks[name]) for name in keys}
+        capacity = {name: _capacity(records[name], report) for name in keys}
         coordinates = {name: record.coordinates for name, record in records.items()}
         if project is not None:
             projections = {row.row: project(row, records[row.row]) for row in plan}
@@ -1546,6 +1575,7 @@ def _compare(
         )
         values = {name: result.values for name, result in observed.items()}
         loads = {name: result.healthy_load for name, result in observed.items()}
+        capacity = {name: result.capacity for name, result in observed.items()}
         coordinates = {name: result.coordinates for name, result in observed.items()}
         if project is not None:
             projections = {name: result.projection for name, result in observed.items()}
@@ -1591,6 +1621,7 @@ def _compare(
         "pairs": tuple(pairs),
         "claims": results,
         **({"healthy_loads": loads} if "placement" in report else {}),
+        **_added_capacity(pairs, capacity, report),
         **_same_model_rows(digests),
         **({"projections": projections} if project is not None else {}),
     }

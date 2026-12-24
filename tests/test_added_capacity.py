@@ -1,0 +1,395 @@
+"""What the extra capacity of a variant buys, against hand counts."""
+
+from fractions import Fraction
+from itertools import product
+
+from netlab import ModelJob, compare, read_run, readings, run_jobs
+from netlab.results import Quantity
+from netlab.views import comparison_report, run_view, summary_text, summary_view
+
+REPORT = {
+    "metrics": ["alpha_star"],
+    "max_scale": "most",
+    "placement": "plan",
+    "failure_study": "cuts",
+    "axis": "design",
+    "baseline": "now",
+}
+
+
+def _design(
+    capacity,
+    *,
+    detour=0,
+    capex=100,
+    rates=(10,),
+    resolution=0.5,
+    law=None,
+    lines=None,
+    **plan,
+):
+    """Two sites with a direct line and, if asked, a detour with a higher metric.
+
+    ``rates`` are the demands from A to B. The failure law cuts the direct line in
+    one draw of two unless ``law`` gives another one.
+    """
+    links = {"ab": {"ends": ["A", "B"], "capacity": capacity, "metric": 1}}
+    nodes = {"A": {}, "B": {}}
+    if detour:
+        nodes["C"] = {}
+        for name, ends in (("ac", ["A", "C"]), ("cb", ["C", "B"])):
+            links[name] = {"ends": ends, "capacity": detour, "metric": 5}
+    nodes["A"]["hardware"] = {"component": "Box", "count": 1}
+    law = law or {
+        "modes": [
+            {"weight": 1, "failures": [{"links": "ab", "any": 1}]},
+            {"weight": 1, "failures": []},
+        ]
+    }
+    return {
+        "units": {"rate": "Gb/s", "resolution": 1},
+        "components": {"Box": {"capex": capex, "power": 1, "power_max": 1}},
+        "network": {"nodes": nodes, "links": lines or links},
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {
+            f"d{i}": {"source": "A", "destination": "B", "rate": rate}
+            for i, rate in enumerate(rates)
+        },
+        "failures": {"cuts": law},
+        "questions": {
+            "most": {"type": "max_scale", "demands": "**", "resolution": resolution},
+            "plan": {
+                "type": "placement",
+                "demands": "**",
+                "failures": "cuts",
+                "iterations": 40,
+                "seed": 7,
+            }
+            | plan,
+        },
+    }
+
+
+def _compare(tmp_path, designs, report=REPORT):
+    """Run and compare designs, given by variant or by variant and seed."""
+    keyed = {
+        key if isinstance(key, tuple) else (key, 1): document
+        for key, document in designs.items()
+    }
+    jobs = [
+        ModelJob(
+            f"{variant}-{seed}",
+            document,
+            tmp_path / f"{variant}-{seed}.run.json",
+            coordinates={"design": variant, "seed": seed},
+            workers=1,
+            **readings(report),
+        )
+        for (variant, seed), document in keyed.items()
+    ]
+    batch = run_jobs(jobs, processes=4, report=report)
+    return compare(batch.study, batch), batch
+
+
+def _pair(tmp_path, before, after, report=REPORT):
+    result, _ = _compare(tmp_path, {"now": before, "wide": after}, report)
+    return result["added_capacity"]["now-1", "wide-1"]
+
+
+def _pairs(tmp_path, pairs):
+    """Compare many pairs in one run. Each pair takes a seed of its own."""
+    designs = {
+        (variant, seed): document
+        for seed, pair in enumerate(pairs)
+        for variant, document in zip(("now", "wide"), pair, strict=True)
+    }
+    added = _compare(tmp_path, designs)[0]["added_capacity"]
+    return [added[f"now-{seed}", f"wide-{seed}"] for seed in range(len(pairs))]
+
+
+def _status(pair, *fields):
+    return [pair[field]["status"] for field in fields]
+
+
+def test_a_wider_line_has_a_price_for_the_limit_and_for_the_mean_delivery(tmp_path):
+    # The limit goes from 0.5 to 2 of 10 Gb/s. Half of the draws deliver 5, then 10.
+    law = {"modes": [{"weight": 1, "failures": []}]}
+    pair = _pair(tmp_path, _design(5, law=law), _design(20, capex=400, law=law))
+    assert pair["added_capex"] == {"status": "established", "value": 300}
+    assert pair["added_limit"]["value"] == Quantity(Fraction(15), "Gb/s")
+    assert pair["added_mean_delivery"]["value"] == Quantity(Fraction(5), "Gb/s")
+    assert pair["capex_per_added_limit"]["value"] == 20
+    assert pair["capex_per_added_mean_delivery"]["value"] == 60
+    assert pair["reconnected_lines"]["value"] == 0
+
+
+def test_the_mean_keeps_a_detour_that_carries_more_than_the_healthy_path(tmp_path):
+    # Every draw cuts the line of 5 and moves 10 to the detour. Availability caps
+    # that at 1, so availability times the healthy delivery would give 5.
+    law = {"modes": [{"weight": 1, "failures": [{"links": "ab", "any": 1}]}]}
+    before = _design(5, detour=1, law=law)
+    after = _design(5, detour=10, law=law, capex=145)
+    report = REPORT | {"metrics": ["bac", "alpha_star"], "bw_levels": [0.9]}
+    result, _ = _compare(tmp_path, {"now": before, "wide": after}, report)
+    reading = result["rows"]["wide-1"]["bac"]["value"]
+    assert reading["area"] * float(reading["healthy"]) == 5
+    pair = result["added_capacity"]["now-1", "wide-1"]
+    # 1 Gb/s over the first detour, 10 over the second.
+    assert pair["added_mean_delivery"]["value"].amount == 9
+    assert pair["capex_per_added_mean_delivery"]["value"] == 5
+    # The healthy network did not change.
+    assert pair["capex_per_added_limit"]["status"] == "no gain"
+
+
+def test_one_step_of_the_search_has_a_gain_and_no_price(tmp_path):
+    one, two = _pairs(
+        tmp_path, [(_design(10), _design(rate, capex=200)) for rate in (15, 20)]
+    )
+    assert one["added_limit"]["value"].amount == 5
+    assert one["capex_per_added_limit"]["status"] == "one grid step"
+    assert two["capex_per_added_limit"]["value"] == 10
+
+
+def test_a_status_takes_the_place_of_a_price(tmp_path):
+    cases = [
+        (20, 200, 0, ["no gain", "no gain"]),
+        (5, 200, -15, ["worse", "worse"]),
+        (40, 50, 20, ["saves", "saves"]),
+        (5, 50, -15, ["saves", "saves"]),
+        (40, 100, 20, ["no added cost", "no gain"]),
+    ]
+    found = _pairs(
+        tmp_path,
+        [(_design(20), _design(rate, capex=capex)) for rate, capex, *_ in cases],
+    )
+    for pair, (_, capex, limit, prices) in zip(found, cases, strict=True):
+        assert pair["added_capex"]["value"] == capex - 100
+        assert pair["added_limit"]["value"].amount == limit
+        assert (
+            _status(pair, "capex_per_added_limit", "capex_per_added_mean_delivery")
+            == prices
+        )
+
+
+def test_an_equal_sum_of_other_demands_is_not_comparable(tmp_path):
+    pair = _pair(
+        tmp_path,
+        _design(10, rates=(4, 6)),
+        _design(20, rates=(6, 4), capex=200),
+    )
+    fields = ("added_limit", "added_mean_delivery", *list(pair)[3:5])
+    assert _status(pair, *fields) == ["not comparable"] * 4
+    assert pair["added_limit"]["reason"] == (
+        "the rows carry different demand: 'd0' is 4 and 6, and 1 more"
+    )
+    assert pair["added_capex"]["value"] == 100
+
+
+OTHER_LAW = {
+    "modes": [
+        {"weight": 3, "failures": [{"links": "ab", "any": 1}]},
+        {"weight": 1, "failures": []},
+    ]
+}
+
+
+def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):
+    cases = [
+        ({"resolution": 0.25}, "steps of 0.5 and 0.25", None),
+        ({"law": OTHER_LAW}, None, "different laws"),
+        ({"iterations": 80}, None, "other settings: iterations"),
+        ({"seed": 8}, None, "other settings: seed"),
+    ]
+    found = _pairs(
+        tmp_path,
+        [(_design(10), _design(30, capex=200, **change)) for change, *_ in cases],
+    )
+    for pair, (_, *reasons) in zip(found, cases, strict=True):
+        for field, reason in zip(
+            ("added_limit", "added_mean_delivery"), reasons, strict=True
+        ):
+            if reason is None:
+                assert pair[field]["status"] == "established"
+            else:
+                assert pair[field]["status"] == "not comparable"
+                assert reason in pair[field]["reason"]
+
+
+def test_a_mean_delivery_needs_the_planned_demand(tmp_path):
+    # The study places its traffic at the limit, which grows with the network.
+    pair = _pair(tmp_path, _design(10, scale="most"), _design(30, scale="most"))
+    assert pair["added_mean_delivery"]["status"] == "not established"
+    assert "no placement at the planned demand" in pair["added_mean_delivery"]["reason"]
+    # A question of its own gives it, whichever placement the report reads.
+    designs = [_design(10, scale="most"), _design(30, capex=200, scale="most")]
+    for document in designs:
+        questions = document["questions"]
+        questions["at_plan"] = questions["plan"] | {"scale": 1}
+    pair = _pair(tmp_path / "own", *designs)
+    assert pair["added_mean_delivery"]["offered"] == Quantity(Fraction(10), "Gb/s")
+    # 10 Gb/s when the line stands, both before and after.
+    assert pair["added_mean_delivery"]["value"].amount == 0
+
+
+def test_a_missing_price_is_named(tmp_path):
+    after = _design(30)
+    del after["components"]["Box"]["power_max"]
+    pair = _pair(tmp_path, _design(10), after)
+    assert (
+        _status(pair, "added_capex", "capex_per_added_limit") == ["not established"] * 2
+    )
+    assert "power_max on Box" in pair["added_capex"]["reason"]
+    assert pair["added_limit"]["value"].amount == 20
+
+
+def _lines(*pairs, places="ab"):
+    """Sites with two devices each, joined by the named lines of 10 Gb/s."""
+    nodes = {place.upper(): {"nodes": {str(i): {} for i in (1, 2)}} for place in places}
+    links = {
+        f"line{i}": {
+            "ends": [f"{end[0].upper()}/{end[1]}" for end in pair.split("-")],
+            "capacity": 10,
+        }
+        for i, pair in enumerate(pairs)
+    }
+    return nodes, links
+
+
+def _wired(nodes, links):
+    document = _design(10)
+    nodes["A"]["nodes"]["1"]["hardware"] = {"component": "Box", "count": 1}
+    document["network"] = {"nodes": nodes, "links": links}
+    document["failures"]["cuts"]["modes"][0]["failures"][0]["links"] = "line0"
+    document["demands"] = {"d0": {"source": "A/1", "destination": "B/1", "rate": 1}}
+    return document
+
+
+def test_reconnected_lines_count_by_their_devices(tmp_path):
+    cases = [
+        # The names of the lines are not their identity.
+        (["a1-b1", "a2-b2"], ["a2-b2", "b1-a1"], 0),
+        # One more line, and one earlier line on another device.
+        (["a1-b1", "a1-b1"], ["a1-b1", "a1-b2", "a2-b2"], 1),
+        # A line that is gone was not reconnected.
+        (["a1-b1", "a1-b1"], ["a1-b1"], 0),
+        # A line to another place is a new one.
+        (["a1-b1", "a2-c1"], ["a1-b1", "a1-b2"], 0),
+    ]
+    found = _pairs(
+        tmp_path,
+        [
+            tuple(_wired(*_lines(*lines, places="abc")) for lines in case[:2])
+            for case in cases
+        ],
+    )
+    for pair, (*_, count) in zip(found, cases, strict=True):
+        assert pair["reconnected_lines"] == {"status": "established", "value": count}
+
+
+def test_reconnected_lines_are_unknown_on_other_devices(tmp_path):
+    before, after = _lines("a1-b1", "a2-b2"), _lines("a1-b1", "a1-b1")
+    del after[0]["A"]["nodes"]["2"]
+    pair = _pair(tmp_path, _wired(*before), _wired(*after))
+    assert pair["reconnected_lines"] == {
+        "status": "not established",
+        "reason": "the later design has no node 'A/2', where an earlier line ends",
+    }
+
+
+def test_several_seeds_give_the_median_price_of_the_pairs_that_have_one(tmp_path):
+    # Added CAPEX and limit by seed: (30, 10), (300, 20), (50, 0), (20, -5), (90, 5).
+    after = {1: (20, 130), 2: (30, 400), 3: (10, 150), 4: (5, 120), 5: (15, 190)}
+    designs = {
+        (variant, seed): _design(10)
+        if variant == "now"
+        else _design(capacity, capex=capex)
+        for variant, (seed, (capacity, capex)) in product(
+            ("now", "wide"), after.items()
+        )
+    }
+    result, batch = _compare(tmp_path, designs)
+    summary = summary_view(result, rows=batch.plan, report=batch.study.report)
+    (wide,) = summary["added_capacity"]
+    price = wide["capex_per_added_limit"]
+    # The prices are 3 and 15. The quotient of the medians would be 50 / 5.
+    assert price["median"]["exact"] == "9/1"
+    assert (price["count"], price["planned"]) == (2, 5)
+    assert price["excluded"] == {"no gain": 1, "one grid step": 1, "worse": 1}
+    assert wide["added_capex"]["median"]["exact"] == "50/1"
+    text = summary_text(summary)
+    assert "extra capacity against now" in text
+    assert "only the equipment that the author priced" in text
+    assert "CAPEX per Gb/s of added limit" in text and "9 (2 of 5)" in text
+    assert "1 no gain, 1 one grid step, 1 worse" in text
+    assert "added mean delivery, Gb/s, at the planned 10 Gb/s" in text
+
+
+def test_a_report_gives_the_fields_of_every_pair(tmp_path):
+    result, batch = _compare(
+        tmp_path, {"now": _design(10), "wide": _design(30, capex=200)}
+    )
+    data = comparison_report(result, plan=batch.study)
+    (pair,) = data["pairs"]
+    assert pair["added_limit"]["value"] == {
+        "exact": "20/1",
+        "approx": 20.0,
+        "unit": "Gb/s",
+    }
+    assert pair["capex_per_added_limit"]["value"]["exact"] == "5/1"
+    reopened = {job.row: read_run(job.output) for job in batch.plan}
+    again = compare(batch.study, reopened)
+    assert again["added_capacity"] == result["added_capacity"]
+
+
+def test_a_study_without_prices_says_nothing_about_cost(tmp_path):
+    designs = {"now": _design(10), "wide": _design(30)}
+    for document in designs.values():
+        del document["components"], document["network"]["nodes"]["A"]["hardware"]
+    result, batch = _compare(tmp_path, designs)
+    pair = result["added_capacity"]["now-1", "wide-1"]
+    assert pair["added_capex"]["status"] == "no prices"
+    assert pair["added_limit"]["value"].amount == 20
+    summary = summary_view(result, rows=batch.plan, report=batch.study.report)
+    assert "extra capacity" not in summary_text(summary)
+
+
+def test_a_price_in_one_design_only_is_no_price_of_the_change(tmp_path):
+    before, after = _design(10), _design(30)
+    del before["components"], before["network"]["nodes"]["A"]["hardware"]
+    result, batch = _compare(tmp_path, {"now": before, "wide": after})
+    pair = result["added_capacity"]["now-1", "wide-1"]
+    assert pair["added_capex"]["status"] == "not established"
+    summary = summary_view(result, rows=batch.plan, report=batch.study.report)
+    assert "the model states no prices of equipment" in summary_text(summary)
+
+
+def test_a_refused_row_has_no_answer(tmp_path):
+    after = _design(30)
+    after["network"]["links"]["ab"]["ends"] = ["A", "X"]
+    result, batch = _compare(tmp_path, {"now": _design(10), "wide": after})
+    pair = result["added_capacity"]["now-1", "wide-1"]
+    assert {pair[field]["status"] for field in pair} == {"no answer"}
+    summary = summary_view(result, rows=batch.plan, report=batch.study.report)
+    assert "extra capacity" not in summary_text(summary)
+
+
+def test_a_run_keeps_the_links_that_a_recipe_raised(tmp_path):
+    job = ModelJob(
+        "raised",
+        _design(10),
+        tmp_path / "raised.run.json",
+        recipe=(
+            {"augment": {"links": [{"match": {"ends": ["A", "B"]}, "factor": 3}]}},
+        ),
+        workers=1,
+    )
+    run_jobs([job])
+    run = read_run(job.output)
+    assert run.status == "completed", run.issues
+    limit = run["most"].cases[0].scale
+    assert limit == 3
+    steps = run_view(run, detail=True)["provenance"]["build"]["steps"]
+    (raised,) = [step for step in steps if step["name"] == "augment"]
+    assert raised["augmented_links"] == {"ab": {"before": 10, "after": 30}}

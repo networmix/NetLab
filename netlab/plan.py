@@ -23,6 +23,7 @@ from .jobs import ModelJob, _check_paths, _input, _job_coordinates, _path_locati
 from .run_record import (
     _RECORD_DIGEST,
     _SOURCE_DIGEST,
+    _STEP_FACTS,
     _check_build_inputs,
     _check_build_steps,
     _check_study_source,
@@ -433,7 +434,7 @@ def _trace(value: object) -> list[dict]:
                     "input_digests",
                     "output_digest",
                 ),
-                ("failure_pools",),
+                _STEP_FACTS,
             )
         _check_build_steps(steps)
     return steps

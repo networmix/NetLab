@@ -1124,6 +1124,33 @@ def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) 
     return {"healthy_load": variants}
 
 
+def _added_capacity(
+    result: Mapping,
+    groups: Iterable[tuple],
+    keys: Mapping[str, tuple],
+    pairs: Iterable[tuple[str, str]],
+) -> dict:
+    """What each variant adds to the baseline, over its pairs."""
+    from ._added_capacity import summarize_pairs
+    from .views import json_value
+
+    if "added_capacity" not in result:
+        return {}
+    found: dict[tuple, list] = {variant: [] for variant in groups}
+    for pair in pairs:
+        found[keys[pair[1]][0]].append(result["added_capacity"][pair])
+    return {
+        "added_capacity": [
+            {
+                "variant": _coordinate(variant[1]),
+                **json_value(summarize_pairs(added)),
+            }
+            for variant, added in found.items()
+            if added
+        ]
+    }
+
+
 def _compared_offers(
     result: Mapping,
     plan: Iterable[ModelJob],
@@ -1198,6 +1225,7 @@ def comparison_summary(
             if "healthy_loads" in result
             else {}
         ),
+        **_added_capacity(result, groups, keys, pairs),
         "claims": claims,
         "descriptive": all("post_hoc" in claim for claim in claims.values()),
     }
@@ -1249,6 +1277,90 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
     return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
 
 
+_ADDED_LABELS = {
+    "added_capex": "added CAPEX",
+    "added_limit": "added limit",
+    "added_mean_delivery": "added mean delivery",
+    "capex_per_added_limit": "CAPEX per {rate} of added limit",
+    "capex_per_added_mean_delivery": "CAPEX per {rate} of added mean delivery",
+    "reconnected_lines": "earlier lines reconnected",
+}
+
+
+_PLAIN_STATUSES = {"no gain", "worse", "saves", "no added cost", "no answer"}
+"""The cells of the table that need no note."""
+
+
+def _offered_text(entries: Iterable[Mapping]) -> str:
+    """The load of a mean delivery, which its gain and its price depend on."""
+    loads = [load for entry in entries for load in entry.get("offered", ())]
+    if not loads or len({load["unit"] for load in loads}) > 1:
+        return " at the planned demand"
+    texts = _in_order(sorted(_amount(load) for load in loads), 6)
+    return (
+        f" at the planned {' to '.join(dict.fromkeys((texts[0], texts[-1])))} "
+        + (loads[0]["unit"])
+    )
+
+
+def _added_lines(summary: Mapping) -> list[str]:
+    """Write what the extra capacity buys, if some row prices its equipment."""
+    from ._added_capacity import concerns_cost
+
+    variants = summary.get("added_capacity", ())
+    if not concerns_cost(variants):
+        return []
+    rows, notes = [], []
+    told: set[tuple] = set()
+    rates = {
+        item[field]["median"]["unit"]
+        for item in variants
+        for field in ("added_limit", "added_mean_delivery")
+        if item[field]["median"] is not None
+    }
+    rate = rates.pop() if len(rates) == 1 else "rate unit"
+    for field, text in _ADDED_LABELS.items():
+        label = text.format(rate=rate)
+        found = [item[field] for item in variants]
+        known = [item["median"] for item in found if item["median"] is not None]
+        units = {median["unit"] for median in known} - {None}
+        texts = iter(_in_order([_amount(median) for median in known], 4))
+        cells = []
+        for item, entry in zip(variants, found, strict=True):
+            excluded, name = entry["excluded"], item["variant"]["value"]
+            if entry["median"] is None:
+                cell = next(iter(excluded)) if len(excluded) == 1 else "none"
+            else:
+                cell = next(texts)
+                if field == "reconnected_lines":
+                    cell = " to ".join(dict.fromkeys(map(str, entry["range"])))
+                elif field == "added_capex" and cell.startswith("-"):
+                    cell = f"saves {cell[1:]}"
+                if len(units) > 1 and entry["median"]["unit"]:
+                    cell += f" {entry['median']['unit']}"
+            if 0 < entry["count"] < entry["planned"]:
+                cell += f" ({entry['count']} of {entry['planned']})"
+            cells.append(cell)
+            # A price left out for the reason of its cost or gain needs no second note.
+            reasons = [text for text in entry["reasons"] if (name, text) not in told]
+            told.update((name, text) for text in reasons)
+            if reasons and (entry["count"] or excluded.keys() - _PLAIN_STATUSES):
+                left = ", ".join(f"{n} {status}" for status, n in excluded.items())
+                notes.append(f"  {label}, {name}: {left}. {'; '.join(reasons)}")
+        if len(units) == 1:
+            label += f", {units.pop()},"
+        if field.endswith("mean_delivery"):
+            label += _offered_text(item["added_mean_delivery"] for item in variants)
+        rows.append([label.removesuffix(","), *cells])
+    names = [str(item["variant"]["value"]) for item in variants]
+    head = f"extra capacity against {summary['baseline']['value']}"
+    return [
+        *_table([[head, *names], *rows]),
+        "  CAPEX counts only the equipment that the author priced",
+        *notes,
+    ]
+
+
 def _comparison_lines(summary: Mapping) -> list[str]:
     count = summary["pairs_per_variant"]
     names = [str(variant["value"]) for variant in summary["variants"]]
@@ -1285,6 +1397,7 @@ def _comparison_lines(summary: Mapping) -> list[str]:
     if compared is not None and compared["status"] != "same_total":
         subject = "BAC and BW@: " if True in shares else ""
         lines.append(f"  {subject}{compared['text']}")
+    lines.extend(_added_lines(summary))
     for item in summary["metrics"]:
         if "reason" in item:
             name = item["label"] if item["variants"] else label(item)

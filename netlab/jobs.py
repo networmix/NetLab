@@ -39,6 +39,7 @@ from .artifacts import (
 from .failure_law import DesignFailurePolicy, _resolved_law
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
+    _STEP_FACTS,
     PublicationError,
     _check_build_inputs,
     _check_build_steps,
@@ -1146,7 +1147,7 @@ def _normalize_job(
                     "input_digest",
                     "input_digests",
                     "output_digest",
-                    "failure_pools",
+                    *_STEP_FACTS,
                 }:
                     raise _InputError(
                         f"{prefix} build_steps has unsupported step fields"

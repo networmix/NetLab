@@ -82,6 +82,10 @@ def _text_keys(value: object) -> bool:
     return True
 
 
+_STEP_FACTS = ("failure_pools", "augmented_links")
+"""What a step of a build trace can add to its digests."""
+
+
 def _check_build_steps(
     steps: object, *, model_digest: str | None = None
 ) -> Sequence[Mapping]:
@@ -114,13 +118,25 @@ def _check_build_steps(
         pools = step.get("failure_pools")
         if "failure_pools" in step and not isinstance(pools, dict):
             raise ValueError(f"build.steps[{index}].failure_pools must be an object")
+        raised = step.get("augmented_links", {})
+        if not isinstance(raised, dict) or any(
+            not isinstance(change, dict) or change.keys() != {"before", "after"}
+            for change in raised.values()
+        ):
+            raise ValueError(
+                f"build.steps[{index}].augmented_links must give each link's "
+                "capacity before and after"
+            )
         if not _text_keys(step):
             if not _text_keys(step["parameters"]):
                 raise ValueError(
                     f"step {name!r} parameters have a key that is not text at some "
                     "level; the record's JSON would write it as text"
                 )
-            field = ".failure_pools" if not _text_keys(pools) else ""
+            field = next(
+                (f".{name}" for name in _STEP_FACTS if not _text_keys(step.get(name))),
+                "",
+            )
             raise ValueError(f"build.steps[{index}]{field} must have text-only keys")
         if "duration" in step:
             _check_elapsed(step, "duration", f"build.steps[{index}]")

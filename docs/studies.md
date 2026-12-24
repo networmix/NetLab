@@ -347,6 +347,55 @@ says so. Numbers that you compare, such as the medians in one row or an effect
 and its limits, get as many digits as it takes to keep their order. A tested
 limit that a float cannot tell from no effect is written as `>1` or `<1`.
 
+### What extra capacity buys
+
+A report with `max_scale` or `placement` also compares each variant with the
+baseline of its pair by what the variant adds. The fields are in each pair of
+`comparison_view`, in `added_capacity` of the result and, by variant, in
+`added_capacity` of the summary:
+
+| Field | Meaning |
+|---|---|
+| `added_capex` | CAPEX of the variant less that of the baseline. It counts only the equipment that has a price in the model: not fiber, installation or the work of moving lines. |
+| `added_limit` | Growth of the maximum scale of the healthy network times the planned demand, for the report's `max_scale` question. |
+| `added_mean_delivery` | Growth of the delivery averaged over the weighted outcomes of the failure study, at the planned demand (`scale: 1`). `offered` gives that load. |
+| `capex_per_added_limit`, `capex_per_added_mean_delivery` | `added_capex` over the gain. |
+| `reconnected_lines` | Earlier lines that now join another pair of devices between the same two places. Lines count by their devices, not by their names. |
+
+The mean delivery is not `BAC` times the healthy delivery. `BAC` caps each outcome
+at the healthy delivery, and a detour can deliver more than the healthy path.
+
+It reads the placement of the report if its scale is 1. Otherwise it reads the
+only placement at `scale: 1` with the same failure study, so a study that places
+its traffic at the limit needs a question of its own:
+
+```yaml
+questions:
+  most: {type: max_scale, resolution: 0.01, demands: "**"}
+  at_limit: {type: placement, demands: "**", failures: cuts, scale: most}
+  at_plan: {type: placement, demands: "**", failures: cuts, scale: 1}
+```
+
+A field has the `status` `established` and a `value`, or another `status` and a
+`reason`:
+
+| Status | When |
+|---|---|
+| `not comparable` | The rows differ in some demand, even if the sums agree, in the unit, or in the settings of the question. For the limit also in the grid of the search, for the delivery in the failure law, the number of draws or the seed. |
+| `one grid step` | The limit grew by one step of the search. The gain stands, but the true gain can be anywhere from nothing to two steps, so it has no price. |
+| `no gain`, `worse` | The gain is zero or negative. It stands without a price. |
+| `saves` | The variant costs less. The sum and the gain or loss stand without a price. |
+| `no added cost` | The network gains and the priced equipment costs the same. |
+| `no prices` | Neither model prices any equipment. If this holds for all rows, the printed table leaves the block out. |
+| `no answer` | One of the rows was refused or failed. |
+| `not established` | One of the values is missing. The reason names what: a price, a question or its answer. |
+
+Over several seeds a price is the median of the prices of the pairs that have one.
+The summary gives their `count`, the `planned` number and `excluded` by status.
+The quotient of two medians would belong to no pair. To compare two variants with
+each other, not with the baseline, choose the pair on the
+[Study screen](../ui/README.md) or name another baseline.
+
 A claim selects one scalar and variant. Use
 `ratio` to compare against one or `difference` to compare against zero.
 `log_ratio` tests the logarithms of positive ratios. Name the Holm family by

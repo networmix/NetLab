@@ -806,6 +806,7 @@ def local_steps(netlab: Any) -> dict:
         "site_links",
         "traffic",
         "sizing",
+        "augment",
         "ports",
         "wiring",
         "equipment",
