@@ -1341,12 +1341,12 @@ def _solve_and_seal(
     source_files: list[dict] | None,
     project_run: Callable[[Run], dict] | None = None,
 ) -> _SealedJob | _InvalidPublication:
-    from .pipeline import _restore_places
+    from .pipeline import _MAPPING_SOURCE, _restore_places
 
     start = perf_counter()
     checked = None
     if expected is not None and source_files is not None:
-        name = str(job.model) if isinstance(job.model, Path) else "<records#1>"
+        name = str(job.model) if isinstance(job.model, Path) else _MAPPING_SOURCE
         model = _checked_model({"model": expected}, job.max_rows, name=name)
         checked = _CheckedModel(expected["document"], job.max_rows, model)
         record = solve(job, checked=checked, source_files=source_files)

@@ -32,6 +32,7 @@ from netlab_topogen import Origins, Step, add
 from .inputs import _AccessError, _Fact, _Grant, _Inputs, _located
 from .jobs import Coordinate, ModelJob, _plain
 from .pipeline import (
+    _MAPPING_SOURCE,
     InputError,
     _entry_error,
     _field,
@@ -563,7 +564,7 @@ class _StudyOrigins(Origins):
 
         def original(raw: Place, current: Place) -> Place:
             path = raw.key_path
-            if raw.source != "<records#1>" or len(path) < 2:
+            if raw.source != _MAPPING_SOURCE or len(path) < 2:
                 return current
             n = 3 if path[0] == "network" else 2
             if prior := self.places.get(path[:n]):
@@ -598,14 +599,14 @@ def _locate(doc: Document, job: ModelJob, issues) -> None:
         for place in issue.get("places", ()):
             if place["source"] in (
                 "<recipe>",
-                "<records#1>",
+                _MAPPING_SOURCE,
                 f"<job:{job.row}>",
             ):
                 path = tuple(
                     Index(k["position"]) if isinstance(k, dict) else k
                     for k in place["key_path"]
                 )
-                if place["source"] == "<records#1>":
+                if place["source"] == _MAPPING_SOURCE:
                     try:
                         original = doc.place(*path)
                     except KeyError:

@@ -59,6 +59,9 @@ if TYPE_CHECKING:
     from .study import _Trace
     from .study_file import _StudyOrigins
 
+# Model places a mapping at its first record source. A recipe can then
+# recover file locations for the parts that its steps left unchanged.
+_MAPPING_SOURCE = "<records#1>"
 _MISSING = object()
 
 
@@ -159,7 +162,7 @@ def _restore_places(
 ) -> None:
     for issue in issues:
         for place in issue.get("places", ()):
-            if place["source"] == "<records#1>":
+            if place["source"] == _MAPPING_SOURCE:
                 path = place["key_path"]
                 if (match := authored.get(repr(path))) is not None:
                     place.update(match)
