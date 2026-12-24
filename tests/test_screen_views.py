@@ -605,6 +605,42 @@ def test_study_compares_sealed_recipe_inputs_by_content(
         )
 
 
+@pytest.mark.parametrize(
+    "alias", ["sub/../inputs.yaml", "link.yaml", "dir/inputs.yaml"]
+)
+def test_study_refuses_changed_step_input_through_an_alias(tmp_path, alias):
+    source = tmp_path / "study.yaml"
+    model, extra = STATIC.strip().split("\ndemands:", 1)
+    source.write_text(
+        model
+        + "\nrecipe: [{add: {file: $src}}]\n"
+        + f"study: {{vars: {{src: [inputs.yaml, {alias}]}}}}\n"
+    )
+    inputs = tmp_path / "inputs.yaml"
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "link.yaml").symlink_to(inputs.name)
+    (tmp_path / "dir").symlink_to(".", target_is_directory=True)
+    fragment = "demands:" + extra.split("\nstudy:", 1)[0] + "\n"
+
+    def publish(index, demand):
+        inputs.write_text(fragment.replace("rate: 10", f"rate: {demand}"))
+        output = tmp_path / f"version-{index}"
+        output.mkdir()
+        job = list(read_study_file(source, output_dir=output).jobs)[index]
+        run = run_jobs([replace(job, workers=1)])[job.row]
+        assert run.status == "completed", run.issues
+        return run
+
+    first, second = publish(0, 12), publish(1, 16)
+    for pair in ((first, second), (second, first)):
+        with pytest.raises(ScreenRecordConflict, match=r"different sealed inputs"):
+            ScreenStudy.from_runs(pair, report={"axis": "src"})
+    assert second.build is not None
+    (fact,) = second.build["input_files"]
+    assert fact["path"] == str(inputs.resolve())
+    assert fact["written_path"] == alias
+
+
 def test_declared_set_requires_receipts_for_every_publication(
     tmp_path, build_screen_study
 ):

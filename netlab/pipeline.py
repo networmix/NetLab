@@ -420,7 +420,9 @@ def _build_document(
     names: dict[str, str] = {}
 
     def prepare_recipe(staging: ExitStack):
-        copies = staging.enter_context(_staged(binding, file_inputs))
+        copies = staging.enter_context(
+            _staged(binding, file_inputs, recipe_steps=not preview_model)
+        )
         names.update((str(copy), str(original)) for original, copy in copies.items())
         return _stage_recipe(recipe, steps, copies)
 
@@ -547,6 +549,7 @@ def _build_document(
 
         return model, None, None, authored_places, {"trace": _trace_from_steps(build)}
     assert start_digest is not None and packages is not None
+    step_paths = {} if binding is None else dict(binding._step_paths)
     written_paths = _written_step_paths(binding)
     for index, (entry, trace) in enumerate(zip(recipe, build, strict=True)):
         parameters = entry[trace["name"]]
@@ -555,7 +558,11 @@ def _build_document(
                 "kind": "step",
                 "step": index,
                 "parameter": parameter,
-                "path": str(parameters[parameter]),
+                "path": str(
+                    step_paths.get(
+                        Path(cast(str, parameters[parameter])), parameters[parameter]
+                    )
+                ),
                 "sha256": digest,
                 **_written_path_fact(written_paths, index, parameter),
             }
@@ -922,13 +929,15 @@ def _prepare_jobs(
     for index, job in enumerate(ready):
         previous = prior.get(job.row)
         facts = []
-        digests: dict[Path, str] = {}
+        digests: dict[tuple[Path, bool], str] = {}
+        step_paths: dict[Path, Path] = {}
         error = errors.get(job.row)
         error_step = None
         build = builds.get(job.row)
         for declared in inventory[job.row]:
             path = _fact_path(declared)
             kind = declared.get("kind")
+            live_step = build is not None and kind == "step"
             step = None
             if build is not None and kind == "step":
                 (step,) = build.arguments[0][cast(int, declared["step"])]
@@ -943,14 +952,18 @@ def _prepare_jobs(
                 facts.append({**declared, "sha256": None})
                 continue
             try:
-                digest = digests.get(path)
+                key = path, live_step
+                digest = digests.get(key)
                 if digest is None:
-                    if kind == "recipe" and "sha256" in declared:
+                    if live_step:
+                        data, step_paths[path] = binding.read_step(path)
+                        digest = _digest(data)
+                    elif kind == "recipe" and "sha256" in declared:
                         digest = cast(str, declared["sha256"])
                     elif path != job.recipe or error is None:
                         digest = _digest(binding.read(path))
                     if digest is not None:
-                        digests[path] = digest
+                        digests[key] = digest
                 if digest is not None and declared.get("sha256", digest) != digest:
                     raise _located(
                         path, "input-changed", f"Input {path} changed since preparation"
@@ -972,8 +985,38 @@ def _prepare_jobs(
                         error_step = step
                     # The failed row stays bound to the version used by the study.
                     digest = first.digest
-            facts.append({**declared, "sha256": digest})
-        bound = binding.with_files(facts)
+            resolved = step_paths.get(path) if live_step else None
+            facts.append(
+                {
+                    **declared,
+                    **({"path": str(resolved)} if resolved is not None else {}),
+                    "sha256": digest,
+                }
+            )
+        bound = replace(
+            binding.with_files(facts), _step_paths=tuple(step_paths.items())
+        )
+        if build is not None and any(
+            source != target for source, target in step_paths.items()
+        ):
+            # The worker opens the original paths for access checks and diagnostics.
+            # The effective recipe carries the same paths as its sealed file facts.
+            entries, definitions, *_ = build.arguments
+            recipe = tuple(
+                _map_recipe_files(
+                    entries,
+                    definitions,
+                    lambda index, parameter, path, paths=step_paths: str(
+                        paths.get(Path(path), path)
+                    ),
+                )
+            )
+            study = job._study
+            if study is not None:
+                from .study_file import _expansion
+
+                study = {**study, "expansion": _expansion(job.model, recipe)}
+            job = replace(job, recipe=recipe, _study=study)
         if previous is not None and previous.model_evidence is not None:
             bound = replace(bound, model_evidence=previous.model_evidence)
             if job.row not in refused and error is None:

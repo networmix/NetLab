@@ -477,17 +477,26 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
     names = _input(submitted.names, "names")
     outputs = submitted.outputs
     failure_laws = submitted.failure_laws
+    recipe = _input(submitted.recipe, "recipe", files=True)
+    binding = prepared._inputs
+    if isinstance(recipe, list) and binding is not None and binding._step_paths:
+        for fact in binding.files:
+            if fact["kind"] == "step":
+                (parameters,) = recipe[cast(int, fact["step"])].values()
+                parameter = cast(str, fact["parameter"])
+                supplied = parameters[parameter]
+                resolved = binding.step_path(Path(supplied))
+                if resolved != Path(supplied):
+                    parameters[parameter] = (
+                        resolved if isinstance(supplied, Path) else str(resolved)
+                    )
     if not isinstance(failure_laws, Mapping) or any(
         type(name) is not str for name in failure_laws
     ):
         raise ValueError("failure_laws must map policy names to built failure laws")
     return {
         "row": prepared.row,
-        **(
-            {"study": deepcopy(submitted._study)}
-            if submitted._study is not None
-            else {}
-        ),
+        **({"study": deepcopy(prepared._study)} if prepared._study is not None else {}),
         "model": _write_document(submitted.model)
         if submitted._study is not None
         else _source_model(_input(submitted.model, "model", files=True)),
@@ -515,7 +524,7 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
         "price_equipment": _input(submitted.price_equipment, "price_equipment"),
         "build_steps": _input(submitted.build_steps, "build_steps"),
         "time_outputs": _time_settings(_normalize_time_outputs(submitted.time_outputs)),
-        "recipe": _write_document(_input(submitted.recipe, "recipe", files=True)),
+        "recipe": _write_document(recipe),
         "build_input_files": _input(submitted.build_input_files, "build_input_files"),
         "time_seed": _input(submitted.time_seed, "time_seed"),
         "base": str(base),

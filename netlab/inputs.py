@@ -88,6 +88,7 @@ class _Inputs:
     ) = None
     _revisions: tuple[tuple[Path, str], ...] = ()
     _files: tuple[tuple[tuple[str, str | int | None], ...], ...] = ()
+    _step_paths: tuple[tuple[Path, Path], ...] = ()
 
     @classmethod
     def from_paths(
@@ -198,10 +199,37 @@ class _Inputs:
             return (status.st_dev, status.st_ino), anchor, tail
 
     def read(self, path: Path) -> bytes:
+        return self._read(path)[0]
+
+    def step_path(self, path: Path) -> Path:
+        return next(
+            (resolved for source, resolved in self._step_paths if source == path), path
+        )
+
+    def read_step(self, path: Path) -> tuple[bytes, Path]:
+        """Read a recipe dependency and identify the path of the opened file."""
+        return self._read(path, step=True)
+
+    def _read(self, path: Path, *, step: bool = False) -> tuple[bytes, Path]:
         absolute = self.require(path)
+        resolved = absolute
         try:
             if self.allowed is None:
                 with absolute.open("rb") as file:
+                    if step:
+                        try:
+                            resolved = absolute.resolve(strict=True)
+                            matches = os.path.samestat(
+                                resolved.stat(), os.fstat(file.fileno())
+                            )
+                        except (OSError, RuntimeError):
+                            matches = False
+                        if not matches:
+                            raise _located(
+                                path,
+                                "input-changed",
+                                f"Input {path} changed while reading",
+                            )
                     data = self._read_stream(path, file)
             else:
                 data = self._read_regular(path, absolute)
@@ -210,7 +238,11 @@ class _Inputs:
             raise _located(
                 path, "read-error", f"cannot read document {path}: {detail}"
             ) from error
-        return self.check(path, data)
+        if step and self._step_paths and resolved != self.step_path(path):
+            raise _located(
+                path, "input-changed", f"Input {path} changed since preparation"
+            )
+        return self.check(path, data, step_path=resolved if step else None), resolved
 
     def read_cached(
         self, path: Path, cache: dict[tuple[Path, bool], bytes] | None
@@ -223,14 +255,19 @@ class _Inputs:
             return cache[key]
         return self.check(path, self._check_size(path, cache[key]))
 
-    def check(self, path: Path, data: bytes) -> bytes:
+    def check(self, path: Path, data: bytes, *, step_path: Path | None = None) -> bytes:
         """Check the selected revision and every frozen fact against the read bytes."""
         absolute = self.require(path)
         expected = [digest for name, digest in self._revisions if name == absolute]
         for record in self.files:
             written, digest = record["path"], record["sha256"]
             assert isinstance(written, str)
-            if isinstance(digest, str) and self.require(Path(written)) == absolute:
+            if not isinstance(digest, str):
+                continue
+            location = self.require(Path(written))
+            if location == absolute or (
+                record["kind"] == "step" and location == step_path
+            ):
                 expected.append(digest)
         if expected:
             actual = _digest(data)
@@ -290,6 +327,9 @@ class _Inputs:
 
     def verify(self, cache: dict[tuple[Path, bool], bytes] | None = None) -> None:
         checked = set()
+        for source, resolved in self._step_paths:
+            self.read_step(source)
+            checked.add(resolved)
         for record in self.files:
             written = record["path"]
             assert isinstance(written, str)
@@ -347,6 +387,7 @@ def _staged(
     *,
     overlay: tuple[Path, bytes] | None = None,
     cache: dict[tuple[Path, bool], bytes] | None = None,
+    recipe_steps: bool = False,
 ):
     """Give path-only readers closed copies of already authorized bytes."""
     paths = tuple(dict.fromkeys(paths))
@@ -357,11 +398,12 @@ def _staged(
         copies = {}
         for index, path in enumerate(paths):
             copy = Path(directory) / f"{index}.yaml"
-            data = (
-                binding.overlay(path, overlay[1])
-                if overlay is not None and overlay[0] == path
-                else binding.read_cached(path, cache)
-            )
+            if recipe_steps:
+                data, _ = binding.read_step(path)
+            elif overlay is not None and overlay[0] == path:
+                data = binding.overlay(path, overlay[1])
+            else:
+                data = binding.read_cached(path, cache)
             copy.write_bytes(data)
             copy.chmod(0o400)
             copies[path] = copy
