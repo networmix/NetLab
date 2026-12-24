@@ -13,7 +13,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
-from .metrics.cost_rates import middle_value
+from .metrics.distributions import common_points, middle_value
 from .metrics.losses import draw_share, study_losses
 
 if TYPE_CHECKING:
@@ -149,41 +149,30 @@ def _share_cell(share: DrawShare, significance: float | None) -> Object:
     return {"value": value, "text": text, "note": interval}
 
 
-def _median_cell(values: Sequence[str | None], *, percent: bool) -> Object:
+def _median_cells(
+    groups: Sequence[tuple[Object, dict[str, Fraction]]], column: str, total: int
+) -> None:
+    """Compare the same points within a priority, leaving pooled draw counts intact."""
     from ._view_summary import _percents, _shares
     from .views import _exact
 
-    known = [Fraction(value) for value in values if value is not None]
-    if not known:
-        return {"value": None, "text": "none", "note": "nothing offered"}
-    middle = Fraction(middle_value(known))
-    (text,) = _percents([middle]) if percent else _shares([middle])
-    note = None if len(known) == len(values) else f"{len(known)} of {len(values)} seeds"
-    return {"value": _exact(middle), "text": text, "note": note}
-
-
-def _cells(found: Sequence[Object], at: int, significance: float | None) -> Object:
-    rows = [facts["classes"][at] for facts in found]
-    losing = draw_share(
-        sum(row["losing"] for row in rows),
-        sum(facts["draws"] for facts in found),
-        significance,
-    )
-    cells = {
-        "losing": _share_cell(losing, significance),
-        "volume": _median_cell([row["volume"] for row in rows], percent=True),
-    }
-    for level in rows[0]["satisfied"]:
-        cells[f"satisfied:{level}"] = _median_cell(
-            [row["satisfied"].get(level) for row in rows], percent=True
-        )
-    # The other columns of the screen give these two for all demands.
-    if rows[0]["priority"] is not None:
-        for name in ("bandwidth", "area"):
-            values = [row[name] for row in rows]
-            if any(value is not None for value in values):
-                cells[name] = _median_cell(values, percent=False)
-    return cells
+    shared = common_points(values for _, values in groups)
+    for cells, values in groups:
+        if not values:
+            if column not in ("bandwidth", "area"):
+                cells[column] = dict(value=None, text="none", note="nothing offered")
+        elif not shared:
+            cells[column] = dict(value=None, text="none", note="no common points")
+        else:
+            middle = Fraction(middle_value([values[p] for p in shared]))
+            show = _shares if column in ("bandwidth", "area") else _percents
+            (text,) = show([middle])
+            note = (
+                f"{len(shared)} of {total} seeds · {total - len(shared)} excluded"
+                if total > 1
+                else None
+            )
+            cells[column] = dict(value=_exact(middle), text=text, note=note)
 
 
 def _unpooled(found: Sequence[Object], points: Sequence[Object]) -> str | None:
@@ -210,18 +199,16 @@ def losses_block(
     significance = study.report.get("significance")
     variants: dict[str, Any] = {}
     rows: dict[str, list[tuple[Object, ScreenRow, Object]]] = defaultdict(list)
+    points = set()
     for _, row, coordinates, variant, _ in study.selected_rows(
         selection, axis, baseline=True
     ):
+        other = study.shared(coordinates, axis)
+        points.add(_key(other))
         if (facts := _chosen(row, selection)) is None:
             continue
         assert row is not None
         variants.setdefault(_key(variant), variant)
-        other = {
-            key: value
-            for key, value in coordinates.items()
-            if axis is not None and key != axis
-        }
         rows[_key(variant)].append((other, row, facts))
     if not rows:
         return None
@@ -229,15 +216,18 @@ def losses_block(
     lines, priorities = [], {}
     limits: dict[str, list[int | None]] = {}
     levels: dict[str, None] = {}
+    columns_by_priority: dict[
+        tuple[int | None, str], list[tuple[Object, dict[str, Fraction]]]
+    ] = defaultdict(list)
     for key, entries in rows.items():
         found = [facts for _, _, facts in entries]
         line: Object = {"variant": variants[key], "label": variant_label(variants[key])}
         lines.append(line)
-        points = [
+        off_seed = [
             {name: value for name, value in other.items() if name != "seed"}
             for other, _, _ in entries
         ]
-        if reason := _unpooled(found, points):
+        if reason := _unpooled(found, off_seed):
             line["reason"] = reason
             continue
         line["draws"] = sum(facts["draws"] for facts in found)
@@ -245,12 +235,29 @@ def losses_block(
         for at, item in enumerate(found[0]["classes"]):
             priorities.setdefault(_key(item["priority"]), item["priority"])
             levels.update(dict.fromkeys(item["satisfied"]))
-            line["classes"].append(
-                {
-                    "priority": item["priority"],
-                    "cells": _cells(found, at, significance),
-                }
+            priority = item["priority"]
+            samples = {_key(point): facts["classes"][at] for point, _, facts in entries}
+            losing = draw_share(
+                sum(facts["classes"][at]["losing"] for facts in found),
+                line["draws"],
+                significance,
             )
+            cells = {"losing": _share_cell(losing, significance)}
+            line["classes"].append({"priority": priority, "cells": cells})
+            names = ["volume", *(f"satisfied:{level}" for level in item["satisfied"])]
+            if priority is not None:
+                names.extend(("bandwidth", "area"))
+            for name in names:
+                readings = {}
+                for point, row in samples.items():
+                    value = (
+                        row["satisfied"].get(name.removeprefix("satisfied:"))
+                        if name.startswith("satisfied:")
+                        else row[name]
+                    )
+                    if value is not None:
+                        readings[point] = Fraction(value)
+                columns_by_priority[priority, name].append((cells, readings))
         line["limits"] = {}
         for at, item in enumerate(found[0]["limits"]):
             touched = limits.setdefault(item["text"], [])
@@ -263,6 +270,8 @@ def losses_block(
                 ),
                 significance,
             )
+    for (_, column), groups in columns_by_priority.items():
+        _median_cells(groups, column, len(points))
     columns = {
         **{key: _COLUMNS[key] for key in ("losing", "volume")},
         **{

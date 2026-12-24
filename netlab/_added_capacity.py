@@ -23,7 +23,7 @@ from netlab_model import QUESTION_LIMITS
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
 from ._planned import demand_ends, planned_rates
-from .metrics.cost_rates import middle_value
+from .metrics.distributions import middle_value
 from .metrics.model import (
     _case_groups,
     _study_index,

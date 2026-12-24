@@ -221,7 +221,7 @@ export function mount(outlet, context) {
         effect,
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
-      const note = [seeds && seeds.used < seeds.total ? `${seeds.used} of ${seeds.total} seeds` : "", compared].filter(Boolean).join(" · ") || undefined;
+      const note = [seeds ? `${seeds.used} of ${seeds.total} seeds · ${seeds.total - seeds.used} excluded` : "", compared].filter(Boolean).join(" · ") || undefined;
       return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
   }
@@ -433,7 +433,12 @@ export function mount(outlet, context) {
     const { runs, metric } = answer.cost;
     const shown = beside(view);
     const { label, display, unit } = answer.metrics.find(item => item.key === metric);
-    const chosen = shown.map(item => runs.find(run => same(run.variant, item.key)));
+    const chosen = shown.map(item => {
+      const bounds = item.values[metric]?.bounds;
+      if (!bounds) return;
+      if (bounds.length > 1) return { bounds };
+      return runs.find(run => run.row === bounds[0].row);
+    });
     const parts = [];
     for (const run of chosen) for (const part of run?.parts ?? []) if (!parts.some(item => item.key === part.key)) parts.push(part);
     const value = (index, key) => chosen[index]?.parts?.find(part => part.key === key)?.value;

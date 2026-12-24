@@ -55,6 +55,7 @@ class Reading:
                 "no-offered-traffic": "No traffic was offered.",
                 "incomplete-horizon": "The run does not cover the full horizon.",
                 "different-horizons": "The runs cover different horizons.",
+                "no-common-points": "No point has a reading for every measured variant.",
                 "no-feasible-scale": "The search found no feasible scale.",
                 "placement-unavailable": "This case has no measured placement.",
                 "solver-refused": "The solver did not return a measurement for this case.",

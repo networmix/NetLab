@@ -241,6 +241,13 @@ the same scale for each variant, whichever question is shown. Over several seeds
 it is their median. A question with failures has **Scale** beside it, over its own
 cases.
 
+Each median compares the points with a reading for every variant that has
+any readings in that column. If one variant has seeds 1 and 2 and the other
+has 2 and 3, both medians use only seed 2. The table shows how many seeds
+contributed and how many were excluded. Without a common point the median
+is unavailable. Pooled draw counts and the distribution curves still cover
+all selected draws.
+
 **Offered load** beside **Delivered under failures** is what each variant offers
 with no failure, and what it delivers if some of that is lost. Shares of
 different loads answer different questions, so the column then says `at different

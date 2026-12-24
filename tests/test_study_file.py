@@ -997,7 +997,7 @@ def test_cli_counts_matched_pairs_not_available_rows(
         p["metrics"]["delivered"]["usable"] for p in data["comparison"]["pairs"]
     ] == usable
     if refused == [6]:
-        assert "2 common points" in text
+        assert "2 common points, 1 excluded" in text
         assert text.count("100 to 500 (2 of 3)") == 2
 
 

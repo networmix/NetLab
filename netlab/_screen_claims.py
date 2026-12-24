@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from math import isfinite
-from statistics import median
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_data import Object, Reading
@@ -82,7 +81,7 @@ def planned_rows(
     for name in study.expected:
         if name in coordinates:
             row = coordinates[name]
-            paired_by = _key({key: value for key, value in row.items() if key != axis})
+            paired_by = _key(study.shared(row, axis))
             variant = _key(screen_variant(name, row, axis))
             names[variant].setdefault(paired_by, []).append(name)
     return names
@@ -251,8 +250,9 @@ def apply_plan_claims(
     selection: Object,
     axis: str | None,
     readings: dict[str, Object],
+    total_points: int,
 ) -> Sequence[Object]:
-    from ._screen_study import _key
+    from ._screen_study import _key, point_medians
     from .metrics.paired import (
         PairedClaim,
         compare_claims,
@@ -268,9 +268,9 @@ def apply_plan_claims(
     ready = {row.row: row for row in study.rows}
     measured = {name: row.plan_readings for name, row in ready.items()}
     if "alpha_star" in report.get("metrics", ()):
-        for key, variant in variants.items():
-            offered = []
-            for point in names[key].values():
+        offered: dict[str, dict[str, Fraction | float]] = defaultdict(dict)
+        for key in variants:
+            for coordinate, point in names[key].items():
                 matching = [
                     name
                     for name in point
@@ -281,22 +281,18 @@ def apply_plan_claims(
                     reading := _point_reading(matching, measured, "alpha_star")
                 ) is None:
                     continue
-                offered.append(reading)
+                offered[key][coordinate] = _amount(reading)
                 for name in matching:
                     if "alpha_star" in measured[name]:
                         readings.setdefault(name, {})["alpha_star"] = reading
-            if not offered:
-                continue
+        for key, cell in point_medians(offered, total_points).items():
+            variant = variants[key]
             chosen = dict(selection, question=report["max_scale"], state=[])
             chosen.pop("study", None)
             if "max_scale_study" in report:
                 chosen["study"] = report["max_scale_study"]
-            # statistics.median also accepts mixtures of floats and fractions.
-            median_amount = cast(
-                "Callable[[Iterable[Fraction | float]], Fraction | float]", median
-            )
             variant["values"]["alpha_star"] = dict(
-                value=Reading(Fraction(median_amount(map(_amount, offered)))).view(),
+                **cell,
                 table_query=dict(
                     snapshot=study.snapshot,
                     table="cases",

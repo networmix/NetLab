@@ -561,6 +561,24 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
             assert row["limits"][name["text"]]["value"]["count"] == count
     assert any("40 of 40 draws between 0.5 and 0.6" in note for note in block["notes"])
     assert block["notes"][0] == "Uncertain demand: gold, bulk lognormal, sigma 0.5, 0.6"
+    # Only the first seed remains in common. Its volume is the median, while
+    # the probabilities still count every draw of each variant.
+    partial = ScreenStudy.from_summaries(
+        summaries[:-1], report={**report, "coordinates": coordinates}
+    )
+    lines = study_view(partial, selection={})["draw_losses"]["rows"]
+    for row in lines:
+        first = found[row["variant"]][0]
+        for shown, expected in zip(row["classes"], first.classes, strict=True):
+            cells = shown["cells"]
+            assert (
+                Fraction(cells["volume"]["value"]["exact"])
+                == expected.lost_volume_ratio
+            )
+            assert cells["volume"]["note"] == "1 of 2 seeds · 1 excluded"
+            assert cells["losing"]["value"]["draws"] == (
+                80 if row["variant"] == 0.5 else 40
+            )
     # Two capacities in one row of the table are two questions, not one sample.
     for name, capacity in zip(coordinates, (1, 2, 1, 2), strict=True):
         coordinates[name]["capacity"] = capacity

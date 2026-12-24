@@ -8,6 +8,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from ._screen_data import Object, Reading
+from .metrics.distributions import common_points
 
 if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
@@ -180,9 +181,22 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
     for run in runs:
         if run["totals"][metric].value is not None:
             variants[_key(run["variant"])].append(run)
+    axis = study.axis(selection.get("axis"))
+    points = {
+        name: _key(study.shared(coordinates, axis))
+        for name, _, coordinates, _, _ in study.selected_rows(
+            selection, axis, baseline=True
+        )
+    }
+    shared = common_points(
+        (points[run["row"]] for run in group) for group in variants.values()
+    )
     middle = []
     for group in variants.values():
         if len({run["totals"][metric].unit for run in group}) != 1:
+            continue
+        group = [run for run in group if points[run["row"]] in shared]
+        if not group:
             continue
         group.sort(key=lambda run: run["totals"][metric].value)
         lower, upper = group[(len(group) - 1) // 2], group[len(group) // 2]
@@ -192,7 +206,11 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
                 variant=lower["variant"],
                 total=Reading((low.value + high.value) / 2, low.unit).view(),
                 bounds=[
-                    {"seed": run["seed"], "table_query": run["table_query"]}
+                    {
+                        "row": run["row"],
+                        "seed": run["seed"],
+                        "table_query": run["table_query"],
+                    }
                     for run in ((lower,) if lower is upper else (lower, upper))
                 ],
             )
@@ -217,5 +235,6 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
             )
             for run in runs
         ],
+        common_points=len(shared),
         variants=middle,
     )

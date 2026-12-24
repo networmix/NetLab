@@ -9,7 +9,6 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
-from statistics import median
 from typing import Any, NoReturn
 
 from ._screen_data import (
@@ -39,6 +38,7 @@ from ._screen_groups import (
     population_stats,
     size_note,
 )
+from .metrics.distributions import common_points, middle_value
 from .results import Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
@@ -416,6 +416,15 @@ class ScreenStudy:
 
     def is_baseline(self, variant: Any) -> bool:
         return "baseline" in self.report and variant == self.report["baseline"]
+
+    @staticmethod
+    def shared(coordinates: Mapping[str, Any], axis: str | None) -> Object:
+        """Coordinates of one point apart from its variant."""
+        return {
+            key: value
+            for key, value in coordinates.items()
+            if (key == "seed" if axis is None else key != axis)
+        }
 
     def selected_rows(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
@@ -917,6 +926,26 @@ def _variant_values(
     return values
 
 
+def point_medians(
+    values: Mapping[str, Mapping[str, Fraction | float]], total: int
+) -> dict[str, Object]:
+    """Use the same measured points for every variant in a column."""
+    shared = common_points(values.values())
+    result = {}
+    for key, points in values.items():
+        if not points:
+            continue
+        value = (
+            _quantity(Fraction(middle_value([points[p] for p in shared])))
+            if shared
+            else Reading(None, reason="no-common-points").view()
+        )
+        result[key] = {"value": value}
+        if total > 1:
+            result[key]["seeds"] = dict(used=len(shared), total=total)
+    return result
+
+
 def _scale_note(observations: list[Observation], pooled: bool) -> str:
     """What the scale of a variant is of its cases and its seeds."""
     cases = Counter(
@@ -1282,11 +1311,10 @@ def study_view(
     metadata = {}
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
-    seeds: dict[str, set[str]] = defaultdict(set)
-    for _, row, coordinates, variant, seed in selected_rows:
+    points = {}
+    for name, row, coordinates, variant, _ in selected_rows:
         key = _key(variant)
-        if seed is not None:
-            seeds[key].add(_key(seed))
+        points[name] = _key(study.shared(coordinates, axis))
         variants.setdefault(
             key,
             dict(
@@ -1312,11 +1340,14 @@ def study_view(
     per_run: dict[str, dict[str, list[Observation]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    by_point: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
     for run, variant, seed, row in selected:
         if row.basis == "control":
             continue
         tag = _key(variant)
         per_variant[tag, row.weight_kind].append(row)
+        if seed is not None:
+            by_point[row.weight_kind, tag, points[run.row]].append(row)
         if axis is not None and "baseline" in study.report:
             per_run[run.row][row.weight_kind].append(row)
         for group, coordinate in (
@@ -1327,6 +1358,20 @@ def study_view(
             key = tag, _key([group, coordinate]), row.weight_kind
             cohorts[key].append(row)
             metadata[key] = variant, coordinate
+    total_points = len(set(points.values()))
+    readings_by_point: dict[tuple[str, str], dict[str, dict[str, Fraction]]] = (
+        defaultdict(lambda: defaultdict(dict))
+    )
+    for (kind, tag, point), rows in by_point.items():
+        for name, cell in _variant_values(study.snapshot, {}, rows).items():
+            if name in {"delivery", "scale"} and "exact" in cell["value"]:
+                readings_by_point[kind, name][tag][point] = Fraction(
+                    cell["value"]["exact"]
+                )
+    medians = {
+        key: point_medians(entries, total_points)
+        for key, entries in readings_by_point.items()
+    }
     distribution = []
     for key, rows in cohorts.items() if distributed else ():
         variant, seed = metadata[key]
@@ -1390,26 +1435,9 @@ def study_view(
                 continue
             values = _variant_values(study.snapshot, narrowed, group)
             by_kind[kind] = values
-            per_seed = [
-                _variant_values(study.snapshot, narrowed, rows)
-                for cohort, rows in cohorts.items()
-                if cohort[0] == tag
-                and cohort[-1] == kind
-                and metadata[cohort][1] is not None
-            ]
             for name in values.keys() & {"delivery", "scale"}:
-                known = [
-                    Fraction(item[name]["value"]["exact"])
-                    for item in per_seed
-                    if "exact" in item.get(name, {}).get("value", {})
-                ]
-                if known:
-                    values[name]["value"] = _quantity(median(known))
-                    if name == "scale" and len(seeds[key]) > 1:
-                        # A seed without a feasible scale has no part in the median.
-                        values[name]["seeds"] = dict(
-                            used=len(known), total=len(seeds[key])
-                        )
+                if cell := medians.get((kind, name), {}).get(tag):
+                    values[name].update(cell)
             if "delivery" in values:
                 values["area"] = values.pop("delivery")
             variant["within"].append(
@@ -1500,8 +1528,12 @@ def study_view(
                     "page": {"block": "failure_composition", "group": entry["key"]},
                 }
 
-    seed_count = len({seed for _, _, seed, _ in selected if seed is not None})
-    pooled = "all seeds together" if seed_count > 1 else None
+    pooled = (
+        "all seeds together"
+        if len({_key(seed) for _, _, _, _, seed in selected_rows if seed is not None})
+        > 1
+        else None
+    )
     status = (
         "partial"
         if any(row is None for _, row, _, _, _ in selected_rows)
@@ -1588,7 +1620,7 @@ def study_view(
             by_key = {_key(item["variant"]): item for item in priced["variants"]}
             for item in priced["runs"]:
                 readings.setdefault(item["row"], {})[key] = item["total"]
-            unit = next((item["total"]["unit"] for item in by_key.values()), None)
+            unit = next((item["total"].get("unit") for item in by_key.values()), None)
             metrics.append(
                 dict(
                     key=key,
@@ -1602,25 +1634,27 @@ def study_view(
             for entry_key, variant in variants.items():
                 if entry_key in by_key:
                     item = by_key[entry_key]
-                    variant["values"][key] = dict(
+                    cell = dict(
                         value=item["total"],
                         bounds=item["bounds"],
                         table_query=item["bounds"][0]["table_query"],
                     )
-    claims = apply_plan_claims(study, variants, selection, axis, readings)
+                elif any(
+                    _key(run["variant"]) == entry_key and "exact" in run["total"]
+                    for run in priced["runs"]
+                ):
+                    cell = dict(value=Reading(None, reason="no-common-points").view())
+                else:
+                    continue
+                if total_points > 1:
+                    cell["seeds"] = dict(
+                        used=priced["common_points"], total=total_points
+                    )
+                variant["values"][key] = cell
+    claims = apply_plan_claims(study, variants, selection, axis, readings, total_points)
     apply_value_ratios(study, variants, axis, readings)
     load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
-        # Read from the plan, it does not depend on the cases of the question.
-        scaled = defaultdict(set)
-        for name, _, _, variant, seed in selected_rows:
-            if seed is not None and "alpha_star" in readings.get(name, {}):
-                scaled[_key(variant)].add(_key(seed))
-        for key, used in scaled.items():
-            if len(seeds[key]) > 1:
-                variants[key]["values"]["alpha_star"]["seeds"] = dict(
-                    used=len(used), total=len(seeds[key])
-                )
         named = dict(key="alpha_star", label="Scale α*")
         if (
             selection.get("question") == study.report.get("max_scale")
@@ -1637,9 +1671,7 @@ def study_view(
                     unit=None,
                     distribution=None,
                     display="ratio",
-                    note="median of seeds"
-                    if any(len(used) > 1 for used in scaled.values())
-                    else "",
+                    note="median of seeds" if total_points > 1 else "",
                 )
             )
     return dict(

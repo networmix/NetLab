@@ -192,6 +192,66 @@ def test_the_healthy_scale_beside_another_question_says_it_pools_seeds(
             assert value == ("8/5" if note else "3/2")
 
 
+def test_study_medians_compare_only_shared_points(tmp_path):
+    # The third seed is missing for new. The first is missing for old.
+    jobs = []
+    for design, seed, capacity in (
+        ("old", 2, 4),
+        ("old", 3, 8),
+        ("new", 1, 2),
+        ("new", 2, 6),
+    ):
+        doc = yaml.safe_load(STATIC)
+        doc.pop("study")
+        doc.pop("failures")
+        doc["components"] = {
+            "box": {"capex": capacity, "power": capacity, "power_max": capacity}
+        }
+        doc["network"]["nodes"]["A"]["hardware"] = {"component": "box"}
+        doc["network"]["links"]["ab"]["capacity"] = capacity
+        doc["questions"] = {
+            "placed": {"type": "placement", "demands": "d"},
+            "most": {"type": "max_scale", "demands": "d", "resolution": 0.1},
+        }
+        name = f"{design}-{seed}"
+        jobs.append(
+            ModelJob(
+                name,
+                doc,
+                tmp_path / f"{name}.json",
+                workers=1,
+                price_equipment=True,
+                coordinates={"design": design, "seed": seed},
+            )
+        )
+    runs = run_jobs(jobs)
+    study = ScreenStudy.from_runs(
+        [runs[job.row] for job in jobs],
+        report={
+            "axis": "design",
+            "baseline": "old",
+            "metrics": ["alpha_star"],
+            "max_scale": "most",
+        },
+    )
+    for question, column in (("most", "scale"), ("placed", "area")):
+        answer = study_view(study, selection={"question": question})
+        for item in answer["variants"]:
+            cap = 4 if item["key"] == "old" else 6
+            for name in (column, "alpha_star", "power", "capex"):
+                cell = item["values"][name]
+                expected = Fraction(cap, 10) if name in (column, "alpha_star") else cap
+                assert Fraction(cell["value"]["exact"]) == expected
+                assert cell["seeds"] == {"used": 1, "total": 3}
+        for item in answer["cost"]["variants"]:
+            assert [bound["seed"] for bound in item["bounds"]] == [2]
+    # The two remaining observations have no seed in common.
+    disjoint = study_view(study, selection={"question": "most", "seeds": [1, 3]})
+    for item in disjoint["variants"]:
+        for name in ("scale", "alpha_star", "capex", "power"):
+            assert item["values"][name]["value"]["reason"] == "no-common-points"
+
+
 def test_source_and_exact_table_links_survive_summary_transport(checked):
     source, run, study, selection = checked
     (row,) = study.rows

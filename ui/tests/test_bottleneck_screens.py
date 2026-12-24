@@ -300,6 +300,6 @@ def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fa
     assert names == ([("scale", "Scale"), plan] if fails else [plan])
     head, row = played["before"]["rows"][:2]
     assert head.count("median of seeds") == len(names)
-    assert row.count("3 of 4 seeds") == len(names)
+    assert row.count("3 of 4 seeds · 1 excluded") == len(names)
     # The one column still opens the curve of its cases.
     assert answer["metrics"][0]["distribution"] == answer["distribution"]["metric"]

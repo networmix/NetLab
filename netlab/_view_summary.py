@@ -1378,7 +1378,7 @@ def _medians(
     levels: dict[str, float],
     significance: float | None,
 ) -> dict:
-    from .metrics.cost_rates import middle_value
+    from .metrics.distributions import common_points, middle_value
     from .metrics.paired import Unavailable
     from .study import _scalar_value
 
@@ -1414,12 +1414,10 @@ def _medians(
     # The second part of a grid key identifies the point off the variant
     # axis. A variant with no values cannot contribute a median or veto one.
     amounts = {row: _scalar_value(readings[row], metric, levels) for row in rows}
-    common = None
-    for jobs in groups.values():
-        points = {keys[j.row][1] for j in jobs if amounts[j.row] is not None}
-        if points:
-            common = points if common is None else common & points
-    shared = common or set()
+    shared = common_points(
+        (keys[j.row][1] for j in jobs if amounts[j.row] is not None)
+        for jobs in groups.values()
+    )
     view["common_points"] = len(shared)
     if not shared:
         view["reason"] = (
@@ -1925,6 +1923,8 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         if "common_points" in item:
             points = item["common_points"]
             text += f", {points} common point{'' if points == 1 else 's'}"
+            if points < count:
+                text += f", {count - points} excluded"
         return text
 
     rows = [

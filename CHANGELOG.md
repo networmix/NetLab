@@ -201,6 +201,10 @@
 
 ### Fixed
 
+- Study compares medians on the same points as the terminal. If a variant
+  lacks a reading for a seed, that seed drops out of the column for the other
+  variants too. The screen gives the numbers used and excluded. Draw counts
+  still include every available draw.
 - `build_failure_policies` preserves exact probabilities when a weight fits
   in a float but its decimal spelling changes the value. For example, weights
   1/16777216 and 1 now give the first mode a probability of exactly 1/16777217.
