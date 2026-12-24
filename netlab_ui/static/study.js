@@ -55,7 +55,11 @@ export function mount(outlet, context) {
       whole = undefined;
     }
     drawn = { state, answer };
-    draw(state, answer);
+    const involved = draw(state, answer);
+    if (involved && !signal.aborted && !answer.progress.running && (group != null || variant != null || choice.focus)) {
+      const worst = unfolded ? unfolded.worst : worstOf(shownParticipants(state, answer.participants), answer.distribution.metric);
+      if (worst) context.prepareCase(worst.case_query, signal);
+    }
     if (unfolded && !whole) compose(unfolded.composition_query, records);
   }
 
@@ -92,6 +96,7 @@ export function mount(outlet, context) {
       lower.length > 1 ? involved(view) : "",
       answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
         element("p", {}, "Plan SHA-256 ", element("code", {}, answer.plan.sha256))) : "");
+    return lower.length > 1 && participants.status !== "unavailable";
   }
 
   // What the author claimed of this study, with the verdict the answer gives. Claims with the same verdict for
@@ -349,6 +354,11 @@ export function mount(outlet, context) {
   // The rules of failure behind a kind, as they are addressed in the model.
   const rule = kinds => kinds?.join(" + ");
 
+  function shownParticipants(state, participants) {
+    const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
+    return all ? participants.rows : participants.rows.slice(0, firstRows);
+  }
+
   function involved({ state, answer }) {
     const { participants } = answer;
     if (participants.status === "unavailable") {
@@ -357,8 +367,7 @@ export function mount(outlet, context) {
     const { display, many } = weights[participants.weight_kind];
     // Probabilities are shares of the whole weight of the selected records, draws are counted.
     const weighed = item => display === "percent" ? { ...item, ...item.shares, weight: item.share } : item;
-    const all = same(everyParticipant, participants.focus) || participants.rows.findIndex(row => row.key === state.group) >= firstRows;
-    const shown = all ? participants.rows : participants.rows.slice(0, firstRows);
+    const shown = shownParticipants(state, participants);
     const rows = shown.map(weighed).flatMap(row => [{ ...row, id: row.key, worst_value: row.worst?.value },
       ...(row.key === state.group ? [{ id: "inside", inside: elements(state, answer, row) }] : [])]);
     const columns = [
@@ -452,4 +461,19 @@ export function mount(outlet, context) {
   }
 
   return { update, actions: [tables] };
+}
+
+function worstOf(rows, metric) {
+  const worse = metric === "delivery" || metric === "scale" ? -1n : 1n;
+  let worst, numerator, denominator;
+  for (const { worst: entry } of rows) {
+    if (!entry) continue;
+    const [n, d] = entry.value.exact.split("/").map(BigInt);
+    if (!worst || worse * (n * denominator - numerator * d) > 0n) {
+      worst = entry;
+      numerator = n;
+      denominator = d;
+    }
+  }
+  return worst;
 }

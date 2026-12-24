@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,35 @@ def test_one_load_of_all_variants_is_said_once_under_the_table(recorded, play):
     assert not any("Offered load" in row for row in played["before"]["rows"])
     (line,) = played["before"]["loads"]
     assert line.startswith("Offered load with no failure: 26 Gb/s · the same total")
+
+
+def test_study_passes_preparation_to_the_visible_case_in_the_same_tab(recorded, play):
+    study, _ = recorded
+    selection = {"question": "placed"}
+    first = {"selection": selection, "focus": {"variant": "heavy"}}
+    next_state = {"selection": selection, "focus": {"variant": "light"}}
+    answers = [study_view(study, **state) for state in (first, next_state)]
+
+    def worst(answer):
+        parts = [
+            row["worst"] for row in answer["participants"]["rows"][:8] if row["worst"]
+        ]
+        assert answer["distribution"]["metric"] == "delivery"
+        return min(parts, key=lambda row: Fraction(row["value"]["exact"]))["case_query"]
+
+    played = play(
+        screen="study",
+        state=first,
+        nextState=next_state,
+        followPrepared=True,
+        answers={"first": answers[0], "next": answers[1]},
+        parts={"notice": ".screen-notice"},
+    )
+    assert played["prepared"] == [
+        {"body": worst(answers[0]), "replaced": True, "closed": True},
+        {"body": worst(answers[1]), "replaced": False, "closed": True},
+    ]
+    assert played["opened"] == worst(answers[1])
 
 
 def test_a_healthy_case_names_the_boundary_once(recorded, play):

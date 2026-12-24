@@ -152,7 +152,8 @@ def post(service, path, body=b"{}", origin=ORIGIN, content_type="application/jso
 
 @pytest.mark.parametrize("cancelled", [False, True])
 @pytest.mark.parametrize("can_read", [False, True])
-def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read):
+@pytest.mark.parametrize("route", ["case", "prepare-case"])
+def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read, route):
     entered, peer_closed = threading.Event(), threading.Event()
     observed = []
 
@@ -167,7 +168,8 @@ def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read):
             )
         return {}
 
-    service.workspace.screen_case = case
+    name = "screen_case" if route == "case" else "prepare_case"
+    setattr(service.workspace, name, case)
     peer, connection = socketpair()
     with peer, connection, ThreadPoolExecutor(max_workers=1) as pool:
         handler = pool.submit(
@@ -179,7 +181,7 @@ def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read):
         try:
             peer.sendall(
                 (
-                    f"POST /api/v1/screens/case HTTP/1.1\r\n{AUTH}\r\n"
+                    f"POST /api/v1/screens/{route} HTTP/1.1\r\n{AUTH}\r\n"
                     f"Origin: {ORIGIN}\r\nContent-Type: application/json\r\n"
                     "Content-Length: 2\r\n\r\n{}"
                 ).encode()

@@ -48,6 +48,7 @@ _JSON_TYPE = re.compile(
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
     "/api/v1/screens/case": "screen_case",
+    "/api/v1/screens/prepare-case": "prepare_case",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
     "/api/v1/open": "open_file",
@@ -80,6 +81,9 @@ class Workspace(Protocol):
     def screen_study(self, body: object) -> JsonObject: ...
     def screen_table(self, body: object) -> JsonObject: ...
     def screen_case(
+        self, body: object, *, abandoned: Callable[[], bool]
+    ) -> JsonObject: ...
+    def prepare_case(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
     def job_snapshot(
@@ -406,6 +410,10 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "screen_case":
                 result = workspace.screen_case(body, abandoned=self._client_left)
                 self._json(200, result)
+            elif action == "prepare_case":
+                self._json(
+                    200, workspace.prepare_case(body, abandoned=self._client_left)
+                )
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:

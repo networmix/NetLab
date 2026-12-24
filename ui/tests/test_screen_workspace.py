@@ -2,6 +2,7 @@
 
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
@@ -184,12 +185,16 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
             "map": False,
         }
         assert workspace.screen_case(case_request)["source"] == original_source
-        session = workspace._run_session
+        session = next(
+            value
+            for (_, artifact), value in workspace._run_sessions.items()
+            if artifact.path == record
+        )
         assert (
             workspace.screen_case({**case_request, "map": True})["source"]
             == original_source
         )
-        assert workspace._run_session is session
+        assert next(reversed(workspace._run_sessions.values())) is session
         source.write_text(source.read_text() + "# new draft\n")
         assert workspace.screen_table(old_query)["source"] == original_source
         record.write_bytes(record.read_bytes() + b"\n")
@@ -294,6 +299,22 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
             {"ready": 0, "total": 1},
             {},
         )
+        (row,) = workspace._screen_current.summaries.values()
+        assert (
+            workspace.prepare_case(
+                {
+                    "snapshot": partial["snapshot"],
+                    "ref": dict(
+                        record_revision=row["revision"],
+                        question="placed",
+                        study_index=0,
+                        case_index=0,
+                    ),
+                }
+            )
+            == {}
+        )
+        assert not workspace._run_sessions
         finish.set()
         assert _finished(workspace, job)["status"] == "completed"
     finally:
@@ -320,6 +341,184 @@ def test_a_case_waits_while_its_record_is_read_again(tmp_path):
         assert refused.value.code == "conflict"
     finally:
         workspace.close()
+
+
+@pytest.fixture
+def three_records(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_text(STATIC.replace("study: {}\n", ""))
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "failure_study": "cable",
+        "axis": "design",
+        "baseline": "a",
+    }
+    jobs = tuple(
+        ModelJob(
+            name,
+            source,
+            tmp_path / f"{name}.run.json",
+            workers=1,
+            coordinates={"design": name},
+            **readings(report),
+        )
+        for name in ("a", "b", "c")
+    )
+    plan = tmp_path / "study.plan.json"
+    write_plan(plan, run_jobs(jobs, report=report).study)
+    workspace = open_workspace(plan)
+    try:
+        selection = {"selection": {"question": "placed", "study": "cable"}}
+        study = workspace.screen_study(selection)
+        if study["progress"]["running"]:
+            workspace._screen_reader.join(timeout=30)
+            study = workspace.screen_study(selection)
+        assert study["progress"] == {"total": 3, "ready": 3, "running": False}
+        paths = {job.row: job.output for job in jobs}
+        requests = {
+            name: dict(
+                snapshot=study["snapshot"],
+                ref=dict(
+                    record_revision=row["revision"],
+                    question="placed",
+                    study_index=0,
+                    case_index=1,
+                ),
+            )
+            for name, row in workspace._screen_current.summaries.items()
+        }
+        yield workspace, paths, requests
+    finally:
+        workspace.close()
+
+
+def test_two_tabs_reuse_readers_and_evict_the_least_recent(three_records):
+    workspace, paths, requests = three_records
+    # Interleave the requests from both Case pages before either gets its map.
+    for name in ("a", "b"):
+        workspace.screen_case({**requests[name], "map": False})
+    first, second = [session.reader for session in workspace._run_sessions.values()]
+    for name in ("a", "b", "a"):
+        assert "map" in workspace.screen_case(requests[name])
+    assert [session.reader for session in workspace._run_sessions.values()] == [
+        second,
+        first,
+    ]
+    workspace.screen_case(requests["c"])
+    assert len(workspace._run_sessions) == 2
+    assert first.alive() and not second.alive()
+
+    substitute = paths["a"].with_suffix(".substitute")
+    copyfile(paths["b"], substitute)
+    substitute.replace(paths["a"])
+    with pytest.raises(WorkspaceError) as changed:
+        workspace.screen_case(requests["a"])
+    assert changed.value.code == "conflict"
+    assert not first.alive()
+    assert len(workspace._run_sessions) == 1
+
+
+def test_case_facts_take_over_after_preparation_opens_the_record(
+    three_records, monkeypatch
+):
+    workspace, _, requests = three_records
+    opened, release, waiting = Event(), Event(), Event()
+    open_run, render = _inspection.RunReader.open, _inspection.RunReader.case
+    wait = workspace._reader_changed.wait
+    readers, calls = [], []
+
+    def pause_after_open(reader, *args, **kwargs):
+        result = open_run(reader, *args, **kwargs)
+        readers.append(reader)
+        opened.set()
+        assert release.wait(20)
+        return result
+
+    def observe_wait(timeout=None):
+        if workspace._preparing_run is not None:
+            waiting.set()
+        return wait(timeout)
+
+    def observe_case(reader, options, *, abandoned=None):
+        calls.append((reader, options.get("map", True), abandoned is not None))
+        return render(reader, options, abandoned=abandoned)
+
+    monkeypatch.setattr(_inspection.RunReader, "open", pause_after_open)
+    monkeypatch.setattr(_inspection.RunReader, "case", observe_case)
+    monkeypatch.setattr(workspace._reader_changed, "wait", observe_wait)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        request = requests["a"]
+        preparing = pool.submit(
+            workspace.prepare_case, request, abandoned=lambda: False
+        )
+        try:
+            assert opened.wait(20)
+            facts = pool.submit(workspace.screen_case, {**request, "map": False})
+            assert waiting.wait(20)
+        finally:
+            release.set()
+        assert "map" not in facts.result(20)
+        assert preparing.result(20) == {}
+        (reader,) = readers
+        assert calls == [(reader, False, False)]
+        assert "map" in workspace.screen_case(request)
+        assert calls == [(reader, False, False), (reader, True, False)]
+        assert readers == [reader]
+
+
+@pytest.mark.parametrize("outcome", ["ready", "cancelled", "killed"])
+def test_waiting_case_reuses_or_recovers_preparation(
+    three_records, monkeypatch, outcome
+):
+    workspace, _, requests = three_records
+    entered, release, abandoned, waiting = Event(), Event(), Event(), Event()
+    render, wait = _inspection.RunReader.case, workspace._reader_changed.wait
+    candidate = []
+
+    def pause(reader, options, *, abandoned=None):
+        if abandoned is not None:
+            candidate.append(reader)
+            entered.set()
+            assert release.wait(20)
+        return render(reader, options, abandoned=abandoned)
+
+    def observe(timeout=None):
+        if workspace._preparing_run is not None:
+            waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(_inspection.RunReader, "case", pause)
+    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        preparing = pool.submit(
+            workspace.prepare_case, requests["a"], abandoned=abandoned.is_set
+        )
+        try:
+            assert entered.wait(20)
+            # The other tab proceeds while this reader's map is still held.
+            assert "map" in workspace.screen_case(requests["b"])
+            if outcome != "ready":
+                if outcome == "cancelled":
+                    abandoned.set()
+                else:
+                    candidate[0]._session[0].kill()
+            clicked = pool.submit(workspace.screen_case, requests["a"])
+            assert waiting.wait(20)
+            assert not clicked.done()
+        finally:
+            release.set()
+        if outcome == "ready":
+            assert preparing.result(20) == {}
+        else:
+            with pytest.raises(WorkspaceError) as refused:
+                preparing.result(20)
+            assert refused.value.code == (
+                "failed" if outcome == "killed" else "cancelled"
+            )
+        assert "map" in clicked.result(20)
+        assert candidate[0].alive() == (outcome == "ready")
+        assert len(workspace._run_sessions) == 2
 
 
 def test_the_workspace_names_the_wrong_field_as_the_command_does(tmp_path):
