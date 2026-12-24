@@ -402,6 +402,7 @@ _NO_BOUNDARY = {
     "one-place": "the network stands in one place",
     "no-boundary-found": "no boundary with mandatory traffic was found",
     "demands-unavailable": "the record does not give the demands",
+    "placement-or-paths": "no boundary explains it, placement or paths do",
 }
 
 
@@ -438,8 +439,9 @@ def bottleneck_lines(view: Mapping) -> list[str]:
             f"{capacity} {unit} of capacity, {needed} needed at "
             f"{_number(amount(view['next_scale']))}",
         ]
+    reason = view["reason"]
     lines = [
-        "bottleneck not established",
+        "bottleneck not established" + (f": {_NO_BOUNDARY[reason]}" if reason else ""),
         f"nearest: {name}: {_rounded(amount(boundary['capacity']), 6)} {unit} of "
         f"capacity allow {_number(amount(boundary['limit']))}",
     ]

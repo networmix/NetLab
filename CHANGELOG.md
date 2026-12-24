@@ -8,7 +8,8 @@
   and `summary_view` name the places whose links cannot carry what has to cross
   them at the next step, with the capacity, the traffic and the corridors. With
   the same rounding, no routing delivers that traffic. If no such boundary is
-  found, the answer says so and gives the closest one.
+  found, the answer says so and gives the closest one. In networks of moderate
+  size an exact search then also says when no boundary explains the limit.
 - **Offered load beside reliability**. The table of `netlab run` and
   `netlab compare` gives the healthy load of each variant beside `BAC` and `BW@`
   and says when they compare rows `at different offered loads`, also in the text
