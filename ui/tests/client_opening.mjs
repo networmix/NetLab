@@ -1,7 +1,9 @@
 // Opens files of a project with the modules of the folder given first; prints what the status line says meanwhile.
 import { heldTransport, settle } from "./client_page.mjs";
+import { readFileSync } from "node:fs";
 
-const [modules, given] = process.argv.slice(2);
+const [modules] = process.argv.slice(2);
+const given = readFileSync(0, "utf8");
 const { createWorkspace } = await import(`${modules}/app.js`);
 const files = ["model", "run"].map(kind => ({ id: kind, kind, name: `late.${kind}` }));
 const project = { ...JSON.parse(given), files };

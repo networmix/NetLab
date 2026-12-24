@@ -2,7 +2,8 @@
 import { heldTransport, settle } from "./client_page.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const [modules, given] = process.argv.slice(2);
+const [modules] = process.argv.slice(2);
+const given = readFileSync(0, "utf8");
 const { project, reads } = JSON.parse(given);
 // A reader in place of the project page takes the same context.
 writeFileSync(`${modules}/reader.js`, "export const mount = (_, context) => { globalThis.context = context; };");

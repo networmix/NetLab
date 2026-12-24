@@ -47,7 +47,8 @@ def client(tmp_path_factory):
 
     def play(script, steps):
         done = subprocess.run(
-            [node, TESTS / script, modules, json.dumps(steps)],
+            [node, TESTS / script, modules],
+            input=json.dumps(steps),
             capture_output=True,
             text=True,
             timeout=60,

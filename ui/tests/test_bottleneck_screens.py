@@ -70,7 +70,8 @@ def play(client):
 
     def run(**steps):
         done = subprocess.run(
-            [node, TESTS / "client_screen.mjs", modules, json.dumps(steps)],
+            [node, TESTS / "client_screen.mjs", modules],
+            input=json.dumps(steps),
             capture_output=True,
             text=True,
             timeout=60,
@@ -214,15 +215,17 @@ def test_the_map_marks_the_side_of_two_places_with_one_name(client, tmp_path, en
     view = case_screen_view(study, ref=ref, load=lambda _: run, map=True)
     node, modules = client
     script = """
+      const { readFileSync } = await import("node:fs");
       const { layoutNetwork, corridorsOf } = await import(process.argv[1] + "/network-layout.js");
-      const { map, bottleneck } = JSON.parse(process.argv[2]);
+      const { map, bottleneck } = JSON.parse(readFileSync(0, "utf8"));
       const { marks } = layoutNetwork(map, 860, 500, { scale: 1, x: 0, y: 0 });
       const { inside, corridors } = corridorsOf(map, bottleneck.boundary, marks);
       const nodes = mark => mark.sites.map(site => map.sites[site].ref.kind);
       console.log(JSON.stringify([inside.map(nodes), corridors.map(({ from, to }) => [nodes(from), nodes(to)])]));
     """
     done = subprocess.run(
-        [node, "--input-type=module", "-e", script, modules, json.dumps(view)],
+        [node, "--input-type=module", "-e", script, modules],
+        input=json.dumps(view),
         capture_output=True,
         text=True,
         timeout=60,
