@@ -90,7 +90,7 @@ the longer of two samples has. `sigma`, `mean`, `headroom`,
 | `95% interval 9.8% to 13.9%` | The exact binomial interval at confidence 1 − `significance`. The setting has no default. Without it the line has no interval. |
 | `1.4% of the offered volume` | `lost_volume_ratio`: the volume lost over all draws, divided by the volume offered. |
 | `90% of draws with positive demand deliver at least 98.7% of their demand` | `satisfied_demand`: what a draw delivers of its own offer, after exclusions. A draw that offers nothing does not count. `bw_levels` in the study settings gives other shares than 90%. |
-| `max_loss_ratio 1% broken in 10.5% of draws` | `violation_rate` of this limit. A [list of limits](https://github.com/networmix/NetLab-Model/blob/main/docs/language.md) gives one line for each, with the demands that it selects. |
+| `max_loss_ratio 1% broken in 10.5% of draws` | `violation_rate` of this limit. A [list of limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md) gives one line for each, with the demands that it selects. |
 
 If the demands of the question have several values of `priority`, the shares are
 given for all of them together and for each value.

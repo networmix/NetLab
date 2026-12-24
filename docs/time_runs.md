@@ -489,7 +489,7 @@ For an in-process run, use `model.with_seed(question, seed)`.
 A domain with `forwarding: {routing: bgp}` runs BGP between autonomous
 systems. Write `asn` on every node, `delay` on every link and
 `decision_delay` on the domain. NetLab-Model
-[derives the sessions](https://github.com/networmix/NetLab-Model/blob/v0.4.1/docs/language.md#8-domains-and-routing).
+[derives the sessions](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#8-domains-and-routing).
 In the [fabric example](../tests/data/models/bgp_fabric.yaml) each leaf has
 its own AS and both spines share one. One leaf's link to `spine[1]` fails.
 
@@ -599,7 +599,7 @@ them in `tunnels`, with a field for each number, and so does `timeline_view`.
 In Python, `TimeRun.lost_by_demand` has every demand's loss,
 `TimeRun.controller` the period, delay, phase and `mode`, and `TimeRun.events` the
 tunnels that broke and those that each cycle removed and added. NetLab-Sim's
-[reference](https://github.com/networmix/NetLab-Sim/blob/main/docs/reference.md#tunnels-and-their-controller)
+[reference](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#tunnels-and-their-controller)
 says who notices which failure.
 
 ## Static questions on BGP domains
