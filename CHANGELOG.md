@@ -18,6 +18,10 @@
 
 ### Fixed
 
+- **Comparisons with refused rows**. `netlab run` keeps the comparison
+  table when a row or question is refused, with the reason and exit code 1.
+  `run` and `compare` show how many planned pairs give a usable difference
+  for each metric, including in `--json`.
 - Study, Tables and Case refuse records from different declared studies or
   different publications at the same coordinate point. Opening the same
   publication twice counts it once. A plan with matching publication receipts

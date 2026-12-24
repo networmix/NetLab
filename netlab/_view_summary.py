@@ -22,7 +22,9 @@ from .views import (
     _integer,
     _items,
     _loss_view,
+    _metric_value,
     _number,
+    _pair_difference,
     _paired_amount,
     _reading,
     _telling_run,
@@ -941,20 +943,30 @@ def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
 def _medians(
     metric: str,
     groups: Mapping[tuple, Sequence[ModelJob]],
+    pairs: Sequence[tuple[str, str]],
     readings: Mapping[str, dict],
     levels: dict[str, float],
 ) -> dict:
     from .metrics.cost_rates import middle_value
     from .metrics.paired import Unavailable
-    from .study import _scalar, _scalar_value
+    from .study import _scalar_value
 
     kind = metric.partition(".")[0]
-    rows = [job.row for jobs in groups.values() for job in jobs]
+    rows = {
+        job.row: (job.row, *_metric_value(job, readings[job.row], metric, levels))
+        for jobs in groups.values()
+        for job in jobs
+    }
+    usable = sum(
+        _pair_difference(rows[base], rows[variant])[0] is not None
+        for base, variant in pairs
+    )
     units = list(dict.fromkeys(_reading_unit(readings[row], metric) for row in rows))
     stated = [unit for unit in units if unit is not None]
     unit = stated[0] if len(stated) == 1 else None
     view: dict = {
         "metric": metric,
+        "pairs": {"usable": usable, "planned": len(pairs)},
         "label": _metric_label(metric, unit),
         "post_hoc": any(readings[row][kind].get("post_hoc", False) for row in rows),
         "variants": [],
@@ -974,9 +986,7 @@ def _medians(
                 known.append(value)
             if value is None or value == inf:
                 # The paired reading says why the row has no finite number.
-                gap = _scalar(
-                    readings[job.row], metric, levels, job.row, job.coordinates
-                )
+                gap = rows[job.row][1]
                 assert isinstance(gap, Unavailable)
                 (missing if value is None else unbounded).append(gap.reason)
         item: dict = {
@@ -1142,7 +1152,7 @@ def comparison_summary(
     for job in plan:
         groups.setdefault(keys[job.row][0], []).append(job)
     metrics = [
-        _medians(metric, groups, result["rows"], levels)
+        _medians(metric, groups, pairs, result["rows"], levels)
         for metric in _scalar_metrics(report["metrics"], levels)
     ]
     labels = {item["metric"]: item["label"] for item in metrics}
@@ -1225,21 +1235,34 @@ def _comparison_lines(summary: Mapping) -> list[str]:
     shares = [item["metric"].startswith("bac.") for item in whole]
     # The load goes with the shares that depend on it.
     first = shares.index(True) if True in shares else len(whole)
+    partial = any(
+        item["pairs"]["usable"] < item["pairs"]["planned"]
+        for item in summary["metrics"]
+    )
+
+    def label(item: Mapping) -> str:
+        if not partial:
+            return item["label"]
+        pairs = item["pairs"]
+        noun = "pair" if pairs["planned"] == 1 else "pairs"
+        return (
+            f"{item['label']} ({pairs['usable']} of {pairs['planned']} {noun} usable)"
+        )
+
     rows = [
-        [item["label"], *(cell["text"] for cell in item["variants"])] for item in whole
+        [label(item), *(cell["text"] for cell in item["variants"])] for item in whole
     ]
     if "healthy_load" in summary:
         rows[first:first] = _load_rows(summary["healthy_load"])
-    lines = _table(
-        [[f"median, {count} pair{'' if count == 1 else 's'}", *names], *rows]
-    )
+    header = "median" if partial else f"median, {count} pair{'' if count == 1 else 's'}"
+    lines = _table([[header, *names], *rows])
     compared = summary.get("load_comparison")
     if compared is not None and compared["status"] != "same_total":
         subject = "BAC and BW@: " if True in shares else ""
         lines.append(f"  {subject}{compared['text']}")
     for item in summary["metrics"]:
         if "reason" in item:
-            lines.append(f"  {item['label']}: no median, {item['reason']}")
+            lines.append(f"  {label(item)}: no median, {item['reason']}")
         lines.extend(
             f"  {item['label']}, {cell['variant']['value']}: {note}"
             for cell in item["variants"]

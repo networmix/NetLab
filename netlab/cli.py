@@ -480,7 +480,9 @@ def _run_files(
     if (
         plan is not None
         and "axis" in plan.report
-        and all(published.get(j.row) == "completed" for j in jobs)
+        # A study refused before any solve may never select its questions.
+        and "completed" in published.values()
+        and plan.receipts.keys() == published.keys() == {job.row for job in jobs}
     ):
         # The comparison workers verify each receipt before reading its metrics
         # and CLI fields. Do not reopen every run or keep its full model here.
@@ -504,7 +506,6 @@ def _run_files(
             diagnostics, summary, view, messages = _present_row(
                 job, run, machine=_machine
             )
-            failed |= run.status != "completed"
             if (
                 _machine
                 and plan is not None
@@ -525,6 +526,7 @@ def _run_files(
                     issues.append(
                         _Diagnostic({"rule": "save-model", "message": str(error)})
                     )
+        failed |= summary["status"] != "completed"
         issues.extend(diagnostics)
         warnings.extend(messages)
         if _machine:
@@ -541,7 +543,7 @@ def _run_files(
         lines.extend(_same_model_lines(data))
     if plan is not None:
         lines.append(f"Plan {data['plan']['path']} {data['plan']['sha256']}")
-        if comparison is not None and not issues:
+        if comparison is not None:
             result = summary_view(comparison, rows=plan.rows, report=plan.report)
             data["summary"] = result
             if _machine:

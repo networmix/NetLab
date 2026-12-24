@@ -189,6 +189,23 @@ keeps already published records. The [study summary](study_file.md) names
 rows with identical models in each `Same model` line.
 The comparison is descriptive unless the file declares claims.
 
+With a baseline, `run` shows the same table as `compare` even if a row or
+question was refused. It still reports the refusal and exits with code 1.
+The table requires a published record and matching plan receipt for every
+row. An interrupted study or one where no row completed has no table.
+
+If any metric has gaps, each metric shows how many planned pairs have a
+usable difference across all variants. For example, with three seeds,
+the baseline may have readings at seeds 1 and 2 and the variant at 2 and 3.
+Both medians use two rows, but only seed 2 gives a pair (`1 of 3 pairs usable`).
+A missing reading contributes no value. The table does not rank variants.
+A claim with an unusable pair remains unestablished.
+
+With `--json`, a refusal leaves `ok` false and the reason in `issues`.
+For a single study, `data.summary.metrics[].pairs` gives `usable` and
+`planned`. See `data.comparison.pairs` for the individual differences and
+reasons. For a directory, each study has its own fields in `data.studies`.
+
 This recipe starts from the supplied placement model in `tests/data/models`.
 
 ```bash
