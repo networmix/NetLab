@@ -10,6 +10,7 @@ from itertools import groupby, islice
 from re import fullmatch
 from typing import TYPE_CHECKING, NamedTuple, cast
 
+from ._time_work import member_key
 from ._view_moment import steps
 from .results import TimeRun, _facts
 from .run_record import _same_typed
@@ -256,7 +257,8 @@ def _settings(model: Model, question: str, *fields: str) -> dict:
 
 
 def _cause_key(cause: Mapping) -> tuple:
-    return cause["failure"], cause["effect"], tuple(sorted(cause["element"].items()))
+    # An element can name both ends of a link in a list.
+    return cause["failure"], cause["effect"], member_key(cause["element"])
 
 
 class _Regime(NamedTuple):
@@ -291,7 +293,7 @@ def _regimes(
                     model.links.column(field).value_at(row)
                     for field in ("end_a", "end_b")
                 )
-            key = failure, effect, tuple(sorted(element.items()))
+            key = failure, effect, member_key(element)
             if start == 0:
                 initial.add(key)
             if start < horizon:
