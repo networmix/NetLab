@@ -74,7 +74,7 @@
 .study-claims { margin: 10px 0 0; padding: 0; list-style: none; }
 .study-claims summary { cursor: pointer; }
 .study-loads { margin-block-start: 6px !important; }
-:is(.bottleneck, .capacity) { margin-block-start: 24px; }
+:is(.bottleneck, .capacity, .losses) { margin-block-start: 24px; }
 .bottleneck-pair { display: grid; grid-template-columns: minmax(0, 7fr) minmax(300px, 5fr); gap: 16px 36px; align-items: start; margin-block-start: 6px; }
 .bottleneck-pair > :only-child { grid-column: 1 / -1; max-inline-size: 640px; }
 .bottleneck-pair > .screen-scroll { max-block-size: 420px; }

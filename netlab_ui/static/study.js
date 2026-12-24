@@ -4,6 +4,7 @@
 import { bottleneckBlock } from "./bottleneck.js";
 import { capacityBlock } from "./capacity.js";
 import { dataTable } from "./data-table.js";
+import { lossesBlock } from "./losses.js";
 import { distributionChart, limitText, typedLimit } from "./distribution.js";
 import { chooser, element, issueDetails, redraw } from "./dom.js";
 import { absent, nameText, quantityText, unitText } from "./quantity.js";
@@ -31,7 +32,7 @@ export function mount(outlet, context) {
   let drawn;
 
   async function update(state, signal) {
-    const { variant, group, held, ...choice } = state;
+    const { variant, group, held, priority, ...choice } = state;
     const answer = await context.request("study", { selection: {}, ...choice }, signal);
     if (answer.open_case) {
       context.go("case", { snapshot: answer.snapshot, ref: answer.open_case }, { replace: true });
@@ -90,7 +91,8 @@ export function mount(outlet, context) {
     const view = { state, answer, variants, base, selected, tone };
     const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
       : distribution?.series.length ? [curves(view), breakdown(view)] : [];
-    redraw(outlet, choices(view), progress(view), summary(view), loads(view), claims(answer),
+    redraw(outlet, choices(view), progress(view), summary(view), loads(view),
+      lossesBlock(answer, state.priority, { onChoose: priority => context.change({ priority }, { replace: true }) }), claims(answer),
       bottleneckBlock(answer, state.held, { onChoose: held => context.change({ held }, { replace: true }),
         caseOf: ref => context.link("case", { snapshot: answer.snapshot, ref }) }),
       capacityBlock(answer, { onChoose: pair => context.change({ pair }, { replace: true }) }),

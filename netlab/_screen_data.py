@@ -122,6 +122,7 @@ class ScreenRow:
     identity: Object | None = None
     bottlenecks: list[Object] = field(default_factory=list)
     capacity: Object | None = None
+    draw_losses: list[Object] = field(default_factory=list)
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -311,6 +312,7 @@ def summarize(
     from ._bottleneck import healthy_bottleneck
     from ._screen_claims import plan_readings
     from ._screen_cost import summarize_cost
+    from ._screen_losses import loss_facts
     from .views import issues_view
 
     doc = _published(run)
@@ -398,6 +400,7 @@ def summarize(
         screen_record_identity(run),
         bottlenecks,
         capacity_facts(run, report or {}),
+        loss_facts(run),
     )
 
 
@@ -441,6 +444,7 @@ def pack_summary(row: ScreenRow) -> Object:
         failure_kind_facts=row.failure_kind_facts,
         bottlenecks=row.bottlenecks,
         capacity=row.capacity,
+        draw_losses=row.draw_losses,
         observations=[
             dict(
                 ref=[
@@ -583,4 +587,5 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         identity,
         [] if group is not None else row.get("bottlenecks", []),
         None if group is not None else row.get("capacity"),
+        [] if group is not None else row.get("draw_losses", []),
     )

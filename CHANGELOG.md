@@ -11,7 +11,9 @@
   `priority`, with BW@90 and BAC. `significance` in the study settings adds
   exact binomial intervals, and it no longer needs claims. The healthy network at the
   mean demand stays apart. The text, `--json`, `placement_losses` in Python and the
-  study metric `draw_losses` give the same numbers. See
+  study metric `draw_losses` give the same numbers, and so does the Study screen:
+  **How often and how much does the network lose?** has a row for each variant
+  and a choice of the priority. See
   [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
 - **Do two answers rest on the same draws?** `compare` and `diff` compare the
   demand and the common failures of each draw. A comparison says in how many draws

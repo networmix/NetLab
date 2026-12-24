@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from fractions import Fraction
 from math import ceil, comb
 
@@ -12,9 +13,10 @@ import pytest
 import netlab
 from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab._draws import DrawDifference, Draws, compare_draws
+from netlab._screen_study import ScreenStudy, study_view
 from netlab.metrics.losses import draw_share, placement_losses
 from netlab.metrics.model import _UnavailableReading
-from netlab.views import summary_text, summary_view
+from netlab.views import screen_summary, summary_text, summary_view
 
 DRAWS = 40
 
@@ -333,3 +335,52 @@ def _draws(demand, causes, ordered=True):
 )
 def test_draws_are_compared_by_their_number(before, after, expected):
     assert compare_draws(before, after) == DrawDifference(*expected)
+
+
+def test_the_study_screen_gives_the_same_counts(tmp_path):
+    limits = [{"demands": "gold", "limit": 0.1}, {"demands": "bulk", "limit": 0.5}]
+    report = {"axis": "sigma", "baseline": 0.5, "significance": 0.05}
+    summaries, found, coordinates = [], defaultdict(list), {}
+    for sigma in (0.5, 0.6):
+        for seed in (3, 4):
+            name = f"{sigma}-{seed}"
+            path = _run(tmp_path, name, sigma=sigma, seed=seed, max_loss_ratio=limits)
+            run = read_run(path)
+            found[sigma].append(placement_losses(run, "asked"))
+            coordinates[name] = {"sigma": sigma, "seed": seed}
+            summaries.append(json.loads(json.dumps(screen_summary(run))))
+    study = ScreenStudy.from_summaries(
+        summaries, report={**report, "coordinates": coordinates}
+    )
+    block = study_view(study, selection={})["draw_losses"]
+    assert block["priorities"] == [None, 0, 1]
+    assert block["limits"] == [
+        "max_loss_ratio 10% for gold",
+        "max_loss_ratio 50% for bulk",
+    ]
+    for row in block["rows"]:
+        first, second = found[row["variant"]]
+        pairs = zip(row["classes"], first.classes, second.classes, strict=True)
+        for shown, a, b in pairs:
+            count = a.loss_probability.count + b.loss_probability.count
+            share = draw_share(count, 80, 0.05)
+            cell = shown["cells"]["losing"]
+            assert cell["value"]["count"] == count
+            assert tuple(cell["value"]["interval"].values()) == share.interval
+            middle = (a.lost_volume_ratio + b.lost_volume_ratio) / 2
+            volume = Fraction(shown["cells"]["volume"]["value"]["exact"])
+            assert volume == middle
+        for name, a, b in zip(
+            block["limits"], first.limits, second.limits, strict=True
+        ):
+            count = a.violation_rate.count + b.violation_rate.count
+            assert row["limits"][name]["value"]["count"] == count
+    assert any("40 of 40 draws between 0.5 and 0.6" in note for note in block["notes"])
+    # Two capacities in one row of the table are two questions, not one sample.
+    for name, capacity in zip(coordinates, (1, 2, 1, 2), strict=True):
+        coordinates[name]["capacity"] = capacity
+    mixed = ScreenStudy.from_summaries(
+        summaries, report={**report, "coordinates": coordinates}
+    )
+    rows = study_view(mixed, selection={})["draw_losses"]["rows"]
+    assert {row["reason"] for row in rows} == {"choose one value of capacity"}

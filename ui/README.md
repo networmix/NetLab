@@ -202,6 +202,11 @@ variant with its metrics. Choose a metric to see its distribution over the
 failures. Type a limit or drag it to see the share past it, the kinds of failure
 that take part, and each failed object with its worst case.
 
+If the question has draws, **How often and how much does the network lose?** gives
+for each variant the share of draws that lose traffic, the share of the volume lost
+and how often each limit of the question is broken, with intervals if the study
+states a `significance`. Choose a priority to see its traffic alone.
+
 If a question asks for the maximum scale, **Bottleneck** under the variants says
 what holds the network with no failure. Rows that one boundary holds stand
 together, with a line for each seed and a column for each variant. The number is

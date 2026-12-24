@@ -374,14 +374,24 @@ def _percents(values: Sequence[Fraction | float]) -> list[str]:
     ]
 
 
-def share_text(view: Mapping, significance: float | None) -> str:
-    """Write a share of draws and, if the author stated a significance, its interval."""
+def confidence_text(significance: float) -> str:
+    return f"{_rounded(100 * (1 - Fraction(str(significance))), 4)}%"
+
+
+def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | None]:
+    """Write a share of draws, and its interval if the author stated a significance."""
     interval = view["interval"]
-    if interval is None:
-        return f"in {_percents([_amount(view)])[0]} of draws"
+    if interval is None or significance is None:
+        return _percents([_amount(view)])[0], None
     share, low, high = _percents([_amount(view), interval["low"], interval["high"]])
-    level = _rounded(100 * (1 - Fraction(str(significance))), 4)
-    return f"in {share} of draws ({level}% interval {low} to {high})"
+    return share, f"{low} to {high}"
+
+
+def share_text(view: Mapping, significance: float | None) -> str:
+    share, interval = share_parts(view, significance)
+    if interval is None or significance is None:
+        return f"in {share} of draws"
+    return f"in {share} of draws ({confidence_text(significance)} interval {interval})"
 
 
 def share_view(share: DrawShare) -> dict:
@@ -393,6 +403,15 @@ def share_view(share: DrawShare) -> dict:
         "interval": None
         if interval is None
         else dict(zip(("low", "high"), interval, strict=True)),
+    }
+
+
+def limit_view(row: LimitLosses) -> dict:
+    return {
+        "bound": row.limit.bound,
+        "key": row.limit.key,
+        "demands": row.limit.demands,
+        "limit": _exact(row.limit.value, row.unit),
     }
 
 
@@ -457,11 +476,8 @@ def losses_view(losses: PlacementLosses) -> dict:
         return {**view, "text": _class_text(view, losses.significance)}
 
     def limit(row: LimitLosses) -> dict:
-        view: dict = {
-            "bound": row.limit.bound,
-            "key": row.limit.key,
-            "demands": row.limit.demands,
-            "limit": _exact(row.limit.value, row.unit),
+        view = {
+            **limit_view(row),
             "covers": None if row.demands is None else list(row.demands),
             "violation_rate": share_view(row.violation_rate),
         }
