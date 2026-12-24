@@ -534,10 +534,17 @@ class Limit:
 
     @property
     def label(self) -> str:
+        from ._view_summary import _in_order
+
         operators = {"eq": "=", "ne": "≠", "lt": "<", "le": "≤", "gt": ">", "ge": "≥"}
         value = self.value * 100 if self.metric == "delivery" else self.value
         approx = _quantity(value)["approx"]
-        formatted = str(value) if approx is None else f"{approx:.6g}"
+        if approx is None:
+            formatted = str(value)
+        elif self.metric == "delivery":
+            formatted = _in_order([value, 0, 100], 6)[0]
+        else:
+            formatted = f"{approx:.6g}"
         comparison = f"{operators[self.operator]} {formatted}"
         if self.metric == "delivery":
             return f"Draws delivering {comparison}%"

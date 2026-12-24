@@ -4,12 +4,14 @@ import json
 from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection, read_run, run_jobs
 from netlab._screen_case import _period_text, record_case_view
+from netlab._screen_time import _forecasts, _profile
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
 from netlab.views import RunExplorer, timeline_view
@@ -644,3 +646,59 @@ def test_an_interval_has_no_static_case_if_the_record_has_none(tmp_path):
 def test_an_interval_shows_its_bounds_with_the_digits_of_the_axis():
     assert _period_text(Fraction(0), Fraction(11, 10), "s") == "[0, 1.1) s"
     assert _period_text(Fraction(1, 3), Fraction(2), "ms") == "[0.3333, 2) ms"
+
+
+def test_a_forecast_past_its_limit_reads_past_it():
+    # 1/3 is more than 0.33332, and 0.3333 would be less.
+    witness = dict(bound="max_loss_ratio", value="1/3", limit="8333/25000")
+    check = dict(question="safe/capacity", at="3", violations=[witness])
+    run = SimpleNamespace(rate_unit="Gb/s", time_unit="s")
+    assert list(_forecasts(dict(kind="gate", checks=[check]), run)) == [
+        "gate safe/capacity, forecast lost share 0.33333 at 3 s, limit 0.33332"
+    ]
+
+
+def test_the_sum_of_waits_starts_anew_when_the_limit_changes():
+    def wait(start, stop, limit, reading):
+        return dict(
+            kind="wait",
+            start=dict(exact=f"{start}/1", unit="s"),
+            stop=dict(exact=f"{stop}/1", unit="s"),
+            member="A",
+            reason=("limits", limit, f"{limit}, {reading}"),
+        )
+
+    bars = [
+        wait(0, 2, "nodes of west", "1 of 2 used"),
+        wait(2, 4, "nodes of west", "2 of 2 used"),
+        wait(4, 8, "nodes of east", "1 of 1 used"),
+    ]
+    _, waits = _profile(bars, "s")
+    # Another reading of one limit is the same reason.
+    assert [(item["period"], item["text"]) for item in waits] == [
+        ("[0, 4) s", "A waits: nodes of west"),
+        ("[4, 8) s", "A waits: nodes of east, 1 of 1 used"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("horizon", "drawn"), [("2.1", [None, None]), ("2.2", [None, "1/10"])]
+)
+def test_only_time_past_a_twentieth_of_the_rest_is_drawn_shorter(
+    tmp_path, horizon, drawn
+):
+    model = _model()
+    model["maintenance"] = {
+        "swap": {
+            "select": {"links": "**"},
+            "duration": 2,
+            "phases": [{"effect": "down"}],
+        }
+    }
+    question = model["questions"]["timed"]
+    question.pop("outages", None)
+    question.update(maintenance=["swap"], horizon=float(horizon))
+    _, run = _publish(tmp_path, model)
+    segments = _shown(run)["tracks"]["segments"]
+    # 2 s of work are drawn to scale, and a twentieth of them is 0.1 s.
+    assert [item["drawn"] and item["drawn"]["exact"] for item in segments] == drawn

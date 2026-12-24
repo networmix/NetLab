@@ -106,4 +106,7 @@ test("a share reads 100% only if its exact fraction is one", () => {
   const amount = exact => ({ exact: `${exact}/1`, approx: Number(exact), unit: "Gb/s" });
   assert.deepEqual(distinctTexts(amount(huge), amount(huge + 1n)), ["18\u202f014\u202f398\u202f509\u202f481\u202f984", "18\u202f014\u202f398\u202f509\u202f481\u202f985"]);
   assert.deepEqual(distinctTexts(amount(5n), amount(5n)), ["5", "5"]);
+  // 7.99999 has four digits as 8.000, which reads as the 8 beside it.
+  const near = { exact: "799999/100000", approx: 7.99999, unit: "Gb/s" };
+  assert.deepEqual(distinctTexts(near, amount(8n), amount(2n)), ["7.99999", "8", "2"]);
 });

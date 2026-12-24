@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from fractions import Fraction
 
-from ._view_summary import _rounded
+from ._view_summary import _in_order
 from .views import _time_text
 
 
@@ -13,16 +13,26 @@ def _show(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _quantity(value) -> str:
-    if value is not None:
-        unit = value["unit"]
+def _quantities(*values) -> list[str]:
+    """Write amounts of one unit that a reader compares."""
+    amounts = [Fraction(value["exact"]) for value in values if value is not None]
+    texts = iter(_in_order(amounts, 9))
+
+    def text(value) -> str:
+        if value is None:
+            return "unavailable"
+        amount, written, unit = Fraction(value["exact"]), next(texts), value["unit"]
         if isinstance(unit, list):
             unit = "·".join(unit)
-        amount = Fraction(value["exact"])
         if unit in ("s", "ms") and abs(amount) >= (600000 if unit == "ms" else 600):
             return ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
-        return _rounded(Fraction(value["exact"]), 9) + (f" {unit}" if unit else "")
-    return "unavailable"
+        return written + (f" {unit}" if unit else "")
+
+    return [text(value) for value in values]
+
+
+def _quantity(value) -> str:
+    return _quantities(value)[0]
 
 
 def _details(data) -> str:
@@ -46,7 +56,7 @@ def _readings(metrics):
     for key, item in metrics.items():
         name = _NAMES.get(key, key)
         first, second = item["before"], item["after"]
-        values = " → ".join(_quantity(v) for v in (first, second))
+        values = " → ".join(_quantities(first, second))
         delta = item["delta"]
         if delta is None:
             result = f"no delta, {item['reason']}"

@@ -4,7 +4,7 @@ import { boundaryDetails, boundaryLines, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
 import { createDrawing, describePick, drawingKey, loadText, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
-import { absent, isLong, quantityText, timeText, unitText } from "./quantity.js";
+import { absent, distinctTexts, isLong, quantityText, timeTexts, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
 const withLoads = (view, loads) => {
@@ -32,20 +32,18 @@ const trackKinds = [["failed", "failed"], ["unhealthy", "unhealthy"], ["drained"
 const failuresKey = "failures ";
 const campaignKinds = [["stage", "campaign stage"], ["displaced", "displaced by later campaigns"]];
 
-// Time in percent of the axis, and the segments drawn shorter: one without a change takes at most a twentieth of the rest.
+// Time in percent of the axis. The answer says which segments are drawn shorter, and how long.
 function timeScale(segments) {
   const long = ({ start, stop }) => stop.approx - start.approx;
-  const busy = segments.filter(item => !item.quiet).reduce((sum, item) => sum + long(item), 0);
-  const sizes = segments.map(item => item.quiet && busy ? Math.min(long(item), busy / 20) : long(item));
+  const sizes = segments.map(item => item.drawn ? item.drawn.approx : long(item));
   const all = sizes.reduce((a, b) => a + b, 0);
-  const at = moment => {
+  return moment => {
     let before = 0;
     for (const [i, item] of segments.entries()) {
       if (moment <= item.stop.approx || i === segments.length - 1) return 100 * (before + sizes[i] * (moment - item.start.approx) / long(item)) / all;
       before += sizes[i];
     }
   };
-  return { at, shorter: segments.filter((item, i) => sizes[i] < long(item)) };
 }
 
 export function mount(outlet, context) {
@@ -364,15 +362,16 @@ export function mount(outlet, context) {
   function drawTime() {
     if (!facts.timeline) return time.replaceChildren();
     const { intervals, unit, events, tracks, static: still } = facts.timeline;
+    const dates = timeTexts((events ?? []).map(item => item.instant));
     const eventList = events?.length ? element("details", {},
       element("summary", { "data-focus": "time-events" }, "Events over time"),
-      element("ol", {}, ...events.map(({ instant, text }) =>
-        element("li", {}, element("strong", {}, timeText(instant)), " · ", text)))) : "";
+      element("ol", {}, ...events.map(({ text }, i) =>
+        element("li", {}, element("strong", {}, dates[i]), " · ", text)))) : "";
     if (!intervals.length && !tracks) return redraw(time, eventList);
     // Many tasks start as one line for each plan. A few are all shown.
     if (tracks && openGroups.run !== state.ref.record_revision) openGroups = { run: state.ref.record_revision, names: new Set(tracks.rows.length + (tracks.failures?.rows.length ?? 0) > 12 ? [] : [failuresKey, ...tracks.groups.map(item => item.name), ...tracks.campaigns.map(item => `campaign ${item.name}`)]) };
     const segments = tracks?.segments ?? [{ start: intervals[0].start, stop: intervals.at(-1).stop }];
-    const { at, shorter } = timeScale(segments);
+    const at = timeScale(segments), shorter = segments.filter(item => item.drawn);
     const place = (node, { start, stop }) => {
       node.style.insetInlineStart = `${at(start.approx)}%`;
       node.style.inlineSize = `${at(stop.approx) - at(start.approx)}%`;
@@ -390,6 +389,10 @@ export function mount(outlet, context) {
       return bar;
     }));
     const now = intervals[chosen];
+    const lostText = ({ period, lost, offered }) => {
+      const [part, all] = distinctTexts(lost, offered), rate = unitText(lost.unit);
+      return `${period}: ${part} ${rate} of ${all} ${rate} lost`;
+    };
     const barOf = (bar, focus, label = "") => {
       const text = `${bar.text}, ${bar.period}`;
       const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, ...(bar.interrupted ? { "data-interrupted": "" } : {}), "aria-label": text, title: text, "data-focus": focus }, ...(label ? [element("span", {}, label)] : [])), bar);
@@ -445,7 +448,7 @@ export function mount(outlet, context) {
     if (intervals.length) lanes.unshift([...(tracks ? [element("span", { class: "case-lane case-scale" }, element("span", {}, most ? quantityText(intervals.find(item => item.lost.approx === most).lost, "number", true) : ""), element("span", {}, "lost"), element("span", {}, "0"))] : []), row]);
     // The chosen interval says what it lost right above its own bar.
     if (now && tracks) {
-      const said = element("span", {}, `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost`);
+      const said = element("span", {}, lostText(now));
       const from = at(now.start.approx), to = at(now.stop.approx);
       if (from < 60) said.style.insetInlineStart = `${from}%`;
       else said.style.insetInlineEnd = `${100 - to}%`;
@@ -456,26 +459,29 @@ export function mount(outlet, context) {
     // A moment is left out where its number would touch one that is already there.
     // A character takes about 9 pixels of the axis, which has the page without the names on its left.
     // On a long axis each number has its own units.
-    const long = isLong(segments.at(-1).stop), markText = mark => long ? timeText(mark) : quantityText(mark);
+    const long = isLong(segments.at(-1).stop), markTexts = marks => long ? timeTexts(marks) : distinctTexts(...marks);
     drawnWidth = time.clientWidth;
     const taken = [], axis = Math.max(drawnWidth - 140, 48);
-    const moments = tracks ? [
+    const marks = tracks ? [
       ...segments.filter(item => !item.quiet).flatMap(item => [[item.start, 0], [item.stop, 1]]),
       ...intervals.filter((item, i) => i && item.lost.approx !== intervals[i - 1].lost.approx).map(item => [item.start, 0.5]),
       ...(failed?.steps ?? []).flatMap(item => [[item.start, 0.5], [item.stop, 0.5]]),
       ...tracks.campaigns.flatMap(({ bars }) => bars.map(item => [item.start, 0.5])),
       ...tracks.groups.flatMap(({ steps }) => steps.flatMap(item => [[item.start, 0.5], [item.stop, 0.5]])),
-    ].flatMap(([mark, side]) => {
-      const x = at(mark.approx), wide = 100 * (9 * markText(mark).length + 8) / axis, from = x - side * wide, to = from + wide;
+    ] : [];
+    const written = markTexts(marks.map(([mark]) => mark));
+    const moments = marks.flatMap(([mark, side], i) => {
+      const text = written[i], x = at(mark.approx), wide = 100 * (9 * text.length + 8) / axis, from = x - side * wide, to = from + wide;
       if (from < -0.01 || to > 100.01 || taken.some(other => from < other.to && other.from < to)) return [];
       taken.push({ from, to });
-      return [{ mark, x, side }];
-    }) : [];
+      return [{ text, x, side }];
+    });
+    const [first, last] = markTexts([segments[0].start, segments.at(-1).stop]);
     const put = (node, x) => {
       node.style.insetInlineStart = `${x}%`;
       return node;
     };
-    const labels = element("div", { class: "case-marks" }, ...moments.map(({ mark, x, side }) => put(element("span", { "data-side": String(side) }, markText(mark)), x)));
+    const labels = element("div", { class: "case-marks" }, ...moments.map(({ text, x, side }) => put(element("span", { "data-side": String(side) }, text), x)));
     const layer = (name, ...nodes) => {
       const node = element("div", { class: `case-over ${name}`, "aria-hidden": "true" }, ...nodes);
       node.style.gridRow = `${now ? 2 : 1} / ${lanes.length + 1}`;
@@ -489,11 +495,11 @@ export function mount(outlet, context) {
         ...(tracks ? [element("span", { class: "case-lane" }, long ? "time" : unit), labels] : [])),
       ...(tracks ? [element("ul", { class: "case-track-key" }, ...[...campaignKinds.filter(([kind]) => tracks.campaigns.some(({ bars }) => bars.some(bar => bar.kind === kind))), ...trackKinds.filter(([kind]) => kind === "failed" ? failed : kind !== "service" || tracks.groups.some(({ steps }) => steps.some(({ counts }) => counts.service)))].map(([kind, label]) =>
         element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)),
-        ...(shorter.length ? [element("li", {}, element("i", { class: "case-quiet" }), "no loss, failure or work, drawn shorter")] : []))] : []),
+        ...(shorter.length ? [element("li", {}, element("i", { class: "case-quiet" }), "time drawn shorter")] : []))] : []),
       element("p", { class: "screen-note case-ends" },
-        element("span", {}, tracks ? "" : markText(segments[0].start)), element("span", {},
-          now && !tracks ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
-        element("span", {}, tracks ? "" : timeText(segments.at(-1).stop))),
+        element("span", {}, tracks ? "" : first), element("span", {},
+          now && !tracks ? lostText(now) : ""),
+        element("span", {}, tracks ? "" : long ? last : `${last} ${unit}`)),
       element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref, axis: state.axis }) }, still.label), `: ${still.text}`] : [])), eventList);
   }
 

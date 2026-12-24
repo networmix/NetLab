@@ -81,20 +81,28 @@ def _fixed(value: Fraction, places: int) -> str:
     return f"{whole}.{part:0{places}d}" if places else str(whole)
 
 
+def _ranks(values: Iterable[Fraction]) -> list[int]:
+    values = list(values)
+    ranks = {value: rank for rank, value in enumerate(sorted(set(values)))}
+    return [ranks[value] for value in values]
+
+
 def _in_order(
     values: Iterable[Fraction | float],
     digits: int,
     write: Callable[[Fraction, int], str] = _rounded,
+    read: Callable[[str], Fraction] = Fraction,
 ) -> list[str]:
     """Round numbers that a reader compares, and keep their order and equality.
 
-    All of them get as many digits as it takes to tell the different ones apart.
-    Rounding to one count of digits never swaps two numbers.
+    All of them get as many digits as it takes for the texts to read in the order
+    of the exact numbers. ``read`` gives the number that a text stands for.
     """
     exact = [Fraction(value) for value in values]
+    ranks = _ranks(exact)
     while True:
         texts = [write(value, digits) for value in exact]
-        if len(set(texts)) == len(set(exact)):
+        if _ranks(map(read, texts)) == ranks:
             return texts
         digits += 1
 
@@ -104,6 +112,11 @@ def _shares(
 ) -> list[str]:
     """Round shares, and never write one as all or nothing unless it is."""
     return _in_order([*values, 0, whole], places, _fixed)[: len(values)]
+
+
+def _part_text(value: Fraction, digits: int) -> str:
+    """Write a part in percent, and never as all or nothing unless it is."""
+    return f"{_in_order([100 * value, 0, 100], digits)[0]}%"
 
 
 def _percent(value: Fraction) -> str:
@@ -424,7 +437,7 @@ def _percents(values: Sequence[Fraction | float]) -> list[str]:
 
 
 def confidence_text(significance: float) -> str:
-    return f"{_rounded(100 * (1 - Fraction(str(significance))), 4)}%"
+    return _part_text(1 - Fraction(str(significance)), 4)
 
 
 def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | None]:
@@ -468,13 +481,13 @@ def limit_text(view: Mapping) -> str:
     """Name a limit by its field, its threshold and what it selects."""
     value, bound = _amount(view["limit"]), view["bound"]
     unit = view["limit"]["unit"]
-    amount = f"{_number(value)} {unit}" if unit else f"{_rounded(100 * value, 6)}%"
+    amount = f"{_number(value)} {unit}" if unit else _part_text(value, 6)
     chosen = f" for {view['demands']}" if view["demands"] else ""
     return f"{bound} {amount}{chosen}"
 
 
 def level_text(probability: float) -> str:
-    return f"{_rounded(100 * Fraction(str(probability)), 4)}%"
+    return _part_text(Fraction(str(probability)), 4)
 
 
 def _class_text(view: Mapping, significance: float | None) -> str:
@@ -680,14 +693,17 @@ def bottleneck_lines(view: Mapping) -> list[str]:
             f"{_number(amount(view['next_scale']))}",
         ]
     reason = view["reason"]
-    lines = [
-        "bottleneck not established" + (f": {_NO_BOUNDARY[reason]}" if reason else ""),
-        f"nearest: {name}: {_rounded(amount(boundary['capacity']), 6)} {unit} of "
-        f"capacity allow {_number(amount(boundary['limit']))}",
-    ]
+    crossing = []
     if boundary["needed"] is not None:
         crossing = [boundary["needed"], *filter(None, [boundary["load"]])]
-        needed, *load = _in_order(map(amount, crossing), 6)
+    capacity, *crossed = _in_order(map(amount, [boundary["capacity"], *crossing]), 6)
+    lines = [
+        "bottleneck not established" + (f": {_NO_BOUNDARY[reason]}" if reason else ""),
+        f"nearest: {name}: {capacity} {unit} of "
+        f"capacity allow {_number(amount(boundary['limit']))}",
+    ]
+    if crossed:
+        needed, *load = crossed
         lines.append(
             f"at {_number(amount(view['scale']))}: {needed} must cross"
             + "".join(f", {text} cross" for text in load)

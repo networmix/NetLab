@@ -30,7 +30,7 @@ const course = (a, b) => {
 // All edges come before all gaps, so that lines that meet have one outline.
 const edges = lines => [["net-corridor", 9], ["net-corridor-inside", 4]].flatMap(([className, more]) =>
   lines.map(([d, width]) => svgElement("path", { class: className, d, "stroke-width": (width + more).toFixed(2) })));
-const corridorText = (capacity, load) => load ? `${quantityText(load)} of ${quantityText(capacity)}` : quantityText(capacity);
+const corridorText = (capacity, load) => load ? distinctTexts(load, capacity).join(" of ") : quantityText(capacity);
 const wide = (capacity, most, span = 4) => most ? 1 + span * Math.sqrt(capacity / most) : 1.5;
 const titleOf = ({ label, text, omitted: { parts, bundles } }) => [label, ...text,
   ...(parts + bundles ? [`${parts} nodes and ${bundles} connections not drawn`] : [])].join(" · ");
@@ -486,8 +486,8 @@ export function loadText({ load, capacity, physical, configured, utilization }) 
   const unit = unitText(load.unit);
   if (absent(utilization)) return physical.exact === "0/1" ? "link load: unavailable, no capacity left"
     : `link load: unavailable, closed to traffic, ${quantityText(physical)} ${unit} physically left`;
-  const [left, whole] = distinctTexts(capacity, configured);
-  return `fullest link: ${quantityText(load)} of ${left} ${unit} (${quantityText(utilization, "percent")})${capacity.exact === configured.exact ? "" : `, ${whole} ${unit} configured`}`;
+  const [used, left, whole] = distinctTexts(load, capacity, configured);
+  return `fullest link: ${used} of ${left} ${unit} (${quantityText(utilization, "percent")})${capacity.exact === configured.exact ? "" : `, ${whole} ${unit} configured`}`;
 }
 
 // The map is that of the model, and the view has the capacities that campaigns have given links by then.

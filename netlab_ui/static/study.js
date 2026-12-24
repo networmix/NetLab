@@ -7,7 +7,7 @@ import { dataTable } from "./data-table.js";
 import { lossesBlock } from "./losses.js";
 import { distributionChart, limitText, typedLimit } from "./distribution.js";
 import { chooser, element, issueDetails, redraw } from "./dom.js";
-import { absent, nameText, quantityText, unitText } from "./quantity.js";
+import { absent, distinctTexts, nameText, quantityText, unitText } from "./quantity.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const weights = {
@@ -216,10 +216,12 @@ export function mount(outlet, context) {
       }
       if (column.key === "offered") return column.cell(item);
       const { ratio, interval, pairs, seeds, comparison, table_query: query } = column.value(item);
+      // A reader compares the effect and its interval with no effect, a ratio of one.
+      const [, effect, ...ends] = ratio ? distinctTexts({ exact: "1/1", approx: 1 }, ratio, ...interval ? [interval.low, interval.high] : []) : [];
       // Why there is no comparison stands in its place; why it has no interval shows on hover.
       const compared = !ratio ? comparison?.message : [
-        `×${quantityText(ratio, "ratio").slice(0, -1)}`,
-        interval ? `[${[interval.low, interval.high].map(end => quantityText(end, "ratio").slice(0, -1)).join("; ")}]` : "",
+        `×${effect}`,
+        ends.length ? `[${ends.join("; ")}]` : "",
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
       const note = [seeds && seeds.used < seeds.total ? `${seeds.used} of ${seeds.total} seeds` : "", compared].filter(Boolean).join(" · ") || undefined;
@@ -227,7 +229,7 @@ export function mount(outlet, context) {
     } });
   }
 
-  const loadSpan = ({ low, high }, showUnit) => [...same(low, high) ? [] : [quantityText(low)], quantityText(high, "number", showUnit)].join(" to ");
+  const loadSpan = ({ low, high }, showUnit) => `${[...new Set(distinctTexts(low, high))].join(" to ")}${showUnit ? ` ${unitText(high.unit)}` : ""}`;
   // What a variant delivers with no failure is said only if some of its offer is lost.
   const lostHealthy = load => load?.delivered && !load.delivered_in_full;
 

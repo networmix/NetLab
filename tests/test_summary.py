@@ -16,13 +16,17 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs, write_plan
+from netlab._diff_text import _quantities
 from netlab._view_summary import (
     _claim_text,
     _delivery_texts,
     _fixed,
     _in_order,
+    _part_text,
     _rounded,
     _shares,
+    bottleneck_lines,
+    level_text,
 )
 from netlab.artifacts import fingerprint
 from netlab.cli import main
@@ -768,3 +772,40 @@ def test_each_statement_of_a_scale_line_has_a_field():
     model = nm.read_model(MODELS / "failover.yaml")
     summary = summary_view(netlab.run(model, names="margin_two"))
     assert _question(summary, "margin_two")["fit"] == "none"
+
+
+def test_a_part_reads_as_all_only_if_it_is():
+    assert _part_text(Fraction(1), 3) == "100%"
+    assert _part_text(Fraction(1, 3), 3) == "33.3%"
+    # With three digits 99.96% would read as 100%.
+    assert _part_text(Fraction(9996, 10000), 3) == "99.96%"
+    assert level_text(0.99999) == "99.999%"
+
+
+def test_two_readings_of_a_metric_never_read_alike():
+    amounts = [Fraction(1), 1 - Fraction(1, 10**10)]
+    before, after = (dict(exact=str(amount), unit="Gb/s") for amount in amounts)
+    assert _quantities(before, after) == ["1 Gb/s", "0.9999999999 Gb/s"]
+    assert _quantities(before, None) == ["1 Gb/s", "unavailable"]
+
+
+def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
+    def rate(amount):
+        return dict(exact=str(Fraction(amount)), unit="Gb/s")
+
+    boundary = dict(
+        places=["A"],
+        place_count=1,
+        direction="out",
+        capacity=rate(10),
+        limit=dict(exact="2/1"),
+        needed=rate("9.9999999"),
+        load=None,
+    )
+    view = dict(
+        boundary=boundary, status="open", reason=None, scale=dict(exact="19/10")
+    )
+    assert bottleneck_lines(view)[1:] == [
+        "nearest: A, out: 10 Gb/s of capacity allow 2",
+        "at 1.9: 9.9999999 must cross",
+    ]

@@ -125,8 +125,13 @@
 - **What work waits for on the Case screen**. The axis names what waits, the limit
   that holds it and how much of it is used. The loss that a gate foresaw is called a
   forecast and stands with the wait. It stood under the heading as an observed loss,
-  even of a run that lost nothing. A stretch of the axis that is drawn shorter is
-  explained in the key, and one drawn to scale is no longer hatched.
+  even of a run that lost nothing. The sum of a plan has a wait of its own for each
+  limit. A stretch of the axis that is drawn shorter is explained in the key, and one
+  drawn to scale is no longer hatched.
+- **Rounded numbers that are compared read in their order**. Text and screens give a
+  value and its limit, two moments, a load and its capacity, or two readings of a
+  `diff` as many digits as it takes. A forecast of 1/3 read `0.3333` past a limit of
+  `0.33332`, and a confidence level of 99.999% read `100%`.
 - **Name of the stability reading**. Tables call `time_metrics.largest_convergence`
   `latest start of stable forwarding`. With work in the run it is usually the end of
   the last task and says nothing about how fast routes converge.

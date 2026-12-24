@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from ._screen_data import Object, failure_spans
 from ._screen_study import _quantity
 from ._time_work import field_value, member_key
-from ._view_summary import _element_text, tunnel_texts
+from ._view_summary import _element_text, _in_order, tunnel_texts
 from ._view_work import (
     affected_count,
     dispute_text,
@@ -48,6 +48,7 @@ _Phase = Callable[[str, str, int], str]
 
 _COLOURS = 3
 """The most values of a field with a colour of their own."""
+_SECONDS = {"d": 86400, "h": 3600, "min": 60, "s": 1, "ms": Fraction(1, 1000)}
 _ROWS = 200
 """The most elements with a track of their own."""
 _TASK_EVENTS = {
@@ -111,10 +112,13 @@ def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
             yield f"{lead} refused: {check['message']}"
         at = instant_text(Quantity(Fraction(check["at"]["exact"]), run.time_unit))
         for witness in check.get("violations", ()):
+            pair = witness["value"], witness["limit"]
+            amounts = [Fraction(item["exact"]) for item in pair]
             value, limit = (
-                number_text(Fraction(witness[name]["exact"]))
-                + (f" {_unit_text(unit)}" if (unit := witness[name]["unit"]) else "")
-                for name in ("value", "limit")
+                text + (f" {_unit_text(item['unit'])}" if item["unit"] else "")
+                for text, item in zip(
+                    _in_order(amounts, 4, number_text), pair, strict=True
+                )
             )
             subject = f" for {name}" if (name := witness.get("demands")) else ""
             case = f" in a case of {name}" if (name := witness.get("study")) else ""
@@ -244,23 +248,30 @@ def instant_text(at: Quantity, digits: int = 4) -> str:
     return _time_text(at.amount, str(at.unit), lambda rest: number_text(rest, digits))
 
 
+def _read_time(text: str) -> Fraction:
+    """The seconds that a time in one or several units stands for."""
+    words = text.split()
+    return sum(
+        (
+            Fraction(count) * _SECONDS[unit]
+            for count, unit in zip(words[::2], words[1::2], strict=True)
+        ),
+        Fraction(0),
+    )
+
+
 def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
     """Write the bounds of an interval, with the digits that tell them apart."""
-    long = _is_long(stop, unit)
-
-    def text(at: Fraction, digits: int) -> str:
-        return (
-            instant_text(Quantity(at, unit), digits)
-            if long
-            else number_text(at, digits)
-        )
-
-    digits = 4
-    while (first := text(start, digits)) == (last := text(stop, digits)):
-        if start == stop:
-            break
-        digits += 1
-    return f"[{first}, {last})" + ("" if long else f" {unit}")
+    if not _is_long(stop, unit):
+        first, last = _in_order([start, stop], 4, number_text)
+        return f"[{first}, {last}) {unit}"
+    first, last = _in_order(
+        [start, stop],
+        4,
+        lambda at, digits: instant_text(Quantity(at, unit), digits),
+        _read_time,
+    )
+    return f"[{first}, {last})"
 
 
 def _bar(
@@ -375,7 +386,12 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
                 for (kind, reason), n in now.items()
                 if (kind, reason[0]) == ("wait", most) and n
             }
-            if waits and (waits[-1]["reason"], waits[-1]["stop"]) == (most, start):
+            limits = {limit for _, limit, _ in reasons}
+            if (
+                waits
+                and (waits[-1]["limits"], waits[-1]["stop"]) == (limits, start)
+                and waits[-1]["reason"] == most
+            ):
                 waits[-1]["stop"] = stop
                 waits[-1]["counts"].add(count)
                 waits[-1]["reasons"] |= reasons
@@ -385,6 +401,7 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
                         start=start,
                         stop=stop,
                         reason=most,
+                        limits=limits,
                         counts={count},
                         reasons=reasons,
                     )
@@ -404,7 +421,7 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
             }
             who = names.pop() if len(names) == 1 else "1"
         # Several readings of one limit are one reason. A single reading is told.
-        limits = sorted({limit for _, limit, _ in reasons})
+        limits = sorted(wait.pop("limits"))
         what = next(iter(reasons))[2] if len(reasons) == 1 else limits[0]
         more = f" and {len(limits) - 1} more" if limits[1:] else ""
         wait["text"] = f"{who} wait{'s'[: high == 1]}: {what}{more}"
@@ -557,8 +574,9 @@ def time_tracks(
     """Put each element's health, drains and work on one axis with the losses.
 
     ``segments`` splits the covered time. In a ``quiet`` one no traffic is lost,
-    nothing fails, is unhealthy or drained and no work runs, so a drawing may
-    shorten it. A failure that lasts the whole run has no event and no line.
+    nothing fails, is unhealthy or drained and no work runs, as far as the record
+    says. It is ``drawn`` no longer than a twentieth of all the others, or to scale
+    if that is none. A failure that lasts the whole run has no event and no line.
     """
     health: dict[tuple[str, str], list[Object]] = {}
     policies: dict[tuple[str, str], str] = {}
@@ -620,6 +638,9 @@ def time_tracks(
     if end > reached:
         segments.append((reached, end, True))
     unit = run.time_unit
+    busy = sum(
+        (stop - start for start, stop, quiet in segments if not quiet), Fraction()
+    )
     named = [
         dict(name=target_text(json.loads(target)), group=group, bars=bars)
         for (group, _, target), bars in ordered
@@ -638,6 +659,9 @@ def time_tracks(
                 stop=_quantity(stop, unit),
                 period=_period_text(start, stop, unit),
                 quiet=quiet,
+                drawn=_quantity(busy / 20, unit)
+                if quiet and 0 < busy / 20 < stop - start
+                else None,
             )
             for start, stop, quiet in segments
         ],

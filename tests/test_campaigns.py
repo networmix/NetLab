@@ -460,6 +460,15 @@ def test_a_short_interval_keeps_the_digits_that_tell_its_ends_apart():
             "s",
             "[1 h 0.33333 s, 1 h 0.33334 s)",
         ),
+        # 0.33332 is written exactly, so 1/3 needs a fifth digit to read as later.
+        (Fraction(33332, 100000), Fraction(1, 3), "s", "[0.33332, 0.33333) s"),
+        # 59.99999 s round to a minute, which is where the interval ends.
+        (
+            3600 + Fraction(5999999, 100000) + Fraction(1, 3 * 10**9),
+            3660,
+            "s",
+            "[1 h 59.99999 s, 1 h 1 min)",
+        ),
     ],
 )
 def test_a_long_interval_is_written_in_days_hours_and_minutes(start, stop, unit, text):

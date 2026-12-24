@@ -19,7 +19,7 @@ const plan = {
   groups: [{ name: "install", members: 1, waits: [], steps: [{ ...span(0, 4), counts: { ...counts, down: 1 } }] }],
   rows: [{ name: "R1", group: "install", bars: [{ ...span(0, 4), kind: "down", text: "install on R1" }] }],
   values: [], campaigns: [], rows_omitted: 0,
-  segments: [{ ...span(0, 7), quiet: false }, { ...span(7, 16), quiet: true }],
+  segments: [{ ...span(0, 7), quiet: false, drawn: null }, { ...span(7, 16), quiet: true, drawn: { exact: "7/20", approx: 0.35, unit: "s" } }],
 };
 const lost = amount => ({ exact: `${amount}/1`, approx: amount, unit: "Gb/s" });
 const losses = [[0, 4, 0], [4, 7, 5], [7, 16, 0]].map(([start, stop, amount]) => ({
@@ -64,6 +64,21 @@ test("a time of ten minutes or more is in days, hours, minutes and seconds", () 
   assert.equal(text(2700003, 10), "3 d 3 h 0.3 s");
   assert.equal(text(5400250, 1, "ms"), "1 h 30 min 0.25 s");
   assert.equal(text(10801, 3), "1 h 0.3333 s");
+  // 59.99999 s round to a minute.
+  assert.equal(text(365999999, 100000), "1 h 1 min");
+  assert.equal(text(59999999, 100000), "10 min");
+});
+
+test("different moments never read alike on the axis or in the list of events", async t => {
+  const moment = ms => ({ exact: `${ms}/1000`, approx: ms / 1000, unit: "s" });
+  const work = { start: moment(3612341), stop: moment(3612342), period: "[1 h 12.341 s, 1 h 12.342 s)" };
+  await draw(t, {
+    events: [work.start, work.start, work.stop, at(4000)].map(instant => ({ instant, text: "event" })),
+    tracks: { ...plan, failures: null, segments: [{ ...work, drawn: null }], groups: [{ ...plan.groups[0], steps: [{ ...work, counts: { ...counts, down: 1 } }] }] },
+  });
+  assert.deepEqual([...new Set(page.querySelector(".case-marks").children.map(node => node.textContent))], ["1 h 12.341 s", "1 h 12.342 s"]);
+  assert.deepEqual(page.querySelectorAll("li").map(node => node.textContent).filter(text => text.endsWith("event")),
+    ["1 h 12.341 s · event", "1 h 12.341 s · event", "1 h 12.342 s · event", "1 h 6 min 40 s · event"]);
 });
 
 test("the numbers of a long axis have their units", async t => {
@@ -78,11 +93,9 @@ test("the numbers of a long axis have their units", async t => {
 
 test("only a stretch that is drawn shorter is hatched, and the key says so", async t => {
   const hatched = () => page.querySelectorAll(".case-quiet").map(node => node.parentNode.textContent);
-  // 7 s of work and 9 s without a change: these are drawn as 7 / 20 of a second.
   await draw(t, { tracks: { ...plan, failures: null } });
-  assert.deepEqual(hatched(), ["", "no loss, failure or work, drawn shorter"]);
-  // 0.3 s are shorter than that and stay to scale.
-  await draw(t, { tracks: { ...plan, failures: null, segments: [plan.segments[0], { ...span(7, 7.3), quiet: true }] } });
+  assert.deepEqual(hatched(), ["", "time drawn shorter"]);
+  await draw(t, { tracks: { ...plan, failures: null, segments: [plan.segments[0], { ...span(7, 7.3), quiet: true, drawn: null }] } });
   assert.deepEqual(hatched(), []);
 });
 

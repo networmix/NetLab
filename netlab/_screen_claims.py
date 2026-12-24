@@ -10,6 +10,7 @@ from statistics import median
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_data import Object, Reading
+from ._view_summary import _in_order
 
 if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
@@ -409,7 +410,10 @@ def apply_plan_claims(
                 side: _effect_view(claim[f"ci_{side}"]) for side in ("low", "high")
             }
         used, total = result["pairs"]["used"], result["pairs"]["total"]
-        effect = f"×{result['ratio']['approx']:.4g} · " if "ratio" in result else ""
+        effect = ""
+        if "ratio" in result:
+            ratio, _ = _in_order([Fraction(estimate), 1], 4)
+            effect = f"×{ratio} · "
         reason = f" ({result['reason']})" if "reason" in result else ""
         result["text"] = (
             f"{effect}{result['conclusion']} · {used} of {total} pairs usable{reason}."

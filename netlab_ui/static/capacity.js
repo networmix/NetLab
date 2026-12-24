@@ -3,7 +3,7 @@
 import { scalePlaces, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element } from "./dom.js";
-import { nameText, quantityText, unitText } from "./quantity.js";
+import { distinctTexts, nameText, unitText } from "./quantity.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -22,7 +22,7 @@ function scales({ rows }, labels, places) {
 // The planned load that a mean delivery and its price are for. The pairs of several seeds can differ in it.
 function plannedText([least, most]) {
   if (!least) return "at the planned demand";
-  const ends = [...new Set([least, most].map(load => quantityText(load)))];
+  const ends = [...new Set(distinctTexts(least, most))];
   return `at the planned ${ends.join(" to ")} ${unitText(least.unit)}`;
 }
 

@@ -35,6 +35,7 @@ from ._screen_time import (
     timeline_facts,
 )
 from ._view_moment import steps
+from ._view_summary import _part_text
 from .results import (
     Outcome,
     Quantity,
@@ -629,7 +630,7 @@ def record_case_view(
         frequency = (
             f"{_number(weight)} of {_number(total_weight)} draws"
             if kind == "occurrences"
-            else f"{float(100 * weight / total_weight):.3g}% probability"
+            else f"{_part_text(weight / total_weight, 3)} probability"
         )
         statement["details"].append(frequency)
     case_refs = [

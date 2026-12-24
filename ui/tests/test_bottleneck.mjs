@@ -76,7 +76,7 @@ test("a scale reads as on the command line, and amounts that differ never read a
   assert.deepEqual([1.5, 2, 1.4731].map(value => scaleText({ approx: value })), ["1.5×", "2×", "1.4731×"]);
   assert.deepEqual([1.7, 2, 1.54].map(value => scaleText({ approx: value }, 2)), ["1.70×", "2.00×", "1.54×"]);
   const near = { ...held, boundary: { ...west, needed_next: { exact: "288001/5", approx: 57600.2, unit: "Gb/s" } } };
-  assert.deepEqual(boundaryLines("", near), ["57600 Gb/s of capacity, 57600.2 needed at 1.48×"]);
+  assert.deepEqual(boundaryLines("", near), ["57\u202f600 Gb/s of capacity, 57\u202f600.2 needed at 1.48×"]);
 });
 
 test("one boundary that is established in some rows only holds those", () => {

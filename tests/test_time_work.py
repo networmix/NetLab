@@ -216,6 +216,9 @@ def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
         ("[1 d, 1 d 20 min)", False),
         ("[1 d 20 min, 2 d)", True),
     ]
+    # 7200 s are drawn to scale, and each of the others as a twentieth of that.
+    drawn = [item["drawn"] and item["drawn"]["exact"] for item in tracks["segments"]]
+    assert drawn == [None, "360/1", None, "360/1"]
     assert [row["name"] for row in tracks["rows"]] == ["S[1]", "S[2]", "S[3]", "S[4]"]
     assert [(bar["kind"], bar["period"]) for bar in tracks["rows"][2]["bars"]] == [
         ("unhealthy", "[30 min, 1 h 30 min)"),

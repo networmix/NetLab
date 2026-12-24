@@ -48,38 +48,57 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
 
+// An exact amount with some significant digits, never rounded inside its whole part.
+function rounded([above, below], digits) {
+  let exponent = `${above}`.length - `${below}`.length;
+  if (exponent < 0 ? above * 10n ** BigInt(-exponent) < below : above < below * 10n ** BigInt(exponent)) exponent -= 1;
+  const places = above ? Math.max(0, digits - 1 - exponent) : 0, scale = 10n ** BigInt(places);
+  const number = (2n * above * scale + below) / (2n * below);
+  const rest = places ? `${number % scale}`.padStart(places, "0").replace(/0+$/, "") : "";
+  return `${whole(number / scale)}${rest && `.${rest}`}`;
+}
+
+// Numbers of one unit that a reader compares: where different ones read alike, they get as many digits as it takes to
+// tell them apart. The others keep their text, and no two change their order.
+function distinct(quantities, write) {
+  const texts = quantities.map(quantity => write(quantity));
+  if (!quantities.every(quantity => !absent(quantity) && fraction(quantity))) return texts;
+  const alike = new Map();
+  for (const [i, text] of texts.entries()) {
+    const read = text.replace(/\.0+(?=\D|$)|(\.\d*?)0+(?=\D|$)/, "$1");
+    alike.set(read, [...alike.get(read) ?? [], i]);
+  }
+  for (const group of alike.values()) {
+    const values = new Set(group.map(i => quantities[i].exact)).size;
+    if (values === 1) continue;
+    let digits = 4, shown;
+    do {
+      digits += 1;
+      shown = group.map(i => write(quantities[i], digits));
+    } while (new Set(shown).size < values);
+    for (const [k, i] of group.entries()) texts[i] = shown[k];
+  }
+  return texts;
+}
+export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? rounded(fraction(quantity), digits) : quantityText(quantity));
+export const timeTexts = times => distinct(times, timeText);
+
 // Whether a time is written in days, hours, minutes and seconds.
 export const isLong = ({ approx, unit }) => approx >= (unit === "ms" ? 600_000 : 600);
 
 // A time as "3 d 1 h 30 min" from ten minutes on, or in its own unit, as in the text of an answer.
-export function timeText(quantity) {
-  if (absent(quantity) || !isLong(quantity)) return quantityText(quantity, "number", true);
-  const [above, below] = fraction(quantity), scale = below * (quantity.unit === "ms" ? 1000n : 1n);
-  const parts = [];
-  let left = above;
-  for (const [name, size] of [["d", 86400n], ["h", 3600n], ["min", 60n]]) {
-    const count = left / (size * scale);
-    left -= count * size * scale;
-    if (count) parts.push(`${count} ${name}`);
+export function timeText(quantity, digits) {
+  if (absent(quantity)) return quantityText(quantity);
+  const { unit } = quantity;
+  if (!isLong(quantity)) {
+    const text = digits ? rounded(fraction(quantity), digits) : quantityText(quantity);
+    return isLong({ approx: Number(text.replaceAll("\u202f", "")), unit }) ? "10 min" : `${text} ${unit}`;
   }
-  if (left) parts.push(`${Number((Number(left) / Number(scale)).toPrecision(4))} s`);
-  return parts.join(" ");
-}
-
-// Two different amounts of one unit, with as many decimals as it takes to tell them apart.
-export function distinctTexts(...quantities) {
-  const texts = quantities.map(quantity => quantityText(quantity));
-  const [a, b] = quantities.map(fraction);
-  if (texts[0] !== texts[1] || !a || !b || a[0] * b[1] === b[0] * a[1]) return texts;
-  for (let digits = 0; ; digits += 1) {
-    const shown = [a, b].map(([above, below]) => {
-      const scale = 10n ** BigInt(digits);
-      const rounded = (2n * above * scale + below) / (2n * below);
-      const rest = digits ? `${rounded % scale}`.padStart(digits, "0").replace(/0+$/, "") : "";
-      return `${whole(rounded / scale)}${rest && `.${rest}`}`;
-    });
-    if (shown[0] !== shown[1]) return shown;
-  }
+  const [above, below] = fraction(quantity), minute = 60n * below * (unit === "ms" ? 1000n : 1n);
+  let minutes = above / minute, seconds = rounded([60n * (above % minute), minute], digits ?? 4);
+  if (seconds === "60") [minutes, seconds] = [minutes + 1n, "0"];
+  return [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"], [seconds, "s"]]
+    .filter(([count]) => `${count}` !== "0").map(part => part.join(" ")).join(" ");
 }
 
 // A dimension is a name, a number or the parts of a compound variant.
