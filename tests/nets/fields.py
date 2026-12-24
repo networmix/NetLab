@@ -21,7 +21,8 @@ NOT_WRITTEN = {
         question.max_loss_ratio question.max_excused""",
     "the part on planned work": """
         maintenance question.maintenance question.finish_by domain.drain
-        domain.max_unavailable health""",
+        domain.max_unavailable health question.outages.notice""",
+    "no part writes nodes that need other elements, such as power feeds": "node.requires",
     "no part writes campaigns, or failures that follow their values": """
         campaign question.campaigns question.outages.after question.outages.while
         question.outages.time_to_repair""",

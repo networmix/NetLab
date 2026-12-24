@@ -50,7 +50,7 @@ def steps(run: TimeRun) -> list[Step]:
         active[key] += 1
     nominal = {
         json.dumps(name, sort_keys=True): (_link(name), Fraction(field_value(form)))
-        for field in run._fields
+        for field in run._set_fields
         if field["field"] == "capacity"
         for form in field["initial"]
         for _, name in form["targets"]

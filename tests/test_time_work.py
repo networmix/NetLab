@@ -117,7 +117,7 @@ def test_a_group_shows_the_broken_bound_its_drain_and_its_wait(nights):
 
 def test_summary_and_timeline_say_the_same(nights):
     # Waits for the limit: 1200 + 2400 + 5400. S[4] waits for the window from 5400.
-    question = _question(nights)
+    question = _question(nights, {})
     assert question["text"] == [
         "lost 3600 Gb, stable from 87600 s",
         "os: 4 done, ended at 87600 s",
@@ -149,7 +149,7 @@ def test_two_equal_starts_name_the_members_in_dispute():
     assert (run.status, run.covered[1].amount) == ("disputed", 0)
     assert (
         "disputed at 0 s: order of os on S[1] and os on S[2]"
-        in (_question(outcome)["text"])
+        in (_question(outcome, {})["text"])
     )
 
 

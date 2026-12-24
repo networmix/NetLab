@@ -625,6 +625,6 @@ def test_an_interval_has_no_static_case_if_the_record_has_none(tmp_path):
     assert _shown(run)["static"] is None
 
 
-def test_an_interval_shows_exact_bounds():
+def test_an_interval_shows_its_bounds_with_the_digits_of_the_axis():
     assert _period_text(Fraction(0), Fraction(11, 10), "s") == "[0, 1.1) s"
-    assert _period_text(Fraction(1, 3), Fraction(2), "ms") == "[1/3, 2) ms"
+    assert _period_text(Fraction(1, 3), Fraction(2), "ms") == "[0.3333, 2) ms"

@@ -1411,7 +1411,7 @@ class TimeRun:
     _model: Model = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
     _campaigns: Sequence[_Data] = field(default=(), repr=False)
-    _fields: Sequence[_Data] = field(default=(), repr=False)
+    _set_fields: Sequence[_Data] = field(default=(), repr=False)
 
     @property
     def rate_unit(self) -> str:
