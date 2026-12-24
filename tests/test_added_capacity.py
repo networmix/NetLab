@@ -1,11 +1,22 @@
 """What the extra capacity of a variant buys, against hand counts."""
 
+import json
 from fractions import Fraction
 from itertools import product
 
 from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab.results import Quantity
-from netlab.views import comparison_report, run_view, summary_text, summary_view
+from netlab.views import (
+    ScreenStudy,
+    check_screen_request,
+    comparison_report,
+    run_view,
+    screen_report,
+    screen_summary,
+    study_view,
+    summary_text,
+    summary_view,
+)
 
 REPORT = {
     "metrics": ["alpha_star"],
@@ -393,3 +404,116 @@ def test_a_run_keeps_the_links_that_a_recipe_raised(tmp_path):
     steps = run_view(run, detail=True)["provenance"]["build"]["steps"]
     (raised,) = [step for step in steps if step["name"] == "augment"]
     assert raised["augmented_links"] == {"ab": {"before": 10, "after": 30}}
+
+
+def _screen(result_batch, **request):
+    _, batch = result_batch
+    study = batch.study
+    report = screen_report(
+        study.report, coordinates={row.row: row.coordinates for row in batch.plan}
+    )
+    runs = [read_run(job.output) for job in batch.plan]
+    screen = ScreenStudy.from_runs(runs, report=report)
+    packed = ScreenStudy.from_summaries(
+        [json.loads(json.dumps(screen_summary(run, report=report))) for run in runs],
+        report=report,
+    )
+    request = check_screen_request("study", {"selection": {}, **request})
+    answer = study_view(screen, **request)["extra_capacity"]
+    # A summary that went through the cache gives the same answer.
+    assert study_view(packed, **request)["extra_capacity"] == answer
+    return answer
+
+
+def _shown(answer):
+    return {
+        item["key"]: item["text"] or float(Fraction(item["value"]["exact"]))
+        for item in answer["fields"]
+    }
+
+
+def test_study_compares_the_baseline_or_any_two_variants(tmp_path):
+    compared = _compare(
+        tmp_path,
+        {
+            "now": _design(10),
+            "wide": _design(30, capex=200),
+            "wider": _design(35, capex=300),
+        },
+    )
+    answer = _screen(compared)
+    assert (answer["before"], answer["after"]) == ("now", "wide")
+    assert _shown(answer) == {
+        "added_capex": 100,
+        "added_limit": 20,
+        "added_mean_delivery": 0,
+        "capex_per_added_limit": 5,
+        "capex_per_added_mean_delivery": "no gain",
+        "reconnected_lines": "0",
+    }
+    cost, _, delivery, *_ = answer["fields"]
+    assert cost["notes"] == ["only the equipment that the author priced"]
+    assert delivery["notes"] == ["at the planned 10 Gb/s"]
+    (row,) = answer["rows"]
+    assert (row["before"]["scale"]["exact"], row["after"]["scale"]["exact"]) == (
+        "1/1",
+        "3/1",
+    )
+    assert row["before"]["held"] == "A, out"
+
+    step = _screen(compared, pair={"before": "wide", "after": "wider"})
+    assert (step["before"], step["after"]) == ("wide", "wider")
+    assert _shown(step)["added_limit"] == 5
+    assert _shown(step)["capex_per_added_limit"] == "one grid step"
+    # A variant that the selection left out is not compared.
+    gone = _screen(compared, pair={"before": "wide", "after": "narrow"})
+    assert (gone["before"], gone["after"]) == ("now", "wide")
+
+
+def test_study_counts_the_seeds_that_have_no_price(tmp_path):
+    after = {1: (20, 130), 2: (30, 400), 3: (10, 150)}
+    designs = {("now", seed): _design(10) for seed in after}
+    for seed, (capacity, capex) in after.items():
+        designs["wide", seed] = _design(capacity, capex=capex)
+    answer = _screen(_compare(tmp_path, designs))
+    price = next(
+        item for item in answer["fields"] if item["key"] == "capex_per_added_limit"
+    )
+    # 3 and 15 by seed; the third seed gains nothing.
+    assert price["value"]["exact"] == "9/1"
+    assert price["notes"] == ["median of 2 of 3 pairs", "left out: 1 no gain"]
+    assert [row["coordinates"] for row in answer["rows"]] == [
+        {"seed": 1},
+        {"seed": 2},
+        {"seed": 3},
+    ]
+
+
+def test_study_waits_for_both_rows_of_a_pair(tmp_path):
+    designs = {
+        (variant, seed): _design(rate, capex=capex)
+        for variant, rate, capex in (("now", 10, 100), ("wide", 30, 200))
+        for seed in (1, 2)
+    }
+    _, batch = _compare(tmp_path, designs)
+    jobs = {job.row: job for job in batch.plan}
+    report = screen_report(
+        batch.study.report,
+        coordinates={name: job.coordinates for name, job in jobs.items()},
+    )
+    running = ScreenStudy.from_runs(
+        [read_run(jobs[name].output) for name in ("now-1", "wide-1", "now-2")],
+        expected=list(jobs),
+        report=report,
+        running=True,
+    )
+    answer = study_view(running, selection={})["extra_capacity"]
+    assert [row["coordinates"] for row in answer["rows"]] == [{"seed": 1}]
+    assert _shown(answer)["capex_per_added_limit"] == 5
+
+
+def test_study_asks_no_price_of_a_model_without_prices(tmp_path):
+    designs = {"now": _design(10), "wide": _design(30)}
+    for document in designs.values():
+        del document["components"], document["network"]["nodes"]["A"]["hardware"]
+    assert _screen(_compare(tmp_path, designs)) is None

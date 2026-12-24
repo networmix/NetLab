@@ -28,6 +28,11 @@ In the answer, `bottleneck` joins the rows that one boundary holds at their
 [maximum scale](cli.md#what-holds-the-maximum-scale). Each of its `boundaries`
 has the rows with their own scale, limit and corridors.
 
+`extra_capacity` compares two variants by [what the extra capacity
+buys](studies.md#what-extra-capacity-buys): the baseline and the first other
+variant, or the `before` and `after` of `pair` in the request. It is `None` when no
+row prices its equipment.
+
 `healthy_load` of a variant is the traffic that its rows offer and deliver with
 nothing failed, even if that case has no weight. Shares such as `BAC` and
 `BW@90` of two variants describe one question only at one offered load, so

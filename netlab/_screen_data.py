@@ -121,6 +121,7 @@ class ScreenRow:
     failure_kind_facts: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
     identity: Object | None = None
     bottlenecks: list[Object] = field(default_factory=list)
+    capacity: Object | None = None
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -311,6 +312,7 @@ def summarize(
     run: Run, *, report: Mapping[str, Any] | None = None, keep_demands: bool = True
 ) -> ScreenRow:
     """Extract screen readings and retain only their published case addresses."""
+    from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
     from ._screen_claims import plan_readings
     from ._screen_cost import summarize_cost
@@ -400,6 +402,7 @@ def summarize(
         failure_kind_facts(run.model),
         screen_record_identity(run),
         bottlenecks,
+        capacity_facts(run, report or {}),
     )
 
 
@@ -442,6 +445,7 @@ def pack_summary(row: ScreenRow) -> Object:
         failure_wires=wires,
         failure_kind_facts=row.failure_kind_facts,
         bottlenecks=row.bottlenecks,
+        capacity=row.capacity,
         observations=[
             dict(
                 ref=[
@@ -583,4 +587,5 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
         identity,
         [] if group is not None else row.get("bottlenecks", []),
+        None if group is not None else row.get("capacity"),
     )

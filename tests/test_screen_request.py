@@ -38,6 +38,7 @@ WRONG = [
     ("study", {}, "selection: missing required field"),
     ("table", {}, "selection: missing required field"),
     ("case", {}, "ref: missing required field"),
+    ("study", one("pair", {"before": "a"}), "pair.after: missing required field"),
     ("study", {"selecton": {}}, "selecton: unknown field. Did you mean selection?"),
     ("table", one("colour", 1), "colour: unknown field. Known fields: selection,"),
     ("table", one("two words\u001b", 1), '"two words\\u001b": unknown field.'),

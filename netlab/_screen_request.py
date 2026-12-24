@@ -162,6 +162,7 @@ _REQUESTS = {
                     {"variant"},
                 )
             ),
+            pair=_optional(_object(dict(before=_ANY, after=_ANY), {"before", "after"})),
             page=_optional(
                 _object(
                     dict(

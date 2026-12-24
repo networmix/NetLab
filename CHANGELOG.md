@@ -13,6 +13,9 @@
   median of the pairs that have one, with the count of the others by reason. The
   answer also says how many earlier lines now join other devices. The numbers are
   in `--json`, `comparison_view` and `summary_view`.
+- **What does the extra capacity buy?** The Study screen compares any two variants
+  below the bottleneck: the largest scale and what holds it before and after, the
+  added CAPEX, both gains, their prices and the reconnected lines.
 - **Recipe step `augment`** in the built-in steps. A run keeps the capacity of
   each raised link before and after. It needs a version of NetLab-TopoGen that has
   the step.

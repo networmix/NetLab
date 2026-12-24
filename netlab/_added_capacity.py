@@ -252,7 +252,7 @@ def _lines(model: Model) -> Object:
     nodes = {names[row]: list(sites[place]) for row, place in places.items()}
     index = {name: i for i, name in enumerate(nodes)}
     return {
-        "nodes": list(nodes.items()),
+        "nodes": [[name, place] for name, place in nodes.items()],
         "pairs": [[index[a], index[b], count] for (a, b), count in pairs.items()],
     }
 

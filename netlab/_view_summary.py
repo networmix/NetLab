@@ -1277,7 +1277,7 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
     return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
 
 
-_ADDED_LABELS = {
+ADDED_LABELS = {
     "added_capex": "added CAPEX",
     "added_limit": "added limit",
     "added_mean_delivery": "added mean delivery",
@@ -1287,11 +1287,13 @@ _ADDED_LABELS = {
 }
 
 
-_PLAIN_STATUSES = {"no gain", "worse", "saves", "no added cost", "no answer"}
+PRICED_ONLY = "only the equipment that the author priced"
+
+PLAIN_STATUSES = {"no gain", "worse", "saves", "no added cost", "no answer"}
 """The cells of the table that need no note."""
 
 
-def _offered_text(entries: Iterable[Mapping]) -> str:
+def offered_text(entries: Iterable[Mapping]) -> str:
     """The load of a mean delivery, which its gain and its price depend on."""
     loads = [load for entry in entries for load in entry.get("offered", ())]
     if not loads or len({load["unit"] for load in loads}) > 1:
@@ -1303,6 +1305,22 @@ def _offered_text(entries: Iterable[Mapping]) -> str:
     )
 
 
+def added_rate(summaries: Iterable[Mapping]) -> str:
+    """The unit of rate that the prices are for."""
+    units = {
+        item[field]["median"]["unit"]
+        for item in summaries
+        for field in ("added_limit", "added_mean_delivery")
+        if item[field]["median"] is not None
+    }
+    return units.pop() if len(units) == 1 else "rate unit"
+
+
+def left_out(entry: Mapping) -> str:
+    """Count the pairs without a value by what they have instead."""
+    return ", ".join(f"{n} {status}" for status, n in entry["excluded"].items())
+
+
 def _added_lines(summary: Mapping) -> list[str]:
     """Write what the extra capacity buys, if some row prices its equipment."""
     from ._added_capacity import concerns_cost
@@ -1312,14 +1330,8 @@ def _added_lines(summary: Mapping) -> list[str]:
         return []
     rows, notes = [], []
     told: set[tuple] = set()
-    rates = {
-        item[field]["median"]["unit"]
-        for item in variants
-        for field in ("added_limit", "added_mean_delivery")
-        if item[field]["median"] is not None
-    }
-    rate = rates.pop() if len(rates) == 1 else "rate unit"
-    for field, text in _ADDED_LABELS.items():
+    rate = added_rate(variants)
+    for field, text in ADDED_LABELS.items():
         label = text.format(rate=rate)
         found = [item[field] for item in variants]
         known = [item["median"] for item in found if item["median"] is not None]
@@ -1344,19 +1356,20 @@ def _added_lines(summary: Mapping) -> list[str]:
             # A price left out for the reason of its cost or gain needs no second note.
             reasons = [text for text in entry["reasons"] if (name, text) not in told]
             told.update((name, text) for text in reasons)
-            if reasons and (entry["count"] or excluded.keys() - _PLAIN_STATUSES):
-                left = ", ".join(f"{n} {status}" for status, n in excluded.items())
-                notes.append(f"  {label}, {name}: {left}. {'; '.join(reasons)}")
+            if reasons and (entry["count"] or excluded.keys() - PLAIN_STATUSES):
+                notes.append(
+                    f"  {label}, {name}: {left_out(entry)}. {'; '.join(reasons)}"
+                )
         if len(units) == 1:
             label += f", {units.pop()},"
         if field.endswith("mean_delivery"):
-            label += _offered_text(item["added_mean_delivery"] for item in variants)
+            label += offered_text(item["added_mean_delivery"] for item in variants)
         rows.append([label.removesuffix(","), *cells])
     names = [str(item["variant"]["value"]) for item in variants]
     head = f"extra capacity against {summary['baseline']['value']}"
     return [
         *_table([[head, *names], *rows]),
-        "  CAPEX counts only the equipment that the author priced",
+        f"  CAPEX counts {PRICED_ONLY}",
         *notes,
     ]
 

@@ -1161,11 +1161,13 @@ def study_view(
     limits: Sequence[Object] | None = None,
     focus: Object | None = None,
     limit: int | None = None,
+    pair: Object | None = None,
     page: Object | None = None,
     load: Callable[[str], Run] | None = None,
     populations: Callable[[set[str]], Object] | None = None,
 ) -> Object:
     """Project exact weighted step curves and links to their underlying cases."""
+    from ._screen_capacity import capacity_view
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view
     from ._screen_offers import apply_offers, bottleneck_view
@@ -1667,4 +1669,5 @@ def study_view(
         claims=claims,
         load_comparison=load_comparison,
         bottleneck=bottleneck_view(study, selection, axis),
+        extra_capacity=capacity_view(study, selection, axis, pair),
     )
