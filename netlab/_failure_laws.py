@@ -16,7 +16,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from netlab_model import LinkTable, Model, Table, TimeRequest
+    from netlab_model import LinkTable, Model, Table, TimeRequest, ValueSource
 
 Object = dict[str, Any]
 Source = tuple[str, int]
@@ -313,11 +313,11 @@ def law_difference(before: Object, after: Object) -> str | None:
     return None
 
 
-def value_failure_rows(time: TimeRequest) -> list[Source]:
+def value_failure_rows(values: Iterable[ValueSource]) -> list[Source]:
     """The elements that the values of campaigns can break."""
     return [
         (kind, row if isinstance(row, int) else row.selected.link)
-        for source in time.value_sources
+        for source in values
         for _, (_, kind, row) in source.causes()
     ]
 
@@ -332,7 +332,9 @@ def _failed_way(model: Model, picked: Any) -> list[str]:
     return [str(effect), model.nodes.addresses[int(ends.targets[link])]]
 
 
-def _draws(model: Model, time: TimeRequest, shared: Set[Element] | None) -> list[str]:
+def _draws(
+    model: Model, values: Iterable[ValueSource], shared: Set[Element] | None
+) -> list[str]:
     """What the failures by value are drawn from, as one record without names or order.
 
     An entry is one independent draw: at which values it is made, when its failures
@@ -365,7 +367,7 @@ def _draws(model: Model, time: TimeRequest, shared: Set[Element] | None) -> list
         return sorted(found, key=json.dumps)
 
     policies: dict[str, list[Any]] = defaultdict(list)
-    for source in time.value_sources:
+    for source in values:
         policies[source.name].append(source)
     record = []
     for sources in policies.values():
@@ -409,16 +411,16 @@ def _elements(model: Model, kinds: Iterable[str]) -> set[Element]:
     }
 
 
-def read_value_failures(model: Model, name: str, time: TimeRequest) -> Object | None:
+def read_value_failures(
+    model: Model, name: str, time: TimeRequest, document: str
+) -> Object | None:
     """The failures that follow the values of campaigns, or None without any.
 
     ``draws`` has them for what the campaigns of the question ``name`` can reach:
-    ``reach`` lists the elements and values of each kind and field. A model knows no
-    more, so its document allows to ask for what the campaigns of another one reach.
+    ``reach`` lists the elements and values of each kind and field. The worker returns
+    the recorded document since the model cannot cross a process boundary.
     ``elements`` has all elements of the kinds that the campaigns change.
     """
-    from netlab_model import model_document
-
     if not time.value_sources:
         return None
     reach: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
@@ -432,11 +434,10 @@ def read_value_failures(model: Model, name: str, time: TimeRequest) -> Object | 
                 values.add(json.dumps(field.values[value], default=_plain))
     return {
         "question": name,
-        "horizon": float(time.horizon),
         "reach": reach,
         "elements": _elements(model, {kind for kind, _ in reach}),
-        "draws": _draws(model, time, None),
-        "model": json.dumps(model_document(model), default=_plain),
+        "draws": _draws(model, time.value_sources, None),
+        "document": document,
     }
 
 
@@ -444,40 +445,22 @@ def _plain(value: Any) -> Any:
     return dict(value) if isinstance(value, Mapping) else float(value)
 
 
-def _asked(
+def _sources(
     entry: Object, reach: Mapping[tuple[str, str], Any]
-) -> tuple[Model, TimeRequest]:
-    """Ask a question as if its campaigns could reach all of ``reach``."""
-    from netlab_model import ask, build_model
+) -> tuple[Model, tuple[ValueSource, ...]]:
+    """Read both campaigns' possible values on the original network."""
+    from netlab_model import build_model, read_document, value_sources
 
-    document = json.loads(entry["model"])
-    tables = build_model(document).tables()
-    known = {kind: set(tables[kind].addresses) for kind, _ in reach}
-    steps = max(len(values) for _, values in reach.values())
-    plan = "every-value"
-    document.setdefault("maintenance", {})[plan] = {"duration": 1, "phases": []}
-    # The own campaigns stay, since other questions can name them.
-    campaigns = {
-        f"{plan}-{i}-{step}": {
-            "select": {kind: sorted(found)},
-            "set": {field: json.loads(value)},
-            "start": entry["horizon"] * step / 2 ** steps.bit_length(),
-            "via": [plan],
-            "stages": [{"first": "100%", "order": ["name"]}],
-        }
-        for i, ((kind, field), (elements, values)) in enumerate(sorted(reach.items()))
-        if (found := elements & known[kind])
-        for step, value in enumerate(sorted(values))
+    model = build_model(
+        read_document(entry["document"].encode(), name="<published model>")
+    )
+    tables = model.tables()
+    selected = {
+        (kind, field): (sorted(found), [json.loads(value) for value in sorted(values)])
+        for (kind, field), (elements, values) in reach.items()
+        if (found := elements.intersection(tables[kind].addresses))
     }
-    question = document
-    for part in entry["question"].split("/"):
-        question = question["questions"][part]
-    question["campaigns"] = list(campaigns)
-    document["campaigns"] |= campaigns
-    model = build_model(document)
-    time = ask(model, entry["question"]).time
-    assert time is not None
-    return model, time
+    return model, value_sources(model, entry["question"], selected)
 
 
 _OTHER_VALUES = "different failures by value"
@@ -502,7 +485,7 @@ def _draw_difference(before: Iterable[str], after: Iterable[str]) -> str | None:
     return _OTHER_VALUES
 
 
-def _same_groups(*asked: tuple[Model, TimeRequest]) -> bool:
+def _same_groups(*asked: tuple[Model, tuple[ValueSource, ...]]) -> bool:
     """Whether what the values can break takes the same equipment with it.
 
     An element that only one network has must take nothing that both have.
@@ -512,10 +495,10 @@ def _same_groups(*asked: tuple[Model, TimeRequest]) -> bool:
     old, new = (
         failure_spread(
             model,
-            value_failure_rows(time),
-            any(source.expand_groups for source in time.value_sources),
+            value_failure_rows(values),
+            any(source.expand_groups for source in values),
         )
-        for model, time in asked
+        for model, values in asked
     )
     alone: Object = {"group": frozenset(), "fallen": frozenset(), "holders": {}}
     return all(
@@ -550,7 +533,7 @@ def value_failure_difference(before: Object | None, after: Object | None) -> str
         if (found := [e["reach"].get(key, (set(), set())) for e in (before, after)])
     }
     try:
-        asked = [_asked(entry, reach) for entry in (before, after)]
+        asked = [_sources(entry, reach) for entry in (before, after)]
     except Refused as error:
         return f"failures by value cannot be compared: {error.refusals[0].message}"
     kinds = {kind for kind, _ in reach}

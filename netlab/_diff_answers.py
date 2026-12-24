@@ -22,7 +22,7 @@ from ._failure_laws import (
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
-from .metrics.model import _placement_availability
+from .metrics.model import _placement_availability, _published
 from .metrics.work import finish_metrics, health_metrics, maintenance_metrics
 from .results import Case, Run, TimeRun, TimeStudy, _takes_nothing
 from .views import _exact, case_view, json_value
@@ -144,7 +144,7 @@ def _failure_inputs(model, question, study, details, time=None):
             details["random_failures"] = sorted(processes, key=_key)
     expanded = False
     if time is not None:
-        sources["value_failures"] = value_failure_rows(time)
+        sources["value_failures"] = value_failure_rows(time.value_sources)
         expanded = any(source.expand_groups for source in time.value_sources)
     together = any(chosen for field, chosen in sources.items() if field != "failures")
     if study and not together:
@@ -449,7 +449,12 @@ def _question(
             "cases": {},
             "units": outcome.rate_unit,
             "inventory": inventory,
-            "value_failures": read_value_failures(run.model, name, time)
+            "value_failures": read_value_failures(
+                run.model,
+                name,
+                time,
+                _published(run)["provenance"]["model"]["document"],
+            )
             if time is not None and run.model is not None
             else None,
         }

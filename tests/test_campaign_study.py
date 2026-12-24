@@ -481,25 +481,41 @@ def test_diff_subtracts_only_runs_of_one_failure_scenario(
         assert reason in reading["reason"]
 
 
+def _value_failures(document, question="timed"):
+    model = nm.build_model(document)
+    return read_value_failures(
+        model, question, nm.ask(model, question).time, json.dumps(document)
+    )
+
+
+def test_comparing_single_target_campaigns_needs_no_draws():
+    def failures(node):
+        return _value_failures(
+            _changed(
+                **_outages("one", one=_defect(1, 2, any=1)),
+                campaigns__release__select={"nodes": f"R[{node}]"},
+            )
+        )
+
+    assert value_failure_difference(failures(1), failures(2)) is None
+
+
 def test_diff_says_why_it_cannot_compare_failures_by_value(monkeypatch):
     def failures(**changes):
-        model = nm.build_model(_changed(**changes))
-        return read_value_failures(model, "timed", nm.ask(model, "timed").time)
+        return _value_failures(_changed(**changes))
 
     whole, pilot = failures(), failures(**PILOT)
     # Another question names the campaign, and that does not matter.
     doc = _changed()
     doc["questions"]["again"] = {**doc["questions"]["timed"]}
-    model = nm.build_model(doc)
-    again = read_value_failures(model, "again", nm.ask(model, "again").time)
+    again = _value_failures(doc, "again")
     assert value_failure_difference(again, pilot) is None
 
-    def refused(document):
-        document["campaigns"]["release"]["select"] = {"nodes": "S"}
-        return build(document)
+    def refused(model, question, reach):
+        return sources(model, question, {("nodes", "attrs.version"): (["S"], [41])})
 
-    build = nm.build_model
-    monkeypatch.setattr(nm, "build_model", refused)
+    sources = nm.value_sources
+    monkeypatch.setattr(nm, "value_sources", refused)
     reason = value_failure_difference(whole, pilot)
     assert reason.startswith("failures by value cannot be compared: ")
     assert "'S'" in reason
