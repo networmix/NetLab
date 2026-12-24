@@ -43,11 +43,14 @@ In Superset, the Run button executes `make check-ci`.
 ## Search random networks
 
 `tests/test_nets.py` compares Model, the solvers, `netlab diff` and the price of
-capacity with a count made from the document alone, on small random networks. After
-a change to how failures are read or compared, search longer than the suite does:
+capacity with a count made from the document alone, on small random networks. It also
+compares the largest scale, the boundary that holds it and the largest flow with every
+cut. After a change to how failures are read or compared, or to the search for a
+boundary, search longer than the suite does:
 
 ```bash
 python -m tests.nets failures --first 100000 --cases 5000
+python -m tests.nets limits --first 100000 --cases 5000
 ```
 
 The search stops at the first wrong answer and saves a small network that shows it

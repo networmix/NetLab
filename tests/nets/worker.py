@@ -155,11 +155,14 @@ def _plain(value: Any) -> str:
 def _result(part: str, case: dict[str, Any]) -> dict[str, Any]:
     from netlab_model import Refused
 
-    from .checks import CHECKS, Mismatch
+    from .checks import Mismatch, check_failures
+    from .limit_checks import check_limits
     from .reference import Unread
 
+    checks = {"failures": check_failures, "limits": check_limits}
+
     try:
-        return {"status": "ok", **CHECKS[part](case)}
+        return {"status": "ok", **checks[part](case)}
     except Mismatch as error:
         facts = {name: _plain(value) for name, value in error.facts.items()}
         return {"status": "failed", "check": error.check, "facts": facts}
@@ -180,7 +183,7 @@ def _place(error: BaseException) -> str:
 def main() -> None:
     # The packages may print. Only results go to the pipe.
     results, sys.stdout = sys.stdout, sys.stderr
-    from . import checks  # noqa: F401  Import before the first case is timed.
+    from . import checks, limit_checks  # noqa: F401  Import before a case is timed.
 
     print(json.dumps({"status": "ready"}), file=results, flush=True)
     for line in sys.stdin:

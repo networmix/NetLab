@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from fractions import Fraction
 from itertools import combinations
 from typing import Any
@@ -402,6 +402,3 @@ def check_failures(case: Object) -> Object:
         other.check()
         check_rewriting(document, other)
     return {"compared": compared, "outcomes": len(document.outcomes)}
-
-
-CHECKS: dict[str, Callable[[Object], Object]] = {"failures": check_failures}

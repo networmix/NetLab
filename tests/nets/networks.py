@@ -15,6 +15,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
+from . import limits
 from .reference import Network, Unread
 
 Object = dict[str, Any]
@@ -460,13 +461,6 @@ def rewritten(rng: random.Random, document: Object) -> Object:
     return found
 
 
-def write_again(case: Object) -> None:
-    """Write the document of a case again after a change of it."""
-    if "rewritten" in case:
-        rng = random.Random(case["writing"])
-        case["rewritten"] = rewritten(rng, case["document"])
-
-
 def failures(rng: random.Random) -> Object:
     """A network, an edit of it, and the same network in other words."""
     parts = network(rng)
@@ -478,8 +472,20 @@ def failures(rng: random.Random) -> Object:
         "writing": rng.randrange(1 << 30),
         "kinds": kinds,
     }
-    write_again(case)
+    follow(case)
     return case
 
 
-PARTS: dict[str, Callable[[random.Random], Object]] = {"failures": failures}
+def follow(case: Object) -> None:
+    """Write what follows from the document of a case again after a change of it."""
+    if "rewritten" in case:
+        rng = random.Random(case["writing"])
+        case["rewritten"] = rewritten(rng, case["document"])
+    if "renamed" in case:
+        case["renamed"] = limits.renamed(case["document"])
+
+
+PARTS: dict[str, Callable[[random.Random], Object]] = {
+    "failures": failures,
+    "limits": limits.limits,
+}

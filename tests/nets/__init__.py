@@ -1,28 +1,42 @@
 """Search small random networks for an answer that a second count contradicts.
 
-``networks`` writes documents, ``reference`` counts from the document what fails and
-what is lost, ``checks`` compares the packages with it, ``worker`` runs the checks in
-one watched process, ``shrink`` makes a failing case small, and ``fields`` lists what
-the documents do not write. Search longer than the suite does with::
+There are two parts. ``failures`` asks what fails and what is lost, in cases and in
+time, with ``netlab diff`` and prices: ``networks`` writes the documents, ``reference``
+counts from the document alone and ``checks`` compares. ``limits`` asks for the largest
+scale, what holds it and the largest flow: ``limits`` writes, ``cuts`` counts what must
+cross every group of nodes, ``limit_checks`` compares.
 
-    python -m tests.nets failures --first 100000 --cases 5000
+``worker`` runs the checks in one watched process, ``shrink`` makes a failing case
+small, and ``fields`` lists what no document writes. Search longer than the suite does
+with::
+
+    python -m tests.nets limits --first 100000 --cases 5000
 
 A failing case is saved in the output directory, as it was found (``.full.json``) and
-made small. The small one fails the same check of the same question for the same reason.
-Its document and the counted value become a test in the repository that has the defect. A seed repeats a case only with
-the same version of ``networks``, so keep the document and not the seed.
+made small. The small one fails the same check of the same question for the same
+reason. Its document and the counted value become a test in the repository that has the
+defect. A seed repeats a case only with the same version of the part, so keep the
+document and not the seed.
 
 The search does not find:
 
-- what needs more than the sizes in ``networks.LIMITS``, such as a search that gives up
-  after 1500 pairs;
-- what needs a special number, such as two capacities that differ by one at 10**16;
+- what needs more than the sizes in ``networks.LIMITS`` and ``limits.LIMITS``, such as
+  a search that gives up after 1500 pairs, or a boundary among many places;
+- what needs a special number, except capacities and rates that differ by one near
+  2**52, 2**53, 5 * 10**15 and 10**16;
+- an error that needs fields of both parts, such as a largest scale after a failure;
+- a scale that is too small where several demands compete or paths are shortest: a cut
+  bounds the scale from above, and only one demand on any paths has to reach it;
+- a boundary called ruled out without a proof, when it is true that there is none. A
+  boundary left open counts as right only if the nearest cut is almost full;
 - a saved answer that somebody changed: the documents vary here, not the answers;
 - errors in fields that ``fields.NOT_WRITTEN`` names;
-- an error that the reference shares. It reads the same language description.
+- an error that the count shares. It reads the same language description.
 
 More capacity is not always better, and other names can change an answer: shortest
-paths, tunnels and several priorities allow both, so nothing here assumes otherwise.
+paths, tunnels and several priorities allow both. ``limits`` asks each network again
+with the names of its nodes in the opposite order. Both answers have to be right, and
+those whose scales differ are counted, not failed.
 """
 
 from __future__ import annotations
@@ -74,7 +88,7 @@ def _same(result: Object) -> Object:
     facts = result.get("facts", {})
     return {
         **{name: result.get(name) for name in ("status", "check")},
-        **{name: facts.get(name) for name in ("question", "reason")},
+        **{name: facts.get(name) for name in ("question", "reason", "error")},
     }
 
 
@@ -115,7 +129,7 @@ def explore(
                         _save(path, smaller)
                         return _same(worker.run(smaller)) == wanted
 
-                    case = shrink(case, fails, follow=networks.write_again)
+                    case = shrink(case, fails, follow=networks.follow)
                     found.failure["shortened"] = worker.run(case)
                 _save(path, case)
                 return found

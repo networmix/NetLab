@@ -12,6 +12,7 @@ from typing import Any
 
 Object = dict[str, Any]
 Path = tuple[Any, ...]
+FOLLOW = ("rewritten", "renamed")
 
 
 def _paths(value: Any, path: Path = ()) -> Iterator[Path]:
@@ -36,14 +37,14 @@ def _at(value: Any, path: Path) -> Any:
 
 
 def _names(case: Object) -> list[str]:
-    """The documents to change. The rewritten one follows from the first."""
-    return [n for n, v in case.items() if isinstance(v, dict) and n != "rewritten"]
+    """The documents to change. The others follow from the first."""
+    return [n for n, v in case.items() if isinstance(v, dict) and n not in FOLLOW]
 
 
 def _candidates(case: Object) -> Iterator[Callable[[Object], None]]:
     """The changes to try. One place is changed in all documents that have it."""
     documents = _names(case)
-    for name in [*documents[1:], *({"rewritten"} & case.keys())]:
+    for name in [*documents[1:], *(name for name in FOLLOW if name in case)]:
         yield lambda found, name=name: found.pop(name)
     seen = dict.fromkeys(path for name in documents for path in _paths(case[name]))
 

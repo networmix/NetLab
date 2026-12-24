@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import sys
@@ -15,11 +16,13 @@ from pathlib import Path
 
 import pytest
 
-from netlab import _diff_answers, _failure_laws, results
+from netlab import _bottleneck, _diff_answers, _failure_laws, results
 
 from . import nets
-from .nets import explore, networks
+from .nets import explore, limits, networks
+from .nets.cuts import Cuts
 from .nets.fields import language, not_written, written
+from .nets.limit_checks import Limited
 from .nets.reference import Network
 from .nets.shrink import shrink
 from .nets.worker import Worker, _result
@@ -36,6 +39,16 @@ def test_failures_and_time_agree_with_the_count(part, tmp_path):
     # The edits leave enough comparisons to be wrong about.
     for name in ("price", "placed", "timed"):
         assert found.counts[f"compared {name}"] >= 15
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_the_largest_scale_and_its_boundary_agree_with_the_cuts(part, tmp_path):
+    found = explore("limits", part * 100, 100, 100, tmp_path, shorten=True)
+
+    assert found.failure is None, json.dumps(found.failure, indent=2)
+    assert found.counts["ok"] == 100
+    for name in ("established", "ruled out"):
+        assert found.counts[f"compared {name}"] >= 40
 
 
 def test_saved_runs_are_compared_as_the_search_compares_them(tmp_path):
@@ -66,24 +79,35 @@ def test_every_field_is_written_or_has_a_reason():
         case = networks.failures(random.Random(seed))
         for name in ("document", "edited", "rewritten"):
             found |= written(case[name])
+        found |= written(limits.limits(random.Random(seed))["document"])
     reasons = not_written()
 
     assert language() - found == reasons.keys()
 
 
 def test_the_documents_stay_in_their_limits():
-    limits = networks.LIMITS
+    sizes = networks.LIMITS
     for seed in range(300):
         case = networks.failures(random.Random(seed))
         for name in ("document", "edited", "rewritten"):
             document = case[name]
             network, question = Network(document), document["questions"]["timed"]
-            assert len(network.nodes) <= limits["nodes"]
-            assert len(network.links) <= limits["links"]
-            assert len(network.physical) <= limits["physical"]
-            assert len(network.law("cut")) <= limits["outcomes"]
-            assert question["horizon"] <= limits["horizon"]
-            assert question.get("iterations", 0) <= limits["iterations"]
+            assert len(network.nodes) <= sizes["nodes"]
+            assert len(network.links) <= sizes["links"]
+            assert len(network.physical) <= sizes["physical"]
+            assert len(network.law("cut")) <= sizes["outcomes"]
+            assert question["horizon"] <= sizes["horizon"]
+            assert question.get("iterations", 0) <= sizes["iterations"]
+
+
+def test_the_networks_with_limits_stay_in_theirs():
+    for seed in range(300):
+        case = limits.limits(random.Random(seed))
+        for name in ("document", "renamed"):
+            document = case[name]
+            assert len(document["network"]["nodes"]) <= limits.LIMITS["nodes"]
+            assert len(document["network"]["links"]) <= limits.LIMITS["links"]
+            assert len(document["demands"]) <= limits.LIMITS["demands"]
 
 
 # A road of two carriers falls when both fall. Weights 3 and 1 choose the one that is
@@ -186,14 +210,118 @@ def test_a_chance_that_moves_between_equal_failures_needs_no_warning():
     assert any("probability weights changed" in text for text in warnings(False))
 
 
-def _first_wrong(cases, only=None):
+# Two places send 4e15 each into C and have 1e16 and 1e16 + 1 of room, so B, with one
+# unit less, is the nearest boundary. A line inside C stops the network at 1.
+_WIDE = 5 * 10**15
+NEAREST = {
+    "units": {"rate": "Gb/s", "resolution": 1},
+    "physical": {"A": {}, "B": {}, "C": {}},
+    "network": {
+        "nodes": {
+            name: {"location": place}
+            for name, place in {"a": "A", "b": "B", "x": "C", "y": "C"}.items()
+        },
+        "links": {
+            "a1": {"ends": ["a", "x"], "capacity": _WIDE},
+            "a2": {"ends": ["a", "x"], "capacity": _WIDE + 1},
+            "b1": {"ends": ["b", "x"], "capacity": _WIDE},
+            "b2": {"ends": ["b", "x"], "capacity": _WIDE},
+            "inside": {"ends": ["x", "y"], "capacity": 1},
+        },
+    },
+    "domains": {"net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}},
+    "demands": {
+        "a": {"source": ["a"], "destination": ["x"], "rate": 4 * 10**15},
+        "b": {"source": ["b"], "destination": ["x"], "rate": 4 * 10**15},
+        "local": {"source": ["x"], "destination": ["y"], "rate": 1},
+    },
+    "questions": {
+        "most": {"type": "max_scale", "demands": "**", "resolution": 1},
+        "flow": {"type": "max_flow", "source": ["a"], "destination": ["b"]},
+    },
+}
+
+
+def test_the_cuts_by_hand_of_a_network_that_one_unit_decides():
+    cuts = Cuts(NEAREST)
+    a, b = (cuts.within([place]) for place in "AB")
+
+    assert (cuts.room(a), cuts.room(b)) == (10**16 + 1, 10**16)
+    assert cuts.needed(b, Fraction(2)) == 8 * 10**15
+    # 8e15 fits in 1e16 at 2, and 12e15 does not at 3.
+    assert (cuts.last(a, Fraction(1)), cuts.last(b, Fraction(1))) == (2, 2)
+    # Only the line inside C reaches y.
+    assert cuts.last(frozenset("abx"), Fraction(1)) == 1
+    assert cuts.last(cuts.within(["C"]), Fraction(1)) is None
+    # From a everything goes through x to b.
+    assert cuts.largest_flow(["a"], ["b"]) == 10**16
+    assert Limited(NEAREST).check() == "ruled out"
+
+
+def test_the_units_of_a_demand_by_hand():
+    document = deepcopy(NEAREST)
+    pairs = {"source": ["b", "a"], "destination": ["y", "x"], "mode": "pairwise"}
+    document["demands"] = {"d": pairs | {"rate": 1.5, "scale": 1.5}}
+
+    offers = Cuts(document).offers(Fraction(2))
+
+    # 1.5 x 1.5 x 2 = 4.5 rounds up to 5: the first of the four pairs gets the rest.
+    assert [(*map(min, (s, t)), units) for s, t, units in offers] == [
+        ("a", "x", 2),
+        ("a", "y", 1),
+        ("b", "x", 1),
+        ("b", "y", 1),
+    ]
+
+
+def _shares_in_floats(monkeypatch):
+    """The numbers of units are rounded as one unit in 1e16 is."""
+    monkeypatch.setattr(_bottleneck, "_kind", lambda *_: float)
+
+
+def _rounded_down(monkeypatch):
+    monkeypatch.setattr(_bottleneck, "ceil", math.floor)
+
+
+def _never_exact(monkeypatch):
+    """The quick search alone, which proves nothing."""
+    monkeypatch.setattr(_bottleneck._Search, "exact", lambda *_: (None, False))
+
+
+def _smaller_flow(monkeypatch):
+    pairs = results.Case.pairs.fget
+
+    def less(case):
+        (pair,) = pairs(case)
+        value = pair.flow
+        if value.amount < 10**15:
+            return (pair,)
+        return (replace(pair, flow=replace(value, amount=value.amount - 1)),)
+
+    monkeypatch.setattr(results.Case, "pairs", property(less))
+
+
+@pytest.mark.parametrize(
+    ("broken", "check"),
+    [
+        (_shares_in_floats, "a place with a smaller share"),
+        (_rounded_down, "needed"),
+        (_never_exact, "left open"),
+        (_smaller_flow, "largest flow"),
+    ],
+)
+def test_the_search_sees_a_wrong_limit(monkeypatch, broken, check):
+    broken(monkeypatch)
+
+    assert _first_wrong(400, "limits") == check
+
+
+def _first_wrong(cases, part="failures"):
     """The first of these cases that the checks refuse, and the check that did."""
     for seed in range(cases):
-        case = networks.failures(random.Random(f"failures:{seed}"))
-        if only is None or only(case):
-            result = _result("failures", case)
-            if result["status"] != "ok":
-                return result["check"]
+        case = networks.PARTS[part](random.Random(f"{part}:{seed}"))
+        if (result := _result(part, case))["status"] != "ok":
+            return result["check"]
     return None
 
 

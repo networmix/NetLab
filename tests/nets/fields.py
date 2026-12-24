@@ -13,24 +13,26 @@ _SCHEMA: Object = json.loads(
     files("netlab_model").joinpath("FIELDS.json").read_text("utf-8")
 )
 
-# The fields that no document has, by the reason. A name stands for all inside it, and
-# ``=`` names one value of a field.
+# The fields that no document of any part has, by the reason. A name stands for all
+# inside it, and ``=`` names one value of a field.
 NOT_WRITTEN = {
-    "the part on capacity limits": """
-        question.type=max_flow question.type=max_scale question.source
-        question.destination question.exclude question.mode question.group_mode
-        question.resolution question.up_to question.scale question.max_loss
-        question.max_utilization question.max_loss_ratio question.max_excused""",
+    "no question asks for a scaled placement or a bound yet": """
+        question.scale question.max_loss question.max_utilization
+        question.max_loss_ratio question.max_excused""",
     "the part on planned work": """
         maintenance question.maintenance question.finish_by domain.drain
         domain.max_unavailable health""",
     "the part on traffic": """
-        demand.mode demand.group_mode demand.priority demand.scale demand.exclude
-        demand.source.group_by demand.source.match demand.destination.group_by
-        demand.destination.match question.demands.match""",
+        demand.group_mode demand.exclude demand.source.group_by demand.source.match
+        demand.destination.group_by demand.destination.match question.exclude
+        question.group_mode question.mode=pairwise question.demands.match
+        question.source.group_by question.source.match question.destination.group_by
+        question.destination.match""",
+    "the part on uncertain traffic": """
+        demand.scale.distribution demand.scale.mean demand.scale.sigma""",
     "recorded tables are not computed": "result question.forwarding",
-    "one routing without delays shows what has failed": """
-        domain.forwarding.admission=controlled domain.forwarding.allocation
+    "two routings without delays show what fails and what fits": """
+        domain.forwarding.allocation
         domain.forwarding.bgp_edge domain.forwarding.edge_weights
         domain.forwarding.forwarding_groups domain.forwarding.headroom
         domain.forwarding.traffic_matrix domain.forwarding.igp
@@ -39,8 +41,8 @@ NOT_WRITTEN = {
         domain.forwarding.routes domain.forwarding.routing=pinned
         domain.forwarding.routing=wcmp_controller domain.forwarding.routing=open_r
         domain.forwarding.routing=bgp domain.forwarding.routing=distributed_te
-        domain.forwarding.routing=centralized_te domain.forwarding.scope
-        domain.forwarding.source_allocation domain.forwarding.supports
+        domain.forwarding.scope domain.forwarding.source_allocation=equal
+        domain.forwarding.source_allocation=weighted domain.forwarding.supports
         domain.forwarding.tie_break domain.forwarding.weights domain.meshes
         domain.transit domain.adjacency_delay domain.controller_delay
         domain.controller_period domain.debounce_max domain.decision_delay
@@ -146,7 +148,7 @@ def written(document: Object) -> set[str]:
         "physical": _records(document.get("physical", {}), "physical"),
         "domain": _records(document["domains"], "domains"),
         "demand": document["demands"].values(),
-        "failure": document["failures"].values(),
+        "failure": document.get("failures", {}).values(),
         "question": document["questions"].values(),
         "units": [document["units"]],
         "rule": document.get("rules", ()),
