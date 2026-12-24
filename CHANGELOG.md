@@ -8,10 +8,9 @@
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The
   screens read the same weights.
-- **Modelling patterns**. A [page](docs/patterns.md) with complete models for five
-  questions that have no field of their own: demand by day, a service at two
-  sites, a link that loses 1% of packets, a service that needs a data centre, and
-  the operators' access during an outage.
+- **Modelling patterns**. A [page](docs/patterns.md) with complete models for three
+  questions that have no field of their own: a service at two sites, a service
+  that needs a data centre, and the operators' access during an outage.
 - **Capacity left in Python**. `case.capacities` gives it for each link
   direction, under the keys of `case.loads`.
 

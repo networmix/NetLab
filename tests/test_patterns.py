@@ -4,7 +4,6 @@ import os
 import re
 import subprocess
 import sys
-from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -46,33 +45,13 @@ def pattern(name):
     return yaml.safe_load(MODELS[name])
 
 
-def lost(document, question, case=1):
+def lost(document, question):
     answer = netlab.run(build_model(document), names=f"/{question}")[question]
-    if answer.time_studies:
-        return answer.time_studies[0].worst_loss.amount
-    reading = answer.cases[case]
+    reading = answer.cases[1]
     return {
         name: rate.amount - reading.delivered[name].amount
         for name, rate in reading.offered.items()
     }
-
-
-def test_day_demand_loses_nothing_without_the_work_until_timers_are_written():
-    document = pattern("day")
-    del document["maintenance"], document["questions"]["work"]["maintenance"]
-    assert lost(document, "work") == 0
-    document["domains"]["net"]["spf_delay"] = 2
-    document["rules"][0]["set"]["fib_update_time"] = 4
-    assert lost(document, "work") == 128 * (2 + 4)
-
-
-def test_a_gate_at_midnight_admits_work_that_loses_traffic_in_the_morning():
-    document = pattern("day")
-    bound = {"type": "placement", "demands": "**", "max_loss": 0}
-    document["questions"]["now"] = {"questions": {"fits": bound}}
-    document["maintenance"]["swap"] |= {"gate": "now", "order": ["attrs.rank"]}
-    document["rules"].append({"links": "ab[1]", "set": {"attrs.rank": 1}})
-    assert lost(document, "work") == 20 * 7200
 
 
 def test_a_service_node_is_not_a_way_between_its_sites():
@@ -82,16 +61,6 @@ def test_a_service_node_is_not_a_way_between_its_sites():
     for link in ("at-east", "at-west"):
         document["network"]["links"][link]["capacity"] = 1000
     assert sum(lost(document, "one-site").values()) == 10
-
-
-def test_a_lossy_link_needs_its_weights():
-    document = pattern("lossy")
-    assert lost(document, "loss") == {"users": Fraction(3, 4)}
-    forwarding = document["domains"]["net"]["forwarding"]
-    for field in ("allocation", "edge_weights", "weights"):
-        del forwarding[field]
-    # 50 on each link: the part of capacity 1 delivers 1 without a failure.
-    assert lost(document, "loss", case=0) == {"users": 49}
 
 
 def test_a_data_centre_as_the_destination_hides_its_own_failure():

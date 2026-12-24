@@ -1,68 +1,12 @@
 # Modelling patterns
 
-Some questions have no field of their own in the language, but a small addition
-to the network or the demands answers them. Each pattern gives the question, a
-complete model, its answer worked out by hand and what the answer leaves out.
+Some questions have no field of their own in the language, but one more node or
+demand answers them. Each pattern gives the question, a complete model, its
+answer worked out by hand and what the answer leaves out.
 
-Most patterns add a node or a link that stands for no equipment. Name the real
-elements in `failures`. A selection such as `'**'` also fails the added ones.
-
-## Demand that is higher by day
-
-*A link is taken out for ten hours from midnight. What does the work cost once
-the morning traffic arrives?*
-
-Give the extra daytime demand its own source, and switch that source off for
-the night.
-
-```bash
-cat > day.yaml <<'YAML'
-units: {rate: Gb/s, time: s, resolution: 1}
-network:
-  nodes: {A: {}, B: {}, Day: {}}
-  links:
-    ab: {count: 4, ends: [A, B], capacity: 100}
-    to-day: {ends: [Day, A], capacity: 1000}
-rules:
-  - {nodes: '**', set: {detection_time: 0, fib_update_time: 0, local_repair: true}}
-domains:
-  net:
-    nodes: '**'
-    spf_delay: 0
-    forwarding: {routing: shortest_paths, admission: none}
-    drain: {hard: exclude}
-demands:
-  base: {source: A, destination: B, rate: 192}
-  day-extra: {source: Day, destination: B, rate: 128}
-failures:
-  night: {nodes: Day}
-maintenance:
-  swap: {select: {links: 'ab[1]'}, drain: hard, duration: 36000}
-questions:
-  work:
-    type: loss_over_time
-    demands: '**'
-    horizon: 86400
-    maintenance: [swap]
-    outages: [{failures: night, start: 0, end: 28800}]
-YAML
-netlab run day.yaml --output-dir build/patterns
-```
-
-```text
-day
-  work  lost 144000 Gb/s·s, stable from 36000 s
-  build/patterns/day.run.json
-```
-
-At night A sends 192 Gb/s and three links carry 300. From 08:00 to 10:00 the
-offer is 192 + 128 = 320 Gb/s, so 20 Gb/s is lost for 7200 s: 144000 Gb.
-
-**Limits.** Write one outage for each night. Keep the three timers at zero. When
-`Day` returns, it needs `spf_delay` and its `fib_update_time` to install its
-routes, and that shows as a loss every morning that no real network has. A
-maintenance `gate` does not look ahead: at midnight it sees the night demand
-and admits this work.
+The first two add a node that stands for no equipment, `Service` or `Records`,
+and links to it. Name the real elements in `failures`. A selection such as `'**'`
+also fails the added ones.
 
 ## A service at two sites
 
@@ -114,66 +58,6 @@ traffic between the sites could pass through `Service` as if it were a router.
 **Limits.** All clients move, and as fast as the routing does. A cached DNS
 answer or a health check that holds some of them back is not in the model. The
 replies are not either: write them as demands from each site.
-
-## A link that loses a small share of packets
-
-*How much traffic does a link lose if it drops 1% of its packets?*
-
-Split the link into two parts of 99 and 1, send 1% of its traffic to the small
-part and drop what goes there. Routing does not see a `drop`, so the traffic
-stays.
-
-```bash
-cat > lossy.yaml <<'YAML'
-units: {rate: Gb/s, resolution: 0.25}
-network:
-  nodes: {A: {}, B: {}}
-  links:
-    good: {ends: [A, B], capacity: 100}
-    worn-rest: {ends: [A, B], capacity: 99}
-    worn-part: {ends: [A, B], capacity: 1}
-domains:
-  net:
-    nodes: '**'
-    forwarding:
-      routing: shortest_paths
-      admission: none
-      allocation: weighted
-      edge_weights: worn
-      weights:
-        worn:
-          entries:
-            - {router: A, link: good, value: 100}
-            - {router: A, link: worn-rest, value: 99}
-            - {router: A, link: worn-part, value: 1}
-demands:
-  users: {source: A, destination: B, rate: 150}
-failures:
-  one-percent: {links: worn-part, effect: drop}
-questions:
-  loss: {type: placement, demands: users, failures: one-percent}
-YAML
-netlab run lossy.yaml --output-dir build/patterns
-```
-
-```text
-lossy
-  loss  healthy 150 Gb/s · worst 149.25 (lost 0.5%), case 1 · BW@90 0.995 · BAC 0.995
-  build/patterns/lossy.run.json
-```
-
-Each half of the 150 Gb/s is 75. The worn link loses 1% of its half, 0.75 Gb/s,
-and 149.25 arrive.
-
-The weights are necessary. Without them the router splits the traffic equally
-over three links and loses traffic even when nothing fails. List every link of
-the group on the router at each end that sends over it. Other routers keep the
-equal split. Set `units.resolution` well below the loss you expect.
-
-**Limits.** The answer counts lost packets. It does not say what applications
-get: TCP slows down far more than 1% on such a link. Do not decide from this
-number alone to keep the link in service. The pattern needs `shortest_paths`. A
-TE controller chooses the links itself, and the small part no longer gets 1%.
 
 ## A service that needs a data centre behind its site
 
