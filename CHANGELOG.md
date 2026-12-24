@@ -191,6 +191,9 @@
 
 ### Fixed
 
+- A replayed table can have a link down without saying why. Case now says
+  “Cause not recorded” and Python exposes `case.causes_known`. The weight of
+  the empty set of causes is preserved.
 - **Incomplete screen summaries**. NetLab rereads the record when a cached
   summary lacks fields such as the flag that says link loads were recorded.
 - **Warnings in Python**. A live `Run.warnings` now reports unmatched link ends

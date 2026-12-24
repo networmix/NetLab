@@ -200,6 +200,11 @@ def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] 
     return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
 
 
+def _causes_known(case: _Data, whole: bool) -> bool:
+    # A table can replay a failure or drain without saying what caused it.
+    return whole or bool(case["causes"])
+
+
 def _takes_nothing(study: _Data, index: int = 0) -> bool:
     """Whether a static case has nothing out of service but what named work takes.
 
@@ -677,14 +682,20 @@ class Case:
         return _facts(self._case["causes"])
 
     @property
+    def causes_known(self) -> bool:
+        """Whether the recorded cause sets account for this network state."""
+        return _causes_known(self._case, _takes_nothing(self._study, self.index))
+
+    @property
     def cause_weights(
         self,
     ) -> tuple[tuple[tuple[_Data, ...], Fraction | int], ...] | None:
         """Each set of causes that happened together, with its exact weight.
 
         The weights read as `weight` does and add up to it: probabilities, or
-        counts out of the `iterations` draws. An empty set of causes means that
-        nothing failed. None means that the answer does not record the sets.
+        counts out of the `iterations` draws. An empty set names no cause. Check
+        `causes_known` before assigning its weight to no failure. A replayed
+        table may have links down without recording why.
         """
         if (weights := _cause_weights(self._case)) is None:
             return None

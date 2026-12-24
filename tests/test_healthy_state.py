@@ -245,6 +245,7 @@ def replayed(tmp_path_factory):
 
 def test_a_replay_of_a_network_with_failures_is_not_healthy(replayed):
     (case,) = replayed["plan"].cases
+    assert case.cause_weights == (((), 1),)
     assert (case.causes, case.down["links"]) == ((), ({"link": "bd"},))
     report = {"metrics": ["delivered"], "placement": "plan"}
     value = measure(replayed, report=report)["delivered"]
@@ -261,6 +262,8 @@ def test_a_replay_of_a_network_with_failures_is_not_healthy(replayed):
     screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
     assert not screen["healthy"]
     assert [item["label"] for item in screen["cases"]["rows"]] == ["Case 0"]
+    assert screen["statement"]["cause_text"] == "Cause not recorded"
+    assert not case.causes_known
 
 
 def test_replay_loss_is_measured_but_its_split_is_inapplicable(replayed):

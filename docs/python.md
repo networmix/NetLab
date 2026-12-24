@@ -138,17 +138,16 @@ Failures with the same consequences share one case, and `case.causes` lists the
 causes of all of them. `case.cause_weights` tells them apart. It pairs each set
 of causes that happened together with its exact weight, in the unit of
 `case.weight`. The weights add up to `case.weight`. For a drawn study they are
-counts of draws, so divide by `case.iterations` for a share. An empty set of
-causes means that nothing failed. A case that never happens, such as a healthy
+counts of draws, so divide by `case.iterations` for a share. An empty set names no cause. Check
+`case.causes_known` before counting it as no failure. For example, a replayed
+table may have a link down without recording why. Its empty set still carries
+the weight of the case. A case that never happens, such as a healthy
 case kept only as the reference, has no sets. A failure of an element that
 carries nothing changes nothing, so its cause belongs to the healthy case.
 `case.down`, `case.drop` and `case.circuits` are empty there, and reports use
 that case as the healthy reference. If the
 [demand is drawn](uncertain_demand.md), each draw is a case of its own with its
-own causes, and the healthy reference is the network at the mean demand. `None`
-means that the answer does not record them: an answer written by NetLab-Model
-0.4.0 or earlier, or one from 0.4.1 to a question that replays one recorded table
-without `failures`.
+own causes, and the healthy reference is the network at the mean demand.
 
 ### Link a case to the physical network
 
@@ -248,13 +247,12 @@ if __name__ == "__main__":
 
     loss = defaultdict(Fraction)
     for case in result["fit"].cases:
-        if case.cause_weights is None:
-            raise ValueError("The answer does not record the weights of the causes")
         offered = sum(rate.amount for rate in case.offered.values())
         lost = offered - sum(rate.amount for rate in case.delivered.values())
         for causes, weight in case.cause_weights:
             kinds = {cause["failure"] for cause in causes}
-            loss[" + ".join(sorted(kinds)) or "No failure"] += weight * lost
+            empty = "No failure" if case.causes_known else "Cause not recorded"
+            loss[" + ".join(sorted(kinds)) or empty] += weight * lost
     for kind, amount in loss.items():
         print(kind, amount)
     # mix/modes/[0]/failures/[0] 9/2

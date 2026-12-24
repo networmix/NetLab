@@ -43,6 +43,7 @@ from .results import (
     TimeRun,
     _capacities,
     _cause_weights,
+    _causes_known,
     _takes_nothing,
     _without_capacity,
 )
@@ -624,6 +625,8 @@ def record_case_view(
                 None if timed else _cause_weights(current),
             )
         )
+    elif not timed and not _causes_known(current, _takes_nothing(study, position)):
+        statement["cause_text"] = "Cause not recorded"
     healthy, kind, weight, current_loss, control = case_data[position]
     total_weight = sum(
         (

@@ -16,7 +16,7 @@ from ._time_work import element_name
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
-from .results import Run, _cause_weights, _takes_nothing
+from .results import Run, _cause_weights, _causes_known, _takes_nothing
 
 if TYPE_CHECKING:
     from netlab_model import FlagColumn
@@ -257,10 +257,7 @@ def _static(
     loads = case.get("selected_loads", case.get("scopes", ()))
     # Each draw of an uncertain demand is a case, so the first is not the only whole one.
     whole = _takes_nothing(study, ref.index)
-    cause_weights = _cause_weights(case)
-    if not whole and not case["causes"]:
-        # A replayed table can hold a failure and no cause, so none is known here.
-        cause_weights = None
+    cause_weights = _cause_weights(case) if _causes_known(case, whole) else None
     return Observation(
         ref,
         study["name"],
