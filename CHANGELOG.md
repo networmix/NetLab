@@ -8,12 +8,12 @@
   variant against the baseline, the added CAPEX, the added limit, the added mean
   delivery at the planned demand and the CAPEX per unit of each gain. Only the
   equipment that the author priced is counted. A pair without a price says why:
-  the rows carry different demand, the limit grew by one step of the search, there
-  is no gain, or the variant saves money. A model without prices keeps the
-  gains. Over several seeds the price is the median of the pairs that have one,
-  with the count of the others by reason. The answer also says how many earlier
-  lines now join other devices. The numbers are in `--json`, `comparison_view`
-  and `summary_view`.
+  the rows carry different demand or failure laws, the limit grew by one step of
+  the search, there is no gain, or the variant saves money. A model without
+  prices keeps the gains. Over several seeds the price is the median of the
+  pairs that have one, with the count of the others by reason. The answer also
+  says how many earlier lines now join other devices. The numbers are in
+  `--json`, `comparison_view` and `summary_view`.
 - **What does the extra capacity buy?** The Study screen compares any two variants
   below the bottleneck: the largest scale and what holds it before and after, the
   added CAPEX, both gains, their prices and the reconnected lines.

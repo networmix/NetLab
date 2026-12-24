@@ -361,7 +361,7 @@ def test_one_built_law_can_have_other_pools_in_each_design(tmp_path):
     assert pair["capex_per_added_mean_delivery"]["value"] == 20
 
 
-def test_a_mode_without_elements_in_one_design_leaves_the_law_unknown(tmp_path):
+def test_a_mode_without_elements_in_one_design_is_not_in_its_law(tmp_path):
     modes = {
         "line": {"links": "ab", "any": 1},
         "spare": {"nodes": "**", "match": {"attrs.kind": "spare"}, "any": 2},
@@ -375,10 +375,10 @@ def test_a_mode_without_elements_in_one_design_leaves_the_law_unknown(tmp_path):
         rates = {"line": 1, "spare": 1}
         return _built_pair(tmp_path / name, before, after, modes, rates)
 
-    # No record says which nodes the earlier design had none of.
+    # The earlier design has no spare that could fail, so its law does not say it.
     gain = pair("one", True)["added_mean_delivery"]
-    assert gain["status"] == "not established"
-    assert "'spare' finds nothing to fail in one row" in gain["reason"]
+    assert gain["status"] == "not comparable"
+    assert "only the second fails" in gain["reason"]
     # With no spare in either design the mode changes nothing. The line always fails.
     both = pair("none", False)["added_mean_delivery"]
     assert (both["status"], both["value"].amount) == ("established", 0)

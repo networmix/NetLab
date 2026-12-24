@@ -390,13 +390,30 @@ A field has the `status` `established` and a `value`, or another `status` and a
 | `no answer` | One of the rows was refused or failed. |
 | `not established` | One of the values is missing. The reason names what: a price, a question or its answer. |
 
-Two failure laws are the same if they fail the same selections with the same
-relative weights, counts and effects. The values of variables count, their names
-do not, and a variable that the law does not use changes nothing. A law from
-[`build_failure_policies`](failure_law.md) can have pools of other sizes in each
-design: the rates, the common total, what each mode selects and how many it takes
-must agree. If a mode finds nothing in one of the designs, the record does not
-keep what it looked for there, so the gain in delivery is `not established`.
+The rows need one failure law, read from the resolved models: which elements each
+mode selects and how, how many fail, with which effect, in which share of the
+draws, and whether the groups of a failed element fail with it. How a law is
+written does not matter: the names and the order of modes, a scale of their
+weights, a variable in place of a value. If the laws differ, the reason names the
+first difference.
+
+A design may have more elements to choose from. The laws are then the same in one
+of two readings:
+
+- Each mode has the same share of the draws. A law that always fails one link does
+  so in both designs. A draw is one such failure, not a period of time.
+- Each element fails in the same share of the draws. Laws that
+  [`build_failure_policies`](failure_law.md) writes for several designs in one call
+  are of this kind: the rate of one element is the same, the weights follow the
+  number or length of the elements, and the common total makes a draw stand for the
+  same period in each design. Its table of rates and the names of its modes explain
+  the law and are not compared.
+
+A mode without an element in one design is not in the law of that design, so the
+laws differ. So do built laws whose mode takes fewer elements in one design because
+it has no more. With drawn outcomes, the order of the modes decides which draws of
+two rows fall together. It changes the noise of a gain, not the law, so the price
+stands.
 
 Over several seeds a price is the median of the prices of the pairs that have one.
 The summary gives their `count`, the `planned` number and `excluded` by status.

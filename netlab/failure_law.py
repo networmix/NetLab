@@ -142,21 +142,15 @@ def _read_mode(name: str, failure: _Document, *, common: bool) -> _Mode:
     return _Mode(name, failure, selector, int(count), length_weighted, common)
 
 
-def _length_unit(model: Model) -> str:
-    from netlab_model import Stated
-
-    unit = model.units.length
-    return str(unit.value) if isinstance(unit, Stated) else "km"
-
-
 def _pool_facts(model: Model, law: list[_Mode]) -> tuple[list[_Pool], str]:
     """Each mode's pool in one design, and the design's length unit.
 
     A length-weighted pool measures its members' lengths in that unit.
     """
-    from netlab_model import Refused, failure_pool
+    from netlab_model import Refused, Stated, failure_pool
 
-    unit = _length_unit(model)
+    length_unit = model.units.length
+    unit = str(length_unit.value) if isinstance(length_unit, Stated) else "km"
     tables = model.tables()
     facts = []
     for mode in law:
