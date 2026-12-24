@@ -443,9 +443,12 @@ def _base_rows(
         base["_has_loads"] = observation.has_loads
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
-        base["kind"] = (
-            " + ".join(sorted({cause["failure"] for cause in observation.causes}))
-            or "No failure"
+        base["kind"] = " + ".join(
+            sorted({cause["failure"] for cause in observation.causes})
+        ) or (
+            "No failure"
+            if observation.healthy or observation.cause_weights is not None
+            else "Cause not recorded"
         )
         unavailable = Reading(
             None,

@@ -28,7 +28,7 @@ from .metrics.model import (
     equipment_totals,
     mean_delivery,
 )
-from .results import Quantity
+from .results import Quantity, _takes_nothing
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -132,7 +132,7 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     case = next(
         (case for case in outcome.cases if case.index == 0 and not case.state), None
     )
-    if case is None or case.causes:
+    if case is None or not _takes_nothing(case._study):
         raise _UnavailableReading(f"question {outcome.name!r} has no healthy case")
     if case.failure is not None:
         raise _UnavailableReading(case.failure.message)

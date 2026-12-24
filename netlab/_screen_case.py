@@ -36,6 +36,7 @@ from .results import (
     TimeRun,
     _capacities,
     _cause_weights,
+    _takes_nothing,
     _without_capacity,
 )
 from .views import RunExplorer, _number, _unit_text
@@ -105,8 +106,9 @@ def _volumes(case: Object, quantum: Fraction) -> tuple[Fraction, Fraction]:
 
 
 def _static_losses(
-    answer: Object, cases: Sequence[Object], index: int, demand: str | None
+    answer: Object, study: Object, index: int, demand: str | None
 ) -> tuple[Object, list[Object], int | None]:
+    cases = study["cases"]
     case = cases[index]
     if "demands" not in case:
         failure = case.get("failed")
@@ -128,6 +130,7 @@ def _static_losses(
     healthy = {
         row["demand"]: row["delivered_units"] * quantum
         for row in cases[0].get("demands", ())
+        if _takes_nothing(study)
     }
     totals: dict[str, Fraction] = defaultdict(Fraction)
     losses = []
@@ -221,8 +224,7 @@ def _static_line(
     while offset >= len(studies[study]["cases"]):
         offset -= len(studies[study]["cases"])
         study += 1
-    cases = studies[study]["cases"]
-    statement, _, _ = _static_losses(answer, cases, offset, None)
+    statement, _, _ = _static_losses(answer, studies[study], offset, None)
     return dict(
         label=f"{name} · Case {offset}",
         text=f"{statement['text']}, with the same failure as on "
@@ -585,7 +587,7 @@ def record_case_view(
     else:
         cases = study["cases"]
         statement, loss_rows, total_demands = _static_losses(
-            answer, cases, position, demand
+            answer, study, position, demand
         )
         unit = answer["rate_unit"]
         quantum = Fraction(answer["q"])
@@ -594,7 +596,8 @@ def record_case_view(
             offered, delivered = _volumes(row, quantum)
             kind = "occurrences" if "occurrences" in row else "chance"
             lost = Quantity(offered - delivered, unit) if "demands" in row else None
-            case_data.append((i == 0, kind, Fraction(row[kind]), lost, False))
+            healthy = i == 0 and _takes_nothing(study)
+            case_data.append((healthy, kind, Fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])
     if causes:
         statement.update(

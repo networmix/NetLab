@@ -95,6 +95,27 @@
   record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
   an explicit `overwrite=True` to replace files.
 
+### Fixed
+
+- **Healthy case with a cause that changes nothing**. A cut of an empty duct
+  leaves the network whole, and its case merges with the healthy one. Then
+  `alpha_star`, `delivered`, `bac` and `cost_power` were `not established`, a
+  comparison had no healthy load and no added limit, and `netlab diff` compared
+  the healthy network with the cut. All of them now recognize it by its state:
+  nothing is down, drops traffic or lost a circuit. The case keeps its causes.
+- **Replay of a drained network**. A replayed table recorded under a drain counted
+  as the healthy network. Reports and `netlab compare` now find no healthy
+  reference there.
+- **Replay of a network with failures, in text**. `netlab inspect` said `no failure`
+  for a table recorded with a link down, and `netlab diff` called its loss
+  healthy. They now name what is out of service, and `diff` writes `loss`. The
+  screens say `Cause not recorded`.
+- **Random failures in the list of runs**. A run whose links failed only after its
+  start was shown as `No failure`. The screens now count every random failure of
+  a run, under the kind `random_failures`.
+- **Replay of a table from a network with failures**. Its delivery no longer
+  counts as the healthy one in summaries, reports and screens.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

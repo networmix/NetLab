@@ -10,6 +10,7 @@ from math import lcm
 from typing import TYPE_CHECKING, Any
 
 from .._draws import draws_demand
+from ..results import _takes_nothing
 from ..run_record import priced_totals
 from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
@@ -326,7 +327,7 @@ def _case_counts(study: dict) -> list[int]:
 def _healthy(study: dict) -> dict:
     """A study's healthy reference: its first case, which takes nothing down."""
     healthy = study["cases"][0]
-    if healthy["causes"]:
+    if not _takes_nothing(study):
         raise ValueError("Placement study has no healthy reference")
     return healthy
 
@@ -343,7 +344,7 @@ DRAWN_DEMAND = (
 
 
 def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fraction:
-    if reference.causes:
+    if not _takes_nothing(reference._study, reference.index):
         raise ValueError("Placement study has no healthy reference")
     if reference.failure is not None:
         raise _UnavailableReading(

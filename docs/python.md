@@ -134,15 +134,21 @@ one study rejects a name shared by multiple states.
 Read `case.weight` with `case.weight_kind`. The weight is a `Fraction`
 probability for `"chance"` or an integer draw count for `"occurrences"`.
 
-Failures with the same consequences share one case, and `case.causes` lists
-the causes of all of them. `case.cause_weights` tells them apart. It pairs each
-set of causes that happened together with its exact weight, in the unit of
+Failures with the same consequences share one case, and `case.causes` lists the
+causes of all of them. `case.cause_weights` tells them apart. It pairs each set
+of causes that happened together with its exact weight, in the unit of
 `case.weight`. The weights add up to `case.weight`. For a drawn study they are
 counts of draws, so divide by `case.iterations` for a share. An empty set of
 causes means that nothing failed. A case that never happens, such as a healthy
-case kept only as the reference, has no sets. `None` means that the answer
-does not record them: an answer written by NetLab-Model 0.4.0 or earlier, or
-one from 0.4.1 to a question that replays one recorded table without `failures`.
+case kept only as the reference, has no sets. A failure of an element that
+carries nothing changes nothing, so its cause belongs to the healthy case.
+`case.down`, `case.drop` and `case.circuits` are empty there, and reports use
+that case as the healthy reference. If the
+[demand is drawn](uncertain_demand.md), each draw is a case of its own with its
+own causes, and the healthy reference is the network at the mean demand. `None`
+means that the answer does not record them: an answer written by NetLab-Model
+0.4.0 or earlier, or one from 0.4.1 to a question that replays one recorded table
+without `failures`.
 
 ### Link a case to the physical network
 

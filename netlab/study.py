@@ -57,6 +57,7 @@ from .results import (
     TimeStudy,
     _normalize_static_outputs,
     _normalize_time_outputs,
+    _takes_nothing,
     _time_settings,
 )
 from .run_record import _digest, _located, _same_typed, read_run
@@ -455,7 +456,7 @@ def _measurement(
         healthy = cases[0]
         if healthy.failure is not None:
             raise ValueError(f"Healthy reference failed: {healthy.failure.message}")
-        if healthy.causes:
+        if not _takes_nothing(healthy._study, healthy.index):
             raise ValueError(
                 f"Question {outcome.name!r} has no answered healthy reference"
             )
@@ -797,7 +798,7 @@ def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
         return None
     cases = outcome._published_cases(index) if isinstance(index, int) else index
     healthy = cases[0]
-    if healthy.failure is not None or healthy.causes:
+    if healthy.failure is not None or not _takes_nothing(healthy._study, healthy.index):
         return None
 
     def total(rates: Mapping[Any, Quantity]) -> Quantity:

@@ -13,7 +13,7 @@ from ._failure_laws import element, failure_spread, named_sets, one_cause, same_
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
 from .metrics.model import _placement_availability
-from .results import Case, Run, TimeRun
+from .results import Case, Run, TimeRun, _takes_nothing
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -46,6 +46,9 @@ def _cause(cause):
 
 
 def _case_key(case: Case | TimeRun) -> str:
+    # A cause without an effect does not tell the healthy network from itself.
+    if isinstance(case, Case) and case.index == 0 and _takes_nothing(case._study):
+        return _key([])
     # Ordering of draws and failure declarations can change across publications.
     return _key(sorted(map(_cause, case.causes), key=_key))
 
@@ -183,7 +186,7 @@ def _placement(item: Object, view: Object, cases, levels, costs, outcome) -> Non
     for field in ("verdict", "healthy_reason", "unavailable", "complete"):
         if view.get(field) is not None:
             details[field] = view[field]
-    if cases[0].failure is None and cases[0].kind == "placement":
+    if view["healthy"] and cases[0].kind == "placement":
         for loss in ("lost_capacity", "lost_path"):
             metrics[f"healthy.{loss}"] = _exact(
                 _total(getattr(cases[0], loss)), cases[0].rate_unit

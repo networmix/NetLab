@@ -15,7 +15,7 @@ from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
-from .results import Run, _cause_weights
+from .results import Run, _cause_weights, _takes_nothing
 
 if TYPE_CHECKING:
     from netlab_model import FlagColumn
@@ -246,6 +246,12 @@ def _static(
             reason="no-feasible-scale" if case["scale"] is None else None,
         )
     loads = case.get("selected_loads", case.get("scopes", ()))
+    # Each draw of an uncertain demand is a case, so the first is not the only whole one.
+    whole = _takes_nothing(study, ref.index)
+    cause_weights = _cause_weights(case)
+    if not whole and not case["causes"]:
+        # A replayed table can hold a failure and no cause, so none is known here.
+        cause_weights = None
     return Observation(
         ref,
         study["name"],
@@ -253,9 +259,9 @@ def _static(
         weight_kind,
         weight,
         reading,
-        ref.index == 0,
+        ref.index == 0 and whole,
         tuple(case["causes"]),
-        _cause_weights(case),
+        cause_weights,
         failure=case.get("failed", {}).get("message"),
         has_loads=isinstance(loads, list)
         and any(scope.get("loads") for scope in loads),
@@ -294,13 +300,17 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
 
 
 def time_causes(row: Object) -> tuple[Object, ...]:
-    """Include checked authored outages alongside the sampled causes of this run."""
+    """Every cause of this run: at its start, authored outages and random failures."""
     causes = list(row["case"]["causes"])
-    causes.extend(
-        event["cause"]["cause"]
-        for event in row["events"]
-        if event["kind"] == "outage_start" and "cause" in event
-    )
+    for event in row["events"]:
+        if event["kind"] == "outage_start" and "cause" in event:
+            causes.append(event["cause"]["cause"])
+        # The causes at the start of the run also have an event, at time 0.
+        elif event["kind"] == "failed" and Fraction(event["instant"]):
+            element = event["element"]
+            causes.append(
+                {"failure": "random_failures", "effect": "down", "element": element}
+            )
     return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
 
 

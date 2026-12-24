@@ -127,8 +127,32 @@ def _causes_text(names: Sequence[str], omitted: int) -> str:
 
 def _case_causes(case: Case, view: Mapping) -> str:
     """Name the causes of a case that its view lists."""
+    if not case.causes:
+        names = _state_names(case)
+        return _causes_text(names[:3], len(names[3:]))
     names = _cause_names(case.causes[: len(view["causes"])])
     return _causes_text(names, view["causes_omitted"])
+
+
+def _state_names(case: Case) -> list[str]:
+    """Name what a case has out of service when it records no causes.
+
+    A replayed table gives the state of its network and not what led to it.
+    """
+    from ._case_facts import _effects
+
+    states = [("down", case.down), ("drop", case.drop)]
+    if not case.state:
+        states += [(f"{kind} drain", held) for kind, held in case.drained.items()]
+    names = [
+        f"{_element_text(element)} {effect}"
+        for effect, held in states
+        for element in _effects(held)
+    ]
+    return names + [
+        f"{_element_text(lost['link'])} {lost['down']} circuits down on {lost['carrier']}"
+        for lost in case.circuits
+    ]
 
 
 def _study_label(
@@ -267,8 +291,10 @@ def _placement_study(
 ) -> tuple[dict, str]:
     from ._draws import draws_demand
     from .metrics.model import DRAWN_DEMAND, _placement_availability
+    from .results import _takes_nothing
 
     reference, *_ = judged = study.judged_cases
+    healthy_state = _takes_nothing(reference._study, reference.index)
     view: dict = {
         **_fields(study, "name", "state"),
         "iterations": _integer(study.iterations),
@@ -291,7 +317,9 @@ def _placement_study(
         broken = study.violated_cases
         view["verdict"] = "violated" if broken else "held"
         view["violated"] = {
-            "healthy_reference": bool(broken) and broken[0].index == 0,
+            "healthy_reference": healthy_state
+            and bool(broken)
+            and broken[0].index == 0,
             "case_count": len(broken),
             "weight": _exact(Fraction(sum(case.weight for case in broken))),
         }
@@ -309,18 +337,22 @@ def _placement_study(
     weighted = [case for case in judged if case.weight > 0]
     answered = [case for case in weighted if case.failure is None]
     named = study.name is not None
-    case = max(answered, key=_lost, default=None) if named else None
+    # A replayed table can come from a network with failures.
+    counts = named or not healthy_state
+    case = max(answered, key=_lost, default=None) if counts else None
     worst = None if case is None else _delivery(case)
-    if reference.failure is None:
+    if reference.failure is not None:
+        compared = [] if worst is None else [worst]
+        view["healthy_reason"] = reason = reference.failure.message
+        parts.append(f"no healthy delivery: {reason}")
+    elif healthy_state:
         view["healthy"] = healthy = _delivery(reference)
         compared = [healthy] if worst is None else [healthy, worst]
         text = _delivery_texts(compared)[0]
         parts.append(f"healthy {_delivered_text(healthy, *text)}")
     else:
         compared = [] if worst is None else [worst]
-        view["healthy_reason"] = reason = reference.failure.message
-        parts.append(f"no healthy delivery: {reason}")
-    if not named:
+    if not counts:
         return view, " · ".join(parts)
 
     if case is not None and worst is not None:
@@ -351,6 +383,8 @@ def _placement_study(
             if excuses:
                 line += " (that of failed sites is excused)"
             parts.append(line)
+    if not named:
+        return view, " · ".join(parts)
     if draws_demand(reference):
         # The lines of the draws compare each with its own offer.
         view["unavailable"] = DRAWN_DEMAND
@@ -1801,7 +1835,12 @@ def case_lines(outcome: Outcome, offset: int) -> list[str]:
     return [
         f"{outcome.name} case {offset}{label}, {size_text(case)}",
         *(f"  {line}" for line in answer_lines(case)),
-        *(f"  {name}" for name in _cause_names(case.causes) or ["no failure"]),
+        *(
+            f"  {name}"
+            for name in _cause_names(case.causes)
+            or _state_names(case)
+            or ["no failure"]
+        ),
     ]
 
 

@@ -59,7 +59,9 @@ def _resealed(record):
 
 
 def _healthy_cut(record):
-    _cases(record)[0]["causes"].append(
+    case = _cases(record)[0]
+    case["down"]["links"].append({"link": "wan-a1"})
+    case["causes"].append(
         {"failure": "one-wire", "effect": "down", "element": {"link": "wan-a1"}}
     )
     _resealed(record)

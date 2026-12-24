@@ -1244,7 +1244,7 @@ def study_view(
         siblings = [
             row for row in study.rows[0].observations if row.ref.question == question
         ]
-        if len(siblings) == 1 and siblings[0].healthy and siblings[0].study is None:
+        if len(siblings) == 1 and not (siblings[0].causes or siblings[0].study):
             open_case = siblings[0].ref.view()
     timed = bool(observations and all(row.ref.timed for row in observations))
     available = {key for row in observations for key in row.readings}

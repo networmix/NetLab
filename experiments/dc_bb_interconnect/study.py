@@ -80,7 +80,8 @@ def plan(output: Path) -> list[ModelJob]:
 
 def _failure(name: str, cases: list[Case]) -> FailureReading:
     healthy = cases[0]
-    if healthy.index != 0 or healthy.causes:
+    taken = (*healthy.down.values(), *healthy.drop.values(), healthy.circuits)
+    if healthy.index != 0 or any(taken):
         raise ValueError(f"Study {name!r} has no healthy reference")
     positive = [case for case in cases if case.weight > 0]
     for case in (healthy, *positive):

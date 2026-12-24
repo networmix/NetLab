@@ -1,0 +1,418 @@
+"""The healthy case is the network with nothing down, whatever its case lists as causes."""
+
+from fractions import Fraction
+
+import netlab_model as nm
+import pytest
+import yaml
+
+from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
+from netlab._added_capacity import capacity_facts
+from netlab._diff_text import diff_text
+from netlab._view_summary import case_lines
+from netlab.cli import main
+from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
+from tests.test_jobs import DIAMOND, _snap
+
+METRICS = ("alpha_star", "delivered", "bac", "cost_power")
+REPORT = {
+    "metrics": list(METRICS),
+    "placement": "plan",
+    "max_scale": "most",
+    "failure_study": "cuts",
+    "bw_levels": [0.9],
+    "reliable_bw_level": 0.9,
+}
+
+
+def _two_ducts(*modes):
+    """A link of 100 in ``used``, and ``empty`` that carries nothing. 60 are offered."""
+    ends = {"ends": ["X", "Y"], "length": 2}
+    return {
+        "units": {"rate": "Gb/s", "resolution": 1},
+        "components": {"box": {"capex": 30, "power": 6, "power_max": 6}},
+        "physical": {"X": {}, "Y": {}, "used": ends, "empty": dict(ends)},
+        "network": {
+            "nodes": {
+                "A": {"location": "X", "hardware": {"component": "box"}},
+                "B": {"location": "Y"},
+            },
+            "links": {"ab": {"ends": ["A", "B"], "via": "used", "capacity": 100}},
+        },
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {"d": {"source": "A", "destination": "B", "rate": 60}},
+        "failures": {
+            "cuts": {
+                "modes": [
+                    {"weight": weight, "failures": [{"physical": name} for name in cut]}
+                    for weight, cut in modes
+                ]
+            }
+        },
+        "questions": {
+            "plan": {"type": "placement", "demands": "d", "failures": ["cuts"]},
+            "most": {
+                "type": "max_scale",
+                "demands": "d",
+                "failures": ["cuts"],
+                "resolution": 0.1,
+            },
+        },
+    }
+
+
+# A cut of the empty duct changes nothing, so both laws describe one set of networks.
+MERGED = _two_ducts((97, ()), (1, ("used",)), (2, ("empty",)))
+PLAIN = _two_ducts((99, ()), (1, ("used",)))
+
+
+def _record(directory, name, document, **settings):
+    path = directory / f"{name}.run.json"
+    run_jobs([ModelJob(name, document, path, workers=1, **settings)])
+    return read_run(path)
+
+
+@pytest.fixture(scope="module")
+def merged(tmp_path_factory):
+    return _record(tmp_path_factory.mktemp("merged"), "row", MERGED, **readings(REPORT))
+
+
+@pytest.fixture(scope="module")
+def plain(tmp_path_factory):
+    return _record(tmp_path_factory.mktemp("plain"), "row", PLAIN, **readings(REPORT))
+
+
+def test_a_cut_without_effect_leaves_every_metric(merged, plain):
+    case = merged["plan"].cases[0]
+    # The case keeps both ways to reach this network, with 97% and 2%.
+    assert [cause["element"] for cause in case.causes] == [{"physical": "empty"}]
+    assert [weight for _, weight in case.cause_weights] == [
+        Fraction(97, 100),
+        Fraction(2, 100),
+    ]
+    values = measure(merged, report=REPORT)
+    assert {name: values[name]["status"] for name in METRICS} == dict.fromkeys(
+        METRICS, "established"
+    )
+    # 100 / 60 = 1.66 is 1.6 on a grid of 0.1.
+    assert values["alpha_star"]["value"] == Fraction(16, 10)
+    assert values["delivered"]["value"]["amount"] == 60
+    assert values["bac"]["value"]["area"] == Fraction(99, 100)
+    assert values == measure(plain, report=REPORT)
+
+
+def _report_over_designs():
+    return {
+        **REPORT,
+        "metrics": ["alpha_star", "bac"],
+        "axis": "design",
+        "baseline": "now",
+    }
+
+
+def _with_link(document, **link):
+    links = {**document["network"]["links"], **link}
+    return {**document, "network": {**document["network"], "links": links}}
+
+
+def test_a_comparison_reads_the_healthy_load_and_added_capacity(tmp_path):
+    report = _report_over_designs()
+    more = {"ends": ["A", "B"], "via": "used", "capacity": 200}
+    designs = {"now": MERGED, "more": _with_link(MERGED, ab=more)}
+    jobs = [
+        ModelJob(
+            name,
+            document,
+            tmp_path / f"{name}.run.json",
+            coordinates={"design": name},
+            workers=1,
+            **readings(report),
+        )
+        for name, document in designs.items()
+    ]
+    batch = run_jobs(jobs, report=report)
+    result = compare(batch.study, batch)
+    loads = result["healthy_loads"]
+    assert set(loads) == set(designs)
+    for load in loads.values():
+        assert {name: rate.amount for name, rate in load.items()} == {
+            "offered": 60,
+            "delivered": 60,
+        }
+    limits = {name: capacity_facts(batch[name], report) for name in designs}
+    # The grid step is 0.1: 100 / 60 is 1.6 and 200 / 60 is 3.3.
+    assert {name: facts["limit"]["value"] for name, facts in limits.items()} == {
+        "now": "8/5",
+        "more": "33/10",
+    }
+
+
+def test_diff_pairs_the_healthy_network_with_itself(tmp_path):
+    # Another link makes the cut of the empty duct a case of its own.
+    other = {"ends": ["A", "B"], "via": "empty", "capacity": 100}
+    for name, document in (("a", MERGED), ("b", _with_link(MERGED, cd=other))):
+        (tmp_path / name).mkdir()
+        _record(tmp_path / name, "row", document)
+    (group,) = diff(tmp_path / "a", tmp_path / "b")["groups"]
+    (pair,) = group["pairs"]
+    (answer,) = [item for item in pair["answers"] if item["question"] == "plan"]
+    weights = {
+        "+".join(cause["element"]["physical"] for cause in case["causes"]): [
+            value and value["exact"]
+            for side in ("before", "after")
+            for value in [case["metrics"]["weight"][side]]
+        ]
+        for case in answer["cases"]
+    }
+    assert weights == {
+        "": ["99/100", "97/100"],
+        "used": ["1/100", "1/100"],
+        "empty": [None, "1/50"],
+    }
+
+
+def _replay(directory, **state):
+    """A placement of 10 over B, on tables that were recorded in this state."""
+    document = yaml.safe_load(DIAMOND.read_text())
+    # Three circuits of 11 leave enough on bd when two of them are cut.
+    duct = {"ends": ["X", "Y"]}
+    document["physical"] = {"X": {}, "Y": {}, "path-a": duct, "path-b": dict(duct)}
+    document["network"]["nodes"].update(B={"location": "X"}, D={"location": "Y"})
+    document["network"]["links"]["bd"].update(
+        capacity=33, via={"path-a": 2, "path-b": 1}
+    )
+    document["questions"] = {
+        "plan": {
+            "type": "placement",
+            "demands": "d",
+            "forwarding": {"table": "snap"},
+        }
+    }
+    table = _snap(nm.build_model(document))
+    if state:
+        table["results"]["snap"]["case"] = state
+    directory.mkdir(exist_ok=True)
+    return _record(directory, "row", document, results=(table,))
+
+
+@pytest.fixture(scope="module")
+def replayed(tmp_path_factory):
+    return _replay(tmp_path_factory.mktemp("replayed"), down=["bd"])
+
+
+def test_a_replay_of_a_network_with_failures_is_not_healthy(replayed):
+    (case,) = replayed["plan"].cases
+    assert (case.causes, case.down["links"]) == ((), ({"link": "bd"},))
+    report = {"metrics": ["delivered"], "placement": "plan"}
+    value = measure(replayed, report=report)["delivered"]
+    assert value["status"] == "not established"
+    (question,) = summary_view(replayed)["questions"]
+    (view,) = question["studies"]
+    assert view["healthy"] is None
+    # The tables send all 10 over the link that is down.
+    assert view["worst"]["lost"]["exact"] == "10/1"
+    assert question["text"] == ["worst 0 (lost 100%), case 0"]
+    study = ScreenStudy.from_runs([replayed])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    assert not row["healthy"]
+    screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
+    assert not screen["healthy"]
+    assert [item["label"] for item in screen["cases"]["rows"]] == ["Case 0"]
+
+
+def test_the_screens_keep_the_merged_case_healthy(merged):
+    study = ScreenStudy.from_runs([merged])
+    selection = {"question": "plan", "study": "cuts", "state": []}
+    rows = table_view(study, selection=selection)["rows"]
+    assert {row["case_ref"]["case_index"]: row["healthy"] for row in rows} == {
+        0: True,
+        1: False,
+    }
+    chosen = next(row["case_ref"] for row in rows if row["healthy"])
+    screen = case_screen_view(study, ref=chosen, load=lambda _: merged)
+    assert screen["healthy"]
+
+
+@pytest.mark.parametrize("drain", ["hard", "soft"])
+def test_a_replay_of_a_drained_network_is_not_healthy(tmp_path, drain):
+    # No plan is named, so only the drains of the study tell the state.
+    run = _replay(tmp_path, drain={drain: ["bd"]})
+    (case,) = run["plan"].cases
+    assert (case.state, case.down["links"]) == ((), ())
+    assert case.drained[drain]["links"] == ({"link": "bd"},)
+    report = {"metrics": ["delivered"], "placement": "plan"}
+    assert measure(run, report=report)["delivered"]["status"] == "not established"
+    assert summary_view(run)["questions"][0]["studies"][0]["healthy"] is None
+    study = ScreenStudy.from_runs([run])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    assert not row["healthy"]
+    assert not case_screen_view(study, ref=row["case_ref"], load=lambda _: run)[
+        "healthy"
+    ]
+    assert case_lines(run["plan"], 0)[-1] == f"  link bd {drain} drain"
+
+
+def test_an_unhealthy_replay_names_what_is_down(tmp_path, replayed):
+    assert case_lines(replayed["plan"], 0)[-1] == "  link bd down"
+    study = ScreenStudy.from_runs([replayed])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    assert row["kind"] == "Cause not recorded"
+    # The tables avoid cd, so its cut loses nothing. That of bd loses all 10.
+    _replay(tmp_path / "a", down=["cd"])
+    _replay(tmp_path / "b", down=["bd"])
+    report = diff(tmp_path / "a", tmp_path / "b")
+    (answer,) = report["groups"][0]["pairs"][0]["answers"]
+    assert not [name for name in answer["metrics"] if name.startswith("healthy.")]
+    assert answer["metrics"]["worst.lost"]["after"]["exact"] == "10/1"
+    text = diff_text(report)
+    assert "demand d loss" in text
+    assert "healthy" not in text
+
+
+@pytest.mark.parametrize(
+    ("state", "lines"),
+    [
+        (
+            {"down": ["B"]},
+            ["node B down", "link ab down", "link bd down"],
+        ),
+        ({"drain": {"hard": ["B"]}}, ["node B hard drain"]),
+        ({"drain": {"soft": ["bd"]}}, ["link bd soft drain"]),
+        (
+            {"circuits": [{"link": "bd", "carriers": {"path-a": 2}}]},
+            ["link bd 2 circuits down on path-a"],
+        ),
+    ],
+)
+def test_inspect_names_every_element_out_of_service(tmp_path, capsys, state, lines):
+    run = _replay(tmp_path, **state)
+    record = str(tmp_path / "row.run.json")
+    main(["inspect", record, "--question", "plan", "--case", "0"])
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[-len(lines) :] == [f"  {line}" for line in lines]
+    assert case_lines(run["plan"], 0)[-len(lines) :] == shown[-len(lines) :]
+
+
+def test_every_table_says_that_the_cause_of_a_replay_is_not_recorded(replayed):
+    study = ScreenStudy.from_runs([replayed])
+    for table in ("cases", "demands"):
+        view = table_view(
+            study,
+            selection={"question": "plan"},
+            table=table,
+            load=lambda _: replayed,
+        )
+        assert {row["kind"] for row in view["rows"]} == {"Cause not recorded"}
+
+
+def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
+    # The wire fails at 1 and at 3, and is repaired at 2.
+    document = yaml.safe_load(DIAMOND.with_name("timed_outage.yaml").read_text())
+    clock = {"mean": 1, "distribution": "constant"}
+    document["network"]["links"]["wire"].update(
+        time_to_failure=clock, time_to_repair=clock
+    )
+    timed = document["questions"]["timed"]
+    del document["questions"]["static"], timed["outages"]
+    timed.update(random_failures={"links": "wire"}, iterations=1, seed=3)
+    run = _record(tmp_path, "row", document)
+    drawn = run["timed"].time_studies[0].runs[-1]
+    assert (drawn.causes, drawn.lost.amount > 0) == ((), True)
+    study = ScreenStudy.from_runs([run])
+    (row,) = table_view(study, selection={"question": "timed"}, table="runs")["rows"]
+    assert (row["healthy"], row["kind"]) == (False, "random_failures")
+    case = case_screen_view(study, ref=row["case_ref"], load=lambda _: run)
+    assert not case["healthy"]
+    shown = {item["label"]: item["healthy"] for item in case["cases"]["rows"]}
+    assert shown == {"No failure": True, "Run 1": False}
+
+
+# Each draw of an uncertain demand is a case of its own, and case 0 holds the mean.
+SCALE = {"mean": 1, "distribution": "lognormal", "sigma": 0.5}
+DRAWS = 20
+
+
+def _drawn(directory, *modes, **links):
+    document = _with_link(_two_ducts(*modes), **links)
+    document["rules"] = [{"demands": "d", "set": {"scale": SCALE}}]
+    document["questions"]["plan"].update(iterations=DRAWS, seed=3)
+    if not modes:
+        del document["failures"], document["questions"]["plan"]["failures"]
+    del document["questions"]["most"]
+    directory.mkdir()
+    return _record(directory, "row", document)
+
+
+def test_a_draw_without_a_failure_is_no_unknown_cause(tmp_path):
+    run = _drawn(tmp_path / "a", (2, ()), (1, ("used",)), (2, ("empty",)))
+    reference, *draws = run["plan"].cases
+    assert (reference.weight, len(draws)) == (0, DRAWS)
+    causes = {
+        case.index: {cause["element"]["physical"] for cause in case.causes}
+        for case in draws
+    }
+    assert {frozenset(names) for names in causes.values()} == {
+        frozenset(),
+        frozenset({"used"}),
+        frozenset({"empty"}),
+    }
+    study = ScreenStudy.from_runs([run])
+    for table in ("cases", "demands"):
+        view = table_view(
+            study, selection={"question": "plan"}, table=table, load=lambda _: run
+        )
+        kinds = {
+            row["case_ref"]["case_index"]: row["kind"].partition("/")[0]
+            for row in view["rows"]
+        }
+        assert {index: kinds[index] for index in causes} == {
+            index: "cuts" if names else "No failure" for index, names in causes.items()
+        }
+
+
+def test_a_draw_keeps_a_cut_that_only_one_design_feels(tmp_path):
+    # The added link crosses the empty duct. A cut of it is still the same draw.
+    modes = (2, ()), (1, ("used",)), (2, ("empty",))
+    other = {"ends": ["A", "B"], "via": "empty", "capacity": 100}
+    before = _drawn(tmp_path / "a", *modes)
+    after = _drawn(tmp_path / "b", *modes, cd=other)
+    delivered = [
+        [sum(rate.amount for rate in case.delivered.values()) for case in cases]
+        for cases in (before["plan"].cases, after["plan"].cases)
+    ]
+    (group,) = diff(tmp_path / "a", tmp_path / "b")["groups"]
+    (answer,) = group["pairs"][0]["answers"]
+    assert len(answer["cases"]) == DRAWS
+    for case in answer["cases"]:
+        old, new = (amounts[case["draw"]] for amounts in delivered)
+        assert case["causes"] == case["after_causes"]
+        change = case["metrics"]["delivered"]
+        assert (change["reason"], change["delta"]["exact"]) == (
+            None,
+            f"{(new - old).numerator}/{(new - old).denominator}",
+        )
+
+
+def test_diff_calls_the_loss_of_the_draws_of_a_healthy_network_a_mean(tmp_path):
+    # Nothing fails, and at the mean demand of 60 neither network loses any traffic.
+    losses = {}
+    for name, capacity in (("a", 100), ("b", 80)):
+        link = {"ends": ["A", "B"], "via": "used", "capacity": capacity}
+        run = _drawn(tmp_path / name, ab=link)
+        reference, *draws = run["plan"].cases
+        assert reference.delivered == reference.offered
+        offers = [case.offered["d"].amount for case in draws]
+        losses[name] = sum(max(offer - capacity, 0) for offer in offers) / DRAWS
+    assert 0 < losses["a"] < losses["b"]
+    report = diff(tmp_path / "a", tmp_path / "b")
+    (answer,) = report["groups"][0]["pairs"][0]["answers"]
+    change = answer["lost_by_demand"]["d"]
+    assert {
+        name: Fraction(change[side]["exact"])
+        for name, side in (("a", "before"), ("b", "after"))
+    } == losses
+    text = diff_text(report)
+    assert "demand d mean loss" in text
+    assert "demand d healthy loss" not in text
