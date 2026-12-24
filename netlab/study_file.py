@@ -708,11 +708,10 @@ def _resolve_report(
                     ("study", field),
                 )
         if len(candidates) != 1:
-            _fail(
-                doc,
-                f"Select one {kind} question from {list(candidates)}",
-                ("study", kind),
-            )
+            message = f"Select one {kind} question from {list(candidates)}"
+            if candidates:
+                message += f" in study: {{{kind}: ...}}"
+            _fail(doc, message, ("study", kind))
         ((question, choices),) = candidates.items()
         report.setdefault(kind, question)
         if field not in report and choices:

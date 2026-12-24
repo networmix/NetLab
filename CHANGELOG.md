@@ -9,6 +9,12 @@
   loss by kind of failure. It is `None` if the answer does not record them. The
   screens read the same weights.
 
+### Changed
+
+- **Study with several matching questions**. The refusal `Select one placement
+  question from [...]` names the field to write, `study: {placement: ...}`. The
+  same holds for the other kinds of question.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
