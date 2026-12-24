@@ -480,26 +480,70 @@ def _asked(
     return model, time
 
 
+_OTHER_VALUES = "different failures by value"
+
+
+def _draw_difference(before: Iterable[str], after: Iterable[str]) -> str | None:
+    """Name the difference of two records of draws.
+
+    Elements that fail each by itself have one record. A pick or modes can give the
+    same odds in several ways, and these are not matched with each other.
+    """
+    before, after = list(before), list(after)
+    if before == after:
+        return None
+    for entry in {*before} ^ {*after}:
+        *_, law = json.loads(entry)
+        if len(law) > 1 or any(item[0] == "pick" for _, picks in law for item in picks):
+            return (
+                "the sets that pick elements or the modes of failures by value are "
+                "written in another way, and equal odds are not recognized"
+            )
+    return _OTHER_VALUES
+
+
+def _same_groups(*asked: tuple[Model, TimeRequest]) -> bool:
+    """Whether what the values can break takes the same equipment with it.
+
+    An element that only one network has must take nothing that both have.
+    """
+    every = [_elements(model, _KINDS) for model, _ in asked]
+    shared = every[0] & every[1]
+    old, new = (
+        failure_spread(
+            model,
+            value_failure_rows(time),
+            any(source.expand_groups for source in time.value_sources),
+        )
+        for model, time in asked
+    )
+    alone: Object = {"group": frozenset(), "fallen": frozenset(), "holders": {}}
+    return all(
+        same_spread(old.get(name, alone), new.get(name, alone), shared)
+        for name in old.keys() | new.keys()
+    )
+
+
 def value_failure_difference(before: Object | None, after: Object | None) -> str | None:
     """Say why two runs do not have the same failures by value, or give None.
 
     If the campaigns reach other elements or set other values, Model is asked for the
     failures of both models at all of them. An element that one network does not have
-    is no difference, unless it changes the odds of the others.
+    is no difference, unless it changes the odds of the others or fails with them.
     """
-    different = "different failures by value"
     if before is None or after is None:
-        return None if before is after else different
+        return None if before is after else _OTHER_VALUES
     if all(before[part] == after[part] for part in ("reach", "elements")):
-        return None if before["draws"] == after["draws"] else different
+        # The caller compares the groups, since both runs know the same elements.
+        return _draw_difference(before["draws"], after["draws"])
     from netlab_model import Refused
 
     def picks(entry: Object) -> list[str]:
         return [draw for draw in entry["draws"] if '["pick", ' in draw]
 
     # Among other elements, a pick has other odds for each.
-    if picks(before) != picks(after):
-        return different
+    if why := _draw_difference(picks(before), picks(after)):
+        return why
     reach = {
         key: tuple(a | b for a, b in zip(*found, strict=True))
         for key in before["reach"].keys() | after["reach"].keys()
@@ -512,4 +556,8 @@ def value_failure_difference(before: Object | None, after: Object | None) -> str
     kinds = {kind for kind, _ in reach}
     old, new = (_elements(model, kinds) for model, _ in asked)
     first, second = (_draws(*item, old & new) for item in asked)
-    return None if first == second else different
+    if why := _draw_difference(first, second):
+        return why
+    if not _same_groups(*asked):
+        return f"{_OTHER_VALUES}: other elements fail together"
+    return None

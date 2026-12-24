@@ -346,6 +346,19 @@ def _modes(*modes, **sets):
 
 
 MIX = _modes((1, "one", "two"), (3, "two"))
+WRITTEN = "written in another way"
+
+
+def _grouped(*failing, **group):
+    """Routers that fail at 41, each by itself, and take their failure domain along."""
+    policy = {"modes": [{"weight": 1, "failures": ["set"]}], "expand_groups": True}
+    return {
+        **_outages("all", set=_defect(*failing), all=policy),
+        "domains__risk": {"failure": {}, **group},
+    }
+
+
+FIFTH = {"network__nodes__R__count": 5, "campaigns__release__stages__0__first": 1}
 
 
 @pytest.mark.parametrize(
@@ -383,7 +396,35 @@ MIX = _modes((1, "one", "two"), (3, "two"))
         # The order of sets and modes, the split into sets, and `any` of all.
         (MIX, _modes((6, "two"), (2, "two", "one")), None),
         (MIX, _modes((1, "both"), (3, "two")), None),
-        (MIX, _modes((1, "one", "two"), (1, "two")), "different failures by value"),
+        (MIX, _modes((1, "one", "two"), (1, "two")), WRITTEN),
+        # The same odds, but `any` and modes are not matched with each other.
+        (
+            {**DRAWN, **_outages("one", one=_defect(1, 2, any=1))},
+            _modes((1, "one"), (1, "two")),
+            WRITTEN,
+        ),
+        # Only the wider campaign breaks R[2], and only its R[2] takes a link along.
+        (
+            {**ONLY_ONE, **_grouped(1, 2, nodes=["R[2]"])},
+            _grouped(1, 2, nodes=["R[2]"], links="up"),
+            "other elements fail together",
+        ),
+        (
+            {**ONLY_ONE, **_grouped(1, 2, nodes=["R[2]"], links="up")},
+            _grouped(1, 2, nodes=["R[2]"], links="up"),
+            None,
+        ),
+        # The new router takes an old one along, or nothing.
+        (
+            _grouped(1, 2, nodes=["R[1]"]),
+            {**FIFTH, **_grouped(1, 2, 5, nodes=["R[1]", "R[5]"])},
+            "other elements fail together",
+        ),
+        (
+            _grouped(1, 2, nodes=["R[1]"]),
+            {**FIFTH, **_grouped(1, 2, 5, nodes=["R[1]"])},
+            None,
+        ),
         (
             _outages("both", **BOTH),
             _outages("all", all=_defect(1, 2, any=2)),
@@ -392,7 +433,7 @@ MIX = _modes((1, "one", "two"), (3, "two"))
         # The campaign of one model changes links, and that of the other routers.
         (LINKS, {}, "different failures by value"),
         # One of two routers that can have the value fails, or one of three.
-        ({**PICK, **PILOT}, PICK, "different failures by value"),
+        ({**PICK, **PILOT}, PICK, WRITTEN),
         (PICK, {**PICK, "vars__patience": 20}, None),
         ({}, {"vars__patience": 20}, None),
         ({}, {"maintenance__undo__max_parallel": 1}, None),
