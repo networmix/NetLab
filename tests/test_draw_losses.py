@@ -590,6 +590,15 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
     assert view["extra_capacity"] is None
     (delivered,) = [item for item in view["metrics"] if item["key"] == "area"]
     assert delivered["label"] == "Delivered under failures and uncertain demand"
-    assert delivered["note"] == "mean of draws, median of seeds"
+    assert delivered["note"] == "mean of draws, median of points"
     rows = view["draw_losses"]["rows"]
     assert {row["reason"] for row in rows} == {"choose one value of capacity"}
+
+    for point in coordinates.values():
+        point["capacity"] = 1
+    fixed = ScreenStudy.from_summaries(
+        summaries[:-1], report={**report, "coordinates": coordinates}
+    )
+    for row in study_view(fixed, selection={})["draw_losses"]["rows"]:
+        for item in row["classes"]:
+            assert item["cells"]["volume"]["note"] == "1 of 2 points · 1 excluded"

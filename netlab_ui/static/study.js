@@ -215,13 +215,13 @@ export function mount(outlet, context) {
         return { control, note };
       }
       if (column.key === "offered") return column.cell(item);
-      const { ratio, effect, pairs, seeds, comparison, table_query: query } = column.value(item);
+      const { ratio, effect, pairs, points, comparison, table_query: query } = column.value(item);
       // Why there is no comparison stands in its place; why it has no interval shows on hover.
       const compared = !ratio ? comparison?.message : [
         effect,
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
-      const note = [seeds ? `${seeds.used} of ${seeds.total} seeds · ${seeds.total - seeds.used} excluded` : "", compared].filter(Boolean).join(" · ") || undefined;
+      const note = [points?.note, compared].filter(Boolean).join(" · ") || undefined;
       return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
   }
@@ -445,7 +445,7 @@ export function mount(outlet, context) {
     const longest = Math.max(...parts.flatMap(part => shown.map((_, index) => value(index, part.key)?.approx ?? 0)), 0) || 1;
     const columns = [{ key: "part", label: "Part", kind: "dimension" },
       ...shown.map((item, index) => ({ key: `v${index}`, label: item.label, kind: "metric", display,
-        note: chosen[index]?.seed == null ? undefined : `seed ${nameText(chosen[index].seed)}` }))];
+        note: chosen[index]?.point }))];
     const rows = parts.map(part => ({ id: part.key, part: part.label,
       ...Object.fromEntries(shown.map((_, index) => [`v${index}`, value(index, part.key)])) }));
     return element("section", { class: "study-cost", "aria-label": "Composition" },
@@ -465,7 +465,7 @@ export function mount(outlet, context) {
       ...chosen.flatMap((run, index) => run?.bounds ? [element("p", { class: "screen-note" },
         `${shown[index].label}: the median lies between two runs, `,
         ...run.bounds.flatMap((bound, position) => [position ? " and " : "",
-          element("a", { href: context.link("tables", bound.table_query) }, `seed ${nameText(bound.seed)}`)]))] : []));
+          element("a", { href: context.link("tables", bound.table_query) }, bound.point)]))] : []));
   }
 
   return { update, actions: [tables] };

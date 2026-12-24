@@ -940,8 +940,31 @@ def _variant_values(
     return values
 
 
+class StudyPoints:
+    """Identify and name the same points across variants, including missing rows."""
+
+    def __init__(self, coordinates: Mapping[str, Object]):
+        self.keys = {row: _key(point) for row, point in coordinates.items()}
+        self.labels = {row: variant_label(point) for row, point in coordinates.items()}
+        self.total = len(set(self.keys.values()))
+        seeds = all(point.keys() == {"seed"} for point in coordinates.values())
+        self.label = "seeds" if seeds else "points"
+
+    @property
+    def median(self) -> str:
+        return f"median of {self.label}" if self.total > 1 else ""
+
+    def note(self, used: int) -> str | None:
+        if self.total <= 1:
+            return None
+        return f"{used} of {self.total} {self.label} · {self.total - used} excluded"
+
+    def counts(self, used: int) -> Object:
+        return dict(used=used, total=self.total, note=self.note(used))
+
+
 def point_medians(
-    values: Mapping[str, Mapping[str, Fraction | float]], total: int
+    values: Mapping[str, Mapping[str, Fraction | float]], selected: StudyPoints
 ) -> dict[str, Object]:
     """Use the same measured points for every variant in a column."""
     shared = common_points(values.values())
@@ -955,28 +978,28 @@ def point_medians(
             else Reading(None, reason="no-common-points").view()
         )
         result[key] = {"value": value}
-        if total > 1:
-            result[key]["seeds"] = dict(used=len(shared), total=total)
+        if selected.total > 1:
+            result[key]["points"] = selected.counts(len(shared))
     return result
 
 
-def _scale_note(observations: list[Observation], pooled: bool) -> str:
-    """What the scale of a variant is of its cases and its seeds."""
+def _scale_note(observations: list[Observation], median: str) -> str:
+    """How the scale combines cases within a point and points within a variant."""
     cases = Counter(
         row.ref.record_revision
         for row in observations
         if row.weight and row.basis != "control" and "scale" in row.readings
     )
     several = max(cases.values(), default=0) > 1
-    if pooled:
-        return "mean, median of seeds" if several else "median of seeds"
+    if median:
+        return f"mean, {median}" if several else median
     return "mean of draws" if several else _METRIC_NOTES["scale"]
 
 
 def _same_scale(values: Object) -> bool:
     """Whether the cases of the question and the plan give a variant one scale."""
     ours, planned = (
-        (cell.get("value", {}).get("exact"), cell.get("seeds"))
+        (cell.get("value", {}).get("exact"), cell.get("points"))
         for cell in (values.get("scale", {}), values.get("alpha_star", {}))
     )
     return ours == planned
@@ -1314,10 +1337,10 @@ def study_view(
     metadata = {}
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
-    points = {}
+    shared = {}
     for name, row, coordinates, variant, _ in selected_rows:
         key = _key(variant)
-        points[name] = _key(study.shared(coordinates, axis))
+        shared[name] = study.shared(coordinates, axis)
         variants.setdefault(
             key,
             dict(
@@ -1343,15 +1366,15 @@ def study_view(
     per_run: dict[str, dict[str, list[Observation]]] = defaultdict(
         lambda: defaultdict(list)
     )
-    total_points = len(set(points.values()))
+    points = StudyPoints(shared)
     by_point: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
     for run, variant, seed, row in selected:
         if row.basis == "control":
             continue
         tag = _key(variant)
         per_variant[tag, row.weight_kind].append(row)
-        if total_points > 1:
-            by_point[row.weight_kind, tag, points[run.row]].append(row)
+        if points.total > 1:
+            by_point[row.weight_kind, tag, points.keys[run.row]].append(row)
         if axis is not None and "baseline" in study.report:
             per_run[run.row][row.weight_kind].append(row)
         for group, coordinate in (
@@ -1372,7 +1395,7 @@ def study_view(
                     cell["value"]["exact"]
                 )
     medians = {
-        key: point_medians(entries, total_points)
+        key: point_medians(entries, points)
         for key, entries in readings_by_point.items()
     }
     distribution = []
@@ -1531,12 +1554,7 @@ def study_view(
                     "page": {"block": "failure_composition", "group": entry["key"]},
                 }
 
-    pooled = (
-        "all seeds together"
-        if len({_key(seed) for _, _, _, _, seed in selected_rows if seed is not None})
-        > 1
-        else None
-    )
+    pooled = f"all {points.label} together" if points.total > 1 else None
     status = (
         "partial"
         if any(row is None for _, row, _, _, _ in selected_rows)
@@ -1570,15 +1588,15 @@ def study_view(
                 display=DISPLAY.get(key, "number"),
                 note=(
                     ("mean of draws" if drawn else "mean")
-                    + (", median of seeds" if pooled else "")
+                    + (f", {points.median}" if pooled else "")
                     if key == "delivery" and (pooled or drawn)
                     else "mean of runs"
                     if key == "loss" and timed
-                    else "mean of draws, all seeds together"
+                    else f"mean of draws, {pooled}"
                     if key in {"loss", "p99"} and pooled
                     else "mean of draws"
                     if key in {"loss", "p99"}
-                    else _scale_note(observations, pooled is not None)
+                    else _scale_note(observations, points.median)
                     if key == "scale"
                     else _METRIC_NOTES[key]
                 ),
@@ -1591,7 +1609,7 @@ def study_view(
     else:
         op = OPPOSITE[threshold.operator]
         past_label = Limit(threshold.metric, op, threshold.value, threshold.unit).label
-    draw_losses = losses_block(study, selection, axis)
+    draw_losses = losses_block(study, selection, axis, points)
     # Beside a choice of the priority, the curve and the failures stay those of all.
     split = draw_losses is not None and len(draw_losses["priorities"]) > 1
     traffic = ", all demands" if split else ""
@@ -1612,13 +1630,13 @@ def study_view(
         if len(kinds) == 1
         for kind, rows in kinds.items()
     }
-    cost = cost_view(study, cost_selection)
+    cost = cost_view(study, cost_selection, points)
     if cost["status"] == "ready":
         for key, label in (("capex", "CAPEX"), ("power", "Power")):
             priced = (
                 cost
                 if key == cost["metric"]
-                else cost_view(study, {**cost_selection, "cost_metric": key})
+                else cost_view(study, {**cost_selection, "cost_metric": key}, points)
             )
             by_key = {_key(item["variant"]): item for item in priced["variants"]}
             for item in priced["runs"]:
@@ -1631,7 +1649,7 @@ def study_view(
                     unit=unit,
                     distribution=None,
                     display="number",
-                    note="median of seeds" if pooled else "",
+                    note=points.median,
                 )
             )
             for entry_key, variant in variants.items():
@@ -1649,12 +1667,10 @@ def study_view(
                     cell = dict(value=Reading(None, reason="no-common-points").view())
                 else:
                     continue
-                if total_points > 1:
-                    cell["seeds"] = dict(
-                        used=priced["common_points"], total=total_points
-                    )
+                if points.total > 1:
+                    cell["points"] = points.counts(priced["common_points"])
                 variant["values"][key] = cell
-    claims = apply_plan_claims(study, variants, selection, axis, readings, total_points)
+    claims = apply_plan_claims(study, variants, selection, axis, readings, points)
     apply_value_ratios(study, variants, axis, readings)
     load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
@@ -1674,7 +1690,7 @@ def study_view(
                     unit=None,
                     distribution=None,
                     display="ratio",
-                    note="median of seeds" if total_points > 1 else "",
+                    note=points.median,
                 )
             )
     return dict(

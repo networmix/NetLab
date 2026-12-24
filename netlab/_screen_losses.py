@@ -18,7 +18,7 @@ from .metrics.losses import draw_share, study_losses
 
 if TYPE_CHECKING:
     from ._screen_data import ScreenRow
-    from ._screen_study import ScreenStudy
+    from ._screen_study import ScreenStudy, StudyPoints
     from .metrics.losses import DrawShare
     from .results import Run
 
@@ -150,7 +150,9 @@ def _share_cell(share: DrawShare, significance: float | None) -> Object:
 
 
 def _median_cells(
-    groups: Sequence[tuple[Object, dict[str, Fraction]]], column: str, total: int
+    groups: Sequence[tuple[Object, dict[str, Fraction]]],
+    column: str,
+    points: StudyPoints,
 ) -> None:
     """Compare the same points within a priority, leaving pooled draw counts intact."""
     from ._view_summary import _percents, _shares
@@ -167,12 +169,9 @@ def _median_cells(
             middle = Fraction(middle_value([values[p] for p in shared]))
             show = _shares if column in ("bandwidth", "area") else _percents
             (text,) = show([middle])
-            note = (
-                f"{len(shared)} of {total} seeds · {total - len(shared)} excluded"
-                if total > 1
-                else None
+            cells[column] = dict(
+                value=_exact(middle), text=text, note=points.note(len(shared))
             )
-            cells[column] = dict(value=_exact(middle), text=text, note=note)
 
 
 def _unpooled(found: Sequence[Object], points: Sequence[Object]) -> str | None:
@@ -190,7 +189,10 @@ def _unpooled(found: Sequence[Object], points: Sequence[Object]) -> str | None:
 
 
 def losses_block(
-    study: ScreenStudy, selection: Mapping[str, Any], axis: str | None
+    study: ScreenStudy,
+    selection: Mapping[str, Any],
+    axis: str | None,
+    points: StudyPoints,
 ) -> Object | None:
     """The shares of draws of each variant, or None if the question has no draws."""
     from ._screen_study import _key, variant_label
@@ -199,12 +201,10 @@ def losses_block(
     significance = study.report.get("significance")
     variants: dict[str, Any] = {}
     rows: dict[str, list[tuple[Object, ScreenRow, Object]]] = defaultdict(list)
-    points = set()
     for _, row, coordinates, variant, _ in study.selected_rows(
         selection, axis, baseline=True
     ):
         other = study.shared(coordinates, axis)
-        points.add(_key(other))
         if (facts := _chosen(row, selection)) is None:
             continue
         assert row is not None
@@ -271,7 +271,7 @@ def losses_block(
                 significance,
             )
     for (_, column), groups in columns_by_priority.items():
-        _median_cells(groups, column, len(points))
+        _median_cells(groups, column, points)
     columns = {
         **{key: _COLUMNS[key] for key in ("losing", "volume")},
         **{

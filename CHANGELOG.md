@@ -219,6 +219,10 @@
   For example, if one design has readings at loads 1 and 2 and the other
   only at load 2, the column compares both designs at load 2. Draw counts
   still include every available draw.
+- Study labels medians and counts as “points” when the comparison varies
+  by load or another coordinate besides the seed. It says “seeds” when
+  the seed alone identifies each point. CAPEX and Power also show which
+  points the median uses and how many were excluded.
 - `build_failure_policies` preserves exact probabilities when a weight fits
   in a float but its decimal spelling changes the value. For example, weights
   1/16777216 and 1 now give the first mode a probability of exactly 1/16777217.

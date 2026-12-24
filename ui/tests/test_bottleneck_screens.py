@@ -253,8 +253,10 @@ def test_a_load_that_cannot_be_compared_is_said_beside_those_that_differ(
     assert said in head
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fails):
+@pytest.mark.parametrize(
+    ("fails", "label"), [(False, "seeds"), (True, "seeds"), (True, "points")]
+)
+def test_a_scale_stands_once_and_counts_the_points_used(play, tmp_path, fails, label):
     jobs = []
     # No step of the search fits the last seed.
     for seed, capacity in enumerate((25, 40, 45, 0)):
@@ -271,7 +273,9 @@ def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fa
                 source,
                 tmp_path / f"{seed}.run.json",
                 workers=1,
-                coordinates={"design": "one", "seed": seed},
+                coordinates={"design": "one", "seed": seed}
+                if label == "seeds"
+                else {"design": "one", "load": seed // 2, "seed": seed % 2},
             )
         )
     run_jobs(tuple(jobs))
@@ -287,7 +291,8 @@ def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fa
     answer = study_view(study, selection={"question": "most"})
     (variant,) = answer["variants"]
     for name in ("scale", "alpha_star"):
-        assert variant["values"][name]["seeds"] == {"used": 3, "total": 4}
+        counts = variant["values"][name]["points"]
+        assert (counts["used"], counts["total"]) == (3, 4)
     played = play(
         screen="study",
         state={"selection": {"question": "most"}},
@@ -299,7 +304,7 @@ def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fa
     plan = ("alpha_star", "Scale α*")
     assert names == ([("scale", "Scale"), plan] if fails else [plan])
     head, row = played["before"]["rows"][:2]
-    assert head.count("median of seeds") == len(names)
-    assert row.count("3 of 4 seeds · 1 excluded") == len(names)
+    assert head.count(f"median of {label}") == len(names)
+    assert row.count(f"3 of 4 {label} · 1 excluded") == len(names)
     # The one column still opens the curve of its cases.
     assert answer["metrics"][0]["distribution"] == answer["distribution"]["metric"]

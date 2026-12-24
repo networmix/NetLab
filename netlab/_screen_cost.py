@@ -11,7 +11,7 @@ from ._screen_data import Object, Reading
 from .metrics.distributions import common_points
 
 if TYPE_CHECKING:
-    from ._screen_study import ScreenStudy
+    from ._screen_study import ScreenStudy, StudyPoints
     from .results import Run
 
 
@@ -170,7 +170,7 @@ def cost_rows(study: ScreenStudy, selection: Object) -> Iterator[Object]:
             }
 
 
-def cost_view(study: ScreenStudy, selection: Object) -> Object:
+def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Object:
     from ._screen_study import _key
 
     metric = selection.get("cost_metric", "capex")
@@ -181,21 +181,14 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
     for run in runs:
         if run["totals"][metric].value is not None:
             variants[_key(run["variant"])].append(run)
-    axis = study.axis(selection.get("axis"))
-    points = {
-        name: _key(study.shared(coordinates, axis))
-        for name, _, coordinates, _, _ in study.selected_rows(
-            selection, axis, baseline=True
-        )
-    }
     shared = common_points(
-        (points[run["row"]] for run in group) for group in variants.values()
+        (points.keys[run["row"]] for run in group) for group in variants.values()
     )
     middle = []
     for group in variants.values():
         if len({run["totals"][metric].unit for run in group}) != 1:
             continue
-        group = [run for run in group if points[run["row"]] in shared]
+        group = [run for run in group if points.keys[run["row"]] in shared]
         if not group:
             continue
         group.sort(key=lambda run: run["totals"][metric].value)
@@ -208,7 +201,7 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
                 bounds=[
                     {
                         "row": run["row"],
-                        "seed": run["seed"],
+                        "point": points.labels[run["row"]],
                         "table_query": run["table_query"],
                     }
                     for run in ((lower,) if lower is upper else (lower, upper))
@@ -223,7 +216,7 @@ def cost_view(study: ScreenStudy, selection: Object) -> Object:
             dict(
                 row=run["row"],
                 variant=run["variant"],
-                seed=run["seed"],
+                point=points.labels[run["row"]],
                 total=run["totals"][metric].view(),
                 parts=[
                     dict(

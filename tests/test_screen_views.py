@@ -265,17 +265,27 @@ def test_study_medians_compare_only_shared_points(tmp_path, dimension):
     )
     for question, column in (("placed", "area"), ("most", "scale")):
         answer = study_view(study, selection={"question": question})
+        label = "seeds" if dimension == "seed" else "points"
+        notes = {metric["key"]: metric["note"] for metric in answer["metrics"]}
+        for key in ("alpha_star", "capex", "power"):
+            assert notes[key] == f"median of {label}"
+        if column == "area":
+            assert notes[column] == f"mean, median of {label}"
         for item in answer["variants"]:
             cap = 4 if item["key"] == "old" else 6
             for name in (column, "alpha_star", "power", "capex"):
                 cell = item["values"][name]
                 expected = Fraction(cap, 10) if name in (column, "alpha_star") else cap
                 assert Fraction(cell["value"]["exact"]) == expected
-                assert cell["seeds"] == {"used": 1, "total": 3}
+                assert cell["points"] == {
+                    "used": 1,
+                    "total": 3,
+                    "note": f"1 of 3 {label} · 2 excluded",
+                }
         for item in answer["cost"]["variants"]:
-            assert [bound["row"] for bound in item["bounds"]] == [
-                f"{item['variant']}-2"
-            ]
+            (bound,) = item["bounds"]
+            assert bound["row"] == f"{item['variant']}-2"
+            assert bound["point"] == f"{dimension} 2"
         disjoint = study_view(
             study, selection={"question": question, "coordinates": {dimension: [1, 3]}}
         )

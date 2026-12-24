@@ -12,7 +12,7 @@ from ._screen_data import Object, Reading
 from ._view_summary import _effect_texts
 
 if TYPE_CHECKING:
-    from ._screen_study import ScreenStudy
+    from ._screen_study import ScreenStudy, StudyPoints
     from .results import Run
     from .study import StudyReport
 
@@ -250,7 +250,7 @@ def apply_plan_claims(
     selection: Object,
     axis: str | None,
     readings: dict[str, Object],
-    total_points: int,
+    selected_points: StudyPoints,
 ) -> Sequence[Object]:
     from ._screen_study import _key, point_medians
     from .metrics.paired import (
@@ -285,7 +285,7 @@ def apply_plan_claims(
                 for name in matching:
                     if "alpha_star" in measured[name]:
                         readings.setdefault(name, {})["alpha_star"] = reading
-        for key, cell in point_medians(offered, total_points).items():
+        for key, cell in point_medians(offered, selected_points).items():
             variant = variants[key]
             chosen = dict(selection, question=report["max_scale"], state=[])
             chosen.pop("study", None)
