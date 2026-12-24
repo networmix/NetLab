@@ -21,6 +21,11 @@
   of targets with each value on its time axis. An element that several plans work
   on has a line under each plan, and the campaign lists those that were
   unhealthy. It needs a NetLab-Model that reads campaigns.
+- **A gate reads the demand of its time**. If demand changes with time, each
+  check of a `gate` places the demand of the forecast's instant. For example, work
+  that would lose traffic by day waits for the night. A state is solved again only
+  if its demand differs. It needs a NetLab-Model and a NetLab-Sim with demand that
+  changes with time.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The

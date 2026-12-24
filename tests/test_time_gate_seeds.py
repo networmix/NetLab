@@ -21,6 +21,7 @@ from ngraph import Outputs
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
+from netlab._screen_time import timeline_facts
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.pipeline import preview
@@ -229,7 +230,8 @@ def test_gate_reuses_a_task_action_at_the_new_instant(monkeypatch, refused):
             "table": "missing"
         }
     model = nm.build_model(doc)
-    time = nm.ask(model, "timed").time
+    timed = nm.ask(model, "timed")
+    time = timed.time
     (plan,) = time.maintenance
     (task,) = plan.tasks
     resolver = nm.TimeCaseResolver(model)
@@ -241,7 +243,7 @@ def test_gate_reuses_a_task_action_at_the_new_instant(monkeypatch, refused):
         return ask(*args, **kwargs)
 
     monkeypatch.setattr(nm, "ask", counted)
-    gate = _make_gate(model, answers={}, results=None, workers=1)
+    gate = _make_gate(timed, {}, answers={}, results=None, workers=1)
 
     def check(index):
         case = resolver.resolve(time.outages, tasks=((task, index),))
@@ -258,6 +260,138 @@ def test_gate_reuses_a_task_action_at_the_new_instant(monkeypatch, refused):
         assert max(v["value"] for v in first["violations"]) == 2
         assert max(v["value"] for v in down["violations"]) == 12
     assert len(asked) == 2
+
+
+# Two equal routers lead from A to B, 10 each. By day 16 is offered, by night 8.
+# Work on R1 leaves 10: it would lose 6 by day and nothing by night.
+NIGHT = """
+units: {time: s, rate: Gb/s, resolution: 1}
+vars: {cycle: {values: [2, 1], every: 100, period: 200}}
+network:
+  nodes: {A: {}, B: {}, R1: {}, R2: {}}
+  links:
+    a1: {ends: [A, R1], capacity: 10}
+    b1: {ends: [R1, B], capacity: 10}
+    a2: {ends: [A, R2], capacity: 10}
+    b2: {ends: [R2, B], capacity: 10}
+domains:
+  net: {nodes: '**', spf_delay: 0, drain: {hard: exclude},
+        forwarding: {routing: shortest_paths, admission: none}}
+maintenance:
+  reboot: {select: {nodes: R1}, duration: 30, phases: [{effect: down}], gate: [safe]}
+demands:
+  d: {source: A, destination: B, rate: 8, scale: $cycle}
+questions:
+  safe: {questions: {fits: {type: placement, demands: '**', max_loss: 0}}}
+  timed: {type: loss_over_time, demands: '**', horizon: 400, maintenance: [reboot]}
+  shorter: {type: loss_over_time, demands: '**', horizon: 200, maintenance: [reboot]}
+"""
+
+
+def _night(demands=1, **vars):
+    doc = yaml.safe_load(NIGHT)
+    doc["vars"].update(vars)
+    whole = doc["demands"]["d"]
+    part = {**whole, "rate": whole["rate"] // demands}
+    doc["demands"] = {f"d{i}": part for i in range(demands)}
+    for node in doc["network"]["nodes"].values():
+        node.update(detection_time=0, fib_update_time=0)
+    return nm.build_model(doc)
+
+
+def test_work_waits_for_the_demand_of_the_night():
+    study = _time_study(_night())
+    events = study.runs[0].events
+    wait = _first_wait(events, "R1")
+    (check,) = wait["reason"]["checks"]
+    assert (wait["instant"], check["at"]) == (0, 0)
+    assert [v["value"] for v in check["violations"]] == [6]
+    assert _tasks(events, "task_start") == [("R1", 100)]
+    assert _tasks(events, "task_end") == [("R1", 130)]
+    assert study.value("lost", 0) == 0
+
+
+@pytest.mark.parametrize(
+    ("demands", "text"), [(1, "demand d0"), (4, "demand d0, d1, d2 and 1 more")]
+)
+def test_demands_that_step_together_share_a_line(demands, text):
+    question = netlab.run(_night(demands), names="timed", workers=1)["timed"]
+    shown, _ = timeline_facts(question.time_studies[0].runs[0], lambda *_: "")
+    steps = [e["text"] for e in shown if e["text"].startswith("Next step")]
+    # Boundaries at 100, 200 and 300, before the horizon of 400.
+    assert steps == [f"Next step of {text}"] * 3
+
+
+@pytest.fixture
+def gated(monkeypatch):
+    """Ask the gate about work on R1 at an instant, and count questions and solutions."""
+    from netlab_sim.frontend import GateRequest
+    from ngraph import frontend
+
+    from netlab.simulation import _make_gate
+
+    counts = {"ask": 0, "run": 0}
+
+    def counted(name, call):
+        def wrapped(*args, **kwargs):
+            counts[name] += 1
+            return call(*args, **kwargs)
+
+        return wrapped
+
+    ask, solved = nm.ask, {}
+    monkeypatch.setattr(nm, "ask", counted("ask", ask))
+    monkeypatch.setattr(frontend, "run", counted("run", frontend.run))
+
+    def start(model, question="timed"):
+        timed = ask(model, question)
+        (plan,) = timed.time.maintenance
+        (task,) = plan.tasks
+        case = nm.TimeCaseResolver(model).resolve((), tasks=((task, 0),))
+        gate = _make_gate(timed, solved, answers={}, results=None, workers=1)
+
+        def lost(at):
+            at = Fraction(at)
+            found = gate(GateRequest(plan.gate, at, case, (), task, ((at, case),)))
+            assert all(check["at"] == at for check in found)
+            return [v["value"] for check in found for v in check["violations"]]
+
+        return lost
+
+    return start, counts
+
+
+def test_the_gate_reads_the_demand_of_the_instant_and_solves_each_offer_once(gated):
+    start, counts = gated
+    lost = start(_night())
+    # The horizon closes the second night, and no third day begins there.
+    assert [lost(at) for at in (0, 99, 100, 199, 200, 300, 400)] == [
+        [6],
+        [6],
+        [],
+        [],
+        [6],
+        [],
+        [],
+    ]
+    # Four stretches of equal demand, and two different offers in them.
+    assert counts == {"ask": 4, "run": 2}
+
+
+def test_constant_demand_is_asked_once(gated):
+    start, counts = gated
+    lost = start(_night(cycle=2))
+    assert [lost(at) for at in (0, 100, 200, 400)] == [[6]] * 4
+    assert counts == {"ask": 1, "run": 1}
+
+
+def test_time_questions_share_what_the_gate_solved(gated):
+    start, counts = gated
+    model = _night()
+    assert [start(model)(at) for at in (0, 100)] == [[6], []]
+    # Its horizon ends the first night, which still has the offers of the night.
+    assert [start(model, "shorter")(at) for at in (0, 100, 200)] == [[6], [], []]
+    assert counts["run"] == 2
 
 
 def test_gate_asks_about_the_later_phases_of_a_task():

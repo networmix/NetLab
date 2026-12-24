@@ -238,6 +238,8 @@ the task to its return: its phases, the work already admitted, the drains of
 automation and the current failures. NetLab asks the static questions on each
 state of that projection. A violated bound makes the task wait and records the
 violating cases with the instant `at` of the first state that breaks it.
+If demand changes with time, each state is checked with the demand of its
+instant, so work that would lose traffic by day can wait for the night.
 A refused question stops the run and records the reason and the window
 covered up to that decision.
 

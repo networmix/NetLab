@@ -78,6 +78,7 @@ EVENT_KINDS = {
     *_HEALTH_EVENTS,
     *_FAILURE_EVENTS,
     *_CAMPAIGN_EVENTS,
+    "demand_change",
     "tunnel_down",
     "tunnels_installed",
 }
@@ -158,6 +159,11 @@ def _campaign_text(event: Mapping[str, Any]) -> str:
     facts = {**event, "stage": event.get("stage", 0) + 1}
     text = _CAMPAIGN_EVENTS[event["kind"]].format_map(facts)
     return f"Campaign {event['element']['campaign']}: {text}"
+
+
+def _demand_text(names: list[str]) -> str:
+    more = f" and {len(names) - 3} more" if names[3:] else ""
+    return f"Next step of demand {', '.join(names[:3])}{more}"
 
 
 def _breaches_text(breaches: Iterable[Mapping[str, Any]]) -> str:
@@ -548,8 +554,17 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
     if (dispute := dispute_text(run)) is not None:
         details.append(dispute)
     events = []
+    stepped: dict[Quantity, list[str]] = {}
     for event in run.events:
-        text = _event_text(event, action)
+        if event["kind"] == "demand_change":
+            stepped.setdefault(event["instant"], []).append(event["element"]["demand"])
+    for event in run.events:
+        if event["kind"] == "demand_change":
+            # The demands that step at one instant share a line.
+            names = stepped.pop(event["instant"], None)
+            text = names and _demand_text(names)
+        else:
+            text = _event_text(event, action)
         if text is None:
             continue
         if event["kind"] == "task_wait":
