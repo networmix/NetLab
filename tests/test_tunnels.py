@@ -135,6 +135,8 @@ def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
     assert (name, path) == ("backbone_tunnels", f"  {record}")
     assert [line[9:] for line in lines] == [
         "lost 621800 Mb, stable from 31050 ms",
+        # Gold loses 20 Gb/s all the time and x1 another 10 for the first 80 ms.
+        "lost for 31050 ms, at most 30 Gb/s",
         "gold: lost 621000 Mb",
         "x1: lost 800 Mb",
         "controller: period 30000 ms, first read 30000 ms (controller_phase: worst)",

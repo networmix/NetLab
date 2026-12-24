@@ -1,0 +1,25 @@
+# Two equal paths. A cut of one asks the sender how it repairs its group, and
+# no router states local_repair.
+vars: {offer: 8}
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    west:
+      nodes:
+        A: {fib_update_time: 0.2}
+    M: {count: 2, fib_update_time: 0.2}
+    D: {fib_update_time: 0.2}
+  links:
+    x1: {ends: ['west/A', 'M[1]'], capacity: 10}
+    x2: {ends: ['west/A', 'M[2]'], capacity: 10}
+    down: {ends: [M, D], capacity: 10}
+rules:
+  - {nodes: '**', set: {detection_time: 0.05}}
+domains:
+  net: {nodes: '**', spf_delay: 0.1, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  d: {source: west/A, destination: D, rate: $offer}
+failures:
+  one: {links: x1}
+questions:
+  q: {type: loss_over_time, demands: d, horizon: 10, outages: [{failures: one, start: 1}]}

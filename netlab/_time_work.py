@@ -62,13 +62,33 @@ class PlanWork:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskVisit:
+    """One time that work was under way on an element, and what it waited for.
+
+    ``outcome`` says how it ended. ``returned`` work went back to waiting before
+    anything was down, and ``not_finished`` work was under way when the coverage
+    ended. A visit without an ``interval`` never began: the element still waited
+    (``not_started``) or no longer needed the work (``withdrawn``). ``values`` are
+    those that work of a campaign installs, by field.
+    """
+
+    interval: Interval | None
+    outcome: Literal[
+        "done", "interrupted", "returned", "not_finished", "not_started", "withdrawn"
+    ]
+    waits: tuple[WorkWait, ...]
+    values: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TaskWork:
     """The phases and the waits of a plan's work on one element.
 
     A campaign can work on an element several times. ``phases`` then has every
     time, ``interrupted`` the instants at which a failure ended the work, and
     ``status`` is that of the last time. It is ``withdrawn`` if the element stopped
-    waiting because the campaign no longer needed the work.
+    waiting because the campaign no longer needed the work. ``visits`` has each
+    time of its own, with the waits before it.
     """
 
     plan: str
@@ -78,6 +98,29 @@ class TaskWork:
     phases: tuple[PhaseSpan, ...]
     waits: tuple[WorkWait, ...]
     interrupted: tuple[Quantity, ...] = ()
+    visits: tuple[TaskVisit, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RunFinish:
+    """Whether a run met the ``finish_by`` of its question.
+
+    Every task must be over by then, and every campaign finished or displaced.
+    ``end`` is when that was so, or None if the run left work ``unfinished`` or a
+    campaign ``closed``, or ``stopped`` with work left before ``finish_by``.
+    """
+
+    status: Literal["in_time", "late", "unfinished", "closed", "stopped"]
+    finish_by: Quantity
+    end: Quantity | None
+
+    @property
+    def late(self) -> Quantity | None:
+        """How long after ``finish_by`` the work was over, or zero."""
+        if self.end is None:
+            return None
+        after = self.end.amount - self.finish_by.amount
+        return Quantity(max(after, Fraction(0)), self.end.unit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +345,77 @@ _LAST = {
 }
 
 
+_ENDS: Mapping[str, Any] = {
+    "task_end": "done",
+    "task_interrupt": "interrupted",
+    "task_return": "returned",
+    "task_still_running": "not_finished",
+}
+
+
+def _visits(
+    row: Mapping, events: Iterable[Mapping], waits: Iterable[WorkWait]
+) -> tuple[TaskVisit, ...]:
+    """Split the course of one task into the times it was under way."""
+    unit = row["run"]["time_unit"]
+    waiting = list(waits)
+    visits: list[TaskVisit] = []
+    started: tuple[Any, Mapping[str, Any] | None] | None = None
+
+    def add(at: Any, outcome: Any) -> None:
+        nonlocal started
+        held = [wait for wait in waiting if wait.interval[0].amount < Fraction(at)]
+        del waiting[: len(held)]
+        interval = None if started is None else _period((started[0], at), unit)
+        values = None if started is None else started[1]
+        visits.append(TaskVisit(interval, outcome, tuple(held), values))
+        started = None
+
+    end = row["run"]["covered"][1]
+    for event in events:
+        kind = event["kind"]
+        if kind == "task_start":
+            form = event.get("set")
+            values = form and {name: field_value(value) for name, value in form.items()}
+            started = event["instant"], values
+        elif started is not None and kind in _ENDS:
+            add(event["instant"], _ENDS[kind])
+        elif kind == "task_never_started":
+            add(end, "not_started")
+        elif kind == "task_withdrawn":
+            add(event["instant"], "withdrawn")
+    if started is not None:
+        # Work that ends together with the coverage has no event for it.
+        add(end, "done")
+    elif waiting:
+        # The run stopped early and reports nothing about work that waits.
+        add(end, "not_started")
+    return tuple(visits)
+
+
+def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
+    """Judge one run by the deadline of its question, or None without a deadline."""
+    if finish_by is None:
+        return None
+    unit = row["run"]["time_unit"]
+    deadline = Quantity(Fraction(finish_by), unit)
+    ends = [entry.get("end") for entry in row.get("tasks", ())]
+    courses = row.get("campaigns", ())
+    if (
+        not ends
+        or None in ends
+        or any(course["outcome"] in ("not_started", "running") for course in courses)
+    ):
+        stopped = Fraction(row["run"]["covered"][1]) < deadline.amount
+        return RunFinish("stopped" if stopped else "unfinished", deadline, None)
+    if any(course["outcome"] == "closed" for course in courses):
+        return RunFinish("closed", deadline, None)
+    ends += [c["finished"] for c in courses if c["outcome"] == "finished"]
+    end = max(map(Fraction, ends))
+    status: Any = "in_time" if end <= deadline.amount else "late"
+    return RunFinish(status, deadline, Quantity(end, unit))
+
+
 def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
     if "tasks" not in row:
         return None
@@ -315,10 +429,10 @@ def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
             for event in events
             if event["kind"] == "task_interrupt"
         )
+        phases, waits = _spans(row, events, model)
+        visits = _visits(row, events, waits)
         result.append(
-            TaskWork(
-                plan, kind, target, status, *_spans(row, events, model), interrupted
-            )
+            TaskWork(plan, kind, target, status, phases, waits, interrupted, visits)
         )
     return tuple(result)
 

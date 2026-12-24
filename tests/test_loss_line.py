@@ -38,6 +38,7 @@ def answered(name, changes, **options):
 
 def line(name, changes):
     text, *work = answer_text(answered(name, changes), "timed")
+    work = [row for row in work if not row.startswith("lost for ")]
     # Only this model has maintenance, which the lines below the loss describe.
     assert bool(work) == (name == "gated_upgrade")
     return text.partition(" [draw seeds: ")[0]
@@ -127,6 +128,24 @@ def test_loss_line(name, changes, expected):
     assert line(name, changes) == expected
 
 
+@pytest.mark.parametrize(
+    ("name", "changes", "text"),
+    [
+        # One demand loses all of its rate, or half in timed_loads, so the time is
+        # the volume above over 2, 5, 5, 10, 2, 2 and 8 Gb/s.
+        ("timed_outage", {}, "lost for 2 s"),
+        ("timed_loads", {}, "lost for 50 ms"),
+        ("timed_loads", {f"{ASKED}/horizon": 40}, "lost for 40 ms"),
+        ("timed_loads", DROPS, "lost for 100 ms"),
+        ("drawn_time", {}, "lost for 4 s"),
+        ("drawn_time", FAULTS, "lost for 2 s"),
+        ("gated_upgrade", ONE_TASK, "lost for 10 s"),
+    ],
+)
+def test_the_time_of_a_loss_stands_below_it(name, changes, text):
+    assert answer_text(answered(name, changes), "timed")[1] == text
+
+
 def test_a_time_run_does_not_deny_its_planned_maintenance():
     # Three nodes are drained in turn, and no failure set applies.
     upgrade = answered("gated_upgrade", {})["timed"]
@@ -154,7 +173,7 @@ def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where)
     )
     text = "no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded"
     result = answered("timed_loads", changes)
-    assert answer_text(result, "timed") == [text + where]
+    assert answer_text(result, "timed") == [text + where, "lost for 50 ms"]
     view = outcome_view(result["timed"], detail=True)
     study, run = view["shown_run"].values()
     assert not view["time_studies"][study]["runs"][run]["complete"]

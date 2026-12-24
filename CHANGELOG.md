@@ -60,6 +60,18 @@
   the work and its waits for one plan, and the unhealthy groups, their time and
   the drains of automation for one policy. `netlab diff` gives them for every plan
   and policy.
+- **Does the work end in time?** If a question has `finish_by`, the text, `--json`
+  and the Case screen say whether all work was over by then, how late it was, and in
+  what share of the runs. `TimeRun.finish` and `TimeStudy.in_time` give the same in
+  Python, the study metric `finish_by` compares variants and `diff` compares two
+  runs. See [the deadline](docs/time_runs.md#ask-whether-the-work-ends-in-time).
+- **Schedule of the work**. The answer of a time question has a table of what was
+  under way on which targets, from when to when, and what it waited for, with the
+  work of campaigns and of their way back. A long table keeps its two ends and
+  counts the rest. `netlab inspect --timeline` prints all of it.
+- **Time of a loss**. Below the lost volume the text says how long traffic was lost.
+  If the run recorded its delivery, it also gives the greatest rate.
+- **`netlab diff` of two run records**, such as two rows of one study.
 - **A gate reads the demand of its time**. If demand changes with time, each
   check of a `gate` places the demand of the forecast's instant. For example, work
   that would lose traffic by day waits for the night. A state is solved again only
@@ -107,6 +119,15 @@
 
 ### Changed
 
+- **Long times in text**. A time of ten minutes or more reads `3 d 1 h 30 min` and
+  not `264600 s`. `--json` keeps numbers in the unit of the model.
+- **Name of the stability reading**. Tables call `time_metrics.largest_convergence`
+  `latest start of stable forwarding`. With work in the run it is usually the end of
+  the last task and says nothing about how fast routes converge.
+- **Metrics of one part need its name**. If a question has several campaigns, set
+  fields, maintenance plans or health policies, `netlab check` and `netlab run`
+  refuse a study that measures one of them without naming it. Its table had a row
+  of `none` for each reading.
 - **No availability for drawn demand**. `BAC`, `BW@X` and the reliable rates of
   `cost_power` divide by the healthy delivery at the mean demand. A draw that asks
   for less counted as a loss, so these readings are now not established and say why.
@@ -152,6 +173,9 @@
 
 ### Fixed
 
+- **Place of a missing field in a study**. A refusal about a field that a record
+  does not have named `<records#1>` in place of the file, line and column.
+- **`netlab diff` of a file** failed with `[Errno 20] Not a directory`.
 - **Healthy case with a cause that changes nothing**. A cut of an empty duct
   leaves the network whole, and its case merges with the healthy one. Then
   `alpha_star`, `delivered`, `bac` and `cost_power` were `not established`, a

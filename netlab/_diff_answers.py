@@ -23,7 +23,7 @@ from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_tex
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability
-from .metrics.work import health_metrics, maintenance_metrics
+from .metrics.work import finish_metrics, health_metrics, maintenance_metrics
 from .results import Case, Run, TimeRun, TimeStudy, _takes_nothing
 from .views import _exact, case_view, json_value
 
@@ -398,7 +398,12 @@ def _work_readings(study: TimeStudy) -> Object:
     if first is None:
         return {}
     policies = dict.fromkeys(group.policy for group in first.health or ())
-    found = [
+    found: list[tuple[str, str, Any]] = [
+        *(
+            [("finish_by", "share of runs", finish_metrics(study))]
+            if first.finish is not None
+            else []
+        ),
         *(
             (f"plan {p.plan}", "tasks", maintenance_metrics(study, p.plan))
             for p in first.plans or ()

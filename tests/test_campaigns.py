@@ -173,12 +173,15 @@ def test_the_text_and_the_fields_of_a_closed_campaign_agree(closed):
     view = campaigns_view(closed)
     lines = list(work_lines(closed, work_view(closed), None, view))
     assert lines == [
-        "sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets, from 3600 s), "
+        "sw: closed at 2 h, 1 of 1 stages began (0 s), sick 1 h (at most 1 of 2 targets, from 1 h), "
         "1 of 2 targets affected: A",
-        "attrs.version: at most 1 value at once, 12000 s; "
-        "40 on at most 2 of 2, 4800 s; 41 on at most 2 of 2, 7200 s",
-        "reload: 2 done, ended at 3600 s",
-        "urgent: 2 done, ended at 10800 s",
+        "attrs.version: at most 1 value at once, 3 h 20 min; "
+        "40 on at most 2 of 2, 1 h 20 min; 41 on at most 2 of 2, 2 h",
+        "reload: 2 done, ended at 1 h",
+        "urgent: 2 done, ended at 3 h",
+        "  work    on    from  to   sets",
+        "  reload  A, B  0 s   1 h  attrs.version=41",
+        "  urgent  A, B  2 h   3 h  attrs.version=40",
     ]
     (course,), (field,) = view["campaigns"], view["values"]
     assert (course["outcome"], course["end"]["exact"]) == ("closed", "7200/1")
@@ -260,11 +263,14 @@ def test_work_that_a_failure_interrupts_starts_again():
     ]
     assert [c.value for c in run.values[0].steps[1].counts] == [None, Fraction(41, 10)]
     assert list(work_lines(run, work_view(run), None, campaigns_view(run))) == [
-        "sw: running, 2 of 3 stages began, sick 30 s (at most 2 of 4 targets, from 30 s), "
+        "sw: running, 2 of 3 stages began (0 s, 60 s), sick 30 s (at most 2 of 4 targets, from 30 s), "
         "3 of 8 targets affected: A, C, B, displaced 5 s",
         "attrs.v: at most 2 values at once, 50 s; "
         "not written on at most 2 of 2, 90 s; 4.1 on at most 1 of 2, 50 s",
         "os: 1 done, 1 not finished, 1 interrupted",
+        "  work  on  from  to                              sets        waited for",
+        "  os    B   0 s   20 s  interrupted by a failure  attrs.v=41",
+        "  os    B   60 s  90 s  not finished              attrs.v=41  campaign sw 40 s",
         "os waited for campaign sw: 40 s in 1 task",
     ]
 
@@ -559,7 +565,7 @@ def test_the_most_unhealthy_targets_come_with_their_own_total():
     run = _run(100, 2, 2, campaigns=[course], events=events)
     (row,) = campaigns_view(run)["campaigns"]
     assert row["text"] == (
-        "sw: running, 2 of 2 stages began, "
+        "sw: running, 2 of 2 stages began (0 s, 30 s), "
         "sick 60 s (at most 2 of 2 targets, from 50 s), "
         "2 of 2 targets affected: A, B"
     )
@@ -751,7 +757,7 @@ def test_the_documented_release_reads_as_written():
     _, result, _ = _release()
     text = (RELEASE.parents[3] / "docs/time_runs.md").read_text()
     lines = summary_view(result)["questions"][0]["text"]
-    assert len(lines) == 8
+    assert len(lines) == 14
     assert all(f"  {line}\n" in text for line in lines)
 
 

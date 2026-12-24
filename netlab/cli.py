@@ -1034,7 +1034,9 @@ def _parser() -> _Parser:
     )
 
     difference = command(
-        "diff", _cmd_diff, "Compare answers in two saved run directories"
+        "diff",
+        _cmd_diff,
+        "Compare answers in two folders of results or in two run records",
     )
     difference.add_argument("before", type=Path, metavar="BEFORE")
     difference.add_argument("after", type=Path, metavar="AFTER")

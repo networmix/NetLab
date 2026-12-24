@@ -18,6 +18,7 @@ netlab run tests/data/models/timed_outage.yaml --question timed --output-dir bui
 ```text
 timed_outage
   timed  lost 4 Gb, stable from 3 s
+         lost for 2 s
   build/time/timed_outage.run.json
 ```
 
@@ -102,6 +103,8 @@ time studies.
 Loss is the total volume over the horizon. A model in Gb/s has Gb with seconds as
 its unit of time and Mb with milliseconds.
 Numbers are exact, or start with `about` when they need more than 12 digits.
+A time of ten minutes or more is in days, hours, minutes and seconds, such as
+`3 d 1 h 30 min`. With `--json` every time is a number in the unit of the model.
 
 | Line | Meaning |
 | --- | --- |
@@ -118,6 +121,16 @@ A control run does not count. If any run stopped early, the worst is not
 known. The line then says how many are incomplete and describes the first.
 The command prints no average. `TimeStudy.weighted_loss` has it.
 
+The next line says how long traffic was lost:
+
+| Line | Meaning |
+| --- | --- |
+| `lost for 50 ms, at most 5 Gb/s` | The run recorded its delivery, as with `--loads`. The time is that in which any demand lost traffic, and the rate is the greatest of all demands together. |
+| `lost for 2 s` | Only one demand lost traffic. Without the delivery the answer has no rate. |
+| `2 demands lost traffic, gold the longest: 15 s` | The answer has the time of each demand, but not which of the losses coincide. `--loads` gives the time and the rate for all of them. |
+
+`TimeRun.short_time` has the time of each demand.
+
 ## See where traffic was lost
 
 Add `--loads` to record the delivery of every demand and the traffic of every
@@ -132,6 +145,7 @@ netlab run tests/data/models/timed_loads.yaml --question timed --loads \
 ```text
 timed_loads
   timed  lost 250 Mb, stable from 50 ms
+         lost for 50 ms, at most 5 Gb/s
          out B-D from B to D: 250 Mb, down, priority 0
   build/time/timed_loads.run.json
 ```
@@ -280,11 +294,17 @@ netlab run tests/data/models/rollout.yaml --question nights --output-dir build/t
 
 ```text
 rollout
-  nights  lost 3600 Gb, stable from 87600 s
-          os: 4 done, ended at 87600 s
-          os waited for windows: 81000 s in 1 task
-          os waited for max_unavailable nodes of spines: 9000 s in 3 tasks
-          silent on S[3]: unhealthy 3600 s (min_passing 0 of 1), drained 3600 s, waited 540 s
+  nights  lost 3600 Gb, stable from 1 d 20 min
+          lost for 10 min
+          os: 4 done, ended at 1 d 20 min
+            work  on    from    to          waited for
+            os    S[1]  0 s     20 min
+            os    S[2]  20 min  40 min      max_unavailable nodes of spines 20 min
+            os    S[3]  40 min  1 h         max_unavailable nodes of spines 40 min
+            os    S[4]  1 d     1 d 20 min  windows 22 h 30 min, max_unavailable nodes of spines 1 h 30 min
+          os waited for windows: 22 h 30 min in 1 task
+          os waited for max_unavailable nodes of spines: 2 h 30 min in 3 tasks
+          silent on S[3]: unhealthy 1 h (min_passing 0 of 1), drained 1 h, waited 540 s
   build/time/rollout.run.json
 ```
 
@@ -299,6 +319,14 @@ rollout
 - The tasks wait 1200 s, 2400 s and 5400 s for the limit. The run records a new
   reason when it reads a change, here the repair at 5400 s. `S[4]` waits for the
   window for the other 81000 s.
+
+The table has a row for each time that work was under way, in the order of its
+start, with the work of campaigns and of their way back. Targets of one plan that
+worked over the same time after the same waits share a row. A row also says if the
+work was interrupted by a failure, sent back to wait, not finished or never
+started. A summary shows the first eight rows and the last four of a longer table
+and counts the rest. `netlab inspect RUN --question nights --timeline 0 0` prints
+all of them. In Python they are `TaskWork.visits`.
 
 A summary shows the run with the greatest loss. A run in which nothing decides
 between two equal starts has the status `disputed` and names both.
@@ -330,6 +358,28 @@ limits 0 5400
 windows 5400 86400
 ```
 
+## Ask whether the work ends in time
+
+`finish_by` in a question is the time by which all its work must be over. The
+answer says whether it was, and by how much. The work on the four spines above ends
+at 87600 s:
+
+| Field | Line of the answer |
+| --- | --- |
+| `finish_by: 90000` | `finish_by 1 d 1 h: met, work ended 40 min before` |
+| `finish_by: 87000` | `finish_by 1 d 10 min: missed, work ended 10 min late` |
+
+A run meets the deadline if every task is over by then and every campaign has
+finished or was displaced by a later one. A campaign that was closed did not meet
+it, even if all its tasks are over. Work that was not over when the run ended has
+missed it by an unknown time. A run that stopped before the deadline does not say
+whether it was met. With several draws or failures the line gives the share of the
+runs, for example `met in 75.0% of runs, at most 2 h late`.
+
+In Python, `TimeRun.finish` has the `status` of one run, the `end` of its work and
+how `late` it was, and `TimeStudy.in_time` the share. The study metric
+[`finish_by`](studies.md#what-a-report-can-read) compares variants.
+
 ## Follow a release in stages
 
 A campaign gives a field of its targets a new value, one stage after another. In
@@ -345,10 +395,16 @@ netlab run tests/data/models/release.yaml --question timed --output-dir build/ti
 ```text
 release
   timed  lost 40 Gb, stable from 150 s
-         release: closed at 140 s, 2 of 2 stages began, sick 40 s (at most 1 of 4 targets, from 100 s), 1 of 4 targets affected: R[2]
+         lost for 10 s
+         release: closed at 140 s, 2 of 2 stages began (0 s, 80 s), sick 40 s (at most 1 of 4 targets, from 100 s), 1 of 4 targets affected: R[2]
          attrs.version: at most 2 values at once, 130 s; 40 on at most 4 of 4, 200 s; 41 on at most 2 of 4, 130 s
          install: 2 done, ended at 100 s
          undo: 2 done, ended at 150 s
+           work     on          from   to                       sets              waited for
+           install  R[1]        0 s    20 s                     attrs.version=41
+           install  R[2]        80 s   100 s                    attrs.version=41
+           undo     R[1], R[2]  140 s  150 s                    attrs.version=40
+           install  R[3], R[4]                no longer needed                    campaign release 40 s, max_parallel of install 20 s
          install waited for campaign release: 80 s in 2 tasks
          install waited for max_parallel of install: 40 s in 2 tasks
          watch on R[2]: unhealthy 50 s (min_up 0 of 1)
@@ -432,6 +488,7 @@ netlab run tests/data/models/bgp_fabric.yaml --loads --output-dir build/time
 ```text
 bgp_fabric
   timed  lost 1560 Mb, stable from 52 ms
+         lost for 52 ms, at most 30 Gb/s
          out up from spine[1] to leaf[65001]: 1350 Mb, down, priority 0
          in up from leaf[65002] to spine[1]: 210 Mb, no_route, priority 0
   build/time/bgp_fabric.run.json
@@ -469,6 +526,7 @@ netlab run tests/data/models/backbone_tunnels.yaml --loads --output-dir build/ti
 ```text
 backbone_tunnels
   timed  lost 621800 Mb, stable from 31050 ms
+         lost for 31050 ms, at most 30 Gb/s
          gold: lost 621000 Mb
          x1: lost 800 Mb
          controller: period 30000 ms, first read 30000 ms (controller_phase: worst)

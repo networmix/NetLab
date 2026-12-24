@@ -119,7 +119,8 @@ comparison as a one-entry `baseline` mapping. The settings expose its axis
 and value separately. Supply `bw_levels` only when selecting `bac` or
 `draw_losses`, `campaign` or `campaign_field` only when selecting `campaigns`,
 `maintenance_plan` only with `maintenance` and `health_policy` only with
-`health`.
+`health`. If the question has several of these parts, name the one to measure.
+`netlab check` refuses a study that does not.
 
 Generated pairs require an explicit `shared_through`. Write
 `shared_through: start` for a common starting model when the first step

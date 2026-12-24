@@ -119,12 +119,18 @@ def test_summary_and_timeline_say_the_same(nights):
     # Waits for the limit: 1200 + 2400 + 5400. S[4] waits for the window from 5400.
     question = _question(nights, {})
     assert question["text"] == [
-        "lost 3600 Gb, stable from 87600 s",
-        "os: 4 done, ended at 87600 s",
-        "os waited for windows: 81000 s in 1 task",
-        "os waited for max_unavailable nodes of spines: 9000 s in 3 tasks",
-        "silent on S[3]: unhealthy 3600 s (min_passing 0 of 1), drained 3600 s, "
-        "waited 540 s",
+        "lost 3600 Gb, stable from 1 d 20 min",
+        "lost for 10 min",
+        "os: 4 done, ended at 1 d 20 min",
+        "  work  on    from    to          waited for",
+        "  os    S[1]  0 s     20 min",
+        "  os    S[2]  20 min  40 min      max_unavailable nodes of spines 20 min",
+        "  os    S[3]  40 min  1 h         max_unavailable nodes of spines 40 min",
+        "  os    S[4]  1 d     1 d 20 min  windows 22 h 30 min, "
+        "max_unavailable nodes of spines 1 h 30 min",
+        "os waited for windows: 22 h 30 min in 1 task",
+        "os waited for max_unavailable nodes of spines: 2 h 30 min in 3 tasks",
+        "silent on S[3]: unhealthy 1 h (min_passing 0 of 1), drained 1 h, waited 540 s",
     ]
     assert question["health"]["unhealthy"]["exact"] == "3600/1"
     assert question["health"]["group_count"] == 4

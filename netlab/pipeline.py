@@ -161,8 +161,12 @@ def _restore_places(
     for issue in issues:
         for place in issue.get("places", ()):
             if place["source"] == "<records#1>":
-                if (match := authored.get(repr(place["key_path"]))) is not None:
+                path = place["key_path"]
+                if (match := authored.get(repr(path))) is not None:
                     place.update(match)
+                elif path and (match := authored.get(repr(path[:-1]))) is not None:
+                    # No step changed the record, so its source lacks the field.
+                    place.update({**match, "key_path": path})
                 elif generated:
                     place.update(line=0, column=0)
 

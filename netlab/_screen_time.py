@@ -18,6 +18,7 @@ from ._view_summary import _element_text, tunnel_texts
 from ._view_work import (
     affected_count,
     dispute_text,
+    finish_line,
     member_text,
     names_text,
     reading_text,
@@ -643,6 +644,8 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
         events.append(
             dict(kind=event["kind"], instant=json_value(event["instant"]), text=text)
         )
+    if (finish := run.finish) is not None:
+        details.append(finish_line(finish))
     if (stable := run.convergence) is not None:
         details.append(f"Certified stable from {instant_text(stable)}")
     if not run.complete:

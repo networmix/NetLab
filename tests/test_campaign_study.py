@@ -578,6 +578,35 @@ def test_a_campaign_name_needs_its_metric(records):
     assert "no campaign 'os', only sw" in reading["reason"]
 
 
+def _named(tmp_path, study, **changes):
+    """The report that ``check`` resolves for the documented release."""
+    file = tmp_path / "named.yaml"
+    model = _changed(**changes)
+    file.write_text(yaml.safe_dump({**model, "study": study}))
+    source = read_study_file(file, output_dir=tmp_path)
+    return source.report_for(source.preview(next(iter(source.jobs))))
+
+
+def test_check_refuses_a_metric_that_does_not_say_which_part(tmp_path):
+    study = {"vars": {"patience": [40, 20]}, "metrics": ["campaigns", "maintenance"]}
+    text = "maintenance plan, and question 'timed' has install, undo. Name one"
+    with pytest.raises(nm.Refused, match=text):
+        _named(tmp_path, study)
+    assert _named(tmp_path, {**study, "maintenance_plan": "undo"})
+    # A question with one campaign and one field needs no name for them.
+    assert _named(tmp_path, {**study, "metrics": ["campaigns"]})
+    two = {"campaigns__release__set": {"attrs.version": 41, "attrs.ring": 1}}
+    with pytest.raises(nm.Refused, match="campaign field.*Name one"):
+        _named(tmp_path, {**study, "metrics": ["campaigns"]}, **two)
+
+
+def test_check_refuses_to_measure_a_deadline_that_is_not_there(tmp_path):
+    study = {"vars": {"patience": [40, 20]}, "metrics": ["finish_by"]}
+    with pytest.raises(nm.Refused, match="'timed' has no finish_by"):
+        _named(tmp_path, study)
+    assert _named(tmp_path, study, questions__timed__finish_by=100)
+
+
 def test_the_order_of_the_fields_of_a_link_does_not_matter(tmp_path):
     job = _publish_release(tmp_path / "links", **LINKS, failures__defect__effect="down")
     record = json.loads(job.output.read_text())

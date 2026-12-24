@@ -14,11 +14,13 @@ from typing import Any, Never, cast
 from netlab_model import (
     Document,
     Index,
+    MissingInput,
     Model,
     Place,
     Refusal,
     Refused,
     State,
+    ask,
     bind_sections,
     build_model,
     model_document,
@@ -40,6 +42,7 @@ from .pipeline import (
 from .results import StaticSelection, TimeSelection
 from .run_record import _digest, _row_limit, _same_typed
 from .study import (
+    _NAMED,
     _PART_METRIC,
     _REQUIRED,
     _STUDY,
@@ -604,12 +607,14 @@ def _locate(doc: Document, job: ModelJob, issues) -> None:
                     for k in place["key_path"]
                 )
                 if place["source"] == "<records#1>":
-                    # Generated fields can be absent from the source. Never
-                    # turn a synthetic location into an unrelated ancestor.
                     try:
                         original = doc.place(*path)
                     except KeyError:
-                        continue
+                        # A step can write a field that the source does not have.
+                        # Without steps the record itself lacks it.
+                        if job.recipe:
+                            continue
+                        original = replace(_place(doc, path), key_path=path)
                 else:
                     original = _place(doc, path)
                 place.update(_plain(original))
@@ -730,7 +735,44 @@ def _resolve_report(
                     ("study", field),
                 )
             report[field] = choices[0]
+    _check_parts(doc, report, model)
     return cast(StudyReport, report)
+
+
+def _check_parts(doc: Document, report: Mapping, model: Model) -> None:
+    """Refuse a metric of one part of a question that has several and names none."""
+    chosen = [metric for metric in report["metrics"] if metric in _NAMED]
+    if not chosen:
+        return
+    question = report["loss_over_time"].removeprefix("/")
+    try:
+        time = ask(model, question).time
+    except (Refused, MissingInput):
+        return  # The run reports why the question itself has no answer.
+    assert time is not None
+    if "finish_by" in chosen and time.finish_by is None:
+        _fail(
+            doc,
+            f"Question {question!r} has no finish_by to measure against",
+            ("study", "metrics"),
+        )
+    parts = {
+        "campaign": [item.name for item in time.campaigns],
+        "campaign_field": [item.name for item in time.fields],
+        "maintenance_plan": [item.name for item in time.maintenance if item.tasks],
+        "health_policy": [item.name for item in time.health],
+    }
+    for metric in chosen:
+        for key in _NAMED[metric][2]:
+            names = list(dict.fromkeys(parts[key]))
+            if key not in report and len(names) > 1:
+                _fail(
+                    doc,
+                    f"Metric {metric} reads one {key.replace('_', ' ')}, and question "
+                    f"{question!r} has {', '.join(names)}. Name one in study, for "
+                    f"example {key}: {names[0]}",
+                    ("study", "metrics"),
+                )
 
 
 def read_study_file(

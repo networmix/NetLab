@@ -57,10 +57,13 @@ from .metrics.model import (
 from .metrics.path_stretch import STRETCH_REFERENCE
 from .metrics.time import TIME_METRICS_VERSION
 from .metrics.work import (
+    FINISH_FIELDS,
+    FINISH_METRICS_VERSION,
     HEALTH_FIELDS,
     HEALTH_METRICS_VERSION,
     MAINTENANCE_FIELDS,
     MAINTENANCE_METRICS_VERSION,
+    finish_metrics,
     health_metrics,
     maintenance_metrics,
 )
@@ -137,6 +140,7 @@ _REQUIRED = {
     "campaigns": ("loss_over_time",),
     "maintenance": ("loss_over_time",),
     "health": ("loss_over_time",),
+    "finish_by": ("loss_over_time",),
 }
 # The report field that names the study each question is read in.
 _STUDY = {
@@ -153,6 +157,7 @@ _NAMED: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] =
     "campaigns": (campaign_metrics, CAMPAIGN_FIELDS, ("campaign", "campaign_field")),
     "maintenance": (maintenance_metrics, MAINTENANCE_FIELDS, ("maintenance_plan",)),
     "health": (health_metrics, HEALTH_FIELDS, ("health_policy",)),
+    "finish_by": (finish_metrics, FINISH_FIELDS, ()),
 }
 _PART_METRIC = {key: metric for metric, (*_, keys) in _NAMED.items() for key in keys}
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
@@ -167,6 +172,7 @@ _VERSIONS = {
     "campaigns": CAMPAIGN_METRICS_VERSION,
     "maintenance": MAINTENANCE_METRICS_VERSION,
     "health": HEALTH_METRICS_VERSION,
+    "finish_by": FINISH_METRICS_VERSION,
 }
 
 
@@ -1238,6 +1244,8 @@ _DURATIONS = {
     "maintenance.mean_waited",
     "health.mean_unhealthy",
     "health.mean_drained",
+    "finish_by.mean_late",
+    "finish_by.most_late",
 }
 _ReadingUnits = tuple[str | None, str | None, Fraction | None]
 

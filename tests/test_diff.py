@@ -89,6 +89,33 @@ def test_diff_moved_reordered_partial_and_mixed_records(runs, capsys):
         netlab.diff(before, moved)
 
 
+def test_two_rows_of_one_study_are_compared_with_each_other(runs, capsys):
+    # The links carry 8 of 12 Gb/s in one row and 10 in the other.
+    before, _, _ = runs
+    small, large = sorted(before.glob("*.run.json"))[:2]
+    main(["diff", str(small), str(large)])
+    text = capsys.readouterr().out
+    assert '{"cap":8} → {"cap":10}' in text
+    (group,) = netlab.diff(small, large)["groups"]
+    (pair,) = group["pairs"]
+    assert not group["added"] and not group["removed"]
+    (answer,) = pair["answers"]
+    assert answer["metrics"]["healthy.delivered"]["delta"]["exact"] == "2/1"
+
+
+def test_diff_says_what_it_compares(runs, capsys):
+    before, _, _ = runs
+    record = next(before.glob("*.run.json"))
+    plan = next(before.glob("*.plan.json"))
+    for pair, reason in (
+        ((before, record), "Compare two folders of results or two"),
+        ((record, plan), "not a run record"),
+        ((plan, record), "not a run record"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            netlab.diff(*pair)
+
+
 def test_diff_stops_before_reading(tmp_path):
     stop = Event()
     stop.set()

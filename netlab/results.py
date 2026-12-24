@@ -55,6 +55,7 @@ if TYPE_CHECKING:
         FieldValues,
         GroupHealth,
         PlanWork,
+        RunFinish,
         TaskWork,
     )
     from .jobs import ModelJob
@@ -1412,6 +1413,7 @@ class TimeRun:
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
     _campaigns: Sequence[_Data] = field(default=(), repr=False)
     _set_fields: Sequence[_Data] = field(default=(), repr=False)
+    _finish_by: _Amount | None = field(default=None, repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1504,6 +1506,16 @@ class TimeRun:
                 )
         unit = (run["rate_unit"], run["time_unit"])
         return {name: Quantity(volume, unit) for name, volume in volumes.items()}
+
+    @property
+    def short_time(self) -> Mapping[str, Quantity]:
+        """How long each demand lost traffic in the covered period."""
+        run = self._row["run"]
+        return {
+            entry["demand"]: Quantity(Fraction(entry["duration"]), run["time_unit"])
+            for entry in self._row.get("downtime", ())
+            if entry["period"] == run["covered"]
+        }
 
     @property
     def controller(self) -> Mapping[str, Quantity | str] | None:
@@ -1600,6 +1612,16 @@ class TimeRun:
         return task_work(self._row, self._model)
 
     @property
+    def finish(self) -> RunFinish | None:
+        """Whether all work was over by the question's ``finish_by``.
+
+        None without a deadline.
+        """
+        from ._time_work import run_finish
+
+        return run_finish(self._row, self._finish_by)
+
+    @property
     def campaigns(self) -> tuple[CampaignCourse, ...] | None:
         """The stages of each campaign, when it was sick and how it ended.
 
@@ -1661,6 +1683,8 @@ class TimeStudy:
     largest_convergence: Quantity | None
     name: str | None = None
     _task: _Task | None = field(default=None, repr=False)
+    in_time: Fraction | None = None
+    """The share of runs that met ``finish_by``, or None without a deadline."""
 
     @property
     def task(self) -> _Task | None:
@@ -1678,7 +1702,11 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    stated = result.get("campaigns", ()), result.get("fields", ())
+    stated = (
+        result.get("campaigns", ()),
+        result.get("fields", ()),
+        result.get("finish_by"),
+    )
     runs = tuple(TimeRun(row, model, source, *stated) for row in study["runs"])
     if not runs:
         return TimeStudy(
@@ -1699,6 +1727,9 @@ def _time_study(
         else Quantity(Fraction(largest_convergence), time),
         name if all(run.study == name for run in runs) else None,
         task if all(run.task == task for run in runs) else None,
+        Fraction(study["finish"]["in_time"])
+        if study.get("finish", {}).get("in_time") is not None
+        else None,
     )
 
 

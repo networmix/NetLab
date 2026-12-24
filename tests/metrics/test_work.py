@@ -8,11 +8,13 @@ of the window, as B does from the start. Group A is unhealthy on [10, 50) and B 
 [30, 60). Automation drains A on [20, 50).
 """
 
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
-from netlab.metrics.work import health_metrics, maintenance_metrics
+from netlab._view_work import finish_view
+from netlab.metrics.work import finish_metrics, health_metrics, maintenance_metrics
 from netlab.results import Quantity, TimeRun, TimeStudy
 
 LIMIT = {"reason": {"kind": "limits"}}
@@ -83,12 +85,14 @@ HARD = {
 }
 
 
-def _study(*draws, covered=100):
+def _study(*draws, covered=100, finish_by=None):
     run = {"status": "deadline_exceeded", "covered": [0, covered], "horizon": 100}
     run |= {"time_unit": "s", "rate_unit": "Gb/s"}
     runs = tuple(
         TimeRun(
-            {"context": {"case": i}, "case": {"count": count}, "run": run, **row}, None
+            {"context": {"case": i}, "case": {"count": count}, "run": run, **row},
+            None,
+            _finish_by=finish_by,
         )
         for i, (count, row) in enumerate(draws)
     )
@@ -120,6 +124,30 @@ def test_the_mean_end_needs_work_that_ended_in_every_draw():
     found = maintenance_metrics(_study((3, CALM), (1, idle)))
     assert found.mean_end is None
     assert found.reasons == {"mean_end": "Case 1 had no work of swap"}
+
+
+def test_a_deadline_is_judged_over_every_draw():
+    # The work ends at 40 in three draws and at 60 in one.
+    late = {**CALM, "tasks": [_plan(2, 0, 60)]}
+    found = finish_metrics(_study((3, CALM), (1, late), finish_by=50))
+    assert (found.in_time, found.left) == (Fraction(3, 4), 0)
+    assert (found.mean_late, found.most_late) == (_s(Fraction(10, 4)), _s(10))
+    # Work that is left has no time, so the mean would favour the worse plan.
+    found = finish_metrics(_study((3, CALM), (1, HARD), finish_by=30))
+    assert (found.in_time, found.left) == (0, Fraction(1, 4))
+    assert (found.mean_late, found.most_late) == (None, None)
+    assert set(found.reasons.values()) == {"Case 1 left work"}
+
+
+def test_the_line_of_a_deadline_counts_the_runs():
+    late = {**CALM, "tasks": [_plan(2, 0, 60)]}
+    study = _study((2, CALM), (1, late), (1, HARD), finish_by=50)
+    # The recorded share is read, not derived.
+    study = replace(study, in_time=Fraction(1, 2))
+    assert finish_view(study)["text"] == (
+        "finish_by 50 s: met in 50.0% of runs, at most 10 s late, "
+        "the work was not over at the end in 1 of 3"
+    )
 
 
 def test_time_in_which_groups_overlap_counts_once():

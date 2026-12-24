@@ -125,6 +125,7 @@ netlab run tests/data/models/timed_loads.yaml --question timed \
 ```text
 timed_loads
   timed  lost 250 Mb, stable from 50 ms
+         lost for 50 ms
   build/cli/records/timed_loads.run.json
 ```
 
@@ -307,8 +308,15 @@ without failures. Shares also require the same traffic per demand and flow.
 Equal totals can hide a change of destination or a shift between demands.
 A maximum scale requires the same demand matrix and resolved search grid.
 
+Give it two run records to compare them with each other, for example two rows of
+one study:
+
+```sh
+netlab diff results/capacity-1/capacity-1.run.json results/capacity-1/capacity-3.run.json
+```
+
 `diff` reads the saved records and plans without opening the original inputs
-or solving again. Give it the two directories that contain the files directly.
+or solving again. Give it two directories that contain the files directly.
 It checks each plan's membership and receipts. Missing or substituted records,
 duplicate coordinates, links to records and conflicting revisions within a
 source stop the comparison. A study with declared metrics but no plan is

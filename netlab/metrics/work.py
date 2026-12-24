@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 MAINTENANCE_METRICS_VERSION = "1"
 HEALTH_METRICS_VERSION = "1"
+FINISH_METRICS_VERSION = "1"
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,24 @@ class HealthMetrics:
     mean_drained: Quantity
 
 
+@dataclass(frozen=True)
+class FinishMetrics:
+    """How the weighted runs of a study stood against ``finish_by``.
+
+    ``in_time`` is the share of runs whose work was over by then. ``left`` is the
+    share that left work or closed a campaign, so nothing says how late they are.
+    ``mean_late`` and ``most_late`` count a run in time as zero, and have a value
+    only if ``left`` is zero. ``reasons`` says why a reading is None.
+    """
+
+    in_time: Fraction
+    left: Fraction
+    mean_late: Quantity | None
+    most_late: Quantity | None
+    reasons: Mapping[str, str]
+
+
+FINISH_FIELDS = tuple(FinishMetrics.__annotations__)[:-1]
 MAINTENANCE_FIELDS = tuple(MaintenanceMetrics.__annotations__)[:-1]
 HEALTH_FIELDS = tuple(HealthMetrics.__annotations__)
 
@@ -87,6 +106,38 @@ def maintenance_metrics(
         mean_interrupted=mean(interrupted),
         mean_end=None if reasons else Quantity(mean(ends), unit),
         mean_waited=Quantity(mean(waited), unit),
+        reasons=reasons,
+    )
+
+
+def finish_metrics(study: TimeStudy) -> FinishMetrics:
+    """Reduce the runs of a study to how they met the question's ``finish_by``.
+
+    Every weighted run must cover its whole window.
+    """
+    runs, mean = weighted_runs(study)
+    found = [finish for run in runs if (finish := run.finish) is not None]
+    if not found:
+        raise ValueError("The question has no finish_by")
+    late = [item.late for item in found if item.late is not None]
+    reasons: dict[str, str] = {}
+    average = most = None
+    if len(late) == len(runs):
+        average = Quantity(mean(item.amount for item in late), runs[0].time_unit)
+        most = max(late, key=lambda item: item.amount)
+    else:
+        case, item = next(
+            (r.index, f) for r, f in zip(runs, found, strict=True) if f.late is None
+        )
+        state = "closed a campaign" if item.status == "closed" else "left work"
+        reasons.update(
+            dict.fromkeys(("mean_late", "most_late"), f"Case {case} {state}")
+        )
+    return FinishMetrics(
+        in_time=mean(item.status == "in_time" for item in found),
+        left=mean(item.end is None for item in found),
+        mean_late=average,
+        most_late=most,
         reasons=reasons,
     )
 

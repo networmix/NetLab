@@ -102,6 +102,24 @@ def _number(value: Fraction) -> str:
     return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
 
 
+def _time_text(amount: Fraction, unit: str) -> str:
+    """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
+    seconds = amount / (1000 if unit == "ms" else 1)
+    if seconds < 600:
+        return f"{_number(amount)} {unit}"
+    parts = []
+    for name, size in (("d", 86400), ("h", 3600), ("min", 60)):
+        count, seconds = divmod(seconds, size)
+        if count:
+            parts.append(f"{count} {name}")
+    if seconds:
+        rest = _number(seconds)
+        if rest.startswith("about "):
+            parts.insert(0, "about")
+        parts.append(f"{rest.removeprefix('about ')} s")
+    return " ".join(parts)
+
+
 def _exact(amount: Fraction, unit: str | tuple[str, str] | None = None) -> dict:
     try:
         approx = float(amount)
@@ -2743,7 +2761,7 @@ def _paired_metric(baseline: _PairedReading, variant: _PairedReading) -> dict:
 
 
 def _horizon_text(horizon: Quantity) -> str:
-    return f"{horizon.amount} {horizon.unit}"
+    return _time_text(horizon.amount, str(horizon.unit))
 
 
 # A rate over a time in milliseconds is a volume in the next smaller unit.
@@ -2869,7 +2887,7 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
         }
     elif metric == "time_metrics":
         value = _items(value, "worst_loss", "weighted_loss", "largest_convergence")
-    elif metric in ("campaigns", "maintenance", "health"):
+    elif metric in ("campaigns", "maintenance", "health", "finish_by"):
         value = json_value(value)
     elif metric == "latency_stretch":
         fields = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")

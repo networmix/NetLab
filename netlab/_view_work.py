@@ -8,19 +8,22 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._time_work import covered_time, total, unhealthy_time
-from .views import _exact, _fields, _number, _time_reason, json_value
+from .views import _exact, _fields, _number, _time_reason, _time_text, json_value
 
 if TYPE_CHECKING:
     from ._time_work import (
         CampaignCourse,
         FieldValues,
         PhaseSpan,
+        RunFinish,
         TaskWork,
         WorkWait,
     )
-    from .results import Quantity, TimeRun
+    from .results import Quantity, TimeRun, TimeStudy
 
 _ROWS = 5
+_FIRST, _LAST = 8, 4
+"""The rows of a schedule that a summary keeps at each end."""
 """The most groups and wait reasons of a summary."""
 
 
@@ -98,7 +101,7 @@ def reading_text(reason: Mapping[str, Any]) -> str:
 
 
 def _duration(amount: Quantity) -> str:
-    return f"{_number(amount.amount)} {amount.unit}"
+    return _time_text(amount.amount, str(amount.unit))
 
 
 def _phases(spans: Iterable[PhaseSpan]) -> list[dict]:
@@ -229,11 +232,166 @@ def _held(tasks: Iterable[TaskWork], unit: str) -> list[dict]:
             "reason": reason,
             "time": _exact(time, unit),
             "tasks": members[plan, reason],
-            "text": f"{plan} waited for {reason}: {_number(time)} {unit} "
+            "text": f"{plan} waited for {reason}: {_time_text(time, unit)} "
             f"in {members[plan, reason]} task{'s'[: members[plan, reason] != 1]}",
         }
         for (plan, reason), time in rows
     ]
+
+
+_OUTCOMES = {
+    "interrupted": "interrupted by a failure",
+    "returned": "sent back to wait",
+    "not_finished": "not finished",
+    "not_started": "not started",
+    "withdrawn": "no longer needed",
+}
+
+
+def _held_text(waits: Iterable[WorkWait], unit: str) -> str:
+    """What one piece of work waited for, longest first."""
+    times: dict[str, Fraction] = {}
+    for wait in waits:
+        start, stop = (end.amount for end in wait.interval)
+        reason = reason_text(wait.reason)
+        times[reason] = times.get(reason, Fraction(0)) + stop - start
+    return ", ".join(
+        f"{reason} {_time_text(time, unit)}"
+        for reason, time in sorted(times.items(), key=lambda item: -item[1])
+    )
+
+
+def schedule_view(run: TimeRun) -> list[dict]:
+    """Each time that work was under way, in the order of its start.
+
+    The targets of one plan that worked over the same interval, with the same
+    values and the same waits, share a row. Work that never began comes last.
+    """
+    found: dict[tuple, dict] = {}
+    for task in run.tasks or ():
+        for visit in task.visits:
+            start, stop = visit.interval or (None, None)
+            values = visit.values or {}
+            sets = ", ".join(f"{k}={value_text(v)}" for k, v in values.items())
+            waited = _held_text(visit.waits, run.time_unit)
+            key = task.plan, start, stop, visit.outcome, sets, waited
+            row = found.setdefault(
+                key,
+                {
+                    "plan": task.plan,
+                    "targets": [],
+                    "start": json_value(start),
+                    "end": json_value(stop),
+                    "outcome": visit.outcome,
+                    "set": {k: _value_form(v) for k, v in values.items()},
+                    "waits": _waits(visit.waits, run),
+                    "cells": [
+                        task.plan,
+                        "",
+                        "" if start is None else _duration(start),
+                        "" if stop is None else _duration(stop),
+                        _OUTCOMES.get(visit.outcome, ""),
+                        sets,
+                        waited,
+                    ],
+                },
+            )
+            row["targets"].append((task.kind, task.target))
+    rows = sorted(
+        found.items(),
+        key=lambda item: (item[0][1] is None, item[0][1].amount if item[0][1] else 0),
+    )
+    for _, row in rows:
+        row["cells"][1] = targets_text(row["targets"])
+        row["targets"] = json_value(row["targets"])
+    return [row for _, row in rows]
+
+
+_COLUMNS = ("work", "on", "from", "to", "", "sets", "waited for")
+
+
+def schedule_lines(rows: Sequence[Mapping], *, whole: bool = False) -> Iterator[str]:
+    """Write the rows of a schedule as a table, or its two ends if it is long."""
+    from ._view_summary import _table
+
+    if all(row["start"] is None for row in rows):
+        return  # The counts of the plan and the waits say as much.
+    cut = 0 if whole else len(rows) - _FIRST - _LAST
+    shown = [*rows[:_FIRST], *rows[-_LAST:]] if cut > 0 else rows
+    table = [list(_COLUMNS), *(row["cells"] for row in shown)]
+    kept = [i for i in range(len(_COLUMNS)) if any(row[i] for row in table[1:])]
+    lines = _table([[row[i] for i in kept] for row in table])
+    for index, line in enumerate(lines):
+        if cut > 0 and index == _FIRST + 1:
+            hidden = rows[_FIRST:-_LAST]
+            tasks = sum(len(row["targets"]) for row in hidden)
+            yield (
+                f"  {cut} more row{'s'[: cut != 1]} not shown, "
+                f"with {tasks} task{'s'[: tasks != 1]}"
+            )
+        yield line
+
+
+def finish_text(finish: RunFinish) -> str:
+    """Say whether one run met its deadline, and by how much."""
+    if finish.status == "stopped":
+        return "not known, the run stopped before it"
+    if finish.status == "closed":
+        return "missed, a campaign was closed"
+    if finish.end is None:
+        return "missed, the work was not over when the run ended"
+    unit = str(finish.end.unit)
+    apart = finish.finish_by.amount - finish.end.amount
+    if finish.status == "late":
+        return f"missed, work ended {_time_text(-apart, unit)} late"
+    if not apart:
+        return "met, work ended just then"
+    return f"met, work ended {_time_text(apart, unit)} before"
+
+
+def finish_line(finish: RunFinish) -> str:
+    """The deadline of one run and how it stood against it."""
+    return f"finish_by {_duration(finish.finish_by)}: {finish_text(finish)}"
+
+
+def finish_view(study: TimeStudy) -> dict | None:
+    """In what share of its runs a study met ``finish_by``, or None without one."""
+    from ._view_summary import _percents
+
+    runs = [run for run in study.runs if run.weight]
+    found = [finish for run in runs if (finish := run.finish) is not None]
+    if not found or study.in_time is None:
+        return None
+    counts = {
+        name: sum(finish.status == name for finish in found)
+        for name in ("in_time", "late", "unfinished", "closed", "stopped")
+    }
+    latest = max(
+        (f.late for f in found if f.late is not None),
+        key=lambda late: late.amount,
+        default=None,
+    )
+    if len(found) == 1:
+        text = finish_text(found[0])
+    else:
+        text = f"met in {_percents([study.in_time])[0]} of runs"
+        if counts["late"]:
+            assert latest is not None
+            text += f", at most {_duration(latest)} late"
+        for name, what in (
+            ("unfinished", "the work was not over at the end"),
+            ("closed", "a campaign was closed"),
+            ("stopped", "the run stopped before it"),
+        ):
+            if counts[name]:
+                text += f", {what} in {counts[name]} of {len(found)}"
+    return {
+        "finish_by": json_value(found[0].finish_by),
+        "in_time": _exact(study.in_time),
+        "runs": counts,
+        "most_late": json_value(latest),
+        "text": f"finish_by {_duration(found[0].finish_by)}: {text}",
+    }
 
 
 def work_view(run: TimeRun) -> dict | None:
@@ -262,7 +420,12 @@ def work_view(run: TimeRun) -> dict | None:
             }
         )
     waits = _held(run.tasks or (), run.time_unit)
-    return {"plans": plans, "waits": waits[:_ROWS], "waits_omitted": len(waits[_ROWS:])}
+    return {
+        "plans": plans,
+        "schedule": schedule_view(run),
+        "waits": waits[:_ROWS],
+        "waits_omitted": len(waits[_ROWS:]),
+    }
 
 
 def health_view(run: TimeRun) -> dict | None:
@@ -381,7 +544,7 @@ def _value_spread(field: FieldValues, unit: str) -> list[dict]:
             **entry,
             "time": _exact(entry["time"], unit),
             "text": f"{entry['text']} on at most {entry['most']} of "
-            f"{entry['targets']}, {_number(entry['time'])} {unit}",
+            f"{entry['targets']}, {_time_text(entry['time'], unit)}",
         }
         for entry in found.values()
     ]
@@ -390,6 +553,15 @@ def _value_spread(field: FieldValues, unit: str) -> list[dict]:
 def affected_count(course: CampaignCourse) -> int:
     """How many different targets were unhealthy with the values of the campaign."""
     return course.affected[-1][1] if course.affected else 0
+
+
+def _stages_text(course: CampaignCourse) -> str:
+    """How many stages began, and when the last few of them did."""
+    text = f"{len(course.stages)} of {course.stage_count} stages began"
+    times = [_duration(stage.start) for stage in course.stages]
+    if not times:
+        return text
+    return f"{text} ({', '.join(['…'] * (len(times) > 3) + times[-3:])})"
 
 
 def campaigns_view(run: TimeRun) -> dict | None:
@@ -407,7 +579,7 @@ def campaigns_view(run: TimeRun) -> dict | None:
         parts = [
             course.outcome.replace("_", " ")
             + ("" if course.end is None else f" at {_duration(course.end)}"),
-            f"{len(course.stages)} of {course.stage_count} stages began",
+            _stages_text(course),
             f"first finished at {_duration(first)}"
             if first is not None and first != course.end
             else "",
@@ -419,7 +591,7 @@ def campaigns_view(run: TimeRun) -> dict | None:
             f"{targets_text(course.affected_targets)}"
             if affected
             else "",
-            f"displaced {_number(displaced)} {unit}" if displaced else "",
+            f"displaced {_time_text(displaced, unit)}" if displaced else "",
         ]
         courses.append(
             {
@@ -465,14 +637,22 @@ def dispute_text(run: TimeRun) -> str | None:
     reason = run.reason
     if run.status != "disputed" or not isinstance(reason, Mapping):
         return None
-    instant = f"{_number(Fraction(reason['instant']))} {run.time_unit}"
+    instant = _time_text(Fraction(reason["instant"]), run.time_unit)
     return f"disputed at {instant}: {reason_text(reason)}"
 
 
 def work_lines(
-    run: TimeRun, work: dict | None, health: dict | None, campaigns: dict | None
+    run: TimeRun,
+    work: dict | None,
+    health: dict | None,
+    campaigns: dict | None,
+    *,
+    whole: bool = False,
 ) -> Iterator[str]:
-    """Write the campaign, work and health fields of a summary."""
+    """Write the campaign, work and health fields of a summary.
+
+    With ``whole`` the schedule has all its rows.
+    """
     if (dispute := dispute_text(run)) is not None:
         yield dispute
     for view, rows, omitted in (
@@ -485,5 +665,7 @@ def work_lines(
         if view is None:
             continue
         yield from (row["text"] for row in view[rows])
+        if rows == "plans":
+            yield from schedule_lines(view["schedule"], whole=whole)
         if omitted is not None and view[omitted]:
             yield f"{view[omitted]} more {rows} not shown"

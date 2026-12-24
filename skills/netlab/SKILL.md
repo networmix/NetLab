@@ -57,7 +57,8 @@ netlab --json build metro.yml --input metro.yaml --output-dir records
 ## Compare two saved runs
 
 Repeat `netlab run` without `--output-dir` after an edit and use the suggested
-`netlab diff BEFORE AFTER` command. Read `--json` for the edit paths, coordinate
+`netlab diff BEFORE AFTER` command. BEFORE and AFTER can also be two run records,
+such as two rows of one study. Read `--json` for the edit paths, coordinate
 pairs, unpaired rows and reasons for missing deltas. Check the healthy delivery
 behind BAC and the offered load behind loss shares. A changed failure population
 or a new draw can shift an answer even if the failure law looks the same.

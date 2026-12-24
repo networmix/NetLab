@@ -246,6 +246,33 @@ def _point(coordinates: Object) -> tuple:
     )
 
 
+def _record(path: Path, queue: TaskQueue, cancel: Event | None, staging: str) -> Object:
+    """Read one record as the only row of its source, whatever its coordinates."""
+    if not path.name.endswith(".run.json"):
+        raise ValueError(
+            f"{path}: not a run record. Compare two folders of results or two "
+            "*.run.json files"
+        )
+    info = path.parent.stat()
+    future = queue.submit(_read_row, path, None, (info.st_dev, info.st_ino), staging)
+    while cancel is not None and not future.done():
+        _check_comparison_cancelled(cancel)
+        cancel.wait(0.05)
+    row = future.result()
+    return {
+        Path(row["source"]["path"]).name: dict(
+            rows={(): row},
+            info=dict(
+                source=row["source"],
+                report=row["report"],
+                plan=None,
+                count=1,
+                unfinished=False,
+            ),
+        )
+    }
+
+
 def _folder(
     folder: Path, queue: TaskQueue, cancel: Event | None, staging: str
 ) -> Object:
@@ -490,16 +517,28 @@ def diff(
     processes: int = 1,
     cancel: Event | None = None,
 ) -> dict:
-    """Compare saved answers at matching coordinates, without consulting original inputs."""
+    """Compare saved answers, without consulting original inputs.
+
+    Two folders are compared at matching coordinates. Two records, also two rows of
+    one study, are compared with each other.
+    """
     if type(processes) is not int or processes < 1:
         raise ValueError("processes must be a positive integer")
     _check_comparison_cancelled(cancel)
+    first, second = (Path(side).resolve(strict=True) for side in (before, after))
+    if first.is_dir() != second.is_dir():
+        folder, file = (first, second) if first.is_dir() else (second, first)
+        raise ValueError(
+            f"{folder} is a folder and {file} is a file. Compare two folders of "
+            "results or two *.run.json files"
+        )
+    read = _folder if first.is_dir() else _record
     with (
         TemporaryDirectory(prefix="netlab-diff-") as staging,
         TaskQueue(processes) as queue,
     ):
-        left = _folder(Path(before).resolve(strict=True), queue, cancel, staging)
-        right = _folder(Path(after).resolve(strict=True), queue, cancel, staging)
+        left = read(first, queue, cancel, staging)
+        right = read(second, queue, cancel, staging)
     _check_comparison_cancelled(cancel)
     if len(left) == len(right) == 1:
         matches = [(next(iter(left)), next(iter(right)))]

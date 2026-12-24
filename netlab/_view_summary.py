@@ -13,7 +13,14 @@ from math import inf
 from typing import TYPE_CHECKING, Any
 
 from ._time_work import element_name
-from ._view_work import campaigns_view, health_view, work_lines, work_view
+from ._view_work import (
+    campaigns_view,
+    finish_line,
+    finish_view,
+    health_view,
+    work_lines,
+    work_view,
+)
 from .views import (
     _case_ref,
     _cause_preview,
@@ -32,6 +39,7 @@ from .views import (
     _reading,
     _telling_run,
     _time_ref,
+    _time_text,
     _unit_text,
     json_value,
 )
@@ -830,12 +838,62 @@ def loss_text(run: TimeRun) -> str:
     lost = f"lost {_number(run.lost.amount)} {_unit_text((run.rate_unit, time))}"
     text = lost if loses else "no loss"
     if not run.complete:
-        horizon = _number(run.horizon.amount)
-        return f"{text} by {_number(end)} of {horizon} {time}, then {run.status}"
+        horizon = _time_text(run.horizon.amount, time)
+        reached = _time_text(end, time)
+        if horizon == f"{_number(run.horizon.amount)} {time}":
+            reached = _number(end)
+        return f"{text} by {reached} of {horizon}, then {run.status}"
     if run.convergence is None:
-        return f"{text} by {_number(end)} {time}, no stable interval"
-    stable = f", stable from {_number(run.convergence.amount)} {time}"
+        return f"{text} by {_time_text(end, time)}, no stable interval"
+    stable = f", stable from {_time_text(run.convergence.amount, time)}"
     return text + (stable if loses else "")
+
+
+def loss_time(run: TimeRun) -> dict | None:
+    """How long traffic was lost, and the greatest rate at which it was.
+
+    The rate needs the recorded delivery. Without it several demands give only how
+    long one of them was short, since nothing says which shortages coincide.
+    """
+    if not _loss_state(run)["loses_traffic"]:
+        return None
+    unit = run.time_unit
+    if run.delivery is not None:
+        steps: dict[Fraction, Fraction] = {}
+        for row in run.delivery:
+            lost = sum((rate.amount for rate in row.loss.values()), Fraction(0))
+            if lost:
+                start, stop = (end.amount for end in row.interval)
+                steps[start] = steps.get(start, Fraction(0)) + lost
+                steps[stop] = steps.get(stop, Fraction(0)) - lost
+        time = rate = most = Fraction(0)
+        since = Fraction(0)
+        for at in sorted(steps):
+            time += at - since if rate else 0
+            rate, since = rate + steps[at], at
+            most = max(most, rate)
+        return {
+            "kind": "all",
+            "time": _exact(time, unit),
+            "most": _exact(most, run.rate_unit),
+            "text": f"lost for {_time_text(time, unit)}, "
+            f"at most {_number(most)} {run.rate_unit}",
+        }
+    short = {name: value for name, value in run.short_time.items() if value.amount}
+    if not short:
+        return None
+    name, longest = max(short.items(), key=lambda item: item[1].amount)
+    time_text = _time_text(longest.amount, unit)
+    if len(short) == 1:
+        text = f"lost for {time_text}"
+    else:
+        text = f"{len(short)} demands lost traffic, {name} the longest: {time_text}"
+    return {
+        "kind": "all" if len(short) == 1 else "longest_demand",
+        "time": _exact(longest.amount, unit),
+        "most": None,
+        "text": text,
+    }
 
 
 def _time_causes(run: TimeRun) -> list[str]:
@@ -871,7 +929,7 @@ def loss_places(run: TimeRun) -> Iterator[str]:
 
 
 def _instant_text(instant: Any) -> str:
-    return f"{_number(instant.amount)} {instant.unit}"
+    return _time_text(instant.amount, instant.unit)
 
 
 def _controller_text(clock: Mapping[str, Any]) -> str:
@@ -1028,6 +1086,12 @@ def _time(outcome: Outcome) -> dict:
     tunnels = tunnels_view(run)
     work, health = work_view(run), health_view(run)
     campaigns = campaigns_view(run)
+    lost_for = loss_time(run)
+    finishes = [
+        {"study": study.name, **view}
+        for study in studies
+        if (view := finish_view(study)) is not None
+    ]
     return {
         "shown": {
             "ref": _time_ref(outcome, run, *places[id(run)]),
@@ -1038,6 +1102,8 @@ def _time(outcome: Outcome) -> dict:
             "causes": causes,
             "causes_omitted": omitted,
         },
+        "loss_time": lost_for,
+        "finish": finishes,
         "tunnels": tunnels,
         "work": work,
         "health": health,
@@ -1053,6 +1119,12 @@ def _time(outcome: Outcome) -> dict:
         "incomplete_run_count": len(stopped),
         "text": [
             line,
+            *([lost_for["text"]] if lost_for else []),
+            *(
+                (f"{item['study']}: " if len(finishes) > 1 and item["study"] else "")
+                + item["text"]
+                for item in finishes
+            ),
             *work_lines(run, work, health, campaigns),
             *_tunnel_lines(tunnels),
             *loss_places(run),
@@ -1191,6 +1263,11 @@ _LABELS = {
     "health.mean_broken": "mean unhealthy groups",
     "health.mean_unhealthy": "mean time with an unhealthy group",
     "health.mean_drained": "mean time with a group drained by automation",
+    "finish_by.in_time": "share of runs that met finish_by",
+    "finish_by.left": "share of runs that left work or closed a campaign",
+    "finish_by.mean_late": "mean time after finish_by",
+    "finish_by.most_late": "most time after finish_by",
+    "time_metrics.largest_convergence": "latest start of stable forwarding",
 }
 
 
@@ -1227,6 +1304,8 @@ def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
     if metric.startswith(("bac.", "draw_losses.")) or metric in (
         "campaigns.finished",
         "campaigns.closed",
+        "finish_by.in_time",
+        "finish_by.left",
     ):
         return _shares(values, 4)
     return _in_order(values, 6 if metric == "delivered" else 4)
@@ -1382,6 +1461,24 @@ def _medians(
         if not item["count"]:
             item["text"] += f" (0 of {item['planned']})"
     return view
+
+
+def _write_times(item: dict) -> None:
+    """Write the medians of a time as in the answers, if one is long."""
+    cells = [
+        cell
+        for cell in item["variants"]
+        if cell["median"] is not None and cell["median"].get("unit") in ("s", "ms")
+    ]
+    if not cells:
+        return
+    unit = cells[0]["median"]["unit"]
+    texts = [_time_text(Fraction(cell["text"]), unit) for cell in cells]
+    if all(text == f"{c['text']} {unit}" for text, c in zip(texts, cells, strict=True)):
+        return
+    item["label"] = _metric_label(item["metric"], None)
+    for cell, text in zip(cells, texts, strict=True):
+        cell["text"] = text
 
 
 def _effect_texts(
@@ -1582,6 +1679,8 @@ def comparison_summary(
         for metric in scalars
     ]
     labels = {item["metric"]: item["label"] for item in metrics}
+    for item in metrics:
+        _write_times(item)
     claims = _claim_views(result, report, claim_pairs, values)
     for name, view in claims.items():
         view["text"] = _claim_text(name, view, labels[view["metric"]])
@@ -1898,19 +1997,21 @@ def case_lines(outcome: Outcome, offset: int) -> list[str]:
 
 
 def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[str]:
-    """Describe one time run: its loss, where it was lost and what failed."""
+    """Describe one time run: its loss, its work, and what failed."""
     run = outcome.time_studies[study_index].runs[run_index]
     draw = "" if run.occurrence is None else f" draw {run.occurrence}"
     label = _time_run_label(run)
+    texts = [loss_text(run)]
+    if (lost_for := loss_time(run)) is not None:
+        texts.append(lost_for["text"])
+    if (finish := run.finish) is not None:
+        texts.append(finish_line(finish))
+    views = work_view(run), health_view(run), campaigns_view(run)
+    texts.extend(work_lines(run, *views, whole=True))
+    texts.extend(_tunnel_lines(tunnels_view(run)))
+    texts.extend(loss_places(run))
     return [
         f"{outcome.name} case {run.index}{draw}{label}",
-        *(
-            f"  {text}"
-            for text in (
-                loss_text(run),
-                *_tunnel_lines(tunnels_view(run)),
-                *loss_places(run),
-            )
-        ),
+        *(f"  {text}" for text in texts),
         *(f"  {name}" for name in _time_causes(run) or ["no failure"]),
     ]

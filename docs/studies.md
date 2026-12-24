@@ -164,6 +164,7 @@ metrics can be read.
 | `campaigns` | `loss_over_time` question, `time_study` when the question has several studies, `campaign` when it has several campaigns, and `campaign_field` when they set several fields | How the runs of a study ended for one campaign, how many targets it affected, and how long its versions were mixed |
 | `maintenance` | `loss_over_time` question, `time_study` when the question has several studies, and `maintenance_plan` when it has several plans | What the work of one plan came to and how long it waited |
 | `health` | `loss_over_time` question, `time_study` when the question has several studies, and `health_policy` when it has several policies | How many groups broke one policy and for how long |
+| `finish_by` | `loss_over_time` question with `finish_by`, and `time_study` when the question has several studies | In what share of the runs the work [ended in time](time_runs.md#ask-whether-the-work-ends-in-time), and how late it was |
 
 Use the model's [question selectors](python.md#select-questions) in
 `ModelJob.names` and in the report. Leave the job's selection empty to run
@@ -252,6 +253,12 @@ every run must cover its whole window.
 | `mean_interrupted` | Mean number of times that a failure ended the work |
 | `mean_end` | Mean time at which the last task ended. It has a value only if every run had work of the plan and finished it |
 | `mean_waited` | Mean of the waits of all tasks added up: two tasks that wait together for 60 s give 120 s |
+
+| Reading of `finish_by` | Meaning |
+|---|---|
+| `in_time` | Share of runs whose work was over by the deadline |
+| `left` | Share of runs that left work or closed a campaign |
+| `mean_late`, `most_late` | Mean and largest time after the deadline, zero for a run in time. They have a value only if `left` is zero |
 
 | Reading of `health` | Meaning |
 |---|---|

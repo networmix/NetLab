@@ -6,6 +6,7 @@ import json
 from fractions import Fraction
 
 from ._view_summary import _rounded
+from .views import _time_text
 
 
 def _show(value) -> str:
@@ -17,6 +18,9 @@ def _quantity(value) -> str:
         unit = value["unit"]
         if isinstance(unit, list):
             unit = "·".join(unit)
+        amount = Fraction(value["exact"])
+        if unit in ("s", "ms") and abs(amount) >= (600000 if unit == "ms" else 600):
+            return ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
         return _rounded(Fraction(value["exact"]), 9) + (f" {unit}" if unit else "")
     return "unavailable"
 
@@ -35,8 +39,12 @@ def _edits(changes):
         yield f"{edit['change']} {path}  {_show(edit['before'])} → {_show(edit['after'])}"
 
 
+_NAMES = {"largest.convergence": "latest start of stable forwarding"}
+
+
 def _readings(metrics):
-    for name, item in metrics.items():
+    for key, item in metrics.items():
+        name = _NAMES.get(key, key)
         first, second = item["before"], item["after"]
         values = " → ".join(_quantity(v) for v in (first, second))
         delta = item["delta"]
@@ -55,7 +63,15 @@ def _source(info):
 
 
 _INVENTORY = ("forwarding links", "capex")
-_HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
+_HIGHLIGHTS = (
+    "scale",
+    "mean.lost",
+    "worst.lost",
+    "mean.loss",
+    "worst.loss",
+    "finish_by.in_time",
+    "finish_by.most_late",
+)
 _DRAW_READINGS = ("loss_probability", "lost_volume_ratio", "violation_rate")
 
 
@@ -214,7 +230,8 @@ def _lines(report):
         yield from _edits(group["changes"])
         for pair in group["pairs"]:
             left, right = pair["before"], pair["after"]
-            yield f"{left['row']} → {right['row']}  {_show(pair['coordinates'])}"
+            points = [_show(row["coordinates"]) for row in (left, right)]
+            yield f"{left['row']} → {right['row']}  {' → '.join(dict.fromkeys(points))}"
             for row in (left, right):
                 if row["status"] != "completed":
                     yield f"  {_details(row)}"
