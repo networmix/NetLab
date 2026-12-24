@@ -6,7 +6,7 @@ import json
 from fractions import Fraction
 
 from ._view_summary import _in_order
-from .views import _time_text
+from .views import _is_long, _time_text, _unit_text
 
 
 def _show(value) -> str:
@@ -23,8 +23,8 @@ def _quantities(*values) -> list[str]:
             return "unavailable"
         amount, written, unit = Fraction(value["exact"]), next(texts), value["unit"]
         if isinstance(unit, list):
-            unit = "·".join(unit)
-        if unit in ("s", "ms") and abs(amount) >= (600000 if unit == "ms" else 600):
+            unit = _unit_text(tuple(unit))
+        if unit in ("s", "ms") and _is_long(abs(amount), unit):
             return ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
         return written + (f" {unit}" if unit else "")
 

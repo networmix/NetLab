@@ -10,6 +10,7 @@ from threading import Event
 import pytest
 
 import netlab
+from netlab._diff_text import diff_text
 from netlab.cli import main
 
 CAPACITY = Path(__file__).parents[1] / "docs/examples/study/capacity.yaml"
@@ -164,13 +165,14 @@ questions:
     assert answers["most"]["scale"]["delta"] is not None
 
 
-def test_saved_scale_flow_time_and_refused_answer(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("time", "volume"), [("s", "Gb"), ("ms", "Mb")])
+def test_saved_scale_flow_time_and_refused_answer(tmp_path, monkeypatch, time, volume):
     pytest.importorskip("netlab_sim")
     monkeypatch.chdir(tmp_path)
     source = Path("test.yaml")
     timed = Path(__file__).parent / "data/models/timed_outage.yaml"
     model = (
-        timed.read_text()
+        timed.read_text().replace("time: s", f"time: {time}")
         + """  flow: {type: max_flow, source: A, destination: B, mode: pairwise}
   most: {type: max_scale, resolution: 0.01, demands: gold}
   broken: {type: placement}
@@ -186,12 +188,14 @@ def test_saved_scale_flow_time_and_refused_answer(tmp_path, monkeypatch):
         with pytest.raises(SystemExit) as exc:
             main(["run", str(source)])
         assert exc.value.code == 1
-    (group,) = netlab.diff("results/test-1", "results/test-2")["groups"]
+    report = netlab.diff("results/test-1", "results/test-2")
+    (group,) = report["groups"]
     (pair,) = group["pairs"]
     results = {a["question"]: a for a in pair["answers"]}
     assert "must state demands" in results["broken"]["before"]["reason"]
     assert results["broken"]["metrics"] == {}
     loss = results["timed"]["metrics"]["worst.loss"]
+    assert f"4 {volume} → 6 {volume}" in diff_text(report)
     assert loss["before"]["exact"] == "4/1"
     assert loss["after"]["exact"] == "6/1"
     assert loss["delta"] is None and "window" in loss["reason"]

@@ -201,6 +201,8 @@
 
 ### Fixed
 
+- The text of `diff` uses the same units for lost traffic as `inspect`.
+  For example, 4 Gb/s lost for 1 ms is shown as 4 Mb.
 - Study compares medians on the same points as the terminal. If a variant
   lacks a reading for a seed, that seed drops out of the column for the other
   variants too. The screen gives the numbers used and excluded. Draw counts
