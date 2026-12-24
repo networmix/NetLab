@@ -184,15 +184,20 @@ def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] 
     return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
 
 
-def _takes_nothing(case: _Data) -> bool:
-    """Whether nothing is down, drops traffic or lost a circuit in a static case.
+def _takes_nothing(study: _Data, index: int = 0) -> bool:
+    """Whether a static case has nothing down, dropping, drained or without a circuit.
 
     Causes do not tell. A failure of an element that carries nothing leaves the
     network whole, and its case merges with the healthy one. A replayed table can
-    come from a network with failures, and its case has no causes.
+    come from a network with failures or drains, and its case has no causes.
+    Drains of named work belong to the state of its study, which has a reference
+    of its own.
     """
-    down, drop = case["down"], case["drop"]
-    return not (any(down.values()) or any(drop.values()) or case["circuits"])
+    case = study["cases"][index]
+    if case["circuits"] or any(any(case[key].values()) for key in ("down", "drop")):
+        return False
+    drained = study["drained"].values()
+    return bool(study["state"]) or not any(any(kind.values()) for kind in drained)
 
 
 def _read_only(value: Any) -> Any:

@@ -46,7 +46,7 @@ def _cause(cause):
 
 def _case_key(case: Case | TimeRun) -> str:
     # A cause without an effect does not tell the healthy network from itself.
-    if isinstance(case, Case) and case.index == 0 and _takes_nothing(case._case):
+    if isinstance(case, Case) and case.index == 0 and _takes_nothing(case._study):
         return _key([])
     # Ordering of draws and failure declarations can change across publications.
     return _key(sorted(map(_cause, case.causes), key=_key))
@@ -185,7 +185,7 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
     for field in ("verdict", "healthy_reason", "unavailable", "complete"):
         if view.get(field) is not None:
             details[field] = view[field]
-    if cases[0].failure is None and cases[0].kind == "placement":
+    if view["healthy"] and cases[0].kind == "placement":
         for loss in ("lost_capacity", "lost_path"):
             metrics[f"healthy.{loss}"] = _exact(
                 _total(getattr(cases[0], loss)), cases[0].rate_unit

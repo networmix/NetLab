@@ -451,7 +451,7 @@ def _measurement(
         assert healthy is not None
         if healthy.failure is not None:
             raise ValueError(f"Healthy reference failed: {healthy.failure.message}")
-        if not _takes_nothing(healthy._case):
+        if not _takes_nothing(healthy._study, healthy.index):
             raise ValueError(
                 f"Question {outcome.name!r} has no answered healthy reference"
             )
@@ -737,7 +737,7 @@ def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
         return None
     cases = outcome._published_cases(index) if isinstance(index, int) else index
     healthy = cases[0]
-    if healthy.failure is not None or not _takes_nothing(healthy._case):
+    if healthy.failure is not None or not _takes_nothing(healthy._study, healthy.index):
         return None
 
     def total(rates: Mapping[Any, Quantity]) -> Quantity:

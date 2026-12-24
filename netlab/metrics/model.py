@@ -324,7 +324,7 @@ def _case_counts(study: dict) -> list[int]:
 def _healthy(study: dict) -> dict:
     """A study's healthy reference: its first case, which takes nothing down."""
     healthy = study["cases"][0]
-    if not _takes_nothing(healthy):
+    if not _takes_nothing(study):
         raise ValueError("Placement study has no healthy reference")
     return healthy
 
@@ -340,7 +340,7 @@ def _placement_availability(
     reference = cases[0]
     if reference.study is None:
         raise _UnavailableReading("Availability requires a named failure study")
-    if not _takes_nothing(reference._case):
+    if not _takes_nothing(reference._study, reference.index):
         raise ValueError("Placement study has no healthy reference")
     if reference.failure is not None:
         raise _UnavailableReading(

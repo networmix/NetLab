@@ -130,7 +130,7 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     case = next(
         (case for case in outcome.cases if case.index == 0 and not case.state), None
     )
-    if case is None or not _takes_nothing(case._case):
+    if case is None or not _takes_nothing(case._study):
         raise _UnavailableReading(f"question {outcome.name!r} has no healthy case")
     if case.failure is not None:
         raise _UnavailableReading(case.failure.message)

@@ -146,7 +146,14 @@ def _highlights(answer):
         if item["before"] != item["after"]
     ]
     changes.sort(key=lambda pair: _magnitude(pair[1]), reverse=True)
-    label = "mean loss" if answer["study"] else "healthy loss"
+    healthy = metrics.get("healthy.lost", {})
+    label = (
+        "mean loss"
+        if answer["study"]
+        else "healthy loss"
+        if healthy.get("before") and healthy.get("after")
+        else "loss"
+    )
     shown = changes if len(changes) <= 3 else changes[:1]
     for name, item in shown:
         (line,) = _readings({f"demand {name} {label}": item})

@@ -121,8 +121,31 @@ def _causes_text(names: Sequence[str], omitted: int) -> str:
 
 def _case_causes(case: Case, view: Mapping) -> str:
     """Name the causes of a case that its view lists."""
+    if not case.causes:
+        names = _state_names(case)
+        return _causes_text(names[:3], len(names[3:]))
     names = _cause_names(case.causes[: len(view["causes"])])
     return _causes_text(names, view["causes_omitted"])
+
+
+def _state_names(case: Case) -> list[str]:
+    """Name what a case has out of service when it records no causes.
+
+    A replayed table gives the state of its network and not what led to it.
+    """
+    states = [("down", case.down), ("drop", case.drop)]
+    if not case.state:
+        states += [(f"{kind} drain", held) for kind, held in case.drained.items()]
+    names = [
+        f"{_element_text(element)} {effect}"
+        for effect, held in states
+        for elements in held.values()
+        for element in elements
+    ]
+    return names + [
+        f"{_element_text(lost['link'])} {lost['down']} circuits down on {lost['carrier']}"
+        for lost in case.circuits
+    ]
 
 
 def _study_label(
@@ -248,7 +271,7 @@ def _placement_study(
     from .results import _takes_nothing
 
     reference, *_ = judged = study.judged_cases
-    healthy_state = _takes_nothing(reference._case)
+    healthy_state = _takes_nothing(reference._study, reference.index)
     view: dict = {
         **_fields(study, "name", "state"),
         "iterations": _integer(study.iterations),
@@ -1505,7 +1528,12 @@ def case_lines(outcome: Outcome, offset: int) -> list[str]:
     return [
         f"{outcome.name} case {offset}{label}, {size_text(case)}",
         *(f"  {line}" for line in answer_lines(case)),
-        *(f"  {name}" for name in _cause_names(case.causes) or ["no failure"]),
+        *(
+            f"  {name}"
+            for name in _cause_names(case.causes)
+            or _state_names(case)
+            or ["no failure"]
+        ),
     ]
 
 

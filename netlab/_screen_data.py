@@ -245,6 +245,7 @@ def _static(
             reason="no-feasible-scale" if case["scale"] is None else None,
         )
     loads = case.get("selected_loads", case.get("scopes", ()))
+    healthy = ref.index == 0 and _takes_nothing(study)
     return Observation(
         ref,
         study["name"],
@@ -252,9 +253,10 @@ def _static(
         weight_kind,
         weight,
         reading,
-        ref.index == 0 and _takes_nothing(case),
+        healthy,
         tuple(case["causes"]),
-        _cause_weights(case),
+        # A replayed table can hold a failure and no cause, so none is known here.
+        _cause_weights(case) if healthy or case["causes"] else None,
         failure=case.get("failed", {}).get("message"),
         has_loads=isinstance(loads, list)
         and any(scope.get("loads") for scope in loads),
@@ -293,13 +295,17 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
 
 
 def time_causes(row: Object) -> tuple[Object, ...]:
-    """Include checked authored outages alongside the sampled causes of this run."""
+    """Every cause of this run: at its start, authored outages and random failures."""
     causes = list(row["case"]["causes"])
-    causes.extend(
-        event["cause"]["cause"]
-        for event in row["events"]
-        if event["kind"] == "outage_start" and "cause" in event
-    )
+    for event in row["events"]:
+        if event["kind"] == "outage_start" and "cause" in event:
+            causes.append(event["cause"]["cause"])
+        # The causes at the start of the run also have an event, at time 0.
+        elif event["kind"] == "failed" and Fraction(event["instant"]):
+            element = event["element"]
+            causes.append(
+                {"failure": "random_failures", "effect": "down", "element": element}
+            )
     return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
 
 

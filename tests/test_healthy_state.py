@@ -1,6 +1,7 @@
 """The healthy case is the network with nothing down, whatever its case lists as causes."""
 
 from fractions import Fraction
+from types import SimpleNamespace
 
 import netlab_model as nm
 import pytest
@@ -8,6 +9,8 @@ import yaml
 
 from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
 from netlab._added_capacity import capacity_facts
+from netlab._diff_text import diff_text
+from netlab._view_summary import _state_names, case_lines
 from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
 from tests.test_jobs import DIAMOND, _snap
 
@@ -170,10 +173,8 @@ def test_diff_pairs_the_healthy_network_with_itself(tmp_path):
     }
 
 
-@pytest.fixture(scope="module")
-def replayed(tmp_path_factory):
-    """A placement on tables that were recorded while the second path was down."""
-    directory = tmp_path_factory.mktemp("replayed")
+def _replay(directory, **state):
+    """A placement of 10 over B, on tables that were recorded in this state."""
     document = yaml.safe_load(DIAMOND.read_text())
     document["questions"] = {
         "plan": {
@@ -183,8 +184,15 @@ def replayed(tmp_path_factory):
         }
     }
     table = _snap(nm.build_model(document))
-    table["results"]["snap"]["case"] = {"down": ["bd"]}
+    if state:
+        table["results"]["snap"]["case"] = state
+    directory.mkdir(exist_ok=True)
     return _record(directory, "row", document, results=(table,))
+
+
+@pytest.fixture(scope="module")
+def replayed(tmp_path_factory):
+    return _replay(tmp_path_factory.mktemp("replayed"), down=["bd"])
 
 
 def test_a_replay_of_a_network_with_failures_is_not_healthy(replayed):
@@ -218,3 +226,72 @@ def test_the_screens_keep_the_merged_case_healthy(merged):
     chosen = next(row["case_ref"] for row in rows if row["healthy"])
     screen = case_screen_view(study, ref=chosen, load=lambda _: merged)
     assert screen["healthy"]
+
+
+@pytest.mark.parametrize("drain", ["hard", "soft"])
+def test_a_replay_of_a_drained_network_is_not_healthy(tmp_path, drain):
+    # No plan is named, so only the drains of the study tell the state.
+    run = _replay(tmp_path, drain={drain: ["bd"]})
+    (case,) = run["plan"].cases
+    assert (case.state, case.down["links"]) == ((), ())
+    assert case.drained[drain]["links"] == ({"link": "bd"},)
+    report = {"metrics": ["delivered"], "placement": "plan"}
+    assert measure(run, report=report)["delivered"]["status"] == "not established"
+    assert summary_view(run)["questions"][0]["studies"][0]["healthy"] is None
+    study = ScreenStudy.from_runs([run])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    assert not row["healthy"]
+    assert not case_screen_view(study, ref=row["case_ref"], load=lambda _: run)[
+        "healthy"
+    ]
+    assert case_lines(run["plan"], 0)[-1] == f"  link bd {drain} drain"
+
+
+def test_an_unhealthy_replay_names_what_is_down(tmp_path, replayed):
+    assert case_lines(replayed["plan"], 0)[-1] == "  link bd down"
+    study = ScreenStudy.from_runs([replayed])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    assert row["kind"] == "Cause not recorded"
+    # The tables avoid cd, so its cut loses nothing. That of bd loses all 10.
+    _replay(tmp_path / "a", down=["cd"])
+    _replay(tmp_path / "b", down=["bd"])
+    report = diff(tmp_path / "a", tmp_path / "b")
+    (answer,) = report["groups"][0]["pairs"][0]["answers"]
+    assert not [name for name in answer["metrics"] if name.startswith("healthy.")]
+    assert answer["metrics"]["worst.lost"]["after"]["exact"] == "10/1"
+    text = diff_text(report)
+    assert "demand d loss" in text
+    assert "healthy" not in text
+
+
+def test_a_replay_names_the_circuits_that_its_links_lost():
+    case = SimpleNamespace(
+        down={"links": []},
+        drop={"nodes": [{"node": "B"}]},
+        drained={"hard": {}, "soft": {}},
+        state=(),
+        circuits=[{"link": {"link": "bd"}, "carrier": "cable", "down": 2}],
+    )
+    assert _state_names(case) == ["node B drop", "link bd 2 circuits down on cable"]
+
+
+def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
+    # The wire fails at 1 and at 3, and is repaired at 2.
+    document = yaml.safe_load(DIAMOND.with_name("timed_outage.yaml").read_text())
+    clock = {"mean": 1, "distribution": "constant"}
+    document["network"]["links"]["wire"].update(
+        time_to_failure=clock, time_to_repair=clock
+    )
+    timed = document["questions"]["timed"]
+    del document["questions"]["static"], timed["outages"]
+    timed.update(random_failures={"links": "wire"}, iterations=1, seed=3)
+    run = _record(tmp_path, "row", document)
+    drawn = run["timed"].time_studies[0].runs[-1]
+    assert (drawn.causes, drawn.lost.amount > 0) == ((), True)
+    study = ScreenStudy.from_runs([run])
+    (row,) = table_view(study, selection={"question": "timed"}, table="runs")["rows"]
+    assert (row["healthy"], row["kind"]) == (False, "random_failures")
+    case = case_screen_view(study, ref=row["case_ref"], load=lambda _: run)
+    assert not case["healthy"]
+    shown = {item["label"]: item["healthy"] for item in case["cases"]["rows"]}
+    assert shown == {"No failure": True, "Run 1": False}
