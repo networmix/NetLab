@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from ._screen_data import Object
@@ -14,6 +16,7 @@ from ._view_work import (
     member_text,
     reading_text,
     reason_text,
+    subject_text,
     target_text,
 )
 from .results import TimeRun
@@ -170,7 +173,16 @@ def _bar(
 def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
     name = member_text((task.plan, task.kind, task.target))
     bars = [
-        _bar("wait", wait.interval, f"{name} waits: {_reason_text(wait.reason)}")
+        _bar(
+            "wait",
+            wait.interval,
+            f"{name} waits: {_reason_text(wait.reason)}",
+            reason=(
+                wait.reason["kind"],
+                reason_text(wait.reason),
+                subject_text(wait.reason),
+            ),
+        )
         for wait in task.waits
     ]
     for span in task.phases:
@@ -207,6 +219,84 @@ def _group_bars(group: GroupHealth, action: _Phase) -> list[Object]:
     ]
 
 
+def _bounds(bar: Object) -> tuple[Fraction, Fraction]:
+    return Fraction(bar["start"]["exact"]), Fraction(bar["stop"]["exact"])
+
+
+def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]:
+    """Count what the elements of a group do together, and what most of them wait for."""
+    changes: dict[Fraction, Counter[tuple[str, tuple[str, str, str]]]] = {}
+    for bar in bars:
+        key = bar["kind"], bar.get("reason", ("", "", ""))
+        for at, sign in zip(_bounds(bar), (1, -1), strict=True):
+            changes.setdefault(at, Counter())[key] += sign
+    steps: list[Object] = []
+    waits: list[Object] = []
+    now: Counter[tuple[str, tuple[str, str, str]]] = Counter()
+    for start, stop in pairwise(sorted(changes)):
+        now.update(changes[start])
+        counts = {
+            kind: sum(count for (name, _), count in now.items() if name == kind)
+            for kind in ("unhealthy", "drained", "work", "down")
+        }
+        if any(counts.values()):
+            if steps and (steps[-1]["counts"], steps[-1]["stop"]) == (counts, start):
+                steps[-1]["stop"] = stop
+            else:
+                steps.append(dict(start=start, stop=stop, counts=counts))
+        # The limits of several domains are one answer to "what holds them".
+        held: Counter[str] = Counter()
+        for (kind, reason), n in now.items():
+            if kind == "wait":
+                held[reason[0]] += n
+        if held and (count := max(held.values())):
+            most = min(name for name, n in held.items() if n == count)
+            reasons = {
+                reason
+                for (kind, reason), n in now.items()
+                if (kind, reason[0]) == ("wait", most) and n
+            }
+            if waits and (waits[-1]["reason"], waits[-1]["stop"]) == (most, start):
+                waits[-1]["stop"] = stop
+                waits[-1]["counts"].add(count)
+                waits[-1]["reasons"] |= reasons
+            else:
+                waits.append(
+                    dict(
+                        start=start,
+                        stop=stop,
+                        reason=most,
+                        counts={count},
+                        reasons=reasons,
+                    )
+                )
+    for wait in waits:
+        counts, reasons = wait.pop("counts"), sorted(wait.pop("reasons"))
+        low, high = min(counts), max(counts)
+        many = str(high) if low == high else f"{low} to {high}"
+        more = f" and {len(reasons) - 1} more" if reasons[1:] else ""
+        _, text, subject = reasons[0]
+        wait["label"] = f"{many} wait: {subject}{more}"
+        wait["text"] = f"{many} wait: {text}{more}"
+    for item in (*steps, *waits):
+        start, stop = item["start"], item["stop"]
+        item["period"] = _period_text(start, stop, unit)
+        item["start"], item["stop"] = _quantity(start, unit), _quantity(stop, unit)
+    return steps, waits
+
+
+def _groups(rows: list[Object], unit: str) -> list[Object]:
+    """Sum up the rows of each plan, and of each policy without a plan."""
+    found: dict[str, list[Object]] = {}
+    for row in rows:
+        found.setdefault(row["group"], []).append(row)
+    result = []
+    for name, members in found.items():
+        steps, waits = _profile([bar for row in members for bar in row["bars"]], unit)
+        result.append(dict(name=name, members=len(members), steps=steps, waits=waits))
+    return result
+
+
 def time_tracks(
     run: TimeRun, action: _Phase, losing: Iterable[tuple[Fraction, Fraction]]
 ) -> Object | None:
@@ -216,21 +306,23 @@ def time_tracks(
     nothing is unhealthy or drained and no work runs, so a drawing may shorten it.
     """
     rows: dict[tuple[str, str], list[Object]] = {}
+    owners: dict[tuple[str, str], str] = {}
     for group in run.health or ():
         if bars := _group_bars(group, action):
-            rows.setdefault((group.kind, target_text(group.target)), []).extend(bars)
+            key = group.kind, target_text(group.target)
+            rows.setdefault(key, []).extend(bars)
+            owners.setdefault(key, group.policy)
     for task in run.tasks or ():
         if bars := _task_bars(task, action):
-            rows.setdefault((task.kind, target_text(task.target)), []).extend(bars)
+            key = task.kind, target_text(task.target)
+            rows.setdefault(key, []).extend(bars)
+            owners[key] = task.plan
     if not rows:
         return None
 
-    def bounds(bar: Object) -> tuple[Fraction, Fraction]:
-        return Fraction(bar["start"]["exact"]), Fraction(bar["stop"]["exact"])
-
     def first(bars: list[Object]) -> Fraction:
         # An element that only waited goes last.
-        busy = [bounds(bar)[0] for bar in bars if bar["kind"] not in ("wait", "held")]
+        busy = [_bounds(bar)[0] for bar in bars if bar["kind"] not in ("wait", "held")]
         return min(busy, default=run.horizon.amount)
 
     ordered = sorted(rows.items(), key=lambda row: first(row[1]))
@@ -238,7 +330,7 @@ def time_tracks(
         [
             *losing,
             *(
-                bounds(bar)
+                _bounds(bar)
                 for bars in rows.values()
                 for bar in bars
                 if bar["kind"] != "wait"
@@ -260,7 +352,9 @@ def time_tracks(
     if end > reached:
         segments.append((reached, end, True))
     unit = run.time_unit
+    named = [dict(name=key[1], group=owners[key], bars=bars) for key, bars in ordered]
     return dict(
+        groups=_groups(named, unit),
         segments=[
             dict(
                 start=_quantity(start, unit),
@@ -270,8 +364,8 @@ def time_tracks(
             )
             for start, stop, quiet in segments
         ],
-        rows=[dict(name=name, bars=bars) for (_, name), bars in ordered[:_ROWS]],
-        rows_omitted=len(ordered[_ROWS:]),
+        rows=named[:_ROWS],
+        rows_omitted=len(named[_ROWS:]),
     )
 
 

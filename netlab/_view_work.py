@@ -31,18 +31,28 @@ def member_text(member: Sequence[Any]) -> str:
     return f"{name} on {target_text(target)}"
 
 
-def reason_text(reason: Mapping[str, Any]) -> str:
-    """Name what a wait was for, by the fields of its recorded reason."""
+def subject_text(reason: Mapping[str, Any]) -> str:
+    """Name the domain, group, questions or members that a wait was for."""
     kind = reason["kind"]
     if kind == "limits":
-        return f"max_unavailable {reason['of']} of {reason['domain']}"
+        return reason["domain"]
     if kind == "health":
-        return f"health {reason['policy']} on {target_text(reason['group'][2])}"
+        return f"{reason['policy']} on {target_text(reason['group'][2])}"
     if kind == "gate":
-        return f"gate {', '.join(check['question'] for check in reason['checks'])}"
+        return ", ".join(check["question"] for check in reason["checks"])
     if kind == "order":
-        return f"order of {' and '.join(map(member_text, reason['members']))}"
+        return " and ".join(map(member_text, reason["members"]))
     return kind
+
+
+def reason_text(reason: Mapping[str, Any]) -> str:
+    """Name what a wait was for, by the fields of its recorded reason."""
+    kind, subject = reason["kind"], subject_text(reason)
+    if kind == "limits":
+        return f"max_unavailable {reason['of']} of {subject}"
+    if kind in ("health", "gate"):
+        return f"{kind} {subject}"
+    return f"order of {subject}" if kind == "order" else kind
 
 
 def reading_text(reason: Mapping[str, Any]) -> str:

@@ -292,8 +292,10 @@ In Python, `TimeRun.plans` counts the tasks of each plan, `TimeRun.tasks` gives
 the phases and waits of each task, and `TimeRun.health` the unhealthy time,
 drains and waits of each group. `timeline_view` and `netlab inspect --timeline`
 have the tasks and the groups under `tasks` and `health`. The Case screen draws
-them under the lost traffic on one time axis. It shortens the time in which
-nothing is lost, unhealthy, drained or under work.
+them under the lost traffic on one time axis. A plan has one line with the number
+of elements drained or down at once and what most of its tasks wait for. The line
+opens the lines of its elements. The axis shortens the time in which nothing is
+lost, unhealthy, drained or under work.
 
 ```python
 from netlab_model import read_model

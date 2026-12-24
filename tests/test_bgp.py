@@ -52,4 +52,7 @@ def test_static_questions_that_need_bgp_routes_are_refused():
         refusal,
     )
     assert result["flow"].status == "answered"
-    assert answer_text(result, "timed") == ["no answer: nothing covered, gate_refused"]
+    assert answer_text(result, "timed") == [
+        "no answer: nothing covered, gate_refused",
+        "work: 0 done, 1 not started",
+    ]

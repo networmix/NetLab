@@ -45,6 +45,8 @@ function timeScale(segments) {
 }
 
 export function mount(outlet, context) {
+  // The plans whose elements are listed, for the run on the screen.
+  let openGroups = {};
   const lifetime = new AbortController();
   const statement = element("section", { class: "case-statement", "aria-live": "polite" });
   const drawing = createDrawing({ signal: lifetime.signal, onPick: pick, onOpen: open });
@@ -356,6 +358,8 @@ export function mount(outlet, context) {
       element("ol", {}, ...events.map(({ instant, text }) =>
         element("li", {}, element("strong", {}, quantityText(instant, "number", true)), " · ", text)))) : "";
     if (!intervals.length && !tracks) return redraw(time, eventList);
+    // Many tasks start as one line for each plan. A few are all shown.
+    if (tracks && openGroups.run !== state.ref.record_revision) openGroups = { run: state.ref.record_revision, names: new Set(tracks.rows.length > 12 ? [] : tracks.groups.map(item => item.name)) };
     const segments = tracks?.segments ?? [{ start: intervals[0].start, stop: intervals.at(-1).stop }];
     const at = timeScale(segments);
     const place = (node, { start, stop }) => {
@@ -375,41 +379,78 @@ export function mount(outlet, context) {
       return bar;
     }));
     const now = intervals[chosen];
-    const barOf = (bar, name, i) => {
+    const barOf = (bar, focus, label = "") => {
       const text = `${bar.text}, ${bar.period}`;
-      const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, "aria-label": text, title: text, "data-focus": `bar:${name}:${i}` }), bar);
+      const node = place(element("button", { type: "button", class: "case-bar", "data-kind": bar.kind, "aria-label": text, title: text, "data-focus": focus }, ...(label ? [element("span", {}, label)] : [])), bar);
       node.addEventListener("click", () => show(intervals.findIndex(item => item.stop.approx > bar.start.approx)));
       return node;
     };
-    const lanes = tracks ? tracks.rows.map(({ name, bars }) => [element("span", { class: "case-lane" }, name),
-      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, name, i)))]) : [];
-    if (intervals.length) lanes.unshift([...(tracks ? [element("span", { class: "case-lane" }, "lost")] : []), row]);
-    for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
-    const over = element("div", { class: "case-over", "aria-hidden": "true" },
-      ...segments.filter(item => item.quiet).map(item => place(element("i", { class: "case-quiet" }), item)),
-      ...(now && tracks ? [place(element("i", { class: "case-now" }), now)] : []));
-    over.style.gridRow = `1 / span ${lanes.length}`;
-    // Each stretch drawn to scale starts and ends with its time, or only starts with it if it is narrow.
-    let last = -Infinity, ended = true;
-    const labels = element("div", { class: "case-marks" }, ...(tracks ? segments : []).filter(item => !item.quiet).flatMap(({ start, stop }) => {
-      const from = at(start.approx), to = at(stop.approx);
-      return [[start, from, false], [stop, to, true]].flatMap(([mark, x, ends]) => {
-        if (ends ? x - last < 14 : !ended && x - last < 7) return [];
-        [last, ended] = [x, ends];
-        const node = element("span", ends ? { "data-end": "" } : {}, quantityText(mark));
-        node.style.insetInlineStart = `${x}%`;
-        return [node];
+    const rowLane = ({ name, bars }) => [element("span", { class: "case-lane case-member" }, name),
+      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${name}:${i}`, bar.reason?.[2])))];
+    // The height of a step is how many elements work at once. Health is a strip, as in the line of one element.
+    const groupLane = ({ name, members, steps, waits }) => {
+      const open = openGroups.names.has(name), top = Math.max(...steps.map(({ counts }) => counts.work + counts.down), 0);
+      const control = element("button", { type: "button", class: "case-group", "aria-expanded": String(open), "data-focus": `group:${name}` }, `${name} · ${members}`);
+      control.addEventListener("click", () => {
+        if (!openGroups.names.delete(name)) openGroups.names.add(name);
+        drawTime();
       });
-    }));
+      const parts = steps.flatMap(({ counts, ...step }, i) => trackKinds.filter(([kind]) => counts[kind]).map(([kind, label]) => {
+        const node = barOf({ ...step, kind, text: `${counts[kind]} ${label}` }, `step:${name}:${kind}:${i}`);
+        if (kind === "work" || kind === "down") {
+          node.style.blockSize = `${22 * counts[kind] / top}px`;
+          if (kind === "work") node.style.insetBlockEnd = `${17 + 22 * counts.down / top}px`;
+        }
+        return node;
+      }));
+      return [element("span", { class: "case-lane" }, control, ...(top ? [element("small", {}, `max ${top} at once`)] : [])),
+        element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`, wait.label)))];
+    };
+    const lanes = tracks ? tracks.groups.flatMap(group => [groupLane(group), ...(openGroups.names.has(group.name) ? tracks.rows.filter(item => item.group === group.name).map(rowLane) : [])]) : [];
+    if (intervals.length) lanes.unshift([...(tracks ? [element("span", { class: "case-lane case-scale" }, element("span", {}, most ? quantityText(intervals.find(item => item.lost.approx === most).lost, "number", true) : ""), element("span", {}, "lost"), element("span", {}, "0"))] : []), row]);
+    // The chosen interval says what it lost right above its own bar.
+    if (now && tracks) {
+      const said = element("span", {}, `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost`);
+      const from = at(now.start.approx), to = at(now.stop.approx);
+      if (from < 60) said.style.insetInlineStart = `${from}%`;
+      else said.style.insetInlineEnd = `${100 - to}%`;
+      lanes.unshift([element("span", { class: "case-lane" }), element("div", { class: "case-said" }, said)]);
+    }
+    for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
+    // The ends of each stretch drawn to scale come first, then changes of the loss, then those of health and work.
+    // A moment is left out where its number would touch one that is already there.
+    const taken = [], wide = 6;
+    const moments = tracks ? [
+      ...segments.filter(item => !item.quiet).flatMap(item => [[item.start, 0], [item.stop, 1]]),
+      ...intervals.filter((item, i) => i && item.lost.approx !== intervals[i - 1].lost.approx).map(item => [item.start, 0.5]),
+      ...tracks.groups.flatMap(({ steps }) => steps.flatMap(item => [[item.start, 0.5], [item.stop, 0.5]])),
+    ].flatMap(([mark, side]) => {
+      const x = at(mark.approx), from = x - side * wide;
+      if (from < 0 || from + wide > 100.01 || taken.some(other => from < other + wide && other < from + wide)) return [];
+      taken.push(from);
+      return [{ mark, x, side }];
+    }) : [];
+    const put = (node, x) => {
+      node.style.insetInlineStart = `${x}%`;
+      return node;
+    };
+    const labels = element("div", { class: "case-marks" }, ...moments.map(({ mark, x, side }) => put(element("span", { "data-side": String(side) }, quantityText(mark)), x)));
+    const layer = (name, ...nodes) => {
+      const node = element("div", { class: `case-over ${name}`, "aria-hidden": "true" }, ...nodes);
+      node.style.gridRow = `${now ? 2 : 1} / ${lanes.length + 1}`;
+      return node;
+    };
+    const under = layer("case-under", ...segments.filter(item => item.quiet).map(item => place(element("i", { class: "case-quiet" }), item)), ...moments.map(({ x }) => put(element("i", { class: "case-tick" }), x)));
+    const over = layer("", ...(now ? [place(element("i", { class: "case-now" }), now)] : []));
     redraw(time, element("h2", {}, tracks ? "Loss, health and work over time" : "Traffic lost over time"),
       element("div", { class: "case-tracks", ...(tracks ? { "data-lanes": "" } : {}) },
-        ...lanes.flat(), over,
+        ...(tracks ? [under] : []), ...lanes.flat(), ...(tracks ? [over] : []),
         ...(tracks ? [element("span", { class: "case-lane" }, unit), labels] : [])),
       ...(tracks ? [element("ul", { class: "case-track-key" }, ...trackKinds.map(([kind, label]) =>
         element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)))] : []),
       element("p", { class: "screen-note case-ends" },
         element("span", {}, tracks ? "" : quantityText(segments[0].start)), element("span", {},
-          now ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
+          now && !tracks ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
         element("span", {}, tracks ? "" : `${quantityText(segments.at(-1).stop)} ${unit}`)),
       element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref, axis: state.axis }) }, still.label), `: ${still.text}`] : [])), eventList);
   }

@@ -222,3 +222,20 @@ def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
     assert tracks["rows"][2]["bars"][0]["text"] == (
         "silent on S[3], unhealthy: min_passing 0 of 1"
     )
+    # S[2] waits until 1200, S[3] until 2400 and S[4] until 5400 for the place.
+    (group,) = tracks["groups"]
+    assert (group["name"], group["members"]) == ("os", 4)
+    assert [(item["period"], item["text"]) for item in group["waits"]] == [
+        ("[0, 5400) s", "1 to 3 wait: max_unavailable nodes of spines"),
+        ("[5400, 86400) s", "1 wait: windows"),
+    ]
+    assert group["waits"][0]["label"] == "1 to 3 wait: spines"
+    # S[2] is down from 1500 to 2280, and S[3] is unhealthy from 1800.
+    steps = {
+        item["period"]: {kind: n for kind, n in item["counts"].items() if n}
+        for item in group["steps"]
+    }
+    assert steps["[0, 300) s"] == {"work": 1}
+    assert steps["[1500, 1800) s"] == {"down": 1}
+    assert steps["[1800, 2280) s"] == {"down": 1, "unhealthy": 1}
+    assert steps["[2400, 2700) s"] == {"work": 1, "unhealthy": 1, "drained": 1}
