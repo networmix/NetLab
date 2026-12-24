@@ -14,6 +14,7 @@ from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
+from ._limits import check_answer_limits
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -1428,6 +1429,7 @@ def _check_answers(
                         "observation.document result.time_unit",
                         f"must be {units.time!r}",
                     )
+            check_answer_limits(model, answer)
             if not _study_seeds(question, answer):
                 raise _invalid(
                     question, "failure_seeds", "does not match the answer's study seeds"

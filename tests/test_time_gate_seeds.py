@@ -190,6 +190,21 @@ def test_e10_rechecks_on_the_proposed_state():
     assert ungated.value("lost", 0) == 8 * 60
 
 
+def test_gate_limit_belongs_to_the_gate_question(tmp_path):
+    job = ModelJob("gate", UPGRADE, tmp_path / "gate.json", names="timed", workers=1)
+    run_jobs([job])
+    record = json.loads(job.output.read_bytes())
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    (answer,) = document["answers"]
+    row = answer["result"]["studies"][0]["runs"][0]
+    (check,) = _first_wait(row["events"], "C")["reason"]["checks"]
+    check["violations"][0]["key"] = 1
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    with pytest.raises(ValueError, match="max_loss"):
+        _publish(job, record)
+
+
 def test_gate_includes_an_outage_before_any_task():
     doc = yaml.safe_load(UPGRADE.read_text())
     doc["questions"]["timed"]["outages"] = [{"failures": "cd", "start": 0, "end": 30}]

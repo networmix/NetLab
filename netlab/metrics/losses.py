@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
-from .._limits import Limit, describe_limit, limit_unit
+from .._limits import limit_unit
 from .bandwidth import Availability, _availability
 from .model import (
     _outcome,
@@ -18,7 +18,7 @@ from .model import (
 )
 
 if TYPE_CHECKING:
-    from netlab_model import Model
+    from netlab_model import Model, QuestionLimit
 
     from ..results import Case, Outcome, Run
     from .model import StaticStudy
@@ -94,11 +94,11 @@ class ClassLosses:
 class LimitLosses:
     """How often the draws break one limit, and the demands that it covers.
 
-    ``unit`` is the unit of ``limit.value``. ``demands`` is None for a limit of
+    ``unit`` is the unit of the question limit. ``demands`` is None for a limit of
     the utilization, which belongs to links.
     """
 
-    limit: Limit
+    limit: QuestionLimit
     unit: str | None
     demands: tuple[str, ...] | None
     violation_rate: DrawShare
@@ -204,7 +204,7 @@ def study_losses(
     classes = [(None, names), *demand_classes(first.model, names).items()]
 
     weights = {case.index: int(case.weight) for case in drawn}
-    broken: dict[tuple[str, int | str | None], set[int]] = defaultdict(set)
+    broken: dict[tuple[str, int | None], set[int]] = defaultdict(set)
     for row in study._violations:
         broken[row["bound"], row.get("key")].add(row["case"])
 
@@ -226,7 +226,7 @@ def study_losses(
         ),
         tuple(
             LimitLosses(
-                describe_limit(limit),
+                limit,
                 limit_unit(limit.bound, first.rate_unit, first.time_unit),
                 None
                 if limit.rows is None

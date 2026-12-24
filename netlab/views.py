@@ -14,7 +14,7 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
-from ._limits import describe_limit, limit_unit, question_setting
+from ._limits import limit_label, limit_unit, question_setting
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -929,15 +929,14 @@ def _targets(case: Case) -> dict:
     targets: dict[str, Any] = {
         field: None if value(field) is None else [] for field in QUESTION_LIMITS
     }
-    for item in question_limits(case.model, case.question):
-        limit = describe_limit(item)
+    for limit in question_limits(case.model, case.question):
         unit = limit_unit(limit.bound, case.rate_unit, case.time_unit)
-        amount = _exact(limit.value, unit)
+        amount = _exact(Fraction(limit.limit), unit)
         if limit.bound == "max_utilization":
             targets[limit.bound] = amount
         else:
             targets[limit.bound].append(
-                dict(key=limit.key, demands=limit.demands, limit=amount)
+                dict(key=limit.key, demands=limit_label(limit), limit=amount)
             )
     percentile = value("delay_percentile") if targets["max_delay"] else None
     targets["delay_percentile"] = (

@@ -1173,3 +1173,32 @@ def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):
         match="Record '11': Question 'cut': answers /answers/0/result/studies/0/cases/0",
     ):
         _record_file(tmp_path / "damaged.json", damaged)
+
+
+def test_published_limit_must_match_the_position_in_the_model(tmp_path):
+    from netlab.metrics.losses import placement_losses
+
+    job = ModelJob("row", MODEL, tmp_path / "row.json", names=("drawn",), workers=1)
+    run_jobs([job])
+    losses = placement_losses(read_run(job.output), "drawn")
+    (measured,) = losses.limits
+    assert measured.violation_rate == losses.violation_rate
+    assert (measured.violation_rate.count, measured.violation_rate.draws) == (2, 16)
+
+    # A scalar covering the entire roster is valid in isolation, but the
+    # question declares a list with one item, numbered zero.
+    record = _wire(job.output)
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    (answer,) = document["answers"]
+    result = answer["result"]
+    result["delay_bounds"][0]["key"] = None
+    for study in result["studies"]:
+        for case in study["cases"]:
+            case["delay_within"][0]["key"] = None
+    for witness in answer["violations"]:
+        del witness["key"]
+    nm.build_answers(document)
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    with pytest.raises(ValueError, match="max_delay"):
+        _seal_record(record)

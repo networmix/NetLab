@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, NamedTuple
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from netlab_model import Model, QuestionLimit
@@ -50,27 +51,8 @@ def question_setting(model: Model, question: str, field: str) -> Any:
     return None if fact is None else fact[0]
 
 
-class Limit(NamedTuple):
-    """One limit of a question. ``key`` is its place in the written list.
-
-    ``key`` and ``demands`` are None for a single number, which covers every
-    demand of the question.
-    """
-
-    bound: str
-    key: int | None
-    demands: str | None
-    value: Fraction
-
-
-def describe_limit(item: QuestionLimit) -> Limit:
-    """Keep the text of the selector alongside the exact limit."""
-    return Limit(
-        item.bound,
-        item.key,
-        None if item.demands is None else selection_text(item.demands),
-        Fraction(item.limit),
-    )
+def limit_label(item: QuestionLimit) -> str | None:
+    return None if item.demands is None else selection_text(item.demands)
 
 
 def limit_unit(bound: str, rate: str, time: str) -> str | None:
@@ -79,42 +61,99 @@ def limit_unit(bound: str, rate: str, time: str) -> str | None:
     return time if bound == "max_delay" else None
 
 
-def limit_demands(
-    model: Model, question: str, bound: str, key: int | str | None
-) -> str | None:
-    """Name what one limit selects. A single number covers every demand: None.
-
-    An answer from NetLab-Model 0.4 keeps the address itself as the key.
-    """
-    if key is None or isinstance(key, str):
-        return key
-    return selection_text(question_setting(model, question, bound)[key]["demands"])
-
-
-def named_violation(row: dict, model: Model, question: str) -> dict:
+def named_violation(
+    row: dict, limits: Mapping[tuple[str, int | None], QuestionLimit]
+) -> dict:
     """Add the selection that a broken limit of the list states."""
     if "key" not in row:
         return row
-    named = limit_demands(model, question, row["bound"], row["key"])
-    return {**row, "demands": named}
+    return {**row, "demands": limit_label(limits[row["bound"], row["key"]])}
+
+
+def limits_by_key(
+    model: Model, question: str
+) -> dict[tuple[str, int | None], QuestionLimit]:
+    from netlab_model import question_limits
+
+    return {(item.bound, item.key): item for item in question_limits(model, question)}
 
 
 def named_gate(reason: Any, model: Model) -> Any:
     """Name the limits that a maintenance gate found broken."""
     if not isinstance(reason, Mapping) or reason.get("kind") != "gate":
         return reason
+
+    def named(check: dict) -> dict:
+        if "violations" not in check:
+            return check
+        limits = limits_by_key(model, check["question"])
+        return {
+            **check,
+            "violations": [named_violation(row, limits) for row in check["violations"]],
+        }
+
     return {
         **reason,
-        "checks": [
-            {
-                **check,
-                "violations": [
-                    named_violation(row, model, check["question"])
-                    for row in check["violations"]
-                ],
-            }
-            if "violations" in check
-            else check
-            for check in reason["checks"]
-        ],
+        "checks": [named(check) for check in reason["checks"]],
     }
+
+
+def check_answer_limits(model: Model, answer: dict) -> None:
+    """Bind an internally valid answer to the limits of the recorded model."""
+
+    @cache
+    def limits(name: str):
+        return limits_by_key(model, name)
+
+    @cache
+    def percentile(name: str) -> Fraction:
+        value = question_setting(model, name, "delay_percentile")
+        return Fraction(100) if value is None else Fraction(str(value))
+
+    def witnesses(name: str, rows: list[dict]) -> None:
+        for row in rows:
+            field = row["bound"]
+            stated = limits(name).get((field, row.get("key")))
+            if stated is None:
+                raise ValueError(f"{name!r} has no {field} at this position")
+            # A delay witness compares the late share with the allowed share.
+            expected = (
+                1 - percentile(name) / 100 if field == "max_delay" else stated.limit
+            )
+            if Fraction(row["limit"]) != expected:
+                raise ValueError(
+                    f"{field} violation differs from the limit of {name!r}"
+                )
+
+    result = answer["result"]
+    if answer["type"] == "loss_over_time":
+        for study in result["studies"]:
+            for run in study["runs"]:
+                for entry in (run["run"], *run["events"]):
+                    reason = entry.get("reason")
+                    if isinstance(reason, dict) and reason.get("kind") == "gate":
+                        for check in reason["checks"]:
+                            witnesses(check["question"], check.get("violations", []))
+        return
+    name = answer["question"]
+    groups = {(g["bound"], g["key"]): g for g in result.get("loss_bounds", ())}
+    groups.update({("max_delay", g["key"]): g for g in result.get("delay_bounds", ())})
+    for key, limit in limits(name).items():
+        if limit.rows is None:
+            continue
+        group = groups.pop(key, None)
+        if (
+            group is None
+            or Fraction(group["limit"]) != limit.limit
+            or set(group["demands"]) != {model.demands.addresses[i] for i in limit.rows}
+        ):
+            raise ValueError(
+                f"{limit.bound} group {limit.key} differs from question {name!r}"
+            )
+    if groups:
+        raise ValueError(f"Unknown limit {next(iter(groups))} in answer to {name!r}")
+    if "delay_percentile" in result and Fraction(
+        result["delay_percentile"]
+    ) != percentile(name):
+        raise ValueError(f"delay_percentile differs from question {name!r}")
+    witnesses(name, answer.get("violations", []))

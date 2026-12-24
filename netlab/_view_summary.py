@@ -469,11 +469,13 @@ def share_view(share: DrawShare) -> dict:
 
 
 def limit_view(row: LimitLosses) -> dict:
+    from ._limits import limit_label
+
     return {
         "bound": row.limit.bound,
         "key": row.limit.key,
-        "demands": row.limit.demands,
-        "limit": _exact(row.limit.value, row.unit),
+        "demands": limit_label(row.limit),
+        "limit": _exact(Fraction(row.limit.limit), row.unit),
     }
 
 

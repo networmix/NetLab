@@ -23,7 +23,7 @@ from typing import (
     overload,
 )
 
-from ._limits import limit_demands, named_gate, named_violation
+from ._limits import limit_label, limits_by_key, named_gate, named_violation
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,7 +66,7 @@ _OutcomeStatus = Literal["answered", "refused", "not_answered"]
 _CaseKind = Literal["placement", "replay", "max_scale", "max_flow"]
 _Task = tuple[str, str, str | Mapping[str, Any]]
 _Direction = tuple[str, str, str | None]
-_DelayBound = tuple["int | str | None", "str | None", Fraction]
+_DelayBound = tuple["int | None", "str | None", Fraction]
 _Offset = int | float | Fraction
 _Loads = bool | tuple[str, ...]
 _Default = TypeVar("_Default")
@@ -142,7 +142,7 @@ class Delay:
     what it selects. Both are None for a single number, which covers every demand.
     """
 
-    key: int | str | None
+    key: int | None
     demands: str | None
     limit: Quantity
     within: Quantity | None = None
@@ -1815,9 +1815,12 @@ class Outcome:
         """
         if self._inner is not None:
             assert self._model is not None
+            if not self._inner.get("violations"):
+                return ()
+            limits = limits_by_key(self._model, self.name)
             return tuple(
                 {
-                    **named_violation(_facts(row), self._model, self.name),
+                    **named_violation(_facts(row), limits),
                     "value": Fraction(row["value"]),
                     "limit": Fraction(row["limit"]),
                 }
@@ -1829,6 +1832,7 @@ class Outcome:
 
         request = answer.request
         assert request is not None
+        limits = limits_by_key(request.model, self.name)
         violations = []
         for witness in answer.violating:
             row = {
@@ -1843,7 +1847,7 @@ class Outcome:
                 row["key"] = witness.key
             if witness.edge is not None:
                 row["edge"] = _violation_edge(request, witness.edge)
-            violations.append(named_violation(row, request.model, self.name))
+            violations.append(named_violation(row, limits))
         return tuple(violations)
 
     @property
@@ -1886,11 +1890,14 @@ class Outcome:
             for index, scale in enumerate(request.demands.drawn_scales)
         )
 
-    def _delay_bound(
-        self, model: Model, key: int | str | None, limit: _Amount
-    ) -> _DelayBound:
-        named = limit_demands(model, self.name, "max_delay", key)
-        return key, named, Fraction(limit)
+    def _delay_bounds(self, model: Model) -> tuple[_DelayBound, ...]:
+        from netlab_model import question_limits
+
+        return tuple(
+            (item.key, limit_label(item), Fraction(item.limit))
+            for item in question_limits(model, self.name)
+            if item.bound == "max_delay"
+        )
 
     def _published_cases(self, index: int | None = None) -> tuple[Case, ...]:
         """Read the checked cases of one study, or all studies in order."""
@@ -1899,10 +1906,7 @@ class Outcome:
         assert self._model is not None
         result = self._inner["result"]
         studies = result["studies"]
-        bounds = tuple(
-            self._delay_bound(self._model, group["key"], group["limit"])
-            for group in result.get("delay_bounds", ())
-        )
+        bounds = self._delay_bounds(self._model) if "delay_bounds" in result else ()
         return tuple(
             Case(
                 study,
@@ -1934,10 +1938,7 @@ class Outcome:
         request = answer.request
         kind = "replay" if request.replays else cast(_CaseKind, self.type)
         demands = tuple(request.model.demands.address(request.demands.rows))
-        bounds = tuple(
-            self._delay_bound(request.model, bound.key, bound.limit)
-            for bound in request.delay_bounds
-        )
+        bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
         for index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
             live = _LiveStudy(

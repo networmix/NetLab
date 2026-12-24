@@ -200,6 +200,9 @@
 
 ### Fixed
 
+- When checking a run, NetLab matches the groups and values of recorded
+  limits to the model. A misplaced limit can no longer hide a violation
+  in draw statistics.
 - Draw statistics, case targets and gate forecasts include `max_excused`.
   Its values are rates. A failed endpoint can excuse traffic even when no
   traffic is lost in transit.

@@ -96,7 +96,7 @@ def test_every_field_of_uncertain_demand_can_be_an_axis(tmp_path, capsys):
                 "mean": float(run["risk"].cases[0].offered["traffic"].amount) / 80,
                 "headroom": _forwarding(model).get("headroom"),
                 "matrix": _forwarding(model)["traffic_matrix"],
-                "ratio": float(placement_losses(run, "risk").limits[0].limit.value),
+                "ratio": float(placement_losses(run, "risk").limits[0].limit.limit),
             }
             assert found[name] == pytest.approx(value)
 
