@@ -289,14 +289,14 @@ def _leaving(
 class _Need:
     """What must leave a side at one scale, for many sides at once.
 
-    Sides are rows of a matrix with 1 for each place inside. Sums of units are
-    exact while they stay below 2**53.
+    Sides are rows of a matrix with 1 for each place inside.
     """
 
-    def __init__(self, places: int, flows: Iterable[_Crossing]) -> None:
+    def __init__(self, places: int, flows: Sequence[_Crossing]) -> None:
         import numpy as np
 
-        self._single = np.zeros((places, places))
+        kind = _kind(sum(flow.amounts[0] for flow in flows))
+        self._single = np.zeros((places, places), kind)
         groups: dict[tuple[frozenset[int], frozenset[int]], int] = defaultdict(int)
         for flow in flows:
             if len(flow.sources) == len(flow.targets) == 1:
@@ -311,8 +311,8 @@ class _Need:
             (item for item in groups.items() if item[0][0].isdisjoint(item[0][1])),
             key=lambda item: (-item[1], *map(sorted, item[0])),
         )
-        self.spread = self._single.copy() if self.groups else self._single
-        """The same with each flow between groups in equal parts between their places."""
+        self.spread = self._single.astype(float)
+        """The same, rounded and with each flow between groups in equal parts between their places."""
         for (sources, targets), units in self.groups:
             at = np.ix_(list(sources), list(targets))
             self.spread[at] += units / len(sources) / len(targets)
@@ -330,12 +330,23 @@ class _Need:
             inside = sides > 0
             leaves = np.logical_and.reduceat(inside[:, flat[0]], starts[0], axis=1)
             leaves &= ~np.logical_or.reduceat(inside[:, flat[1]], starts[1], axis=1)
-            total += leaves @ np.array([float(units) for _, units in self.groups])
+            total += leaves @ np.array(
+                [units for _, units in self.groups], self._single.dtype
+            )
         return total
+
+
+def _kind(total: int) -> Any:
+    """The fastest numbers that add up to a total of units without rounding."""
+    import numpy as np
+
+    return float if total < 2**53 else np.int64 if total < 2**63 else object
 
 
 def _crossing(sides: Any, amounts: Any) -> Any:
     """What goes from inside each side to outside it, given amounts by two places."""
+    # Python takes a float times a whole number as a float, but not True times it.
+    sides = (sides > 0).astype(amounts.dtype)
     return ((sides @ amounts) * (1 - sides)).sum(axis=1)
 
 
@@ -351,7 +362,8 @@ class _Search:
         import numpy as np
 
         self._places, self._links = places, links
-        self._capacity = capacity = np.zeros((places, places))
+        kind = _kind(sum(link.amounts[0] for link in links))
+        self._capacity = capacity = np.zeros((places, places), kind)
         for link in links:
             capacity[link.sources[0], link.targets[0]] = link.amounts[0]
         width = np.minimum(capacity, capacity.T)
@@ -404,12 +416,14 @@ class _Search:
         import numpy as np
 
         need = _Need(self._places, flows)
-        lack = need.spread - self._capacity
+        lack = need.spread - self._capacity.astype(float)
 
         def share(capacity: Any, needed: Any) -> Any:
             """The capacity for the need, and no limit where nothing has to cross."""
-            shares = np.full(len(needed), inf)
-            return np.divide(capacity, needed, out=shares, where=needed > 0)
+            shares, needed = np.full(len(needed), inf), needed.astype(float)
+            return np.divide(
+                capacity.astype(float), needed, out=shares, where=needed > 0
+            )
 
         shares = share(
             _crossing(self._starts, self._capacity),

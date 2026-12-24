@@ -100,3 +100,8 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Physical routes without coordinates**. A user wants to see which links share a duct or building in a model that has
   no coordinates. The map then draws rows of nodes and names physical objects only as text in the cards.
   Worth doing if users keep such models and the text is not enough.
+- **The tightest boundary of a maximum scale**. When a quick search finds a boundary that proves the maximum scale, the
+  exact search does not run, and the quick one names the least share of capacity only among the sides that it saw
+  (`_Search.find` in `netlab/_bottleneck.py`). In 4 of 2,000 random networks of 4 to 8 places with demands between
+  groups, another side had a smaller share. The proof holds in all of them. Worth doing if users act on which boundary
+  is named: the integer program would have to minimize a share, not a difference, for every answer.

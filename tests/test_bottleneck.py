@@ -285,6 +285,59 @@ def test_the_nearest_boundary_is_the_one_that_lacks_the_most():
     assert _numbers(view, "scale", "limit") == (4, 10)
 
 
+_WIDE = 5 * 10**15
+
+
+@pytest.mark.parametrize(
+    ("rooms", "extra", "place"),
+    [
+        # Both sides need 12e15 at 3. One unit of room more hides in a float.
+        (((_WIDE, _WIDE + 1), (_WIDE, _WIDE)), 0, "B"),
+        (((_WIDE, _WIDE), (_WIDE, _WIDE + 1)), 0, "A"),
+        (((_WIDE, _WIDE), (_WIDE, _WIDE)), 0, "A"),
+        # A quarter of a unit rounds up to one more that has to leave B.
+        (((_WIDE, 7 * _WIDE // 10), (_WIDE, 7 * _WIDE // 10)), 0.25, "B"),
+    ],
+)
+def test_the_nearest_boundary_is_chosen_by_whole_units(rooms, extra, place):
+    # A link inside C stops the network at 1.
+    links = {("C", "c"): 1}
+    demands = {"local": {"source": "C", "destination": "c", "rate": 1}}
+    for name, room in zip("AB", rooms, strict=True):
+        links |= {(name, "C", str(at)): units for at, units in enumerate(room)}
+        demands[name] = {"source": name, "destination": "C", "rate": 4 * 10**15}
+    if extra:
+        demands["extra"] = {"source": "B", "destination": "C", "rate": extra}
+    document = _document(links, demands, resolution=1)
+    document["physical"] = {name: {} for name in "ABC"}
+    for name, node in document["network"]["nodes"].items():
+        node["location"] = f"/{name.upper()}"
+    view = _bottleneck(document)
+    assert (view["status"], view["boundary"]["places"]) == ("not_established", [place])
+    assert _numbers(view, "scale", "limit") == (1, 2)
+
+
+@pytest.mark.parametrize(("rooms", "place"), [((2, 1), "B"), ((1, 2), "A")])
+def test_the_bottleneck_is_chosen_by_whole_units(rooms, place):
+    links = {
+        (name, "C"): 2**53 + 2 + room for name, room in zip("AB", rooms, strict=True)
+    }
+    demands = {
+        name: {"source": name, "destination": "C", "rate": 2**53 + 2} for name in "AB"
+    }
+    view = _bottleneck(_document(links, demands, resolution=1))
+    assert (view["status"], view["boundary"]["places"]) == ("established", [place])
+
+
+@pytest.mark.parametrize("unit", [1, 2**53, 2**62, 2**70])
+def test_sums_of_any_size_keep_every_unit(unit):
+    links = _crossings([([0], [2], 5 * unit + 1), ([1], [2], 5 * unit)], 0)
+    single = [([0], [2], 6 * unit), ([1], [2], 6 * unit)]
+    group = [([0], [1, 2], 6 * unit), ([1], [0, 2], 6 * unit)]
+    assert _Search(3, links).quick(_crossings(single)) == {1}
+    assert _Search(3, links).quick(_crossings(group)) == {1}
+
+
 def test_no_scale_that_fits_can_still_have_a_bottleneck():
     demand = {"source": "A", "destination": "B", "rate": 9}
     document = _document({("A", "B"): 4}, {"d": demand})
@@ -475,8 +528,10 @@ def test_the_search_finds_what_stops_groups_of_places(names):
         assert search.find(fitting) == (None, True), seed
 
 
-def _crossings(items):
-    return [_Crossing(tuple(ends), tuple(to), (units, 0)) for ends, to, units in items]
+def _crossings(items, *load):
+    return [
+        _Crossing(tuple(ends), tuple(to), (units, *load)) for ends, to, units in items
+    ]
 
 
 @pytest.mark.parametrize("inner", [0, 1])
@@ -487,9 +542,12 @@ def test_places_that_nothing_can_separate_do_not_count_as_work(inner):
     links = [(0, 1, 1), (0, 2, 2), (1, 3, 2), (2, 3, 500)]
     links += [(0, place, 100_000) for place in around]
     both = _crossings(
-        (ends, to, units)
-        for a, b, units in links
-        for ends, to in (([a], [b]), ([b], [a]))
+        (
+            (ends, to, units)
+            for a, b, units in links
+            for ends, to in (([a], [b]), ([b], [a]))
+        ),
+        0,
     )
     pairs = [([a], [b], inner) for a in around for b in around if a != b]
     search = _Search(44, both)
@@ -499,7 +557,7 @@ def test_places_that_nothing_can_separate_do_not_count_as_work(inner):
 
 
 def test_a_wide_link_joins_its_ends_only_with_room_both_ways():
-    links = _crossings([([0], [1], 100), ([1], [0], 1)])
+    links = _crossings([([0], [1], 100), ([1], [0], 1)], 0)
     side, _ = _Search(2, links).exact(_crossings([([1], [0], 2)]))
     assert side == {1}
 
