@@ -29,7 +29,7 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
 from ._view_moment import steps
-from .results import Outcome, Quantity, Run, TimeRun, _capacities
+from .results import Outcome, Quantity, Run, TimeRun, _capacities, _without_capacity
 from .views import RunExplorer, _number, _unit_text
 
 if TYPE_CHECKING:
@@ -987,14 +987,22 @@ def _interval_readings(
         first, last = max(start, state.start), min(stop, end)
         if first >= last:
             continue
-        left = _open_and_physical(model, state.consequences, q, run.rate_unit)
+        held = state.consequences
+        # The record has the capacity of the live circuits. NetGraph decides which
+        # directions a drop or a hard drain closes to traffic, as in a placement.
+        closed = (
+            _without_capacity(model, held, q)
+            if any(held["drop"].values()) or any(held["drained"]["hard"].values())
+            else ()
+        )
         for key, periods in run.loads.directions.items():
-            amounts = left.get(key) or left[key[0], key[1], None]
             for row in periods:
                 if row.interval[0].amount < last and first < row.interval[1].amount:
-                    reading = _Reading(row.value.amount, *amounts)
-                    held = readings.get(key)
-                    if held is None or reading.filled > held.filled:
+                    physical = row.capacity.amount
+                    capacity = Fraction(0) if key in closed else physical
+                    reading = _Reading(row.value.amount, capacity, physical)
+                    best = readings.get(key)
+                    if best is None or reading.filled > best.filled:
                         readings[key] = reading
     return readings
 

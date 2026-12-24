@@ -973,6 +973,30 @@ def _capacities(
     }
 
 
+def _without_capacity(
+    model: Model, held: Mapping[str, Any], q: Fraction
+) -> set[tuple[str, str, str]]:
+    """Name the directions, as link, sender and receiver, that a state leaves none."""
+    from netlab_model import resolved_network
+    from ngraph.frontend import available_capacities
+
+    network, names, nodes = (
+        resolved_network(model),
+        model.links.addresses,
+        model.nodes.addresses,
+    )
+    closed = set()
+    for i, pair in enumerate(available_capacities(model, _closed(model, held), q)):
+        if all(pair):
+            continue
+        link = names[int(network.link_rows[i])]
+        ends = nodes[int(network.a[i])], nodes[int(network.b[i])]
+        for amount, (sender, receiver) in zip(pair, (ends, ends[::-1]), strict=True):
+            if not amount:
+                closed.add((link, sender, receiver))
+    return closed
+
+
 def _closed(model: Model, held: Mapping[str, Any]) -> CaseRows:
     """Name by model row what a recorded state and its hard drain take away."""
     from netlab_model import CaseRows
