@@ -2958,14 +2958,9 @@ def test_a_report_with_claims_names_their_significance():
     for level in (0, 1, True, "0.05"):
         with pytest.raises(ValueError, match="significance"):
             netlab.readings({**report, "significance": level})
-    only = {
-        "metrics": ["delivered"],
-        "placement": "healthy",
-        "axis": "a",
-        "baseline": 1,
-    }
-    with pytest.raises(ValueError, match="cannot name a significance"):
-        netlab.readings({**only, "significance": 0.05})
+    # Without claims it is the level of the intervals around shares of draws.
+    only = {"metrics": ["delivered"], "placement": "healthy"}
+    assert netlab.readings({**only, "significance": 0.05}) == netlab.readings(only)
 
 
 def _identity(model, *, enabled=True):
@@ -3314,7 +3309,11 @@ def test_violation_rows_are_selected_by_study_and_state_only():
                 "groups": {
                     "type": "placement",
                     "demands": "gold",
-                    "max_delay": {"gold/ny-small": 13, "gold/ny-chi": 7, "gold": 10},
+                    "max_delay": [
+                        {"demands": "gold", "limit": 10},
+                        {"demands": "gold/ny-chi", "limit": 7},
+                        {"demands": "gold/ny-small", "limit": 13},
+                    ],
                     "delay_percentile": 95,
                 }
             }

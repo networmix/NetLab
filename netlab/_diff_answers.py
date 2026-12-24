@@ -8,7 +8,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from ._view_summary import _amount, _total, delivery_view
+from ._draws import demand_draws, differing_demand, draws_demand
+from ._view_summary import _amount, _total, delivery_view, limit_text
 from .jobs import _plain
 from .metrics.model import _placement_availability
 from .results import Case, Run, TimeRun
@@ -153,7 +154,7 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
             result[f"{prefix}.{name}"] = values[name]
 
 
-def _placement(item: Object, view: Object, cases, levels, costs) -> None:
+def _placement(item: Object, view: Object, cases, levels, costs, outcome) -> None:
     metrics = item["metrics"]
     details = item["details"]
     if cases[0].failure is None:
@@ -187,13 +188,24 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
         assert curve is not None
         for level in levels:
             metrics[f"BW@{level * 100:g}"] = json_value(curve._bw_at(level))
+    if (losses := view["draw_losses"]) and "unavailable" not in losses:
+        _draw_metrics(metrics, losses)
+    drawn = draws_demand(cases[0])
+    if details["draws"]:
+        item["demand_draws"] = demand_draws(outcome, cases)
+    if drawn:
+        item["weights"] = _distribution(cases, details["draws"])
     weighted = defaultdict(Fraction)
     total = delivered = lost = Fraction(0)
     for case in cases:
         if not case.weight:
             continue
-        key = _case_key(case)
+        # With drawn demand each draw is a case, and its number names it in both
+        # answers. Several draws can fail alike and still offer different traffic.
+        key = _key(case.index) if drawn else _case_key(case)
         data = _weight(case, details["draws"])
+        data["causes"] = json.loads(_case_key(case))
+        data["draw"] = case.index if drawn else None
         if case.failure is None:
             values, losses = _delivery(case)
             data.update(values)
@@ -212,6 +224,16 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
         item["losses"] = {name: amount / total for name, amount in weighted.items()}
         metrics["mean.delivered"] = _exact(delivered / total, cases[0].rate_unit)
         metrics["mean.lost"] = _exact(lost / total, cases[0].rate_unit)
+
+
+def _draw_metrics(metrics: Object, losses: Object) -> None:
+    """Read how often and how much the draws lose, by priority and by limit."""
+    for row in losses["classes"]:
+        who = "" if row["priority"] is None else f"priority {row['priority']} "
+        metrics[f"{who}loss_probability"] = row["loss_probability"]
+        metrics[f"{who}lost_volume_ratio"] = row["lost_volume_ratio"]
+    for row in losses["limits"]:
+        metrics[f"{limit_text(row)} violation_rate"] = row["violation_rate"]
 
 
 def _weight(case, draws) -> Object:
@@ -341,7 +363,11 @@ def _question(
     if kind == "max_scale":
         base["grid"] = _settings(questions, name, dict(resolution=None, up_to=None))
         goal.update(
-            max_loss=None, max_utilization=None, max_delay=None, delay_percentile=None
+            max_loss=None,
+            max_loss_ratio=None,
+            max_utilization=None,
+            max_delay=None,
+            delay_percentile=None,
         )
     if kind == "max_flow":
         goal["mode"] = "combine"
@@ -377,7 +403,7 @@ def _question(
         )
         details = item["details"]
         if kind == "placement":
-            _placement(item, view, cases, levels, costs)
+            _placement(item, view, cases, levels, costs, outcome)
         elif kind == "max_scale":
             worst = view["worst"] or {}
             details.update(
@@ -395,6 +421,7 @@ def _question(
                 if key in item["cases"]:
                     raise ValueError(f"Ambiguous flow case in {name!r}: {key}")
                 flows = _weight(case, static.iterations)
+                flows.update(causes=json.loads(key), draw=None)
                 for pair in data["pairs"]["value"] or []:
                     ends = _key([pair["sources"], pair["destinations"]])
                     if ends in flows:
@@ -459,16 +486,19 @@ def _metrics(
     right: Object,
     reason: str | None,
     incomplete: bool = False,
+    draws: str | None = None,
     *,
     matrix_changed: bool,
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
-        if name in ("failure", "count", "losses"):
+        if name in ("failure", "count", "losses", "causes", "draw"):
             continue
         why = reason
-        if incomplete and name.startswith(("worst.", "mean.", "BW@", "BAC")):
-            why = why or "incomplete failure population"
+        if not name.startswith("healthy."):
+            why = why or draws
+            if incomplete and name.startswith(("worst.", "mean.", "BW@", "BAC")):
+                why = why or "incomplete failure population"
         if name in ("BAC", "capex/Gb/s", "power/Gb/s") or name.startswith("BW@"):
             basis, label = "healthy.delivered", "healthy delivery"
         elif name.endswith("lost_share"):
@@ -532,6 +562,17 @@ def _losses(left, right, a, b, reason):
         name: reading(value(x, name, a), value(y, name, b), reason)
         for name in sorted(x.keys() | y.keys())
     }
+
+
+def _demand_reason(a: Object, b: Object) -> str | None:
+    """Name the draws that offer different traffic, if any demand is drawn."""
+    old, new = a.get("demand_draws"), b.get("demand_draws")
+    if old is None or new is None or len(old) == len(new) == 1:
+        return None
+    draws = max(a["details"]["draws"], b["details"]["draws"])
+    if not (count := differing_demand(old, new, draws)):
+        return None
+    return f"different demand in {count} of {draws} draws"
 
 
 def _failure_warnings(a, b):
@@ -606,25 +647,33 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
             "demand_matrix" not in first
             or first["demand_matrix"] != second.get("demand_matrix")
         )
+        draws = _demand_reason(a, b)
         metrics = _metrics(
             a["metrics"],
             b["metrics"],
             reason,
             first.get("complete") is False or second.get("complete") is False,
+            draws,
             matrix_changed=matrix_changed,
         )
         cases = []
         for identity in dict.fromkeys((*a["cases"], *b["cases"])):
             x, y = a["cases"].get(identity, {}), b["cases"].get(identity, {})
+            causes = (x or y)["causes"]
+            why = reason or draws
+            if x and y and x["causes"] != y["causes"]:
+                why = why or "different failures in this draw"
             cases.append(
                 dict(
-                    causes=json.loads(identity),
+                    draw=(x or y)["draw"],
+                    causes=causes,
+                    after_causes=(y or x)["causes"],
                     before_failure=x.get("failure"),
                     after_failure=y.get("failure"),
                     before_count=x.get("count"),
                     after_count=y.get("count"),
-                    metrics=_metrics(x, y, reason, matrix_changed=matrix_changed),
-                    lost_by_demand=_losses(x, y, a, b, reason),
+                    metrics=_metrics(x, y, why, matrix_changed=matrix_changed),
+                    lost_by_demand=_losses(x, y, a, b, why),
                 )
             )
         output.append(
@@ -639,7 +688,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 reason=reason,
                 metrics=metrics,
                 cases=cases,
-                lost_by_demand=_losses(a, b, a, b, reason),
+                lost_by_demand=_losses(a, b, a, b, reason or draws),
                 warnings=warnings,
             )
         )

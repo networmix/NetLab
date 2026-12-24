@@ -623,7 +623,7 @@ def _search(
             continue
         request = None
         for study_index, run_index, raw in rows:
-            timed = TimeRun(raw)
+            timed = TimeRun(raw, case.model)
             horizon = timed.horizon.amount
             if instant is not None and instant >= horizon:
                 continue

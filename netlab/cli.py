@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from .artifacts import _AtomicTarget
     from .jobs import JobEvent, ModelJob
     from .results import Issue, Run
+    from .study import StudyReport
 
 
 class _Usage(Exception):
@@ -483,13 +484,13 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 
 def _present_row(
-    job: ModelJob, run: Run, *, machine: bool
+    job: ModelJob, run: Run, *, machine: bool, report: StudyReport | None
 ) -> tuple[list[_Diagnostic], dict, dict, list[str]]:
     from .views import run_view, summary_view
 
     return (
         list(_row_diagnostics(job, run, include_windows=True)),
-        summary_view(run),
+        summary_view(run, report=report),
         run_view(run) if machine else {},
         [warning["message"] for warning in run.warnings],
     )
@@ -585,7 +586,7 @@ def _run_files(
                 plan,
                 [j.output for j in jobs],
                 processes=args.jobs,
-                project=partial(_present_row, machine=_machine),
+                project=partial(_present_row, machine=_machine, report=plan.report),
             )
         except (OSError, ValueError) as error:
             # The plan and records are already published. Read them as for
@@ -624,7 +625,10 @@ def _run_files(
             if job._study is not None:
                 digests.setdefault(job._study["path"], {})[job.row] = _model_digest(run)
             diagnostics, summary, view, messages = _present_row(
-                job, run, machine=_machine
+                job,
+                run,
+                machine=_machine,
+                report=None if plan is None else plan.report,
             )
             if (
                 _machine

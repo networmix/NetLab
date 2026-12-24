@@ -364,6 +364,7 @@ def fact_page(
                     lambda row: _fields(
                         row,
                         "key",
+                        "demands",
                         "limit",
                         "within",
                         "delivered",

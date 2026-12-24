@@ -306,9 +306,11 @@ def placement_bandwidth(
     )
 
 
-def _delivered(case: Case) -> Fraction:
-    """A case's exact total delivered rate over its demands."""
-    return sum((rate.amount for rate in case.delivered.values()), Fraction(0))
+def _delivered(case: Case, demands: Collection[str] | None = None) -> Fraction:
+    """A case's exact total delivered rate over these demands, or over all."""
+    rates = case.delivered
+    chosen = rates.values() if demands is None else (rates[name] for name in demands)
+    return sum((rate.amount for rate in chosen), Fraction(0))
 
 
 def _case_counts(study: dict) -> list[int]:
@@ -333,7 +335,7 @@ class _UnavailableReading(ValueError):
 
 
 def _placement_availability(
-    cases: Sequence[Case], *, curve: bool
+    cases: Sequence[Case], *, curve: bool, demands: Collection[str] | None = None
 ) -> tuple[Availability | None, Fraction, Fraction, int | None]:
     """Reduce one event population against its separately measured reference."""
     reference = cases[0]
@@ -345,7 +347,7 @@ def _placement_availability(
         raise _UnavailableReading(
             f"Healthy reference failed: {reference.failure.message}"
         )
-    healthy = _delivered(reference)
+    healthy = _delivered(reference, demands)
     if healthy <= 0:
         raise _UnavailableReading("Healthy reference delivers no traffic")
     total = Fraction(0)
@@ -360,7 +362,7 @@ def _placement_availability(
             raise _UnavailableReading(
                 f"Case {case.index} failed: {case.failure.message}"
             )
-        volume = healthy if case is reference else _delivered(case)
+        volume = healthy if case is reference else _delivered(case, demands)
         share = min(Fraction(1), volume / healthy)
         total += weight
         weighted += share * weight

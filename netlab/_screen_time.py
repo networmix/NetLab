@@ -24,6 +24,7 @@ _FAILURE_EVENTS = {
 }
 _BOUNDS = {
     "max_loss": "loss",
+    "max_loss_ratio": "lost share",
     "max_utilization": "utilization",
     "max_delay": "delay",
 }

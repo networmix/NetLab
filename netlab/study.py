@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
+from ._draws import Draws, compare_draws, read_draws
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
 from .jobs import (
@@ -32,6 +33,7 @@ from .metrics.cost_rates import (
     CostPowerRates,
     cost_power_rates,
 )
+from .metrics.losses import DRAW_LOSSES_VERSION, check_significance, study_losses
 from .metrics.model import (
     _STRETCH,
     BANDWIDTH_AVAILABILITY_VERSION,
@@ -109,6 +111,7 @@ _REQUIRED = {
     "bac": ("placement", "failure_study", "bw_levels"),
     "cost_power": ("placement", "failure_study", "reliable_bw_level"),
     "latency_stretch": ("placement",),
+    "draw_losses": ("placement",),
     "time_metrics": ("loss_over_time",),
 }
 # The report field that names the study each question is read in.
@@ -117,6 +120,7 @@ _STUDY = {
     "max_scale": "max_scale_study",
     "loss_over_time": "time_study",
 }
+_LOSS_FIELDS = ("loss_probability", "lost_volume_ratio", "violation_rate")
 _TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
 _Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
 _COST_FIELDS = tuple(field.name for field in fields(CostPowerRates))
@@ -126,6 +130,7 @@ _VERSIONS = {
     "bac": BANDWIDTH_AVAILABILITY_VERSION,
     "cost_power": COST_POWER_RATES_VERSION,
     "latency_stretch": "2",
+    "draw_losses": DRAW_LOSSES_VERSION,
     "time_metrics": TIME_METRICS_VERSION,
 }
 
@@ -213,9 +218,7 @@ def _validate(
             raise ValueError(f"{key} names a study of the {question!r} question")
     if ("axis" in report) != ("baseline" in report):
         raise ValueError("A report names its axis and its baseline together")
-    alone = sorted(
-        report.keys() & {"claims", "family", "significance", "shared_through"}
-    )
+    alone = sorted(report.keys() & {"claims", "family", "shared_through"})
     if alone and "baseline" not in report:
         raise ValueError(
             f"A report without an axis and a baseline cannot name {', '.join(alone)}"
@@ -261,11 +264,7 @@ def _validate(
     if claims and "significance" not in report:
         raise ValueError("A report with claims names their significance level")
     if "significance" in report:
-        if not claims:
-            raise ValueError("A report without claims cannot name a significance")
-        alpha = _input(report["significance"], "significance")
-        if type(alpha) not in (int, float) or not 0 < alpha < 1:
-            raise ValueError("significance must be between zero and one")
+        check_significance(_input(report["significance"], "significance"))
     versions = {metric: _VERSIONS[metric] for metric in metrics}
     if claims:
         from .metrics.paired import PAIRED_COMPARISON_VERSION
@@ -293,6 +292,7 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
             f"{phase}_{name}" for phase in ("healthy", "failure") for name in _STRETCH
         ),
         "bac": ("area", *levels),
+        "draw_losses": (*_LOSS_FIELDS, *map(_satisfied_name, levels)),
         "cost_power": _COST_FIELDS,
     }
     return tuple(
@@ -300,6 +300,10 @@ def _scalar_metrics(metrics: Sequence[str], levels: Iterable[str]) -> tuple[str,
         for metric in metrics
         for part in parts.get(metric, ("",))
     )
+
+
+def _satisfied_name(level: str) -> str:
+    return level.replace("bw_at_", "satisfied_at_")
 
 
 def _pair_key(coordinates: Mapping[str, Coordinate], axis: str):
@@ -514,6 +518,54 @@ def _measurement(
     return value, None if share else f"no reliable delivery at level {level}"
 
 
+def _loss_measurement(
+    outcome: Outcome,
+    index: int | tuple[Case, ...],
+    significance: float | None,
+    probabilities: Sequence[float],
+) -> dict[str, Any]:
+    """Read the draws of the selected study, with a reason for each missing share."""
+    studies = outcome.static_studies
+    study = (
+        studies[index]
+        if isinstance(index, int)
+        else next(
+            item
+            for item in studies
+            if (item.name, item.state) == (index[0].study, index[0].state)
+        )
+    )
+    losses = study_losses(outcome, study, significance)
+    if losses is None:
+        raise ValueError(
+            f"Question {outcome.name!r} has no draws: it needs iterations and a seed"
+        )
+    everything, *_ = losses.classes
+    value = {
+        "losses": losses,
+        "seed": study.seed,
+        "loss_probability": everything.loss_probability.share,
+        "lost_volume_ratio": everything.lost_volume_ratio,
+        "violation_rate": None
+        if losses.violation_rate is None
+        else losses.violation_rate.share,
+        "satisfied_demand": {p: everything.satisfied_at(p) for p in probabilities},
+    }
+    reasons = {}
+    if losses.violation_rate is None:
+        reasons["violation_rate"] = f"Question {outcome.name!r} states no limit"
+    if everything.lost_volume_ratio is None:
+        reasons["lost_volume_ratio"] = "No draw offers any traffic"
+    reasons.update(
+        {
+            _satisfied_name(name): "No draw offers any traffic"
+            for name, level in _levels(probabilities).items()
+            if value["satisfied_demand"][level] is None
+        }
+    )
+    return {"status": "established", "value": value, "reasons": reasons}
+
+
 def _time_measurement(study: TimeStudy) -> dict[str, Any]:
     value = {field: getattr(study, field) for field in _TIME_FIELDS}
     if all(amount is not None for amount in value.values()):
@@ -585,6 +637,10 @@ def _measurements(
                 )
             if isinstance(index, TimeStudy):
                 values[metric] = _time_measurement(index)
+            elif metric == "draw_losses":
+                values[metric] = _loss_measurement(
+                    outcome, index, report.get("significance"), probabilities
+                )
             else:
                 reference = (
                     cases(kind)[0] if metric in ("alpha_star", "delivered") else None
@@ -744,6 +800,15 @@ def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
         return Quantity(sum(amounts, Fraction()), healthy.rate_unit)
 
     return {"offered": total(healthy.offered), "delivered": total(healthy.delivered)}
+
+
+def _draws(targets: Mapping[str, _Target]) -> Draws | None:
+    """What each draw of the selected placement study offers and fails."""
+    outcome, index = targets.get("placement", (None, None))
+    if outcome is None or index is None or isinstance(index, TimeStudy):
+        return None
+    cases = outcome._published_cases(index) if isinstance(index, int) else index
+    return read_draws(outcome, cases)
 
 
 def _capacity(record: Run, report: StudyReport) -> dict[str, Any] | None:
@@ -1055,6 +1120,9 @@ def _scalar_value(
         value = value["amount"]
     elif kind == "bac" and part in levels:
         value = value["bandwidth_shares"][levels[part]]
+    elif kind == "draw_losses" and part.startswith("satisfied_at_"):
+        level = levels[part.replace("satisfied_at_", "bw_at_")]
+        value = value["satisfied_demand"][level]
     elif part:
         value = value[part]
     return value.amount if isinstance(value, Quantity) else value
@@ -1289,6 +1357,7 @@ class _FileReadings:
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
     healthy_load: Load | None = None
+    draws: Draws | None = None
     capacity: dict[str, Any] | None = None
     projection: Any = None
 
@@ -1342,6 +1411,7 @@ def _read_comparison_row(
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
         _healthy_load(checks),
+        _draws(checks),
         _capacity(record, report),
         project(row, record) if project is not None else None,
     )
@@ -1535,6 +1605,7 @@ def _compare(
             for row in keys
         }
         loads = {name: _healthy_load(checks[name]) for name in keys}
+        draws = {name: _draws(checks[name]) for name in keys}
         capacity = {name: _capacity(records[name], report) for name in keys}
         coordinates = {name: record.coordinates for name, record in records.items()}
         if project is not None:
@@ -1575,6 +1646,7 @@ def _compare(
         )
         values = {name: result.values for name, result in observed.items()}
         loads = {name: result.healthy_load for name, result in observed.items()}
+        draws = {name: result.draws for name, result in observed.items()}
         capacity = {name: result.capacity for name, result in observed.items()}
         coordinates = {name: result.coordinates for name, result in observed.items()}
         if project is not None:
@@ -1620,7 +1692,17 @@ def _compare(
         "rows": values,
         "pairs": tuple(pairs),
         "claims": results,
-        **({"healthy_loads": loads} if "placement" in report else {}),
+        **(
+            {
+                "healthy_loads": loads,
+                "draw_differences": tuple(
+                    compare_draws(draws[before], draws[after])
+                    for before, after in pairs
+                ),
+            }
+            if "placement" in report
+            else {}
+        ),
         **_added_capacity(pairs, capacity, report),
         **_same_model_rows(digests),
         **({"projections": projections} if project is not None else {}),

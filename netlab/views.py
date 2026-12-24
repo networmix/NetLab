@@ -14,6 +14,7 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
+from ._limits import question_setting, selection_text
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -408,7 +409,10 @@ def summary_view(
     the healthy network: the places whose links cannot carry what has to cross
     them at the next scale, or the closest such boundary found. A question with
     several failure studies lists them all. The worst case has the greatest total
-    loss among the cases with positive weight.
+    loss among the cases with positive weight. A study with draws also says how
+    many of them lose traffic or break each limit, and how much they lose, for all
+    demands and for each priority. These shares have an interval if ``report``
+    states a ``significance``.
 
     A comparison needs the ``rows`` and ``report`` it was made with, such as
     those of its ``StudyPlan``. Medians use the points shared by all variants
@@ -422,7 +426,8 @@ def summary_view(
     from .results import Run
 
     if isinstance(source, Run):
-        return run_summary(source)
+        significance = None if report is None else report.get("significance")
+        return run_summary(source, significance)
     if report is None:
         raise ValueError("The summary of a comparison needs its rows and report")
     return comparison_summary(source, rows=rows, report=report)
@@ -566,6 +571,7 @@ def _static_study(
             **_fields(
                 study.worst_delay,
                 "key",
+                "demands",
                 "limit",
                 "within",
                 "delivered",
@@ -735,13 +741,18 @@ def _effect(elements: Mapping, window: _CaseWindow | None, field: str) -> list[d
 
 def _witness(item: Mapping, rate_unit: str | None) -> dict:
     bound = item["bound"]
-    units = {"max_loss": rate_unit, "max_utilization": None, "max_delay": None}
+    units = {
+        "max_loss": rate_unit,
+        "max_loss_ratio": None,
+        "max_utilization": None,
+        "max_delay": None,
+    }
     if bound not in units:
         raise ValueError(f"Unknown violation bound {bound!r}")
     if bound == "max_loss" and rate_unit is None:
         raise ValueError("A loss witness requires its rate unit")
     return {
-        **_items(item, "bound", "demands"),
+        **_items(item, "bound", "key", "demands"),
         **({"edge": _element(item["edge"])} if "edge" in item else {}),
         "value": _exact(Fraction(item["value"]), units[bound]),
         "limit": _exact(Fraction(item["limit"]), units[bound]),
@@ -883,27 +894,32 @@ def _configured_amount(value: object, unit: str | None = None) -> dict:
 def _limits(value: object, unit: str | None) -> list[dict] | None:
     if value is None:
         return None
-    entries = value.items() if isinstance(value, Mapping) else ((None, value),)
+    if not isinstance(value, Sequence):
+        return [
+            {"key": None, "demands": None, "limit": _configured_amount(value, unit)}
+        ]
     return [
-        {"demands": selector, "limit": _configured_amount(limit, unit)}
-        for selector, limit in entries
+        {
+            "key": key,
+            "demands": selection_text(entry["demands"]),
+            "limit": _configured_amount(entry["limit"], unit),
+        }
+        for key, entry in enumerate(value)
     ]
 
 
 def _targets(case: Case) -> dict:
     """Project the effective question's declared placement and replay targets."""
-    questions = case.model.questions
-    (row,) = questions.rows((case.question,))
 
     def value(field: str) -> object:
-        effective = questions.effective_at(field, int(row))
-        return effective[0] if effective is not None else None
+        return question_setting(case.model, case.question, field)
 
     utilization = value("max_utilization")
     delay = _limits(value("max_delay"), case.time_unit)
     percentile = value("delay_percentile") if delay else None
     return {
         "max_loss": _limits(value("max_loss"), case.rate_unit),
+        "max_loss_ratio": _limits(value("max_loss_ratio"), None),
         "max_utilization": (
             _configured_amount(utilization) if utilization is not None else None
         ),
@@ -997,6 +1013,7 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
                 _fields(
                     delay,
                     "key",
+                    "demands",
                     "limit",
                     "within",
                     "delivered",
@@ -1925,8 +1942,9 @@ def _ends(graph: Graph, value: object) -> tuple[str, Callable[[Ref], bool]]:
         return (first(a) and second(b)) or (first(b) and second(a))
 
     if layers[0] == "node":
-        return "wire", lambda ref: (
-            ref[0] == "wire" and between(*cast(WireKey, ref[1])[1:])
+        return (
+            "wire",
+            lambda ref: ref[0] == "wire" and between(*cast(WireKey, ref[1])[1:]),
         )
 
     def carrier(ref: Ref) -> bool:
@@ -2786,6 +2804,17 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
             "bandwidth_shares": [
                 {"probability": json_value(level), "share": json_value(share)}
                 for level, share in value["bandwidth_shares"].items()
+            ],
+        }
+    elif metric == "draw_losses":
+        from ._view_summary import losses_view
+
+        value = {
+            "seed": _integer(value["seed"]),
+            **losses_view(value["losses"]),
+            "satisfied_demand": [
+                {"probability": json_value(level), "share": json_value(share)}
+                for level, share in value["satisfied_demand"].items()
             ],
         }
     elif metric == "time_metrics":

@@ -81,7 +81,9 @@ def test_losses_of_one_direction_add_up_in_each_period():
         {"out": out, "cause": "down", "priority": 1, "intervals": [[60, 70, 1]]},
         {"in": out, "cause": "loop", "priority": 0, "intervals": [[30, 50, "1/3"]]},
     ]
-    run = TimeRun(timed._row | {"loads": [loads | {"loss": rows}]}, timed._loads)
+    run = TimeRun(
+        timed._row | {"loads": [loads | {"loss": rows}]}, timed._model, timed._loads
+    )
     periods = _loss_periods(run, ("B-D", "B", "D"))
     assert periods is not None
     found = [
@@ -112,7 +114,7 @@ def test_unknown_places_are_not_zero():
         (unrecorded, "places unknown: the answer does not give them"),
         (short, "places unknown: they add up to 240 Gb/s·ms"),
     ):
-        run = TimeRun(timed._row | {"loads": [changed]}, timed._loads)
+        run = TimeRun(timed._row | {"loads": [changed]}, timed._model, timed._loads)
         assert list(loss_places(run)) == [text]
         assert (run.loads.loss is None) == (changed is not short)
         status = "observed" if changed is short else "unknown"
@@ -122,7 +124,10 @@ def test_unknown_places_are_not_zero():
         assert view["series"]["status"] == "observed" and view["series"]["value"]
         assert (view["series"]["loss"] is None) == (changed is not short)
         assert run.lost == timed.lost
-    assert replace(timed, _loads=TimeRun(timed._row)._loads).loads.loss is None
+    assert (
+        replace(timed, _loads=TimeRun(timed._row, timed._model)._loads).loads.loss
+        is None
+    )
 
 
 def test_a_measured_zero_is_not_unknown():

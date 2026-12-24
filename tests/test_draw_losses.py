@@ -1,0 +1,335 @@
+"""How often and how much the draws of a placement lose, against counts by hand."""
+
+from __future__ import annotations
+
+import json
+from fractions import Fraction
+from math import ceil, comb
+
+import netlab_model as nm
+import pytest
+
+import netlab
+from netlab import ModelJob, compare, read_run, readings, run_jobs
+from netlab._draws import DrawDifference, Draws, compare_draws
+from netlab.metrics.losses import draw_share, placement_losses
+from netlab.metrics.model import _UnavailableReading
+from netlab.views import summary_text, summary_view
+
+DRAWS = 40
+
+
+def _model(
+    sigma=0.5, seed=3, capacity=100, spare=0, iterations=DRAWS, gold=60, **question
+):
+    """One link, and beside it ``spare`` more, carry gold first and then bulk."""
+    links = {"main": {"ends": ["A", "B"], "capacity": capacity}}
+    if spare:
+        links["spare"] = {"ends": ["A", "B"], "capacity": spare}
+    scale = {"mean": 1, "distribution": "lognormal", "sigma": sigma}
+    return {
+        "units": {"rate": "Gb/s", "resolution": 2**-10},
+        "network": {"nodes": {"A": {}, "B": {}}, "links": links},
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {
+            "gold": {"source": "A", "destination": "B", "rate": gold, "priority": 0},
+            "bulk": {"source": "A", "destination": "B", "rate": 30, "priority": 1},
+        },
+        "rules": [{"demands": "**", "set": {"scale": scale}}] if sigma else [],
+        "failures": {
+            "cut": {
+                "modes": [
+                    {"weight": 3, "failures": []},
+                    {"weight": 1, "failures": [{"links": "**", "any": 1}]},
+                ]
+            }
+        },
+        "questions": {
+            "asked": {
+                "type": "placement",
+                "demands": ["gold", "bulk"],
+                "failures": "cut",
+                "iterations": iterations,
+                "seed": seed,
+                **question,
+            }
+        },
+    }
+
+
+def _run(tmp_path, name="row", **changes):
+    job = ModelJob(name, _model(**changes), tmp_path / f"{name}.run.json", workers=1)
+    assert run_jobs([job])[name].status == "completed"
+    return job.output
+
+
+def _by_hand(path, capacity=100):
+    """Fill the link with gold and then bulk, from the factors of each saved draw."""
+    record = json.loads(path.read_text())
+    (answer,) = record["questions"][0]["observation"]["document"]["answers"]
+    q = Fraction(answer["q"])
+    found = []
+    for case in answer["result"]["studies"][0]["cases"]:
+        if not case["occurrences"]:
+            continue
+        room = Fraction(0 if case["causes"] else capacity)
+        amounts = {}
+        for name, rate in (("gold", 60), ("bulk", 30)):
+            factor = Fraction(case["demand_factors"][name])
+            offered = ceil(rate * factor / q) * q
+            delivered = min(offered, room)
+            room -= delivered
+            amounts[name] = offered, delivered
+        found.append(amounts)
+    return found
+
+
+def test_the_shares_of_draws_match_a_link_filled_by_hand(tmp_path):
+    limits = [{"demands": "gold", "limit": 0.1}, {"demands": "bulk", "limit": 0.5}]
+    path = _run(tmp_path, max_loss_ratio=limits)
+    cases = _by_hand(path)
+    assert len(cases) == DRAWS
+    losses = placement_losses(read_run(path), "asked")
+    assert losses is not None and losses.draws == DRAWS
+    assert [item.priority for item in losses.classes] == [None, 0, 1]
+    for item, names in zip(
+        losses.classes, (("gold", "bulk"), ("gold",), ("bulk",)), strict=True
+    ):
+        offered = [sum(case[name][0] for name in names) for case in cases]
+        delivered = [sum(case[name][1] for name in names) for case in cases]
+        pairs = list(zip(offered, delivered, strict=True))
+        assert set(item.demands) == set(names)
+        assert item.loss_probability.count == sum(y < x for x, y in pairs)
+        assert 0 < item.loss_probability.count < DRAWS
+        assert item.loss_probability.interval is None
+        assert item.lost_volume_ratio == 1 - Fraction(sum(delivered), sum(offered))
+        shares = sorted((y / x for x, y in pairs), reverse=True)
+        assert sorted(item.satisfied_demand.values(), reverse=True) == shares
+        # Of 40 draws, 36 deliver at least the 36th greatest share.
+        assert item.satisfied_at(0.9) == shares[35]
+        healthy = 60 if names == ("gold",) else 30 if names == ("bulk",) else 90
+        assert item.area == sum(min(Fraction(1), y / healthy) for y in delivered) / 40
+    broken = [
+        {i for i, case in enumerate(cases) if 1 - case[name][1] / case[name][0] > limit}
+        for name, limit in (("gold", Fraction(1, 10)), ("bulk", Fraction(1, 2)))
+    ]
+    assert [row.violation_rate.count for row in losses.limits] == [*map(len, broken)]
+    assert [row.demands for row in losses.limits] == [("gold",), ("bulk",)]
+    assert losses.violation_rate.count == len(broken[0] | broken[1])
+
+
+def test_the_healthy_case_stays_out_of_the_shares(tmp_path):
+    # At the mean the link of 80 loses 10 of 90. With a sigma this small a draw
+    # that fails nothing loses as well, and the healthy case is not a 41st draw.
+    path = _run(tmp_path, sigma=0.001, capacity=80, max_loss_ratio=0.5)
+    record = read_run(path)
+    losses = placement_losses(record, "asked")
+    whole = losses.classes[0]
+    assert (whole.loss_probability.count, whole.loss_probability.draws) == (40, 40)
+    assert len(whole.satisfied_demand) == 40 and 0 not in whole.satisfied_demand
+    cut = sum(bool(case.causes) for case in record["asked"].cases if case.weight)
+    assert losses.violation_rate.share == Fraction(cut, 40)
+    (question,) = summary_view(record)["questions"]
+    assert question["studies"][0]["healthy"]["lost"]["exact"] == "10/1"
+
+
+def test_constant_demand_counts_each_case_by_its_draws(tmp_path):
+    # Nothing is lost unless the link is cut, and then everything is.
+    path = _run(tmp_path, sigma=None)
+    record = read_run(path)
+    cases = [case for case in record["asked"].cases if case.weight]
+    assert len(cases) == 2
+    cut = sum(case.weight for case in cases if case.causes)
+    losses = placement_losses(record, "asked")
+    for item in losses.classes:
+        assert item.loss_probability.count == cut
+        assert item.lost_volume_ratio == Fraction(cut, 40)
+    assert losses.limits == () and losses.violation_rate is None
+
+
+def _tail(count, draws, chance):
+    """The chance of ``count`` or more events in ``draws``."""
+    return sum(
+        comb(draws, k) * chance**k * (1 - chance) ** (draws - k)
+        for k in range(count, draws + 1)
+    )
+
+
+@pytest.mark.parametrize(("count", "draws"), [(1, 40), (25, 400), (39, 40)])
+def test_an_interval_leaves_half_the_significance_on_each_side(count, draws):
+    low, high = draw_share(count, draws, 0.05).interval
+    assert _tail(count, draws, low) == pytest.approx(0.025, rel=1e-6)
+    assert 1 - _tail(count + 1, draws, high) == pytest.approx(0.025, rel=1e-6)
+
+
+def test_an_interval_without_an_event_is_one_sided_at_zero():
+    # (1 - high) ** 40 = 0.025.
+    low, high = draw_share(0, 40, 0.05).interval
+    assert low == 0 and high == pytest.approx(1 - 0.025 ** (1 / 40))
+    low, high = draw_share(40, 40, 0.05).interval
+    assert high == 1 and low == pytest.approx(0.025 ** (1 / 40))
+
+
+@pytest.mark.parametrize("significance", [0, 1, True, "0.05"])
+def test_a_significance_lies_between_zero_and_one(tmp_path, significance):
+    run = netlab.run(nm.build_model(_model(iterations=2)), workers=1)
+    with pytest.raises(ValueError, match="significance must be between zero and one"):
+        placement_losses(run, "asked", significance=significance)
+
+
+def test_a_draw_without_an_answer_leaves_no_share(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from netlab.results import Case
+
+    record = read_run(_run(tmp_path, iterations=5))
+    failed = property(
+        lambda case: SimpleNamespace(message="no route") if case.index == 4 else None
+    )
+    monkeypatch.setattr(Case, "failure", failed)
+    with pytest.raises(_UnavailableReading, match="Case 4 failed: no route"):
+        placement_losses(record, "asked")
+
+
+def test_text_and_json_say_the_same_with_the_words_of_the_author(tmp_path):
+    limits = [
+        {"demands": {"match": {"priority": {"<=": 0}}}, "limit": 0.1},
+        {"demands": "bulk", "limit": 0.5},
+    ]
+    path = _run(tmp_path, max_loss_ratio=limits)
+    run = read_run(path)
+    plain, stated = (
+        summary_view(run, report=report)
+        for report in (None, {"metrics": ["draw_losses"], "significance": 0.1})
+    )
+    assert "interval" not in summary_text(plain)
+    text = summary_text(stated)
+    (question,) = stated["questions"]
+    view = question["studies"][0]["draw_losses"]
+    assert (view["draws"], view["significance"]) == (40, 0.1)
+    rows = [*view["classes"], *view["limits"]]
+    assert all(row["text"] in text for row in rows)
+    count = view["classes"][0]["loss_probability"]["count"]
+    assert f"traffic lost in {100 * count / 40:.1f}% of draws (90% interval" in text
+    assert "max_loss_ratio 10% for priority <= 0 broken in" in text
+    assert "max_loss_ratio 50% for bulk broken in" in text
+    assert "priority 1: traffic lost in" in text
+    assert "uncertain demand: gold, bulk lognormal, sigma 0.5" in text
+    assert [row["covers"] for row in view["limits"]] == [["gold"], ["bulk"]]
+
+
+def _study(tmp_path, variants, seeds=(3, 4), *, axis="variant", **report):
+    """One row for each variant and seed, with the readings of the draws."""
+    report = {
+        "metrics": ["bac", "draw_losses"],
+        "bw_levels": [0.9],
+        "placement": "asked",
+        "failure_study": "cut",
+        "axis": axis,
+        "baseline": next(iter(variants)),
+        **report,
+    }
+    jobs = [
+        ModelJob(
+            f"{name}-{seed}",
+            _model(seed=seed, **change),
+            tmp_path / f"{name}-{seed}.run.json",
+            coordinates={axis: name, "seed": seed},
+            workers=1,
+            **readings(report),
+        )
+        for name, change in variants.items()
+        for seed in seeds
+    ]
+    result = compare(jobs, run_jobs(jobs), report=report)
+    return result, summary_view(result, rows=jobs, report=report)
+
+
+def test_a_sweep_gives_the_shares_by_variant_and_pools_the_seeds(tmp_path):
+    result, view = _study(
+        tmp_path, {"calm": {"sigma": 0.1}, "wild": {"sigma": 0.8}}, significance=0.05
+    )
+    table = {item["metric"]: item for item in view["metrics"]}
+    assert "draw_losses.satisfied_at_90" in table
+    for name, cell in zip(
+        ("calm", "wild"), table["draw_losses.loss_probability"]["variants"], strict=True
+    ):
+        counts = [
+            result["rows"][f"{name}-{seed}"]["draw_losses"]["value"]["losses"]
+            .classes[0]
+            .loss_probability.count
+            for seed in (3, 4)
+        ]
+        assert (cell["draws"]["count"], cell["draws"]["draws"]) == (sum(counts), 80)
+        share = draw_share(sum(counts), 80, 0.05)
+        assert tuple(cell["draws"]["interval"].values()) == share.interval
+    # The question states no limit, so no share of draws can break one.
+    assert "reason" in table["draw_losses.violation_rate"]
+    reasons = result["rows"]["calm-3"]["draw_losses"]["reasons"]
+    assert reasons == {"violation_rate": "Question 'asked' states no limit"}
+
+
+def test_compare_says_which_draws_offer_other_demand(tmp_path):
+    variants = {
+        "base": {},
+        "wider": {"capacity": 120},
+        "wilder": {"sigma": 0.6},
+        "heavier": {"gold": 61},
+    }
+    _, view = _study(tmp_path, variants, seeds=(3,))
+    drawn = view["draw_comparison"]
+    assert drawn["pairs"]["total"] == 3
+    # A wider link meets the same draws. The others have the same seed and number
+    # of draws, and wilder has the same mean, but every draw offers other traffic.
+    assert {
+        example["variants"][1]: (example["demand"], example["failures"])
+        for example in drawn["examples"]
+    } == {"wilder": (40, 0), "heavier": (40, 0)}
+    text = summary_text(view)
+    assert "different demand draws in 2 of 3 pairs: 40 of 40 draws" in text
+
+
+def test_other_demand_puts_no_number_on_added_capacity(tmp_path):
+    _, view = _study(
+        tmp_path,
+        {"base": {}, "wider": {"capacity": 120}, "wilder": {"sigma": 0.6}},
+        (3,),
+    )
+    wider, wilder = (
+        item["added_mean_delivery"] for item in view["added_capacity"][-2:]
+    )
+    assert wider["median"] is not None and wilder["median"] is None
+    assert wilder["reasons"] == ["the rows draw different demand in 40 of 40 draws"]
+
+
+def _draws(demand, causes, ordered=True):
+    return Draws(len(causes), tuple(demand), tuple(map(tuple, causes)), ordered)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        # The same failures in another order: draws 1 and 2 no longer pair.
+        (_draws("abc", ["x", "y", ""]), _draws("abc", ["y", "x", ""]), (3, 0, 2, 0)),
+        # Without an order only the number of each outcome can be compared.
+        (
+            _draws("a", ["x", "y", ""], False),
+            _draws("a", ["y", "x", ""], False),
+            (3, 0, 0, 0),
+        ),
+        (
+            _draws("a", ["x", "x", "y"], False),
+            _draws("a", ["x", "y", "y"], False),
+            (3, 0, 1, 0),
+        ),
+        # Only the later design has z, so its failure is no change of a shared one.
+        (_draws("abc", ["x", "", ""]), _draws("abc", ["x", "z", ""]), (3, 0, 0, 1)),
+        (_draws("abc", ["", "", ""]), _draws("abd", ["", "", ""]), (3, 1, 0, 0)),
+        (_draws("a", ["", ""], False), _draws("ab", ["", ""]), (2, 2, 0, 0)),
+        (_draws("ab", ["", ""]), _draws("abc", ["", "", ""]), (3, 1, 1, 0)),
+    ],
+)
+def test_draws_are_compared_by_their_number(before, after, expected):
+    assert compare_draws(before, after) == DrawDifference(*expected)

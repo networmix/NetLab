@@ -124,7 +124,8 @@ def _cases(cases):
     for _, case, selected in ranked[:3]:
         failures = [case[k] for k in ("before_failure", "after_failure")]
         message = f"  failures={_show(failures)}" if any(failures) else ""
-        yield f"    case {_show(case['causes'])}{message}  " + " · ".join(
+        draw = "" if case["draw"] is None else f"draw {case['draw']} "
+        yield f"    case {draw}{_show(case['causes'])}{message}  " + " · ".join(
             _readings(selected)
         )
     if len(cases) > 3:
@@ -140,6 +141,16 @@ def _highlights(answer):
     if first != second:
         yield f"verdict {first or 'unavailable'} → {second or 'unavailable'}"
     yield from _readings({k: metrics[k] for k in _HIGHLIGHTS if k in metrics})
+    yield from _readings(
+        {
+            name: item
+            for name, item in metrics.items()
+            if name.endswith(
+                ("loss_probability", "lost_volume_ratio", "violation_rate")
+            )
+            and item["before"] != item["after"]
+        }
+    )
     changes = [
         (name, item)
         for name, item in answer["lost_by_demand"].items()

@@ -64,7 +64,7 @@ def test_fractional_delivery_and_refused_dependency_through_a_fresh_file(
                 "type": "placement",
                 "demands": "**",
                 "failures": ["cut"],
-                "max_loss": {"branches": 0},
+                "max_loss": [{"demands": "branches", "limit": 0}],
             },
         },
     }

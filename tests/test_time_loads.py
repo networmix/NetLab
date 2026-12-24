@@ -131,7 +131,7 @@ def test_reading_states_why_a_load_is_missing(tmp_path):
     plain = run(nm.read_model(MODEL), workers=1)
     assert cut_run(plain).loads.at(*AC, 0) == LoadReading("not_requested")
     assert cut_run(plain).loads.directions == {}
-    bare = type(timed)(timed._row)
+    bare = type(timed)(timed._row, timed._model)
     assert bare.loads.status == bare.loads.at(*AC, 0).status == "unknown"
 
 

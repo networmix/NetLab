@@ -134,7 +134,8 @@ each row separately. Use `report_for(model)` with a completed model to
 resolve omitted question and failure study names. Without metrics it
 returns `None` and you can read the results directly. Name questions and studies explicitly
 when several match. For formal comparisons specify `claims`, `family` and
-`significance`. Without claims the comparison is descriptive.
+`significance`. Without claims the comparison is descriptive, and `significance`
+sets the interval of the [shares of draws](uncertain_demand.md).
 
 ## Repeat a comparison
 

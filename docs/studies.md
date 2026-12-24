@@ -80,9 +80,10 @@ or duplicate row is an error. Worker completion order does not affect pairing.
 `measure(result, report=report)` reads the report's metrics from one
 published `Run`. Get it from `batch[row]` or open a file with
 `read_run(path)`. A report that only reads names its
-metrics and what they require. `axis`, `baseline`, `claims`, `family`,
-`significance` and `shared_through` belong to a comparison: name `axis` and
-`baseline` together, and the other four only with them.
+metrics and what they require. `axis`, `baseline`, `claims`, `family` and
+`shared_through` belong to a comparison: name `axis` and `baseline` together,
+and the other three only with them. `significance` also sets the interval of
+the shares of draws, so any report can name it.
 
 ```python
 from pathlib import Path
@@ -156,6 +157,7 @@ metrics can be read.
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
 | `bac` | `placement` question, `failure_study`, and `bw_levels` | Event availability curve, exact area and bandwidth shares, with the healthy delivery and unit. |
+| `draw_losses` | `placement` question with `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md): `loss_probability`, `lost_volume_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
@@ -229,6 +231,15 @@ limit. Claims can select
 `time_metrics.largest_convergence`.
 
 ## Pairing and results
+
+`compare` checks the draws of a pair, and not only their seed. In each draw it
+compares the ends, the priority and the exact rate of every demand before
+exclusions, and the failures of the equipment that fails in both rows. Where only
+the failures are drawn, equal outcomes are one case, so their counts are compared
+and not their order. The summary says in how many pairs and draws the demand
+differs. The medians stay, and the added mean delivery has no value for such a
+pair. `netlab diff` matches the cases by the number of the draw and gives no
+change between answers to different demand.
 
 For recipes with gravity or hose traffic, install
 `netlab-topogen[geography]` as described in the [command-line
@@ -427,8 +438,8 @@ A claim selects one scalar and variant. Use
 `log_ratio` tests the logarithms of positive ratios. Name the Holm family by
 listing all claims, or choose `per_metric`. Name the significance level of
 the claims, a number between 0 and 1 such as `0.05`, as `significance`; each
-claim's result records it. Leave `claims`, `family` and `significance` out of
-a report with no claims. All answers used by a claim must
+claim's result records it. Leave `claims` and `family` out of a report with no
+claims. All answers used by a claim must
 use the same rate unit, even for shares, scales or stretch. `compare`
 checks units before reading values and names conflicting rows and units.
 Every time claim, including convergence, also requires matching time
