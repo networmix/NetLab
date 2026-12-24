@@ -558,6 +558,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     """
     from netlab_model import MissingInput, Refused
 
+    from ._view_graph import ref_json
     from .views import _exact
 
     if case.failure is not None or case.stop_reason != "resolution":
@@ -636,6 +637,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         "boundary": {
             "id": _identity([sites[place] for place in inside], direction),
             "places": [names[place] for place in first[:_MAX_NAMED]],
+            "refs": [ref_json(sites[place]) for place in first[:_MAX_NAMED]],
             "place_count": len(first),
             "direction": direction,
             "capacity": _exact(side.capacity * q, unit),
@@ -646,6 +648,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
             "corridors": [
                 {
                     "ends": [names[start], names[end]],
+                    "refs": [ref_json(sites[start]), ref_json(sites[end])],
                     "capacity": _exact(units * q, unit),
                     "load": _exact(load * q, unit) if known else None,
                 }

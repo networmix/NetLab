@@ -206,13 +206,14 @@ export function mount(outlet, context) {
         return { control, note };
       }
       if (column.key === "offered") return column.cell(item);
-      const { ratio, interval, pairs, comparison, table_query: query } = column.value(item);
+      const { ratio, interval, pairs, seeds, comparison, table_query: query } = column.value(item);
       // Why there is no comparison stands in its place; why it has no interval shows on hover.
-      const note = !ratio ? comparison?.message : [
+      const compared = !ratio ? comparison?.message : [
         `×${quantityText(ratio, "ratio").slice(0, -1)}`,
         interval ? `[${[interval.low, interval.high].map(end => quantityText(end, "ratio").slice(0, -1)).join("; ")}]` : "",
         pairs && pairs.used < pairs.total ? `${pairs.used} of ${pairs.total} pairs` : "",
       ].filter(Boolean).join(" ");
+      const note = [seeds && seeds.used < seeds.total ? `${seeds.used} of ${seeds.total} seeds` : "", compared].filter(Boolean).join(" · ") || undefined;
       return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
   }
@@ -225,7 +226,10 @@ export function mount(outlet, context) {
   function offered({ answer, variants, base }) {
     const units = new Set(variants.map(item => unitText(item.healthy_load?.offered?.low.unit)).filter(Boolean));
     const span = range => loadSpan(range, units.size > 1);
-    const apart = { different: "at different offered loads", unknown: "offered loads unknown" }[answer.load_comparison?.status];
+    const { status, pairs } = answer.load_comparison ?? {};
+    // A pair that cannot be compared does not go unsaid because others differ.
+    const missing = pairs?.unknown ? `offered loads unknown in ${pairs.unknown} of ${pairs.total} pair${pairs.total === 1 ? "" : "s"}` : "";
+    const apart = { different: ["at different offered loads", missing].filter(Boolean).join("; "), unknown: "offered loads unknown" }[status];
     return { key: "offered", label: "Offered load", note: [apart, "no failure", ...units.size === 1 ? units : []].filter(Boolean).join(", "), kind: "metric",
       value: item => ({ value: item.healthy_load?.offered?.low }),
       cell({ healthy_load: load, load_comparison: compared }) {

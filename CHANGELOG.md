@@ -23,7 +23,7 @@
 - **Bottleneck on the Case screen**. The case with no failure of a maximum-scale
   question names what holds the network. The drawing marks the side, outlines the
   corridors and writes their use and capacity on them. A table gives the same
-  numbers.
+  numbers. Places with one name stay apart on it.
 
 ### Changed
 
@@ -44,8 +44,12 @@
   plan path and refusal diagnostics visible.
 - **Scale over several seeds**. Study gives the median of the seeds, as for
   delivery, and says so. Before, it gave their mean without a word, which can
-  be a scale that no row reaches. Path stretch and loss now say that their mean is
-  over the draws of all seeds together.
+  be a scale that no row reaches. If a seed has no feasible scale, the variant
+  says `3 of 4 seeds`. Path stretch and loss now say that their mean is over the
+  draws of all seeds together.
+- **Column `Scale α*` in Study**. It was `α*`, and says that it is the median of
+  seeds also when the chosen question has no case to show. For the maximum-scale
+  question itself with no failures, it replaces the equal column `Scale`.
 
 ## [0.10.1] - 2026-12-24
 

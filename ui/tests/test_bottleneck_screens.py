@@ -52,13 +52,20 @@ def recorded(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def play(tmp_path_factory):
+def client(tmp_path_factory):
+    """Node.js and a copy of the client modules that it can import."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js runs the client modules, and it is not installed")
     modules = tmp_path_factory.mktemp("screens") / "modules"
     shutil.copytree(STATIC, modules)
     (modules / "package.json").write_text('{"type": "module"}')
+    return node, modules
+
+
+@pytest.fixture(scope="module")
+def play(client):
+    node, modules = client
 
     def run(**steps):
         done = subprocess.run(
@@ -146,3 +153,133 @@ def test_a_healthy_case_names_the_boundary_once(recorded, play):
     assert screen.count("bottleneck") == 1
     assert panel.startswith("Corridors50 Gb/s of capacity, 52 needed at 2×")
     assert "A and D" not in panel
+
+
+@pytest.mark.parametrize("ends", ["AB", "BA"])
+def test_the_map_marks_the_side_of_two_places_with_one_name(client, tmp_path, ends):
+    # Node A has its own coordinates, and node B stands in the physical place A.
+    document = yaml.safe_load(RING)
+    document["physical"] = {"A": {"attrs": {"lat": 41, "lon": 10}}}
+    document["network"] = {
+        "nodes": {"A": {"attrs": {"lat": 45, "lon": 17}}, "B": {"location": "/A"}},
+        "links": {"ab": {"ends": ["A", "B"], "capacity": {"A": 4, "B": 7}}},
+    }
+    document["demands"] = {"d": {"source": ends[0], "destination": ends[1], "rate": 2}}
+    del document["failures"]
+    document["questions"] = {
+        "most": {"type": "max_scale", "demands": "d", "resolution": 0.5}
+    }
+    source = tmp_path / "names.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("names", source, tmp_path / "names.run.json", workers=1)
+    run_jobs((job,))
+    run = read_run(job.output)
+    ref = {
+        "record_revision": run.content_sha256,
+        "question": "most",
+        "study_index": 0,
+        "case_index": 0,
+    }
+    study = ScreenStudy.from_runs([run])
+    view = case_screen_view(study, ref=ref, load=lambda _: run, map=True)
+    node, modules = client
+    script = """
+      const { layoutNetwork, corridorsOf } = await import(process.argv[1] + "/network-layout.js");
+      const { map, bottleneck } = JSON.parse(process.argv[2]);
+      const { marks } = layoutNetwork(map, 860, 500, { scale: 1, x: 0, y: 0 });
+      const { inside, corridors } = corridorsOf(map, bottleneck.boundary, marks);
+      const nodes = mark => mark.sites.map(site => map.sites[site].ref.kind);
+      console.log(JSON.stringify([inside.map(nodes), corridors.map(({ from, to }) => [nodes(from), nodes(to)])]));
+    """
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", script, modules, json.dumps(view)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    kind = {"A": ["node"], "B": ["physical"]}
+    start, end = (kind[name] for name in ends)
+    boundary = view["bottleneck"]["boundary"]
+    assert boundary["direction"] == "out" and boundary["place_count"] == 1
+    assert json.loads(done.stdout) == [[start], [[start, end]]]
+
+
+def test_a_load_that_cannot_be_compared_is_said_beside_those_that_differ(
+    recorded, play, tmp_path
+):
+    _, runs = recorded
+    document = yaml.safe_load(RING)
+    document["units"]["rate"] = "Mb/s"
+    source = tmp_path / "small.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("small", source, tmp_path / "small.run.json", workers=1)
+    run_jobs((job,))
+    study = ScreenStudy.from_runs([runs["light"], runs["heavy"], read_run(job.output)])
+    answer = study_view(study, selection={"question": "placed"})
+    assert answer["load_comparison"]["pairs"] == {
+        "total": 1,
+        "different": 1,
+        "unknown": 1,
+    }
+    played = play(
+        screen="study",
+        state={"selection": {"question": "placed"}},
+        answers={"first": answer},
+        parts={"rows": "tr"},
+    )
+    (head,) = (row for row in played["before"]["rows"] if "Offered load" in row)
+    said = "at different offered loads; offered loads unknown in 1 of 1 pair"
+    assert said in head
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fails):
+    jobs = []
+    # No step of the search fits the last seed.
+    for seed, capacity in enumerate((25, 40, 45, 0)):
+        document = yaml.safe_load(RING)
+        for link in document["network"]["links"].values():
+            link["capacity"] = capacity
+        if fails:
+            document["questions"]["most"]["failures"] = "one"
+        source = tmp_path / f"{seed}.yaml"
+        source.write_text(yaml.safe_dump(document))
+        jobs.append(
+            ModelJob(
+                f"row-{seed}",
+                source,
+                tmp_path / f"{seed}.run.json",
+                workers=1,
+                coordinates={"design": "one", "seed": seed},
+            )
+        )
+    run_jobs(tuple(jobs))
+    study = ScreenStudy.from_runs(
+        [read_run(job.output) for job in jobs],
+        report={
+            "axis": "design",
+            "baseline": "one",
+            "metrics": ["alpha_star"],
+            "max_scale": "most",
+        },
+    )
+    answer = study_view(study, selection={"question": "most"})
+    (variant,) = answer["variants"]
+    for name in ("scale", "alpha_star"):
+        assert variant["values"][name]["seeds"] == {"used": 3, "total": 4}
+    played = play(
+        screen="study",
+        state={"selection": {"question": "most"}},
+        answers={"first": answer},
+        parts={"rows": "tr"},
+    )
+    # With failures, the scale of the cases is not the one with no failure.
+    names = [(item["key"], item["label"]) for item in answer["metrics"]]
+    plan = ("alpha_star", "Scale α*")
+    assert names == ([("scale", "Scale"), plan] if fails else [plan])
+    head, row = played["before"]["rows"][:2]
+    assert head.count("median of seeds") == len(names)
+    assert row.count("3 of 4 seeds") == len(names)
+    # The one column still opens the curve of its cases.
+    assert answer["metrics"][0]["distribution"] == answer["distribution"]["metric"]

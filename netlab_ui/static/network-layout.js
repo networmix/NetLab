@@ -118,22 +118,20 @@ export function layoutNetwork({ map, cities, sites }, width, height, camera) {
 const same = (found, a, b) => found.size === 2 && found.has(a) && found.has(b);
 
 // Where a boundary stands among the marks: those on its side, and its corridors between marks in the direction of the
-// traffic, with the routes of their links and the end outside the side. Its places go by the names of the map. The side is
-// marked only as a whole.
-export function corridorsOf({ cities, sites, lines }, { places, place_count: count, direction, corridors }, marks) {
-  const at = new Map(), stand = new Map(marks.flatMap(mark => mark.sites.map(site => [site, mark])));
-  // A place whose name another place shares goes by its address, or by the address with its kind.
-  const named = marks.map(mark => [sites[mark.sites[0]], mark]);
-  for (const [{ city }, mark] of named) if (city != null) {
-    const { label, name } = cities[city];
-    for (const key of [label, name, `${name} (physical)`, `${name} (node)`]) at.set(key, mark);
-  }
-  for (const [{ city, name, ref }, mark] of named) if (city == null) for (const key of [name, `${name} (${ref.kind})`]) at.set(key, mark);
-  const inside = places.flatMap(name => at.get(name) ?? []);
+// traffic, with the routes of their links and the end outside the side. A place is known by its site, as two places can
+// have one name. The side is marked only as a whole.
+export function corridorsOf({ cities, sites, lines }, { refs, place_count: count, direction, corridors }, marks) {
+  const stand = new Map(marks.flatMap(mark => mark.sites.map(site => [site, mark])));
+  const key = ({ kind, id }) => JSON.stringify([kind, id]);
+  const at = new Map(marks.map(mark => {
+    const { city, ref } = sites[mark.sites[0]];
+    return [key(city == null ? ref : cities[city].site), mark];
+  }));
+  const inside = refs.flatMap(ref => at.get(key(ref)) ?? []);
   return {
     inside: inside.length < count ? [] : inside,
-    corridors: corridors.flatMap(({ ends, capacity, load }) => {
-      const [from, to] = (direction === "in" ? [...ends].reverse() : ends).map(name => at.get(name));
+    corridors: corridors.flatMap(({ refs: ends, capacity, load }) => {
+      const [from, to] = (direction === "in" ? [...ends].reverse() : ends).map(ref => at.get(key(ref)));
       if (!from || !to) return [];
       const own = lines.filter(line => same(new Set(line.ends.map(end => stand.get(end))), from, to));
       return [{ from, to, end: direction === "in" ? from : to, capacity, load, routes: [...new Set(own.flatMap(line => line.routes))] }];

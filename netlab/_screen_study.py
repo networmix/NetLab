@@ -935,6 +935,15 @@ def _scale_note(observations: list[Observation], pooled: bool) -> str:
     return "mean of draws" if several else _METRIC_NOTES["scale"]
 
 
+def _same_scale(values: Object) -> bool:
+    """Whether the cases of the question and the plan give a variant one scale."""
+    ours, planned = (
+        (cell.get("value", {}).get("exact"), cell.get("seeds"))
+        for cell in (values.get("scale", {}), values.get("alpha_star", {}))
+    )
+    return ours == planned
+
+
 def _group_facts(study: ScreenStudy, observations: list[Observation]) -> Object:
     revisions = {row.ref.record_revision for row in observations}
     facts: Object = {}
@@ -1275,8 +1284,11 @@ def study_view(
     metadata = {}
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
-    for _, row, coordinates, variant, _ in selected_rows:
+    seeds: dict[str, set[str]] = defaultdict(set)
+    for _, row, coordinates, variant, seed in selected_rows:
         key = _key(variant)
+        if seed is not None:
+            seeds[key].add(_key(seed))
         variants.setdefault(
             key,
             dict(
@@ -1395,6 +1407,11 @@ def study_view(
                 ]
                 if known:
                     values[name]["value"] = _quantity(median(known))
+                    if name == "scale" and len(seeds[key]) > 1:
+                        # A seed without a feasible scale has no part in the median.
+                        values[name]["seeds"] = dict(
+                            used=len(known), total=len(seeds[key])
+                        )
             if "delivery" in values:
                 values["area"] = values.pop("delivery")
             variant["within"].append(
@@ -1585,16 +1602,37 @@ def study_view(
     apply_value_ratios(study, variants, axis, readings)
     load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
-        metrics.append(
-            dict(
-                key="alpha_star",
-                label="α*",
-                unit=None,
-                distribution=None,
-                display="ratio",
-                note="median of seeds" if pooled else "",
+        # Read from the plan, it does not depend on the cases of the question.
+        scaled = defaultdict(set)
+        for name, _, _, variant, seed in selected_rows:
+            if seed is not None and "alpha_star" in readings.get(name, {}):
+                scaled[_key(variant)].add(_key(seed))
+        for key, used in scaled.items():
+            if len(seeds[key]) > 1:
+                variants[key]["values"]["alpha_star"]["seeds"] = dict(
+                    used=len(used), total=len(seeds[key])
+                )
+        named = dict(key="alpha_star", label="Scale α*")
+        if (
+            selection.get("question") == study.report.get("max_scale")
+            and all(row.healthy and not row.state for row in observations)
+            and all(_same_scale(item["values"]) for item in variants.values())
+            and (shown := [item for item in metrics if item["key"] == "scale"])
+        ):
+            # The question has no case but the one that the plan reads.
+            shown[0].update(named)
+        else:
+            metrics.append(
+                dict(
+                    named,
+                    unit=None,
+                    distribution=None,
+                    display="ratio",
+                    note="median of seeds"
+                    if any(len(used) > 1 for used in scaled.values())
+                    else "",
+                )
             )
-        )
     return dict(
         status=status,
         snapshot=study.snapshot,
