@@ -13,8 +13,12 @@
   `netlab compare` gives the healthy load of each variant beside `BAC` and `BW@`
   and says when they compare rows `at different offered loads`, also in the text
   of a claim. The numbers are in `--json` and `summary_view`. The answer of Study
-  has them too, with the rows held by one boundary joined, and the Study screen
-  shows only the text of a claim so far.
+  has them too, with the rows held by one boundary joined.
+- **Bottleneck on the Study screen**. Under the variants stands what holds each
+  of them at its maximum scale, seed by seed, with the capacity and the use of
+  every corridor. If nothing is established, the screen says so and keeps the
+  nearest boundary folded. A link opens the case with no failure. The offered and delivered load stands beside
+  `Delivered under failures`.
 
 ### Fixed
 
