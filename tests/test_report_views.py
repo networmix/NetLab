@@ -132,6 +132,19 @@ def test_comparison_pairs_state_values_raw_delta_and_usability(offers):
     assert json.loads(json.dumps(view, allow_nan=False)) == view
 
 
+def test_disjoint_pairs_explain_why_the_table_has_no_medians(tmp_path):
+    jobs = _offer_jobs(tmp_path, REPORT, (10, 12, 9), ("a", "b"), refused={"a12", "b9"})
+    batch = run_jobs(jobs, report=REPORT)
+    report = views.comparison_report(compare(batch.study, batch), plan=batch.study)
+    (metric,) = report["summary"]["metrics"]
+    assert metric["common_points"] == 0
+    assert sum(pair["metrics"]["delivered"]["usable"] for pair in report["pairs"]) == 2
+    text = views.summary_text(report["summary"])
+    assert "0 common points" in text and text.count("none") == 3
+    assert "see the pairs in --json" in metric["reason"].lower()
+    assert metric["reason"] in text.split("0 common points", 1)[1]
+
+
 def test_foreign_record_receipt_still_refuses_the_whole_comparison(offers):
     tmp_path, batch = offers
     plan = batch.study

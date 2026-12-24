@@ -987,6 +987,10 @@ def _medians(
             common = points if common is None else common & points
     shared = common or set()
     view["common_points"] = len(shared)
+    if not shared:
+        view["reason"] = (
+            "no point has a value for every variant. See the pairs in --json"
+        )
     finite: list[tuple[dict, Fraction | float]] = []
     for (_, variant), jobs in groups.items():
         known: list[Fraction | float] = []
@@ -1246,7 +1250,7 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
 def _comparison_lines(summary: Mapping) -> list[str]:
     count = summary["pairs_per_variant"]
     names = [str(variant["value"]) for variant in summary["variants"]]
-    whole = [item for item in summary["metrics"] if "reason" not in item]
+    whole = [item for item in summary["metrics"] if item["variants"]]
     shares = [item["metric"].startswith("bac.") for item in whole]
     # The load goes with the shares that depend on it.
     first = shares.index(True) if True in shares else len(whole)
@@ -1281,7 +1285,8 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         lines.append(f"  {subject}{compared['text']}")
     for item in summary["metrics"]:
         if "reason" in item:
-            lines.append(f"  {label(item)}: no median, {item['reason']}")
+            name = item["label"] if item["variants"] else label(item)
+            lines.append(f"  {name}: no median, {item['reason']}")
         lines.extend(
             f"  {item['label']}, {cell['variant']['value']}: {note}"
             for cell in item["variants"]
