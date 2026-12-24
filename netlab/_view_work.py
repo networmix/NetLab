@@ -7,14 +7,13 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from ._time_work import covered_time, total
+from ._time_work import covered_time, total, unhealthy_time
 from .views import _exact, _fields, _number, _time_reason, json_value
 
 if TYPE_CHECKING:
     from ._time_work import (
         CampaignCourse,
         FieldValues,
-        GroupHealth,
         PhaseSpan,
         TaskWork,
         WorkWait,
@@ -26,11 +25,25 @@ _ROWS = 5
 
 
 def target_text(target: Any) -> str:
-    """Name the element of a task or a group, such as ``S[1]`` or ``ab from A``."""
+    """Name an element, such as ``S[1]``, ``ab from A`` or ``ab between A and B``."""
     if not isinstance(target, Mapping):
         return str(target)
     (_, name), *details = target.items()
-    return " ".join([str(name), *(f"{key} {value}" for key, value in details)])
+    parts = [
+        f"between {' and '.join(value)}" if key == "ends" else f"{key} {value}"
+        for key, value in details
+    ]
+    return " ".join([str(name), *parts])
+
+
+def names_text(names: Sequence[str]) -> str:
+    """Give the first three names and count the others."""
+    more = f" and {len(names) - 3} more" if names[3:] else ""
+    return f"{', '.join(names[:3])}{more}"
+
+
+def targets_text(targets: Iterable[Sequence[Any]]) -> str:
+    return names_text([target_text(name) for _, name in targets])
 
 
 def member_text(member: Sequence[Any]) -> str:
@@ -172,6 +185,7 @@ def work_timeline(run: TimeRun) -> dict:
                     {"instant": json_value(at), "affected": count}
                     for at, count in course.affected
                 ],
+                "affected_targets": json_value(course.affected_targets),
             }
             for course in run.campaigns
         ],
@@ -194,15 +208,6 @@ def work_timeline(run: TimeRun) -> dict:
             for field in run.values
         ],
     }
-
-
-def unhealthy_time(groups: Iterable[GroupHealth]) -> Fraction:
-    """The time in which at least one group broke its policy."""
-    return covered_time(
-        (span.interval[0].amount, span.interval[1].amount)
-        for group in groups
-        for span in group.unhealthy
-    )
 
 
 def _held(tasks: Iterable[TaskWork], unit: str) -> list[dict]:
@@ -308,8 +313,12 @@ def _value_form(value: Any) -> dict:
     if value is None:
         return {"absent": True}
     if isinstance(value, Fraction):
-        return {"number": str(value)}
-    return {"value": json_value(value)}
+        return {"number": f"{value.numerator}/{value.denominator}"}
+    if isinstance(value, Mapping):
+        return {"value": {key: _value_form(item) for key, item in value.items()}}
+    if isinstance(value, tuple):
+        return {"value": [_value_form(item) for item in value]}
+    return {"value": value}
 
 
 def value_key(value: Any) -> str:
@@ -333,7 +342,19 @@ def value_text(value: Any) -> str:
             break
         else:
             return value
-    return json.dumps(json_value(value), ensure_ascii=False)
+    return _item_text(value)
+
+
+def _item_text(value: Any) -> str:
+    """Write a value as JSON, with its exact numbers as they read alone."""
+    if isinstance(value, Mapping):
+        items = (f"{_item_text(key)}: {_item_text(v)}" for key, v in value.items())
+        return f"{{{', '.join(items)}}}"
+    if isinstance(value, tuple):
+        return f"[{', '.join(map(_item_text, value))}]"
+    if isinstance(value, Fraction):
+        return value_text(value)
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _value_spread(field: FieldValues, unit: str) -> list[dict]:
@@ -394,7 +415,10 @@ def campaigns_view(run: TimeRun) -> dict | None:
             f"from {_duration(peak.interval[0])})"
             if peak
             else "",
-            f"{affected} of {course.target_count} targets affected" if affected else "",
+            f"{affected} of {course.target_count} targets affected: "
+            f"{targets_text(course.affected_targets)}"
+            if affected
+            else "",
             f"displaced {_number(displaced)} {unit}" if displaced else "",
         ]
         courses.append(

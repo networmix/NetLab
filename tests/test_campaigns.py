@@ -12,13 +12,17 @@ installed. After an hour of that the campaign is closed, and an hour of work put
 import json
 from fractions import Fraction
 from importlib.resources import files
+from pathlib import Path
 
+import netlab_model as nm
 import pytest
+import yaml
 
-from netlab._screen_time import EVENT_KINDS, time_tracks, timeline_facts
+import netlab
+from netlab._screen_time import EVENT_KINDS, phase_reader, time_tracks, timeline_facts
 from netlab._view_work import campaigns_view, work_lines, work_timeline, work_view
 from netlab.results import Quantity, TimeRun
-from netlab.views import event_view
+from netlab.views import event_view, summary_view
 
 OLD, NEW = {"value": 40}, {"value": 41}
 
@@ -55,6 +59,20 @@ def _run(end, stages=0, targets=0, plans=(), **rows):
     return TimeRun(row, None, _campaigns=(stated,))
 
 
+def _nodes(*names):
+    return [["nodes", name] for name in names]
+
+
+def _affected(*steps):
+    """The events that name new affected targets: the time, the count and the names."""
+    return _events(
+        *(
+            (at, "sw", "campaign_affected", {"affected": count, "targets": _nodes(*n)})
+            for at, count, n in steps
+        )
+    )
+
+
 @pytest.fixture
 def closed():
     def job(plan, start, form):
@@ -75,8 +93,8 @@ def closed():
             (0, "sw", "campaign_stage", {"stage": 0}),
             *job("reload", 0, NEW),
             (3600, ("ok", "nodes", "A"), "health_broken", {"breaches": broken}),
-            (3600, "sw", "campaign_affected", {"affected": 1}),
-            (3600, "sw", "campaign_sick", {"ill": 1, "of": 2}),
+            (3600, "sw", "campaign_affected", {"affected": 1, "targets": _nodes("A")}),
+            (3600, "sw", "campaign_sick", {"ill": 1, "of": 2, "targets": _nodes("A")}),
             (7200, "sw", "campaign_closed", {"stage": 0}),
             *job("urgent", 7200, OLD),
             (10800, ("ok", "nodes", "A"), "health_restored", {}),
@@ -130,6 +148,7 @@ def test_a_closed_campaign_gives_its_stages_sickness_and_values(closed):
     assert sick.interval == (_seconds(3600), _seconds(7200))
     assert (sick.ill, sick.of) == (1, 2)
     assert (course.affected, course.target_count) == (((_seconds(3600), 1),), 2)
+    assert course.affected_targets == (("nodes", "A"),)
 
     (field,) = closed.values
     assert (field.field, field.most, field.most_time) == (
@@ -148,7 +167,7 @@ def test_the_text_and_the_fields_of_a_closed_campaign_agree(closed):
     lines = list(work_lines(closed, work_view(closed), None, view))
     assert lines == [
         "sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets, from 3600 s), "
-        "1 of 2 targets affected",
+        "1 of 2 targets affected: A",
         "attrs.version: at most 1 value at once, 12000 s; "
         "40 on at most 2 of 2, 4800 s; 41 on at most 2 of 2, 7200 s",
         "reload: 2 done, ended at 3600 s",
@@ -179,6 +198,8 @@ def test_work_that_a_failure_interrupts_starts_again():
             (0, "sw", "campaign_stage", {"stage": 0}),
             (0, task, "task_start", setting),
             (20, task, "task_interrupt", {"change": {}}),
+            (20, "sw", "campaign_affected", {"affected": 1, "targets": _nodes("A")}),
+            (30, "sw", "campaign_affected", {"affected": 3, "targets": _nodes(*"CB")}),
             (20, task, "task_wait", {"reason": {"kind": "campaign", "campaign": "sw"}}),
             (60, task, "task_start", setting),
             (90, task, "task_still_running", {}),
@@ -233,7 +254,7 @@ def test_work_that_a_failure_interrupts_starts_again():
     assert [c.value for c in run.values[0].steps[1].counts] == [None, Fraction(41, 10)]
     assert list(work_lines(run, work_view(run), None, campaigns_view(run))) == [
         "sw: running, 2 of 3 stages began, sick 30 s (at most 2 of 4 targets, from 30 s), "
-        "3 of 8 targets affected, displaced 5 s",
+        "3 of 8 targets affected: A, C, B, displaced 5 s",
         "attrs.v: at most 2 values at once, 50 s; "
         "not written on at most 2 of 2, 90 s; 4.1 on at most 1 of 2, 50 s",
         "os: 1 done, 1 not finished, 1 interrupted",
@@ -275,7 +296,7 @@ def test_a_wait_of_campaign_work_names_what_holds_it(reason, text):
         ({"value": "41"}, '"41"'),
         ({"value": "7.2.1"}, "7.2.1"),
         ({"value": True}, "true"),
-        ({"value": ["a", 1]}, '["a", 1]'),
+        ({"value": [{"value": "a"}, {"value": 1}]}, '["a", 1]'),
         ({"number": "41/10"}, "4.1"),
         ({"absent": True}, "not written"),
     ],
@@ -315,7 +336,7 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
     (campaign,) = tracks["campaigns"]
     assert campaign["name"] == "sw"
     assert campaign["notes"] == ["closed at 7200 s", "1 of 2 targets affected"]
-    # Only A was unhealthy. Its line joins the work of both plans on it.
+    # The campaign affected A alone. Its line joins the work of both plans on it.
     (ill,) = campaign["rows"]
     assert ill["name"] == "A"
     assert [(b["kind"], b["period"], b["text"]) for b in ill["bars"]] == [
@@ -365,7 +386,8 @@ def test_the_events_of_a_campaign_read_as_sentences(closed):
         "Campaign sw: stage 1 begins",
         "Maintenance starts for reload on A: attrs.version 41",
     ]
-    assert "Campaign sw: 1 of 2 targets unhealthy" in texts
+    assert "Campaign sw: 1 of 2 targets unhealthy: A" in texts
+    assert "Campaign sw: 1 different targets unhealthy so far, new: A" in texts
     assert "Campaign sw: closed in stage 1" in texts
 
 
@@ -451,11 +473,13 @@ def test_the_most_unhealthy_targets_come_with_their_own_total():
         sick=[[10, 20, 1, 1], [50, 100, 2, 2]],
         affected=[[10, 1], [50, 2]],
     )
-    run = _run(100, 2, 2, campaigns=[course], events=[])
+    events = _affected((10, 1, "A"), (50, 2, "B"))
+    run = _run(100, 2, 2, campaigns=[course], events=events)
     (row,) = campaigns_view(run)["campaigns"]
     assert row["text"] == (
         "sw: running, 2 of 2 stages began, "
-        "sick 60 s (at most 2 of 2 targets, from 50 s), 2 of 2 targets affected"
+        "sick 60 s (at most 2 of 2 targets, from 50 s), "
+        "2 of 2 targets affected: A, B"
     )
     assert {**row["most_ill"], "start": row["most_ill"]["start"]["exact"]} == {
         "ill": 2,
@@ -467,13 +491,86 @@ def test_the_most_unhealthy_targets_come_with_their_own_total():
 def test_targets_that_were_unhealthy_in_turn_are_all_counted():
     # Never more than one at a time, and two different ones in all.
     course = _course(sick=[[10, 30, 1, 2]], affected=[[10, 1], [20, 2]])
-    run = _run(100, 1, 2, campaigns=[course], events=[])
+    events = _affected((10, 1, "B"), (20, 2, "A"))
+    run = _run(100, 1, 2, campaigns=[course], events=events)
     (row,) = campaigns_view(run)["campaigns"]
     assert (row["most_ill"]["ill"], row["affected"]) == (1, 2)
     (timeline,) = work_timeline(run)["campaigns"]
     assert [
         (item["instant"]["exact"], item["affected"]) for item in timeline["affected"]
     ] == [("10/1", 1), ("20/1", 2)]
+    assert timeline["affected_targets"] == _nodes("B", "A")
+
+
+def test_a_campaign_lists_the_targets_it_affected_and_no_others():
+    # C failed before it had the new value. E had the value, so it needed no work.
+    broken = [{"bound": "min_passing", "index": 0, "value": 0, "limit": 1}]
+    change = {"set": {"attrs.version": NEW}, "change": {}}
+    events = _events(
+        (0, ("reload", "nodes", "C"), "task_start", change),
+        (2, ("ok", "nodes", "C"), "health_broken", {"breaches": broken}),
+        (5, ("reload", "nodes", "C"), "task_interrupt", {"change": {}}),
+        (6, ("ok", "nodes", "E"), "health_broken", {"breaches": broken}),
+        (6, "sw", "campaign_affected", {"affected": 1, "targets": _nodes("E")}),
+    )
+    health = [
+        {"group": ["ok", "nodes", name], "broken": [[start, 10]], "drained": []}
+        for name, start in (("C", 2), ("E", 6))
+    ]
+    course = _course(sick=[[6, 10, 1, 2]], affected=[[6, 1]])
+    run = _run(
+        10,
+        1,
+        2,
+        ("reload",),
+        campaigns=[course],
+        values=[],
+        events=events,
+        health=health,
+    )
+    (track,) = _track(run)["campaigns"]
+    assert [
+        (row["name"], [(b["kind"], b["period"]) for b in row["bars"]])
+        for row in track["rows"]
+    ] == [("E", [("unhealthy", "[6, 10) s")])]
+
+
+def test_the_line_of_a_campaign_leaves_out_the_work_of_another():
+    # E had the value of the campaign. Another plan took it down after it failed.
+    broken = [{"bound": "min_passing", "index": 0, "value": 0, "limit": 1}]
+    other = {"set": {"attrs.v": NEW}, "change": {}}
+    events = _events(
+        (1, "sw", "campaign_affected", {"affected": 1, "targets": _nodes("E")}),
+        (1, ("ok", "nodes", "E"), "health_broken", {"breaches": broken}),
+        (3, ("other", "nodes", "E"), "task_start", other),
+        (5, ("other", "nodes", "E"), "task_end", other),
+    )
+    health = [{"group": ["ok", "nodes", "E"], "broken": [[1, 10]], "drained": []}]
+    done = {"plan": "other", "done": 1, "not_started": 0, "not_finished": 0, "end": 5}
+    course = _course(sick=[[1, 10, 1, 1]], affected=[[1, 1]])
+    run = _run(
+        10,
+        1,
+        1,
+        ("reload",),
+        campaigns=[course],
+        values=[],
+        events=events,
+        health=health,
+        tasks=[done],
+    )
+    (track,) = _track(run)["campaigns"]
+    assert [
+        (row["name"], [(b["kind"], b["period"]) for b in row["bars"]])
+        for row in track["rows"]
+    ] == [("E", [("unhealthy", "[1, 10) s")])]
+
+
+def test_a_campaign_names_three_targets_and_counts_the_others():
+    course = _course(sick=[[1, 10, 5, 9]], affected=[[1, 5]])
+    run = _run(10, 1, 9, campaigns=[course], events=_affected((1, 5, "EABCD")))
+    (row,) = campaigns_view(run)["campaigns"]
+    assert row["text"].endswith("5 of 9 targets affected: E, A, B and 2 more")
 
 
 @pytest.mark.parametrize(
@@ -485,6 +582,13 @@ def test_targets_that_were_unhealthy_in_turn_are_all_counted():
         ),
         (({"number": "1/3"}, {"value": "1/3"}), ["1/3", '"1/3"']),
         (({"number": "1/3"}, {"number": "33333/100000"}), ["1/3", "0.33333"]),
+        (
+            (
+                {"value": {"tag": {"number": "1/2"}, "on": {"value": True}}},
+                {"value": [{"value": 41}, {"value": "1/2"}]},
+            ),
+            ['{"tag": 0.5, "on": true}', '[41, "1/2"]'],
+        ),
     ],
 )
 def test_two_values_never_share_a_colour_or_a_label(forms, labels):
@@ -520,11 +624,16 @@ def test_the_facts_of_a_campaign_event_reach_the_screen_and_python(kind, form):
     facts = {
         name: 11 + i for i, name in enumerate(sorted({*form["required"]} - shared))
     }
+    if named := "targets" in facts:
+        facts["targets"] = _nodes("S[1]", "S[2]")
     event = {"instant": 5, "position": 1, "element": {"campaign": "sw"}, "kind": kind}
     run = _run(10, 1, events=[{**event, **facts}])
     ((shown,), _) = timeline_facts(run, lambda *_: "")
     assert shown["text"].startswith("Campaign sw: ")
+    assert ("S[1], S[2]" in shown["text"]) == named
     for name, value in facts.items():
+        if name == "targets":
+            continue
         # Stages count from zero in an answer and from one on the screen.
         assert str(value + (name == "stage")) in shown["text"]
     row = event_view(run.events[0], run)
@@ -540,3 +649,119 @@ def test_an_event_that_the_screen_does_not_know_keeps_its_name():
     }
     ((shown,), _) = timeline_facts(_run(10, 1, events=[event]), lambda *_: "")
     assert shown["text"] == "campaign_new for campaign sw"
+
+
+RELEASE = Path(__file__).parent / "data/models/release.yaml"
+
+
+def _release(questions=None, **plans):
+    doc = yaml.safe_load(RELEASE.read_text())
+    doc["questions"].update(questions or {})
+    for name, change in plans.items():
+        doc["maintenance"][name].update(change)
+    model = nm.build_model(doc)
+    result = netlab.run(model, names="timed", workers=1)
+    (run,) = result["timed"].time_studies[0].runs
+    return model, result, run
+
+
+def test_the_documented_release_reads_as_written():
+    _, result, _ = _release()
+    text = (RELEASE.parents[3] / "docs/time_runs.md").read_text()
+    lines = summary_view(result)["questions"][0]["text"]
+    assert len(lines) == 8
+    assert all(f"  {line}\n" in text for line in lines)
+
+
+def test_a_way_back_one_by_one_starts_beside_the_broken_router():
+    # R[1] is down on [140, 150) while R[2] is broken, and R[2] on [150, 160).
+    _, _, run = _release(undo={"max_parallel": 1})
+    assert (run.lost.amount, run.plans[1].end) == (40, _seconds(160))
+
+
+def test_a_value_with_items_reads_as_it_was_written():
+    doc = yaml.safe_load(RELEASE.read_text())
+    build = {"tag": 41, "share": 0.5, "on": [True, "0.5"]}
+    doc["campaigns"]["release"]["set"] = {"attrs.build": build}
+    doc["questions"]["timed"].pop("outages")
+    del doc["failures"]
+    result = netlab.run(nm.build_model(doc), names="timed", workers=1)
+    (run,) = result["timed"].time_studies[0].runs
+    whole = {"tag": 41, "share": Fraction(1, 2), "on": (True, "0.5")}
+    (field,) = run.values
+    assert {json.dumps(item.value, default=str) for item in field.steps[-1].counts} == {
+        json.dumps(whole, default=str)
+    }
+    assert run.tasks[0].phases[0].values == {"attrs.build": whole}
+    text = "\n".join(summary_view(result)["questions"][0]["text"])
+    assert '{"tag": 41, "share": 0.5, "on": [true, "0.5"]} on at most 4 of 4' in text
+    (view,) = campaigns_view(run)["values"]
+    form = {
+        "tag": {"value": 41},
+        "share": {"number": "1/2"},
+        "on": {"value": [{"value": True}, {"value": "0.5"}]},
+    }
+    assert form in [item.get("value") for item in view["values"]]
+
+
+def test_a_campaign_over_links_names_them_by_their_ends():
+    # The first link gets the release at 20 s and fails. The other three carry all.
+    doc = yaml.safe_load(RELEASE.read_text())
+    doc["network"]["links"]["up"]["attrs"] = {"version": 40}
+    doc["campaigns"]["release"]["select"] = {"links": "up"}
+    doc["health"]["watch"] = {
+        "links": "up",
+        "require": {"min_up": "100%"},
+        "counts": ["failures"],
+    }
+    doc["failures"]["defect"] = {"links": "up", "match": {"attrs.version": 41}}
+    model = nm.build_model(doc)
+    result = netlab.run(model, names="timed", workers=1)
+    (run,) = result["timed"].time_studies[0].runs
+    text = summary_view(result)["questions"][0]["text"]
+    assert text[1].endswith("1 of 4 targets affected: up between A and R[1]")
+    assert "watch on up between A and R[1]: unhealthy 50 s (min_up 0 of 1)" in text
+    assert [(task.plan, task.target["ends"], task.status) for task in run.tasks][
+        :1
+    ] == [("install", ("A", "R[1]"), "done")]
+    (row,) = time_tracks(run, phase_reader(model), ())["campaigns"][0]["rows"]
+    assert row["name"] == "up between A and R[1]"
+    assert [(bar["kind"], bar["period"]) for bar in row["bars"]] == [
+        ("unhealthy", "[20, 70) s"),
+        ("down", "[0, 20) s"),
+        ("down", "[60, 70) s"),
+    ]
+    facts = campaigns_view(run)["campaigns"][0]
+    assert json.loads(json.dumps(facts)) == facts
+
+
+def test_a_gate_lets_work_without_phases_start_at_once():
+    # The work takes nothing out of service, so the gate changes no time.
+    fits = {"type": "placement", "demands": "d", "max_loss": 0}
+    _, _, free = _release(install={"phases": []})
+    _, result, gated = _release(
+        {"safe": {"questions": {"fits": fits}}},
+        install={"phases": [], "gate": ["safe"]},
+    )
+    assert result["timed"].status == "answered"
+    assert [plan.end for plan in gated.plans] == [plan.end for plan in free.plans]
+    assert gated.lost == free.lost
+
+
+def test_work_without_phases_is_shown_in_service():
+    # Here installing the release changes no forwarding. The way back does.
+    model, _, run = _release(install={"phases": []})
+    tracks = time_tracks(run, phase_reader(model), ())
+    (affected,) = tracks["campaigns"][0]["rows"]
+    assert affected["name"] == "R[2]"
+    assert [
+        (bar["kind"], bar["period"], bar["text"])
+        for bar in affected["bars"]
+        if bar["kind"] != "unhealthy"
+    ] == [
+        ("service", "[80, 100) s", "install on R[2], attrs.version 41, no phases"),
+        ("down", "[140, 150) s", "undo on R[2], attrs.version 40, effect: down"),
+    ]
+    install, undo = tracks["groups"]
+    assert install["steps"][0]["counts"]["service"] == 1
+    assert undo["steps"][-1]["counts"]["down"] == 2

@@ -59,13 +59,21 @@ _HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
 _DRAW_READINGS = ("loss_probability", "lost_volume_ratio", "violation_rate")
 
 
+# Those of a named part of a time question, shown first only if they changed.
+_PART_HIGHLIGHTS = {
+    "campaign": ("finished", "closed", "mean_affected"),
+    "plan": ("mean_left",),
+    "policy": ("mean_broken", "mean_unhealthy"),
+}
+
+
 def _is_highlight(name):
     """Whether a reading stands in the first lines of an answer."""
-    outcome = name.endswith((".finished", ".closed", ".mean_affected"))
+    part, reading = name.partition(" ")[0], name.rpartition(".")[2]
     return (
         name in _HIGHLIGHTS
         or name.endswith(_DRAW_READINGS)
-        or (name.startswith("campaign ") and outcome)
+        or (" " in name and reading in _PART_HIGHLIGHTS.get(part, ()))
     )
 
 

@@ -1106,7 +1106,8 @@ loop interval. Read the two directions of a link with two calls.
 `netlab --json compare` prints. For each pair and scalar metric it gives
 both readings, `delta` as variant minus baseline in the metric unit, and
 `usable` with a `reason` code and `message`. Readings in different units
-have no `delta`, with reason `unit_mismatch`. Each claim also gives
+have no `delta`, with reason `unit_mismatch`. Values over time from runs with
+different horizons have none either, with reason `horizon_mismatch`. Each claim also gives
 `planned` and `usable` pair counts. A record that does not match the plan
 refuses the whole comparison.
 

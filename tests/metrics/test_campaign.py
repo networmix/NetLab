@@ -67,6 +67,7 @@ def _study(*draws, covered=120, status="deadline_exceeded"):
                     "time_unit": "s",
                     "rate_unit": "Gb/s",
                 },
+                "events": [],
                 "campaigns": campaigns,
                 "values": values,
             },
@@ -110,7 +111,7 @@ def test_the_time_to_finish_starts_with_the_campaign():
 def test_several_campaigns_or_fields_need_a_name():
     other = {**GOOD, "campaign": "os"}
     study = _study((1, [GOOD, other], [MIXED, {**THREE, "field": "w"}]))
-    with pytest.raises(ValueError, match="several campaigns, name one of sw, os"):
+    with pytest.raises(ValueError, match="Name one campaign of the question: sw, os"):
         campaign_metrics(study)
     with pytest.raises(ValueError, match="no campaign 'x', only sw, os"):
         campaign_metrics(study, "x")

@@ -1226,6 +1226,7 @@ def event_view(event: Mapping[str, Any], run: TimeRun) -> dict:
             "ill",
             "of",
             "affected",
+            "targets",
             "set",
             "cycle",
             "read",
@@ -2542,6 +2543,8 @@ def plan_view(plan: StudyPlan) -> dict:
             "time_study",
             "campaign",
             "campaign_field",
+            "maintenance_plan",
+            "health_policy",
         ),
         "metrics": list(report["metrics"]),
     }
@@ -2595,6 +2598,8 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
             "time_study",
             "campaign",
             "campaign_field",
+            "maintenance_plan",
+            "health_policy",
         ),
         "rows": [
             {
@@ -2669,6 +2674,8 @@ def _pair_offers(result: Mapping, base: str, variant: str) -> dict:
 
 
 _Unit = str | tuple[str, str] | None
+# A row, its value and unit, and the horizon that a value over time covers.
+_PairedReading = tuple[str, Any, _Unit, Quantity | None]
 
 
 def _metric_values(
@@ -2681,6 +2688,7 @@ def _metric_values(
             metric: (
                 _scalar(readings[job.row], metric, levels, job.row, job.coordinates),
                 _scalar_unit(readings[job.row], metric),
+                readings[job.row][metric.partition(".")[0]].get("horizon"),
             )
             for metric in metrics
         }
@@ -2689,12 +2697,13 @@ def _metric_values(
 
 
 def _pair_difference(
-    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
+    baseline: _PairedReading, variant: _PairedReading
 ) -> tuple[Fraction | float | None, dict]:
     """The raw difference and its usability, for both the table and the pair."""
     from .metrics.paired import paired_effect
 
-    (base, before, base_unit), (name, after, unit) = baseline, variant
+    base, before, base_unit, base_horizon = baseline
+    name, after, unit, horizon = variant
     delta = None
     if None not in (base_unit, unit) and base_unit != unit:
         usability = {
@@ -2704,6 +2713,14 @@ def _pair_difference(
             f"states {_unit_text(unit)}; values in different units are not "
             "subtracted",
         }
+    elif base_horizon and horizon and base_horizon != horizon:
+        usability = {
+            "usable": False,
+            "reason": "horizon_mismatch",
+            "message": f"{base} observes {_horizon_text(base_horizon)} and {name} "
+            f"observes {_horizon_text(horizon)}; values over different horizons "
+            "are not subtracted",
+        }
     else:
         delta, reasons = paired_effect(
             after, before, "difference", design_label=name, baseline_label=base
@@ -2712,18 +2729,20 @@ def _pair_difference(
     return delta, usability
 
 
-def _paired_metric(
-    baseline: tuple[str, Any, _Unit], variant: tuple[str, Any, _Unit]
-) -> dict:
+def _paired_metric(baseline: _PairedReading, variant: _PairedReading) -> dict:
     """Two rows' values of one scalar and their difference in one unit."""
     delta, usability = _pair_difference(baseline, variant)
-    (_, before, base_unit), (_, after, unit) = baseline, variant
+    (_, before, base_unit, _), (_, after, unit, _) = baseline, variant
     return {
         "baseline": _paired_value(before, base_unit),
         "variant": _paired_value(after, unit),
         "delta": None if delta is None else _paired_amount(delta, unit or base_unit),
         **usability,
     }
+
+
+def _horizon_text(horizon: Quantity) -> str:
+    return f"{horizon.amount} {horizon.unit}"
 
 
 def _unit_text(unit: _Unit) -> str:
@@ -2840,7 +2859,7 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
         }
     elif metric == "time_metrics":
         value = _items(value, "worst_loss", "weighted_loss", "largest_convergence")
-    elif metric == "campaigns":
+    elif metric in ("campaigns", "maintenance", "health"):
         value = json_value(value)
     elif metric == "latency_stretch":
         fields = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")

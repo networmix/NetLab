@@ -55,6 +55,8 @@ def _state_key(case: EffectiveTimeCase) -> tuple:
         tuple(
             (task.cause, task.phases[phase].down, task.phases[phase].drain)
             for task, phase in case.tasks
+            # Work without phases changes nothing in the network.
+            if task.phases
         ),
         tuple((group.cause, phase) for group, phase in case.reactions),
     )

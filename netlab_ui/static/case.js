@@ -27,7 +27,7 @@ const route = ({ from, to }) => {
   return (a === b ? by("name") : [a, b]).join(" → ");
 };
 
-const trackKinds = [["unhealthy", "unhealthy"], ["drained", "drained by automation"], ["work", "drained for work"], ["down", "down for work"], ["wait", "work waits"]];
+const trackKinds = [["unhealthy", "unhealthy"], ["drained", "drained by automation"], ["work", "drained for work"], ["down", "down for work"], ["service", "in-service work"], ["wait", "work waits"]];
 const campaignKinds = [["stage", "campaign stage"], ["displaced", "displaced by later campaigns"]];
 
 // Time in percent of the axis. A segment without a change is drawn no longer than a twentieth of the rest.
@@ -403,7 +403,7 @@ export function mount(outlet, context) {
       });
       return control;
     };
-    const campaignLane = ({ name, notes, bars, rows, rows_omitted }) => [element("span", { class: "case-lane" }, rows.length ? opener(`campaign ${name}`, `${name} · ${rows.length + rows_omitted} unhealthy${rows_omitted ? `, first ${rows.length}` : ""}`) : name, ...notes.map(note => element("small", {}, note))),
+    const campaignLane = ({ name, notes, bars, rows, rows_omitted }) => [element("span", { class: "case-lane" }, rows.length ? opener(`campaign ${name}`, rows_omitted ? `${name} · first ${rows.length}` : name) : name, ...notes.map(note => element("small", {}, note))),
       track("case-campaign", ...bars.map((bar, i) => barOf(bar, `campaign:${name}:${i}`, bar.label)))];
     // The height of a colour is the share of the targets with that value. More values than colours share a grey.
     const swatch = colour => element("i", { class: "case-value", "data-colour": String(colour ?? "rest") });
@@ -421,12 +421,13 @@ export function mount(outlet, context) {
       element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`, bar.reason?.[2])))];
     // The height of a step is how many elements work at once. Health is a strip, as in the line of one element.
     const groupLane = ({ name, members, steps, waits }) => {
-      const top = Math.max(...steps.map(({ counts }) => counts.work + counts.down), 0);
+      const top = Math.max(...steps.map(({ counts }) => counts.down + counts.work + counts.service), 0);
       const parts = steps.flatMap(({ counts, ...step }, i) => trackKinds.filter(([kind]) => counts[kind]).map(([kind, label]) => {
         const node = barOf({ ...step, kind, text: `${counts[kind]} ${label}` }, `step:${name}:${kind}:${i}`);
-        if (kind === "work" || kind === "down") {
+        const below = { down: 0, work: counts.down, service: counts.down + counts.work }[kind];
+        if (below !== undefined) {
           node.style.blockSize = `${22 * counts[kind] / top}px`;
-          if (kind === "work") node.style.insetBlockEnd = `${17 + 22 * counts.down / top}px`;
+          node.style.insetBlockEnd = `${17 + 22 * below / top}px`;
         }
         return node;
       }));
@@ -476,7 +477,7 @@ export function mount(outlet, context) {
       element("div", { class: "case-tracks", ...(tracks ? { "data-lanes": "" } : {}) },
         ...(tracks ? [under] : []), ...lanes.flat(), ...(tracks ? [over] : []),
         ...(tracks ? [element("span", { class: "case-lane" }, unit), labels] : [])),
-      ...(tracks ? [element("ul", { class: "case-track-key" }, ...[...campaignKinds.filter(([kind]) => tracks.campaigns.some(({ bars }) => bars.some(bar => bar.kind === kind))), ...trackKinds].map(([kind, label]) =>
+      ...(tracks ? [element("ul", { class: "case-track-key" }, ...[...campaignKinds.filter(([kind]) => tracks.campaigns.some(({ bars }) => bars.some(bar => bar.kind === kind))), ...trackKinds.filter(([kind]) => kind !== "service" || tracks.groups.some(({ steps }) => steps.some(({ counts }) => counts.service)))].map(([kind, label]) =>
         element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)))] : []),
       element("p", { class: "screen-note case-ends" },
         element("span", {}, tracks ? "" : quantityText(segments[0].start)), element("span", {},

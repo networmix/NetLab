@@ -20,7 +20,13 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity
 from netlab.study_file import read_study_file
-from netlab.views import summary_text, summary_view
+from netlab.views import (
+    ScreenStudy,
+    comparison_view,
+    study_view,
+    summary_text,
+    summary_view,
+)
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
 OLD, NEW = {"value": 41}, {"value": 42}
@@ -164,8 +170,17 @@ def test_compare_reads_campaigns(records):
         "faster": _claim("fast", "campaigns.time_to_finish"),
         "hurt": _claim("bad", "campaigns.mean_affected"),
         "late": _claim("bad", "campaigns.time_to_finish"),
+        "sooner": _claim("fast", "maintenance.mean_end"),
+        "same": _claim("fast", "maintenance.mean_done"),
     }
-    report = {**REPORT, "claims": claims, "family": list(claims), "significance": 0.05}
+    metrics = ["campaigns", "maintenance"]
+    report = {
+        **REPORT,
+        "metrics": metrics,
+        "claims": claims,
+        "family": list(claims),
+        "significance": 0.05,
+    }
     result = netlab.compare(
         jobs, {j.row: r for j, r in records.values()}, report=report
     )
@@ -182,14 +197,19 @@ def test_compare_reads_campaigns(records):
     found = result["claims"]
     assert (found["faster"]["estimate"], found["faster"]["effect_unit"]) == (-1, "s")
     assert (found["hurt"]["estimate"], found["hurt"].get("effect_unit")) == (1, None)
+    assert (found["sooner"]["estimate"], found["sooner"]["effect_unit"]) == (-1, "s")
+    assert (found["same"]["estimate"], found["same"].get("effect_unit")) == (0, None)
     assert found["late"]["estimate"] is None
     assert "left the campaign closed" in json.dumps(found["late"], default=str)
 
 
 def test_a_study_compares_the_patience_of_a_campaign(tmp_path):
-    text = (MODEL.parent / "release_rollback.yaml").read_text()
+    text = (MODEL.parent / "release.yaml").read_text()
     file = tmp_path / "patience.yaml"
-    study = "study: {vars: {patience: [3, 1]}, metrics: [campaigns]}\n"
+    study = (
+        "study: {vars: {patience: [40, 20]}, metrics: [campaigns, maintenance, health],"
+        " maintenance_plan: undo}\n"
+    )
     file.write_text(text + study)
     source = read_study_file(file, output_dir=tmp_path)
     jobs = list(source.jobs)
@@ -197,16 +217,24 @@ def test_a_study_compares_the_patience_of_a_campaign(tmp_path):
     rows = {}
     for job in jobs:
         result = netlab.run(source.preview(job), workers=1)
-        value = netlab.measure(result, report=report)["campaigns"]["value"]
-        rows[job.coordinates["patience"]] = value, result["timed"]
-    # R1 fails when it gets the release at 4 s, and the campaign closes on time.
-    for patience, (value, question) in rows.items():
+        found = netlab.measure(result, report=report)
+        rows[job.coordinates["patience"]] = found, result["timed"]
+    # R[2] fails when it gets the release at 100 s, and the campaign closes on time.
+    for patience, (found, question) in rows.items():
+        value = found["campaigns"]["value"]
         (run,) = question.time_studies[0].runs
-        assert run.campaigns[0].end == Quantity(Fraction(4 + patience), "s")
+        assert run.campaigns[0].end == Quantity(Fraction(100 + patience), "s")
         assert value["mean_sick"] == Quantity(Fraction(patience), "s")
         assert (value["closed"], value["mean_affected"]) == (1, 1)
-        # Both routers are down together for 3 s and lose all 8 Gb/s.
-        assert run.lost.amount == 24
+        # Two of four routers are down together for 10 s and lose 4 of 24 Gb/s.
+        assert run.lost.amount == 40
+        undo = found["maintenance"]["value"]
+        assert (undo["mean_done"], undo["mean_left"]) == (2, 0)
+        assert undo["mean_end"] == Quantity(Fraction(110 + patience), "s")
+        # R[2] is unhealthy until it has 40 again.
+        health = found["health"]["value"]
+        assert health["mean_broken"] == 1
+        assert health["mean_unhealthy"] == Quantity(Fraction(10 + patience), "s")
 
 
 def test_diff_reads_campaigns(tmp_path):
@@ -219,16 +247,195 @@ def test_diff_reads_campaigns(tmp_path):
     assert metrics["campaign sw.mean_sick"]["delta"]["exact"] == "2/1"
     assert metrics["campaign sw.time_to_finish"]["after"] is None
     assert metrics["field attrs.v.most_values"]["delta"]["exact"] == "0/1"
+    # The job ends at 2 in one record and at 1 in the other.
+    assert metrics["plan reload.mean_end"]["delta"]["exact"] == "-1/1"
+    assert metrics["plan reload.mean_done"]["delta"]["exact"] == "0/1"
     text = diff_text(report)
     first = text[: text.index("Details for")]
     assert "campaign sw.closed  0 share of runs → 1 share of runs" in first
     assert "campaign sw.mean_affected  0 targets → 1 targets" in first
 
 
+def _release(folder, coordinates=None, row=None, **changes):
+    """Publish the documented release with other settings of its parts."""
+    model = yaml.safe_load((MODEL.parent / "release.yaml").read_text())
+    for path, value in changes.items():
+        *parents, name = path.split("__")
+        part = model
+        for parent in parents:
+            part = part[int(parent) if parent.isdecimal() else parent]
+        if value is None:
+            del part[name]
+        else:
+            part[name] = deepcopy(value)
+    folder.mkdir()
+    job = ModelJob(
+        row or folder.name,
+        model,
+        folder / f"{row or folder.name}.run.json",
+        coordinates=coordinates or {},
+        workers=1,
+        **netlab.readings({**REPORT, "metrics": ["campaigns", "time_metrics"]}),
+    )
+    return job
+
+
+def _publish_release(folder, *args, **changes):
+    job = _release(folder, *args, **changes)
+    assert _publish(job, _run_job(job)).status == "completed"
+    return job
+
+
+OUTAGE = "questions__timed__outages__0__"
+FIVE = {"mean": 5, "distribution": "constant"}
+REPAIRED = {"failures": "defect", "time_to_repair": FIVE}
+CHANCE = "failures__defect__probability"
+DRAWN = {CHANCE: 0.5, "questions__timed__iterations": 5, "questions__timed__seed": 1}
+PILOT = {"campaigns__release__select": {"nodes": ["R[1]", "R[2]"]}}
+WIDE = {"failures__defect__nodes": ["R[1]", "R[2]"]}
+BEYOND = {"failures__defect__nodes": ["R[2]", "R[4]"]}
+LINKS = {
+    "network__links__up__attrs": {"version": 40},
+    "campaigns__release__select": {"links": "up"},
+    "health__watch__nodes": None,
+    "health__watch__links": "up",
+    "failures": {
+        "defect": {"links": "up", "match": {"attrs.version": 41}, "effect": "drop"}
+    },
+}
+TAGGED = {
+    "campaigns__release__set": {"attrs.version": {"tag": 41, "share": 0.5}},
+    "failures__defect__match": {"attrs.version.tag": 41},
+}
+ONE_WAY = {**LINKS, "failures__defect__from": "A"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        # The pilot breaks too, or R[2] breaks at another time.
+        ({}, WIDE, "different failures by value"),
+        ({}, {OUTAGE + "start": 150}, "different failures by value"),
+        ({}, {OUTAGE + "after": FIVE}, "different failures by value"),
+        ({}, {OUTAGE[:-5]: [REPAIRED]}, "different failures by value"),
+        (DRAWN, {**DRAWN, CHANCE: 0.6}, "different failures by value"),
+        (DRAWN, {**DRAWN, "vars__patience": 20}, None),
+        ({}, {"failures__defect__match": {"attrs.version": 40}}, "different"),
+        ({}, {"questions__timed__outages": []}, "different failures by value"),
+        ({}, {"questions__timed__quiet_time": 3}, "different question objectives"),
+        # The first campaign never reaches R[4], so its run cannot tell of it.
+        (PILOT, BEYOND, "different failures by value"),
+        ({}, PILOT, None),
+        (TAGGED, {**TAGGED, **WIDE}, "different failures by value"),
+        (TAGGED, {**TAGGED, "vars__patience": 20}, None),
+        # The links fail both ways, or only from A.
+        (LINKS, ONE_WAY, "different failures by value"),
+        (ONE_WAY, {**ONE_WAY, "vars__patience": 20}, None),
+        ({}, {"vars__patience": 20}, None),
+        ({}, {"maintenance__undo__max_parallel": 1}, None),
+        # Another router and another name for the same failure.
+        ({}, {"network__nodes__R__count": 5}, None),
+        (
+            {},
+            {
+                "failures": {"bug": {"nodes": "R[2]", "match": {"attrs.version": 41}}},
+                OUTAGE + "failures": "bug",
+            },
+            None,
+        ),
+    ],
+)
+def test_diff_subtracts_only_runs_of_one_failure_scenario(
+    tmp_path, before, after, reason
+):
+    _publish_release(tmp_path / "before", row="row", **before)
+    _publish_release(tmp_path / "after", row="row", **after)
+    report = netlab.diff(tmp_path / "before", tmp_path / "after")
+    (answer,) = report["groups"][0]["pairs"][0]["answers"]
+    reading = answer["metrics"]["campaign release.mean_affected"]
+    if reason is None:
+        assert (reading["delta"]["exact"], reading.get("reason")) == ("0/1", None)
+    else:
+        assert reading["delta"] is None
+        assert reason in reading["reason"]
+
+
+@pytest.fixture(scope="module")
+def windows(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("windows")
+    long = _release(folder / "long", {"design": "slow"})
+    short = _release(
+        folder / "short", {"design": "short"}, questions__timed__horizon=150
+    )
+    report = {**REPORT, "metrics": ["campaigns", "time_metrics"]}
+    return netlab.run_jobs([long, short], processes=1, report=report)
+
+
+def test_values_over_different_horizons_are_not_subtracted(windows):
+    plan = windows.study
+    result = netlab.compare(plan, windows)
+    (pair,) = comparison_view(result, plan=plan)["pairs"]
+    assert {
+        (reading["delta"], reading["usable"], reading["reason"])
+        for reading in pair["metrics"].values()
+    } == {(None, False, "horizon_mismatch")}
+    affected = pair["metrics"]["campaigns.mean_affected"]
+    assert affected["baseline"]["value"]["exact"] == "1/1"
+    assert affected["message"] == (
+        "long observes 200 s and short observes 150 s; "
+        "values over different horizons are not subtracted"
+    )
+    text = summary_text(summary_view(result, rows=plan.rows, report=plan.report))
+    assert "rows observe different horizons: 200 s, 150 s" in text
+
+
+def test_the_study_screen_gives_no_ratio_over_different_horizons(windows):
+    claims = {"loss": {**_claim("short", "time_metrics.weighted_loss")}}
+    report = {
+        **REPORT,
+        "metrics": ["time_metrics"],
+        "claims": claims,
+        "family": ["loss"],
+        "significance": 0.05,
+    }
+    study = ScreenStudy.from_runs(list(windows.values()), report=report)
+    view = study_view(study, selection={"question": "timed"}, axis="design")
+    short = next(v for v in view["variants"] if "short" in v["key"])
+    assert short["values"]["loss"]["comparison"]["reason"] == "different-horizons"
+    (claim,) = view["claims"]
+    assert claim["pairs"] == {"used": 0, "total": 1, "missing": 1}
+
+
+def test_claims_on_campaigns_need_one_rate_unit(tmp_path):
+    jobs = [
+        _publish_release(tmp_path / "slow", {"design": "slow"}),
+        _publish_release(tmp_path / "other", {"design": "other"}, units__rate="Mb/s"),
+    ]
+    for metric in ("campaigns.closed", "maintenance.mean_done", "health.mean_broken"):
+        report = {
+            **REPORT,
+            "metrics": [metric.partition(".")[0]],
+            "maintenance_plan": "undo",
+            "claims": {"same": _claim("other", metric)},
+            "family": ["same"],
+            "significance": 0.05,
+        }
+        if not metric.startswith("maintenance"):
+            del report["maintenance_plan"]
+        with pytest.raises(ValueError, match="'same' compares rows in different rate"):
+            netlab.compare(
+                jobs, {job.row: read_run(job.output) for job in jobs}, report=report
+            )
+
+
 def test_a_campaign_name_needs_its_metric(records):
     _, run = records["slow"]
     report = {"metrics": ["time_metrics"], "loss_over_time": "/timed", "campaign": "sw"}
     with pytest.raises(ValueError, match="campaign requires the campaigns metric"):
+        netlab.measure(run, report=report)
+    report = {**report, "health_policy": "x"}
+    del report["campaign"]
+    with pytest.raises(ValueError, match="health_policy requires the health metric"):
         netlab.measure(run, report=report)
     report = {"metrics": ["campaigns"], "loss_over_time": "/timed", "campaign": "os"}
     reading = netlab.measure(run, report=report)["campaigns"]

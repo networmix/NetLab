@@ -20,6 +20,7 @@ from .views import (
     _coordinate,
     _exact,
     _fields,
+    _horizon_text,
     _integer,
     _items,
     _loss_view,
@@ -1158,15 +1159,23 @@ def _reading_unit(readings: dict, metric: str) -> str | tuple[str, str] | None:
     return _scalar_unit(readings, metric)
 
 
-_CAMPAIGN_LABELS = {
-    "finished": "share of runs with the campaign finished",
-    "closed": "share of runs with the campaign closed",
-    "time_to_finish": "mean time to finish",
-    "mean_affected": "mean affected targets",
-    "most_affected": "most affected targets",
-    "mean_sick": "mean unhealthy time",
-    "most_values": "most values at once",
-    "mean_mixed": "mean time with several values",
+_LABELS = {
+    "campaigns.finished": "share of runs with the campaign finished",
+    "campaigns.closed": "share of runs with the campaign closed",
+    "campaigns.time_to_finish": "mean time to finish",
+    "campaigns.mean_affected": "mean affected targets",
+    "campaigns.most_affected": "most affected targets",
+    "campaigns.mean_sick": "mean unhealthy time",
+    "campaigns.most_values": "most values at once",
+    "campaigns.mean_mixed": "mean time with several values",
+    "maintenance.mean_done": "mean tasks done",
+    "maintenance.mean_left": "mean tasks left",
+    "maintenance.mean_interrupted": "mean interruptions by failures",
+    "maintenance.mean_end": "mean end of the work",
+    "maintenance.mean_waited": "mean waits of all tasks",
+    "health.mean_broken": "mean unhealthy groups",
+    "health.mean_unhealthy": "mean time with an unhealthy group",
+    "health.mean_drained": "mean time with a group drained by automation",
 }
 
 
@@ -1194,8 +1203,8 @@ def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
     if kind == "latency_stretch":
         phase, _, name = part.partition("_")
         return f"stretch {name}, {_PHASES[phase]}"
-    if kind == "campaigns":
-        return f"{_CAMPAIGN_LABELS[part]}{suffix}"
+    if metric in _LABELS:
+        return f"{_LABELS[metric]}{suffix}"
     return f"{part.replace('_', ' ')}{suffix}"
 
 
@@ -1284,6 +1293,11 @@ def _medians(
     if len(stated) > 1:
         names = ", ".join(map(_unit_text, stated))
         view["reason"] = f"rows use different units: {names}"
+        return view
+    horizons = dict.fromkeys(h for *_, h in rows.values() if h is not None)
+    if len(horizons) > 1:
+        names = ", ".join(map(_horizon_text, horizons))
+        view["reason"] = f"rows observe different horizons: {names}"
         return view
     # The second part of a grid key identifies the point off the variant
     # axis. A variant with no values cannot contribute a median or veto one.

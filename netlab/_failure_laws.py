@@ -9,13 +9,14 @@ networks have. No two ways to write one law are matched with each other.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Set
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from netlab_model import LinkTable, Model, Table
+    from netlab_model import LinkTable, Model, Table, TimeRequest
 
 Object = dict[str, Any]
 Source = tuple[str, int]
@@ -310,3 +311,146 @@ def law_difference(before: Object, after: Object) -> str | None:
     if any(old[name] != new[name] for name in old.keys() & new.keys()):
         return _PARTS["groups"]
     return None
+
+
+def value_failure_rows(time: TimeRequest) -> list[Source]:
+    """The elements that the values of campaigns can break."""
+    return [
+        (kind, row if isinstance(row, int) else row.selected.link)
+        for source in time.value_sources
+        for _, (_, kind, row) in source.causes()
+    ]
+
+
+def _failed_way(model: Model, picked: Any) -> list[str]:
+    """The effect of a picked cause, with the sending end if one way fails."""
+    effect, (_, _, row) = picked
+    if isinstance(row, int):
+        return [str(effect)]
+    link, end = row.selected.link, row.selected.from_
+    ends = cast(Any, model.links.column("end_b" if end else "end_a"))
+    return [str(effect), model.nodes.addresses[int(ends.targets[link])]]
+
+
+def _written_failures(model: Model) -> str:
+    """The failures section of a model with the variables that it reads."""
+    from netlab_model import model_document
+
+    document = cast(Mapping[str, Any], model_document(model))
+    values = document.get("vars") or {}
+    text = json.dumps(document.get("failures"), sort_keys=True, default=str)
+    read: dict[str, str] = {}
+    pending = [text]
+    while pending:
+        for name in re.findall(r"\$\{?(\w+)", pending.pop()):
+            if name in values and name not in read:
+                read[name] = json.dumps(values[name], sort_keys=True, default=str)
+                pending.append(read[name])
+    return json.dumps([text, read], sort_keys=True)
+
+
+def read_value_failures(model: Model, time: TimeRequest) -> Object | None:
+    """The failures that follow the values of campaigns, or None without any.
+
+    ``sources`` has, for each item of ``outages``, when its failures begin and end
+    and, for each value that breaks something, the odds and the elements. A model
+    knows them only for the ``elements`` that its campaigns select and for the
+    ``values`` that they can have. ``written`` has the declarations themselves.
+    """
+    if not time.value_sources:
+        return None
+    values = {
+        f"{field.name}={json.dumps(form, sort_keys=True, default=dict)}"
+        for field in time.fields
+        for form in field.forms
+    }
+    sources = []
+    for source in time.value_sources:
+        cases = {}
+        for case in source.cases:
+            if not values.issuperset(case.label):
+                raise ValueError(f"Unknown values {case.label} of {source.name!r}")
+            cases[case.label] = [
+                (
+                    str(bound),
+                    [
+                        {
+                            "count": pick.count,
+                            "members": {
+                                source.names[target]: (
+                                    _failed_way(model, cause),
+                                    str(odds),
+                                )
+                                for target, cause, odds in zip(
+                                    pick.targets,
+                                    pick.causes,
+                                    pick.weights
+                                    if pick.chances == ()
+                                    else pick.chances,
+                                    strict=True,
+                                )
+                            },
+                        }
+                        for pick in picks
+                    ],
+                )
+                for bound, picks in zip(case.bounds, case.modes, strict=True)
+            ]
+        form = [str(item) for item in (source.form.start, source.form.after)]
+        sources.append(
+            {
+                "form": [*form, str(source.form.lasts), source.expand_groups],
+                "cases": cases,
+            }
+        )
+    return {
+        "sources": sources,
+        "elements": set(time.value_sources[0].names),
+        "values": values,
+        "written": _written_failures(model),
+    }
+
+
+def same_value_failures(before: Object | None, after: Object | None) -> bool:
+    """Whether the same values break the same elements with the same odds.
+
+    A campaign that reaches further, or sets another value, may meet a failure that
+    the other model cannot tell of. Then the declarations must also be the same.
+    """
+    if before is None or after is None:
+        return before is after
+    known = {part: before[part] & after[part] for part in ("elements", "values")}
+    whole = all(before[part] == after[part] for part in known)
+    if not whole and before["written"] != after["written"]:
+        return False
+
+    def seen(entry: Object) -> list[str]:
+        found = []
+        for source in entry["sources"]:
+            cases = []
+            for label, modes in source["cases"].items():
+                kept = [
+                    (
+                        bound,
+                        [
+                            (pick["count"], sorted(members.items()))
+                            for pick in picks
+                            # A pick of some elements depends on all of them.
+                            if (
+                                members := {
+                                    name: odds
+                                    for name, odds in pick["members"].items()
+                                    if pick["count"] is not None
+                                    or name in known["elements"]
+                                }
+                            )
+                        ],
+                    )
+                    for bound, picks in modes
+                ]
+                if known["values"].issuperset(label) and any(p for _, p in kept):
+                    cases.append((label, kept))
+            found.append(json.dumps([source["form"], sorted(cases, key=str)]))
+        return sorted(found)
+
+    return seen(before) == seen(after)

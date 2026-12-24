@@ -391,9 +391,57 @@ def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
     assert shown == {"No failure": True, "Run 1": False}
 
 
+# Release 41 goes to both routers at once and breaks R1. The campaign closes after 3
+# unhealthy seconds, and each router then goes down for 3 s to return to 40.
+RELEASE = """
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0}
+    R1: {detection_time: 0, fib_update_time: 0, attrs: {version: 40}}
+    R2: {detection_time: 0, fib_update_time: 0, attrs: {version: 40}}
+  links:
+    a1: {ends: [A, R1], capacity: 10}
+    b1: {ends: [R1, B], capacity: 10}
+    a2: {ends: [A, R2], capacity: 10}
+    b2: {ends: [R2, B], capacity: 10}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    drain: {hard: exclude}
+    forwarding: {routing: shortest_paths, admission: none}
+health:
+  watch: {nodes: [R1, R2], require: {min_up: 100%}, counts: [failures]}
+maintenance:
+  install: {duration: 4, phases: [], max_parallel: 2}
+  undo: {duration: 3, phases: [{effect: down}], max_parallel: 2}
+campaigns:
+  release:
+    select: {nodes: [R1, R2]}
+    set: {attrs.version: 41}
+    start: 0
+    via: [install]
+    stages: [{first: 100%, order: [name]}]
+    healthy: [watch]
+    rollback: {after: 3, via: [undo]}
+failures:
+  defect: {nodes: R1, match: {attrs.version: 41}}
+demands:
+  d: {source: A, destination: B, rate: 8}
+questions:
+  timed:
+    type: loss_over_time
+    demands: d
+    horizon: 16
+    campaigns: [release]
+    outages: [{failures: defect, while: matches}]
+"""
+
+
 def test_faults_of_one_instant_each_have_their_own_effect(tmp_path):
-    path = DIAMOND.with_name("release_rollback.yaml")
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = yaml.safe_load(RELEASE)
     of = {"match": {"attrs.version": 41}}
     faults = [{"nodes": "R1", **of, "effect": "drop"}, {"nodes": "R2", **of}]
     document["failures"]["defect"] = {"modes": [{"weight": 1, "failures": faults}]}
@@ -411,8 +459,7 @@ def test_faults_of_one_instant_each_have_their_own_effect(tmp_path):
 @pytest.mark.parametrize("version", [41, 40])
 @pytest.mark.parametrize("effect", [None, "drop"])
 def test_a_fault_of_a_version_is_named_by_its_failure_set(tmp_path, version, effect):
-    path = DIAMOND.with_name("release_rollback.yaml")
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = yaml.safe_load(RELEASE)
     document["failures"]["defect"] = {
         "nodes": "R1",
         "match": {"attrs.version": version},
@@ -425,6 +472,8 @@ def test_a_fault_of_a_version_is_named_by_its_failure_set(tmp_path, version, eff
     study = ScreenStudy.from_runs([run])
     (row,) = table_view(study, selection={"question": "timed"}, table="runs")["rows"]
     assert (row["healthy"], row["kind"]) == (False, "defect")
+    case = case_screen_view(study, ref=row["case_ref"], load=lambda _: run)
+    assert not case["healthy"]
     (timed,) = run["timed"].time_studies[0].runs
     (cause,) = time_causes(timed._row)
     assert cause == {"failure": "defect", "effect": effect, "element": {"node": "R1"}}

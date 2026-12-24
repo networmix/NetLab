@@ -95,6 +95,8 @@ def screen_report(
             "time_study",
             "campaign",
             "campaign_field",
+            "maintenance_plan",
+            "health_policy",
             "claims",
             "family",
             "significance",
@@ -905,7 +907,7 @@ def _variant_values(
     query = _jump(snapshot, selected, observations, [])
     for key in METRICS:
         measured = [
-            (reading.unit, amount, row.weight)
+            (reading, amount, row.weight)
             for row in observations
             if row.weight
             and (reading := row.readings.get(key)) is not None
@@ -913,13 +915,17 @@ def _variant_values(
         ]
         if not measured:
             continue
-        unit = measured[0][0]
-        if any(reading_unit != unit for reading_unit, _, _ in measured):
+        first = measured[0][0]
+        if any(reading.unit != first.unit for reading, _, _ in measured):
             value = Reading(None, reason="different-units").view()
+        elif any(reading.horizon != first.horizon for reading, _, _ in measured):
+            value = Reading(None, reason="different-horizons").view()
         else:
             total = sum((amount * weight for _, amount, weight in measured), Fraction())
             weight = sum((weight for _, _, weight in measured), Fraction())
-            value = _quantity(total / weight, unit)
+            value = _quantity(total / weight, first.unit)
+            if first.horizon is not None:
+                value["horizon"] = first.horizon
         values[key] = dict(value=value, table_query=query)
     return values
 

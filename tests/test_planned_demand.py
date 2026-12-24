@@ -10,6 +10,7 @@ import yaml
 import netlab
 from netlab import ModelJob, diff, read_run, run_jobs
 from netlab.views import summary_text, summary_view
+from tests.test_healthy_state import RELEASE
 from tests.test_jobs import DIAMOND, _snap
 
 FLAT = {"mean": 1, "distribution": "lognormal", "sigma": 0.3}
@@ -125,8 +126,7 @@ def test_time_runs_are_subtracted_only_for_one_demand(tmp_path, before, after, r
 
 def _release(sigma):
     """A release that is undone, under a demand of 8 at scale 1."""
-    path = DIAMOND.with_name("release_rollback.yaml")
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = yaml.safe_load(RELEASE)
     document["demands"]["d"]["scale"] = {**FLAT, "sigma": sigma}
     document["questions"]["timed"] |= {"iterations": 4, "seed": 1}
     return document

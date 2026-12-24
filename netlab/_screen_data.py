@@ -37,6 +37,8 @@ class Reading:
     value: Fraction | None
     unit: Unit = None
     reason: str | None = None
+    # The time that a total over a run covers, such as "300 s".
+    horizon: str | None = None
 
     def view(self) -> Object:
         from .views import _exact
@@ -48,6 +50,7 @@ class Reading:
                 "no-delivered-paths": "No traffic reached a destination.",
                 "no-offered-traffic": "No traffic was offered.",
                 "incomplete-horizon": "The run does not cover the full horizon.",
+                "different-horizons": "The runs cover different horizons.",
                 "no-feasible-scale": "The search found no feasible scale.",
                 "placement-unavailable": "This case has no measured placement.",
                 "solver-refused": "The solver did not return a measurement for this case.",
@@ -280,6 +283,7 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
             amount,
             (run["rate_unit"], run["time_unit"]),
             "incomplete-horizon" if amount is None else None,
+            f"{run['horizon']} {run['time_unit']}",
         )
     }
     causes = time_causes(row)
@@ -505,6 +509,7 @@ def pack_summary(row: ScreenRow) -> Object:
                         None if item.value is None else str(item.value),
                         item.unit,
                         item.reason,
+                        *([] if item.horizon is None else [item.horizon]),
                     ]
                     for key, item in entry.readings.items()
                 },
@@ -587,8 +592,9 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                         None if value is None else fraction(value),
                         tuple(unit) if isinstance(unit, list) else unit,
                         reason,
+                        *horizon,
                     )
-                    for key, (value, unit, reason) in item["readings"].items()
+                    for key, (value, unit, reason, *horizon) in item["readings"].items()
                 },
                 item["healthy"],
                 tuple(item["causes"]) if group is None else (),
