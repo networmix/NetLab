@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
+from ..results import _takes_nothing
 from ..run_record import priced_totals
 from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
@@ -323,7 +324,7 @@ def _case_counts(study: dict) -> list[int]:
 def _healthy(study: dict) -> dict:
     """A study's healthy reference: its first case, which takes nothing down."""
     healthy = study["cases"][0]
-    if healthy["causes"]:
+    if not _takes_nothing(healthy):
         raise ValueError("Placement study has no healthy reference")
     return healthy
 
@@ -339,7 +340,7 @@ def _placement_availability(
     reference = cases[0]
     if reference.study is None:
         raise _UnavailableReading("Availability requires a named failure study")
-    if reference.causes:
+    if not _takes_nothing(reference._case):
         raise ValueError("Placement study has no healthy reference")
     if reference.failure is not None:
         raise _UnavailableReading(

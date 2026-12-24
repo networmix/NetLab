@@ -184,6 +184,17 @@ def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] 
     return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
 
 
+def _takes_nothing(case: _Data) -> bool:
+    """Whether nothing is down, drops traffic or lost a circuit in a static case.
+
+    Causes do not tell. A failure of an element that carries nothing leaves the
+    network whole, and its case merges with the healthy one. A replayed table can
+    come from a network with failures, and its case has no causes.
+    """
+    down, drop = case["down"], case["drop"]
+    return not (any(down.values()) or any(drop.values()) or case["circuits"])
+
+
 def _read_only(value: Any) -> Any:
     if isinstance(value, dict):
         return MappingProxyType({key: _read_only(item) for key, item in value.items()})

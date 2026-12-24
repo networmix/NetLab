@@ -36,6 +36,7 @@ from .results import (
     TimeRun,
     _capacities,
     _cause_weights,
+    _takes_nothing,
     _without_capacity,
 )
 from .views import RunExplorer, _number, _unit_text
@@ -128,6 +129,7 @@ def _static_losses(
     healthy = {
         row["demand"]: row["delivered_units"] * quantum
         for row in cases[0].get("demands", ())
+        if _takes_nothing(cases[0])
     }
     totals: dict[str, Fraction] = defaultdict(Fraction)
     losses = []
@@ -594,7 +596,8 @@ def record_case_view(
             offered, delivered = _volumes(row, quantum)
             kind = "occurrences" if "occurrences" in row else "chance"
             lost = Quantity(offered - delivered, unit) if "demands" in row else None
-            case_data.append((i == 0, kind, Fraction(row[kind]), lost, False))
+            healthy = i == 0 and _takes_nothing(row)
+            case_data.append((healthy, kind, Fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])
     if causes:
         statement.update(

@@ -15,7 +15,7 @@ from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
-from .results import Run, _cause_weights
+from .results import Run, _cause_weights, _takes_nothing
 
 if TYPE_CHECKING:
     from netlab_model import FlagColumn
@@ -252,7 +252,7 @@ def _static(
         weight_kind,
         weight,
         reading,
-        ref.index == 0,
+        ref.index == 0 and _takes_nothing(case),
         tuple(case["causes"]),
         _cause_weights(case),
         failure=case.get("failed", {}).get("message"),

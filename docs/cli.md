@@ -101,7 +101,7 @@ left out or replaced by the reason.
 | Part | Meaning |
 | --- | --- |
 | `violated in 1 of 2 cases` | NetLab-Model's verdict, for a question with a bound. |
-| `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` when it falls short of the offer. |
+| `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` when it falls short of the offer. A replay of a table from a network with failures has only `worst`. |
 | `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight. The first wins a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
 | `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer, and still lowers `BAC`. |
 | `BW@90 0.700` | The share of the healthy delivery available with probability 90%. |

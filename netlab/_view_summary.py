@@ -245,8 +245,10 @@ def _placement_study(
     outcome: Outcome, study: StaticStudy, offsets: Mapping[int, int]
 ) -> tuple[dict, str]:
     from .metrics.model import _placement_availability
+    from .results import _takes_nothing
 
     reference, *_ = judged = study.judged_cases
+    healthy_state = _takes_nothing(reference._case)
     view: dict = {
         **_fields(study, "name", "state"),
         "iterations": _integer(study.iterations),
@@ -269,7 +271,9 @@ def _placement_study(
         broken = study.violated_cases
         view["verdict"] = "violated" if broken else "held"
         view["violated"] = {
-            "healthy_reference": bool(broken) and broken[0].index == 0,
+            "healthy_reference": healthy_state
+            and bool(broken)
+            and broken[0].index == 0,
             "case_count": len(broken),
             "weight": _exact(Fraction(sum(case.weight for case in broken))),
         }
@@ -287,18 +291,22 @@ def _placement_study(
     weighted = [case for case in judged if case.weight > 0]
     answered = [case for case in weighted if case.failure is None]
     named = study.name is not None
-    case = max(answered, key=_lost, default=None) if named else None
+    # A replayed table can come from a network with failures.
+    counts = named or not healthy_state
+    case = max(answered, key=_lost, default=None) if counts else None
     worst = None if case is None else _delivery(case)
-    if reference.failure is None:
+    if reference.failure is not None:
+        compared = [] if worst is None else [worst]
+        view["healthy_reason"] = reason = reference.failure.message
+        parts.append(f"no healthy delivery: {reason}")
+    elif healthy_state:
         view["healthy"] = healthy = _delivery(reference)
         compared = [healthy] if worst is None else [healthy, worst]
         text = _delivery_texts(compared)[0]
         parts.append(f"healthy {_delivered_text(healthy, *text)}")
     else:
         compared = [] if worst is None else [worst]
-        view["healthy_reason"] = reason = reference.failure.message
-        parts.append(f"no healthy delivery: {reason}")
-    if not named:
+    if not counts:
         return view, " · ".join(parts)
 
     if case is not None and worst is not None:
@@ -329,6 +337,8 @@ def _placement_study(
             if excuses:
                 line += " (that of failed sites is excused)"
             parts.append(line)
+    if not named:
+        return view, " · ".join(parts)
     try:
         curve, _, area, _ = _placement_availability(judged, curve=True)
     except ValueError as error:

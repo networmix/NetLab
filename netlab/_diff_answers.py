@@ -12,7 +12,7 @@ from ._failure_laws import element, failure_spread, named_sets, one_cause, same_
 from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.model import _placement_availability
-from .results import Case, Run, TimeRun
+from .results import Case, Run, TimeRun, _takes_nothing
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -45,6 +45,9 @@ def _cause(cause):
 
 
 def _case_key(case: Case | TimeRun) -> str:
+    # A cause without an effect does not tell the healthy network from itself.
+    if isinstance(case, Case) and case.index == 0 and _takes_nothing(case._case):
+        return _key([])
     # Ordering of draws and failure declarations can change across publications.
     return _key(sorted(map(_cause, case.causes), key=_key))
 
