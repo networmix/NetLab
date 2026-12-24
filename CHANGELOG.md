@@ -212,6 +212,8 @@
   For example, 4 Gb/s lost for 1 ms is shown as 4 Mb.
 - When one run has no model, `diff` reports “reading unavailable” for
   link counts by capacity. It compares rate units only when both are known.
+- Case explains when link loads are missing because the search found no
+  feasible scale for that case.
 - Study compares medians on the same points as the terminal, including
   **Delivered under failures** and **Scale** in studies without seeds.
   For example, if one design has readings at loads 1 and 2 and the other

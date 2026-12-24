@@ -61,6 +61,34 @@ def checked(tmp_path):
     return source, run, study, selection
 
 
+def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["questions"] = {
+        "most": {
+            "type": "max_scale",
+            "demands": "d",
+            "failures": ["cable"],
+            "resolution": 0.1,
+        }
+    }
+    job = ModelJob("scale", doc, tmp_path / "scale.run.json", workers=1)
+    run = run_jobs([job])[job.row]
+    study = ScreenStudy.from_runs([run])
+    ref = {
+        "record_revision": run.content_sha256,
+        "question": "most",
+        "study_index": 0,
+        "case_index": 1,
+    }
+    for replay in (False, True):
+        screen = case_screen_view(study, ref=ref, load=lambda _: run, loads=replay)
+        assert (
+            screen["loads"]["message"]
+            == "The search found no feasible scale for this case"
+        )
+
+
 def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
     document = yaml.safe_load(STATIC)
     document.pop("study")

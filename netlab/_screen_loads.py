@@ -7,6 +7,8 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from .results import _NO_FEASIBLE_SCALE
+
 if TYPE_CHECKING:
     from netlab_model import Request
 
@@ -126,7 +128,7 @@ def _collect(
     search = request.type == "max_scale"
     if search:
         if case.get("scale") is None:
-            raise ValueError("The case has no feasible scale")
+            raise ValueError(_NO_FEASIBLE_SCALE)
         selected = replace(selected, type="placement", scale=Fraction(case["scale"]))
     if selected.replays or "failed" in case:
         raise ValueError("The selected case has no computed placement to replay")
@@ -291,9 +293,13 @@ def case_loads(
             ],
         }
     kind = answer["result"]["kind"]
-    if kind not in {"placement", "max_scale"} or (
-        kind == "max_scale" and case.get("scale") is None
-    ):
+    if kind == "max_scale" and case.get("scale") is None:
+        return {
+            "source": "unavailable",
+            "reason": "no-feasible-scale",
+            "message": _NO_FEASIBLE_SCALE,
+        }
+    if kind not in {"placement", "max_scale"}:
         return {
             "source": "unavailable",
             "reason": "case-has-no-placement",

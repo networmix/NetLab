@@ -68,6 +68,7 @@ _DelayBound = tuple["int | None", "str | None", Fraction]
 _Offset = int | float | Fraction
 _Loads = bool | tuple[str, ...]
 _Default = TypeVar("_Default")
+_NO_FEASIBLE_SCALE = "The search found no feasible scale for this case"
 
 
 class _Position(TypedDict):
@@ -932,9 +933,7 @@ class Case:
             raise self._error("loads", selected["unavailable"])
         if not self.has_loads:
             if self.kind == "max_scale" and self.scale is None:
-                raise self._error(
-                    "loads", "The search found no feasible scale for this case"
-                )
+                raise self._error("loads", _NO_FEASIBLE_SCALE)
             reason = "not requested" if self.kind == "placement" else "not retained"
             raise self._error("loads", reason)
         if self._live is not None:
