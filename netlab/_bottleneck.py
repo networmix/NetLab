@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cache
 from hashlib import sha256
 from math import ceil, floor, inf
 from typing import TYPE_CHECKING, Any, cast
@@ -26,6 +27,12 @@ if TYPE_CHECKING:
 
 _MAX_NAMED = 64
 """The most places and corridors that one answer lists."""
+
+_ROUNDS = 8
+"""How often the search routes the demands to find where they crowd."""
+
+_CROWDED = 6.0
+"""How strongly a round avoids what is full: e to this power for the fullest."""
 
 
 # Places
@@ -329,6 +336,72 @@ def _reversed(crossings: Iterable[_Crossing]) -> list[_Crossing]:
     return [_Crossing(item.targets, item.sources, item.amounts) for item in crossings]
 
 
+def _crowding(
+    places: int, links: Sequence[_Crossing], flows: Iterable[_Crossing]
+) -> dict[tuple[int, int], float]:
+    """How full the demands make each direction between places, by a rough routing.
+
+    Every round sends each flow whole over its shortest path. A direction is
+    longer the fuller the rounds before have made it, so together they spread the
+    traffic, and what they still fill is where it has the least choice. This uses
+    nothing but the capacities and the demands, so a live answer and its record
+    give one result. A flow between groups takes the closest pair of places.
+    """
+    import numpy as np
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    carried = {(link.sources[0], link.targets[0]): link.amounts[0] for link in links}
+    found = dict.fromkeys(carried, inf)
+    open_pairs = sorted(pair for pair, units in carried.items() if units > 0)
+    single: dict[tuple[int, int], int] = defaultdict(int)
+    grouped = []
+    for flow in flows:
+        if len(flow.sources) == len(flow.targets) == 1:
+            single[flow.sources[0], flow.targets[0]] += flow.amounts[-1]
+        else:
+            grouped.append(flow)
+    starts = sorted(
+        {start for start, _ in single}.union(*(flow.sources for flow in grouped))
+    )
+    if not open_pairs or not starts:
+        return found
+    at = {start: row for row, start in enumerate(starts)}
+    asked = np.zeros((len(starts), places))
+    for (start, end), units in single.items():
+        asked[at[start], end] += units
+    choices = [
+        (np.array([at[place] for place in flow.sources]), flow) for flow in grouped
+    ]
+    tails, heads = np.array(open_pairs).T
+    capacity = np.array([float(carried[pair]) for pair in open_pairs])
+    length, total = capacity.min() / capacity, np.zeros((places, places))
+    rows, full = np.arange(len(starts)), np.zeros(len(open_pairs))
+    for _ in range(_ROUNDS):
+        graph = csr_matrix((length, (tails, heads)), shape=(places, places))
+        distance, before = dijkstra(graph, indices=starts, return_predecessors=True)
+        units = asked.copy()
+        for sources, flow in choices:
+            near = distance[np.ix_(sources, flow.targets)]
+            row, column = np.unravel_index(near.argmin(), near.shape)
+            units[sources[row], flow.targets[column]] += flow.amounts[-1]
+        # From the farthest place back: what a place gets, the one before it carries.
+        order = np.argsort(np.where(np.isfinite(distance), -distance, inf), axis=1)
+        for ends in order.T:
+            previous = before[rows, ends]
+            reached = previous >= 0
+            row, end, start = rows[reached], ends[reached], previous[reached]
+            moved = units[row, end]
+            units[row, start] += moved
+            np.add.at(total, (start, end), moved)
+        full = total[tails, heads] / capacity
+        if not full.max():
+            break
+        length = np.exp(_CROWDED * full / full.max()) / capacity
+        length /= length.max()
+    return found | dict(zip(open_pairs, np.round(full, 9).tolist(), strict=True))
+
+
 @dataclass(frozen=True, slots=True)
 class _Boundary:
     """One direction over the boundary of a group, with what its links carry."""
@@ -340,19 +413,19 @@ class _Boundary:
 
 
 class _Boundaries:
-    """Both directions of every group that joining by spare capacity gives.
+    """Both directions of every group that joining by the least crowded links gives.
 
-    ``links`` hold their capacity in units and their load, both by direction.
+    ``links`` hold their capacity in units and their load, both by direction. The
+    load is only reported: the choice of groups must not depend on it.
     """
 
-    def __init__(self, places: int, links: Sequence[_Crossing]) -> None:
-        spare: dict[tuple[int, int], Fraction] = defaultdict(Fraction)
-        for link in links:
-            capacity, load = link.amounts
-            spare[link.sources[0], link.targets[0]] += capacity - load
+    def __init__(
+        self, places: int, links: Sequence[_Crossing], flows: Iterable[_Crossing]
+    ) -> None:
+        full = _crowding(places, links, flows)
         pairs = sorted(
-            {(min(pair), max(pair)) for pair in spare},
-            key=lambda pair: -min(spare[pair], spare[pair[1], pair[0]]),
+            {(min(pair), max(pair)) for pair in full},
+            key=lambda pair: (max(full[pair], full[pair[1], pair[0]]), pair),
         )
         self._places = places
         self._groups = groups = _Groups(places, pairs)
@@ -407,7 +480,10 @@ class _Boundaries:
 def _links(
     case: Case, places: Mapping[int, int], q: Fraction
 ) -> tuple[list[_Crossing], bool]:
-    """The links between places by direction, and whether their load is known."""
+    """What the links between two places carry together, and if their load is known.
+
+    There is one crossing for each direction, with its capacity and its load.
+    """
     from netlab_model import resolved_network
 
     loads = case.loads if case.has_loads else {}
@@ -416,8 +492,8 @@ def _links(
     known = carried is not None
     model = case.model
     network = resolved_network(model)
-    links, nodes = model.links.addresses, model.nodes.addresses
-    crossings = []
+    links, node = model.links.addresses, cache(model.nodes.addresses.__getitem__)
+    corridors: dict[tuple[int, int], list] = defaultdict(lambda: [0, Fraction(0)])
     for index, row in enumerate(map(int, network.link_rows)):
         a, b = int(network.a[index]), int(network.b[index])
         left, right = places[a], places[b]
@@ -425,7 +501,7 @@ def _links(
             continue
         found: tuple[Quantity | None, ...] = (None, None)
         if carried is not None:
-            link, one, other = links[row], nodes[a], nodes[b]
+            link, one, other = links[row], node(a), node(b)
             found = tuple(
                 carried.get((link, start, None)) or carried.get((link, start, end))
                 for start, end in ((one, other), (other, one))
@@ -435,10 +511,14 @@ def _links(
             (network.capacity.from_a, left, right, found[0]),
             (network.capacity.from_b, right, left, found[1]),
         ):
-            units = floor(Fraction(column.value_at(index)) / q)
-            load = Fraction(0) if reading is None else reading.amount / q
-            crossings.append(_Crossing((start,), (end,), (units, load)))
-    return crossings, known
+            corridor = corridors[start, end]
+            corridor[0] += floor(Fraction(column.value_at(index)) / q)
+            if reading is not None:
+                corridor[1] += reading.amount / q
+    return [
+        _Crossing((start,), (end,), tuple(amounts))
+        for (start, end), amounts in corridors.items()
+    ], known
 
 
 def _next_scale(case: Case, scale: Fraction) -> Fraction:
@@ -504,13 +584,14 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     except (MissingInput, Refused):
         return {**view, "reason": "demands-unavailable"}
     links, known = _links(case, places, q)
-    boundaries = _Boundaries(len(names), links)
+    flows = _flows(demands, places, failed, (scale, following), q)
+    boundaries = _Boundaries(len(names), links, flows)
 
-    def needed(*scales: Fraction) -> list[list[int]]:
-        flows = _flows(demands, places, failed, scales, q)
-        return boundaries.needed(flows, len(scales))
+    def needed(at: Fraction) -> list[int]:
+        flows = _flows(demands, places, failed, (at,), q)
+        return [units for (units,) in boundaries.needed(flows, 1)]
 
-    asked = needed(scale, following)
+    asked = boundaries.needed(flows, 2)
     if not any(at_next for _, at_next in asked):
         return {**view, "reason": "no-boundary-found"}
     over = boundaries.exceeded([at_next for _, at_next in asked])
@@ -521,10 +602,10 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         fits, stops = round(following / step), round(following / step)
         while over is None:
             fits, stops = stops, 2 * stops
-            over = boundaries.exceeded([units for (units,) in needed(stops * step)])
+            over = boundaries.exceeded(needed(stops * step))
         while stops - fits > 1:
             middle = (fits + stops) // 2
-            found = boundaries.exceeded([units for (units,) in needed(middle * step)])
+            found = boundaries.exceeded(needed(middle * step))
             if found is None:
                 fits = middle
             else:
@@ -533,15 +614,13 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     index, side = over
     inside, direction = boundaries.smaller(side)
 
-    corridors: dict[tuple[int, int], list] = {}
+    corridors: dict[tuple[int, int], tuple[int, Fraction]] = {}
     for link in links:
         start, end = link.sources[0], link.targets[0]
         if direction == "in":
             start, end = end, start
         if start in inside and end not in inside:
-            total = corridors.setdefault((start, end), [0, Fraction(0)])
-            for at, amount in enumerate(link.amounts):
-                total[at] += amount
+            corridors[start, end] = cast("tuple[int, Fraction]", link.amounts)
     weight: Counter[int] = Counter()
     for (start, _), (units, _) in corridors.items():
         weight[start] += units
