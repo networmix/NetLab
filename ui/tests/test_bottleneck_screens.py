@@ -233,13 +233,16 @@ def test_a_load_that_cannot_be_compared_is_said_beside_those_that_differ(
     assert said in head
 
 
-def test_a_scale_says_how_many_seeds_it_is_the_median_of(play, tmp_path):
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_scale_stands_once_and_says_how_many_seeds_it_is_of(play, tmp_path, fails):
     jobs = []
     # No step of the search fits the last seed.
     for seed, capacity in enumerate((25, 40, 45, 0)):
         document = yaml.safe_load(RING)
         for link in document["network"]["links"].values():
             link["capacity"] = capacity
+        if fails:
+            document["questions"]["most"]["failures"] = "one"
         source = tmp_path / f"{seed}.yaml"
         source.write_text(yaml.safe_dump(document))
         jobs.append(
@@ -271,6 +274,12 @@ def test_a_scale_says_how_many_seeds_it_is_the_median_of(play, tmp_path):
         answers={"first": answer},
         parts={"rows": "tr"},
     )
+    # With failures, the scale of the cases is not the one with no failure.
+    names = [(item["key"], item["label"]) for item in answer["metrics"]]
+    plan = ("alpha_star", "Scale α*")
+    assert names == ([("scale", "Scale"), plan] if fails else [plan])
     head, row = played["before"]["rows"][:2]
-    assert head.count("median of seeds") == 2
-    assert row.count("3 of 4 seeds") == 2
+    assert head.count("median of seeds") == len(names)
+    assert row.count("3 of 4 seeds") == len(names)
+    # The one column still opens the curve of its cases.
+    assert answer["metrics"][0]["distribution"] == answer["distribution"]["metric"]

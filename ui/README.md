@@ -215,7 +215,8 @@ with no failure** opens the case of that row.
 
 If the metrics of the study include `alpha_star`, the column **Scale α\*** gives
 the same scale for each variant, whichever question is shown. Over several seeds
-it is their median.
+it is their median. A question with failures has **Scale** beside it, over its own
+cases.
 
 **Offered load** beside **Delivered under failures** is what each variant offers
 with no failure, and what it delivers if some of that is lost. Shares of

@@ -48,7 +48,8 @@
   says `3 of 4 seeds`. Path stretch and loss now say that their mean is over the
   draws of all seeds together.
 - **Column `Scale α*` in Study**. It was `α*`, and says that it is the median of
-  seeds also when the chosen question has no case to show.
+  seeds also when the chosen question has no case to show. For the maximum-scale
+  question itself with no failures, it replaces the equal column `Scale`.
 
 ## [0.10.1] - 2026-12-24
 

@@ -935,6 +935,15 @@ def _scale_note(observations: list[Observation], pooled: bool) -> str:
     return "mean of draws" if several else _METRIC_NOTES["scale"]
 
 
+def _same_scale(values: Object) -> bool:
+    """Whether the cases of the question and the plan give a variant one scale."""
+    ours, planned = (
+        (cell.get("value", {}).get("exact"), cell.get("seeds"))
+        for cell in (values.get("scale", {}), values.get("alpha_star", {}))
+    )
+    return ours == planned
+
+
 def _group_facts(study: ScreenStudy, observations: list[Observation]) -> Object:
     revisions = {row.ref.record_revision for row in observations}
     facts: Object = {}
@@ -1603,18 +1612,27 @@ def study_view(
                 variants[key]["values"]["alpha_star"]["seeds"] = dict(
                     used=len(used), total=len(seeds[key])
                 )
-        metrics.append(
-            dict(
-                key="alpha_star",
-                label="Scale α*",
-                unit=None,
-                distribution=None,
-                display="ratio",
-                note="median of seeds"
-                if any(len(used) > 1 for used in scaled.values())
-                else "",
+        named = dict(key="alpha_star", label="Scale α*")
+        if (
+            selection.get("question") == study.report.get("max_scale")
+            and all(row.healthy and not row.state for row in observations)
+            and all(_same_scale(item["values"]) for item in variants.values())
+            and (shown := [item for item in metrics if item["key"] == "scale"])
+        ):
+            # The question has no case but the one that the plan reads.
+            shown[0].update(named)
+        else:
+            metrics.append(
+                dict(
+                    named,
+                    unit=None,
+                    distribution=None,
+                    display="ratio",
+                    note="median of seeds"
+                    if any(len(used) > 1 for used in scaled.values())
+                    else "",
+                )
             )
-        )
     return dict(
         status=status,
         snapshot=study.snapshot,
