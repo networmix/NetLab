@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Weights of the causes of a case**. `Case.cause_weights` gives each set of
+  causes that happened together with its exact weight, so a script can split the
+  loss by kind of failure. It is `None` if the answer does not record them. The
+  screens read the same weights.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

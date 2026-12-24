@@ -129,6 +129,16 @@ one study rejects a name shared by multiple states.
 Read `case.weight` with `case.weight_kind`. The weight is a `Fraction`
 probability for `"chance"` or an integer draw count for `"occurrences"`.
 
+Failures with the same consequences share one case, and `case.causes` lists
+the causes of all of them. `case.cause_weights` tells them apart. It pairs each
+set of causes that happened together with its exact weight, in the unit of
+`case.weight`. The weights add up to `case.weight`. For a drawn study they are
+counts of draws, so divide by `case.iterations` for a share. An empty set of
+causes means that nothing failed. A case that never happens, such as a healthy
+case kept only as the reference, has no sets. `None` means that the answer
+does not record them: an answer written by NetLab-Model 0.4.0 or earlier, or
+one from 0.4.1 to a question that replays one recorded table without `failures`.
+
 ### Link a case to the physical network
 
 For the [shared-duct example](../README.md#run-and-build-models-from-the-command-line),
@@ -171,6 +181,93 @@ question's `exclude` restrict eligible paths. A scale question's own
 Use `model.with_seed(question, seed)` to change a draw, or pass its
 resulting document to a job. See [time runs](time_runs.md) for seed
 batches and exact time readings.
+
+## Count the loss of each kind of failure
+
+A kind is one failure rule, as `cause["failure"]` names it. In this triangle a
+duct cut and a failure of its link have the same consequences, so one case
+holds both. The policy cuts a duct with probability 3/4 and a link with 1/4.
+
+```python
+from collections import defaultdict
+from fractions import Fraction
+from pathlib import Path
+
+import yaml
+
+from netlab import ModelJob, read_run, run_jobs
+from netlab.views import ScreenStudy, table_view
+
+MODEL = """
+physical:
+  A: {}
+  B: {}
+  C: {}
+  short: {ends: [A, C], length: 10}
+  long: {ends: [A, B], length: 10}
+network:
+  nodes: {a: {location: A}, b: {location: B}, c: {location: C}}
+  links:
+    ab: {ends: [a, b], capacity: 10, via: long}
+    bc: {ends: [b, c], capacity: 10}
+    ac: {ends: [a, c], capacity: 6, via: short}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled}
+demands: {d: {source: a, destination: c, rate: 14}}
+failures:
+  mix:
+    modes:
+      - {weight: 3, failures: [{physical: [short, long], any: 1}]}
+      - {weight: 1, failures: [{links: '**', any: 1}]}
+questions: {fit: {type: placement, demands: d, failures: mix}}
+"""
+
+if __name__ == "__main__":
+    job = ModelJob("fit", yaml.safe_load(MODEL), Path("build/fit.run.json"))
+    run_jobs([job])
+    result = read_run(job.output)
+
+    loss = defaultdict(Fraction)
+    for case in result["fit"].cases:
+        if case.cause_weights is None:
+            raise ValueError("The answer does not record the weights of the causes")
+        offered = sum(rate.amount for rate in case.offered.values())
+        lost = offered - sum(rate.amount for rate in case.delivered.values())
+        for causes, weight in case.cause_weights:
+            kinds = {cause["failure"] for cause in causes}
+            loss[" + ".join(sorted(kinds)) or "No failure"] += weight * lost
+    for kind, amount in loss.items():
+        print(kind, amount)
+    # mix/modes/[0]/failures/[0] 9/2
+    # mix/modes/[1]/failures/[0] 5/3
+
+    table = table_view(
+        ScreenStudy.from_runs([result]),
+        selection={"question": "fit"},
+        table="cases",
+        group_by=["kind"],
+        value="lost",
+    )
+    for row in table["rows"]:
+        print(row["kind"], row["weight"]["exact"], row["lost"].get("exact"))
+    # No failure 0/1 None
+    # mix/modes/[0]/failures/[0] 3/4 6/1
+    # mix/modes/[1]/failures/[0] 1/4 20/3
+```
+
+The first result is the expected loss in Gb/s that each kind contributes. The
+sum over all kinds is the expected loss of the study. For a drawn study, divide
+it by `case.iterations`. The set `kinds` counts the loss of a combination once,
+also if one rule took several elements, as with `any: 2`. A combination of two
+kinds is a kind of its own here: how much of its loss belongs to each rule is
+not in the answer.
+
+The table is the short way to the same numbers. It gives the weight of each
+kind and the mean loss when it happens. Their product is the number above: 3/4
+of 6 is 9/2, and 1/4 of 20/3 is 5/3. For a drawn study the weight here is also a
+count of draws.
 
 ## Run model jobs in Python
 

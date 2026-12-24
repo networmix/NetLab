@@ -175,6 +175,13 @@ def _facts(value: Any) -> Any:
     return value
 
 
+def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...] | None:
+    """Read each combination of a static case's causes, by position, and its weight."""
+    if (rows := case.get("cause_weights")) is None:
+        return None
+    return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
+
+
 def _read_only(value: Any) -> Any:
     if isinstance(value, dict):
         return MappingProxyType({key: _read_only(item) for key, item in value.items()})
@@ -635,6 +642,28 @@ class Case:
     @property
     def causes(self) -> tuple[_Data, ...]:
         return _facts(self._case["causes"])
+
+    @property
+    def cause_weights(
+        self,
+    ) -> tuple[tuple[tuple[_Data, ...], Fraction | int], ...] | None:
+        """Each set of causes that happened together, with its exact weight.
+
+        The weights read as `weight` does and add up to it: probabilities, or
+        counts out of the `iterations` draws. An empty set of causes means that
+        nothing failed. None means that the answer does not record the sets.
+        """
+        if (weights := _cause_weights(self._case)) is None:
+            return None
+        causes = self._case["causes"]
+        drawn = self.weight_kind == "occurrences"
+        return tuple(
+            (
+                tuple(_facts(causes[i]) for i in indices),
+                int(weight) if drawn else weight,
+            )
+            for indices, weight in weights
+        )
 
     @property
     def down(self) -> _Data:

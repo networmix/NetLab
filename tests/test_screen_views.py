@@ -1714,7 +1714,7 @@ def test_case_cause_statement(indices, expected):
     weights = (
         None
         if indices is None
-        else [dict(causes=combination, weight="1/1") for combination in indices]
+        else [(combination, Fraction(1)) for combination in indices]
     )
     statement = _cause_statement(["North down", "South down"], ["a", "b"], weights)
     assert statement["cause_text"] == expected
@@ -1734,12 +1734,12 @@ def test_case_cause_statement_combines_equal_captions_and_ranks_by_exact_weight(
         ["North down", "South down", "North down", "East down", "West down"],
         ["trunk", "b", "trunk/bundle", "d", "e"],
         [
-            {"causes": [0], "weight": "1/6"},
-            {"causes": [0, 1], "weight": "1/4"},
-            {"causes": [1], "weight": "1/12"},
-            {"causes": [2], "weight": "1/3"},
-            {"causes": [3], "weight": "1/12"},
-            {"causes": [4], "weight": "1/12"},
+            ((0,), Fraction(1, 6)),
+            ((0, 1), Fraction(1, 4)),
+            ((1,), Fraction(1, 12)),
+            ((2,), Fraction(1, 3)),
+            ((3,), Fraction(1, 12)),
+            ((4,), Fraction(1, 12)),
         ],
     )
     assert statement["cause_text"] == (
