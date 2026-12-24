@@ -1,8 +1,10 @@
 // Opens a screen with recorded answers and the modules of the folder given first. It prints what the asked parts of the
 // screen say before and after a press, where their links lead, and what the screen requested.
 import { settle } from "./client_page.mjs";
+import { readFileSync } from "node:fs";
 
-const [modules, given] = process.argv.slice(2);
+const [modules] = process.argv.slice(2);
+const given = readFileSync(0, "utf8");
 const { screen, state, answers, parts, press, nextState, followPrepared } = JSON.parse(given);
 const { openScreens } = await import(`${modules}/screens.js`);
 const { readLink, writeLink } = await import(`${modules}/link.js`);
