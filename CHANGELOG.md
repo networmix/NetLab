@@ -177,10 +177,16 @@
   the horizons differ and give no difference, ratio or median. Before, only a
   claim checked this. `netlab diff` also gives no difference between time questions
   with another `quiet_time`, `finish_by` or `controller_phase`.
-- Each `netlab run` or `netlab build` saves a new directory under `results/`.
-  Explicit `--output-dir` checks directory permissions and refuses occupied
-  record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
-  an explicit `overwrite=True` to replace files.
+- **A new directory for each run**. `netlab run` and `netlab build` save a new
+  directory under `results/`. Explicit `--output-dir` checks directory permissions
+  and refuses occupied record or plan names before solving.
+- **Files are not replaced by default**. **BREAKING** In Python, `run_jobs` and
+  `write_plan` refuse to replace existing files. Pass `overwrite=True` to replace
+  them.
+- **Version of NetLab-Sim**. A time question is refused before any question runs if
+  the installed NetLab-Sim is not a version that this NetLab takes. The refusal gives
+  both versions and the install command. `pip install -U netlab` keeps an earlier
+  NetLab-Sim, and such a run failed with an internal error.
 
 ### Fixed
 
