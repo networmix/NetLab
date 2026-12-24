@@ -3,14 +3,13 @@
 import { boundaryDetails, boundaryLines, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
-import { createDrawing, describePick, drawingKey, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
+import { createDrawing, describePick, drawingKey, loadText, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
 const withLoads = (view, loads) => {
   if (!loads.steps) return view;
-  const loaded = (item, reading) => reading ? { ...item, load: reading.step, text: [...item.text,
-    `fullest link: ${quantityText(reading.load)} of ${quantityText(reading.capacity, "number", true)} (${quantityText(reading.utilization, "percent")})`] } : item;
+  const loaded = (item, reading) => reading ? { ...item, load: reading.step, text: [...item.text, loadText(reading)] } : item;
   const all = (items, readings) => items.map((item, i) => loaded(item, readings[i]));
   return { ...view, lines: all(view.lines, loads.lines), routeLoads: loads.routes.map(reading => reading && loaded({ text: [] }, reading)),
     insets: view.insets.map((inset, i) => ({ ...inset, bundles: all(inset.bundles, loads.insets[i]) })) };

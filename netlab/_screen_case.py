@@ -730,7 +730,10 @@ def record_case_view(
             response["loads"] = {
                 "source": measured["source"],
                 **_map_loads(
-                    explorer, map_view, _case_readings(measured), measured["unit"]
+                    explorer,
+                    map_view,
+                    _case_readings(measured, outcome.cases[offset].capacities),
+                    measured["unit"],
                 ),
             }
             response["loads"]["table_query"] = {
@@ -920,18 +923,17 @@ def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
 
 # The shares of its capacity by which a link is drawn; the last is a full link.
 _LOAD_STEPS = ("under 25%", "25–50%", "50–75%", "75–100%", "full")
-_Direction = tuple[str, str | None, str | None]
+_Direction = tuple[str, str, str | None]
 
 
-def _case_readings(measured: Object) -> dict[_Direction, tuple[Fraction, None]]:
-    """The greatest load of each direction over the scopes of a static case."""
-    readings: dict[_Direction, tuple[Fraction, None]] = {}
+def _case_readings(
+    measured: Object, capacities: Mapping[_Direction, Quantity]
+) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    """The load of each direction over all scopes, and the capacity left to it."""
+    loads: dict[_Direction, Fraction] = defaultdict(Fraction)
     for row in load_readings({"selected_loads": measured["scopes"]}):
-        key = row["link"], row["from"], row["to"]
-        load = Fraction(row["load"])
-        if key not in readings or load > readings[key][0]:
-            readings[key] = load, None
-    return readings
+        loads[row["link"], row["from"], row["to"]] += Fraction(row["load"])
+    return {key: (load, capacities[key].amount) for key, load in loads.items()}
 
 
 def _interval_readings(
@@ -945,16 +947,21 @@ def _interval_readings(
             for row in periods
             if row.interval[0].amount < stop and start < row.interval[1].amount
         ]
-        usable = [row for row in held if row[1]]
-        if usable:
-            readings[key] = max(usable, key=lambda row: row[0] / row[1])
+        if held:
+            readings[key] = max(held, key=_filled)
     return readings
+
+
+def _filled(reading: tuple[Fraction, Fraction]) -> Fraction:
+    """The share of its capacity that a load fills, below any share if none is left."""
+    load, capacity = reading
+    return load / capacity if capacity else Fraction(-1)
 
 
 def _map_loads(
     explorer: RunExplorer,
     view: Object,
-    readings: Mapping[_Direction, tuple[Fraction, Fraction | None]],
+    readings: Mapping[_Direction, tuple[Fraction, Fraction]],
     unit: str,
 ) -> Object:
     """Give each line, route and inner bundle the load of its fullest direction."""
@@ -969,18 +976,19 @@ def _map_loads(
                 reading = readings.get(key, readings.get((*key[:2], None)))
                 if reading is None or side.capacity.unit != unit:
                     continue
-                load, capacity = reading
-                capacity = side.capacity.amount if capacity is None else capacity
-                if capacity:
-                    found.append((load / capacity, load, capacity, key))
+                found.append((_filled(reading), *reading, key, side.capacity.amount))
         if not found:
             return None
-        share, load, capacity, direction = max(found)
+        share, load, capacity, direction, configured = max(found)
         return dict(
             load=_quantity(load, unit),
             capacity=_quantity(capacity, unit),
-            utilization=_quantity(share),
-            step=min(int(4 * share), 4),
+            configured=_quantity(configured, unit),
+            **(
+                dict(utilization=_quantity(share), step=min(int(4 * share), 4))
+                if capacity
+                else dict(utilization=None, step=None, reason="zero_capacity")
+            ),
             direction=list(direction),
         )
 

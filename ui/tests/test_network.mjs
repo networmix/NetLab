@@ -1,7 +1,7 @@
 // Where the drawing of a network puts things: node --test ui/tests/test_network.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routeText } from "../../netlab_ui/static/network-drawing.js";
+import { loadText, routeText } from "../../netlab_ui/static/network-drawing.js";
 import { insetSize, joint, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, standInRows } from "../../netlab_ui/static/network-layout.js";
 
 const still = { x: 0, y: 0, scale: 1 };
@@ -75,4 +75,13 @@ test("a route says what it carries and what of it is down", () => {
     routes: [{ route: 1, text: "12 links, 2 down", down: 1200 }] };
   assert.deepEqual(routeText(view, 0), ["1 link", "capacity 800 Gb/s"]);
   assert.deepEqual(routeText(view, 1), ["12 links, 2 down", "capacity 70\u202f400 Gb/s, 1\u202f200 Gb/s of it down"]);
+});
+
+test("a load stands beside the capacity left, and beside the whole one if a failure took some", () => {
+  const rate = approx => ({ exact: `${approx}/1`, approx, unit: "Gb/s" });
+  const reading = (load, capacity, configured) => ({ load: rate(load), capacity: rate(capacity), configured: rate(configured),
+    utilization: capacity ? { exact: null, approx: load / capacity, unit: null } : null });
+  assert.equal(loadText(reading(20, 20, 41)), "fullest link: 20 of 20 Gb/s (100%), 41 Gb/s configured");
+  assert.equal(loadText(reading(10, 40, 40)), "fullest link: 10 of 40 Gb/s (25.00%)");
+  assert.equal(loadText(reading(0, 0, 40)), "link load: unavailable, no capacity left");
 });

@@ -1,0 +1,262 @@
+"""The share of a link that a load fills is the one that max_utilization is judged by.
+
+Two circuits carry link m of 41 Gb/s. A cut takes one of them: 20.5 is left,
+which holds 20 whole units of 1 Gb/s, so a load of 20 fills it.
+"""
+
+import json
+from fractions import Fraction
+
+import pytest
+from netlab_model import build_model
+
+from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run, run_jobs
+from netlab._screen_case import record_case_view
+from netlab.cli import main
+from netlab.views import RunExplorer, case_view, facts
+
+_LOADS = StaticSelection(loads=True)
+_CARRIERS = {"d1": 1, "d2": 1}
+
+
+def _model(**links):
+    links = links or {"m": {"capacity": 41, "via": _CARRIERS}}
+    return {
+        "units": {"resolution": 1, "rate": "Gb/s", "time": "s"},
+        "physical": {
+            "A": {},
+            "B": {},
+            "d1": {"ends": ["A", "B"], "length": 10},
+            "d2": {"ends": ["A", "B"], "length": 10},
+        },
+        "network": {
+            "nodes": {"a": {"location": "A"}, "b": {"location": "B"}},
+            "links": {
+                name: {"ends": ["a", "b"], **link} for name, link in links.items()
+            },
+        },
+        "failures": {"cut": {"physical": "d2"}},
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {"d": {"source": "a", "destination": "b", "rate": 20}},
+        "questions": {
+            "fit": {
+                "type": "placement",
+                "demands": "**",
+                "failures": "cut",
+                "max_utilization": 0.9,
+            }
+        },
+    }
+
+
+def _publish(folder, model, outputs=_LOADS, **options):
+    path = folder / "share.run.json"
+    job = ModelJob("share", model, path, workers=1, outputs=outputs, **options)
+    result = run_jobs([job])[job.row]
+    assert result.status == "completed", result.issues
+    return read_run(path)
+
+
+def _screen(record, question="fit", *, loads=False, **place):
+    ref = {
+        "record_revision": record.content_sha256,
+        "question": question,
+        "study_index": 0,
+        **place,
+    }
+    return record_case_view(
+        record,
+        RunExplorer(record),
+        ref=ref,
+        snapshot="s",
+        title="t",
+        variant="v",
+        map=True,
+        loads=loads,
+    )
+
+
+def _rate(value):
+    value = Fraction(value)
+    return {
+        "exact": f"{value.numerator}/{value.denominator}",
+        "approx": float(value),
+        "unit": "Gb/s",
+    }
+
+
+def _share(row):
+    return row["utilization"]["value"]["exact"]
+
+
+def test_every_view_gives_the_share_that_broke_the_bound(tmp_path, capsys):
+    record = _publish(tmp_path, _model())
+    fit = record["fit"]
+    # Healthy: 20 of 41 is within 0.9. After the cut: 20 of 20 is not.
+    assert fit.verdict == "violated"
+    (broken,) = fit.violations
+    assert (broken["case"], broken["value"]) == (1, 1)
+
+    assert fit.cases[0].capacities["m", "a", None].amount == 41
+    assert fit.cases[1].capacities["m", "a", None].amount == 20
+    live = run(build_model(_model()), workers=1, outputs=_LOADS)["fit"]
+    assert [case.capacities for case in live.cases] == [
+        case.capacities for case in fit.cases
+    ]
+
+    scope = {"kind": "domain", "address": "net"}
+    expected = {
+        "direction": ["m", "a", "b"],
+        "wire": ["m", "a", "b"],
+        "amount": _rate(20),
+        "capacity": _rate(20),
+        "configured": _rate(41),
+        "utilization": {
+            "status": "observed",
+            "value": {"exact": "1/1", "approx": 1.0, "unit": None},
+            "basis": "in_force",
+            "scope": scope,
+        },
+    }
+    rows = [
+        case_view(fit, 1)["loads"]["value"][0],
+        case_view(fit, 1, include_topology=True)["loads"]["value"][0],
+        facts(fit, 1, section="load_directions")["items"][0],
+    ]
+    capsys.readouterr()
+    path = str(tmp_path / "share.run.json")
+    main(["--json", "inspect", path, "--question", "fit", "--case", "1"])
+    answer = json.loads(capsys.readouterr().out)
+    rows.append(answer["data"]["case"]["loads"]["value"][0])
+    assert rows == [expected] * 4
+    assert _share(case_view(fit, 0)["loads"]["value"][0]) == "20/41"
+
+    shown = _screen(record, case_index=1)
+    assert shown["loads"]["lines"] == [
+        {
+            "load": _rate(20),
+            "capacity": _rate(20),
+            "configured": _rate(41),
+            "utilization": {"exact": "1/1", "approx": 1.0, "unit": None},
+            "step": 4,
+            "direction": ["m", "a", "b"],
+        }
+    ]
+    healthy = _screen(record, case_index=0)["loads"]["lines"][0]
+    assert (healthy["utilization"]["exact"], healthy["step"]) == ("20/41", 1)
+    assert healthy["capacity"] == healthy["configured"] == _rate(41)
+
+
+def test_a_record_without_loads_recomputes_the_same_share(tmp_path):
+    record = _publish(tmp_path, _model(), StaticSelection())
+    line = _screen(record, case_index=1, loads=True)["loads"]["lines"][0]
+    assert (line["capacity"], line["step"]) == (_rate(20), 4)
+
+
+def test_the_share_follows_the_direction_and_the_fullest_link(tmp_path):
+    """Capacities 41 and 21 leave 20 and 10. A pair on d1 loses no circuit."""
+    model = _model(
+        m={"capacity": {"a": 41, "b": 21}, "via": _CARRIERS},
+        pair={"count": 2, "capacity": 10, "via": "d1", "metric": 5},
+    )
+    model["demands"]["back"] = {"source": "b", "destination": "a", "rate": 5}
+    fit = _publish(tmp_path, model)["fit"]
+    rows = {tuple(row["direction"]): row for row in case_view(fit, 1)["loads"]["value"]}
+    assert _share(rows["m", "a", "b"]) == "1/1"
+    assert _share(rows["m", "b", "a"]) == "1/2"
+    assert rows["pair[1]", "a", "b"]["capacity"] == _rate(10)
+    record = read_run(tmp_path / "share.run.json")
+    # The line holds all three links; m out of a is the fullest, 20 of 20.
+    (line,) = _screen(record, case_index=1)["loads"]["lines"]
+    assert line["direction"] == ["m", "a", "b"] and line["step"] == 4
+
+
+def test_a_link_without_capacity_left_has_no_share(tmp_path):
+    model = _model(
+        gone={"capacity": 50, "via": "d2"},
+        left={"capacity": 40, "via": "d1", "metric": 5},
+    )
+    model["physical"]["C"] = {}
+    model["physical"]["d3"] = {"ends": ["B", "C"], "length": 10}
+    model["network"]["nodes"]["c"] = {"location": "C"}
+    model["network"]["links"]["far"] = {
+        "ends": ["b", "c"],
+        "capacity": 8,
+        "via": "d3",
+    }
+    model["failures"]["cut"] = {"physical": ["d2", "d3"], "any": 2}
+    record = _publish(tmp_path, model)
+    rows = {
+        row["direction"][0]: row
+        for row in case_view(record["fit"], 1)["loads"]["value"]
+        if row["direction"][1] < row["direction"][2]
+    }
+    for name, configured in (("gone", 50), ("far", 8)):
+        assert rows[name]["capacity"] == _rate(0)
+        assert rows[name]["configured"] == _rate(configured)
+        assert rows[name]["utilization"]["status"] == "unavailable"
+        assert rows[name]["utilization"]["reason"] == "zero_capacity"
+    assert _share(rows["left"]) == "1/2"
+    shown = _screen(record, case_index=1)
+    states = [line["state"] for line in shown["map"]["lines"]]
+    assert sorted(states) == ["down", "reduced"]
+    for state, load in zip(states, shown["loads"]["lines"], strict=True):
+        if state == "down":
+            assert load["utilization"] is None and load["step"] is None
+            assert load["reason"] == "zero_capacity"
+        else:
+            assert load["utilization"]["exact"] == "1/2"
+
+
+def test_a_link_of_two_domains_shows_its_whole_load(tmp_path):
+    """The bound reads the whole placement: meshes of 12 and 8 fill 20 of 41."""
+    model = _model()
+    model["domains"]["net"]["forwarding"] = {
+        "routing": "centralized_te",
+        "admission": "controlled",
+    }
+    model["demands"] = {
+        name: {"source": "a", "destination": "b", "rate": rate}
+        for name, rate in (("gold", 12), ("bronze", 8))
+    }
+    model["domains"]["net"]["meshes"] = {
+        name: {"demands": name, "count": 1, "routing": "centralized_te"}
+        for name in ("gold", "bronze")
+    }
+    record = _publish(tmp_path, model)
+    fit = record["fit"]
+    assert len(fit.cases[1].loads) == 2
+    assert [row["value"] for row in fit.violations] == [1]
+    (line,) = _screen(record, case_index=1)["loads"]["lines"]
+    assert (line["load"], line["utilization"]["exact"]) == (_rate(20), "1/1")
+
+
+def test_a_run_in_time_shows_the_same_share(tmp_path):
+    pytest.importorskip("netlab_sim")
+    model = _model()
+    for node in model["network"]["nodes"].values():
+        node.update(detection_time=0, fib_update_time=0)
+    model["domains"]["net"].update(spf_delay=0)
+    model["domains"]["net"]["forwarding"]["admission"] = "none"
+    model["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "d",
+        "horizon": 4,
+        "outages": [{"failures": "cut", "start": 1, "end": 3}],
+    }
+    record = _publish(
+        tmp_path, model, time_outputs=TimeSelection(delivery=True, loads=True)
+    )
+    static = [_screen(record, case_index=i)["loads"]["lines"][0] for i in (0, 1)]
+    shown = _screen(record, "timed", run_index=0)
+    count = len(shown["timeline"]["intervals"])
+    lines = {}
+    for interval in range(count):
+        view = _screen(record, "timed", run_index=0, interval=interval)
+        start = Fraction(view["timeline"]["intervals"][interval]["start"]["exact"])
+        lines[start] = view["loads"]["lines"][0]
+    assert lines[Fraction(0)] == static[0]
+    assert lines[Fraction(1)] == static[1]
+    assert lines[Fraction(3)] == static[0]

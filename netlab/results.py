@@ -29,11 +29,13 @@ if TYPE_CHECKING:
 
     from netlab_model import (
         Answer,
+        CaseRows,
         ForwardingFailure,
         LoadSizeLimit,
         Model,
         Refusal,
         Request,
+        RequestNetwork,
         Results,
         ResultStudy,
         Study,
@@ -941,17 +943,89 @@ class Case:
             loads[(scope["kind"], scope["address"])] = directions
         return loads
 
+    @property
+    def capacities(self) -> dict[_Direction, Quantity]:
+        """Read the capacity that the case leaves in each link direction.
 
-def _live_loads(
-    live: _LiveStudy, index: int, unit: str
-) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
-    request = live.request
-    model, network = request.model, request.network
+        The keys are those of one scope of ``loads``. ``max_utilization`` is
+        judged by this capacity: live circuits keep their share, rounded down
+        to whole units of the answer's quantum. A direction that failed, drops
+        its traffic or is hard-drained has zero.
+        """
+        from netlab_model import resolved_network
+        from ngraph.frontend import available_capacities
+
+        self._check("capacities", "placement", "max_scale")
+        left = available_capacities(self.model, self._closed(), self._q)
+        directions = _load_directions(self.model, resolved_network(self.model))
+        return {
+            key: Quantity(amount, self._unit)
+            for pair, amounts in zip(directions, left, strict=True)
+            for (_, key), amount in zip(pair, amounts, strict=True)
+        }
+
+    def _closed(self) -> CaseRows:
+        """Name by model row what the case and its hard drain take away."""
+        from netlab_model import CaseRows
+
+        links, nodes = self.model.links, self.model.nodes
+
+        def link_row(reference: _Data) -> int:
+            link = reference["link"]
+            rows = (
+                links.link_rows([(link, *reference["ends"])])
+                if "ends" in reference
+                else links.rows(link)
+            )
+            return int(rows[0])
+
+        def edge(reference: _Data) -> tuple[int, int]:
+            sender, receiver = reference["from"], reference.get("to")
+            ends = {} if receiver is None else {"ends": (sender, receiver)}
+            row = link_row({"link": reference["link"], **ends})
+            return row, int(nodes.rows(sender)[0])
+
+        def rows(record: _Data) -> tuple[tuple[Any, ...], ...]:
+            return (
+                tuple(int(nodes.rows(name)[0]) for name in record["nodes"]),
+                tuple(map(link_row, record["links"])),
+                tuple(map(edge, record["edges"])),
+            )
+
+        failed, dropped = rows(self._case["down"]), rows(self._case["drop"])
+        drained = rows(self._study["drained"]["hard"])
+        down = [mine + others for mine, others in zip(failed, drained, strict=True)]
+        return CaseRows(
+            nodes=down[0],
+            links=down[1],
+            edges=down[2],
+            circuits=tuple(
+                (
+                    link_row(row["link"]),
+                    int(self.model.physical.rows(row["carrier"])[0]),
+                    row["down"],
+                )
+                for row in self._case["circuits"]
+            ),
+            drop_nodes=dropped[0],
+            drop_links=dropped[1],
+            drop_edges=dropped[2],
+        )
+
+
+def _load_directions(
+    model: Model, network: RequestNetwork
+) -> list[tuple[tuple[int, _Direction], tuple[int, _Direction]]]:
+    """Name both directions of each forwarding link by its sending node's row."""
     names, nodes = model.links.addresses, model.nodes.addresses
     multiplicity = Counter(names)
-    rows = tuple(map(int, network.link_rows))
     directions = []
-    for wire, a, b in zip(rows, map(int, network.a), map(int, network.b), strict=True):
+    for wire, a, b in zip(
+        map(int, network.link_rows),
+        map(int, network.a),
+        map(int, network.b),
+        strict=True,
+    ):
         link, left, right = names[wire], nodes[a], nodes[b]
         multiple = multiplicity[link] > 1
         directions.append(
@@ -960,6 +1034,15 @@ def _live_loads(
                 (b, (link, right, left if multiple else None)),
             )
         )
+    return directions
+
+
+def _live_loads(
+    live: _LiveStudy, index: int, unit: str
+) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
+    network = live.request.network
+    rows = tuple(map(int, network.link_rows))
+    directions = _load_directions(live.request.model, network)
     return {
         scope: {
             direction: Quantity(Fraction(values[sender]), unit)

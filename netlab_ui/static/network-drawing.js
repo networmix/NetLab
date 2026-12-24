@@ -1,7 +1,7 @@
 // The drawing of a network and of what one case did to it: a map, or rows of sites without coordinates.
 // It draws an answer and reports what the person picks; the selection itself lives in the link.
 import { element, svgElement } from "./dom.js";
-import { quantityText } from "./quantity.js";
+import { absent, quantityText } from "./quantity.js";
 import { corridorsOf, insetSize, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, shortName, standInRows } from "./network-layout.js";
 
 // A window narrower than this many km shows no outline: its detail is some kilometers.
@@ -478,6 +478,13 @@ export function openedAfter(view, ref, opens, from) {
 // How many links pass an object, and what they carry.
 export function passingText({ text, capacity, unit }) {
   return capacity ? `${text} · capacity ${quantityText({ exact: null, approx: capacity, unit }, "number", true)}` : text;
+}
+
+// The load of the fullest link beside what the case leaves of its capacity, and its whole capacity if that differs.
+export function loadText({ load, capacity, configured, utilization }) {
+  if (absent(utilization)) return "link load: unavailable, no capacity left";
+  const [left, whole] = [capacity, configured].map(amount => quantityText(amount, "number", true));
+  return `fullest link: ${quantityText(load)} of ${left} (${quantityText(utilization, "percent")})${left === whole ? "" : `, ${whole} configured`}`;
 }
 
 // What a shared route carries, in the words of the answer.

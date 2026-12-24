@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Load of a link after a partial failure**. If a failure takes some circuits
+  of a link, its load is now a share of the capacity left and not of the whole
+  one. The Case screen, `case_view`, `facts` and `--json inspect` divide by the
+  number that `max_utilization` is judged by, so a link that breaks the bound at
+  100% no longer reads 50%. The screen adds the configured capacity if it
+  differs. A link without capacity left has no share. Load rows give `capacity`
+  and `configured`, and their `basis` is `in_force`, as in a run in time. Old
+  records give the new numbers too.
+- **Load of several scopes on the Case screen**. The color and the share of a
+  link count the traffic of all domains and meshes over it. Before, only the
+  largest of them counted.
+
+### Added
+
+- **Capacity left in Python**. `case.capacities` gives it for each link
+  direction, under the keys of `case.loads`.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

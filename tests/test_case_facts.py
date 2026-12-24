@@ -124,7 +124,7 @@ def test_demand_leaves_and_load_directions_are_independently_pageable(
         return {
             "status": "observed",
             "value": value,
-            "basis": "configured",
+            "basis": "in_force",
             "scope": scope,
         }
 
@@ -136,12 +136,16 @@ def test_demand_leaves_and_load_directions_are_independently_pageable(
                 "direction": ["ab", "A", "B"],
                 "wire": ["ab", "A", "B"],
                 "amount": _rate(5),
+                "capacity": _rate(11),
+                "configured": _rate(11),
                 "utilization": share("5/11", 5 / 11),
             },
             {
                 "direction": ["ab", "B", "A"],
                 "wire": ["ab", "A", "B"],
                 "amount": _rate(0),
+                "capacity": _rate(11),
+                "configured": _rate(11),
                 "utilization": share("0/1", 0.0),
             },
         ],
