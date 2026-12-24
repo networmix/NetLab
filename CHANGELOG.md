@@ -77,6 +77,11 @@
   record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
   an explicit `overwrite=True` to replace files.
 
+### Fixed
+
+- `run` stopped with `unhashable type: 'dict'` when automation had drained a link
+  of an entry with several pairs of ends and a plan asked its `gate`.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

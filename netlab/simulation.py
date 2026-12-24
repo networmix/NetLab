@@ -53,7 +53,7 @@ def _state_key(case: EffectiveTimeCase) -> tuple:
             (task.cause, task.phases[phase].down, task.phases[phase].drain)
             for task, phase in case.tasks
         ),
-        tuple((group.identity, phase) for group, phase in case.reactions),
+        tuple((group.cause, phase) for group, phase in case.reactions),
     )
 
 

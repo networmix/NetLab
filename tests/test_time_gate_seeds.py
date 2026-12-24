@@ -284,6 +284,75 @@ def test_gate_asks_about_the_later_phases_of_a_task():
     assert study.value("lost", 0) == 0
 
 
+def test_gate_asks_while_automation_drains_one_link_of_an_entry():
+    # Links of one entry differ by their ends. S[1] is down from 10 to 900, and the
+    # policy drains its link at 40. The 5 fit through S[2] alone, so S[3] starts
+    # with its window.
+    doc = {
+        "units": {"time": "s", "resolution": 1},
+        "network": {
+            "nodes": {"A": {}, "D": {}, "S": {"count": 3}},
+            "links": {
+                "in": {"ends": ["A", "S"], "links": {"line": {"capacity": 10}}},
+                "out": {"ends": ["S", "D"], "capacity": 10},
+            },
+        },
+        "rules": [{"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 0}}],
+        "domains": {
+            "net": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+                "drain": {"soft": {"metric": 100}},
+            }
+        },
+        "demands": {"d": {"source": "A", "destination": "D", "rate": 5}},
+        "failures": {"broken": {"nodes": "S[1]"}},
+        "health": {
+            "alive": {
+                "links": "in",
+                "require": {"min_up": [{"links": "*", "limit": "100%"}]},
+                "counts": ["failures"],
+                "for": 30,
+                "phases": [{"drain": "soft"}],
+            }
+        },
+        "maintenance": {
+            "work": {
+                "select": {"nodes": "S[3]"},
+                "duration": 100,
+                "phases": [{"drain": "soft"}],
+                "gate": ["safe"],
+                "windows": [{"start": 200, "end": 500}],
+            }
+        },
+        "questions": {
+            "safe": {
+                "questions": {
+                    "fits": {"type": "placement", "demands": "d", "max_loss": 0}
+                }
+            },
+            "timed": {
+                "type": "loss_over_time",
+                "demands": "d",
+                "horizon": 1000,
+                "maintenance": ["work"],
+                "outages": [{"failures": "broken", "start": 10, "end": 900}],
+            },
+        },
+    }
+    events = _time_study(nm.build_model(doc)).runs[0].events
+    drained = [
+        (event["element"]["group"], event["instant"])
+        for event in events
+        if event["kind"] == "health_phase"
+    ]
+    link = {"link": "in", "ends": ("A", "S[1]")}
+    assert drained == [(("alive", "links", link), 40)]
+    assert _tasks(events, "task_start") == [("S[3]", 200)]
+    assert _tasks(events, "task_end") == [("S[3]", 300)]
+
+
 def _screen_run(run):
     study = ScreenStudy.from_runs([run])
     (observation,) = study.rows[0].observations
