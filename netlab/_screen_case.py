@@ -27,7 +27,7 @@ from ._screen_groups import (
 )
 from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
-from ._screen_time import timeline_facts
+from ._screen_time import _period_text, phase_reader, time_tracks, timeline_facts
 from ._view_moment import steps
 from .results import (
     Outcome,
@@ -199,15 +199,6 @@ def _static_losses(
     return statement, [item[-1] for item in sorted(losses)], len(case["demands"])
 
 
-def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
-    """Write the bounds of an interval exactly, as fractions if decimals cannot."""
-    first, last = (
-        str(value) if (text := _number(value)).startswith("about ") else text
-        for value in (start, stop)
-    )
-    return f"[{first}, {last}) {unit}"
-
-
 def _static_line(
     run: Run, question: str, index: int, position: int, interval: Object
 ) -> Object | None:
@@ -283,6 +274,15 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
     elif not 0 <= index < len(intervals):
         raise ValueError("Choose a measured interval")
     return dict(unit=run.time_unit, interval=index, intervals=intervals)
+
+
+def _losing(timeline: Object | None) -> list[tuple[Fraction, Fraction]]:
+    """The intervals of a timeline that lose traffic."""
+    return [
+        (Fraction(item["start"]["exact"]), Fraction(item["stop"]["exact"]))
+        for item in (timeline or {"intervals": ()})["intervals"]
+        if Fraction(item["lost"]["exact"])
+    ]
 
 
 def _bounds(timeline: Object) -> tuple[Fraction, Fraction]:
@@ -539,11 +539,14 @@ def record_case_view(
         unit = rate[:-2] if time == "s" and rate.endswith("/s") else (rate, time)
         lost = chosen.lost
         by_demand = chosen.lost_by_demand if lost is not None else {}
-        events, details = timeline_facts(chosen)
+        assert run.model is not None
+        action = phase_reader(run.model)
+        events, details = timeline_facts(chosen, action)
         if timeline is not None or events:
             time_view = {
                 **(timeline or dict(unit=time, interval=None, intervals=[])),
                 "events": events,
+                "tracks": time_tracks(chosen, action, _losing(timeline)),
             }
         loss_rows: list[Object] = [
             dict(demand=name, lost=_quantity(value.amount, unit))

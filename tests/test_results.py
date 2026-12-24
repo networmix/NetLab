@@ -248,7 +248,9 @@ def test_repeated_study_and_case_index_keep_distinct_states(tmp_path):
     doc = yaml.safe_load(DIAMOND.read_text())
     doc["domains"]["net"]["drain"] = {"hard": "exclude"}
     doc["network"]["links"]["cd"]["capacity"] = 5
-    doc["maintenance"] = {"service": {"select": {"nodes": ["B", "C"]}, "drain": "hard"}}
+    doc["maintenance"] = {
+        "service": {"select": {"nodes": ["B", "C"]}, "phases": [{"drain": "hard"}]}
+    }
     doc["questions"]["maintained"] = {
         "type": "placement",
         "demands": "d",
@@ -297,7 +299,7 @@ def test_violations_keep_expanded_maintenance_targets(tmp_path, drain, select):
     links["ab"]["capacity"] = 8
     links["fan"] = {"ends": ["B", ["C", "D"]], "capacity": 11}
     doc["domains"]["net"]["drain"] = {"hard": "exclude", "soft": {"metric": 100}}
-    doc["maintenance"] = {"upgrade": {"select": select, "drain": drain}}
+    doc["maintenance"] = {"upgrade": {"select": select, "phases": [{"drain": drain}]}}
     doc["questions"] = {
         "fit": {
             "type": "placement",

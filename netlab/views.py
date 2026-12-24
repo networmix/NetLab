@@ -506,7 +506,7 @@ def _time_summary(
     return {
         "ref": _time_ref(outcome, run, study_index, run_index),
         **_fields(run, "status", "complete", "covered", "horizon"),
-        "reason": _time_reason(run.reason, run.rate_unit),
+        "reason": _time_reason(run.reason, run.rate_unit, run.time_unit),
     }
 
 
@@ -1036,12 +1036,21 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
     return result
 
 
-def _time_reason(reason: Any, rate_unit: str | None) -> Any:
-    if not isinstance(reason, Mapping) or reason.get("kind") != "gate":
+def _time_reason(reason: Any, rate_unit: str | None, time_unit: str) -> Any:
+    """Encode why a run waited or stopped, with the units of its amounts."""
+    if not isinstance(reason, Mapping):
         return json_value(reason)
-    checks = []
+    if reason.get("kind") != "gate":
+        times = {
+            name: _exact(Fraction(reason[name]), time_unit)
+            for name in ("at", "instant")
+            if name in reason
+        }
+        return {**json_value(reason), **times}
+    checks: list[dict] = []
     for check in reason["checks"]:
         entry = _items(check, "question", "kind", "message", "places", "cases")
+        entry["at"] = _exact(Fraction(check["at"]), time_unit)
         if "q" in check:
             entry["q"] = _exact(Fraction(check["q"]), rate_unit)
         if "violations" in check:
@@ -1198,6 +1207,40 @@ def _loads_view(
     return {**view, "series": {"direction": list(key), **series}}
 
 
+def event_view(event: Mapping[str, Any], run: TimeRun) -> dict:
+    """Copy the recorded facts of one event of a time run."""
+    from ._view_summary import tunnel_texts
+
+    return {
+        **_items(
+            event,
+            "kind",
+            "instant",
+            "position",
+            "element",
+            "cause",
+            "change",
+            "phase",
+            "breaches",
+            "stage",
+            "ill",
+            "of",
+            "affected",
+            "set",
+            "cycle",
+            "read",
+            "removed",
+            "added",
+        ),
+        **tunnel_texts(event),
+        **(
+            {"reason": _time_reason(event["reason"], run.rate_unit, run.time_unit)}
+            if "reason" in event
+            else {}
+        ),
+    }
+
+
 def timeline_view(
     outcome: Outcome,
     study_index: int,
@@ -1214,7 +1257,8 @@ def timeline_view(
     its whole series too. ``list_directions`` adds every direction that has a
     series, and lists every loss. ``tunnels`` is that of the run's summary.
     """
-    from ._view_summary import tunnel_texts, tunnels_view
+    from ._view_summary import tunnels_view
+    from ._view_work import work_timeline
 
     if direction is not None and (
         not isinstance(direction, (list, tuple))
@@ -1228,7 +1272,6 @@ def timeline_view(
     study = _select(outcome.time_studies, study_index, "Time study index")
     run = _select(study.runs, run_index, "Time run index")
     delivery, captures = run.delivery, run.tables_at
-    rate_unit = run.rate_unit
     view = {
         **_time_summary(outcome, run, study_index, run_index),
         "seed": _integer(study.seed),
@@ -1241,6 +1284,7 @@ def timeline_view(
             "convergence",
         ),
         "tunnels": tunnels_view(run),
+        **work_timeline(run),
         "delivery": _reading("not_requested")
         if delivery is None
         else {
@@ -1277,30 +1321,7 @@ def timeline_view(
             ],
         ),
         "loads": _loads_view(run, key, list_directions),
-        "events": [
-            {
-                **_items(
-                    event,
-                    "kind",
-                    "instant",
-                    "position",
-                    "element",
-                    "cause",
-                    "change",
-                    "cycle",
-                    "read",
-                    "removed",
-                    "added",
-                ),
-                **tunnel_texts(event),
-                **(
-                    {"reason": _time_reason(event["reason"], rate_unit)}
-                    if "reason" in event
-                    else {}
-                ),
-            }
-            for event in run.events
-        ],
+        "events": [event_view(event, run) for event in run.events],
     }
     if _encoded_size(view, _TIMELINE_BYTES) is None:
         raise ValueError(

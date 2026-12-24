@@ -29,8 +29,8 @@ maintenance:
     select: {nodes: [B, C, E]}
     duration: 60
     order: [attrs.rank]
-    drain: hard
-    gate: operating
+    phases: [{drain: hard}]
+    gate: [operating]
 questions:
   operating:
     questions:

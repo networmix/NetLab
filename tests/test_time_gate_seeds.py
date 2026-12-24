@@ -21,6 +21,7 @@ from ngraph import Outputs
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
+from netlab._screen_time import timeline_facts
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.pipeline import preview
@@ -73,8 +74,8 @@ def test_documented_outage(tmp_path, documented_time_run):
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
     ]
-    block, loads, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
-    for name, source in (("outage", block), ("loads", loads)):
+    block, loads, waits, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    for name, source in (("outage", block), ("loads", loads), ("waits", waits)):
         script = tmp_path / f"{name}.py"
         script.write_text(source, encoding="utf-8")
         result = subprocess.run(
@@ -85,6 +86,8 @@ def test_documented_outage(tmp_path, documented_time_run):
             timeout=60,
         )
         assert result.returncode == 0, result.stderr
+    # The last script prints the waits of one task as the page shows them.
+    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[3]
     result = subprocess.run(
         [
             sys.executable,
@@ -162,7 +165,7 @@ def test_e10_rechecks_on_the_proposed_state():
         assert event["instant"] == 0
         assert event["reason"]["kind"] == "gate"
         (check,) = event["reason"]["checks"]
-        assert check["question"] == "operating/one-more"
+        assert (check["question"], check["at"]) == ("operating/one-more", 0)
         assert check["violations"] == tuple(
             {
                 "state": (("upgrade", "nodes", "B"), ("upgrade", "nodes", candidate)),
@@ -202,6 +205,288 @@ def test_gate_includes_an_outage_before_any_task():
     assert study.value("lost", 0) == 0
 
 
+@pytest.mark.parametrize("refused", [False, True])
+def test_gate_reuses_a_task_action_at_the_new_instant(monkeypatch, refused):
+    from netlab_sim.frontend import GateRequest
+
+    from netlab.simulation import _make_gate
+
+    doc = yaml.safe_load(UPGRADE.read_text())
+    doc["domains"]["net"]["drain"]["soft"] = {"metric": 100}
+    doc["maintenance"]["upgrade"].update(
+        select={"nodes": "B"},
+        phases=[
+            {"drain": "soft"},
+            {"after": 20, "effect": "down"},
+            {"after": 50, "drain": "soft"},
+        ],
+    )
+    # With C-D cut, an extra cut on E can leave B as the only path.
+    # B carries 10 of 12 on a soft drain and none while down.
+    doc["demands"]["gold"]["rate"] = 12
+    doc["questions"]["timed"]["outages"] = [{"failures": "cd", "start": 0, "end": 60}]
+    if refused:
+        doc["questions"]["operating"]["questions"]["one-more"]["forwarding"] = {
+            "table": "missing"
+        }
+    model = nm.build_model(doc)
+    timed = nm.ask(model, "timed")
+    time = timed.time
+    (plan,) = time.maintenance
+    (task,) = plan.tasks
+    resolver = nm.TimeCaseResolver(model)
+    asked = []
+    ask = nm.ask
+
+    def counted(*args, **kwargs):
+        asked.append(kwargs["base"])
+        return ask(*args, **kwargs)
+
+    monkeypatch.setattr(nm, "ask", counted)
+    gate = _make_gate(timed, {}, answers={}, results=None, workers=1)
+
+    def check(index):
+        case = resolver.resolve(time.outages, tasks=((task, index),))
+        at = Fraction(task.phases[index].after)
+        (result,) = gate(GateRequest(plan.gate, at, case, (), task, ((at, case),)))
+        assert result["at"] == at
+        return result
+
+    first, down, last = map(check, range(3))
+    assert last == {**first, "at": 50}
+    if refused:
+        assert first["kind"] == "gate_refused"
+    else:
+        assert max(v["value"] for v in first["violations"]) == 2
+        assert max(v["value"] for v in down["violations"]) == 12
+    assert len(asked) == 2
+
+
+# Two equal routers lead from A to B, 10 each. By day 16 is offered, by night 8.
+# Work on R1 leaves 10: it would lose 6 by day and nothing by night.
+NIGHT = """
+units: {time: s, rate: Gb/s, resolution: 1}
+vars: {cycle: {values: [2, 1], every: 100, period: 200}}
+network:
+  nodes: {A: {}, B: {}, R1: {}, R2: {}}
+  links:
+    a1: {ends: [A, R1], capacity: 10}
+    b1: {ends: [R1, B], capacity: 10}
+    a2: {ends: [A, R2], capacity: 10}
+    b2: {ends: [R2, B], capacity: 10}
+domains:
+  net: {nodes: '**', spf_delay: 0, drain: {hard: exclude},
+        forwarding: {routing: shortest_paths, admission: none}}
+maintenance:
+  reboot: {select: {nodes: R1}, duration: 30, phases: [{effect: down}], gate: [safe]}
+demands:
+  d: {source: A, destination: B, rate: 8, scale: $cycle}
+questions:
+  safe: {questions: {fits: {type: placement, demands: '**', max_loss: 0}}}
+  timed: {type: loss_over_time, demands: '**', horizon: 400, maintenance: [reboot]}
+  shorter: {type: loss_over_time, demands: '**', horizon: 200, maintenance: [reboot]}
+"""
+
+
+def _night(demands=1, **vars):
+    doc = yaml.safe_load(NIGHT)
+    doc["vars"].update(vars)
+    whole = doc["demands"]["d"]
+    part = {**whole, "rate": whole["rate"] // demands}
+    doc["demands"] = {f"d{i}": part for i in range(demands)}
+    for node in doc["network"]["nodes"].values():
+        node.update(detection_time=0, fib_update_time=0)
+    return nm.build_model(doc)
+
+
+def test_work_waits_for_the_demand_of_the_night():
+    study = _time_study(_night())
+    events = study.runs[0].events
+    wait = _first_wait(events, "R1")
+    (check,) = wait["reason"]["checks"]
+    assert (wait["instant"], check["at"]) == (0, 0)
+    assert [v["value"] for v in check["violations"]] == [6]
+    assert _tasks(events, "task_start") == [("R1", 100)]
+    assert _tasks(events, "task_end") == [("R1", 130)]
+    assert study.value("lost", 0) == 0
+
+
+@pytest.mark.parametrize(
+    ("demands", "text"), [(1, "demand d0"), (4, "demand d0, d1, d2 and 1 more")]
+)
+def test_demands_that_step_together_share_a_line(demands, text):
+    question = netlab.run(_night(demands), names="timed", workers=1)["timed"]
+    shown, _ = timeline_facts(question.time_studies[0].runs[0], lambda *_: "")
+    steps = [e["text"] for e in shown if e["text"].startswith("Next step")]
+    # Boundaries at 100, 200 and 300, before the horizon of 400.
+    assert steps == [f"Next step of {text}"] * 3
+
+
+@pytest.fixture
+def gated(monkeypatch):
+    """Ask the gate about work on R1 at an instant, and count questions and solutions."""
+    from netlab_sim.frontend import GateRequest
+    from ngraph import frontend
+
+    from netlab.simulation import _make_gate
+
+    counts = {"ask": 0, "run": 0}
+
+    def counted(name, call):
+        def wrapped(*args, **kwargs):
+            counts[name] += 1
+            return call(*args, **kwargs)
+
+        return wrapped
+
+    ask, solved = nm.ask, {}
+    monkeypatch.setattr(nm, "ask", counted("ask", ask))
+    monkeypatch.setattr(frontend, "run", counted("run", frontend.run))
+
+    def start(model, question="timed"):
+        timed = ask(model, question)
+        (plan,) = timed.time.maintenance
+        (task,) = plan.tasks
+        case = nm.TimeCaseResolver(model).resolve((), tasks=((task, 0),))
+        gate = _make_gate(timed, solved, answers={}, results=None, workers=1)
+
+        def lost(at):
+            at = Fraction(at)
+            found = gate(GateRequest(plan.gate, at, case, (), task, ((at, case),)))
+            assert all(check["at"] == at for check in found)
+            return [v["value"] for check in found for v in check["violations"]]
+
+        return lost
+
+    return start, counts
+
+
+def test_the_gate_reads_the_demand_of_the_instant_and_solves_each_offer_once(gated):
+    start, counts = gated
+    lost = start(_night())
+    # The horizon closes the second night, and no third day begins there.
+    assert [lost(at) for at in (0, 99, 100, 199, 200, 300, 400)] == [
+        [6],
+        [6],
+        [],
+        [],
+        [6],
+        [],
+        [],
+    ]
+    # Four stretches of equal demand, and two different offers in them.
+    assert counts == {"ask": 4, "run": 2}
+
+
+def test_constant_demand_is_asked_once(gated):
+    start, counts = gated
+    lost = start(_night(cycle=2))
+    assert [lost(at) for at in (0, 100, 200, 400)] == [[6]] * 4
+    assert counts == {"ask": 1, "run": 1}
+
+
+def test_time_questions_share_what_the_gate_solved(gated):
+    start, counts = gated
+    model = _night()
+    assert [start(model)(at) for at in (0, 100)] == [[6], []]
+    # Its horizon ends the first night, which still has the offers of the night.
+    assert [start(model, "shorter")(at) for at in (0, 100, 200)] == [[6], [], []]
+    assert counts["run"] == 2
+
+
+def test_gate_asks_about_the_later_phases_of_a_task():
+    # Only B leads to D until C-D is repaired at 30. A soft drain keeps B in use,
+    # and the hard one 20 later would lose all 8. So B may start at 30.
+    doc = yaml.safe_load(UPGRADE.read_text())
+    doc["domains"]["net"]["drain"]["soft"] = {"metric": 100}
+    doc["failures"]["ed"] = {"links": "E-D"}
+    del doc["questions"]["operating"]["questions"]["one-more"]["failures"]
+    doc["maintenance"]["upgrade"].update(
+        select={"nodes": "B"},
+        phases=[{"drain": "soft"}, {"after": 20, "drain": "hard"}],
+    )
+    doc["questions"]["timed"]["outages"] = [
+        {"failures": "cd", "start": 0, "end": 30},
+        {"failures": "ed", "start": 0, "end": 200},
+    ]
+    study = _time_study(nm.build_model(doc))
+    events = study.runs[0].events
+    (check,) = _first_wait(events, "B")["reason"]["checks"]
+    assert check["at"] == 20
+    assert [violation["value"] for violation in check["violations"]] == [8]
+    assert _tasks(events, "task_start") == [("B", 30)]
+    assert study.value("lost", 0) == 0
+
+
+def test_gate_asks_while_automation_drains_one_link_of_an_entry():
+    # Links of one entry differ by their ends. S[1] is down from 10 to 900, and the
+    # policy drains its link at 40. The 5 fit through S[2] alone, so S[3] starts
+    # with its window.
+    doc = {
+        "units": {"time": "s", "resolution": 1},
+        "network": {
+            "nodes": {"A": {}, "D": {}, "S": {"count": 3}},
+            "links": {
+                "in": {"ends": ["A", "S"], "links": {"line": {"capacity": 10}}},
+                "out": {"ends": ["S", "D"], "capacity": 10},
+            },
+        },
+        "rules": [{"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 0}}],
+        "domains": {
+            "net": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+                "drain": {"soft": {"metric": 100}},
+            }
+        },
+        "demands": {"d": {"source": "A", "destination": "D", "rate": 5}},
+        "failures": {"broken": {"nodes": "S[1]"}},
+        "health": {
+            "alive": {
+                "links": "in",
+                "require": {"min_up": [{"links": "*", "limit": "100%"}]},
+                "counts": ["failures"],
+                "for": 30,
+                "phases": [{"drain": "soft"}],
+            }
+        },
+        "maintenance": {
+            "work": {
+                "select": {"nodes": "S[3]"},
+                "duration": 100,
+                "phases": [{"drain": "soft"}],
+                "gate": ["safe"],
+                "windows": [{"start": 200, "end": 500}],
+            }
+        },
+        "questions": {
+            "safe": {
+                "questions": {
+                    "fits": {"type": "placement", "demands": "d", "max_loss": 0}
+                }
+            },
+            "timed": {
+                "type": "loss_over_time",
+                "demands": "d",
+                "horizon": 1000,
+                "maintenance": ["work"],
+                "outages": [{"failures": "broken", "start": 10, "end": 900}],
+            },
+        },
+    }
+    events = _time_study(nm.build_model(doc)).runs[0].events
+    drained = [
+        (event["element"]["group"], event["instant"])
+        for event in events
+        if event["kind"] == "health_phase"
+    ]
+    link = {"link": "in", "ends": ("A", "S[1]")}
+    assert drained == [(("alive", "links", link), 40)]
+    assert _tasks(events, "task_start") == [("S[3]", 200)]
+    assert _tasks(events, "task_end") == [("S[3]", 300)]
+
+
 def _screen_run(run):
     study = ScreenStudy.from_runs([run])
     (observation,) = study.rows[0].observations
@@ -228,7 +513,8 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
         f"Maintenance ends for upgrade on {node}" for node in ("B", "C", "E")
     ]
     assert any(
-        event["text"] == "Maintenance waits for upgrade on C" for event in events
+        event["text"] == "Maintenance waits for upgrade on C: gate operating/one-more"
+        for event in events
     )
     details = case["statement"]["details"]
     assert (
@@ -268,6 +554,7 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
         "places": (
             ("questions", "operating", "questions", "one-more", "forwarding", "table"),
         ),
+        "at": 10,
     }
     job = ModelJob(
         "refused", source, tmp_path / "refused.run.json", names="timed", workers=1
@@ -309,8 +596,8 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-@pytest.mark.parametrize(("command", "output"), [(1, 1), (4, 2)])
-def test_documented_loss_places(documented_time_run, command, output):
+@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (5, 5)])
+def test_documented_answers(documented_time_run, command, output):
     text, example, _ = documented_time_run
     result = example(command)
     assert result.returncode == 0, result.stderr
@@ -359,7 +646,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     for attempt in range(2):
         if attempt:
             out.rename(tmp_path / "previous")
-        command = example(3)
+        command = example(4)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
             "drawn_time__seed3 seed=3",

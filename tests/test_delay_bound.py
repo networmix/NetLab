@@ -472,7 +472,7 @@ def _drained(questions: dict) -> dict:
     model["demands"] = {"gold": {"demands": leaves}}
     model["domains"]["net"]["drain"] = {"hard": "exclude"}
     model["maintenance"] = {
-        "upgrade": {"select": {"nodes": ["pit", "cle"]}, "drain": "hard"}
+        "upgrade": {"select": {"nodes": ["pit", "cle"]}, "phases": [{"drain": "hard"}]}
     }
     studies = {
         "failures": ["cle-once", "pit-once"],

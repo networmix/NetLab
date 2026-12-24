@@ -1,0 +1,241 @@
+"""Maintenance, health policies and waits of a time run, counted by hand.
+
+Four spines carry 18 of the 20 that any two of them have. Work takes 1200 s on a
+spine, one at a time, in a window of 4800 s each night, so a night without
+failures holds all four. S[3] drops traffic silently on [1800, 5400).
+
+- S[1] works on [0, 1200) and S[2] on [1200, 2400), down from 1500 to 2280.
+- Automation wants to drain S[3] at 1800 + 60 = 1860. S[2] holds the one place,
+  so S[3] drains at 2400. It is healthy at 5400 and returns 600 s later.
+- S[3] drops a third of 18 on [1800, 2400). The loss is 6 * 600 = 3600.
+- S[3] already holds the place, so its own work fits on [2400, 3600).
+- S[4] can start until 3600, when S[3] still holds the place. It works on the
+  next night, on [86400, 87600).
+"""
+
+import json
+from fractions import Fraction
+from pathlib import Path
+
+import netlab_model as nm
+import pytest
+import yaml
+
+import netlab
+from netlab import ModelJob, read_run, run_jobs
+from netlab._screen_study import ScreenStudy
+from netlab._view_summary import _question
+from netlab.views import case_screen_view, timeline_view
+
+pytest.importorskip("netlab_sim")
+
+ROLLOUT = Path(__file__).parent / "data/models/rollout.yaml"
+
+
+def _run(model, name):
+    outcome = netlab.run(nm.build_model(model), names=name, workers=1)[name]
+    assert outcome.status == "answered", outcome.issues
+    return outcome
+
+
+@pytest.fixture(scope="module")
+def nights():
+    return _run(yaml.safe_load(ROLLOUT.read_text()), "nights")
+
+
+def _spans(items):
+    return [tuple(int(end.amount) for end in item.interval) for item in items]
+
+
+def _waits(item):
+    return [
+        (*span, wait.reason["kind"])
+        for span, wait in zip(_spans(item.waits), item.waits, strict=True)
+    ]
+
+
+def test_each_task_shows_its_phases_and_its_waits(nights):
+    (run,) = nights.time_studies[0].runs
+    assert run.lost.amount == 3600
+    (plan,) = run.plans
+    assert (plan.plan, plan.done, plan.not_started, plan.not_finished) == (
+        "os",
+        4,
+        0,
+        0,
+    )
+    assert plan.end == netlab.Quantity(Fraction(87600), "s")
+    first, second, third, fourth = run.tasks
+    assert [(t.plan, t.kind, t.target, t.status) for t in run.tasks] == [
+        ("os", "nodes", f"S[{k}]", "done") for k in (1, 2, 3, 4)
+    ]
+    assert [span.phase for span in second.phases] == [0, 1, 2]
+    for task, start in ((first, 0), (second, 1200), (third, 2400), (fourth, 86400)):
+        assert _spans(task.phases) == [
+            (start, start + 300),
+            (start + 300, start + 1080),
+            (start + 1080, start + 1200),
+        ]
+    assert _waits(first) == []
+    assert _waits(second) == [(0, 1200, "limits")]
+    assert _waits(third) == [(0, 2400, "limits")]
+    # The run reads the closed window at its next change, the repair at 5400.
+    assert _waits(fourth) == [(0, 5400, "limits"), (5400, 86400, "windows")]
+    reason = dict(second.waits[0].reason)
+    assert reason == {
+        "kind": "limits",
+        "domain": "spines",
+        "of": "nodes",
+        "limit": 1,
+        "usage": 1,
+    }
+
+
+def test_a_group_shows_the_broken_bound_its_drain_and_its_wait(nights):
+    (run,) = nights.time_studies[0].runs
+    assert [(g.policy, g.kind, g.target) for g in run.health] == [
+        ("silent", "nodes", f"S[{k}]") for k in (1, 2, 3, 4)
+    ]
+    third = run.health[2]
+    ((unhealthy,), (drain,)) = third.unhealthy, third.drains
+    assert _spans([unhealthy]) == [(1800, 5400)]
+    (breach,) = unhealthy.breaches
+    assert (breach.bound, breach.index, breach.value, breach.limit) == (
+        "min_passing",
+        0,
+        0,
+        1,
+    )
+    assert (_spans([drain]), drain.phase) == ([(2400, 6000)], 0)
+    assert _waits(third) == [(1860, 2400, "limits")]
+    assert all(
+        (g.unhealthy, g.drains, g.waits) == ((), (), ())
+        for g in run.health
+        if g.target != "S[3]"
+    )
+
+
+def test_summary_and_timeline_say_the_same(nights):
+    # Waits for the limit: 1200 + 2400 + 5400. S[4] waits for the window from 5400.
+    question = _question(nights, {})
+    assert question["text"] == [
+        "lost 3600 Gb/s·s, stable from 87600 s",
+        "os: 4 done, ended at 87600 s",
+        "os waited for windows: 81000 s in 1 task",
+        "os waited for max_unavailable nodes of spines: 9000 s in 3 tasks",
+        "silent on S[3]: unhealthy 3600 s (min_passing 0 of 1), drained 3600 s, "
+        "waited 540 s",
+    ]
+    assert question["health"]["unhealthy"]["exact"] == "3600/1"
+    assert question["health"]["group_count"] == 4
+    timeline = timeline_view(nights, 0, 0)
+    fourth = timeline["tasks"][3]
+    assert (fourth["task"], fourth["status"]) == (["os", "nodes", "S[4]"], "done")
+    assert [wait["text"] for wait in fourth["waits"]] == [
+        "max_unavailable nodes of spines 1 of 1",
+        "windows",
+    ]
+    (drain,) = timeline["health"][2]["drains"]
+    assert [end["exact"] for end in drain["interval"]] == ["2400/1", "6000/1"]
+    json.dumps(timeline, allow_nan=False)
+
+
+def test_two_equal_starts_name_the_members_in_dispute():
+    # Without an order nothing decides which spine takes the one place at 0.
+    model = yaml.safe_load(ROLLOUT.read_text())
+    del model["maintenance"]["os"]["order"]
+    outcome = _run(model, "nights")
+    (run,) = outcome.time_studies[0].runs
+    assert (run.status, run.covered[1].amount) == ("disputed", 0)
+    assert (
+        "disputed at 0 s: order of os on S[1] and os on S[2]"
+        in (_question(outcome, {})["text"])
+    )
+
+
+def test_work_sent_back_before_its_shutdown_counts_as_not_started():
+    # S[3] drops traffic from 100 on. One more failure then leaves 10 for 18 beside
+    # a drained S[1], so S[1] returns before it goes down at 300. Nobody else may
+    # start: work on S[3] would end by giving traffic back to a spine that drops it.
+    # Lost: 6 of 18 on [100, 300), then 4, the share of S[3] in 5 + 5 + 4 + 4.
+    model = yaml.safe_load(ROLLOUT.read_text())
+    del model["health"]
+    model["questions"]["nights"].update(
+        horizon=1500, outages=[{"failures": "dark", "start": 100, "end": 1500}]
+    )
+    (run,) = _run(model, "nights").time_studies[0].runs
+    assert run.health is None
+    assert run.lost.amount == 6 * 200 + 4 * 1200
+    first = run.tasks[0]
+    assert _spans(first.phases) == [(0, 300)]
+    assert _waits(first) == [(300, 1500, "gate")]
+    assert {task.status for task in run.tasks} == {"not_started"}
+    (plan,) = run.plans
+    assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (0, 4, 0, None)
+
+
+def test_work_that_ends_with_the_coverage_is_done():
+    model = yaml.safe_load(ROLLOUT.read_text())
+    model["maintenance"]["os"]["select"] = {"nodes": "S[1]"}
+    model["questions"]["nights"].update(horizon=1200, outages=[])
+    (run,) = _run(model, "nights").time_studies[0].runs
+    (task,) = run.tasks
+    assert (_spans(task.phases)[-1], task.status) == ((1080, 1200), "done")
+    assert run.plans[0].end.amount == 1200
+
+
+def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
+    # Nothing is lost, unhealthy, drained or under work on [6000, 86400) and after
+    # 87600, so a drawing may shorten those two segments.
+    job = ModelJob(
+        "rollout",
+        ROLLOUT,
+        tmp_path / "rollout.run.json",
+        names="nights",
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=True),
+    )
+    run_jobs((job,))
+    run = read_run(job.output)
+    study = ScreenStudy.from_runs([run])
+    (observation,) = study.rows[0].observations
+    case = case_screen_view(
+        study, ref=observation.ref.view(), load=lambda _: run, map=False
+    )
+    tracks = case["timeline"]["tracks"]
+    assert [(item["period"], item["quiet"]) for item in tracks["segments"]] == [
+        ("[0, 6000) s", False),
+        ("[6000, 86400) s", True),
+        ("[86400, 87600) s", False),
+        ("[87600, 172800) s", True),
+    ]
+    assert [row["name"] for row in tracks["rows"]] == ["S[1]", "S[2]", "S[3]", "S[4]"]
+    assert [(bar["kind"], bar["period"]) for bar in tracks["rows"][2]["bars"]] == [
+        ("unhealthy", "[1800, 5400) s"),
+        ("held", "[1860, 2400) s"),
+        ("drained", "[2400, 6000) s"),
+        ("wait", "[0, 2400) s"),
+        ("work", "[2400, 2700) s"),
+        ("down", "[2700, 3480) s"),
+        ("work", "[3480, 3600) s"),
+    ]
+    assert tracks["rows"][2]["bars"][0]["text"] == (
+        "silent on S[3], unhealthy: min_passing 0 of 1"
+    )
+    # S[2] waits until 1200, S[3] until 2400 and S[4] until 5400 for the place.
+    (group,) = tracks["groups"]
+    assert (group["name"], group["members"]) == ("os", 4)
+    assert [(item["period"], item["text"]) for item in group["waits"]] == [
+        ("[0, 5400) s", "1 to 3 wait: max_unavailable nodes of spines"),
+        ("[5400, 86400) s", "1 wait: windows"),
+    ]
+    assert group["waits"][0]["label"] == "1 to 3 wait: spines"
+    # S[2] is down from 1500 to 2280, and S[3] is unhealthy from 1800.
+    steps = {
+        item["period"]: {kind: n for kind, n in item["counts"].items() if n}
+        for item in group["steps"]
+    }
+    assert steps["[0, 300) s"] == {"work": 1}
+    assert steps["[1500, 1800) s"] == {"down": 1}
+    assert steps["[1800, 2280) s"] == {"down": 1, "unhealthy": 1}
+    assert steps["[2400, 2700) s"] == {"work": 1, "unhealthy": 1, "drained": 1}

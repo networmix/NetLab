@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from netlab import TimeSelection, run
-from netlab._screen_time import timeline_facts
+from netlab._screen_time import phase_reader, timeline_facts
 from netlab.cli import main
 from netlab.results import Quantity
 from netlab.views import summary_view, timeline_view
@@ -228,7 +228,7 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
     gold = cycle["added"][-1]
     assert (gold["head"], gold["tail"], gold["weight"]) == ("R", "E1", 2)
     assert [link["link"] for link in gold["links"]] == ["R-P2", "P2-E1"]
-    events, _ = timeline_facts(timed)
+    events, _ = timeline_facts(timed, phase_reader(result.model))
     *broken, installed = [
         event for event in events if event["kind"].startswith("tunnel")
     ]

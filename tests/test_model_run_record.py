@@ -44,7 +44,7 @@ def test_published_study_names_maintenance_tasks_and_drains_by_address(tmp_path,
     select = {"links": "fan"}
     if drain == "soft":
         select["from"] = "B"
-    doc["maintenance"] = {"upgrade": {"select": select, "drain": drain}}
+    doc["maintenance"] = {"upgrade": {"select": select, "phases": [{"drain": drain}]}}
     doc["questions"]["maintained"] = {
         "type": "placement",
         "demands": "d",

@@ -471,8 +471,8 @@ failures:
   partial: {physical: red}
   drop: {links: wire, from: A, effect: drop}
 maintenance:
-  hard: {select: {links: wire}, drain: hard}
-  soft: {select: {links: wire, from: C}, drain: soft}
+  hard: {select: {links: wire}, phases: [{drain: hard}]}
+  soft: {select: {links: wire, from: C}, phases: [{drain: soft}]}
 questions:
   damaged: {type: placement, demands: d, failures: [endpoint, combined, drop]}
   partial: {type: placement, demands: d, failures: partial, max_delay: 2}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from time import perf_counter
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from .results import (
     Outcome,
@@ -20,8 +20,11 @@ from .results import (
 )
 
 if TYPE_CHECKING:
+    from fractions import Fraction
+
     from netlab_model import (
         Answer,
+        EffectiveTimeCase,
         GateRefusal,
         GateResult,
         GateViolations,
@@ -38,8 +41,43 @@ if TYPE_CHECKING:
     from ngraph import Outputs
 
 
+def _state_key(case: EffectiveTimeCase) -> tuple:
+    """Keep the faults, task actions and reaction phases of a forecast state.
+
+    Equal consequences are not enough. A cut rail can leave every link up and
+    still decide what the next cut takes down. For a task, Model adds its
+    target to the failures when down and applies its drain otherwise. The
+    phase start only sets the forecast instant, supplied on each cache hit.
+    What the state offers at that instant is a key of its own.
+    """
+    return (
+        tuple((fault.causes, fault.expand_groups) for fault in case.causes),
+        tuple(
+            (task.cause, task.phases[phase].down, task.phases[phase].drain)
+            for task, phase in case.tasks
+        ),
+        tuple((group.cause, phase) for group, phase in case.reactions),
+    )
+
+
+_Found: TypeAlias = "GateViolations | GateRefusal | None"
+_Solved: TypeAlias = "dict[tuple, GateViolations | None]"
+
+
+def _offers(request: Request) -> tuple:
+    """The exact offers a static question places, by study and by case if they differ."""
+    return tuple(
+        tuple(
+            request.case_amounts(i, j)
+            for j in range(len(study.demand_factors) if study.demand_factors else 1)
+        )
+        for i, study in enumerate(request.studies)
+    )
+
+
 def _make_gate(
-    model: Model,
+    timed: Request,
+    solved: _Solved,
     *,
     answers: Mapping[str, Answer[Study | TimeStudy]],
     results: Results | Sequence[Results] | None,
@@ -54,22 +92,47 @@ def _make_gate(
     )
     from ngraph.frontend import run
 
+    assert timed.time is not None
+    model, horizon = timed.model, timed.time.horizon
+    # A forecast passes the same states again for each candidate and each start.
+    # The offers of a question keep until its next boundary. After it, a state is
+    # asked again, and solved again only if the offers are new to it.
+    asked: dict[tuple, _Found] = {}
+
+    def check(name: str, at: Fraction, case: EffectiveTimeCase, state: tuple) -> _Found:
+        try:
+            request = ask(
+                model,
+                name,
+                answers=answers,
+                results=results,
+                base=case,
+                at=at,
+                # A forecast can end at the horizon, where no later offer exists.
+                before=at == horizon,
+            )
+            key = (name, *state, _offers(request))
+            if key not in solved:
+                answer = attach(model, request, run(request, workers=workers))
+                violated = answer.verdict == "violated"
+                solved[key] = gate_violations(answer) if violated else None
+            return solved[key]
+        except Refused as error:
+            return gate_refusal_reason(name, error)
+
     def gate(call: GateRequest) -> GateResult:
+        """Give each blocking question with the first forecast state it blocks."""
         checks: list[GateViolations | GateRefusal] = []
         for name in call.questions:
-            try:
-                request = ask(
-                    model,
-                    name,
-                    answers=answers,
-                    results=results,
-                    base=call.candidate_case,
-                )
-                answer = attach(model, request, run(request, workers=workers))
-                if answer.verdict == "violated":
-                    checks.append(gate_violations(answer))
-            except Refused as error:
-                checks.append(gate_refusal_reason(name, error))
+            for at, case in call.states:
+                state = _state_key(case)
+                until = timed.next_gate_change((name,), at)
+                key = (name, *state, until)
+                if key not in asked:
+                    asked[key] = check(name, at, case, state)
+                if (found := asked[key]) is not None:
+                    checks.append(cast("GateViolations", {**found, "at": at}))
+                    break
         return tuple(checks)
 
     return gate
@@ -253,11 +316,7 @@ def _run_questions(
     from ngraph.frontend import run as run_static
 
     readings = Outputs(**flags)
-    gate = (
-        None
-        if run_time is None
-        else _make_gate(model, answers=answers, results=recorded, workers=workers)
-    )
+    solved: _Solved = {}
     for name in ordered:
         question_start = perf_counter()
         answer = None
@@ -274,7 +333,13 @@ def _run_questions(
                     timed = run_time(
                         request,
                         outputs=time_readings,
-                        gate=gate,
+                        gate=_make_gate(
+                            request,
+                            solved,
+                            answers=answers,
+                            results=recorded,
+                            workers=workers,
+                        ),
                         controller=_make_controller(request),
                     )
                 except (Refused, MissingInput):

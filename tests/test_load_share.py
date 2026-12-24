@@ -296,7 +296,7 @@ def test_a_hard_drain_closes_a_link_in_time_as_in_a_placement(tmp_path):
     model["demands"]["d"]["rate"] = 17
     model["domains"]["net"]["drain"] = {"hard": "exclude", "soft": "last_resort"}
     model["maintenance"] = {
-        "work": {"select": {"links": "m"}, "drain": "hard", "duration": 3}
+        "work": {"select": {"links": "m"}, "phases": [{"drain": "hard"}], "duration": 3}
     }
     model["questions"]["fit"].update(drained)
     record = _publish(

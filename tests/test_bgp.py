@@ -26,11 +26,11 @@ def test_static_questions_that_need_bgp_routes_are_refused():
     document["domains"]["dc"]["drain"] = {"soft": {"as_path_prepend": 1}}
     work = {
         "select": {"nodes": "spine[1]"},
-        "drain": "soft",
+        "phases": [{"drain": "soft"}],
         "duration": 9,
         "order": [],
     }
-    document["maintenance"] = {"work": work | {"gate": "gate"}}
+    document["maintenance"] = {"work": work | {"gate": ["gate"]}}
     fits = {
         "type": "placement",
         "demands": "web",
@@ -52,4 +52,7 @@ def test_static_questions_that_need_bgp_routes_are_refused():
         refusal,
     )
     assert result["flow"].status == "answered"
-    assert answer_text(result, "timed") == ["no answer: nothing covered, gate_refused"]
+    assert answer_text(result, "timed") == [
+        "no answer: nothing covered, gate_refused",
+        "work: 0 done, 1 not started",
+    ]

@@ -343,7 +343,9 @@ def test_latency_under_maintenance_drains(tmp_path, drain):
         },
     )
     mode = "hard" if drain == "hard" else "soft"
-    document["maintenance"] = {"upgrade": {"select": {"nodes": ["B"]}, "drain": mode}}
+    document["maintenance"] = {
+        "upgrade": {"select": {"nodes": ["B"]}, "phases": [{"drain": mode}]}
+    }
     record, stretch = _stretch(tmp_path, _stretch_report(), document)
     assert _reference(record, "placed") == [2]
     if drain == "hard":
@@ -386,7 +388,9 @@ def test_a_damaged_soft_drain_group_is_not_an_empty_one(tmp_path):
             }
         },
     )
-    document["maintenance"] = {"upgrade": {"select": {"nodes": ["B"]}, "drain": "soft"}}
+    document["maintenance"] = {
+        "upgrade": {"select": {"nodes": ["B"]}, "phases": [{"drain": "soft"}]}
+    }
     report = _stretch_report(
         metrics=["latency_stretch", "delivered"], axis="choice", baseline="base"
     )

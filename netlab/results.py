@@ -50,6 +50,13 @@ if TYPE_CHECKING:
     )
     from netlab_sim.frontend import Outputs as TimeOutputs
 
+    from ._time_work import (
+        CampaignCourse,
+        FieldValues,
+        GroupHealth,
+        PlanWork,
+        TaskWork,
+    )
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .plan import StudyPlan
@@ -1391,6 +1398,7 @@ class TimeRun:
     _row: _Data = field(repr=False)
     _model: Model = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
+    _campaigns: Sequence[_Data] = field(default=(), repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1562,6 +1570,50 @@ class TimeRun:
         )
 
     @property
+    def plans(self) -> tuple[PlanWork, ...] | None:
+        """What each maintenance plan finished.
+
+        None without maintenance, or without a baseline.
+        """
+        from ._time_work import plan_work
+
+        return plan_work(self._row)
+
+    @property
+    def tasks(self) -> tuple[TaskWork, ...] | None:
+        """When each maintenance task worked and what it waited for."""
+        from ._time_work import task_work
+
+        return task_work(self._row)
+
+    @property
+    def campaigns(self) -> tuple[CampaignCourse, ...] | None:
+        """The stages of each campaign, when it was sick and how it ended.
+
+        None without campaigns, or without a baseline.
+        """
+        from ._time_work import campaign_courses
+
+        return campaign_courses(self._row, self._campaigns)
+
+    @property
+    def values(self) -> tuple[FieldValues, ...] | None:
+        """How many targets had each value of the fields that campaigns change."""
+        from ._time_work import field_values
+
+        return field_values(self._row)
+
+    @property
+    def health(self) -> tuple[GroupHealth, ...] | None:
+        """When each group broke its health policy and when automation drained it.
+
+        None without a health policy, or without a baseline.
+        """
+        from ._time_work import group_health
+
+        return group_health(self._row)
+
+    @property
     def loads(self) -> TimeLoads:
         """The selected link directions' loads, or why the run has none."""
         return TimeLoads(self._row, self._loads)
@@ -1603,6 +1655,7 @@ class TimeStudy:
 
 
 def _time_study(
+    result: _Data,
     study: _Data,
     model: Model,
     limit: LoadSizeLimit | None,
@@ -1612,7 +1665,8 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    runs = tuple(TimeRun(row, model, source) for row in study["runs"])
+    campaigns = result.get("campaigns", ())
+    runs = tuple(TimeRun(row, model, source, campaigns) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
@@ -1871,7 +1925,13 @@ class Outcome:
         if self._inner is not None:
             assert self._observation is not None and self._model is not None
             return tuple(
-                _time_study(study, self._model, self._load_limit, **metrics)
+                _time_study(
+                    self._inner["result"],
+                    study,
+                    self._model,
+                    self._load_limit,
+                    **metrics,
+                )
                 for study, metrics in zip(
                     self._inner["result"]["studies"],
                     self._observation["time_metrics"],
@@ -1898,6 +1958,7 @@ class Outcome:
             metrics = _study_metrics(study)
             studies.append(
                 _time_study(
+                    inner["result"],
                     study,
                     answer.request.model,
                     answer.load_size_limit,

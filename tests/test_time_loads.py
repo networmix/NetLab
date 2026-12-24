@@ -325,7 +325,11 @@ def test_size_limit_names_the_task_and_its_wire(document, tmp_path, monkeypatch)
     document["domains"]["net"]["drain"] = {"hard": "exclude"}
     del document["failures"]
     document["maintenance"] = {
-        "swap": {"select": {"links": "in"}, "duration": 60, "drain": "hard"}
+        "swap": {
+            "select": {"links": "in"},
+            "duration": 60,
+            "phases": [{"drain": "hard"}],
+        }
     }
     document["questions"] = {
         "timed": {

@@ -27,6 +27,28 @@
   dependencies or selected local commits and reports any missing checks.
   The verdict identifies release checks and compares local commits with
   the CI pins. The wheel job also runs `twine check --strict`.
+- **Maintenance, health and automation in a time run**. `TimeRun.plans`, `tasks`
+  and `health` give what each plan finished, the phases of each task, when each
+  group broke its health policy and which bound, when automation drained it, and
+  what work and drains waited for. The answer's text, `--json` and
+  `timeline_view` say the same. A `disputed` run names the instant and the
+  members. The Case screen draws lost traffic, health, drains and work on one
+  time axis.
+- **Campaigns in a time run**. `TimeRun.campaigns` gives the stages of each
+  campaign, when it was sick or displaced, how many different targets were
+  affected and how it ended. `TimeRun.values`
+  gives how many targets had each value of a field over time, the largest number
+  of different values at once and how long there were so many. A task shows each
+  time it worked and when a failure interrupted it. The answer's text, `--json`
+  and `timeline_view` say the same. The Case screen draws the stages and the share
+  of targets with each value on its time axis. An element that several plans work
+  on has a line under each plan, and the campaign lists those that were
+  unhealthy. It needs a NetLab-Model that reads campaigns.
+- **A gate reads the demand of its time**. If demand changes with time, each
+  check of a `gate` places the demand of the forecast's instant. For example, work
+  that would lose traffic by day waits for the night. A state is solved again only
+  if its demand differs. It needs a NetLab-Model and a NetLab-Sim with demand that
+  changes with time.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The
@@ -74,6 +96,13 @@
   what a limit selects as the author wrote it, such as `priority <= 1`. `Delay`,
   `Outcome.violations` and `targets` give the place of the limit in the list as
   `key` and the selection as `demands`. The map from an address is gone.
+- Maintenance gates reuse a check when a task repeats the same action under
+  the same conditions, for example a soft drain before and after a shutdown.
+  A wait still reports the instant of the blocking state in the current forecast.
+- **Maintenance gates look ahead**. A gate asks its questions on each state from
+  the start of the task to its return, and a blocking check has the instant `at`
+  of the state. Plans write `phases` and a list of names in `gate`. The fields
+  `drain` and `limits` of a plan and `mitigation_time` are gone.
 - **Study with several matching questions**. The refusal `Select one placement
   question from [...]` names the field to write, `study: {placement: ...}`. The
   same holds for the other kinds of question.
@@ -115,6 +144,8 @@
   a run, under the kind `random_failures`.
 - **Replay of a table from a network with failures**. Its delivery no longer
   counts as the healthy one in summaries, reports and screens.
+- `run` stopped with `unhashable type: 'dict'` when automation had drained a link
+  of an entry with several pairs of ends and a plan asked its `gate`.
 
 ## [0.11.0] - 2026-12-24
 
