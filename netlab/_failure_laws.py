@@ -9,9 +9,9 @@ networks have. No two ways to write one law are matched with each other.
 from __future__ import annotations
 
 import json
-import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Set
+from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
@@ -332,125 +332,184 @@ def _failed_way(model: Model, picked: Any) -> list[str]:
     return [str(effect), model.nodes.addresses[int(ends.targets[link])]]
 
 
-def _written_failures(model: Model) -> str:
-    """The failures section of a model with the variables that it reads."""
-    from netlab_model import model_document
+def _draws(model: Model, time: TimeRequest, shared: Set[Element] | None) -> list[str]:
+    """What the failures by value are drawn from, as one record without names or order.
 
-    document = cast(Mapping[str, Any], model_document(model))
-    values = document.get("vars") or {}
-    text = json.dumps(document.get("failures"), sort_keys=True, default=str)
-    read: dict[str, str] = {}
-    pending = [text]
-    while pending:
-        for name in re.findall(r"\$\{?(\w+)", pending.pop()):
-            if name in values and name not in read:
-                read[name] = json.dumps(values[name], sort_keys=True, default=str)
-                pending.append(read[name])
-    return json.dumps([text, read], sort_keys=True)
+    An entry is one independent draw: at which values it is made, when its failures
+    begin and end, and the outcomes with their probabilities. An outcome lists the
+    elements that fail, each with its own chance, or ``count`` picked among some. Two
+    items of ``outages`` with one policy share its draws, so they share its entries.
+    Of the elements that fail each by itself, only ``shared`` ones count if given.
+    """
+
+    def outcome(picks: Any) -> list[Any]:
+        found = []
+        for pick in picks:
+            names = [
+                element(model, kind, row if isinstance(row, int) else row.selected.link)
+                for _, (_, kind, row) in pick.causes
+            ]
+            ways = [_failed_way(model, cause) for cause in pick.causes]
+            if pick.count is not None and not pick.certain:
+                most = max(pick.weights)
+                odds = [weight - most for weight in pick.weights]
+                members = sorted(zip(names, ways, odds, strict=True))
+                found.append(["pick", pick.count, members])
+                continue
+            chances = pick.chances or [int(pick.count > 0)] * len(names)
+            found += [
+                ["each", str(chance), name, way]
+                for name, way, chance in zip(names, ways, chances, strict=True)
+                if chance and (shared is None or name in shared)
+            ]
+        return sorted(found, key=json.dumps)
+
+    policies: dict[str, list[Any]] = defaultdict(list)
+    for source in time.value_sources:
+        policies[source.name].append(source)
+    record = []
+    for sources in policies.values():
+        times = [
+            (
+                item.form.drawn,
+                [str(item.form.start), str(item.form.after), str(item.form.lasts)],
+            )
+            for item in sources
+        ]
+        for case in sources[0].cases:
+            modes: dict[str, Fraction] = defaultdict(Fraction)
+            for low, high, picks in zip(
+                (0, *case.bounds), case.bounds, case.modes, strict=False
+            ):
+                modes[json.dumps(outcome(picks))] += (high - low) / case.bounds[-1]
+            # With one mode, each of its picks is a draw of its own.
+            alone = [json.loads(text) for text in modes] if len(modes) == 1 else []
+            laws = [[["1", [pick]]] for picks in alone for pick in picks]
+            if not alone:
+                laws = [sorted([str(p), json.loads(text)] for text, p in modes.items())]
+            for law in laws:
+                (_, picks), *others = law
+                certain = not others and picks[0][:2] == ["each", "1"]
+                # What nothing draws is the same whichever policy states it.
+                apart = [[form] for drawn, form in times if certain and not drawn]
+                joint = sorted(form for drawn, form in times if drawn or not certain)
+                record += [
+                    [sorted(case.label), sources[0].expand_groups, forms, law]
+                    for forms in (*apart, joint)
+                    if forms
+                ]
+    return sorted(json.dumps(entry) for entry in record)
 
 
-def read_value_failures(model: Model, time: TimeRequest) -> Object | None:
+def _elements(model: Model, kinds: Iterable[str]) -> set[Element]:
+    return {
+        element(model, kind, row)
+        for kind in kinds
+        for row in range(len(model.tables()[kind]))
+    }
+
+
+def read_value_failures(model: Model, name: str, time: TimeRequest) -> Object | None:
     """The failures that follow the values of campaigns, or None without any.
 
-    ``sources`` has, for each item of ``outages``, when its failures begin and end
-    and, for each value that breaks something, the odds and the elements. A model
-    knows them only for the ``elements`` that its campaigns select and for the
-    ``values`` that they can have. ``written`` has the declarations themselves.
+    ``draws`` has them for what the campaigns of the question ``name`` can reach:
+    ``reach`` lists the elements and values of each kind and field. A model knows no
+    more, so its document allows to ask for what the campaigns of another one reach.
+    ``elements`` has all elements of the kinds that the campaigns change.
     """
+    from netlab_model import model_document
+
     if not time.value_sources:
         return None
-    values = {
-        f"{field.name}={json.dumps(form, sort_keys=True, default=dict)}"
-        for field in time.fields
-        for form in field.forms
-    }
-    sources = []
-    for source in time.value_sources:
-        cases = {}
-        for case in source.cases:
-            if not values.issuperset(case.label):
-                raise ValueError(f"Unknown values {case.label} of {source.name!r}")
-            cases[case.label] = [
-                (
-                    str(bound),
-                    [
-                        {
-                            "count": pick.count,
-                            "members": {
-                                source.names[target]: (
-                                    _failed_way(model, cause),
-                                    str(odds),
-                                )
-                                for target, cause, odds in zip(
-                                    pick.targets,
-                                    pick.causes,
-                                    pick.weights
-                                    if pick.chances == ()
-                                    else pick.chances,
-                                    strict=True,
-                                )
-                            },
-                        }
-                        for pick in picks
-                    ],
-                )
-                for bound, picks in zip(case.bounds, case.modes, strict=True)
-            ]
-        form = [str(item) for item in (source.form.start, source.form.after)]
-        sources.append(
-            {
-                "form": [*form, str(source.form.lasts), source.expand_groups],
-                "cases": cases,
-            }
-        )
+    reach: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+    for campaign in time.campaigns:
+        for target in campaign.targets:
+            kind, row = time.targets[target].kind, time.targets[target].row
+            for i, value in campaign.set:
+                field = time.fields[i]
+                elements, values = reach.setdefault((kind, field.name), (set(), set()))
+                elements.add(model.tables()[kind].addresses[row])
+                values.add(json.dumps(field.values[value], default=_plain))
     return {
-        "sources": sources,
-        "elements": set(time.value_sources[0].names),
-        "values": values,
-        "written": _written_failures(model),
+        "question": name,
+        "horizon": float(time.horizon),
+        "reach": reach,
+        "elements": _elements(model, {kind for kind, _ in reach}),
+        "draws": _draws(model, time, None),
+        "model": json.dumps(model_document(model), default=_plain),
     }
 
 
-def same_value_failures(before: Object | None, after: Object | None) -> bool:
-    """Whether the same values break the same elements with the same odds.
+def _plain(value: Any) -> Any:
+    return dict(value) if isinstance(value, Mapping) else float(value)
 
-    A campaign that reaches further, or sets another value, may meet a failure that
-    the other model cannot tell of. Then the declarations must also be the same.
+
+def _asked(
+    entry: Object, reach: Mapping[tuple[str, str], Any]
+) -> tuple[Model, TimeRequest]:
+    """Ask a question as if its campaigns could reach all of ``reach``."""
+    from netlab_model import ask, build_model
+
+    document = json.loads(entry["model"])
+    tables = build_model(document).tables()
+    known = {kind: set(tables[kind].addresses) for kind, _ in reach}
+    steps = max(len(values) for _, values in reach.values())
+    plan = "every-value"
+    document.setdefault("maintenance", {})[plan] = {"duration": 1, "phases": []}
+    # The own campaigns stay, since other questions can name them.
+    campaigns = {
+        f"{plan}-{i}-{step}": {
+            "select": {kind: sorted(found)},
+            "set": {field: json.loads(value)},
+            "start": entry["horizon"] * step / 2 ** steps.bit_length(),
+            "via": [plan],
+            "stages": [{"first": "100%", "order": ["name"]}],
+        }
+        for i, ((kind, field), (elements, values)) in enumerate(sorted(reach.items()))
+        if (found := elements & known[kind])
+        for step, value in enumerate(sorted(values))
+    }
+    question = document
+    for part in entry["question"].split("/"):
+        question = question["questions"][part]
+    question["campaigns"] = list(campaigns)
+    document["campaigns"] |= campaigns
+    model = build_model(document)
+    time = ask(model, entry["question"]).time
+    assert time is not None
+    return model, time
+
+
+def value_failure_difference(before: Object | None, after: Object | None) -> str | None:
+    """Say why two runs do not have the same failures by value, or give None.
+
+    If the campaigns reach other elements or set other values, Model is asked for the
+    failures of both models at all of them. An element that one network does not have
+    is no difference, unless it changes the odds of the others.
     """
+    different = "different failures by value"
     if before is None or after is None:
-        return before is after
-    known = {part: before[part] & after[part] for part in ("elements", "values")}
-    whole = all(before[part] == after[part] for part in known)
-    if not whole and before["written"] != after["written"]:
-        return False
+        return None if before is after else different
+    if all(before[part] == after[part] for part in ("reach", "elements")):
+        return None if before["draws"] == after["draws"] else different
+    from netlab_model import Refused
 
-    def seen(entry: Object) -> list[str]:
-        found = []
-        for source in entry["sources"]:
-            cases = []
-            for label, modes in source["cases"].items():
-                kept = [
-                    (
-                        bound,
-                        [
-                            (pick["count"], sorted(members.items()))
-                            for pick in picks
-                            # A pick of some elements depends on all of them.
-                            if (
-                                members := {
-                                    name: odds
-                                    for name, odds in pick["members"].items()
-                                    if pick["count"] is not None
-                                    or name in known["elements"]
-                                }
-                            )
-                        ],
-                    )
-                    for bound, picks in modes
-                ]
-                if known["values"].issuperset(label) and any(p for _, p in kept):
-                    cases.append((label, kept))
-            found.append(json.dumps([source["form"], sorted(cases, key=str)]))
-        return sorted(found)
+    def picks(entry: Object) -> list[str]:
+        return [draw for draw in entry["draws"] if '["pick", ' in draw]
 
-    return seen(before) == seen(after)
+    # Among other elements, a pick has other odds for each.
+    if picks(before) != picks(after):
+        return different
+    reach = {
+        key: tuple(a | b for a, b in zip(*found, strict=True))
+        for key in before["reach"].keys() | after["reach"].keys()
+        if (found := [e["reach"].get(key, (set(), set())) for e in (before, after)])
+    }
+    try:
+        asked = [_asked(entry, reach) for entry in (before, after)]
+    except Refused as error:
+        return f"failures by value cannot be compared: {error.refusals[0].message}"
+    kinds = {kind for kind, _ in reach}
+    old, new = (_elements(model, kinds) for model, _ in asked)
+    first, second = (_draws(*item, old & new) for item in asked)
+    return None if first == second else different

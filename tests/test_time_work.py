@@ -117,7 +117,7 @@ def test_a_group_shows_the_broken_bound_its_drain_and_its_wait(nights):
 
 def test_summary_and_timeline_say_the_same(nights):
     # Waits for the limit: 1200 + 2400 + 5400. S[4] waits for the window from 5400.
-    question = _question(nights, {})
+    question = _question(nights)
     assert question["text"] == [
         "lost 3600 Gb/s·s, stable from 87600 s",
         "os: 4 done, ended at 87600 s",
@@ -149,16 +149,15 @@ def test_two_equal_starts_name_the_members_in_dispute():
     assert (run.status, run.covered[1].amount) == ("disputed", 0)
     assert (
         "disputed at 0 s: order of os on S[1] and os on S[2]"
-        in (_question(outcome, {})["text"])
+        in (_question(outcome)["text"])
     )
 
 
 def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     # S[3] drops traffic from 100 on. One more failure then leaves 10 for 18 beside
-    # a drained S[1], so S[1] returns before it goes down at 300. S[3] carries nothing
-    # already, so its own work may start then, and its drain ends the loss. It is down
-    # from 600 and takes the only place of the limit until 1500.
-    # Lost: 6 of 18 on [100, 300).
+    # a drained S[1], so S[1] returns before it goes down at 300. S[3] may start:
+    # Sim asks no gate about a target that has failed already. Its drain takes the
+    # traffic off the spine that drops it. Lost: 6 of 18 on [100, 300).
     model = yaml.safe_load(ROLLOUT.read_text())
     del model["health"]
     model["questions"]["nights"].update(
@@ -167,15 +166,11 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     (run,) = _run(model, "nights").time_studies[0].runs
     assert run.health is None
     assert run.lost.amount == 6 * 200
-    first = run.tasks[0]
-    assert _spans(first.phases) == [(0, 300)]
-    assert _waits(first) == [(300, 600, "gate"), (600, 1500, "limits")]
-    assert [task.status for task in run.tasks] == [
-        "not_started",
-        "not_started",
-        "done",
-        "not_started",
-    ]
+    first, _, third, _ = run.tasks
+    assert (first.status, _spans(first.phases)) == ("not_started", [(0, 300)])
+    # The gate at 300, and then the limit of one spine at a time.
+    assert [wait[::2] for wait in _waits(first)] == [(300, "gate"), (600, "limits")]
+    assert _spans(third.phases) == [(300, 600), (600, 1380), (1380, 1500)]
     (plan,) = run.plans
     assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (1, 3, 0, None)
 

@@ -45,6 +45,9 @@
   on has a line under each plan, and the campaign lists the targets that it
   affected. It needs a NetLab-Model that reads campaigns and writes the type of
   each item of a list or a map.
+- **Campaigns that give links another capacity**. A `gate` and the Case screen use
+  the capacity that a link has at that time, also as its configured one. It needs a NetLab-Model and a
+  NetGraph with capacities that change with time.
 - **Campaigns in `compare` and `diff`**. The new study metric `campaigns` gives
   the share of runs that finished or closed a campaign, the time to finish, the
   targets affected, the unhealthy time, and how many values of a field were mixed

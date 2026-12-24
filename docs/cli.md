@@ -346,12 +346,15 @@ of the runs. Changes to the sets that a policy names, or an element that moves
 from one set to another, are changes to its law.
 
 Failures that follow a value of a campaign are compared by what they do: which
-elements each value breaks, with which odds and effect, when, and for how long.
-Another plan, stage, patience or rollback still allows comparison, and so does
-another name for the failure. A run can tell of a failure only on the targets and
-for the values of its campaigns. If these differ between the runs, `failures` must
-also be written the same. A different `quiet_time`, `finish_by` or
-`controller_phase` prevents subtraction too.
+elements each value breaks, which of them one draw decides together, with which
+odds and effect, when, and for how long. The names of failure sets and their order
+do not matter, and another plan, stage, patience or rollback still allows
+comparison. If the campaigns of the two runs reach other elements or set other
+values, both models are asked what would fail at all of these. The runs are
+subtracted if that is the same. They are not if a set picks some of its elements
+(`any`) among others in each run, or if a model refuses that question. Then the
+reason is given. A different `quiet_time`, `finish_by` or `controller_phase`
+prevents subtraction too.
 
 Check the warnings for
 changes in the failure population, weights, `time_to_failure` or

@@ -955,11 +955,16 @@ _Direction = tuple[str, str, str | None]
 
 
 class _Reading(NamedTuple):
-    """The load of a direction, the capacity open to it and the physical one."""
+    """The load of a direction, the capacity open to it and the physical one.
+
+    ``configured`` is the capacity that a campaign has given the link by then.
+    Without one it is that of the model.
+    """
 
     load: Fraction
     capacity: Fraction
     physical: Fraction
+    configured: Fraction | None = None
 
     @property
     def filled(self) -> Fraction:
@@ -1011,16 +1016,25 @@ def _interval_readings(
         # The record has the capacity of the live circuits. NetGraph decides which
         # directions a drop or a hard drain closes to traffic, as in a placement.
         closed = (
-            _without_capacity(model, held, q)
+            _without_capacity(model, held, q, state.capacities)
             if any(held["drop"].values()) or any(held["drained"]["hard"].values())
             else ()
         )
+        nominal: dict[tuple[str, frozenset[str]], Fraction] = {
+            (link["link"], frozenset(link.get("ends", ()))): amount
+            for link, amount in state.capacities
+        }
         for key, periods in run.loads.directions.items():
+            link, *ends = key
+            # Only links that share an address are recorded with their ends.
+            configured = nominal.get(
+                (link, frozenset()), nominal.get((link, frozenset(ends)))
+            )
             for row in periods:
                 if row.interval[0].amount < last and first < row.interval[1].amount:
                     physical = row.capacity.amount
                     capacity = Fraction(0) if key in closed else physical
-                    reading = _Reading(row.value.amount, capacity, physical)
+                    reading = _Reading(row.value.amount, capacity, physical, configured)
                     best = readings.get(key)
                     if best is None or reading.filled > best.filled:
                         readings[key] = reading
@@ -1045,7 +1059,12 @@ def _map_loads(
                 reading = readings.get(key, readings.get((*key[:2], None)))
                 if reading is None or side.capacity.unit != unit:
                     continue
-                found.append((reading.filled, *reading, key, side.capacity.amount))
+                load, capacity, physical, configured = reading
+                if configured is None:
+                    configured = side.capacity.amount
+                found.append(
+                    (reading.filled, load, capacity, physical, key, configured)
+                )
         if not found:
             return None
         share, load, capacity, physical, direction, configured = max(found)

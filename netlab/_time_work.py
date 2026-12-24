@@ -218,7 +218,7 @@ _WAITS = ("task_wait", "task_return", "health_wait")
 _PHASES = ("task_start", "task_phase", "health_phase")
 
 
-def _member_key(member: Any) -> str:
+def member_key(member: Any) -> str:
     """The key of a task or a group. The address of a link can be a mapping."""
     return json.dumps(member, sort_keys=True)
 
@@ -228,7 +228,7 @@ def _steps(row: Mapping, kind: str) -> dict[str, list[Mapping]]:
     found: dict[str, list[Mapping]] = {}
     for event in row["events"]:
         if event["kind"].startswith(("task_", "health_")) and kind in event["element"]:
-            found.setdefault(_member_key(event["element"][kind]), []).append(event)
+            found.setdefault(member_key(event["element"][kind]), []).append(event)
     return found
 
 
@@ -323,7 +323,7 @@ def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
     result = []
     for entry in row["health"]:
         policy, kind, target = _facts(entry["group"])
-        events = steps.get(_member_key(entry["group"]), [])
+        events = steps.get(member_key(entry["group"]), [])
         found = {
             Fraction(event["instant"]): tuple(
                 Breach(item["bound"], item["index"], item["value"], item["limit"])

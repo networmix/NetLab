@@ -16,7 +16,7 @@ from ._failure_laws import (
     one_cause,
     read_value_failures,
     same_spread,
-    same_value_failures,
+    value_failure_difference,
     value_failure_rows,
 )
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
@@ -444,7 +444,7 @@ def _question(
             "cases": {},
             "units": outcome.rate_unit,
             "inventory": inventory,
-            "value_failures": read_value_failures(run.model, time)
+            "value_failures": read_value_failures(run.model, name, time)
             if time is not None and run.model is not None
             else None,
         }
@@ -589,8 +589,10 @@ def _incompatible(a: Object, b: Object) -> str | None:
             and field in (after := new[key].get("spread", {}))
         ):
             return f"{reason}: other elements fail together"
-    if not same_value_failures(a.get("value_failures"), b.get("value_failures")):
-        return _FAILURE_SOURCES["value_failures"]
+    if why := value_failure_difference(
+        a.get("value_failures"), b.get("value_failures")
+    ):
+        return why
     if left.get("grid") != right.get("grid"):
         return "different search grids"
     if left["goal"] != right["goal"]:
