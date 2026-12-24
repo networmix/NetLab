@@ -12,7 +12,7 @@ import yaml
 
 import netlab
 from netlab import ModelJob, compare, read_run, readings, run_jobs
-from netlab._bottleneck import _Crossing, _places, _Search, bottleneck
+from netlab._bottleneck import _Crossing, _leaving, _places, _Search, bottleneck
 from netlab._map import labels
 from netlab._offers import compare_offers, load_ranges
 from netlab._view_graph import Graph
@@ -250,10 +250,23 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
     assert view["status"] == "not_established"
     assert _numbers(view, "scale", "limit") == (Fraction(9, 2), 10)
     assert _text(document) == [
-        "scale 4.5 · bottleneck not established",
+        "scale 4.5 · bottleneck not established: "
+        "no boundary explains it, placement or paths do",
         "nearest: A, out: 20 Gb/s of capacity allow 10",
         "at 4.5: 9 must cross",
     ]
+
+
+def test_a_network_too_large_for_the_exact_search_stays_open(monkeypatch):
+    links = {("A", "B"): 16, ("B", "D"): 16, ("A", "C"): 4, ("C", "D"): 4}
+    document = _document(
+        links, {"d": {"source": "A", "destination": "D", "rate": 2}}, resolution=0.5
+    )
+    whole = _bottleneck(document)
+    assert whole["reason"] == "placement-or-paths"
+    monkeypatch.setattr("netlab._bottleneck._MOST_PAIRS", 0)
+    assert _bottleneck(document) == whole | {"reason": None}
+    assert _text(document)[0] == "scale 4.5 · bottleneck not established"
 
 
 def test_the_nearest_boundary_is_the_one_that_lacks_the_most():
@@ -391,9 +404,9 @@ def test_the_search_finds_most_boundaries_that_exist():
 
 def _grouped_network(rng):
     """Capacities by direction, and demands from any of some places to any of others."""
-    count = rng.randint(4, 8)
+    count = rng.randint(4, 9)
     pairs = {(rng.randrange(place), place) for place in range(1, count)}
-    share = rng.choice((0.15, 0.4))
+    share = rng.choice((0, 0.15, 0.4))
     pairs |= {pair for pair in combinations(range(count), 2) if rng.random() < share}
     capacity = {
         ends: rng.randint(1, 30)
@@ -453,9 +466,15 @@ def test_the_search_finds_what_stops_groups_of_places(names):
         links = [
             _Crossing((a,), (b,), (units, 0)) for (a, b), units in capacity.items()
         ]
-        search = _Search(count, links, stopped)
-        assert search.exceeded(stopped) is not None, seed
-        assert search.exceeded(fitting) is None, seed
+        search = _Search(count, links)
+        side, none = search.exact(stopped)
+        assert side is not None and not none, seed
+        assert _leaving(stopped, side, 1)[0] > _leaving(links, side, 2)[0], seed
+        assert search.short(stopped)[0] is not None, seed
+        # Nothing stops the step before, and the search is sure of that.
+        assert (search.short(fitting)[0], search.short(fitting)[2]) == (None, True), (
+            seed
+        )
 
 
 # Places and records
@@ -883,6 +902,23 @@ _SQUARE = {("A", "C"): 4, ("B", "D"): 4, ("A", "B"): 3, ("C", "D"): 3}
             {("A", "B"): 1, ("A", "C"): 2, ("B", "D"): 2, ("C", "D"): 500},
             [(["A", "C"], ["B", "D"], "combine", 501)],
             "centralized_te",
+        ),
+        # Only the side {A, B, E, F} is short. No move of one place leads to it.
+        *(
+            (
+                {
+                    ("A", "B"): 5,
+                    ("C", "D"): 5,
+                    ("E", "F"): 5,
+                    ("G", "H"): 5,
+                    ("A", "C"): middle,
+                    ("A", "E"): 1,
+                    ("C", "G"): 1,
+                },
+                [(["A", "B"], ["C", "D"], "combine", middle)],
+                "centralized_te",
+            )
+            for middle in (1, 2)
         ),
     ],
 )
