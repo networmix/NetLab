@@ -266,15 +266,18 @@ class GraphVisualizer(ABC):
         x: float,
         y: float,
         color: str,
+        radius: Optional[float] = None,
         stroke: str = "white",
         stroke_width: float = 1.0,
     ) -> ET.Element:
-        """Append a circle with the configured node radius."""
+        """Append and return a circle; default its radius to style.node_radius."""
+        if radius is None:
+            radius = self.style.node_radius
 
         attrib = {
             "cx": str(x),
             "cy": str(y),
-            "r": str(self.style.node_radius),
+            "r": str(radius),
             "fill": color,
             "stroke": stroke,
             "stroke-width": str(stroke_width),
@@ -311,14 +314,15 @@ class GraphVisualizer(ABC):
         height: float,
         fill: str,
         stroke: str,
+        rx: float = 6,
     ) -> ET.Element:
-        """Append and return a rounded rectangle."""
+        """Append and return an SVG rectangle with corner radius ``rx``."""
         attrib = {
             "x": str(x),
             "y": str(y),
             "width": str(width),
             "height": str(height),
-            "rx": "6",
+            "rx": str(rx),
             "fill": fill,
             "stroke": stroke,
             "stroke-width": "1",
@@ -332,15 +336,17 @@ class GraphVisualizer(ABC):
         y: float,
         text: str,
         color: str = "#616161",
+        font_size: int = 11,
+        font_weight: str = "500",
     ) -> ET.Element:
         """Append and return a text label centered horizontally at (x, y)."""
         attrib = {
             "x": str(x),
             "y": str(y),
             "text-anchor": "middle",
-            "font-size": "11",
+            "font-size": str(font_size),
             "font-family": "sans-serif",
-            "font-weight": "500",
+            "font-weight": font_weight,
             "fill": color,
         }
         elem = ET.SubElement(parent, "text", attrib)
