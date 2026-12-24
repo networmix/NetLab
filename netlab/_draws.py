@@ -15,10 +15,10 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from ._planned import demand_ends, planned_rates, planned_request
+from ._planned import demand_ends, planned_rates
 
 if TYPE_CHECKING:
-    from netlab_model import Model, Request
+    from netlab_model import Model, PlannedDemands
 
     from .results import Case, Outcome, TimeRun
 
@@ -109,7 +109,9 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
     return draw(healthy)
 
 
-def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
+def run_demand(
+    model: Model, question: str, runs: Sequence[TimeRun], seed: int | None
+) -> Demand:
     """The digest of what each weighted run of a time study offers over its horizon.
 
     A demand is its ends, its priority, its rate, how its mean changes, and what draws
@@ -120,16 +122,18 @@ def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
     weighted = [run for run in runs if run.weight]
     if not weighted or "demand_factors" not in weighted[0]._row:
         return "one demand"
-    request = planned_request(model, question)
-    demands, names = request.demands, model.nodes.addresses
-    scales, means = demands.drawn_scales, _mean_steps(request)
+    from netlab_model import planned_demands
+
+    planned = planned_demands(model, question)
+    demands, names = planned.demands, model.nodes.addresses
+    scales, means = demands.drawn_scales, _mean_steps(planned)
     offers = defaultdict(list)
     for i in range(len(demands.rows)):
         ends = [
             sorted(str(names[end]) for end in side.targets_at(i))
             for side in (demands.source, demands.destination)
         ]
-        rate = str(Fraction(demands.rate.value_at(i)) * Fraction(demands.scale[i]))
+        rate = str(Fraction(planned.rates[i]))
         steps = sorted(means[i]) if means else []
         priority = str(demands.priority.value_at(i))
         offers[demands.drawn_by[i]].append([ends, priority, rate, steps])
@@ -147,19 +151,19 @@ def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
             found.append([demand, str(product), later])
         return _digest(sorted(found, key=str))
 
-    seed = request.studies[0].seed
     return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
 
 
-def _mean_steps(request: Request) -> list[list[str]]:
+def _mean_steps(planned: PlannedDemands) -> list[list[str]]:
     """The means of each demand that change with time: a digest of their steps.
 
     The list is empty if no mean changes.
     """
-    profiles = request.demands.profiles
+    profiles = planned.demands.profiles
     if profiles is None or not profiles.means:
         return []
-    clock = request.demand_timeline(0, 0, mean=True)
+    clock = planned.timeline
+    assert clock is not None
     steps: list[list[list[str]]] = [[] for _ in profiles.means]
     at = 0
     while at is not None:

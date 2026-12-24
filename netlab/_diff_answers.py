@@ -500,7 +500,7 @@ def _question(
             entry["weights"] = _distribution(runs, timed.iterations)
             if timed.iterations:
                 entry["demand_draws"] = (
-                    run_demand(run.model, name, runs),
+                    run_demand(run.model, name, runs, timed.seed),
                     timed.iterations,
                 )
             entry["metrics"] = {

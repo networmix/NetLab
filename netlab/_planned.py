@@ -1,57 +1,16 @@
-"""The demand that a question plans, read from its model.
-
-The column ``scale`` of a demand has a constant scale, or the mean of an uncertain
-one. A mean that changes with time counts as 1 there, since only a question gives the
-time. So a static question with ``at`` and a time question are read through their
-request.
-"""
+"""Read the planned demand of a question and identify those asked only by gates."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, cast
-
-from ._limits import question_setting
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from netlab_model import Answer, Model, Request
+    from netlab_model import Model
 
     from .results import Case
-
-
-def _exact(value: Any) -> Fraction:
-    # Model reads a written float by its shortest round-tripping decimal.
-    return Fraction(repr(value) if isinstance(value, float) else value)
-
-
-def planned_request(model: Model, question: str) -> Request:
-    """Ask a question for its demand alone.
-
-    A question that takes its ``scale`` from another one gets 1 for it, so read no
-    scaled amount here.
-    """
-    from netlab_model import Answer, MissingInput, ask
-
-    answers: dict[str, Answer] = {}
-    while True:
-        try:
-            return ask(model, question, answers=answers)
-        except MissingInput as error:
-            for name in error.names:
-                answers[name] = Answer(
-                    name,
-                    "",
-                    Fraction(1),
-                    (),
-                    None,
-                    (),
-                    scalar=1,
-                    request=planned_request(model, name),
-                    view_digest="",
-                    document_digest="",
-                )
 
 
 def gate_only_questions(model: Model) -> tuple[str, ...]:
@@ -125,16 +84,10 @@ def planned_rates(case: Case) -> Callable[[int], Fraction]:
         offered = case.offered
         return lambda row: offered[table.addresses[row]].amount
 
-    def stated(field: str, row: int) -> Fraction:
-        fact = table.effective_at(field, row)
-        return Fraction(1) if fact is None else _exact(fact[0])
+    from netlab_model import planned_demands
 
-    if question_setting(case.model, case.question, "at") is None:
-        return lambda row: stated("rate", row) * stated("scale", row)
-    demands = (
-        case._live.request
-        if case._live is not None
-        else planned_request(case.model, case.question)
-    ).demands
-    scales = dict(zip(map(int, demands.rows), demands.scale, strict=True))
-    return lambda row: stated("rate", row) * Fraction(scales[row])
+    planned = planned_demands(case.model, case.question)
+    rates = dict(
+        zip(map(int, planned.demands.rows), map(Fraction, planned.rates), strict=True)
+    )
+    return rates.__getitem__
