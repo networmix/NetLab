@@ -618,12 +618,18 @@ SPREADS = {
 }
 
 
-@pytest.mark.parametrize("source", ["failures", "timed", "outages"])
-@pytest.mark.parametrize("name", SPREADS)
+# An outage does not expand groups, so it has no spread that needs a law.
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        (name, source)
+        for name, (_, _, law) in SPREADS.items()
+        for source in ("failures", "timed", "outages")
+        if source != "outages" or not law
+    ],
+)
 def test_another_spread_on_shared_equipment_is_not_subtracted(tmp_path, name, source):
     before, after, law = SPREADS[name]
-    if source == "outages" and law:
-        pytest.skip("an outage does not expand groups")
     (a, question), (b, _) = (
         _spreading(source, group, **law) for group in (before, after)
     )
