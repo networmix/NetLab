@@ -426,7 +426,7 @@ resolved models:
   counts, effects and `expand_groups`, and the sets that they name
 - the addresses that each selection finds, for a link with its two devices
 - the values of `weight_by` for these elements
-- the members of the domains that fail with each of these elements
+- all that the domains contain that fail with each of these elements
 - the physical elements of both models that fail with it: what it holds, the carriers
   that end in it, the chains that have it as a segment, and a conduit when all the
   carriers in it have failed. For a conduit that loses only some of them, all its

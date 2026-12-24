@@ -94,6 +94,26 @@ A skipped test, a missing result, a failed check or an interruption makes
 the command fail. See `VERSION/STAGE.log` in the printed directory and
 `VERSION/each-test-once.log` for missing, skipped or duplicate cases.
 
+## Search random networks
+
+`tests/test_nets.py` compares Model, the solvers, `netlab diff` and the price of
+capacity with a count made from the document alone, on small random networks. It also
+compares the largest scale, the boundary that holds it and the largest flow with every
+cut. After a change to how failures are read or compared, or to the search for a
+boundary, search longer than the suite does:
+
+```bash
+python -m tests.nets failures --first 100000 --cases 5000
+python -m tests.nets limits --first 100000 --cases 5000
+```
+
+The search stops at the first wrong answer and saves a small network that shows it
+in `build/nets`. It checks the packages that are installed, so it also tests another
+checkout of NetLab-Model, NetGraph or NetLab-Sim. The [module](../tests/nets/__init__.py)
+says what it cannot find, and `NOT_WRITTEN` in
+[fields.py](../tests/nets/fields.py) lists the fields that no network uses. A new
+field of the language fails the suite until a network writes it or the list says why not.
+
 ## What CI runs
 
 [CI](../.github/workflows/python-test.yml) builds the packages once for each

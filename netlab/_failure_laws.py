@@ -54,40 +54,35 @@ def element(model: Model, kind: str, row: int) -> Element:
 
 
 class _Domains:
-    """The elements that fail with a picked one through domains."""
+    """The elements that fail with a picked one through domains, by the rules of Model."""
 
     def __init__(self, model: Model, expand: bool) -> None:
+        from netlab_model import ReferenceColumn
+
         domains = model.domains
         self.expand = expand
-        self.contained = {
-            kind: domains.relation(f"contains_{kind}")
-            for kind in _KINDS
-            if kind != "domains"
-        }
-        self.members: dict[Source, list[Source]] = {}
+        self.contained = {kind: domains.relation(f"contains_{kind}") for kind in _KINDS}
+        # The failure domains of each direct member. A held domain is one of them.
         self.groups: dict[Source, list[Source]] = defaultdict(list)
+        holders = cast(ReferenceColumn, domains.column("holder")).targets
         for row in range(len(domains)) if expand else ():
+            holder = int(holders[row])
+            if holder >= 0 and _value(domains, "failure", holder) is not None:
+                self.groups["domains", row].append(("domains", holder))
             if _value(domains, "failure", row) is not None:
-                group = "domains", row
-                self.members[group] = [
-                    (kind, int(member))
-                    for kind in _KINDS
-                    for member in domains.relation(kind).targets_at(row)
-                ]
-                for member in self.members[group]:
-                    self.groups[member].append(group)
+                for kind in _KINDS:
+                    for member in domains.relation(kind).targets_at(row):
+                        self.groups[kind, int(member)].append(("domains", row))
 
     def fail(self, source: Source) -> set[Source]:
-        kind, row = source
-        fallen = {source}
-        if kind == "domains":
-            for inner, relation in self.contained.items():
-                fallen |= {(inner, int(member)) for member in relation.targets_at(row)}
-        pending = list(fallen) if self.expand else []
+        fallen, pending = {source}, [source]
         while pending:
-            item = pending.pop()
-            found = {*self.groups.get(item, ()), *self.members.get(item, ())} - fallen
-            pending.extend(found)
+            kind, row = pending.pop()
+            found = set(self.groups.get((kind, row), ()))
+            if kind == "domains":
+                for inner, relation in self.contained.items():
+                    found |= {(inner, int(item)) for item in relation.targets_at(row)}
+            pending.extend(found - fallen)
             fallen |= found
         return fallen
 
