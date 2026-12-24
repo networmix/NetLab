@@ -18,7 +18,7 @@ from typing import Any
 from .reference import Network, Unread
 
 Object = dict[str, Any]
-LIMITS = {"nodes": 8, "links": 14, "physical": 40, "outcomes": 64, "horizon": 20}
+LIMITS = {"nodes": 8, "links": 12, "physical": 40, "outcomes": 64, "horizon": 20}
 LIMITS |= {"iterations": 4}
 _EFFECTS = ("down", "drop")
 _PLACES = ("/west/x", "/west/y")
@@ -282,7 +282,10 @@ def _edits(parts: Object) -> list[str]:
 
 
 def _usable(parts: Object, base: Object) -> bool:
-    """Whether the law picks something, and few enough outcomes to count them all."""
+    """Whether the law picks something, and all is small enough to count."""
+    # An edit can add one line to the direct ones and the two over m.
+    if len(_lines(base["physical"])) + 3 > LIMITS["links"]:
+        return False
     try:
         outcomes = Network(document(parts, base)).law("cut")
         for name in parts["sets"]:
@@ -457,17 +460,26 @@ def rewritten(rng: random.Random, document: Object) -> Object:
     return found
 
 
+def write_again(case: Object) -> None:
+    """Write the document of a case again after a change of it."""
+    if "rewritten" in case:
+        rng = random.Random(case["writing"])
+        case["rewritten"] = rewritten(rng, case["document"])
+
+
 def failures(rng: random.Random) -> Object:
     """A network, an edit of it, and the same network in other words."""
     parts = network(rng)
     kinds, edit = edited(rng, parts)
-    found = document(parts, parts)
-    return {
-        "document": found,
+    case = {
+        "document": document(parts, parts),
         "edited": document(edit, parts),
-        "rewritten": rewritten(rng, found),
+        "rewritten": {},
+        "writing": rng.randrange(1 << 30),
         "kinds": kinds,
     }
+    write_again(case)
+    return case
 
 
 PARTS: dict[str, Callable[[random.Random], Object]] = {"failures": failures}

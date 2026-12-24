@@ -36,13 +36,14 @@ def _at(value: Any, path: Path) -> Any:
 
 
 def _names(case: Object) -> list[str]:
-    return [name for name, value in case.items() if isinstance(value, dict)]
+    """The documents to change. The rewritten one follows from the first."""
+    return [n for n, v in case.items() if isinstance(v, dict) and n != "rewritten"]
 
 
 def _candidates(case: Object) -> Iterator[Callable[[Object], None]]:
     """The changes to try. One place is changed in all documents that have it."""
     documents = _names(case)
-    for name in documents[1:]:
+    for name in [*documents[1:], *({"rewritten"} & case.keys())]:
         yield lambda found, name=name: found.pop(name)
     seen = dict.fromkeys(path for name in documents for path in _paths(case[name]))
 
@@ -70,9 +71,16 @@ def _candidates(case: Object) -> Iterator[Callable[[Object], None]]:
 
 
 def shrink(
-    case: Object, fails: Callable[[Object], bool], seconds: float = 60.0
+    case: Object,
+    fails: Callable[[Object], bool],
+    seconds: float = 60.0,
+    *,
+    follow: Callable[[Object], None] = lambda case: None,
 ) -> Object:
-    """The smallest case found in the time given. ``fails`` tells if it still fails."""
+    """The smallest case found in the time given. ``fails`` tells if it still fails.
+
+    ``follow`` renews what depends on the changed documents, in place.
+    """
     end = time.monotonic() + seconds
     changed = True
     while changed:
@@ -81,7 +89,11 @@ def shrink(
             if time.monotonic() > end:
                 return case
             smaller = deepcopy(case)
-            change(smaller)
+            try:
+                change(smaller)
+                follow(smaller)
+            except (KeyError, TypeError, AttributeError, ValueError):
+                continue  # No document at all is left to write again.
             if smaller != case and fails(smaller):
                 case, changed = smaller, True
     return case

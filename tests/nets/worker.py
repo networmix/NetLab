@@ -1,14 +1,18 @@
 """One child process that runs the checks, watched from outside.
 
 A case that takes too much memory or time cannot stop itself reliably, so the parent
-does it. The caller writes the case to disk before it is run.
+does it. The child has a process group of its own, and what it starts is counted and
+stopped with it. The caller writes the case to disk before it is run.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
+import os
 import selectors
+import signal
 import subprocess
 import sys
 import time
@@ -22,8 +26,31 @@ _POLL = 0.05
 _START = 60.0
 
 
-def _memory(pid: int) -> int:
-    """The bytes a live process holds, or zero when it has ended."""
+def _group(leader: int) -> list[int]:
+    """The live processes of a process group."""
+    if sys.platform == "darwin":
+        library = ctypes.CDLL("/usr/lib/libproc.dylib")
+        rows = (ctypes.c_int * 1024)()
+        count = library.proc_listpgrppids(leader, rows, ctypes.sizeof(rows))
+        return [leader, *(pid for pid in rows[: max(count, 0)] if pid != leader)]
+    found = []
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # The name before the last bracket can hold anything.
+            fields = path.read_text().rpartition(")")[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if int(fields[2]) == leader:
+            found.append(int(path.parent.name))
+    return found
+
+
+def _memory(leader: int) -> int:
+    """The bytes that the live processes of a group hold."""
+    return sum(map(_held, _group(leader)))
+
+
+def _held(pid: int) -> int:
     if sys.platform == "darwin":
         library = ctypes.CDLL("/usr/lib/libproc.dylib")
         # rusage_info_v0: a 16-byte identifier, then 64-bit fields. Field 9 after it is
@@ -46,7 +73,7 @@ class Worker:
         self, part: str, memory: int = MEMORY, seconds: float = SECONDS
     ) -> None:
         self.part, self.memory, self.seconds = part, memory, seconds
-        self.child: subprocess.Popen[str] | None = None
+        self.child: subprocess.Popen[bytes] | None = None
 
     def __enter__(self) -> Worker:
         return self
@@ -55,48 +82,61 @@ class Worker:
         self.stop()
 
     def stop(self) -> None:
-        if self.child is not None:
-            self.child.kill()
-            self.child.communicate()
-            self.child = None
+        child, self.child = self.child, None
+        if child is None:
+            return
+        # The leader is not yet waited for, so its number still names this group.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        for stream in (child.stdin, child.stdout):
+            if stream is not None:
+                with contextlib.suppress(BrokenPipeError):
+                    stream.close()
 
-    def _start(self) -> subprocess.Popen[str]:
+    def _start(self, *command: str) -> None:
+        run = f"from {__name__} import main; main()"
         self.child = subprocess.Popen(
-            [sys.executable, "-c", f"from {__name__} import main; main()", self.part],
+            command or (sys.executable, "-c", run, self.part),
             cwd=Path(__file__).parents[2],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
+            start_new_session=True,
         )
-        if (ready := self._answer(_START)) != {"status": "ready"}:
+        ready = {"status": "ready"} if command else self._answer(_START)
+        if ready != {"status": "ready"}:
             raise RuntimeError(f"the worker did not start: {ready}")
-        return self.child
 
     def _answer(self, seconds: float) -> dict[str, Any]:
-        child = cast("subprocess.Popen[str]", self.child)
-        output = cast(IO[str], child.stdout)
-        end, reason = time.monotonic() + seconds, None
+        """Read one whole line, and watch the group until it is there."""
+        child = cast("subprocess.Popen[bytes]", self.child)
+        output = cast(IO[bytes], child.stdout).fileno()
+        end, line = time.monotonic() + seconds, b""
         with selectors.DefaultSelector() as ready:
             ready.register(output, selectors.EVENT_READ)
-            while not ready.select(_POLL):
-                if (held := _memory(child.pid)) > self.memory:
-                    reason = f"memory over {self.memory} bytes: {held}"
+            while not line.endswith(b"\n"):
+                reason = None
+                if _memory(child.pid) > self.memory:
+                    reason = f"memory over {self.memory} bytes"
                 elif time.monotonic() > end:
                     reason = f"time over {seconds} s"
+                elif ready.select(_POLL):
+                    # The child answers one case at a time, so no second line follows.
+                    part = os.read(output, 1 << 16)
+                    if not part:
+                        reason = "the process ended"
+                    line += part
                 if reason:
                     self.stop()
-                    return {"status": "stopped", "check": reason.partition(":")[0]}
-        if line := output.readline():
-            return json.loads(line)
-        code = child.wait()
-        self.stop()
-        return {"status": "stopped", "check": f"the process ended with {code}"}
+                    return {"status": "stopped", "check": reason}
+        return json.loads(line)
 
     def run(self, case: dict[str, Any]) -> dict[str, Any]:
         """The result of a case: ``status`` is ok, refused, failed or stopped."""
-        child = self.child or self._start()
-        stream = cast(IO[str], child.stdin)
-        stream.write(json.dumps(case) + "\n")
+        if self.child is None:
+            self._start()
+        stream = cast(IO[bytes], cast("subprocess.Popen[bytes]", self.child).stdin)
+        stream.write(json.dumps(case).encode() + b"\n")
         stream.flush()
         return self._answer(self.seconds)
 

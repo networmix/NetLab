@@ -7,8 +7,9 @@ the documents do not write. Search longer than the suite does with::
 
     python -m tests.nets failures --first 100000 --cases 5000
 
-A failing case is saved in the output directory. Its document and the counted value
-become a test in the repository that has the defect. A seed repeats a case only with
+A failing case is saved in the output directory, as it was found (``.full.json``) and
+made small. The small one fails the same check of the same question for the same reason.
+Its document and the counted value become a test in the repository that has the defect. A seed repeats a case only with
 the same version of ``networks``, so keep the document and not the seed.
 
 The search does not find:
@@ -68,6 +69,15 @@ def _save(path: Path, case: Object) -> None:
     path.write_text(json.dumps(case, indent=2) + "\n")
 
 
+def _same(result: Object) -> Object:
+    """What names a failure: the check, and the question and the reason if it has them."""
+    facts = result.get("facts", {})
+    return {
+        **{name: result.get(name) for name in ("status", "check")},
+        **{name: facts.get(name) for name in ("question", "reason")},
+    }
+
+
 def explore(
     part: str,
     first: int,
@@ -96,16 +106,18 @@ def explore(
                 found.fields |= fields
                 found.pairs |= set(combinations(sorted(fields), 2))
             if result["status"] not in ("ok", "refused"):
-                if shorten:
-
-                    def fails(smaller: Object, wanted: str = result["check"]) -> bool:
-                        _save(path, smaller)
-                        return worker.run(smaller).get("check") == wanted
-
-                    case = shrink(case, fails)
-                    result = worker.run(case)
-                _save(path, case)
+                _save(path.with_suffix(".full.json"), case)
                 found.failure = {"seed": seed, "case": str(path), **result}
+                if shorten:
+                    wanted = _same(result)
+
+                    def fails(smaller: Object, wanted: Object = wanted) -> bool:
+                        _save(path, smaller)
+                        return _same(worker.run(smaller)) == wanted
+
+                    case = shrink(case, fails, follow=networks.write_again)
+                    found.failure["shortened"] = worker.run(case)
+                _save(path, case)
                 return found
     path.unlink(missing_ok=True)
     return found

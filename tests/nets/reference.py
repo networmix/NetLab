@@ -351,10 +351,13 @@ class Network:
 
     # Traffic from a to b: the direct lines, or the one path over m when all are gone.
 
+    def rate(self) -> Fraction:
+        ((_, demand),) = self.document["demands"].items()
+        return _number(demand["rate"])
+
     def lost(self, state: State) -> Fraction:
         """The lost rate of the demand. Equal lines share it equally."""
-        ((_, demand),) = self.document["demands"].items()
-        rate = _number(demand["rate"])
+        rate = self.rate()
 
         def usable(name: str, sender: str) -> bool:
             return name not in state.links and (name, sender) not in state.edges

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from fractions import Fraction
 from itertools import combinations
 from typing import Any
@@ -16,7 +16,7 @@ from netlab import _diff_answers
 from netlab._failure_laws import element, failure_spread, law_difference, read_law
 from netlab.views import summary_view
 
-from .reference import Network, Object, Pick, State
+from .reference import KINDS, Network, Object, Pick, State
 
 CLOCKS = "may shift random failure weights"
 CHANCES = "probability weights changed"
@@ -35,12 +35,12 @@ def _equal(check: str, found: Any, expected: Any, **where: Any) -> None:
         raise Mismatch(check, found=found, expected=expected, **where)
 
 
-def _chances(items: Iterable[tuple[Any, Fraction]]) -> dict[Any, Fraction]:
-    found: dict[Any, Fraction] = {}
-    for key, chance in items:
-        if chance:
-            found[key] = found.get(key, Fraction(0)) + chance
-    return found
+def _named(picks: Iterable[Pick]) -> frozenset[tuple[str, str, str]]:
+    return frozenset((*pick.cause, pick.effect) for pick in picks)
+
+
+def _causes(causes: Iterable[Any]) -> frozenset[tuple[str, str, str]]:
+    return frozenset((*_cause(cause), cause["effect"]) for cause in causes)
 
 
 class Answered:
@@ -61,6 +61,8 @@ class Answered:
         self.outcomes = self.network.law("cut")
         self.expand = self.network.expands("cut")
         self.timed = document["questions"]["timed"]
+        # The mean loss of each question, once it is checked.
+        self.means: dict[str, Fraction] = {}
 
     # Model
 
@@ -84,85 +86,121 @@ class Answered:
             edges(cases.drop_edges[case]),
         )
 
-    def check_outcomes(self) -> None:
-        """Model draws the same outcomes with the same chances."""
+    def check_cases(self) -> None:
+        """Each joint cause has its chance, fails what it should and loses that much."""
         cases = netlab_model.ask(self.model, "placed").studies[0].cases
-        assert cases.chances is not None
-        found = _chances(
-            (self._state(cases, i), chance) for i, chance in enumerate(cases.chances)
+        found: Object = {}
+        for case in self.run["placed"].cases:
+            state = self._state(cases, case.index)
+            lost = _rate(case.offered) - _rate(case.delivered)
+            _equal("rate", _rate(case.offered), self.network.rate())
+            causes = [(_causes(each), weight) for each, weight in case.cause_weights]
+            _equal("case weight", sum(w for _, w in causes), case.weight)
+            if not case.causes:
+                _equal("healthy", (state, lost), (State(), self.network.lost(State())))
+            for each, weight in causes:
+                if weight:
+                    _equal("one case of a cause", each in found, False, causes=each)
+                    found[each] = weight, state, lost
+        expected = {}
+        for picks, chance in self.outcomes:
+            if chance:
+                state = self.network.state([(picks, self.expand)])
+                expected[_named(picks)] = chance, state, self.network.lost(state)
+        for i, name in enumerate(("chances", "outcomes", "placed loss")):
+            _equal(name, *({k: v[i] for k, v in x.items()} for x in (found, expected)))
+        self.means["placed"] = sum(
+            (chance * lost for chance, _, lost in expected.values()), Fraction(0)
         )
-        expected = _chances(
-            (self.network.state([(picks, self.expand)]), chance)
-            for picks, chance in self.outcomes
-        )
-        _equal("outcomes", found, expected)
 
     # The reading of the law
 
     def check_spread(self) -> None:
         """The reading of shared fate says what one, two or more elements fail."""
         model, network = self.model, self.network
-        pool = {
-            element(model, kind, row): (kind, row)
-            for kind in ("physical", "domains")
-            for row in range(len(model.tables()[kind]))
-        }
-        chosen = [frozenset([name]) for name in pool]
-        chosen += map(frozenset, combinations(sorted(pool), 2))
-        chosen += [
-            found
-            for picks, _ in self.outcomes
-            if (found := frozenset((p.kind, p.address) for p in picks)) <= pool.keys()
-        ]
-        for expand in {False, self.expand}:
-            read = failure_spread(model, pool.values(), expand)
-            for names in chosen:
-                picks = [Pick("cut", *name) for name in names]
-                picked = network._picked(picks, expand)
-                fallen = network.fallen_physical(n for k, n in picked if k in _PHYSICAL)
-                where = {"picked": sorted(names), "expand": expand}
-                _equal("spread", _joint(read, names), fallen, **where)
-
-    # The solvers
-
-    def check_losses(self) -> None:
-        """The loss of every case and of every time run is what the lines leave."""
-        expected = _chances(
-            (self.network.lost(self.network.state([(picks, self.expand)])), chance)
-            for picks, chance in self.outcomes
+        rows, names = {}, {}
+        for kind in KINDS:
+            table = model.tables()[kind]
+            for row in range(len(table)):
+                rows[kind, table.addresses[row]] = kind, row
+                names[kind, table.addresses[row]] = element(model, kind, row)
+        # A line or a node that no domain names fails alone.
+        members = {item for name in network.domains for item in network._members(name)}
+        pool = sorted(
+            x for x in rows if x[0] in ("physical", "domains") or x in members
         )
-        found = _chances(
-            (_rate(case.offered) - _rate(case.delivered), Fraction(case.weight))
-            for case in self.run["placed"].cases
-        )
-        _equal("placed loss", found, expected)
+        chosen = [(name,) for name in rows]
+        chosen += combinations(pool, 2)
+        for held in network.children.values():
+            chosen += combinations([("physical", name) for name in held], 3)
+        chosen += [tuple((p.kind, p.address) for p in x) for x, _ in self.outcomes]
+        for expand in (False, True):
+            read = failure_spread(model, rows.values(), expand)
+            for some in chosen:
+                where = {"picked": sorted(some), "expand": expand}
+                picked = network._picked([Pick("cut", *name) for name in some], expand)
+                fallen = network.fallen_physical(
+                    n for k, n in picked if k == "physical"
+                )
+                _equal(
+                    "spread", _joint(read, [names[x] for x in some]), fallen, **where
+                )
+                group = {names[item] for item in picked if item[0] != "domains"}
+                found = frozenset().union(*(read[names[x]]["group"] for x in some))
+                _equal("group", found, group, **where)
 
-        outcome, initial = self.run["timed"], {frozenset[Any](): frozenset[Pick]()}
+    # Time
+
+    def check_runs(self) -> None:
+        """Each run in time has its weight and loses what its states lose."""
+        outcome, chances = self.run["timed"], {frozenset[Any](): Fraction(1)}
+        initial: Object = {frozenset(): frozenset()}
         if outcome.status != "answered":
             raise Mismatch("timed answer", reason=str(outcome.reason))
         if "failures" in self.timed:
-            initial |= {
-                frozenset(pick.cause for pick in picks): picks
-                for picks, _ in self.outcomes
-            }
-        sets = {name for causes in initial for name, _ in causes}
-        for run in outcome.time_studies[0].runs:
-            causes = frozenset(
-                _cause(cause) for cause in run.causes if cause["failure"] in sets
-            )
-            if not run.weight:
-                continue
+            asked = [(picks, chance) for picks, chance in self.outcomes if chance]
+            chances = {_named(picks): chance for picks, chance in asked}
+            initial |= {_named(picks): picks for picks, _ in asked}
+        sets = {name for causes in initial for name, *_ in causes}
+        (study,) = outcome.time_studies
+        weights: Counter[Any] = Counter()
+        losses = []
+        for run in study.runs:
+            causes = _causes(x for x in run.causes if x["failure"] in sets)
             if causes not in initial:
                 raise Mismatch("timed cause", causes=causes)
-            expected_loss = self.network.lost_in_time(self.timed, initial[causes])
-            found_loss = None if run.lost is None else run.lost.amount
-            _equal("timed loss", found_loss, expected_loss, causes=causes)
+            # The control run draws nothing: it has the outages alone.
+            question = {**self.timed}
+            if run.control:
+                _equal("control", (run.weight, causes), (0, frozenset()))
+                question.pop("random_failures", None)
+            expected = self.network.lost_in_time(question, initial[causes])
+            found = None if run.lost is None else run.lost.amount
+            _equal("timed loss", found, expected, causes=causes)
+            if run.weight:
+                weights[causes] += run.weight
+                losses.append((run.weight, expected))
+        draws = self.timed.get("iterations")
+        _equal("draws", study.iterations, draws)
+        if draws is None:
+            _equal("timed weights", dict(weights), chances)
+        else:
+            _equal("drawn causes", weights.keys() - chances.keys(), set())
+            _equal("timed weights", sum(weights.values()), draws)
+        total = sum(weight for weight, _ in losses)
+        mean = sum((weight * lost for weight, lost in losses), Fraction(0)) / total
+        _equal("mean timed loss", study.weighted_loss.amount, mean)
+        _equal("worst", study.worst_loss.amount, max(lost for _, lost in losses))
+        self.means["timed"] = mean
+
+    def check(self) -> None:
+        self.check_cases()
+        self.check_runs()
 
     # Comparison
 
     def known(self) -> set[tuple[str, str]]:
-        kinds = ("nodes", "links", "physical", "domains")
-        return {(kind, name) for kind in kinds for name in getattr(self.network, kind)}
+        return {(kind, name) for kind in KINDS for name in getattr(self.network, kind)}
 
     def causes(self, known: set[tuple[str, str]]) -> Object:
         """The joint causes on elements that both networks have, with their chances."""
@@ -176,6 +214,11 @@ class Answered:
     def asked(self, timed: bool) -> Object:
         return self.document["questions"]["timed" if timed else "placed"]
 
+    def studies(self) -> set[tuple[str, str]]:
+        """Each question with the failures that it asks about."""
+        questions = self.document["questions"].items()
+        return {(name, str(asked.get("failures"))) for name, asked in questions}
+
     def effect(self, picks: Iterable[Pick], timed: bool, known: Any) -> Any:
         """What fails, and in time when. Moments that change nothing are not told."""
         if not timed:
@@ -186,9 +229,6 @@ class Answered:
             if not found or found[-1][1] != seen:
                 found.append((start, seen))
         return tuple(found)
-
-
-_PHYSICAL = ("physical",)
 
 
 def _rate(amounts: Any) -> Fraction:
@@ -271,6 +311,46 @@ def _shifted(before: Answered, after: Answered, timed: bool) -> bool:
     return any(moved.values())
 
 
+def _amount(value: Object | None) -> Fraction | None:
+    return None if value is None else Fraction(value["exact"])
+
+
+def _readings(value: Any) -> Iterator[Object]:
+    """Every pair of values that a comparison shows, wherever it stands."""
+    if isinstance(value, dict) and value.keys() >= {"before", "after", "delta"}:
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _readings(item)
+
+
+def _compared(before: Answered, after: Answered) -> Iterator[Object]:
+    """The answers side by side. A refused pair has no difference in any reading."""
+    answers = _diff_answers.compare_answers(before.row, after.row)
+    studies = [x.studies() for x in (before, after)]
+    rows = sorted((x["question"], str(x["study"])) for x in answers)
+    _equal("compared questions", rows, sorted(studies[0] | studies[1]))
+    for answer in answers:
+        name, reason = answer["question"], answer["reason"]
+        where = {"question": name, "reason": reason}
+        there = [(name, str(answer["study"])) in each for each in studies]
+        if not all(there):
+            _equal("a study of one side is compared", reason is None, False, **where)
+        parts = [answer[part] for part in ("metrics", "cases", "lost_by_demand")]
+        for item in _readings(parts):
+            old, new, delta = (_amount(item[x]) for x in ("before", "after", "delta"))
+            if reason is not None or old is None or new is None:
+                _equal("difference without a comparison", delta, None, **where)
+            elif item["reason"] is None:
+                _equal("difference", delta, new - old, **where)
+        mean = answer["metrics"]["mean.lost" if name == "placed" else "mean.loss"]
+        found = [_amount(mean[x]) for x in ("before", "after")]
+        means = [x.means[name] for x in (before, after)]
+        expected = [m if own else None for m, own in zip(means, there, strict=True)]
+        _equal("mean", found, expected, **where)
+        yield answer
+
+
 def check_pair(before: Answered, after: Answered) -> list[str]:
     """No comparison takes two different failures for one. Return what is compared."""
     compared = []
@@ -279,7 +359,7 @@ def check_pair(before: Answered, after: Answered) -> list[str]:
         compared.append("price")
         if apart or reweighed:
             raise Mismatch("price", apart=apart, reweighed=reweighed)
-    for answer in _diff_answers.compare_answers(before.row, after.row):
+    for answer in _compared(before, after):
         if answer["reason"] is not None:
             continue
         name, warnings = answer["question"], " ".join(answer["warnings"])
@@ -288,20 +368,21 @@ def check_pair(before: Answered, after: Answered) -> list[str]:
         if timed and CLOCKS in warnings:
             continue
         if _apart(before, after, True) if timed else apart:
-            raise Mismatch(f"{name} diff")
+            raise Mismatch("different failures", question=name)
         law = "failures" in before.asked(timed)
         drawn = timed and "iterations" in before.timed
         silent = reweighed and CHANCES not in warnings
         if law and silent and not drawn and _shifted(before, after, timed):
-            raise Mismatch(f"{name} chances", warnings=answer["warnings"])
+            raise Mismatch("other chances", question=name, warnings=answer["warnings"])
     return compared
 
 
 def check_rewriting(before: Answered, after: Answered) -> None:
     """The same network in other words is compared, and nothing differs."""
     _equal("rewritten law", law_difference(before.law, after.law), None)
-    for answer in _diff_answers.compare_answers(before.row, after.row):
-        _equal("rewritten reason", answer["reason"], None, question=answer["question"])
+    for answer in _compared(before, after):
+        where = {"question": answer["question"], "reason": answer["reason"]}
+        _equal("rewritten reason", answer["reason"], None, **where)
         for name, metric in answer["metrics"].items():
             _equal("rewritten value", metric["after"], metric["before"], metric=name)
 
@@ -309,16 +390,17 @@ def check_rewriting(before: Answered, after: Answered) -> None:
 def check_failures(case: Object) -> Object:
     """All checks of one case. Shrinking removes documents from it."""
     document = Answered(case["document"])
-    document.check_outcomes()
+    document.check()
     document.check_spread()
-    document.check_losses()
     compared: list[str] = []
     if "edited" in case:
         edited = Answered(case["edited"])
-        edited.check_losses()
+        edited.check()
         compared = check_pair(document, edited)
     if "rewritten" in case:
-        check_rewriting(document, Answered(case["rewritten"]))
+        other = Answered(case["rewritten"])
+        other.check()
+        check_rewriting(document, other)
     return {"compared": compared, "outcomes": len(document.outcomes)}
 
 
