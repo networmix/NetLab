@@ -21,7 +21,10 @@
 - **Comparisons with refused rows**. `netlab run` keeps the comparison
   table when a row or question is refused, with the reason and exit code 1.
   `run` and `compare` show how many planned pairs give a usable difference
-  for each metric, including in `--json`.
+  for each metric, including in `--json`. Medians use the points shared
+  by variants with readings. Healthy loads and claims show their own
+  counts when incomplete. A comparison error leaves the published rows,
+  plan path and refusal diagnostics visible.
 - Study, Tables and Case refuse records from different declared studies or
   different publications at the same coordinate point. Opening the same
   publication twice counts it once. A plan with matching publication receipts

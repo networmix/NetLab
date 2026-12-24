@@ -15,14 +15,14 @@ from typing import TYPE_CHECKING, Any
 from .views import (
     _case_ref,
     _cause_preview,
-    _claim_view,
+    _claim_views,
     _coordinate,
     _exact,
     _fields,
     _integer,
     _items,
     _loss_view,
-    _metric_value,
+    _metric_values,
     _number,
     _pair_difference,
     _paired_amount,
@@ -943,8 +943,10 @@ def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
 def _medians(
     metric: str,
     groups: Mapping[tuple, Sequence[ModelJob]],
+    keys: Mapping[str, tuple],
     pairs: Sequence[tuple[str, str]],
     readings: Mapping[str, dict],
+    values: dict,
     levels: dict[str, float],
 ) -> dict:
     from .metrics.cost_rates import middle_value
@@ -953,7 +955,7 @@ def _medians(
 
     kind = metric.partition(".")[0]
     rows = {
-        job.row: (job.row, *_metric_value(job, readings[job.row], metric, levels))
+        job.row: (job.row, *values[job.row][metric])
         for jobs in groups.values()
         for job in jobs
     }
@@ -975,14 +977,24 @@ def _medians(
         names = ", ".join(map(_unit_text, stated))
         view["reason"] = f"rows use different units: {names}"
         return view
+    # The second part of a grid key identifies the point off the variant
+    # axis. A variant with no values cannot contribute a median or veto one.
+    amounts = {row: _scalar_value(readings[row], metric, levels) for row in rows}
+    common = None
+    for jobs in groups.values():
+        points = {keys[j.row][1] for j in jobs if amounts[j.row] is not None}
+        if points:
+            common = points if common is None else common & points
+    shared = common or set()
+    view["common_points"] = len(shared)
     finite: list[tuple[dict, Fraction | float]] = []
     for (_, variant), jobs in groups.items():
         known: list[Fraction | float] = []
         missing: list[str] = []
         unbounded: list[str] = []
         for job in jobs:
-            value = _scalar_value(readings[job.row], metric, levels)
-            if value is not None:
+            value = amounts[job.row]
+            if value is not None and keys[job.row][1] in shared:
                 known.append(value)
             if value is None or value == inf:
                 # The paired reading says why the row has no finite number.
@@ -992,7 +1004,7 @@ def _medians(
         item: dict = {
             "variant": _coordinate(variant),
             "median": None,
-            "count": len(known),
+            "count": len(jobs) - len(missing),
             "unbounded_count": len(unbounded),
             "planned": len(jobs),
             "text": "none",
@@ -1008,7 +1020,7 @@ def _medians(
                 finite.append((item, middle))
         if missing:
             item["notes"].append(
-                f"{len(known)} of {len(jobs)} rows have a value. {missing[0]}"
+                f"{item['count']} of {len(jobs)} rows have a value. {missing[0]}"
             )
         if unbounded:
             count = len(unbounded)
@@ -1022,8 +1034,8 @@ def _medians(
     for (item, _), text in zip(finite, texts, strict=True):
         item["text"] = text
     for item in view["variants"]:
-        if item["count"] < item["planned"]:
-            item["text"] += f" ({item['count']} of {item['planned']})"
+        if not item["count"]:
+            item["text"] += f" (0 of {item['planned']})"
     return view
 
 
@@ -1069,9 +1081,9 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
             places = digits - written.adjusted()
             level = _rounded(100 * (1 - Fraction(written)), places)
             text += f", {level}% interval {' to '.join(interval)}"
-    text += (
-        f", {claim['n']} pair{'' if claim['n'] == 1 else 's'}: {claim['conclusion']}"
-    )
+    usable, planned = claim["usable"], claim["planned"]
+    count = str(planned) if usable == planned else f"{usable} of {planned}"
+    text += f", {count} pair{'' if planned == 1 else 's'}: {claim['conclusion']}"
     if claim.get("p_adj") is not None:
         p_adj, _ = _in_order([claim["p_adj"], alpha], max(2, digits))
         text += f", adjusted p {p_adj}"
@@ -1151,22 +1163,22 @@ def comparison_summary(
     groups[baseline] = []
     for job in plan:
         groups.setdefault(keys[job.row][0], []).append(job)
+    scalars = _scalar_metrics(report["metrics"], levels)
+    values = _metric_values(plan, result["rows"], scalars, levels)
     metrics = [
-        _medians(metric, groups, pairs, result["rows"], levels)
-        for metric in _scalar_metrics(report["metrics"], levels)
+        _medians(metric, groups, keys, pairs, result["rows"], values, levels)
+        for metric in scalars
     ]
     labels = {item["metric"]: item["label"] for item in metrics}
-    claims = {}
-    for name, claim in result["claims"].items():
-        view = _claim_view(claim, report.get("claims", {})[name]["variant"])
-        view["text"] = _claim_text(name, view, labels[claim["metric"]])
-        if claim["metric"].startswith("bac."):
+    claims = _claim_views(result, report, claim_pairs, values)
+    for name, view in claims.items():
+        view["text"] = _claim_text(name, view, labels[view["metric"]])
+        if view["metric"].startswith("bac."):
             compared = _compared_offers(result, plan, claim_pairs[name], report)
             if compared is not None:
                 view["load_comparison"] = compared
                 if compared["status"] != "same_total":
                     view["text"] += f"; {compared['text']}"
-        claims[name] = view
     return {
         "axis": report.get("axis"),
         "baseline": _coordinate(baseline[1]),
@@ -1215,12 +1227,15 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
         units = list(dict.fromkeys(end["unit"] for end in ends))
         texts = iter(_in_order([Fraction(end["exact"]) for end in ends], 6))
         cells = []
-        for view in ranges:
-            if view is None:
-                cells.append("none")
-                continue
-            cell = " to ".join(dict.fromkeys((next(texts), next(texts))))
-            cells.append(cell if len(units) == 1 else f"{cell} {view['low']['unit']}")
+        for item, view in zip(variants, ranges, strict=True):
+            cell = "none"
+            if view is not None:
+                cell = " to ".join(dict.fromkeys((next(texts), next(texts))))
+                if len(units) > 1:
+                    cell += f" {view['low']['unit']}"
+            if "planned" in item and item["count"] < item["planned"]:
+                cell += f" ({item['count']} of {item['planned']})"
+            cells.append(cell)
         return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
 
     if all(item["delivered_in_full"] is not False for item in variants):
@@ -1245,9 +1260,13 @@ def _comparison_lines(summary: Mapping) -> list[str]:
             return item["label"]
         pairs = item["pairs"]
         noun = "pair" if pairs["planned"] == 1 else "pairs"
-        return (
+        text = (
             f"{item['label']} ({pairs['usable']} of {pairs['planned']} {noun} usable)"
         )
+        if "common_points" in item:
+            points = item["common_points"]
+            text += f", {points} common point{'' if points == 1 else 's'}"
+        return text
 
     rows = [
         [label(item), *(cell["text"] for cell in item["variants"])] for item in whole

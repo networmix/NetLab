@@ -475,6 +475,7 @@ def _run_files(
         digest = write_plan(plan_path, plan)
         data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
     comparison = None
+    comparison_issues = []
     projections = {}
     digests = {}
     if (
@@ -488,19 +489,47 @@ def _run_files(
         # and CLI fields. Do not reopen every run or keep its full model here.
         started = perf_counter()
         _write("compare started", sys.stderr)
-        comparison = _compare(
-            plan,
-            [j.output for j in jobs],
-            processes=args.jobs,
-            project=partial(_present_row, machine=_machine),
-        )
-        projections = comparison.pop("projections")
-        _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
+        try:
+            comparison = _compare(
+                plan,
+                [j.output for j in jobs],
+                processes=args.jobs,
+                project=partial(_present_row, machine=_machine),
+            )
+        except (OSError, ValueError) as error:
+            # The plan and records are already published. Read them as for
+            # a study without a baseline, keeping each row's own diagnostics.
+            comparison_issues.append(
+                _Diagnostic(
+                    {"rule": "comparison", "message": str(error)}, source=source
+                )
+            )
+        else:
+            projections = comparison.pop("projections")
+            _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
     for job in jobs:
         if comparison is not None:
             diagnostics, summary, view, messages = projections[job.row]
         else:
-            run = batch[job.row]
+            try:
+                run = batch[job.row]
+            except (OSError, ValueError):
+                if not comparison_issues:
+                    raise
+                # A missing or replaced publication may itself have stopped
+                # the comparison. Keep the other receipt-checked answers.
+                failed |= published[job.row] != "completed"
+                comparison_issues.append(
+                    _Diagnostic(
+                        {
+                            "rule": "validation",
+                            "message": "Published answer unavailable",
+                        },
+                        job,
+                        source=job.output,
+                    )
+                )
+                continue
             if job._study is not None:
                 digests.setdefault(job._study["path"], {})[job.row] = _model_digest(run)
             diagnostics, summary, view, messages = _present_row(
@@ -550,7 +579,11 @@ def _run_files(
                 data["comparison"] = comparison_view(comparison, plan=plan)
             lines.append(summary_text(result))
     text = "\n".join(lines)
-    return _Reply(int(failed or bool(issues)), data, issues, text, warnings)
+    code = int(failed or bool(issues))
+    if comparison_issues:
+        issues.extend(comparison_issues)
+        code = code or 2
+    return _Reply(code, data, issues, text, warnings)
 
 
 def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:

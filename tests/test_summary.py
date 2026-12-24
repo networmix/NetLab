@@ -542,6 +542,8 @@ def test_a_limit_that_a_float_cannot_tell_from_no_effect(
         "significance": 0.05,
         "equivalence_margin": None,
         "n": 3,
+        "usable": 3,
+        "planned": 3,
         "conclusion": "difference shown",
     }
     text = _claim_text("gain", claim, "BAC")
@@ -571,6 +573,8 @@ def test_an_adjusted_p_stays_on_its_side_of_the_significance(
         "significance": 0.05,
         "equivalence_margin": None,
         "n": 3,
+        "usable": 3,
+        "planned": 3,
         "conclusion": conclusion,
     }
     assert _claim_text("gain", claim, "BAC").endswith(f"adjusted p {shown}")
@@ -637,6 +641,8 @@ def test_an_adjusted_p_keeps_its_order_with_the_printed_level():
         "ci_low": 1.5,
         "ci_high": 2.5,
         "n": 3,
+        "usable": 3,
+        "planned": 3,
         "conclusion": "difference shown",
     }
     pairs = [(0.003316758722356861, 0.003316758722356862), (0.05, 0.05)]
