@@ -133,14 +133,15 @@ def _state_names(case: Case) -> list[str]:
 
     A replayed table gives the state of its network and not what led to it.
     """
+    from ._case_facts import _effects
+
     states = [("down", case.down), ("drop", case.drop)]
     if not case.state:
         states += [(f"{kind} drain", held) for kind, held in case.drained.items()]
     names = [
         f"{_element_text(element)} {effect}"
         for effect, held in states
-        for elements in held.values()
-        for element in elements
+        for element in _effects(held)
     ]
     return names + [
         f"{_element_text(lost['link'])} {lost['down']} circuits down on {lost['carrier']}"

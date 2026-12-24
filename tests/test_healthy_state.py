@@ -1,7 +1,6 @@
 """The healthy case is the network with nothing down, whatever its case lists as causes."""
 
 from fractions import Fraction
-from types import SimpleNamespace
 
 import netlab_model as nm
 import pytest
@@ -10,7 +9,8 @@ import yaml
 from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
 from netlab._added_capacity import capacity_facts
 from netlab._diff_text import diff_text
-from netlab._view_summary import _state_names, case_lines
+from netlab._view_summary import case_lines
+from netlab.cli import main
 from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
 from tests.test_jobs import DIAMOND, _snap
 
@@ -176,6 +176,13 @@ def test_diff_pairs_the_healthy_network_with_itself(tmp_path):
 def _replay(directory, **state):
     """A placement of 10 over B, on tables that were recorded in this state."""
     document = yaml.safe_load(DIAMOND.read_text())
+    # Three circuits of 11 leave enough on bd when two of them are cut.
+    duct = {"ends": ["X", "Y"]}
+    document["physical"] = {"X": {}, "Y": {}, "path-a": duct, "path-b": dict(duct)}
+    document["network"]["nodes"].update(B={"location": "X"}, D={"location": "Y"})
+    document["network"]["links"]["bd"].update(
+        capacity=33, via={"path-a": 2, "path-b": 1}
+    )
     document["questions"] = {
         "plan": {
             "type": "placement",
@@ -264,15 +271,40 @@ def test_an_unhealthy_replay_names_what_is_down(tmp_path, replayed):
     assert "healthy" not in text
 
 
-def test_a_replay_names_the_circuits_that_its_links_lost():
-    case = SimpleNamespace(
-        down={"links": []},
-        drop={"nodes": [{"node": "B"}]},
-        drained={"hard": {}, "soft": {}},
-        state=(),
-        circuits=[{"link": {"link": "bd"}, "carrier": "cable", "down": 2}],
-    )
-    assert _state_names(case) == ["node B drop", "link bd 2 circuits down on cable"]
+@pytest.mark.parametrize(
+    ("state", "lines"),
+    [
+        (
+            {"down": ["B"]},
+            ["node B down", "link ab down", "link bd down"],
+        ),
+        ({"drain": {"hard": ["B"]}}, ["node B hard drain"]),
+        ({"drain": {"soft": ["bd"]}}, ["link bd soft drain"]),
+        (
+            {"circuits": [{"link": "bd", "carriers": {"path-a": 2}}]},
+            ["link bd 2 circuits down on path-a"],
+        ),
+    ],
+)
+def test_inspect_names_every_element_out_of_service(tmp_path, capsys, state, lines):
+    run = _replay(tmp_path, **state)
+    record = str(tmp_path / "row.run.json")
+    main(["inspect", record, "--question", "plan", "--case", "0"])
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[-len(lines) :] == [f"  {line}" for line in lines]
+    assert case_lines(run["plan"], 0)[-len(lines) :] == shown[-len(lines) :]
+
+
+def test_every_table_says_that_the_cause_of_a_replay_is_not_recorded(replayed):
+    study = ScreenStudy.from_runs([replayed])
+    for table in ("cases", "demands"):
+        view = table_view(
+            study,
+            selection={"question": "plan"},
+            table=table,
+            load=lambda _: replayed,
+        )
+        assert {row["kind"] for row in view["rows"]} == {"Cause not recorded"}
 
 
 def test_a_failure_during_a_run_is_not_a_healthy_run(tmp_path):
