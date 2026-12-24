@@ -214,10 +214,10 @@ scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
 with no failure** opens the case of that row.
 
 **Offered load** beside **Delivered under failures** is what each variant offers
-and delivers with no failure. Shares of different loads answer different
-questions, so a variant whose load differs from that of the baseline is marked
-`at different offered loads`, and the line under the table gives the loads of the
-selected one.
+with no failure, and what it delivers if some of that is lost. Shares of
+different loads answer different questions, so the column then says `at different
+offered loads`. If all variants offer one load, a line under the table gives it
+instead of the column.
 
 The case with no failure of such a question names the boundary beside the scale.
 The drawing marks the places on its side with a blue disc and outlines the

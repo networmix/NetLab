@@ -7,8 +7,11 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const total = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
-// A scale as the command line writes it, with the sign that a multiple has on the screens.
-export const scaleText = ({ approx }) => `${Number(approx.toPrecision(8))}×`;
+// A scale as the command line writes it, with the sign that a multiple has on the screens. In a column all have as many
+// decimals as the longest.
+const plain = ({ approx }) => String(Number(approx.toPrecision(8)));
+const decimals = scale => plain(scale).split(".")[1]?.length ?? 0;
+export const scaleText = (scale, places = 0) => `${decimals(scale) < places ? scale.approx.toFixed(places) : plain(scale)}×`;
 
 // Two amounts that differ never read alike: the fraction that tells them apart stays.
 function amounts(...values) {
@@ -78,7 +81,7 @@ export function heldGroups({ boundaries, unnamed }) {
     .map(item => ({ ...item, rows: item.rows.map(row => ({ ...row, name: names.get(row) })) }));
 }
 
-const reached = ({ scale }) => scale ? scaleText(scale) : "–";
+const reached = ({ scale }, places) => scale ? scaleText(scale, places) : "–";
 const refOf = ({ question, row }) => ({ question, row });
 
 // The block of the study screen: a line per seed under what holds it and a column per variant, then the corridors of
@@ -92,6 +95,7 @@ export function bottleneckBlock({ bottleneck: answer, variants, axes, axis_label
   const groups = heldGroups(answer);
   const entries = groups.flatMap(({ rows }) => rows);
   const shown = entries.find(row => same(refOf(row), chosen)) ?? entries[0];
+  const places = Math.max(...entries.map(({ scale }) => scale ? decimals(scale) : 0));
   const columnOf = row => variants.findIndex(item => same(item.key, row.variant));
   const lines = groups.flatMap(({ title, rows }, group) => {
     const found = new Map();
@@ -109,7 +113,7 @@ export function bottleneckBlock({ bottleneck: answer, variants, axes, axis_label
   const table = dataTable({ label: "Bottleneck by variant", columns, rows: lines, className: "bottleneck-rows", cell(line, column, index) {
     const row = index && line.cells[index - 1];
     if (!row) return {};
-    const current = row === shown, text = reached(row);
+    const current = row === shown, text = reached(row, places);
     const control = element("button", { type: "button", class: "study-cell", "aria-pressed": String(current), "data-focus": `bottleneck:${JSON.stringify(refOf(row))}`,
       "aria-label": `${column.label}, ${line.shared}: ${text}` }, text);
     control.addEventListener("click", () => onChoose(refOf(row)));

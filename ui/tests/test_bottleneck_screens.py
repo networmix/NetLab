@@ -37,10 +37,10 @@ questions:
 
 @pytest.fixture(scope="module")
 def recorded(tmp_path_factory):
-    """Two rows that offer different loads to one ring."""
+    """Rows of one ring: two offer one load, and one offers more."""
     folder = tmp_path_factory.mktemp("bottleneck")
     jobs = []
-    for name, rate in (("light", 6), ("heavy", 9)):
+    for name, rate in (("light", 6), ("heavy", 9), ("twin", 6)):
         document = yaml.safe_load(RING)
         document["demands"]["y"]["rate"] = rate
         source = folder / f"{name}.yaml"
@@ -48,7 +48,7 @@ def recorded(tmp_path_factory):
         jobs.append(ModelJob(name, source, folder / f"{name}.run.json", workers=1))
     run_jobs(tuple(jobs))
     runs = {job.output.name.split(".")[0]: read_run(job.output) for job in jobs}
-    return ScreenStudy.from_runs(list(runs.values())), runs
+    return ScreenStudy.from_runs([runs["light"], runs["heavy"]]), runs
 
 
 @pytest.fixture(scope="module")
@@ -80,14 +80,19 @@ def test_study_shows_what_holds_each_row_beside_its_load(recorded, play):
         screen="study",
         state={"selection": {"question": "placed"}},
         answers={"first": answer},
-        parts={"held": ".bottleneck-shown", "rows": "tr"},
+        parts={"held": ".bottleneck-shown", "rows": "tr", "loads": ".study-loads"},
         press="heavy, Scale: 1.5×",
     )
     light, heavy = (
         next(row for row in played["before"]["rows"] if row.startswith(name))
         for name in ("light", "heavy")
     )
-    assert "26delivered 26" in light and "29delivered 29" in heavy
+    assert "26" in light and "29" in heavy
+    # The loads stand in one column, and its head says once that they differ.
+    assert "delivered" not in light + heavy
+    heads = [row for row in played["before"]["rows"] if "Offered load" in row]
+    assert len(heads) == 1 and heads[0].count("at different offered loads") == 1
+    assert not played["before"]["loads"]
     assert played["before"]["held"][0].startswith(
         "light · scale 1.5×A and D, out50 Gb/s of capacity, 52 needed at 2×"
     )
@@ -101,6 +106,20 @@ def test_study_shows_what_holds_each_row_beside_its_load(recorded, play):
         study, ref=case["ref"], load=lambda _: runs["heavy"], map=False
     )
     assert opened["variant"] == "heavy" and opened["healthy"]
+
+
+def test_one_load_of_all_variants_is_said_once_under_the_table(recorded, play):
+    _, runs = recorded
+    study = ScreenStudy.from_runs([runs["light"], runs["twin"]])
+    played = play(
+        screen="study",
+        state={"selection": {"question": "placed"}},
+        answers={"first": study_view(study, selection={"question": "placed"})},
+        parts={"rows": "tr", "loads": ".study-loads"},
+    )
+    assert not any("Offered load" in row for row in played["before"]["rows"])
+    (line,) = played["before"]["loads"]
+    assert line.startswith("Offered load with no failure: 26 Gb/s · the same total")
 
 
 def test_a_healthy_case_names_the_boundary_once(recorded, play):

@@ -73,6 +73,7 @@ test("the nearest boundary is never given as what holds the network", () => {
 
 test("a scale reads as on the command line, and amounts that differ never read alike", () => {
   assert.deepEqual([1.5, 2, 1.4731].map(value => scaleText({ approx: value })), ["1.5×", "2×", "1.4731×"]);
+  assert.deepEqual([1.7, 2, 1.54].map(value => scaleText({ approx: value }, 2)), ["1.70×", "2.00×", "1.54×"]);
   const near = { ...held, boundary: { ...west, needed_next: { exact: "288001/5", approx: 57600.2, unit: "Gb/s" } } };
   assert.deepEqual(boundaryLines("", near), ["57600 Gb/s of capacity, 57600.2 needed at 1.48×"]);
 });

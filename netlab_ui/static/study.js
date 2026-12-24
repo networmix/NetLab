@@ -171,7 +171,7 @@ export function mount(outlet, context) {
           display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
         item => (kind ? item.values_by_weight_kind[kind] : item.values)?.[metric.key] ?? {});
       }
-      if (metric.key === "area" && variants.some(item => item.healthy_load)) columns.push(offered(variants));
+      if (metric.key === "area" && !oneLoad(answer) && variants.some(item => item.healthy_load)) columns.push(offered({ answer, variants, base }));
     }
     for (const kind of kinds) {
       const note = kinds.length > 1 ? weights[kind]?.share ?? kind : answer.pooled;
@@ -217,24 +217,33 @@ export function mount(outlet, context) {
     } });
   }
 
+  const loadSpan = ({ low, high }, showUnit) => [...same(low, high) ? [] : [quantityText(low)], quantityText(high, "number", showUnit)].join(" to ");
+  // What a variant delivers with no failure is said only if some of its offer is lost.
+  const lostHealthy = load => load?.delivered && !load.delivered_in_full;
+
   // Shares of different loads are different questions, so what a variant offers stands beside its reliability.
-  function offered(variants) {
+  function offered({ answer, variants, base }) {
     const units = new Set(variants.map(item => unitText(item.healthy_load?.offered?.low.unit)).filter(Boolean));
-    const span = range => [...new Set([range.low, range.high].map(end => quantityText(end, "number", units.size > 1)))].join(" to ");
-    return { key: "offered", label: "Offered load", note: ["no failure", ...units.size === 1 ? units : []].join(", "), kind: "metric",
+    const span = range => loadSpan(range, units.size > 1);
+    const apart = { different: "at different offered loads", unknown: "offered loads unknown" }[answer.load_comparison?.status];
+    return { key: "offered", label: "Offered load", note: [apart, "no failure", ...units.size === 1 ? units : []].filter(Boolean).join(", "), kind: "metric",
       value: item => ({ value: item.healthy_load?.offered?.low }),
       cell({ healthy_load: load, load_comparison: compared }) {
-        const apart = compared?.status === "different" ? "at different offered loads" : compared?.status === "unknown" ? "offered loads unknown" : "";
-        if (!load?.offered || !load.delivered) return { note: apart, title: load?.text };
-        return { text: span(load.offered), note: [`delivered ${span(load.delivered)}`, apart].filter(Boolean).join(" · ") };
+        if (!load?.offered) return { title: load?.text };
+        // Equal ranges can hide pairs that differ.
+        const hidden = compared?.status === "different" && same(load.offered, base?.healthy_load?.offered) ? compared.text : "";
+        return { text: span(load.offered), note: [lostHealthy(load) ? `delivered ${span(load.delivered)}` : "", hidden].filter(Boolean).join(" · ") };
       } };
   }
 
-  // The loads behind the mark in the table, for the selected variant against the baseline.
-  function loads({ answer, selected }) {
-    const { status, text } = selected.load_comparison ?? {};
-    if (!answer.metrics.some(metric => metric.key === "area") || !["different", "unknown"].includes(status)) return "";
-    return element("p", { class: "screen-note study-loads" }, `${selected.label}: ${text}`);
+  // One load for all variants needs no column.
+  const oneLoad = ({ load_comparison: compared, metrics, variants }) => compared?.status === "same_total" && metrics.some(metric => metric.key === "area") &&
+    variants.every(item => item.healthy_load?.offered && same(item.healthy_load.offered, variants[0].healthy_load.offered));
+  function loads({ answer, variants }) {
+    if (!oneLoad(answer)) return "";
+    return element("p", { class: "screen-note study-loads" }, [`Offered load with no failure: ${loadSpan(variants[0].healthy_load.offered, true)}`,
+      ...variants.filter(item => lostHealthy(item.healthy_load)).map(item => `${item.label} delivered ${loadSpan(item.healthy_load.delivered, true)}`),
+      answer.load_comparison.text].join(" · "));
   }
 
   function curves({ answer, variants, tone }) {
