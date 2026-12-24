@@ -18,6 +18,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import QUESTION_LIMITS
+
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
 from ._planned import demand_ends, planned_rates
@@ -51,10 +53,7 @@ _SETTINGS = (
     "exclude",
     "forwarding",
     "maintenance",
-    "max_loss",
-    "max_loss_ratio",
-    "max_utilization",
-    "max_delay",
+    *QUESTION_LIMITS,
     "delay_percentile",
     "up_to",
 )

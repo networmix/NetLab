@@ -14,7 +14,7 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
-from ._limits import question_setting, selection_text
+from ._limits import describe_limit, limit_unit, question_setting
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -770,13 +770,14 @@ def _witness(item: Mapping, rate_unit: str | None) -> dict:
     bound = item["bound"]
     units = {
         "max_loss": rate_unit,
+        "max_excused": rate_unit,
         "max_loss_ratio": None,
         "max_utilization": None,
         "max_delay": None,
     }
     if bound not in units:
         raise ValueError(f"Unknown violation bound {bound!r}")
-    if bound == "max_loss" and rate_unit is None:
+    if bound in ("max_loss", "max_excused") and rate_unit is None:
         raise ValueError("A loss witness requires its rate unit")
     return {
         **_items(item, "bound", "key", "demands"),
@@ -918,45 +919,33 @@ def _configured_amount(value: object, unit: str | None = None) -> dict:
     return _exact(Fraction(str(value) if isinstance(value, float) else value), unit)
 
 
-def _limits(value: object, unit: str | None) -> list[dict] | None:
-    if value is None:
-        return None
-    if not isinstance(value, Sequence):
-        return [
-            {"key": None, "demands": None, "limit": _configured_amount(value, unit)}
-        ]
-    return [
-        {
-            "key": key,
-            "demands": selection_text(entry["demands"]),
-            "limit": _configured_amount(entry["limit"], unit),
-        }
-        for key, entry in enumerate(value)
-    ]
-
-
 def _targets(case: Case) -> dict:
     """Project the effective question's declared placement and replay targets."""
+    from netlab_model import QUESTION_LIMITS, question_limits
 
     def value(field: str) -> object:
         return question_setting(case.model, case.question, field)
 
-    utilization = value("max_utilization")
-    delay = _limits(value("max_delay"), case.time_unit)
-    percentile = value("delay_percentile") if delay else None
-    return {
-        "max_loss": _limits(value("max_loss"), case.rate_unit),
-        "max_loss_ratio": _limits(value("max_loss_ratio"), None),
-        "max_utilization": (
-            _configured_amount(utilization) if utilization is not None else None
-        ),
-        "max_delay": delay,
-        "delay_percentile": (
-            _configured_amount(100 if percentile is None else percentile, "%")
-            if delay
-            else None
-        ),
+    targets: dict[str, Any] = {
+        field: None if value(field) is None else [] for field in QUESTION_LIMITS
     }
+    for item in question_limits(case.model, case.question):
+        limit = describe_limit(item)
+        unit = limit_unit(limit.bound, case.rate_unit, case.time_unit)
+        amount = _exact(limit.value, unit)
+        if limit.bound == "max_utilization":
+            targets[limit.bound] = amount
+        else:
+            targets[limit.bound].append(
+                dict(key=limit.key, demands=limit.demands, limit=amount)
+            )
+    percentile = value("delay_percentile") if targets["max_delay"] else None
+    targets["delay_percentile"] = (
+        _configured_amount(100 if percentile is None else percentile, "%")
+        if targets["max_delay"]
+        else None
+    )
+    return targets
 
 
 def _endpoints(item: Any, *names: str) -> dict:

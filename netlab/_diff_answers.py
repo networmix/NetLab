@@ -467,13 +467,10 @@ def _question(
     goal: Object = dict(forwarding=None, exclude=None)
     if kind == "max_scale":
         base["grid"] = _settings(questions, name, dict(resolution=None, up_to=None))
-        goal.update(
-            max_loss=None,
-            max_loss_ratio=None,
-            max_utilization=None,
-            max_delay=None,
-            delay_percentile=None,
-        )
+        from netlab_model import QUESTION_LIMITS
+
+        goal.update(dict.fromkeys(QUESTION_LIMITS))
+        goal["delay_percentile"] = None
     if kind == "max_flow":
         goal["mode"] = "combine"
     if kind == "loss_over_time":

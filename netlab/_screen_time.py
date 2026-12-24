@@ -98,6 +98,7 @@ EVENT_KINDS = {
 """The kinds of events that have a sentence of their own."""
 _BOUNDS = {
     "max_loss": "loss",
+    "max_excused": "excused traffic",
     "max_loss_ratio": "lost share",
     "max_utilization": "utilization",
     "max_delay": "delay",

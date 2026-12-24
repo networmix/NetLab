@@ -200,6 +200,9 @@
 
 ### Fixed
 
+- Draw statistics, case targets and gate forecasts include `max_excused`.
+  Its values are rates. A failed endpoint can excuse traffic even when no
+  traffic is lost in transit.
 - A replayed table can have a link down without saying why. Case now says
   “Cause not recorded” and Python exposes `case.causes_known`. The weight of
   the empty set of causes is preserved.

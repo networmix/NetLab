@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
-from .._limits import Limit, question_limits
+from .._limits import Limit, describe_limit, limit_unit
 from .bandwidth import Availability, _availability
 from .model import (
     _outcome,
@@ -173,34 +173,6 @@ def _class_losses(
     )
 
 
-def _covered(outcome: Outcome, limit: Limit) -> tuple[str, ...] | None:
-    """The demands that a limit covers, as the answer states them."""
-    if limit.bound == "max_utilization":
-        return None
-    if outcome._inner is None:
-        assert outcome.answer is not None and outcome.answer.request is not None
-        request = outcome.answer.request
-        names = request.model.demands.address(request.demands.rows)
-        bounds = (
-            request.delay_bounds
-            if limit.bound == "max_delay"
-            else getattr(request, limit.bound)
-        )
-        (bound,) = (bound for bound in bounds if bound.key == limit.key)
-        return tuple(names[position] for position in bound.positions)
-    result = outcome._inner["result"]
-    rows = (
-        [{**row, "bound": "max_delay"} for row in result.get("delay_bounds", ())]
-        if limit.bound == "max_delay"
-        else result.get("loss_bounds", ())
-    )
-    for row in rows:
-        if (row["bound"], row["key"]) == (limit.bound, limit.key):
-            return tuple(row["demands"])
-    # The answer leaves out only a single number, which covers every demand.
-    return tuple(outcome.cases[0].offered)
-
-
 def study_losses(
     outcome: Outcome, study: StaticStudy, significance: float | None = None
 ) -> PlacementLosses | None:
@@ -240,8 +212,9 @@ def study_losses(
         count = sum(weights.get(index, 0) for index in cases)
         return draw_share(count, draws, significance)
 
+    from netlab_model import question_limits
+
     limits = question_limits(first.model, outcome.name)
-    units = {"max_loss": first.rate_unit, "max_delay": first.time_unit}
     return PlacementLosses(
         draws,
         significance,
@@ -253,9 +226,11 @@ def study_losses(
         ),
         tuple(
             LimitLosses(
-                limit,
-                units.get(limit.bound),
-                _covered(outcome, limit),
+                describe_limit(limit),
+                limit_unit(limit.bound, first.rate_unit, first.time_unit),
+                None
+                if limit.rows is None
+                else tuple(first.model.demands.addresses[i] for i in limit.rows),
                 rate(broken[limit.bound, limit.key]),
             )
             for limit in limits

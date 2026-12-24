@@ -7,7 +7,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
-    from netlab_model import Model
+    from netlab_model import Model, QuestionLimit
 
 
 def _test(field: str, condition: Any) -> str:
@@ -63,34 +63,20 @@ class Limit(NamedTuple):
     value: Fraction
 
 
-def _exact_setting(value: Any) -> Fraction:
-    # Model reads a written float by its shortest round-tripping decimal.
-    return Fraction(str(value) if isinstance(value, float) else value)
+def describe_limit(item: QuestionLimit) -> Limit:
+    """Keep the text of the selector alongside the exact limit."""
+    return Limit(
+        item.bound,
+        item.key,
+        None if item.demands is None else selection_text(item.demands),
+        Fraction(item.limit),
+    )
 
 
-BOUNDS = ("max_loss", "max_loss_ratio", "max_utilization", "max_delay")
-
-
-def question_limits(model: Model, question: str) -> tuple[Limit, ...]:
-    """List the limits that a question states, in the order of BOUNDS and its lists."""
-    found = []
-    for bound in BOUNDS:
-        value = question_setting(model, question, bound)
-        if value is None:
-            continue
-        if isinstance(value, (tuple, list)):
-            found.extend(
-                Limit(
-                    bound,
-                    key,
-                    selection_text(entry["demands"]),
-                    _exact_setting(entry["limit"]),
-                )
-                for key, entry in enumerate(value)
-            )
-        else:
-            found.append(Limit(bound, None, None, _exact_setting(value)))
-    return tuple(found)
+def limit_unit(bound: str, rate: str, time: str) -> str | None:
+    if bound in ("max_loss", "max_excused"):
+        return rate
+    return time if bound == "max_delay" else None
 
 
 def limit_demands(

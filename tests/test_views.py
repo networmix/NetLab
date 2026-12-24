@@ -469,6 +469,7 @@ def test_case_view_distinguishes_delay_presence_from_a_declared_bound(monkeypatc
     assert detail["targets"] == {
         "max_loss": None,
         "max_loss_ratio": None,
+        "max_excused": None,
         "max_utilization": None,
         "max_delay": [
             {"key": 0, "demands": "ny-chi", "limit": exact("10/1", 10.0, "ms")}
@@ -543,6 +544,7 @@ def test_saved_case_view_exposes_passing_targets(tmp_path):
                 }
             ],
             "max_loss_ratio": None,
+            "max_excused": None,
             "max_utilization": utilization,
             "max_delay": None,
             "delay_percentile": None,
