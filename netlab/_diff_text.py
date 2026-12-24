@@ -54,7 +54,7 @@ def _source(info):
     return f"{info['source']['path']} ({progress}{info['count']} {unit})"
 
 
-_INVENTORY = ("forwarding links", "capex", "power")
+_INVENTORY = ("forwarding links", "capex")
 _HIGHLIGHTS = ("scale", "mean.lost", "worst.lost", "mean.loss", "worst.loss")
 
 
@@ -71,9 +71,15 @@ def _context(answer):
     first, second = answer["before"], answer["after"]
     for field in dict.fromkeys((*first, *second)):
         a, b = first.get(field), second.get(field)
-        if field == "candidates" or (a is None and b is None):
+        if (
+            field == "candidates"
+            or (field == "outages" and not a and not b)
+            or (a is None and b is None)
+        ):
             continue
-        if field in ("failure_law", "demand_matrix"):
+        if field == "outages":
+            yield "same outage schedule" if a == b else "changed outage schedule"
+        elif field in ("failure_law", "demand_matrix"):
             label = (
                 "failure law settings" if field == "failure_law" else "demand matrix"
             )
@@ -122,6 +128,30 @@ def _cases(cases):
         yield f"    {len(cases) - 3} more cases. Use --json for all cases and readings."
 
 
+def _highlights(answer):
+    metrics = answer["metrics"]
+    offered = metrics.get("healthy.offered")
+    if offered and offered["before"] != offered["after"]:
+        yield from _readings({"healthy.offered": offered})
+    first, second = (answer[side].get("verdict") for side in ("before", "after"))
+    if first != second:
+        yield f"verdict {first or 'unavailable'} → {second or 'unavailable'}"
+    yield from _readings({k: metrics[k] for k in _HIGHLIGHTS if k in metrics})
+    changes = [
+        (name, item)
+        for name, item in answer["lost_by_demand"].items()
+        if item["before"] != item["after"]
+    ]
+    changes.sort(key=lambda pair: _magnitude(pair[1]), reverse=True)
+    label = "mean loss" if answer["study"] else "healthy loss"
+    shown = changes if len(changes) <= 3 else changes[:1]
+    for name, item in shown:
+        (line,) = _readings({f"demand {name} {label}": item})
+        if len(changes) > len(shown):
+            line += f" · {len(changes) - len(shown)} more in --json"
+        yield line
+
+
 def _lines(report):
     for change in ("added", "removed"):
         for info in report[change]:
@@ -130,9 +160,12 @@ def _lines(report):
         first, second = group["before"], group["after"]
         yield f"{_source(first)} → {_source(second)}"
         count = len(group["pairs"])
-        yield f"{count} {'row' if count == 1 else 'rows'} compared"
-        if first["source"] != second["source"]:
-            yield "Source changed. See --json for source details."
+        changed = (
+            " · source changed (see --json)"
+            if first["source"] != second["source"]
+            else ""
+        )
+        yield f"{count} {'row' if count == 1 else 'rows'} compared{changed}"
         yield from _edits(group["changes"])
         for pair in group["pairs"]:
             left, right = pair["before"], pair["after"]
@@ -147,10 +180,7 @@ def _lines(report):
             for line in _readings(summary):
                 yield f"  {line}"
             for answer in pair["answers"]:
-                metrics = answer["metrics"]
-                for line in _readings(
-                    {k: metrics[k] for k in _HIGHLIGHTS if k in metrics}
-                ):
+                for line in _highlights(answer):
                     yield f"  {_title(answer)}  {line}"
             for warning in pair["warnings"]:
                 yield f"  Warning: {warning}"
@@ -181,7 +211,12 @@ def _lines(report):
                 for warning in answer["warnings"]:
                     yield f"    Warning: {warning}"
                 for line in _readings(
-                    {k: v for k, v in answer["metrics"].items() if k not in _HIGHLIGHTS}
+                    {
+                        k: v
+                        for k, v in answer["metrics"].items()
+                        if k not in _HIGHLIGHTS
+                        and not (k == "healthy.offered" and v["before"] != v["after"])
+                    }
                 ):
                     yield f"    {line}"
         coverage = {}

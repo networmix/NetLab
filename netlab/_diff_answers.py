@@ -8,7 +8,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from ._view_summary import _amount, _delivery, _total
+from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.model import _placement_availability
 from .results import Case, Run, TimeRun
@@ -49,15 +49,42 @@ def _case_key(case: Case | TimeRun) -> str:
 
 
 def _candidates(model, question, study):
-    """Distinguish a changed selection on fixed equipment from a new inventory."""
+    """Keep unselected elements too, so both sides can restrict to shared names."""
     from netlab_model import FailureEffects
 
-    choices = FailureEffects(model).choices(question, study, include_zero=True)
-    possible = sorted({_key(_cause(choice.cause)) for choice in choices})
-    inventory = [
-        sorted(table.addresses) for table in (model.nodes, model.links, model.physical)
-    ]
-    return dict(inventory=_digest(inventory), selected=_digest(possible))
+    tables = model.tables()
+    inventory = {
+        (section, address): set()
+        for section in ("nodes", "links", "physical")
+        for address in tables[section].addresses
+    }
+    for choice in FailureEffects(model).choices(question, study, include_zero=True):
+        name = tables[choice.section].addresses[choice.row]
+        inventory[choice.section, name].add(_key(_cause(choice.cause)))
+    return inventory
+
+
+def _outages(run: TimeRun):
+    """Use the resolved target, effect and exact interval, independent of set names."""
+    return sorted(
+        [
+            dict(
+                cause=_cause(event["cause"]["cause"]),
+                interval=json_value(event["cause"]["interval"]),
+            )
+            for event in run.events
+            if event["kind"] == "outage_start"
+        ],
+        key=_key,
+    )
+
+
+def _delivery(case: Case):
+    offered, delivered = case.offered, case.delivered
+    losses = {
+        name: rate.amount - delivered[name].amount for name, rate in offered.items()
+    }
+    return delivery_view(_total(offered), _total(delivered), case.rate_unit), losses
 
 
 def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> None:
@@ -71,6 +98,8 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
     details = item["details"]
     if cases[0].failure is None:
         details["demand_matrix"] = _offered_matrix(cases[0])
+        if view["name"] is None:
+            _, item["losses"] = _delivery(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
     healthy = metrics.get("healthy.delivered")
@@ -98,6 +127,7 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
         assert curve is not None
         for level in levels:
             metrics[f"BW@{level * 100:g}"] = json_value(curve._bw_at(level))
+    weighted = defaultdict(Fraction)
     total = delivered = lost = Fraction(0)
     for case in cases:
         if not case.weight:
@@ -105,7 +135,11 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
         key = _case_key(case)
         data = _weight(case, details["draws"])
         if case.failure is None:
-            data.update(_delivery(case))
+            values, losses = _delivery(case)
+            data.update(values)
+            data["losses"] = losses
+            for name, amount in losses.items():
+                weighted[name] += amount * case.weight
             delivered += _amount(data["delivered"]) * case.weight
             lost += _amount(data["lost"]) * case.weight
             total += case.weight
@@ -115,6 +149,7 @@ def _placement(item: Object, view: Object, cases, levels, costs) -> None:
             raise ValueError(f"Ambiguous failure cases in {case.question!r}: {key}")
         item["cases"][key] = data
     if total and view["complete"]:
+        item["losses"] = {name: amount / total for name, amount in weighted.items()}
         metrics["mean.delivered"] = _exact(delivered / total, cases[0].rate_unit)
         metrics["mean.lost"] = _exact(lost / total, cases[0].rate_unit)
 
@@ -210,8 +245,15 @@ def _question(
         key = (name, kind, study, _key(state or []))
         if key in result:
             raise ValueError(f"Ambiguous study for {name!r}: {study}")
+        inventory = {}
         if study and run.model is not None:
-            details["candidates"] = _candidates(run.model, name, study)
+            inventory = _candidates(run.model, name, study)
+            details["candidates"] = dict(
+                inventory=_digest(sorted(inventory)),
+                selected=_digest(
+                    sorted(c for values in inventory.values() for c in values)
+                ),
+            )
             details["failure_law"] = _settings(
                 run.model.failures,
                 study,
@@ -229,6 +271,7 @@ def _question(
             "metrics": {},
             "cases": {},
             "units": outcome.rate_unit,
+            "inventory": inventory,
         }
         result[key] = entry
         return entry
@@ -257,6 +300,7 @@ def _question(
                 seed=timed.seed,
                 draws=timed.iterations,
                 horizon=json_value(runs[0].horizon) if runs else None,
+                outages=_outages(runs[0]) if runs else [],
                 complete=bool(runs) and all(r.complete for r in runs),
             )
             entry["weights"] = _distribution(runs, timed.iterations)
@@ -336,10 +380,11 @@ def _incompatible(a: Object, b: Object) -> str | None:
         return "different time windows"
     if left.get("failure_law") != right.get("failure_law"):
         return "different failure laws"
-    if "candidates" in left and "candidates" in right:
-        old, new = left["candidates"], right["candidates"]
-        if old["inventory"] == new["inventory"] and old["selected"] != new["selected"]:
-            return "different failure selections"
+    if left.get("outages") != right.get("outages"):
+        return "different outage schedules"
+    old, new = a["inventory"], b["inventory"]
+    if any(old[key] != new[key] for key in old.keys() & new.keys()):
+        return "different failure selections"
     if left.get("grid") != right.get("grid"):
         return "different search grids"
     if left["goal"] != right["goal"]:
@@ -364,7 +409,7 @@ def _metrics(
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
-        if name in ("failure", "count"):
+        if name in ("failure", "count", "losses"):
             continue
         why = reason
         if incomplete and name.startswith(("worst.", "mean.", "BW@", "BAC")):
@@ -421,6 +466,17 @@ def _matches(left, right):
     for key in right:
         if key in added:
             yield key, key
+
+
+def _losses(left, right, a, b, reason):
+    def value(losses, name, row):
+        return _exact(losses[name], row["units"]) if name in losses else None
+
+    x, y = left.get("losses", {}), right.get("losses", {})
+    return {
+        name: reading(value(x, name, a), value(y, name, b), reason)
+        for name in sorted(x.keys() | y.keys())
+    }
 
 
 def compare_answers(before: Object, after: Object) -> list[Object]:
@@ -488,6 +544,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                     before_count=x.get("count"),
                     after_count=y.get("count"),
                     metrics=_metrics(x, y, reason, matrix_changed=matrix_changed),
+                    lost_by_demand=_losses(x, y, a, b, reason),
                 )
             )
         output.append(
@@ -502,6 +559,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 reason=reason,
                 metrics=metrics,
                 cases=cases,
+                lost_by_demand=_losses(a, b, a, b, reason),
                 warnings=warnings,
             )
         )

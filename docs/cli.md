@@ -320,8 +320,16 @@ recipe steps. The report identifies missing source information. An external
 file change appears by name and digest. A changed package or an unknown
 build limits attribution.
 
-The first lines show equipment changes, price, scale, mean and worst loss
-when available. Each answer lists up to three cases, ranked by absolute
+The first lines show equipment changes, price, scale, a changed healthy offer,
+mean and worst loss, verdict changes and the largest changes in loss by
+demand. A priority change can shift all the loss to a different demand while
+total delivery stays the same. For failure studies, demand losses are weighted
+means over cases. Without failures they describe the healthy network.
+
+A different set of eligible failures on equipment present in both runs or a
+different outage schedule prevents subtraction. New equipment alone can
+change the failure population. Check the warnings alongside the readings.
+Each answer lists up to three cases, ranked by absolute
 change in loss or flow and then in weight. Use `--json` for all cases.
 Sample weights are fractions of the draws in each run. A change in the
 observed frequencies alone cannot establish that the failure law changed.

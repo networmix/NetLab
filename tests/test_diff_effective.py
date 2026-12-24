@@ -312,3 +312,128 @@ def test_different_eligible_links_on_the_same_network(tmp_path):
     bac = answers["placed"]["metrics"]["BAC"]
     assert [bac[s]["exact"] for s in ("before", "after")] == ["1/1", "5/8"]
     assert bac["delta"] is None and "failure" in bac["reason"]
+
+
+def test_selection_on_shared_links_survives_inventory_changes(tmp_path):
+    a = _model()
+    a["network"]["links"]["cd"]["capacity"] = 14
+    b = deepcopy(a)
+    b["network"]["nodes"]["c"] = {}
+    b["failures"]["cut"]["links"] = "ab"
+    _, _, answers = _compare(tmp_path, a, b)
+    lost = answers["placed"]["metrics"]["worst.lost"]
+    assert [lost[s]["exact"] for s in ("before", "after")] == ["6/1", "2/1"]
+    assert lost["delta"] is None and "failure" in lost["reason"]
+
+
+@pytest.mark.parametrize("change", ["end", "second", "target"])
+def test_changed_outages_do_not_create_time_deltas(tmp_path, change):
+    pytest.importorskip("netlab_sim")
+    a = _model()
+    a["units"]["time"] = "s"
+    a["domains"]["net"]["spf_delay"] = 0
+    for node in a["network"]["nodes"].values():
+        node.update(
+            detection_time=0, fib_update_time=0, local_repair=False, switchover=False
+        )
+    a["failures"]["cut"] = {"links": "ab"}
+    a["questions"] = {
+        "timed": {
+            "type": "loss_over_time",
+            "demands": "d",
+            "horizon": 10,
+            "outages": [{"failures": "cut", "start": 1, "end": 3}],
+        }
+    }
+    b = deepcopy(a)
+    outages = b["questions"]["timed"]["outages"]
+    if change == "end":
+        outages[0]["end"] = 7
+    elif change == "second":
+        b["failures"]["cut2"] = {"links": "cd"}
+        outages.append({"failures": "cut2", "start": 4, "end": 6})
+    else:
+        b["failures"]["cut"]["links"] = "cd"
+    _, _, answers = _compare(tmp_path, a, b)
+    loss = answers["timed"]["metrics"]["mean.loss"]
+    assert loss["before"]["exact"] == "12/1"
+    assert (
+        loss["after"]["exact"]
+        == {"end": "36/1", "second": "24/1", "target": "12/1"}[change]
+    )
+    assert loss["delta"] is None and "outage" in loss["reason"]
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_priority_swap_names_the_losing_demand(tmp_path, bound):
+    from netlab._diff_text import diff_text
+
+    a = _model()
+    a["domains"]["net"]["forwarding"] = {
+        "routing": "centralized_te",
+        "admission": "controlled",
+    }
+    a["demands"]["d"].update(rate=10, priority=0)
+    a["demands"]["e"] = dict(a["demands"]["d"], rate=6, priority=1)
+    if bound:
+        a["questions"]["placed"]["max_loss"] = {"d": 0}
+    b = deepcopy(a)
+    b["demands"]["d"]["priority"], b["demands"]["e"]["priority"] = 1, 0
+    group, _, answers = _compare(tmp_path, a, b)
+    answer = answers["placed"]
+    for key in ("mean.lost", "worst.lost", "BAC", "BW@90"):
+        assert answer["metrics"][key]["delta"]["exact"] == "0/1"
+    assert answers["most"]["metrics"]["scale"]["delta"]["exact"] == "0/1"
+    text = diff_text(dict(groups=[group], added=[], removed=[])).split("Cases for")[0]
+    if bound:
+        assert "verdict held → violated" in text
+    assert "demand d" in text and "demand e" in text
+    for item in (answer, *answer["cases"]):
+        loss = item["lost_by_demand"]
+        assert loss["d"]["delta"]["exact"] == "6/1"
+        assert loss["e"]["delta"]["exact"] == "-6/1"
+
+
+def test_offer_change_precedes_loss_summary(tmp_path):
+    from netlab._diff_text import diff_text
+
+    a = _model()
+    b = deepcopy(a)
+    b["demands"]["d"]["rate"] = 19
+    group, _, _ = _compare(tmp_path, a, b)
+    text = diff_text(dict(groups=[group], added=[], removed=[]))
+    assert text.index("healthy.offered  16 Gb/s → 19 Gb/s") < text.index("mean.lost")
+
+
+@pytest.mark.parametrize("section", ["vars", "network"])
+def test_unrelated_edit_cannot_mask_an_unexplained_change(
+    tmp_path, monkeypatch, section
+):
+    from netlab import _diff
+
+    pair = _diff._pair
+
+    def obscure_edit(before, after):
+        after["document"] = deepcopy(before["document"])
+        if section == "vars":
+            after["document"]["vars"] = {"note": 1}
+        else:
+            after["document"]["network"]["nodes"]["a"]["attrs.note"] = 1
+        return pair(before, after)
+
+    monkeypatch.setattr(_diff, "_pair", obscure_edit)
+    a = _model()
+    b = deepcopy(a)
+    b["network"]["links"]["cd"]["capacity"] = 14
+    group, result, _ = _compare(tmp_path, a, b)
+    assert any(e["path"][0] == section for e in group["changes"])
+    assert "no source edit" in " ".join(result["warnings"])
+
+
+def test_numeric_spelling_does_not_make_another_edit_unexplained(tmp_path):
+    a = _model()
+    b = deepcopy(a)
+    b["network"]["links"]["cd"]["capacity"] = 10.0
+    b["demands"]["d"]["rate"] = 12
+    _, pair, _ = _compare(tmp_path, a, b)
+    assert "no source edit" not in " ".join(pair["warnings"])

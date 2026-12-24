@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from ._diff_answers import Object, _key, answers, compare_answers, reading
+from ._diff_answers import Object, _digest, _key, answers, compare_answers, reading
 from ._screen_cost import summarize_cost
 from ._screen_data import screen_record_identity, screen_source_fact
 from ._screen_study import check_screen_records
@@ -184,6 +184,7 @@ def _read_row(
     warnings = []
     if not model:
         warnings.append("Effective model unavailable.")
+    source_complete = bool(model)
     if record.get("build"):
         # The effective model includes generated wires and rules. Only the
         # submitted job records which fields were present before the first step.
@@ -193,10 +194,12 @@ def _read_row(
         if isinstance(start, dict):
             document = {key: _parameters(value) for key, value in start.items()}
         else:
+            source_complete = False
             warnings.append("Initial model unavailable. Its edits are not shown.")
         if isinstance(recipe, list) and recipe:
             document["recipe"] = _parameters(recipe)
         else:
+            source_complete = False
             warnings.append("Recipe steps unavailable. Their edits are not shown.")
     files = {
         f.get("written_path") or f["path"]: f["sha256"]
@@ -221,6 +224,9 @@ def _read_row(
         report=report,
         versions=versions,
         document=document,
+        # Check each projected source against its own saved evidence. Numeric
+        # spelling differences between runs are handled separately by _changes.
+        source_digest=_digest(document) if source_complete else None,
         view=model and model["view_digest"],
         equipment=equipment,
         rate_unit=rate_unit,
@@ -374,7 +380,10 @@ def _pair(a: Object, b: Object) -> Object:
     if (
         a["view"]
         and b["view"]
-        and not edits
+        and (
+            not edits
+            or any(row["source_digest"] != _digest(row["document"]) for row in (a, b))
+        )
         and (
             a["view"] != b["view"]
             or a["answers"] != b["answers"]
@@ -382,7 +391,7 @@ def _pair(a: Object, b: Object) -> Object:
         )
     ):
         warnings.append(
-            "Effective model or answers changed, but no source edit was identified."
+            "Effective model or answers changed. At least one change has no source edit identified."
         )
     if a["view"] and b["view"]:
         edits.extend(_changes(a["versions"], b["versions"], ("versions",)))
