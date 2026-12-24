@@ -48,6 +48,10 @@
 
 ### Changed
 
+- Maintenance gates reuse a check when a task repeats the same action under
+  the same conditions, for example a soft drain before and after a shutdown.
+  A wait still reports the instant of the blocking state in the current forecast.
+
 - **Maintenance gates look ahead**. A gate asks its questions on each state from
   the start of the task to its return, and a blocking check has the instant `at`
   of the state. Plans write `phases` and a list of names in `gate`. The fields

@@ -204,6 +204,62 @@ def test_gate_includes_an_outage_before_any_task():
     assert study.value("lost", 0) == 0
 
 
+@pytest.mark.parametrize("refused", [False, True])
+def test_gate_reuses_a_task_action_at_the_new_instant(monkeypatch, refused):
+    from netlab_sim.frontend import GateRequest
+
+    from netlab.simulation import _make_gate
+
+    doc = yaml.safe_load(UPGRADE.read_text())
+    doc["domains"]["net"]["drain"]["soft"] = {"metric": 100}
+    doc["maintenance"]["upgrade"].update(
+        select={"nodes": "B"},
+        phases=[
+            {"drain": "soft"},
+            {"after": 20, "effect": "down"},
+            {"after": 50, "drain": "soft"},
+        ],
+    )
+    # With C-D cut, an extra cut on E can leave B as the only path.
+    # B carries 10 of 12 on a soft drain and none while down.
+    doc["demands"]["gold"]["rate"] = 12
+    doc["questions"]["timed"]["outages"] = [{"failures": "cd", "start": 0, "end": 60}]
+    if refused:
+        doc["questions"]["operating"]["questions"]["one-more"]["forwarding"] = {
+            "table": "missing"
+        }
+    model = nm.build_model(doc)
+    time = nm.ask(model, "timed").time
+    (plan,) = time.maintenance
+    (task,) = plan.tasks
+    resolver = nm.TimeCaseResolver(model)
+    asked = []
+    ask = nm.ask
+
+    def counted(*args, **kwargs):
+        asked.append(kwargs["base"])
+        return ask(*args, **kwargs)
+
+    monkeypatch.setattr(nm, "ask", counted)
+    gate = _make_gate(model, answers={}, results=None, workers=1)
+
+    def check(index):
+        case = resolver.resolve(time.outages, tasks=((task, index),))
+        at = Fraction(task.phases[index].after)
+        (result,) = gate(GateRequest(plan.gate, at, case, (), task, ((at, case),)))
+        assert result["at"] == at
+        return result
+
+    first, down, last = map(check, range(3))
+    assert last == {**first, "at": 50}
+    if refused:
+        assert first["kind"] == "gate_refused"
+    else:
+        assert max(v["value"] for v in first["violations"]) == 2
+        assert max(v["value"] for v in down["violations"]) == 12
+    assert len(asked) == 2
+
+
 def test_gate_asks_about_the_later_phases_of_a_task():
     # Only B leads to D until C-D is repaired at 30. A soft drain keeps B in use,
     # and the hard one 20 later would lose all 8. So B may start at 30.

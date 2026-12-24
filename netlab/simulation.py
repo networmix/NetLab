@@ -40,14 +40,19 @@ if TYPE_CHECKING:
 
 
 def _state_key(case: EffectiveTimeCase) -> tuple:
-    """What decides a state: its faults, and the phase of each task and reaction.
+    """Keep the faults, task actions and reaction phases of a forecast state.
 
     Equal consequences are not enough. A cut rail can leave every link up and
-    still decide what the next cut takes down.
+    still decide what the next cut takes down. For a task, Model adds its
+    target to the failures when down and applies its drain otherwise. The
+    phase start only sets the forecast instant, supplied on each cache hit.
     """
     return (
         tuple((fault.causes, fault.expand_groups) for fault in case.causes),
-        tuple((task.identity, phase) for task, phase in case.tasks),
+        tuple(
+            (task.cause, task.phases[phase].down, task.phases[phase].drain)
+            for task, phase in case.tasks
+        ),
         tuple((group.identity, phase) for group, phase in case.reactions),
     )
 
