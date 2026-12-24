@@ -32,6 +32,10 @@
   can include rows retained from an earlier version of its source.
 - **Loss that was not recorded**. A time run whose load series says `"loss": null`
   opens with its places of loss unknown. Before, reading them raised a `TypeError`.
+- **Scale over several seeds**. Study gives the median of the seeds, as for
+  delivery, and says so. Before, it gave their mean without a word, which can
+  be a scale that no row reaches. Path stretch and loss now say that their mean is
+  over the draws of all seeds together.
 - **Cases in several browser tabs**. A case waits for its turn when another tab is
   opening one. Before, the second tab showed an error.
 

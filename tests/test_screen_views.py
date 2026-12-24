@@ -99,6 +99,55 @@ def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
         assert "bottleneck" not in case(*other, map=False)
 
 
+@pytest.mark.parametrize(
+    ("capacities", "fails", "scale", "note"),
+    [
+        # Their mean, 1.7, is a scale that no row reaches.
+        ([15, 16, 20], False, "8/5", "median of seeds"),
+        ([16, 18, 24], True, "9/10", "mean, median of seeds"),
+        ([16], True, "4/5", "mean of draws"),
+        ([15], False, "3/2", "Largest feasible demand multiplier"),
+    ],
+)
+def test_the_scale_of_a_variant_says_what_it_is_of_its_seeds(
+    tmp_path, capacities, fails, scale, note
+):
+    jobs = []
+    for seed, capacity in enumerate(capacities):
+        document = yaml.safe_load(STATIC)
+        document.pop("study")
+        network = document["network"]
+        network["links"] = {
+            name: {"ends": ["A", "B"], "capacity": capacity // (2 if fails else 1)}
+            for name in (("ab", "ab2") if fails else ("ab",))
+        }
+        document["failures"] = {"half": {"links": "*", "any": 1}}
+        document["questions"] = {
+            "most": {"type": "max_scale", "demands": "d", "resolution": 0.1}
+            | ({"failures": ["half"]} if fails else {})
+        }
+        source = tmp_path / f"{seed}.yaml"
+        source.write_text(yaml.safe_dump(document))
+        jobs.append(
+            ModelJob(
+                f"row-{seed}",
+                source,
+                tmp_path / f"{seed}.run.json",
+                workers=1,
+                coordinates={"design": "one", "seed": seed},
+            )
+        )
+    run_jobs(tuple(jobs))
+    study = ScreenStudy.from_runs(
+        [read_run(job.output) for job in jobs], report={"axis": "design"}
+    )
+    answer = study_view(study, selection={"question": "most"})
+    (variant,) = answer["variants"]
+    (metric,) = (item for item in answer["metrics"] if item["key"] == "scale")
+    assert variant["values"]["scale"]["value"]["exact"] == scale
+    assert metric["note"] == note
+
+
 def test_source_and_exact_table_links_survive_summary_transport(checked):
     source, run, study, selection = checked
     (row,) = study.rows
