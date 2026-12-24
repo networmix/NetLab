@@ -155,9 +155,9 @@ def test_two_equal_starts_name_the_members_in_dispute():
 
 def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     # S[3] drops traffic from 100 on. One more failure then leaves 10 for 18 beside
-    # a drained S[1], so S[1] returns before it goes down at 300. Nobody else may
-    # start: work on S[3] would end by giving traffic back to a spine that drops it.
-    # Lost: 6 of 18 on [100, 300), then 4, the share of S[3] in 5 + 5 + 4 + 4.
+    # a drained S[1], so S[1] returns before it goes down at 300. S[3] may start:
+    # its drain takes traffic off the spine that drops it, and its end changes
+    # nothing against a run without it. Lost: 6 of 18 on [100, 300).
     model = yaml.safe_load(ROLLOUT.read_text())
     del model["health"]
     model["questions"]["nights"].update(
@@ -165,13 +165,15 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     )
     (run,) = _run(model, "nights").time_studies[0].runs
     assert run.health is None
-    assert run.lost.amount == 6 * 200 + 4 * 1200
-    first = run.tasks[0]
-    assert _spans(first.phases) == [(0, 300)]
-    assert _waits(first) == [(300, 1500, "gate")]
-    assert {task.status for task in run.tasks} == {"not_started"}
+    assert run.lost.amount == 6 * 200
+    first, _, third, _ = run.tasks
+    assert (first.status, _spans(first.phases)) == ("not_started", [(0, 300)])
+    # The gate at 300, and then the limit of one spine at a time.
+    assert [wait[::2] for wait in _waits(first)] == [(300, "gate"), (600, "limits")]
+    assert _spans(third.phases) == [(300, 600), (600, 1380), (1380, 1500)]
     (plan,) = run.plans
-    assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (0, 4, 0, None)
+    assert (plan.done, plan.not_started, plan.not_finished) == (1, 3, 0)
+    assert plan.end.amount == 1500
 
 
 def test_work_that_ends_with_the_coverage_is_done():
