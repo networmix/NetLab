@@ -86,8 +86,7 @@ The UI tests use real ports. Each test process has a private terminal, even
 when the command runs in the background. After the installs without and with
 Sim, the wheel job runs `twine check --strict` on both archives.
 Chromium runs the repository smoke scenario on 3.12 as in CI. The command
-does not run the Linux CI environment or the separate Chromium scenario
-`port3.py`.
+does not run the Linux CI environment.
 The final table gives source commits, installed versions, elapsed seconds
 and the result of each check. `INDEX` describes the source of a dependency.
 A skipped test, a missing result, a failed check or an interruption makes

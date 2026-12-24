@@ -206,7 +206,7 @@ def test_verdict_names_the_checked_sources_and_failures(
     summary = output.splitlines()[-1]
     assert "2 uncommitted paths ignored" in output
     assert "each-test-once" in output
-    assert "Linux" in output and "port3.py" in output
+    assert "Linux" in output
     if scenario == "release":
         assert summary.startswith("PASSED") and "release check" in summary
     else:
