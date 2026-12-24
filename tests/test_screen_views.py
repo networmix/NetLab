@@ -148,6 +148,49 @@ def test_the_scale_of_a_variant_says_what_it_is_of_its_seeds(
     assert metric["note"] == note
 
 
+@pytest.mark.parametrize(
+    ("capacities", "note"), [([15, 16, 20], "median of seeds"), ([15], "")]
+)
+def test_the_healthy_scale_beside_another_question_says_it_pools_seeds(
+    tmp_path, capacities, note
+):
+    document = yaml.safe_load(STATIC)
+    del document["failures"]
+    document["network"]["links"] = {"ab": {"ends": ["A", "B"], "capacity": "$cap"}}
+    document["questions"] = {
+        "placed": {"type": "placement", "demands": "d"},
+        "most": {"type": "max_scale", "demands": "d", "resolution": 0.1},
+    }
+    document["study"] = {
+        "vars": {
+            "seed": {
+                f"s{i}": {"cap": capacity} for i, capacity in enumerate(capacities)
+            },
+            "design": {"one": {"size": 1}, "two": {"size": 2}},
+        },
+        "metrics": ["alpha_star"],
+        "baseline": {"design": "one"},
+    }
+    document["physical"] = {"x": {"attrs.size": "$size"}}
+    source = tmp_path / "scales.yaml"
+    source.write_text(yaml.safe_dump(document))
+    file = read_study_file(source, output_dir=tmp_path)
+    jobs = tuple(file.jobs)
+    run_jobs(jobs)
+    study = ScreenStudy.from_runs(
+        [read_run(job.output) for job in jobs],
+        report=file.report_for(file.preview(jobs[0])),
+    )
+    # The scale comes from the plan, so it also stands where the question has no case.
+    for selection in ({"question": "placed"}, {"question": "most", "study": "none"}):
+        answer = study_view(study, selection=selection)
+        (metric,) = (item for item in answer["metrics"] if item["key"] == "alpha_star")
+        assert (metric["label"], metric["note"]) == ("Scale α*", note)
+        for variant in answer["variants"]:
+            value = variant["values"]["alpha_star"]["value"]["exact"]
+            assert value == ("8/5" if note else "3/2")
+
+
 def test_source_and_exact_table_links_survive_summary_transport(checked):
     source, run, study, selection = checked
     (row,) = study.rows

@@ -46,6 +46,8 @@
   delivery, and says so. Before, it gave their mean without a word, which can
   be a scale that no row reaches. Path stretch and loss now say that their mean is
   over the draws of all seeds together.
+- **Column `Scale α*` in Study**. It was `α*`, and says that it is the median of
+  seeds also when the chosen question has no case to show.
 
 ## [0.10.1] - 2026-12-24
 

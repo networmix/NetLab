@@ -1585,14 +1585,21 @@ def study_view(
     apply_value_ratios(study, variants, axis, readings)
     load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
+        # Read from the plan, it does not depend on the cases of the question.
+        scaled = defaultdict(set)
+        for name, _, _, variant, seed in selected_rows:
+            if seed is not None and "alpha_star" in readings.get(name, {}):
+                scaled[_key(variant)].add(_key(seed))
         metrics.append(
             dict(
                 key="alpha_star",
-                label="α*",
+                label="Scale α*",
                 unit=None,
                 distribution=None,
                 display="ratio",
-                note="median of seeds" if pooled else "",
+                note="median of seeds"
+                if any(len(seeds) > 1 for seeds in scaled.values())
+                else "",
             )
         )
     return dict(

@@ -213,6 +213,10 @@ which is not what stops the network. [What holds the maximum
 scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
 with no failure** opens the case of that row.
 
+If the metrics of the study include `alpha_star`, the column **Scale α\*** gives
+the same scale for each variant, whichever question is shown. Over several seeds
+it is their median.
+
 **Offered load** beside **Delivered under failures** is what each variant offers
 with no failure, and what it delivers if some of that is lost. Shares of
 different loads answer different questions, so the column then says `at different
