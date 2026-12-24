@@ -7,12 +7,13 @@ import { createDrawing } from "../../netlab_ui/static/network-drawing.js";
 import { corridorsOf } from "../../netlab_ui/static/network-layout.js";
 
 const quantity = (value, unit = "Gb/s") => ({ exact: `${value}/1`, approx: value, unit });
-const west = { id: "w", places: ["Denver", "Boise"], place_count: 2, direction: "out", capacity: quantity(57600), load: quantity(57477), needed: quantity(57477), needed_next: quantity(57868), limit: quantity(1.47, null),
-  corridors: [{ ends: ["Denver", "Omaha"], capacity: quantity(51200), load: quantity(51200) },
-    { ends: ["Boise", "Fargo"], capacity: quantity(6400), load: quantity(6277) }], corridor_count: 2 };
+const node = id => ({ kind: "node", id }), refs = (...names) => names.map(node);
+const west = { id: "w", places: ["Denver", "Boise"], refs: refs("Denver", "Boise"), place_count: 2, direction: "out", capacity: quantity(57600), load: quantity(57477), needed: quantity(57477), needed_next: quantity(57868), limit: quantity(1.47, null),
+  corridors: [{ ends: ["Denver", "Omaha"], refs: refs("Denver", "Omaha"), capacity: quantity(51200), load: quantity(51200) },
+    { ends: ["Boise", "Fargo"], refs: refs("Boise", "Fargo"), capacity: quantity(6400), load: quantity(6277) }], corridor_count: 2 };
 const held = { status: "established", reason: null, scale: quantity(1.47, null), next_scale: quantity(1.48, null), boundary: west,
   text: ["bottleneck: Denver and 1 more place, out, 2 corridors", "57600 Gb/s of capacity, 57868 needed at 1.48"] };
-const open = { status: "not_established", reason: null, scale: quantity(1.81, null), boundary: { ...west, id: "b", places: ["Boston"], place_count: 1, needed: quantity(54300), load: quantity(57409), limit: quantity(1.92, null) },
+const open = { status: "not_established", reason: null, scale: quantity(1.81, null), boundary: { ...west, id: "b", places: ["Boston"], refs: refs("Boston"), place_count: 1, needed: quantity(54300), load: quantity(57409), limit: quantity(1.92, null) },
   text: ["bottleneck not established", "nearest: Boston, out: 57600 Gb/s of capacity allow 1.92", "at 1.81: 54300 must cross, 57409.4 cross"] };
 const nowhere = { status: "not_established", reason: "one-place", scale: quantity(2, null), boundary: null,
   text: ["bottleneck not established: the network stands in one place"] };
@@ -97,7 +98,7 @@ test("a study without a maximum scale has no block, and one row needs no table o
 });
 
 test("the side and the corridors of a boundary stand at their marks", () => {
-  const view = { cities: [{ label: "Denver", name: "metro-denver" }, { label: "Omaha", name: "metro-omaha" }],
+  const view = { cities: [{ label: "Denver", site: node("Denver") }, { label: "Omaha", site: node("Omaha") }],
     sites: [["d1", 0], ["d2", 0], ["o", 1], ["Boise", null]].map(([name, city]) => ({ name, city, ref: { kind: "node", id: name } })),
     lines: [{ ends: [1, 2], routes: [4, 7] }, { ends: [0, 2], routes: [7] }, { ends: [0, 1], routes: [1] }, { ends: [3, 2], routes: [9] }] };
   const marks = [{ sites: [0, 1] }, { sites: [2] }, { sites: [3] }];
@@ -108,11 +109,8 @@ test("the side and the corridors of a boundary stand at their marks", () => {
   assert.deepEqual(found.corridors.map(({ from, to }) => [from, to]), [[denver, omaha]]);
   assert.deepEqual(found.corridors[0].routes, [4, 7]);
   assert.deepEqual(corridorsOf(view, { ...west, direction: "in" }, marks).corridors.map(({ from, to }) => [from, to]), [[omaha, denver]]);
-  const side = places => corridorsOf(view, { ...west, places }, marks).inside;
-  assert.deepEqual(side(["metro-denver", "Boise (node)"]), [denver, boise]);
-  assert.deepEqual(side(["metro-denver (physical)", "Boise"]), [denver, boise]);
   // A part of the side would read as the whole one.
-  assert.deepEqual(side(["Denver", "Fargo"]), []);
+  assert.deepEqual(corridorsOf(view, { ...west, refs: refs("Denver", "Fargo") }, marks).inside, []);
   assert.deepEqual(corridorsOf(view, { ...west, place_count: 70 }, marks).inside, []);
 });
 
@@ -140,7 +138,7 @@ test("on a map the edge follows the routes of the corridor and the amount stands
   const drawing = createDrawing({ onPick() {}, onOpen() {} });
   const canvas = drawing.root.querySelector("svg");
   Object.assign(canvas, { clientWidth: 800, clientHeight: 500 });
-  const city = (label, x, y) => ({ name: label, label, x, y, text: [], delivery: null });
+  const city = (label, x, y) => ({ name: label, label, site: node(label), x, y, text: [], delivery: null });
   const site = (name, at) => ({ name, ref: { kind: "node", id: name }, city: at, state: "up", text: [], source: "stated" });
   const route = (...line) => ({ paths: [line], links: 1, capacity: 10, source: "stated" });
   const line = (a, b, ...routes) => ({ ends: [a, b], state: "up", capacity: null, text: [], routes });
@@ -167,12 +165,12 @@ test("an amount never stands where another corridor runs", () => {
   const names = ["Boston", "York", "Erie"];
   const place = [[700, 250], [500, 250], [100, 250]];
   const path = (...line) => ({ paths: [line], links: 1, capacity: 10, source: "stated" });
-  const view = { text: [], unit: "Gb/s", cities: names.map((label, i) => ({ name: label, label, x: place[i][0], y: place[i][1], text: [], delivery: null })),
+  const view = { text: [], unit: "Gb/s", cities: names.map((label, i) => ({ name: label, label, site: node(label), x: place[i][0], y: place[i][1], text: [], delivery: null })),
     sites: names.map((name, city) => ({ name, ref: { kind: "node", id: name }, city, state: "up", text: [], source: "stated" })), routes: [], breaks: [], insets: [], losses: null, demand: null,
     lines: [[0, 1, 0], [0, 2, 1]].map(([a, b, route]) => ({ ends: [a, b], state: "up", capacity: null, text: [], routes: [route] })),
     map: { layout: "map", extent: [0, 0, 800, 500], outline: null, routes: [path(700, 250, 500, 250), path(700, 250, 500, 250, 100, 250)] } };
-  const boundary = { places: ["Boston"], place_count: 1, direction: "out", capacity: quantity(30), load: quantity(30), corridor_count: 2,
-    corridors: [{ ends: ["Boston", "York"], capacity: quantity(10), load: quantity(10) }, { ends: ["Boston", "Erie"], capacity: quantity(20), load: quantity(20) }] };
+  const boundary = { places: ["Boston"], refs: refs("Boston"), place_count: 1, direction: "out", capacity: quantity(30), load: quantity(30), corridor_count: 2,
+    corridors: [{ ends: ["Boston", "York"], refs: refs("Boston", "York"), capacity: quantity(10), load: quantity(10) }, { ends: ["Boston", "Erie"], refs: refs("Boston", "Erie"), capacity: quantity(20), load: quantity(20) }] };
   drawing.show(view, { boundary: { ...boundary, lines: [] } }, true);
   const at = new Map(canvas.querySelectorAll(".net-amount").map(item => [item.textContent, Number(item.getAttribute("x"))]));
   // The road to York is a part of the road to Erie: its amount stands at York, the other one past York.

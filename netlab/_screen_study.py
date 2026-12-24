@@ -1275,8 +1275,11 @@ def study_view(
     metadata = {}
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
-    for _, row, coordinates, variant, _ in selected_rows:
+    seeds: dict[str, set[str]] = defaultdict(set)
+    for _, row, coordinates, variant, seed in selected_rows:
         key = _key(variant)
+        if seed is not None:
+            seeds[key].add(_key(seed))
         variants.setdefault(
             key,
             dict(
@@ -1395,6 +1398,11 @@ def study_view(
                 ]
                 if known:
                     values[name]["value"] = _quantity(median(known))
+                    if name == "scale" and len(seeds[key]) > 1:
+                        # A seed without a feasible scale has no part in the median.
+                        values[name]["seeds"] = dict(
+                            used=len(known), total=len(seeds[key])
+                        )
             if "delivery" in values:
                 values["area"] = values.pop("delivery")
             variant["within"].append(
@@ -1590,6 +1598,11 @@ def study_view(
         for name, _, _, variant, seed in selected_rows:
             if seed is not None and "alpha_star" in readings.get(name, {}):
                 scaled[_key(variant)].add(_key(seed))
+        for key, used in scaled.items():
+            if len(seeds[key]) > 1:
+                variants[key]["values"]["alpha_star"]["seeds"] = dict(
+                    used=len(used), total=len(seeds[key])
+                )
         metrics.append(
             dict(
                 key="alpha_star",
@@ -1598,7 +1611,7 @@ def study_view(
                 distribution=None,
                 display="ratio",
                 note="median of seeds"
-                if any(len(seeds) > 1 for seeds in scaled.values())
+                if any(len(used) > 1 for used in scaled.values())
                 else "",
             )
         )

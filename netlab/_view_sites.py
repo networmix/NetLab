@@ -136,10 +136,6 @@ def city_site(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> 
     return sites[0]
 
 
-def city_name(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> str:
-    return city_site(sites, places)[1]
-
-
 class Received:
     """What one case offered to each receiver and delivered there, each flow once.
 
@@ -230,10 +226,13 @@ class SiteMap:
             for key in keys
         }
         self._map = NetworkMap(geography, wires, stands, self._nodes, graph)
-        names = [city_name(sites, self._place) for sites in self._cities]
+        named = [city_site(sites, self._place) for sites in self._cities]
+        names = [address for _, address in named]
+        # A name can be that of another place too: the site tells them apart.
         self._city_views = [
-            {"name": name, "label": label, "x": x, "y": y}
-            for name, label, (x, y) in zip(
+            {"name": name, "label": label, "site": ref_json(site), "x": x, "y": y}
+            for site, name, label, (x, y) in zip(
+                named,
                 names,
                 labels(names),
                 self._map.plane.project(stands).round(3).tolist(),

@@ -15,8 +15,8 @@ from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab._bottleneck import _places, bottleneck
 from netlab._map import labels
 from netlab._offers import compare_offers, load_ranges
-from netlab._view_graph import Graph
-from netlab._view_sites import SiteMap, city_name
+from netlab._view_graph import Graph, ref_json
+from netlab._view_sites import SiteMap, city_site
 from netlab._view_summary import _load_rows, boundary_name, load_text
 from netlab.results import Quantity
 from netlab.topology import topology
@@ -410,7 +410,7 @@ def test_places_are_those_of_the_map(change):
         for item in document["physical"].values():
             item.pop("attrs")
     model = nm.build_model(nm.read_document(yaml.safe_dump(document), name="m.yaml"))
-    places, _, names = _places(model)
+    places, standing, names = _places(model)
     groups = defaultdict(set)
     for row, place in places.items():
         groups[place].add(model.nodes.addresses[row])
@@ -419,9 +419,13 @@ def test_places_are_those_of_the_map(change):
     for site, nodes in sites._nodes.items():
         cities[sites._city.get(site, site)].update(nodes)
     assert sorted(map(sorted, groups.values())) == sorted(map(sorted, cities.values()))
-    shown = labels([city_name(group, sites._place) for group in sites._cities])
+    shown = labels([city_site(group, sites._place)[1] for group in sites._cities])
     assert names[: len(shown)] == shown
     assert len(names) == len(groups)
+    # The map and the boundary know a city by one site.
+    assert [ref_json(site) for site in standing[: len(shown)]] == [
+        city["site"] for city in getattr(sites, "_city_views", ())
+    ]
 
 
 def test_places_with_one_address_stay_apart():
