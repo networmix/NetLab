@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import Distribution, PackageNotFoundError, distribution
+from importlib.util import find_spec
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -158,12 +160,20 @@ def _make_controller(
 
 def _release(version: str) -> tuple[int, ...]:
     """The numbers of a version. A build made before a release counts as the release."""
-    found = re.match(r"\d+(\.\d+)*", version)
-    assert found is not None, version
-    numbers = [int(number) for number in found[0].split(".")]
-    while numbers and not numbers[-1]:
-        numbers.pop()
-    return tuple(numbers)
+    return tuple(map(int, re.findall(r"\d+", version)[:3]))
+
+
+def _pip_installed(module: str) -> Distribution | None:
+    """The wheel that Python loads a package from, None for a source tree."""
+    try:
+        wheel = distribution(module.replace("_", "-"))
+    except PackageNotFoundError:
+        return None
+    spec = find_spec(module)
+    file = Path(str(wheel.locate_file(f"{module}/__init__.py")))
+    if wheel.read_text("RECORD") is None or spec is None or spec.origin is None:
+        return None
+    return wheel if Path(spec.origin).resolve() == file.resolve() else None
 
 
 def _sim_mismatch() -> tuple[str, str] | None:
@@ -173,18 +183,16 @@ def _sim_mismatch() -> tuple[str, str] | None:
     alone, and `pip check` does not report it. The bounds are those of the `sim`
     extra in the metadata of the installed NetLab.
     """
-    try:
-        requirements = distribution("netlab").requires or ()
-        installed = distribution("netlab-sim").version
-    except PackageNotFoundError:
-        # An absent Sim is refused at its import. A bare source tree has no bounds.
+    netlab, sim = _pip_installed("netlab"), _pip_installed("netlab_sim")
+    if netlab is None or sim is None:
         return None
-    (needed,) = (entry for entry in requirements if entry.startswith("netlab-sim"))
-    bounds = dict(re.findall(r"(>=|<)([\d.]+)", needed))
-    low, high = bounds[">="], bounds["<"]
-    if _release(low) <= _release(installed) < _release(high):
-        return None
-    return f">={low},<{high}", installed
+    for needed in netlab.requires or ():
+        if needed.startswith("netlab-sim"):
+            bounds = dict(re.findall(r"(>=|<)([\d.]+)", needed))
+            low, high = bounds[">="], bounds["<"]
+            if not _release(low) <= _release(sim.version) < _release(high):
+                return f">={low},<{high}", sim.version
+    return None
 
 
 def run(

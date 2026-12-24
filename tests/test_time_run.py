@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from fractions import Fraction
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 
 import netlab_model as nm
@@ -210,43 +211,35 @@ def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
     )
 
 
-def _install(directory, name, version, *requires):
-    info = directory / f"{name}-{version}.dist-info"
+def _install(site, module, version, *requires, files=True, record=True):
+    """Lay out what pip leaves of a wheel, with a link to the package under test."""
+    info = site / f"{module}-{version}.dist-info"
     info.mkdir()
+    name = module.replace("_", "-")
     lines = ["Metadata-Version: 2.4", f"Name: {name}", f"Version: {version}"]
     lines += [f"Requires-Dist: {requirement}" for requirement in requires]
     (info / "METADATA").write_text("\n".join(lines) + "\n")
+    if record:
+        (info / "RECORD").write_text(f"{module}/__init__.py,,\n")
+    if files:
+        (site / module).symlink_to(Path(import_module(module).__file__).parent)
 
 
-@pytest.mark.parametrize(
-    ("version", "accepted"),
-    [
-        ("0.6.9", False),
-        ("0.7.1", False),
-        ("0.7.2", True),
-        ("0.7.2.dev3", True),  # A build made before the release it leads to.
-        ("0.7.10", True),
-        ("0.8", False),
-        ("0.8.0", False),
-        ("0.10.0", False),
-    ],
-)
-def test_a_time_question_checks_the_version_of_sim(
-    monkeypatch, tmp_path, sim, version, accepted
+NEEDED_SIM = 'netlab-sim[model]<0.8,>=0.7.2; extra == "sim"'
+
+
+@pytest.mark.parametrize("version", ["0.6.9", "0.7.1", "0.8", "0.8.0", "0.10.0"])
+def test_a_time_question_refuses_a_sim_of_another_version(
+    monkeypatch, tmp_path, sim, version
 ):
-    needed = 'netlab-sim[model]<0.8,>=0.7.2; extra == "sim"'
-    _install(tmp_path, "netlab", "0.99.0", "numpy>=1.24", needed)
+    _install(tmp_path, "netlab", "0.99.0", "numpy>=1.24", NEEDED_SIM)
     _install(tmp_path, "netlab_sim", version)
     monkeypatch.syspath_prepend(tmp_path)
+    # An old Sim can fail while it is imported, before it says anything.
+    monkeypatch.setitem(sys.modules, "netlab_sim.frontend", None)
     model = nm.read_model(Path(__file__).parent / "data/models/timed_outage.yaml")
     assert run(model, names="static", workers=1).status == "completed"
-    if not accepted:
-        # An old Sim can fail while it is imported, before it says anything.
-        monkeypatch.setitem(sys.modules, "netlab_sim.frontend", None)
     record = run(model, names="timed", workers=1)
-    if accepted:
-        assert record["timed"].status == "answered"
-        return
     assert record.status == "refused"
     (issue,) = record.issues
     assert (issue["rule"], issue["elements"]) == ("sim-version", ["timed"])
@@ -256,6 +249,30 @@ def test_a_time_question_checks_the_version_of_sim(
     )
     (place,) = issue["places"]
     assert place["key_path"] == ["questions", "timed", "type"]
+
+
+@pytest.mark.parametrize(
+    ("version", "requires", "netlab_layout", "sim_layout"),
+    [
+        ("0.7.2", NEEDED_SIM, {}, {}),
+        ("0.7.2.dev3", NEEDED_SIM, {}, {}),  # A build before the release it leads to.
+        ("0.7.10", NEEDED_SIM, {}, {}),
+        # The metadata is not that of the code that runs, as with a source tree.
+        ("0.6.9", NEEDED_SIM, {"files": False}, {}),
+        ("0.6.9", NEEDED_SIM, {}, {"files": False}),
+        ("0.6.9", NEEDED_SIM, {}, {"record": False}),
+        ("0.6.9", "numpy>=1.24", {}, {}),
+    ],
+)
+def test_a_time_question_runs_with_a_fitting_or_unknown_version_of_sim(
+    monkeypatch, tmp_path, sim, version, requires, netlab_layout, sim_layout
+):
+    _install(tmp_path, "netlab", "0.99.0", requires, **netlab_layout)
+    _install(tmp_path, "netlab_sim", version, **sim_layout)
+    monkeypatch.syspath_prepend(tmp_path)
+    model = nm.read_model(Path(__file__).parent / "data/models/timed_outage.yaml")
+    record = run(model, names="timed", workers=1)
+    assert record["timed"].status == "answered"
 
 
 def test_the_bounds_of_sim_have_the_form_that_a_run_reads():
