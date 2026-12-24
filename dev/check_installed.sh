@@ -62,15 +62,26 @@ tests_python="$tests_python/bin/python"
 wheel=("$packages/dist"/netlab-*.whl)
 
 case "$2" in
-  packages)
+  packages|local-packages)
     rm -rf "$packages"
     new_environment "$work/netlab-build"
     python="$work/netlab-build/bin/python"
     "$python" -m pip install build
     "$python" -m build --outdir "$packages/dist" .
     wheel=("$packages/dist"/netlab-*.whl)
-    "$python" -m pip wheel --wheel-dir "$packages/wheels" \
-      -r dev/requirements-ci.txt "${wheel[0]}[dev,sim]"
+    requirements=("${wheel[0]}[dev,sim]")
+    if [ "$2" = local-packages ]; then
+      # dev/accept.py supplies only the selected source archives. Resolve the
+      # remaining dependencies from the index within the project's bounds.
+      test -f "$work/sources.txt"
+      if [ -s "$work/sources.txt" ]; then
+        "$python" -m pip wheel --no-deps --wheel-dir "$packages/local" -r "$work/sources.txt"
+        requirements+=("$packages/local"/*.whl)
+      fi
+    else
+      requirements+=(-r dev/requirements-ci.txt)
+    fi
+    "$python" -m pip wheel --wheel-dir "$packages/wheels" "${requirements[@]}"
     ;;
   environment)
     new_environment "${tests_python%/bin/python}"
@@ -152,3 +163,4 @@ PY
     exit 2
     ;;
 esac
+echo "Finished installed check: $2"

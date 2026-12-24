@@ -4,6 +4,9 @@
 
 ### Added
 
+- [Local acceptance](docs/development.md#check-a-commit-before-merging).
+  `python3.13 -I dev/accept.py WORK` runs the CI checks against published
+  dependencies or selected local commits and reports any missing checks.
 - **Weights of the causes of a case**. `Case.cause_weights` gives each set of
   causes that happened together with its exact weight, so a script can split the
   loss by kind of failure. It is `None` if the answer does not record them. The

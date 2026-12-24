@@ -40,6 +40,42 @@ and [metric verification guide](../dev/METRICS_VERIFICATION.md).
 To set up pre-commit hooks, run `python -m pre_commit install --install-hooks`.
 In Superset, the Run button executes `make check-ci`.
 
+## Check a commit before merging
+
+Run the CI matrix locally from a checkout of the NetLab commit to check.
+Put `python3.11`, `python3.12`, `python3.13`, Git, Make, Node.js and a C++20
+toolchain on PATH. Install native Cairo. The run needs network access to the
+package index and Chromium downloads and permission to bind a loopback port.
+
+```bash
+python3.13 -I dev/accept.py /tmp/netlab-check
+```
+
+With no pins, pip resolves published dependencies within the package
+requirements. To try local commits, give each project its checkout and a
+revision. For example, to check the current Model and TopoGen, run
+
+```bash
+python3.13 -I dev/accept.py /tmp/netlab-check \
+  --model ../NetLab-Model HEAD --topogen ../NetLab-TopoGen HEAD
+```
+
+The other switches are `--netgraph`, `--sim` and `--core`, each with the same
+two arguments. Use a work directory outside the source trees. The command
+exports NetLab HEAD and the requested commits once, ignoring uncommitted
+changes. It prints a new directory under the work directory for the logs,
+sources, wheels and environments. Keep it to investigate failures.
+
+Python versions run in sequence. Within one version up to five jobs run
+together. The three test parts include Cairo rendering and CLI interrupts.
+The UI tests use real ports. Each test process has a private terminal, even
+when the command runs in the background. Chromium runs on 3.12 as in CI.
+The final table gives source commits, installed versions, elapsed seconds
+and the result of each check. `INDEX` describes the source of a dependency.
+A skipped test, a missing result, a failed check or an interruption makes
+the command fail. See `VERSION/STAGE.log` in the printed directory and
+`VERSION/complete.log` for missing, skipped or duplicate cases.
+
 ## What CI runs
 
 [CI](../.github/workflows/python-test.yml) builds the packages once for each
