@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Repeated questions with `netlab screens`**. The command keeps a summary of
+  each record it has checked and shares it with the workspace. While the record
+  and the code stay the same, the next question reads the summary. The recorded
+  link loads are kept too.
+- **`netlab screens --jobs N`** reads up to `N` records at once.
+
 ## [0.10.1] - 2026-12-24
 
 ### Changed

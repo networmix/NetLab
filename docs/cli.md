@@ -261,7 +261,17 @@ holds the printed numbers.
 `netlab screens study|table|case RUN... --request FILE` prints the data that the
 [workspace](../ui/README.md) shows on its Study, Tables and Case screens. Use it
 to put these numbers into a script, a notebook or a spreadsheet without opening
-a browser. It reads published records and writes no files.
+a browser. It reads published records and does not change them.
+
+The first question about a record reads and checks it in full, then stores a
+summary in the [user's cache](../ui/README.md#open-your-files-and-resume-a-study).
+Later questions hash the file and take the summary, as the workspace does. A
+record is read again if it or the code of NetLab has changed, or if its summary
+is missing or damaged. A case, and link loads that the record does not hold,
+always read their record in full.
+
+`--jobs N` reads up to `N` records at once when they have no summary yet. The
+default is 1. Each reading process needs memory for one opened record.
 
 `FILE` holds the request as a JSON object. Pass every record of a study and its
 plan with `--plan`: the plan gives the variants, the baseline, the claims and

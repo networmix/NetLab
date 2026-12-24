@@ -177,6 +177,24 @@ def keep_selected_loads(
                 case["selected_loads"] = {"unavailable": str(error)}
 
 
+def recorded_loads(run: Run) -> Object:
+    """Collect the loads that a record holds for its static cases, with their unit."""
+    from ._screen_data import demand_address
+
+    found = {}
+    for name in run:
+        answer = run[name]._inner
+        if answer is None:
+            continue
+        for index, study in enumerate(answer["result"]["studies"]):
+            for number, case in enumerate(study.get("cases", ())):
+                loads = case.get("selected_loads", case.get("scopes"))
+                if isinstance(loads, list) and any(row.get("loads") for row in loads):
+                    address = demand_address(name, index, number)
+                    found[address] = [answer["rate_unit"], loads]
+    return found
+
+
 def load_readings(case: Object) -> Iterator[Object]:
     """Iterate existing scoped load readings in their recorded traffic unit."""
     scopes = case.get("selected_loads", case.get("scopes", ()))

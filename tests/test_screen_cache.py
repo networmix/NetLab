@@ -1,0 +1,384 @@
+"""`netlab screens` keeps the summaries of records it has read and checked."""
+
+import gc
+import json
+import os
+import subprocess
+import sys
+from dataclasses import replace
+
+import pytest
+
+from netlab import _screen_cache, read_plan, read_run, run_jobs, run_record, write_plan
+from netlab.cli import main
+from netlab.study_file import read_study_file
+from netlab.tasks import TaskQueue
+from netlab.views import (
+    ScreenStudy,
+    case_screen_view,
+    screen_report,
+    study_view,
+    table_view,
+)
+from tests.test_screen_views import STATIC
+
+STUDY = STATIC.replace("capacity: 10", "capacity: $capacity").replace(
+    "study: {}",
+    """study:
+  vars: {design: {A: {capacity: 8}, B: {capacity: 10}}}
+  metrics: [delivered]
+  baseline: {design: A}
+""",
+)
+SELECTION = {"selection": {"question": "placed", "study": "cable"}}
+
+
+@pytest.fixture(scope="module")
+def published(tmp_path_factory):
+    root = tmp_path_factory.mktemp("published")
+    source, plan = root / "study.yaml", root / "study.plan.json"
+    source.write_text(STUDY)
+    file = read_study_file(source, output_dir=root)
+    jobs = [replace(job, workers=1) for job in file.jobs]
+    write_plan(plan, run_jobs(jobs, report=file.settings, processes=1).study)
+    return plan, [job.output for job in jobs]
+
+
+@pytest.fixture
+def records(published, tmp_path):
+    """Copies of the records, so that a test can change them."""
+    plan, outputs = published
+    copies = [tmp_path / path.name for path in outputs]
+    for path, copy in zip(outputs, copies, strict=True):
+        copy.write_bytes(path.read_bytes())
+    return plan, copies
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
+    return tmp_path / "cache/screen-summaries"
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The records that were read in full."""
+    original, found = run_record._decode_record, []
+
+    def counted(record):
+        found.append(record.get("row"))
+        return original(record)
+
+    monkeypatch.setattr(run_record, "_decode_record", counted)
+    return found
+
+
+@pytest.fixture
+def ask(tmp_path, capsys):
+    def ask(screen, paths, request=SELECTION, *options):
+        file = tmp_path / "request.json"
+        file.write_text(json.dumps(request))
+        main(["screens", screen, *map(str, paths), "--request", str(file), *options])
+        return capsys.readouterr().out
+
+    return ask
+
+
+def direct(plan_path, paths):
+    """Build the study from the records themselves, without summaries in JSON."""
+    plan = read_plan(plan_path)
+    return ScreenStudy.from_runs(
+        map(read_run, paths),
+        expected=[job.row for job in plan.rows],
+        report=screen_report(
+            plan.report,
+            title=plan_path.parent.name,
+            coordinates={job.row: job.coordinates for job in plan.rows},
+        ),
+        plan_receipts=plan.receipts,
+    )
+
+
+def printed(answer):
+    return json.dumps(answer, indent=2, allow_nan=False) + "\n"
+
+
+def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask):
+    plan, paths = published
+    study, names = direct(plan, paths), [read_run(path).row for path in paths]
+    options = ("--plan", str(plan))
+    load = study._records.__getitem__
+
+    whole = study_view(study, **SELECTION)
+    for expected in (names, []):
+        reads.clear()
+        assert ask("study", paths, SELECTION, *options) == printed(whole)
+        assert reads == expected
+
+    # Every other question about the study starts from the same summaries.
+    reads.clear()
+    table = {**SELECTION, "table": "cases"}
+    assert ask("table", paths, table, *options) == printed(
+        table_view(study, load=load, **table)
+    )
+    assert reads == []
+
+    # Reading a record has also stored its link loads.
+    table["table"] = "link_loads"
+    expected = printed(table_view(study, load=load, **table))
+    assert json.loads(expected)["rows"]
+    assert ask("table", paths, table, *options) == expected and reads == []
+    for entry in folder.iterdir():
+        if b'"loads":' in entry.read_bytes()[:400]:
+            entry.unlink()
+    assert ask("table", paths, table, *options) == expected and reads == names
+
+    # The size of a failure group in the model needs its records once more.
+    (group,) = whole["participants"]["rows"]
+    query = group["composition_query"]
+    for expected in (names[:1], []):
+        reads.clear()
+        assert ask("study", paths, query, *options) == printed(
+            study_view(study, **query)
+        )
+        assert reads == expected
+
+    # A case is drawn from its own record, which is read and checked each time.
+    case = group["worst"]["case_query"]
+    for _ in range(2):
+        reads.clear()
+        assert ask("case", paths, case, *options) == printed(
+            case_screen_view(study, load=load, **case)
+        )
+        assert len(reads) == 1
+
+
+def damage(entry, other):
+    entry.write_bytes(b"damaged")
+
+
+def cut_short(entry, other):
+    entry.write_bytes(entry.read_bytes()[:-20])
+
+
+def edit(entry, other):
+    data = entry.read_bytes()
+    changed = data.replace(b'"status":"completed"', b'"status":"incomplete"')
+    assert changed != data
+    entry.write_bytes(changed)
+
+
+def put_another_record_there(entry, other):
+    entry.write_bytes(other.read_bytes())
+
+
+def link_elsewhere(entry, other):
+    held = entry.with_name("held")
+    entry.rename(held)
+    entry.symlink_to(held)
+
+
+def share_folder(entry, other):
+    entry.parent.chmod(0o777)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [damage, cut_short, edit, put_another_record_there, link_elsewhere, share_folder],
+)
+def test_an_unreliable_summary_leads_to_the_record(
+    published, folder, reads, ask, change
+):
+    _, paths = published
+    answers = [ask("study", [path]) for path in paths]
+    entry, other = (
+        path
+        for path in sorted(folder.iterdir())
+        if b'"observations":' in path.read_bytes()
+    )
+    reads.clear()
+    change(entry, other)
+    assert [ask("study", [path]) for path in paths] == answers
+    assert len(reads) == (2 if change is share_folder else 1)
+
+
+def test_a_summary_belongs_to_exact_bytes_settings_and_code(
+    records, folder, reads, ask, monkeypatch, capsys
+):
+    plan, (path, other) = records
+    answer = ask("study", [path])
+    path.write_bytes(path.read_bytes() + b"\n")
+    assert ask("study", [path]) == answer and len(reads) == 2
+    ask("study", [path, other], SELECTION, "--plan", str(plan))
+    assert len(reads) == 4
+    monkeypatch.setattr(_screen_cache, "_code", lambda: "another build")
+    assert ask("study", [path]) == answer and len(reads) == 5
+
+    # A stored summary never stands in for a record that no longer passes.
+    record = json.loads(path.read_bytes())
+    record["questions"][0]["name"] = "renamed"
+    path.write_text(json.dumps(record))
+    with pytest.raises(SystemExit) as refused:
+        ask("study", [path])
+    assert refused.value.code == 2 and str(path) in capsys.readouterr().err
+    path.unlink()
+    with pytest.raises(SystemExit):
+        ask("study", [path])
+
+
+def test_code_identity_follows_the_source(tmp_path, monkeypatch):
+    package = tmp_path / "package"
+    (package / "__pycache__").mkdir(parents=True)
+    source = package / "module.py"
+    source.write_text("value = 1\n")
+    monkeypatch.setattr(_screen_cache, "files", lambda name: package)
+    code = _screen_cache._code.__wrapped__
+    first = code()
+    (package / "__pycache__/module.pyc").write_bytes(b"compiled")
+    assert code() == first
+    source.write_text("value = 2\n")
+    assert code() != first
+
+
+# A name that leads to the other record only while the file is opened once.
+SWITCH = """
+import os, sys
+from netlab.cli import main
+
+path, own, other, turn, *command = sys.argv[1:]
+opened = 0
+
+def lead_to(target):
+    os.symlink(target, path + ".next")
+    os.replace(path + ".next", path)
+
+def switch(event, args):
+    global opened
+    if event == "open" and str(args[0]) == path:
+        opened += 1
+        if opened in (int(turn), int(turn) + 1):
+            lead_to(other if opened == int(turn) else own)
+
+lead_to(own)
+sys.addaudithook(switch)
+main(command)
+"""
+
+
+@pytest.mark.parametrize("turn", [1, 2, 3])
+def test_a_summary_describes_the_bytes_that_were_checked(
+    records, tmp_path, monkeypatch, ask, capsys, turn
+):
+    plan, (own, other) = records
+    current, request = tmp_path / "current.run.json", tmp_path / "request.json"
+    request.write_text(json.dumps(SELECTION))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    command = ["screens", "study", str(current), "--request", str(request)]
+    subprocess.run(
+        [sys.executable, "-c", SWITCH, current, own, other, str(turn), *command],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    for path in (own, other):
+        run = read_run(path)
+        study = ScreenStudy.from_runs([run])
+        assert ask("study", [path]) == printed(study_view(study, **SELECTION))
+    own.write_text("{}")
+    with pytest.raises(SystemExit) as refused:
+        ask("study", [own], SELECTION, "--plan", str(plan))
+    assert refused.value.code == 2 and str(own) in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_without_a_key_for_the_code_every_record_is_read(
+    published, folder, reads, ask, monkeypatch, tmp_path
+):
+    _, paths = published
+    answer = ask("study", paths)
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "editors-note.txt").write_text("private")
+    (package / "editors-note.txt").chmod(0)
+    monkeypatch.setattr(_screen_cache, "files", lambda name: package)
+    monkeypatch.setattr(_screen_cache, "_code", _screen_cache._code.__wrapped__)
+    entries = set(folder.iterdir())
+    for _ in range(2):
+        reads.clear()
+        assert ask("study", paths) == answer and len(reads) == len(paths)
+    assert set(folder.iterdir()) == entries
+
+
+def test_a_question_needs_no_cache(published, tmp_path, monkeypatch, ask):
+    _, paths = published
+    blocked = tmp_path / "blocked"
+    blocked.write_text("A file stands where the cache folder should be.")
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: blocked)
+    first = ask("study", paths)
+    assert ask("study", paths) == first
+
+
+def test_jobs_read_in_parallel_what_is_not_stored(
+    records, tmp_path, monkeypatch, reads, ask, capsys
+):
+    plan, paths = records
+    # Worker processes find the cache through the environment.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    options = ("--plan", str(plan))
+    alone = printed(study_view(direct(plan, paths), **SELECTION))
+    parallel = (*options, "--jobs", "2")
+    reads.clear()
+    assert ask("study", paths[:1], SELECTION, *options) and len(reads) == 1
+    reads.clear()
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    # The worker has stored the other summary.
+    assert ask("study", paths, SELECTION, *options) == alone
+    whole = json.loads(alone)["participants"]["rows"][0]
+    query = whole["composition_query"] | {"focus": None}
+    first = ask("study", paths, query, *parallel)
+    assert ask("study", paths, query, *options) == first
+    assert reads == []
+
+    # The first record in the order of the command names the refusal.
+    paths[0].write_text("{}")
+    paths[1].write_text("[]")
+    errors = []
+    for jobs in ("1", "2"):
+        with pytest.raises(SystemExit) as refused:
+            ask("study", paths, SELECTION, *options, "--jobs", jobs)
+        assert refused.value.code == 2
+        errors.append(capsys.readouterr().err)
+    assert errors[0] == errors[1] and str(paths[0]) in errors[0]
+
+
+def test_jobs_must_be_positive(published, ask, capsys):
+    with pytest.raises(SystemExit) as refused:
+        ask("study", published[1], SELECTION, "--jobs", "0")
+    assert refused.value.code == 2
+    assert "--jobs requires a positive integer" in capsys.readouterr().err
+
+
+def test_a_read_restores_the_garbage_collector(records, tmp_path, monkeypatch):
+    _, (path, other) = records
+    # Worker processes find the cache through the environment.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    before, during = gc.get_threshold(), []
+
+    def make(run, file_sha256):
+        during.append(gc.get_threshold())
+        return {}
+
+    _screen_cache._checked(path, make)
+    assert during != [before] and gc.get_threshold() == before
+    other.write_text("{}")
+    with pytest.raises(ValueError):
+        _screen_cache._checked(other, make)
+    assert gc.get_threshold() == before
+
+    # A worker process keeps its own setting between two records.
+    with TaskQueue(1) as queue:
+        first = queue.submit(gc.get_threshold).result()
+        queue.submit(_screen_cache._summary, path, {}).result()
+        assert queue.submit(gc.get_threshold).result() == first

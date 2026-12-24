@@ -40,6 +40,7 @@ from ._screen_study import (
 from .results import Run
 
 LoadRun = Callable[[str], Run]
+Loads = Callable[[set[str]], Mapping[str, Object]]
 DemandCase = tuple[Object, Unit, Fraction, list]
 _SUMMARY_LABELS = {
     "count": "count",
@@ -607,16 +608,28 @@ def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[O
 
 
 def _load_rows(
-    sources: Iterable[Object], load: LoadRun, *, replay: bool
+    sources: Sequence[Object], load: LoadRun, loads: Loads | None, *, replay: bool
 ) -> Iterable[Object]:
     from ._screen_loads import case_loads, load_readings
 
+    recorded = None
+    if loads is not None and not replay:
+        recorded = loads({base["case_ref"]["record_revision"] for base in sources})
     for base in sources:
         ref = base["case_ref"]
-        run, answer, case = _record_case(load, ref)
-        if replay:
-            measured = case_loads(run, answer, ref["study_index"], ref["case_index"])
-            case = {"selected_loads": measured.get("scopes", ())}
+        if recorded is not None:
+            unit, scopes = recorded[ref["record_revision"]][
+                demand_address(ref["question"], ref["study_index"], ref["case_index"])
+            ]
+            case = {"selected_loads": scopes}
+        else:
+            run, answer, case = _record_case(load, ref)
+            unit = answer["rate_unit"]
+            if replay:
+                measured = case_loads(
+                    run, answer, ref["study_index"], ref["case_index"]
+                )
+                case = {"selected_loads": measured.get("scopes", ())}
         for reading in load_readings(case):
             key = _key(
                 [
@@ -631,7 +644,7 @@ def _load_rows(
                 **base,
                 **reading,
                 "id": key,
-                "load": Reading(Fraction(reading["load"]), answer["rate_unit"]),
+                "load": Reading(Fraction(reading["load"]), unit),
             }
 
 
@@ -1046,8 +1059,13 @@ def table_view(
     format: str = "json",
     load_ref: Object | None = None,
     load: LoadRun | None = None,
+    loads: Loads | None = None,
 ) -> Object | str:
-    """Filter, reduce and then page a table of observations in one snapshot."""
+    """Filter, reduce and then page a table of observations in one snapshot.
+
+    ``loads`` gives ``recorded_loads`` by record revision, so that a table of
+    recorded link loads needs no record.
+    """
     study.verify(snapshot)
     snapshot = study.snapshot
     axis = study.axis(selection.get("axis"))
@@ -1129,7 +1147,7 @@ def table_view(
         if load is None and expanded:
             raise ValueError("The link loads table needs checked records")
         sources = (
-            _load_rows(expanded, load, replay=load_ref is not None)
+            _load_rows(expanded, load, loads, replay=load_ref is not None)
             if load is not None
             else iter(())
         )

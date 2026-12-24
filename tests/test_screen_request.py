@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from netlab import _screen_cache
 from netlab.cli import main
 from netlab.views import (
     RunExplorer,
@@ -21,6 +22,11 @@ from tests.test_screen_views import publish_study
 
 REF = {"record_revision": "r", "question": "q", "study_index": 0, "case_index": 0}
 RUN = {"record_revision": "r", "question": "q", "study_index": 0, "run_index": 0}
+
+
+@pytest.fixture(autouse=True)
+def cache_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
 
 
 def one(key, value):

@@ -13,6 +13,7 @@ from pathlib import Path
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from . import _screen_cache
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -50,6 +51,9 @@ from ._view_graph import (
 )
 from ._view_groups import group_json
 from .results import Quantity
+
+# The workspace and the command keep the same summaries of checked records.
+screen_cache = _screen_cache
 
 if TYPE_CHECKING:
     from netlab_model import Model, Place, Table

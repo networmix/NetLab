@@ -262,10 +262,11 @@ The workspace creates runs and plans in a fresh output folder inside
 the project and requires each output name to be unused. If the
 filesystem cannot create the output atomically, publication fails.
 
-Screen summaries are stored under `~/Library/Caches/netlab` on macOS and
+The workspace and `netlab screens` share summaries of the records they have
+checked. The summaries are stored under `~/Library/Caches/netlab` on macOS and
 under `$XDG_CACHE_HOME/netlab` or `~/.cache/netlab` on Linux. NetLab reads
-the run record directly when its cached summary is unavailable. At
-startup it removes summaries that have gone unused for 30 days.
+the run record directly when its cached summary is unavailable. Both remove
+summaries that have gone unused for 30 days.
 
 **Tables** exports CSV with decimal numbers and units in the column
 headings. For example, an exact value of `1/2` appears as `0.5` in CSV.

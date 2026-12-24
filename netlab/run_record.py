@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
@@ -1770,10 +1771,13 @@ def _json_float(text: str) -> float:
     return value
 
 
-def _read_record(path: str | Path) -> dict:
+def _read_record(path: str | Path, data: bytes | None = None) -> dict:
+    """Parse a record, or the given bytes that were read from its path."""
     with _located(str(path)):
+        with Path(path).open("rb") if data is None else BytesIO(data) as file:
+            text = TextIOWrapper(file, encoding="utf-8").read()
         return json.loads(
-            Path(path).read_text(encoding="utf-8"),
+            text,
             object_pairs_hook=_json_object,
             parse_float=_json_float,
             parse_constant=_json_float,
