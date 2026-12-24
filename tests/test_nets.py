@@ -462,26 +462,29 @@ def test_a_scale_that_no_cut_refutes_is_seen(monkeypatch, steps, paths):
     assert _result("limits", {"document": document})["check"] == expected
 
 
+@pytest.mark.parametrize("seed", range(8))
 @pytest.mark.parametrize("part", ["failures", "limits"])
-def test_no_change_that_shortens_a_case_blames_a_right_answer(part):
+def test_no_change_that_shortens_a_case_blames_a_right_answer(part, seed):
     """A small case is invalid, or its answers are right: nothing was broken here."""
-    rng, counts = random.Random(1), Counter()
-    for seed in range(8):
-        case = networks.PARTS[part](random.Random(f"{part}:{seed}"))
-        for _ in range(12):
-            smaller = deepcopy(case)
-            try:
-                rng.choice(list(_candidates(case)))(smaller)
-                networks.follow(smaller)
-            except (KeyError, TypeError, AttributeError, ValueError):
-                continue
-            result = _result(part, smaller)
-            counts[result["status"]] += 1
-            # NetLab refuses a question that lost what it needs.
-            assert result["status"] != "failed" or result["check"] == "answer", result
-            if result["status"] == "ok":
-                case = smaller
-    assert counts["ok"] >= 25
+    rng, counts = random.Random(seed), Counter()
+    case = networks.PARTS[part](random.Random(f"{part}:{seed}"))
+    for _ in range(36):
+        smaller = deepcopy(case)
+        try:
+            rng.choice(list(_candidates(case)))(smaller)
+            networks.follow(smaller)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            continue
+        result = _result(part, smaller)
+        counts[result["status"]] += 1
+        # NetLab refuses a question that lost what it needs.
+        assert result["status"] != "failed" or result["check"] == "answer", result
+        if result["status"] == "ok":
+            case = smaller
+        if counts.total() == 12:
+            break
+    assert counts.total() == 12
+    assert counts["ok"] >= 4
 
 
 def test_a_loss_that_shares_round_is_not_blamed_on_netlab(monkeypatch, tmp_path):
@@ -737,7 +740,10 @@ class _Here:
         pass
 
 
-def test_a_shortened_case_still_shows_the_first_error(monkeypatch, tmp_path):
+@pytest.mark.parametrize("seed", [0, 4])
+def test_a_shortened_case_still_shows_the_first_error(monkeypatch, tmp_path, seed):
+    # Every halving of the rate tries all other changes again.
+    monkeypatch.setattr(networks, "RATE", 840)
     incompatible = _diff_answers._incompatible
 
     def refused(before, after):
@@ -750,7 +756,7 @@ def test_a_shortened_case_still_shows_the_first_error(monkeypatch, tmp_path):
     monkeypatch.setattr(_diff_answers, "_incompatible", refused)
 
     monkeypatch.setattr(nets, "Worker", _Here)
-    found = explore("failures", 0, 40, 100, tmp_path, shorten=True).failure
+    found = explore("failures", seed, 40, 100, tmp_path, shorten=True).failure
 
     assert (found["check"], found["facts"]["reason"]) == (
         "rewritten reason",
