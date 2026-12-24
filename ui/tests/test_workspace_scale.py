@@ -147,7 +147,7 @@ def readers(monkeypatch):
             self.closed = False
             self.before_reply = None
 
-        def open(self, artifact, *, source, cancel=None, expected=None, abandoned=None):
+        def open(self, artifact, *, source, cancel=None, expected=None):
             revision = artifact.read()
             if expected is not None and revision != expected:
                 raise service._changed_run()
@@ -734,7 +734,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
         def __init__(self, *, closing):
             pass
 
-        def open(self, artifact, *, source, cancel=None, expected=None, abandoned=None):
+        def open(self, artifact, *, source, cancel=None, expected=None):
             run = read_run(artifact.path)
             begun.set()
             assert release.wait(25)

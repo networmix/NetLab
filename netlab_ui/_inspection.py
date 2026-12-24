@@ -621,25 +621,23 @@ class RunReader:
         staged_path: Path | Artifact,
         *,
         source: Path,
-        cancel: Event | None = None,
+        cancel: Callable[[], bool] | None = None,
         expected: str | None = None,
-        abandoned: Callable[[], bool] | None = None,
     ) -> dict:
         if isinstance(staged_path, Artifact):
             with TemporaryDirectory(prefix="netlab-view-") as staging:
                 target = Path(staging) / staged_path.path.name
                 return self._open(
-                    (staged_path, target, expected), target, source, cancel, abandoned
+                    (staged_path, target, expected), target, source, cancel
                 )
-        return self._open(staged_path, staged_path, source, cancel, abandoned)
+        return self._open(staged_path, staged_path, source, cancel)
 
     def _open(
         self,
         argument: Path | tuple[Artifact, Path, str | None],
         path: Path,
         source: Path,
-        cancel: Event | None,
-        abandoned: Callable[[], bool] | None,
+        cancel: Callable[[], bool] | None,
     ) -> dict:
         with self._lock:
             _check_closing(self._stopping)
@@ -663,16 +661,12 @@ class RunReader:
             self._sources = {path: source}
             self._subject = argument[0] if isinstance(argument, tuple) else source
             try:
-                return self._request(
-                    deadline, _RUN_OPEN_SECONDS, cancel=cancel, abandoned=abandoned
-                )
+                return self._request(deadline, _RUN_OPEN_SECONDS, cancel=cancel)
             except BaseException:
                 self._dispose()
                 raise
 
-    def case(
-        self, options: dict, *, abandoned: Callable[[], bool] | None = None
-    ) -> dict:
+    def case(self, options: dict, *, cancel: Callable[[], bool] | None = None) -> dict:
         payload = _encode(options)
         seconds = (
             _RUN_DELAY_SECONDS if options.get("loads") is True else INSPECTION_SECONDS
@@ -685,9 +679,7 @@ class RunReader:
                     status=413,
                 )
                 raise _artifact_error(error, self._subject)
-            return self._request(
-                monotonic() + seconds, seconds, payload, abandoned=abandoned
-            )
+            return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
 
     def _request(
         self,
@@ -695,13 +687,10 @@ class RunReader:
         seconds: float,
         payload: bytes | None = None,
         *,
-        cancel: Event | None = None,
-        abandoned: Callable[[], bool] | None = None,
+        cancel: Callable[[], bool] | None = None,
     ) -> dict:
         def stopping() -> bool:
-            if (cancel is not None and cancel.is_set()) or (
-                abandoned is not None and abandoned()
-            ):
+            if cancel is not None and cancel():
                 raise WorkspaceError(
                     "The operation was cancelled.", code="cancelled", status=409
                 )

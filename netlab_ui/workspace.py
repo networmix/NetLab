@@ -385,6 +385,8 @@ class Workspace:
         self._waiting_cases: deque[_Inspection] = deque()
         self._run_sessions: dict[tuple[ProjectFiles, Artifact], _RunSession] = {}
         self._preparing_run: tuple[ProjectFiles, Relative] | None = None
+        # A newer request can queue while the superseded reader is stopping.
+        self._preparation: tuple[tuple[ProjectFiles, Artifact], Event] | None = None
         self._preparation_waiters = 0
         self._project: ProjectFiles
         self._name = ""
@@ -554,25 +556,47 @@ class Workspace:
                     session.reader.close()
 
     @contextmanager
-    def _preparing(
-        self, key: tuple[ProjectFiles, Relative], abandoned: Callable[[], bool] | None
-    ):
+    def _preparing(self, project: ProjectFiles, artifact: Artifact):
+        key = project, artifact
+        record = project, artifact.relative
         with self._reader_changed:
-            while (
-                self._preparing_run is not None
-                or self._preparation_waiters
-                or self._reader.locked()
-                or self._waiting_cases
+            previous = self._preparation
+            stop = None
+            if not (
+                (previous is not None and previous[0] == key)
+                or (key in self._run_sessions and self._preparing_run != record)
             ):
-                _check_cancelled(self._closing, abandoned=abandoned)
-                self._reader_changed.wait(_CASE_WAIT_POLL)
-            _check_cancelled(self._closing, abandoned=abandoned)
-            self._preparing_run = key
-        try:
+                _check_cancelled(self._closing)
+                if previous is not None:
+                    previous[1].set()
+                stop = Event()
+                self._preparation = key, stop
+                self._reader_changed.notify_all()
+        if stop is None:
             yield None
+            return
+        reserved = False
+        try:
+            with self._reader_changed:
+                while (
+                    self._preparing_run is not None
+                    or self._preparation_waiters
+                    or self._reader.locked()
+                    or self._waiting_cases
+                ):
+                    _check_cancelled(self._closing, abandoned=stop.is_set)
+                    self._reader_changed.wait()
+                _check_cancelled(self._closing, abandoned=stop.is_set)
+                reserved = key not in self._run_sessions
+                if reserved:
+                    self._preparing_run = record
+            yield stop if reserved else None
         finally:
             with self._reader_changed:
-                self._preparing_run = None
+                if reserved:
+                    self._preparing_run = None
+                if self._preparation == (key, stop):
+                    self._preparation = None
                 self._reader_changed.notify_all()
 
     def _release_reader(self) -> None:
@@ -617,8 +641,7 @@ class Workspace:
                 inspection.stop.set()
             _check_cancelled(inspection.stop)
             if record is not None and record == self._preparing_run:
-                if not wait_for_case:
-                    raise _busy()
+                wait_for_case = True
                 self._preparation_waiters += 1
                 try:
                     while record == self._preparing_run:
@@ -701,15 +724,15 @@ class Workspace:
         case_check: Callable[[], None] | None = None,
         abandoned: Callable[[], bool] | None = None,
         remember_open: bool = False,
-        prepare: bool = False,
+        prepare: Artifact | None = None,
     ):
         """Give the reader of one record, checked before and after its use."""
         from ._inspection import RunReader
 
         record = project, path
         lane = (
-            self._preparing(record, abandoned)
-            if prepare
+            self._preparing(project, prepare)
+            if prepare is not None
             else self._reading(
                 cancellation,
                 wait_for_case=case_check is not None,
@@ -718,6 +741,9 @@ class Workspace:
             )
         )
         with lane as stop:
+            if stop is None:
+                yield None
+                return
             with self._changed:
                 if case_check is not None:
                     case_check()
@@ -726,7 +752,12 @@ class Workspace:
             try:
                 with self._changed:
                     self._check_run_grant(project, job)
-                    if prepare and (self._reader.locked() or self._waiting_cases):
+                    _check_cancelled(stop)
+                    if prepare and (
+                        self._reader.locked()
+                        or self._waiting_cases
+                        or (job is not None and job.status not in _TERMINAL)
+                    ):
                         raise _busy()
                     artifact = self._artifact(project, path)
                     if artifact.parent != parent:
@@ -750,32 +781,34 @@ class Workspace:
                             )
                             self._close_run_reader(oldest)
                         session = _RunSession(RunReader(closing=self._closing), {}, "")
-                    self._run_sessions[key] = session
+                    # The next preparation replaces a record that no Case has used.
+                    self._run_sessions = (
+                        {key: session, **self._run_sessions}
+                        if prepare
+                        else {**self._run_sessions, key: session}
+                    )
                 completed = False
                 try:
                     if opening:
                         summary = session.reader.open(
                             artifact,
                             source=artifact.path,
-                            cancel=stop,
+                            cancel=stop.is_set,
                             expected=revision,
-                            abandoned=abandoned if prepare else None,
                         )
                         session.revision = summary.pop("_file_sha256")
                         session.summary = summary
                         opening = False
                     if revision is not None and session.revision != revision:
                         raise _changed_run().for_file(artifact.path)
-                    yield session
+                    yield session, stop
                     completed = True
                 finally:
                     with self._changed:
                         self._check_run_grant(project, job)
                         self._check_artifact(project, artifact, run=True)
                         if completed:
-                            _check_cancelled(
-                                stop, abandoned=abandoned if prepare else None
-                            )
+                            _check_cancelled(stop)
                             if prepare and case_check is not None:
                                 case_check()
                             if remember_open:
@@ -989,7 +1022,9 @@ class Workspace:
                 else:
                     state = self._collect_screen(project, job, screen_plan)
                 reader = self._screen_reader
-            if prepare and state.running:
+            if prepare and (
+                state.running or (job is not None and job.status not in _TERMINAL)
+            ):
                 return {}
             # The plan of a finished run changes how its records are summarized, so
             # they are all read again. Their cases are still there.
@@ -1396,14 +1431,17 @@ class Workspace:
             digest,
             case_check=check_current,
             abandoned=abandoned,
-            prepare=prepare,
-        ) as session:
+            prepare=artifact if prepare else None,
+        ) as opened:
+            if opened is None:
+                return {}
+            session, stop = opened
             if prepare:
                 # Let a waiting Case use the verified run for facts before drawing.
                 with self._changed:
                     if self._preparation_waiters:
                         return {}
-                session.reader.case(options, abandoned=abandoned)
+                session.reader.case(options, cancel=stop.is_set)
                 return {}
             # A new selection can still need the drawing its predecessor started.
             # Retain one drawing for the open record, including across facts reads.
@@ -1426,12 +1464,10 @@ class Workspace:
     ) -> dict:
         return self._screen_view("case", body, abandoned=abandoned)
 
-    def prepare_case(
-        self, body: object, *, abandoned: Callable[[], bool] | None = None
-    ) -> dict:
+    def prepare_case(self, body: object) -> dict:
         request = _body(body, {"snapshot", "ref"}, {"axis", "failure_group"})
         _text(request["snapshot"])
-        return self._screen_view("prepare", request, abandoned=abandoned)
+        return self._screen_view("prepare", request)
 
     def screen_study(self, body: object) -> dict:
         return self._screen_view("study", body)
@@ -2210,8 +2246,6 @@ class Workspace:
         try:
             artifact.check()
         except WorkspaceError as error:
-            if run:
-                self._close_run_reader((project, artifact))
             if run and error.code == "conflict":
                 raise _changed_run().for_file(artifact.path) from error
             updated = error.for_file(artifact.path)

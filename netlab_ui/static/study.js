@@ -58,7 +58,7 @@ export function mount(outlet, context) {
     const involved = draw(state, answer);
     if (involved && !signal.aborted && !answer.progress.running && (group != null || variant != null || choice.focus)) {
       const worst = unfolded ? unfolded.worst : worstOf(shownParticipants(state, answer.participants), answer.distribution.metric);
-      if (worst) context.prepareCase(worst.case_query, signal);
+      if (worst) context.prepareCase(worst.case_query);
     }
     if (unfolded && !whole) compose(unfolded.composition_query, records);
   }

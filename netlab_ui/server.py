@@ -83,9 +83,7 @@ class Workspace(Protocol):
     def screen_case(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
-    def prepare_case(
-        self, body: object, *, abandoned: Callable[[], bool]
-    ) -> JsonObject: ...
+    def prepare_case(self, body: object) -> JsonObject: ...
     def job_snapshot(
         self, job_id: str, /, *, after: int | None = None, timeout: float = 0
     ) -> JsonObject | None: ...
@@ -410,10 +408,6 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "screen_case":
                 result = workspace.screen_case(body, abandoned=self._client_left)
                 self._json(200, result)
-            elif action == "prepare_case":
-                self._json(
-                    200, workspace.prepare_case(body, abandoned=self._client_left)
-                )
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:

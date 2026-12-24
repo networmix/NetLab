@@ -59,7 +59,7 @@ available until its row says so.
 
 Not scheduled. One entry per item: what it is, and why it is not scheduled or what would make it worth doing.
 
-- **Case navigation across more than two records.** Two tabs on different records can reuse both open readers. A third record can evict the least recently used reader. Measure repeated navigation across more records before changing the memory limit.
+- **Two Case tabs while Study prepares another record.** With both slots in use by Case, preparation can evict the older reader. The next request in that tab then opens its record again.
 - **On-disk Case cache (closed).** Materializing every case was too expensive in time and space, and sharing cached inputs with the live projection would duplicate the effective model and its failure and topology queries.
 - **Large models on real geography**. Exercise geography generation from Census and road data
   on large models. Retain the inputs for reproducible failure and path analyses on a real

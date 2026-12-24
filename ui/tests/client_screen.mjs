@@ -57,8 +57,7 @@ if (followPrepared) {
   window.dispatchEvent(new Event("hashchange"));
   await settled();
 }
-const prepared = preparations.map(({ body, signal }) => ({ body, replaced: signal.aborted }));
 window.dispatchEvent(new Event("pagehide"));
-prepared.forEach((item, index) => { item.closed = preparations[index].signal.aborted; });
+const prepared = preparations.map(({ body, signal }) => ({ body, cancellable: signal != null }));
 console.log(JSON.stringify({ before, after, requests, cases, prepared, opened }));
 process.exit(0);

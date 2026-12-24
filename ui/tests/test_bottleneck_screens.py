@@ -153,8 +153,8 @@ def test_study_passes_preparation_to_the_visible_case_in_the_same_tab(recorded, 
         parts={"notice": ".screen-notice"},
     )
     assert played["prepared"] == [
-        {"body": worst(answers[0]), "replaced": True, "closed": True},
-        {"body": worst(answers[1]), "replaced": False, "closed": True},
+        {"body": worst(answers[0]), "cancellable": False},
+        {"body": worst(answers[1]), "cancellable": False},
     ]
     assert played["opened"] == worst(answers[1])
 

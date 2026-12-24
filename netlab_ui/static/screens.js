@@ -108,7 +108,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
       }
       return answer;
     },
-    prepareCase: (body, signal) => prepareCase(transport, body, signal),
+    prepareCase: body => prepareCase(transport, body),
     signal: visit.signal,
     async more(path, body, signal = lifetime.signal) {
       try {
@@ -121,7 +121,6 @@ export function embedScreen(root, transport, screen, onAnswer) {
     crumbs() {},
   });
   render();
-  window.addEventListener("pagehide", () => lifetime?.abort(), { signal: visit.signal });
   return {
     close() {
       window.clearTimeout(timer);
@@ -131,8 +130,8 @@ export function embedScreen(root, transport, screen, onAnswer) {
   };
 }
 
-function prepareCase(transport, body, signal) {
-  return transport.request("/screens/prepare-case", body, { signal }).catch(() => {});
+function prepareCase(transport, body) {
+  return transport.request("/screens/prepare-case", body).catch(() => {});
 }
 
 export function openScreens(root, transport, screens) {
@@ -151,7 +150,6 @@ export function openScreens(root, transport, screens) {
   let visit;
   let lifetime;
   let timer;
-  let preparation;
 
   header.replaceChildren(header.querySelector(".workspace-brand"),
     element("nav", { class: "screen-crumbs", "aria-label": "Path" }, crumbs), actions);
@@ -183,22 +181,10 @@ export function openScreens(root, transport, screens) {
     render();
   }
 
-  function abortPreparation() {
-    preparation?.controller.abort();
-    preparation = undefined;
-  }
-
   function context(id) {
     return {
       signal: visit.signal,
-      prepareCase(body) {
-        abortPreparation();
-        const controller = new AbortController();
-        preparation = { body, controller };
-        prepareCase(transport, body, controller.signal).finally(() => {
-          if (preparation?.controller === controller) preparation = undefined;
-        });
-      },
+      prepareCase: body => prepareCase(transport, body),
       link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
@@ -264,9 +250,6 @@ export function openScreens(root, transport, screens) {
     lifetime?.abort();
     const { signal } = lifetime = new AbortController();
     const target = readLink(window.location.hash);
-    // A Case link can take over preparation of its record from Study.
-    if (preparation && (target?.screen !== "case" || target.state.snapshot !== preparation.body.snapshot ||
-      target.state.ref?.record_revision !== preparation.body.ref.record_revision)) abortPreparation();
     const screen = target && screens.find(item => item.id === target.screen);
     if (shown?.id !== screen?.id) {
       visit?.abort();
@@ -309,12 +292,10 @@ export function openScreens(root, transport, screens) {
 
   window.addEventListener("hashchange", () => {
     if (window.location.hash.startsWith("#/")) render();
-    else abortPreparation();
   });
   window.addEventListener("pagehide", () => {
     window.clearTimeout(timer);
     lifetime?.abort();
-    abortPreparation();
   });
   window.addEventListener("pageshow", event => {
     if (event.persisted) render();

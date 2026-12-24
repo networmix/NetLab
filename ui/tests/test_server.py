@@ -150,26 +150,33 @@ def post(service, path, body=b"{}", origin=ORIGIN, content_type="application/jso
     )
 
 
-@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize(
+    ("route", "cancelled"), [("case", False), ("case", True), ("prepare-case", False)]
+)
 @pytest.mark.parametrize("can_read", [False, True])
-@pytest.mark.parametrize("route", ["case", "prepare-case"])
-def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read, route):
+def test_case_attempts_reply_after_peer_eof(service, route, cancelled, can_read):
     entered, peer_closed = threading.Event(), threading.Event()
     observed = []
 
-    def case(body, *, abandoned):
-        observed.append(abandoned())
+    def finish(abandoned=None):
+        observed.append(abandoned() if abandoned else None)
         entered.set()
         assert peer_closed.wait(10)
-        observed.append(abandoned())
+        observed.append(abandoned() if abandoned else None)
         if cancelled:
             raise WorkspaceError(
                 "The operation was cancelled.", code="cancelled", status=409
             )
         return {}
 
-    name = "screen_case" if route == "case" else "prepare_case"
-    setattr(service.workspace, name, case)
+    def case(body, *, abandoned):
+        return finish(abandoned)
+
+    def prepare(body):
+        return finish()
+
+    service.workspace.screen_case = case
+    service.workspace.prepare_case = prepare
     peer, connection = socketpair()
     with peer, connection, ThreadPoolExecutor(max_workers=1) as pool:
         handler = pool.submit(
@@ -198,7 +205,7 @@ def test_case_attempts_reply_after_peer_eof(service, cancelled, can_read, route)
             peer.settimeout(10)
             response = peer.recv(4096)
             assert response.split(b" ", 2)[1] == (b"409" if cancelled else b"200")
-    assert observed == [False, True]
+    assert observed == ([None, None] if route == "prepare-case" else [False, True])
 
 
 def test_asset_headers_and_fixed_paths(service):
