@@ -307,15 +307,21 @@ REPAIRED = {"failures": "defect", "time_to_repair": FIVE}
 CHANCE = "failures__defect__probability"
 DRAWN = {CHANCE: 0.5, "questions__timed__iterations": 5, "questions__timed__seed": 1}
 PILOT = {"campaigns__release__select": {"nodes": ["R[1]", "R[2]"]}}
-WIDE = {"failures__defect__nodes": ["R[1]", "R[2]"]}
-BEYOND = {"failures__defect__nodes": ["R[2]", "R[4]"]}
+ALL = {"failures__defect__any": "all"}
+WIDE = {"failures__defect__nodes": ["R[1]", "R[2]"], **ALL}
+BEYOND = {"failures__defect__nodes": ["R[2]", "R[4]"], **ALL}
 LINKS = {
     "network__links__up__attrs": {"version": 40},
     "campaigns__release__select": {"links": "up"},
     "health__watch__nodes": None,
     "health__watch__links": "up",
     "failures": {
-        "defect": {"links": "up", "match": {"attrs.version": 41}, "effect": "drop"}
+        "defect": {
+            "links": "up",
+            "match": {"attrs.version": 41},
+            "any": "all",
+            "effect": "drop",
+        }
     },
 }
 TAGGED = {
@@ -326,7 +332,10 @@ ONE_WAY = {**LINKS, "failures__defect__from": "A"}
 
 
 def _defect(*nodes, **fields):
+    """Routers that fail at 41: all of them, unless the fields say which."""
     names = [f"R[{node}]" for node in nodes]
+    if len(nodes) > 1 and not fields:
+        fields = {"any": "all"}
     return {"nodes": names, "match": {"attrs.version": 41}, **fields}
 
 
