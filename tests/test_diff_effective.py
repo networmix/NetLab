@@ -377,7 +377,7 @@ def test_priority_swap_names_the_losing_demand(tmp_path, bound):
     a["demands"]["d"].update(rate=10, priority=0)
     a["demands"]["e"] = dict(a["demands"]["d"], rate=6, priority=1)
     if bound:
-        a["questions"]["placed"]["max_loss"] = {"d": 0}
+        a["questions"]["placed"]["max_loss"] = [{"demands": "d", "limit": 0}]
     b = deepcopy(a)
     b["demands"]["d"]["priority"], b["demands"]["e"]["priority"] = 1, 0
     group, _, answers = _compare(tmp_path, a, b)
