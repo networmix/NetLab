@@ -628,12 +628,12 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Restore exact arithmetic from the record reader's summary transport."""
     from ._screen_study import ScreenRecordConflict
 
-    # A workspace error before publication has no record to summarize.
+    # The workspace can assign a revision to a rejected file even though
+    # there is no checked record to summarize.
     if (
         "identity" in row
         and row["identity"] is None
         and row["status"] == "refused"
-        and row["revision"] is None
         and row["observations"] == []
     ):
         return ScreenRow(
