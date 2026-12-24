@@ -5,6 +5,11 @@ DC2 without its 80 Gb/s after a cut, and how the bypass keeps it connected.
 
 ## Install and open
 
+Use a current version of Chrome, Edge, Firefox or Safari. The browser must
+support JSON modules with [import attributes](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with)
+(`with { type: "json" }`). The workspace needs this feature to load the
+unit definitions at startup.
+
 Install NetLab on macOS or Linux using the
 [install instructions](../README.md#install). Then run
 

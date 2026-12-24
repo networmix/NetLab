@@ -134,8 +134,9 @@ coverage of the three parts together.
 packages, installs them in clean environments under `build/installed/` and runs
 the archive checks, the live metrics, the UI tests and the Chromium scenario.
 CI calls the same script, [check_installed.sh](../dev/check_installed.sh), one
-stage at a time. The UI tests need Node.js. As in CI, each of them must run and
-pass, and a skipped test fails the stage.
+stage at a time. Use Node.js 22.12 or later for the UI tests so that the client
+can import JSON modules with `with { type: "json" }`. As in CI, each test must
+run and pass, and a skipped test fails the stage.
 
 If the packages cannot be built, the target stops, because the other stages have
 nothing to check. After a failure in any other stage the rest still run, and the

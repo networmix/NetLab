@@ -119,6 +119,7 @@
 
 ### Changed
 
+- Removed the Python function `netlab.metrics.paired.normalize_pair`.
 - Pass `StaticSelection` and `TimeSelection` to `run`, `ModelJob` and study
   reports. Engine-specific `Outputs` objects are no longer accepted.
 - Rerun studies to create `netlab-plan/4` plans. Each file used by a step in
