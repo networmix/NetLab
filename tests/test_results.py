@@ -475,7 +475,7 @@ def test_scale_diagnostics_and_batch_order(tmp_path):
     assert loads["most"].cases[0].scale == Fraction(11, 5)
     (answer,) = loads["most"].evidence["document"]["answers"]
     (case,) = answer["result"]["studies"][0]["cases"]
-    (reading,) = case["selected_loads"]
+    (reading,) = case["scopes"]
     assert reading["loads"]["ab"] == {"A": 11, "B": 0}
     assert loads["placed"].status == "answered"
     assert loads["healthy"].cases[0].delivered["d"].amount == 10

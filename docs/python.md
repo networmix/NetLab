@@ -172,7 +172,10 @@ For a computed placement, `case.loads` gives physical rates keyed first by
 `(kind, address)` of the scope and then by `(link, sender, receiver)`
 of the wire. The receiver is `None` when the link and sender identify
 the direction. Requesting either `loads` or `edge_flows` keeps these
-loads. Check `case.has_loads` before reading them. `case.capacities` gives,
+loads. For `max_scale`, request `loads` to keep the directions of the best
+feasible probe of each case. With no feasible scale there are no loads.
+By default a published search keeps loads for the reference and the worst
+cases. Check `case.has_loads` before reading them. `case.capacities` gives,
 under the same wire keys, the capacity that the case leaves in each direction.
 It is the number that `max_utilization` is judged by: live circuits keep their
 share, rounded down to whole units of the answer's quantum `q`, and a direction
@@ -679,9 +682,9 @@ rounding. `boundary` gives the `places` of the side, up to 64 of its
 and `needed_next` at the next, the `limit`, the recorded `load` and the
 `corridors` with the most capacity. `places` and the `ends` of a corridor are
 names to read, and `refs` beside them identify the same places. The `id` of the
-boundary is one for the same places and direction in every record. Only `load`
-needs a record: `netlab.run` in Python keeps no loads of a scale search, so
-there it is `None`. `boundary` is `None` when the search finds no boundary that
+boundary is one for the same places and direction in every record. To read `load`
+on a live search, pass `outputs=StaticSelection(loads=True)` to `netlab.run`.
+Without retained loads the value is `None`. `boundary` is `None` when the search finds no boundary that
 traffic has to cross, and `reason` says why. With a `boundary`, `reason` is
 `boundaries-ruled-out` when an exact search ruled out every boundary between
 places at the next scale, and `None` otherwise. The

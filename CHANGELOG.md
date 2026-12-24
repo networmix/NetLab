@@ -201,6 +201,9 @@
 
 ### Fixed
 
+- `netlab.run` with `StaticSelection(loads=True)` keeps directional link loads
+  at the best feasible scale. Published jobs also use the search's own readings.
+
 - The text of `diff` uses the same units for lost traffic as `inspect`.
   For example, 4 Gb/s lost for 1 ms is shown as 4 Mb.
 - Study compares medians on the same points as the terminal. If a variant

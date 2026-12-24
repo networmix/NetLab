@@ -1156,7 +1156,7 @@ def test_a_scale_search_publishes_edge_flows_and_loads(tmp_path):
         (answer,) = record["most"].evidence["document"]["answers"]
         (study,) = answer["result"]["studies"]
         (case,) = study["cases"]
-        assert case["selected_loads"] == [
+        assert case["scopes"] == [
             {"scope": {"kind": "domain", "address": "net"}, "loads": expected_flows}
         ]
         (answer,) = record["scaled"].evidence["document"]["answers"]

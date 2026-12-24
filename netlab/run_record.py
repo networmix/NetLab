@@ -453,12 +453,13 @@ def _check_static_answer(question: dict, record: dict) -> dict:
             if (
                 kind == "max_scale"
                 and "loads" in outputs
-                and "selected_loads" not in case
+                and case.get("scale") is not None
+                and "scopes" not in case
             ):
                 raise _invalid(
                     question,
-                    f"{where}.selected_loads",
-                    "requested loads need readings or a reason",
+                    f"{where}.scopes",
+                    "requested loads need readings at the best scale",
                 )
             if "failed" in case:
                 continue

@@ -508,14 +508,13 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     (outcome,) = wire["questions"]
     document = outcome["observation"]["document"]
     healthy = document["answers"][0]["result"]["studies"][0]["cases"][0]
-    del healthy["rows"], healthy["totals"]
+    del healthy["rows"], healthy["totals"], healthy["scopes"]
     healthy.update(
         scale=None,
         stop_reason="unbounded",
         bound=None,
         best_probe=None,
         history=[],
-        selected_loads={"unavailable": "unbounded"},
     )
     outcome["expected"]["answer_sha256"] = fingerprint(document)
     del wire["content_sha256"]
@@ -1288,6 +1287,40 @@ def test_missing_scale_names_and_outcome_order_are_bound_to_selection(tmp_path):
             read_run(job.output)
 
 
+def test_publishing_a_search_keeps_only_selected_probes_by_default(
+    scale_job, monkeypatch
+):
+    from netlab import _screen_loads
+    from netlab.jobs import _run_job
+
+    def unexpected_replay(*args):
+        pytest.fail("The search already computed its best placement")
+
+    monkeypatch.setattr(_screen_loads, "_collect", unexpected_replay)
+    doc = deepcopy(scale_job.model)
+    doc["failures"]["either"] = {"links": ["large", "small"], "any": 1}
+    doc["questions"]["most"]["failures"] = ["either"]
+    record = _run_job(replace(scale_job, model=doc))
+    cases = _cases(_answer(record, "most"))
+    assert {case["scale"]: "scopes" in case for case in cases} == {
+        "5/2": True,
+        "3/2": False,
+        1: True,
+    }
+
+
+def test_live_scale_loads_are_kept_at_the_best_probe(scale_job):
+    model = nm.build_model(scale_job.model)
+    live = netlab.run(model, workers=1, outputs=StaticSelection(loads=True))
+    healthy, limited = live["none"].cases
+    assert healthy.has_loads
+    assert healthy.loads[("domain", "net")][("large", "A", None)].amount == 6
+    assert not limited.has_loads
+    with pytest.raises(ValueError, match="no feasible scale"):
+        _ = limited.loads
+    assert not netlab.run(model, workers=1)["most"].cases[0].has_loads
+
+
 def test_explicit_scale_loads_at_the_best_placement(scale_job):
     job = replace(scale_job, outputs=StaticSelection(loads=True))
     run_jobs([job])
@@ -1296,7 +1329,7 @@ def test_explicit_scale_loads_at_the_best_placement(scale_job):
     reopened = read_run(job.output)
     healthy, limited = _cases(_answer(record, "none"))
     assert healthy["scale"] == "5/2"
-    assert healthy["selected_loads"] == [
+    assert healthy["scopes"] == [
         {
             "scope": {"kind": "domain", "address": "net"},
             "loads": {
@@ -1306,7 +1339,7 @@ def test_explicit_scale_loads_at_the_best_placement(scale_job):
         },
     ]
     assert limited["scale"] is None
-    assert limited["selected_loads"]["unavailable"]
+    assert "scopes" not in limited and "selected_loads" not in limited
     first, last = reopened["none"].cases
     assert (
         first.has_loads

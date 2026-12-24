@@ -438,11 +438,6 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         return 2 + (self.loads is not False)
 
 
-def _keeps_loads(outputs: StaticSelection | None) -> bool:
-    """Whether a computed placement keeps directional loads for these outputs."""
-    return outputs is not None and ("loads" in outputs or "edge_flows" in outputs)
-
-
 def _normalize_static_outputs(
     value: object, *, publish: bool = False
 ) -> StaticSelection:
@@ -586,7 +581,11 @@ class Case:
     def has_loads(self) -> bool:
         if self._live is None and "selected_loads" in self._case:
             return isinstance(self._case["selected_loads"], list)
-        return self.kind == "placement" and self._has_loads
+        if self.kind not in {"placement", "max_scale"} or self.failure is not None:
+            return False
+        if self._live is None:
+            return any("loads" in scope for scope in self._case.get("scopes", ()))
+        return self._has_loads and (self.kind == "placement" or self.scale is not None)
 
     @property
     def has_delay_bounds(self) -> bool:
@@ -932,6 +931,10 @@ class Case:
         if isinstance(selected, dict):
             raise self._error("loads", selected["unavailable"])
         if not self.has_loads:
+            if self.kind == "max_scale" and self.scale is None:
+                raise self._error(
+                    "loads", "The search found no feasible scale for this case"
+                )
             reason = "not requested" if self.kind == "placement" else "not retained"
             raise self._error("loads", reason)
         if self._live is not None:
@@ -2256,7 +2259,6 @@ def _from_record(
                 _issues=tuple(item["issues"]),
                 _observation=observation,
                 _inner=inner,
-                _has_loads=_keeps_loads(outputs),
                 _model=model,
                 _time_unit=time_unit,
                 _load_limit=None

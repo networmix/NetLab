@@ -13,7 +13,6 @@ from .results import (
     StaticSelection,
     TimeSelection,
     _issue,
-    _keeps_loads,
     _normalize_static_outputs,
     _normalize_time_outputs,
 )
@@ -198,9 +197,8 @@ def _run_questions(
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
 
     A published job needs the evidence NetLab-Model projects its answers
-    document from. Scale search loads are measured at the established scale
-    when that answer is projected for publication. A question that cannot
-    publish another requested reading is refused at that output.
+    document from. A question that cannot publish a requested reading is
+    refused at that output.
     """
     from netlab_model import (
         MissingInput,
@@ -375,10 +373,9 @@ def _run_questions(
                     request.type != "placement" or request.replays
                 ):
                     kept = replace(readings, reference_cost=False)
-                if publish and request.type == "max_scale" and kept.loads:
-                    # Preserve the job's selection. Publication collects loads
-                    # at each verified best placement after the search.
-                    kept = replace(kept, loads=False)
+                if publish and request.type == "max_scale" and not kept.loads:
+                    # Publication keeps only the reference and worst cases by default.
+                    kept = replace(kept, loads=True)
                 try:
                     # The evidence lets NetLab-Model project the answer for publication.
                     static = (
@@ -420,7 +417,8 @@ def _run_questions(
             missing_inputs=missing_inputs,
             failure_seeds=failure_seeds,
             _issues=tuple(map(_issue, refusals)),
-            _has_loads=_keeps_loads(flags),
+            _has_loads=readings.loads
+            or (readings.edge_flows and question_types[name] == "placement"),
         )
     return Run(
         model,

@@ -48,12 +48,10 @@ def _loss(case: Object) -> int:
     return sum(row["offered_units"] - row["delivered_units"] for row in case["demands"])
 
 
-def _selection(kind: str, cases: list[Object], all_cases: bool) -> list[int]:
+def _selection(kind: str, cases: list[Object]) -> list[int]:
     reference = cases[0]
     if kind == "placement":
         measured = [case for case in cases if "demands" in case]
-        if all_cases:
-            return [case["index"] for case in measured]
         candidates = [case for case in measured if case is reference or _weight(case)]
         worst = max(map(_loss, candidates), default=0)
         return [
@@ -62,9 +60,6 @@ def _selection(kind: str, cases: list[Object], all_cases: bool) -> list[int]:
             if case is reference or worst > 0 and _loss(case) == worst
         ]
     if kind == "max_scale":
-        feasible = [case for case in cases if case.get("scale") is not None]
-        if all_cases:
-            return [case["index"] for case in feasible]
         if reference.get("scale") is None:
             return []
         eligible = [case for case in cases[1:] if _weight(case) and "scale" in case]
@@ -147,27 +142,26 @@ def _collect(
     ]
 
 
-def keep_selected_loads(
-    request: Request, answer: Object, *, all_cases: bool = False
-) -> None:
+def keep_selected_loads(request: Request, answer: Object) -> None:
     from netlab_model import Refused
     from ngraph import InputError
 
     kind = answer["result"]["kind"]
     if kind not in {"placement", "max_scale"}:
         return
+    retained = False
     for study_index, study in enumerate(answer["result"]["studies"]):
         cases = study["cases"]
-        if all_cases and kind == "max_scale":
+        selected = _selection(kind, cases)
+        if kind == "max_scale":
+            keep = set(selected)
             for case in cases:
-                if case.get("scale") is None:
-                    case["selected_loads"] = {
-                        "unavailable": case.get("failed", {}).get(
-                            "message",
-                            "The search found no feasible scale for this case",
-                        )
-                    }
-        for index in _selection(kind, cases, all_cases):
+                if case["index"] not in keep:
+                    case.pop("scopes", None)
+                elif case.get("scopes"):
+                    retained = True
+            continue
+        for index in selected:
             case = cases[index]
             if any("loads" in scope for scope in case.get("scopes", ())):
                 continue
@@ -175,6 +169,8 @@ def keep_selected_loads(
                 case["selected_loads"] = _collect(request, answer, study_index, index)
             except (Refused, InputError, ValueError) as error:
                 case["selected_loads"] = {"unavailable": str(error)}
+    if kind == "max_scale" and not retained:
+        answer.pop("load_basis", None)
 
 
 def recorded_loads(run: Run) -> Object:
@@ -294,7 +290,10 @@ def case_loads(
                 if "loads" in row
             ],
         }
-    if answer["result"]["kind"] not in {"placement", "max_scale"}:
+    kind = answer["result"]["kind"]
+    if kind not in {"placement", "max_scale"} or (
+        kind == "max_scale" and case.get("scale") is None
+    ):
         return {
             "source": "unavailable",
             "reason": "case-has-no-placement",
