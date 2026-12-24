@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 from netlab_model import build_model, model_document
 from netlab_topogen import Step
 
@@ -18,6 +19,7 @@ from netlab import (
     read_plan,
     read_run,
     readings,
+    run,
     run_jobs,
     write_plan,
 )
@@ -42,6 +44,19 @@ def _cli(tmp_path: Path, *args: str | Path):
     )
     assert result.returncode == 0, result.stderr
     return result
+
+
+def test_live_run_reports_the_same_unpaired_ends_as_publication(tmp_path):
+    document = yaml.safe_load(_MODEL)
+    live = run(build_model(document), workers=1)
+    job = ModelJob("unpaired", document, tmp_path / "row.json", workers=1)
+    saved = run_jobs([job])[job.row]
+    (warning,) = live.warnings
+    assert warning["code"] == "unpaired-link-ends"
+    assert warning["ends"][0]["unmatched"] == 1
+    assert live.warnings == saved.warnings
+    warning["ends"].clear()
+    assert live.warnings == saved.warnings
 
 
 @pytest.mark.parametrize("recipe", [False, True])

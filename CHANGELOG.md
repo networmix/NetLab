@@ -191,6 +191,8 @@
 
 ### Fixed
 
+- **Warnings in Python**. A live `Run.warnings` now reports unmatched link ends
+  just as a published run does.
 - **Loss on a replayed table**. Case and Tables now distinguish the measured
   total loss from the split by path and capacity, which a replay cannot give.
   They used to report zero for those readings.

@@ -274,8 +274,7 @@ def _warning_records(
     model: Model, locate: Callable[[ModelPlace], ModelPlace]
 ) -> list[_Data]:
     records = []
-    # Older supported Model builds do not supply diagnostics.
-    for warning in getattr(model, "warnings", ()):
+    for warning in model.warnings:
         warning = replace(warning, place=locate(warning.place))
         records.append(
             {
@@ -2100,8 +2099,13 @@ class Run(Mapping[str, Outcome]):
     def warnings(self) -> tuple[_Data, ...]:
         """Warnings recorded when this run's effective model was built."""
         if self._record is None:
-            return ()
-        rows = self._record.get("provenance", {}).get("model", {}).get("warnings", ())
+            if self.model is None:
+                return ()
+            rows = _warning_records(self.model, lambda place: place)
+        else:
+            rows = (
+                self._record.get("provenance", {}).get("model", {}).get("warnings", ())
+            )
         return tuple(
             {**deepcopy(row), "message": _warning_message(row)} for row in rows
         )
