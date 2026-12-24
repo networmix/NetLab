@@ -42,9 +42,6 @@ OUTPUTS = frozenset(
         "reference_cost",
     )
 )
-# The engines that answer each solver's questions, as an answers document
-# names their versions.
-_ENGINES = {"netgraph": ("ngraph", "netgraph-core"), "netlab-sim": ("netlab-sim",)}
 
 
 class PublicationError(ValueError):
@@ -385,8 +382,8 @@ def _check_document(question: dict, provenance: dict, solver: str) -> dict:
             question, "observation.document", "answers another model than the record's"
         )
     if any(
-        versions.get(name) != packages.get(name, {}).get("version")
-        for name in ("netlab-model", *_ENGINES[solver])
+        version != packages.get(name, {}).get("version")
+        for name, version in versions.items()
     ):
         raise _invalid(
             question,
