@@ -767,23 +767,18 @@ def _effect(elements: Mapping, window: _CaseWindow | None, field: str) -> list[d
 
 
 def _witness(item: Mapping, rate_unit: str | None) -> dict:
+    from netlab_model import QUESTION_LIMITS
+
     bound = item["bound"]
-    units = {
-        "max_loss": rate_unit,
-        "max_excused": rate_unit,
-        "max_loss_ratio": None,
-        "max_utilization": None,
-        "max_delay": None,
-    }
-    if bound not in units:
+    if bound not in QUESTION_LIMITS:
         raise ValueError(f"Unknown violation bound {bound!r}")
-    if bound in ("max_loss", "max_excused") and rate_unit is None:
-        raise ValueError("A loss witness requires its rate unit")
+    # Delay violations compare shares of late traffic, not durations.
+    unit = limit_unit(bound, rate_unit, None)
     return {
         **_items(item, "bound", "key", "demands"),
         **({"edge": _element(item["edge"])} if "edge" in item else {}),
-        "value": _exact(Fraction(item["value"]), units[bound]),
-        "limit": _exact(Fraction(item["limit"]), units[bound]),
+        "value": _exact(Fraction(item["value"]), unit),
+        "limit": _exact(Fraction(item["limit"]), unit),
     }
 
 
