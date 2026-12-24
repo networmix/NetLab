@@ -559,7 +559,7 @@ study:
     coords = [{"seed": s, "design": d} for s in (11, 12) for d in ("A", "B")]
     assert [row["coordinates"] for row in checked["rows"]] == coords
     for cmd in ("build", "run"):
-        result = _invoke(capsys, cmd, source, "--output-dir", tmp_path)
+        result = _invoke(capsys, cmd, source, "--output-dir", tmp_path / cmd)
         assert len(result["rows"]) == 4 and result["comparison"]
         metadata = result["plan"]
         path = Path(metadata["path"])
@@ -644,7 +644,7 @@ def test_source_change_after_solve_preserves_old_output(tmp_path):
             source.write_text("study: {}")
 
     with pytest.raises(PublicationError, match="changed"):
-        run_jobs([job], inputs=[source], on_event=replace_source)
+        run_jobs([job], inputs=[source], on_event=replace_source, overwrite=True)
     assert job.output.read_text() == "previous"
 
 
@@ -653,7 +653,7 @@ def test_replay_one_prepared_study_row_retains_start_and_steps(tmp_path):
     file = study(tmp_path, (EXAMPLES / "inline.yaml").read_text())
     batch = run_jobs(list(file.jobs))
     job = batch.study.rows[2]
-    single = run_jobs([job])
+    single = run_jobs([job], overwrite=True)
     assert single[job.row].status == "completed"
     assert single[job.row]["placed"].cases[0].delivered["d"].amount == 8
 
@@ -886,6 +886,7 @@ study:
     assert "healthy delivery, Gb/s (2 of 2 pairs usable)" in text.out
     assert "healthy scale (1 of 2 pairs usable)" in text.out
     assert "none (0 of 1)" in text.out and "not established" in text.out
+    args[3] = str(tmp_path / "machine")
 
     with pytest.raises(SystemExit) as failure:
         main([*args, "--json"])
@@ -1138,7 +1139,9 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
     source = tmp_path / "pairs.yaml"
     source.write_text(_generated(varied_start) + "  shared_through: add\n")
     for cmd in ("check", "run", "build"):
-        args = ["--deadline", 15] if cmd == "check" else ["--output-dir", tmp_path]
+        args = (
+            ["--deadline", 15] if cmd == "check" else ["--output-dir", tmp_path / cmd]
+        )
         with pytest.raises(SystemExit) as exc:
             main([cmd, str(source), *map(str, args), "--json"])
         assert exc.value.code == 2
@@ -1149,9 +1152,11 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
             assert label in issue["message"]
         if cmd != "check":
             assert [r["row"] for r in reply["data"]["rows"]] == ["pairs-1"]
-            assert read_run(tmp_path / "pairs-1.run.json").status == "completed"
-    assert [p.name for p in tmp_path.glob("*.run.json")] == ["pairs-1.run.json"]
-    assert not list(tmp_path.glob("*.plan.json"))
+            assert read_run(tmp_path / cmd / "pairs-1.run.json").status == "completed"
+            assert [p.name for p in (tmp_path / cmd).glob("*.run.json")] == [
+                "pairs-1.run.json"
+            ]
+    assert not list(tmp_path.rglob("*.plan.json"))
 
 
 @pytest.mark.parametrize("baseline", ["A", "C"])
@@ -1254,7 +1259,9 @@ def test_same_model_groups_and_summary(tmp_path, capsys):
     )
     source.write_text(text.split("  metrics:")[0])
     assert (
-        _invoke(capsys, "run", source, "--output-dir", tmp_path)["same_model_rows"]
+        _invoke(capsys, "run", source, "--output-dir", tmp_path / "second")[
+            "same_model_rows"
+        ]
         == groups
     )
 

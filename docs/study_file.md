@@ -2,6 +2,8 @@
 
 Use `netlab run FILE` to build and solve, `netlab check FILE` for a preview,
 or `netlab build FILE --save-model built.json` to export a single model.
+Each run or build saves its records and any plan in a [new results
+directory](cli.md#run-authored-models) unless you specify `--output-dir`.
 All three commands accept the same documents. Use `--input PATH` for each
 dependency when checking a file. For run and build, the first such grant
 restricts input access to the named sources and granted paths.

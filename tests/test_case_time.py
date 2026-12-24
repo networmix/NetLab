@@ -36,7 +36,7 @@ def _publish(tmp_path, model, *, delivery=True):
         if "timed" in model["questions"]
         else None,
     )
-    result = run_jobs((job,))[job.row]
+    result = run_jobs((job,), overwrite=True)[job.row]
     assert result.status == "completed", result.issues
     return path, read_run(path)
 

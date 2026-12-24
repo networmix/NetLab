@@ -550,7 +550,10 @@ def test_readme_study_example(tmp_path, monkeypatch, capsys):
     (example,) = re.findall(r"```python\n(.*?)```", readme.read_text(), re.DOTALL)
     monkeypatch.chdir(tmp_path)
     exec(compile(example, str(readme), "exec"), {"__name__": "__main__"})
+    first = capsys.readouterr().out
+    exec(compile(example, str(readme), "exec"), {"__name__": "__main__"})
     lines = capsys.readouterr().out.splitlines()
+    assert lines == first.splitlines()
     assert [line for line in lines if line.startswith("path-b-")] == [
         "path-b-50 wan-b=50 Gb/s 3 300 Gb/s 1/2",
         "path-b-100 wan-b=100 Gb/s 4 400 Gb/s 1/2",

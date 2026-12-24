@@ -172,6 +172,8 @@ def test_the_refusal_names_the_flag(tmp_path, capsys, command):
     (issue,) = json.loads(shown.out)["issues"]
     assert issue["message"].endswith("pass a larger max_rows with --max-rows")
     assert issue["message"] in shown.err
+    if command == "run":
+        arguments[3] = str(tmp_path / "second")
     main([*arguments, str(ENOUGH)])
     assert json.loads(capsys.readouterr().out)["ok"]
 

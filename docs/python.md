@@ -379,19 +379,64 @@ an error. Keep a `Run` returned by indexing if you need it after replacing
 the output file.
 
 `run_jobs` and `write_plan` take a keyword-only boolean `overwrite`.
-The default, `True`, atomically replaces an existing eligible
-destination. Pass `overwrite=False` to publish only to unused names.
-For example, use `run_jobs(jobs, overwrite=False)` for a new batch or
-`write_plan(path, batch.study, overwrite=False)` for a new plan.
+The default, `False`, publishes only to unused names. Use a fresh
+directory for each batch. Explicit `overwrite=True` atomically replaces
+an eligible destination and can invalidate an earlier plan's receipts.
 Other values raise `ValueError` before work starts.
 
 With `overwrite=False`, NetLab checks all run output names before
 dispatch or events, and checks the plan name before writing.
 An occupied name, including a file arriving during the write, prevents
 that commit and preserves the file already at that path. Publication
-requires atomic creation on the destination filesystem. NetLab refuses
+requires atomic creation on the destination filesystem. Use real directory
+components for exclusive publication. Resolve a trusted temporary directory
+with `Path(directory).resolve()` if its name traverses a symbolic link. NetLab refuses
 the write where that operation is unsupported. Previously committed
 outputs remain available.
+
+## Compare two result directories
+
+After the [two capacity runs](cli.md#compare-two-runs-after-an-edit), save
+this script beside `results/`.
+
+```python
+from netlab import diff
+
+if __name__ == "__main__":
+    report = diff("results/capacity-1", "results/capacity-2")
+    for group in report["groups"]:
+        for pair in group["pairs"]:
+            for answer in pair["answers"]:
+                value = answer["metrics"].get("healthy.delivered")
+                if value:
+                    print(pair["coordinates"], value["delta"] or value["reason"])
+```
+
+`diff(before, after, *, processes=1, cancel=None)` returns the same report
+as the CLI's JSON `data`. Each process reads a private temporary copy of one
+record at a time. Set the supplied `threading.Event` to cancel with
+`concurrent.futures.CancelledError`. Keep the main guard for spawned workers.
+
+Top-level `added` and `removed` list unmatched sources. Each entry in
+`groups` has the two source descriptions, shared `changes`, unpaired rows
+and `pairs` containing row edits, equipment, warnings and answers. Each
+answer carries its two statuses, summary `metrics` and per-case readings
+where available. A reading has `before`, `after`, `delta` and `reason`.
+Exact values are rational strings with a unit. Check for a null delta before
+using it. Group `coverage` counts usable summary deltas over matched rows.
+For sampled cases, `before_count` and `after_count` retain the counts and
+`metrics["weight"]` compares the fractions of all draws. For exact cases the
+weight is a probability. Placement `mean.lost` weights each case's absolute
+loss. For placement, `answer["lost_by_demand"]` maps demand addresses to
+readings of weighted mean loss, or healthy loss without a failure study.
+Each compared case also has `lost_by_demand` for that case. Unavailable
+losses carry no delta. A unique matching law under a new name has `study`
+and `after_study`. For time studies, `before` and `after` include resolved
+`outages` and, when configured, `random_failures` with both duration
+distributions per selected member. Check `warnings` for changed durations
+even when the two loss values have a delta.
+No missing answer contributes a zero. The result describes the supplied
+publications. Use an independently pinned plan for verification of origin.
 
 ## Preview and grant inputs
 

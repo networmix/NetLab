@@ -19,6 +19,11 @@ netlab --json run plans --output-dir records
 netlab --json inspect records/shared.run.json --question /duct-cut --case 1
 ```
 
+For another run, omit `--output-dir` to create `results/plans-1`, then
+`results/plans-2` and so on. Use the directory printed on stderr.
+An explicit directory requires unused record and plan names. Python
+`run_jobs` and `write_plan` also refuse replacement by default.
+
 `--json` writes one `netlab-cli/1` object to stdout with `command`, `ok`, `data` and `issues`. Start with `summary` in each row of `run` and in the `data` of `inspect` and `compare`: it gives the healthy delivery, the worst case, BAC and loss with exact numbers. Read progress and diagnostics on stderr and check exit status. Exit 2 indicates a usage, validation or artifact error. Exit 1 from run or build indicates an execution or publication failure, an unsuccessful row or incomplete answers. Exit 130 indicates interruption. Inspect a published refusal for its reason and source location. Correct an authorized input or prerequisite and publish a new run before using it as evidence.
 
 A violated bound is a completed answer. Inspect its actual case and compare the same question after a change. Case offsets are zero-based positions in the checked outcome. For this example, the cut of `duct` takes down links `a` and `b` in the shared and upgraded designs, leaving 0 Gb/s of the 80 Gb/s offer. The bypass leaves link `b` up and delivers all 80 Gb/s. All three deliver 80 Gb/s when healthy and when only `a` is down.
@@ -48,6 +53,15 @@ netlab --json build metro.yml --input metro.yaml --output-dir records
 ```
 
 `check` can read the named file and the paths explicitly granted by `--input`. Grant each recipe dependency, including files next to the recipe. Resolve dependency references relative to the recipe. `build` applies the same file restrictions when given `--input`. Reserve `build` without `--input` for trusted recipes with unrestricted access. For restricted SDK calls, pass authorized paths as `inputs`, or map each path to the SHA-256 of its selected revision. Keep destinations separate from inputs.
+
+## Compare two saved runs
+
+Repeat `netlab run` without `--output-dir` after an edit and use the suggested
+`netlab diff BEFORE AFTER` command. Read `--json` for the edit paths, coordinate
+pairs, unpaired rows and reasons for missing deltas. Check the healthy delivery
+behind BAC and the offered load behind loss shares. A changed failure population
+or a new draw can shift an answer even if the failure law looks the same.
+Use `compare` for a study against its pinned baseline.
 
 ## Reopen a comparison
 

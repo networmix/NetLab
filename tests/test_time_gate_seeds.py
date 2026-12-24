@@ -296,7 +296,7 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert result.returncode == 1, result.stderr
     last = result.stderr.splitlines()[-1]
     assert last.startswith("refused: timed: gate_refused (")
-    result = _cli(source, tmp_path / "cli", "--json")
+    result = _cli(source, tmp_path / "machine", "--json")
     assert result.returncode == 1, result.stderr
     response = json.loads(result.stdout)
     assert response["ok"] is False
@@ -356,7 +356,9 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     run_jobs(jobs)
     python = {job.row: json.loads(job.output.read_text()) for job in jobs}
     observations = []
-    for _ in range(2):
+    for attempt in range(2):
+        if attempt:
+            out.rename(tmp_path / "previous")
         command = example(3)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [

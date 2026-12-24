@@ -883,12 +883,12 @@ def write_plan(
     plan: StudyPlan,
     *,
     output_parent: tuple[int, int] | None = None,
-    overwrite: bool = True,
+    overwrite: bool = False,
 ) -> str:
     """Save a locally produced plan atomically and return its exact byte digest.
 
     An output_parent pins the immediate publication directory to its device and inode.
-    Set overwrite=False to publish only if the destination does not exist.
+    Set overwrite=True to allow replacing an existing plan.
     """
     from .inputs import _Inputs
 

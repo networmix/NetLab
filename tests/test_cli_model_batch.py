@@ -124,6 +124,7 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
         del answer_of(worker.record, "healthy")["q"]
         return publish(job, worker, **kwargs)
 
+    arguments[-1] = str(tmp_path / "next")
     monkeypatch.setattr(jobs, "_publish", incomplete)
     with pytest.raises(SystemExit) as failure:
         main(arguments)
@@ -144,11 +145,12 @@ def test_machine_publication_failure_reports_only_committed_rows(
     for row in ("a-good", "b-fails"):
         (sources / f"{row}.yaml").write_bytes(DIAMOND.read_bytes())
     old = out / "b-fails.run.json"
-    old.write_bytes(b"previous output")
+
     publish = jobs._publish
 
     def fail_second(job, worker, **kwargs):
         if job.row == "b-fails":
+            old.write_bytes(b"previous output")
             raise OSError("injected replacement failure")
         return publish(job, worker, **kwargs)
 
@@ -197,7 +199,10 @@ def test_machine_build_keeps_partial_publication_after_refusal(
     dependency = recipes / "b.map"
     old = out / "b.run.json"
     previous = b"previous output"
-    old.write_bytes(previous)
+    if not change.startswith("output-"):
+        old = tmp_path / "previous.run.json"
+    if change not in {"output-hardlink", "output-recreated"}:
+        old.write_bytes(previous)
     backup = tmp_path / "backup.run.json"
     if change == "output-early-hardlink":
         os.link(old, backup)
@@ -210,6 +215,8 @@ def test_machine_build_keeps_partial_publication_after_refusal(
             events.append(event)
             if (event.row, event.kind, event.stage) == ("b", "finished", "solve"):
                 assert event.status == "completed"
+                if change in {"output-hardlink", "output-recreated"}:
+                    old.write_bytes(previous)
                 if change == "symlink":
                     moved = dependency.rename(recipes / "moved.map")
                     dependency.symlink_to(moved.name)
@@ -495,10 +502,12 @@ def test_directory_models_keep_good_and_refused_rows_and_allow_outputs_inside(tm
     _healthy(good)
 
     invalid.write_bytes(DIAMOND.read_bytes())
-    rerun = _cli(tmp_path, *args)
+    assert _cli(tmp_path, *args).returncode == 2
+    assert _read(models / "bad.run.json") == bad
+    rerun = _cli(tmp_path, *args[:-2])
     assert rerun.returncode == 0, rerun.stderr
     assert rerun.stdout.count("  healthy  healthy 10 Gb/s\n") == 2
-    _healthy(_read(models / "bad.run.json"))
+    _healthy(_read(tmp_path / "results/model inputs-1/bad.run.json"))
     assert sorted(p.name for p in models.glob("*.run.json")) == [
         "bad.run.json",
         "good.run.json",
@@ -1312,9 +1321,10 @@ def test_interrupt_keeps_only_already_published_records(tmp_path, machine):
     for row in ("a-late", "z-fast"):
         (folder / f"{row}.yaml").write_bytes(DIAMOND.read_bytes())
     out = tmp_path / "out"
-    previous = _cli(tmp_path, "run", folder / "a-late.yaml", "--output-dir", out)
+    previous = _cli(tmp_path, "run", folder / "a-late.yaml", "--output-dir", "previous")
     assert previous.returncode == 0, previous.stderr
-    late = out / "a-late.run.json"
+    late = tmp_path / "previous/a-late.run.json"
+    out.mkdir()
     before_late = late.read_bytes()
     fast = out / "z-fast.run.json"
     started = out / "a-late.run.started"
@@ -1396,6 +1406,7 @@ main()
     )
     assert fast.read_bytes() == before_fast
     assert late.read_bytes() == before_late
+    assert not (out / late.name).exists()
     assert not (out / "a-late.run.finished").exists()
     assert not list(out.glob(".netlab-*"))
 

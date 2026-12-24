@@ -55,6 +55,7 @@ def test_one_record_gives_the_same_numbers_everywhere(tmp_path, capsys):
     text = summary_text(summary)
     assert shown == f"{text}\n  {path}\n"
 
+    argv[3] = str(tmp_path / "machine")
     main([*argv, "--json"])
     (row,) = json.loads(capsys.readouterr().out)["data"]["rows"]
     main(["inspect", str(path)])
@@ -216,7 +217,8 @@ def test_progress_goes_to_stderr_and_the_answer_to_stdout(tmp_path, capsys):
     main([*argv, "--question", "/timed", "--json"])
     captured = capsys.readouterr()
     assert json.loads(captured.out)["ok"]
-    lines = captured.err.splitlines()
+    start, *lines, finish = captured.err.splitlines()
+    assert start == finish == f"Results: {tmp_path}"
     assert lines[0] == "[1/2] drawn_time__seed3 seed=3 · solve"
     assert lines[1].startswith("[1/2] drawn_time__seed3 seed=3 · solve completed · ")
     assert lines[-1].startswith("[2/2] drawn_time__seed4 seed=4 · record completed · ")

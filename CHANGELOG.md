@@ -29,6 +29,14 @@
 - **Recipe step `augment`** in the built-in steps. A run keeps the capacity of
   each raised link before and after. It needs a version of NetLab-TopoGen that has
   the step.
+- `netlab diff BEFORE AFTER` and Python `diff` compare two saved run
+  directories after edits to the original files. See which inputs changed,
+  match rows by coordinates and read the shift in each comparable answer.
+  The report checks effective demand matrices, denominators and search
+  grids, failure selections and outage schedules on shared equipment.
+  It flags changes in failure and repair times, verdicts and losses by
+  demand, and explains omitted differences.
+  The JSON report includes every case and the share of draws it represents.
 
 ### Changed
 
@@ -48,6 +56,10 @@
 - **Load of several scopes on the Case screen**. The color and the share of a
   link count the traffic of all domains and meshes over it. Before, only the
   largest of them counted.
+- Each `netlab run` or `netlab build` saves a new directory under `results/`.
+  Explicit `--output-dir` checks directory permissions and refuses occupied
+  record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
+  an explicit `overwrite=True` to replace files.
 
 ## [0.11.0] - 2026-12-24
 

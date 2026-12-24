@@ -78,7 +78,7 @@ def test_jobs_check_the_original_and_recipe_start_before_opening_dependencies(
     ):
         reads.clear()
         with pytest.raises(ValueError, match="not authorized"):
-            run_jobs((job,), inputs=grant)
+            run_jobs((job,), inputs=grant, overwrite=True)
         assert reads == expected_reads
         assert output.read_bytes() == b"prior publication"
     model = preview(replace(job, output=tmp_path / "unused"), inputs=(recipe, data))
@@ -92,7 +92,7 @@ def test_refused_setting_cannot_discard_a_declared_source(tmp_path):
     original.write_bytes(b"prior publication")
     job = ModelJob("draft", {}, original, results=(source,), names=(1,))
     with pytest.raises(ValueError, match="not authorized"):
-        run_jobs((job,), inputs=())
+        run_jobs((job,), inputs=(), overwrite=True)
     assert original.read_bytes() == b"prior publication"
 
 

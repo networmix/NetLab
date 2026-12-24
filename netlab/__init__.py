@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from ._diff import diff
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -84,6 +85,7 @@ __all__ = [
     "builtin_steps",
     "check_row",
     "compare",
+    "diff",
     "measure",
     "preview",
     "read_plan",

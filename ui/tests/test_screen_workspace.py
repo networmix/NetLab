@@ -1049,7 +1049,7 @@ def test_workspace_binds_background_rows_and_refusals_to_each_plan(tmp_path):
         source.write_text(template.replace("rate: 10", f"rate: {rate}"))
         file = read_study_file(source, output_dir=tmp_path)
         jobs = [replace(job, workers=1) for job in file.jobs]
-        batch = run_jobs(jobs, report=file.settings, processes=1)
+        batch = run_jobs(jobs, report=file.settings, processes=1, overwrite=True)
         write_plan(tmp_path / f"{name}.plan.json", batch.study)
     jobs[1].output.rename(tmp_path / "held.record")
     request = {"selection": {"question": "placed", "study": "cable", "state": []}}

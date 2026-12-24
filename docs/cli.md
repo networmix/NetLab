@@ -23,7 +23,24 @@ Use `--deadline SECONDS` to bound the recipe build stage.
 NetLab-Model file or in a directory of models. A directory contributes its
 immediate `.yaml`, `.yml` and `.json` files, excluding `*.run.json` records and
 `*.plan.json` plans. Keep auxiliary files in another directory or use another
-extension. The output directory defaults to the current directory. Repeat `--question SELECTOR` to select the same
+extension.
+
+By default, `run` and `build` reserve a new directory under `results/` in the
+current directory. Its name uses the input directory name or file stem and
+the next number above the largest existing suffix, starting at 1.
+Both commands print the path to stderr at the start and end. Use
+`--output-dir OUT` to publish directly in OUT. An occupied record or plan
+name stops the batch before solving. A competing writer cannot replace a
+record during publication. Each study with report metrics publishes its
+plan last. An interruption leaves complete records available and removes
+an empty automatically allocated directory.
+
+Allow space for each run. Twenty 50 MB records take about 1 GB. Delete an
+unneeded run directory when done, or only your own records and plans in
+a shared directory. Open a results folder in the UI or pass its record
+and plan paths to `netlab screens`.
+
+Repeat `--question SELECTOR` to select the same
 questions from each model. Each selector must identify one model question,
 such as `/healthy` or `'**/grow'` when there is one matching nested
 question. NetLab runs the selected questions and their prerequisites in
@@ -179,7 +196,7 @@ relative to the source file. Use `add` for declarations that refer to
 generated objects. The final model and step digests go into the run record.
 
 Use `netlab run docs/examples/study/capacity.yaml` to run a sweep and save
-`capacity.plan.json` beside its records. A file with report metrics selects
+`capacity.plan.json` beside its records in `results/capacity-1` on the first run. A file with report metrics selects
 questions from the completed models. Its plan records the selected names,
 the source digest, coordinates and settings. The command prints the plan's
 SHA-256 for reopening it. A baseline requests a comparison. Declare
@@ -266,6 +283,65 @@ recipes unless you add `--input` to limit their reads. The recipe above
 needs both
 `--input tests/data/models/placement_diamond.yaml` and
 `--input build/cli/recipes/metro.yaml` from the checkout root.
+
+## Compare two runs after an edit
+
+Start in a fresh directory with a copy of
+[`capacity.yaml`](examples/study/capacity.yaml). Run `netlab run capacity.yaml`,
+change `demands.d.rate` from 12 to 16, then run the same command again.
+The second invocation suggests the first command below.
+
+```sh
+netlab diff results/capacity-1 results/capacity-2
+netlab diff results/capacity-1 results/capacity-2 --jobs 2 --json
+```
+
+With 8 and 10 Gb/s of capacity the extra 4 Gb/s goes to capacity loss.
+With 16 Gb/s all four extra Gb/s arrive. Each pair shows after minus before.
+The loss shares use different offers, so the report gives both shares and
+explains why it omits their difference. BAC and BW@X depend on delivery
+without failures. Shares also require the same traffic per demand and flow.
+Equal totals can hide a change of destination or a shift between demands.
+A maximum scale requires the same demand matrix and resolved search grid.
+
+`diff` reads the saved records and plans without opening the original inputs
+or solving again. Give it the two directories that contain the files directly.
+It checks each plan's membership and receipts. Missing or substituted records,
+duplicate coordinates, links to records and conflicting revisions within a
+source stop the comparison. A study with declared metrics but no plan is
+marked unfinished. Only available rows are compared. A valid report can
+contain refusals or no pairs. For claims within a study use [`compare`](study_plan.md).
+
+One source on each side pairs directly. Multiple sources pair by filename.
+Rows pair on all coordinate names and values, including any seed axis.
+Questions pair by address, type, study and state. Common edits appear once.
+For a generated model the plan can supply both the initial model and the
+recipe steps. The report identifies missing source information. An external
+file change appears by name and digest. A changed package or an unknown
+build limits attribution.
+
+The first lines show equipment changes, price, scale, a changed healthy offer,
+mean and worst loss, verdict changes and the largest changes in loss by
+demand. A priority change can shift all the loss to a different demand while
+total delivery stays the same. For failure studies, demand losses are weighted
+means over cases. Without failures they describe the healthy network.
+
+On equipment present in both runs, a change to the selection in `failures`
+or `random_failures`, or to the targets, effects or intervals in `outages`,
+prevents subtraction. If a scheduled outage cuts an entire trunk, adding a
+line to that trunk still allows comparison. Check the warnings for changes
+in the failure population, weights, `time_to_failure` or `time_to_repair`.
+The random process settings matter even when no failure occurred.
+Each answer lists up to three cases, ranked by absolute
+change in loss or flow and then in weight. Use `--json` for all cases.
+Sample weights are fractions of the draws in each run. A change in the
+observed frequencies alone cannot establish that the failure law changed.
+
+Read the law, seed and draw count alongside the answers. Under
+`weight_by: capacity`, expanding a link can increase how often it fails in
+the sample. Even an identical seed can select different objects. Check equal
+demand and failure conditions with independent repeats before attributing a
+change to resilience. The report keeps each run's own statistics separate.
 
 ## Inspect and compare saved results
 
