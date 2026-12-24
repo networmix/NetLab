@@ -16,10 +16,12 @@ from ._view_work import (
     affected_count,
     dispute_text,
     member_text,
+    names_text,
     reading_text,
     reason_text,
     subject_text,
     target_text,
+    targets_text,
     value_key,
     value_text,
 )
@@ -65,8 +67,8 @@ _FAILURE_EVENTS = {
 }
 _CAMPAIGN_EVENTS = {
     "campaign_stage": "stage {stage} begins",
-    "campaign_sick": "{ill} of {of} targets unhealthy",
-    "campaign_affected": "{affected} different targets unhealthy so far",
+    "campaign_sick": "{ill} of {of} targets unhealthy: {names}",
+    "campaign_affected": "{affected} different targets unhealthy so far, new: {names}",
     "campaign_well": "healthy again",
     "campaign_displaced": "displaced by later campaigns",
     "campaign_restored": "restored",
@@ -119,7 +121,10 @@ def phase_reader(model: Model) -> _Phase:
 
     def action(section: str, name: str, phase: int) -> str:
         table = getattr(model, section)
-        written = table.effective_at("phases", int(table.rows((name,))[0]))[0][phase]
+        phases = table.effective_at("phases", int(table.rows((name,))[0]))[0]
+        if not phases:
+            return "no phases"
+        written = phases[phase]
         return next(
             f"{key}: {written[key]}" for key in ("effect", "drain") if key in written
         )
@@ -156,14 +161,13 @@ def _set_text(values: Mapping[str, Mapping[str, Any]]) -> str:
 
 def _campaign_text(event: Mapping[str, Any]) -> str:
     # Stages count from zero in an answer and from one for a reader.
-    facts = {**event, "stage": event.get("stage", 0) + 1}
+    facts = {
+        **event,
+        "stage": event.get("stage", 0) + 1,
+        "names": targets_text(event.get("targets", ())),
+    }
     text = _CAMPAIGN_EVENTS[event["kind"]].format_map(facts)
     return f"Campaign {event['element']['campaign']}: {text}"
-
-
-def _demand_text(names: list[str]) -> str:
-    more = f" and {len(names) - 3} more" if names[3:] else ""
-    return f"Next step of demand {', '.join(names[:3])}{more}"
 
 
 def _breaches_text(breaches: Iterable[Mapping[str, Any]]) -> str:
@@ -243,7 +247,7 @@ def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
             f"{name} {value_text(value)}, "
             for name, value in (span.values or {}).items()
         )
-        kind = "down" if text == "effect: down" else "work"
+        kind = {"effect: down": "down", "no phases": "service"}.get(text, "work")
         cut = span.interval[1] in task.interrupted
         ending = ", interrupted by a failure" if cut else ""
         bars.append(
@@ -299,7 +303,7 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
         now.update(changes[start])
         counts = {
             kind: sum(count for (name, _), count in now.items() if name == kind)
-            for kind in ("unhealthy", "drained", "work", "down")
+            for kind in ("unhealthy", "drained", "work", "down", "service")
         }
         if any(counts.values()):
             if steps and (steps[-1]["counts"], steps[-1]["stop"]) == (counts, start):
@@ -364,7 +368,7 @@ def _campaign_track(
 ) -> Object:
     """Draw the stages of a campaign, and when it was unhealthy or displaced.
 
-    ``rows`` are the elements it worked on that were unhealthy at some time.
+    ``rows`` are the targets that were unhealthy with its values at some time.
     """
     name, count = course.campaign, course.stage_count
     starts = [item.start for item in course.stages]
@@ -396,23 +400,29 @@ def _campaign_track(
     return dict(name=name, notes=notes, bars=bars, rows=rows, rows_omitted=omitted)
 
 
-def _unhealthy_rows(
-    run: TimeRun, course: CampaignCourse, rows: list[Object]
+def _affected_rows(
+    run: TimeRun, course: CampaignCourse, rows: dict[tuple[str, str, str], list[Object]]
 ) -> tuple[list[Object], int]:
-    """Join the lines of an element under the plans of a campaign, if it was unhealthy."""
+    """Give each target that the campaign affected one line with its health and work.
+
+    The work is that of the campaign's plans. A target may have needed none.
+    """
     (plans,) = (
         item["plans"] for item in run._campaigns if item["campaign"] == course.campaign
     )
-    found: dict[str, dict[tuple[str, str, str], Object]] = {}
-    for row in rows:
-        if row["group"] in plans and any(b["kind"] == "unhealthy" for b in row["bars"]):
-            bars = found.setdefault(row["name"], {})
-            bars.update({(b["kind"], b["period"], b["text"]): b for b in row["bars"]})
-    joined = [
-        dict(name=name, group=course.campaign, bars=list(bars.values()))
-        for name, bars in found.items()
-    ]
-    return joined[:_ROWS], len(joined[_ROWS:])
+    joined = []
+    for target in course.affected_targets[:_ROWS]:
+        lines = {key[0]: bars for key, bars in rows.items() if key[1:] == target}
+        own = [bars for plan, bars in lines.items() if plan in plans]
+        bars = {
+            (b["kind"], b["period"], b["text"]): b
+            for line in own or lines.values()
+            for b in line
+        }
+        joined.append(
+            dict(name=target[1], group=course.campaign, bars=list(bars.values()))
+        )
+    return joined, len(course.affected_targets[_ROWS:])
 
 
 def _value_track(field: FieldValues) -> Object:
@@ -527,9 +537,7 @@ def time_tracks(
     ]
     return dict(
         campaigns=[
-            _campaign_track(
-                course, run.covered[1], *_unhealthy_rows(run, course, named)
-            )
+            _campaign_track(course, run.covered[1], *_affected_rows(run, course, rows))
             for course in courses
         ],
         values=[_value_track(field) for field in run.values or ()],
@@ -562,7 +570,7 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
         if event["kind"] == "demand_change":
             # The demands that step at one instant share a line.
             names = stepped.pop(event["instant"], None)
-            text = names and _demand_text(names)
+            text = names and f"Next step of demand {names_text(names)}"
         else:
             text = _event_text(event, action)
         if text is None:

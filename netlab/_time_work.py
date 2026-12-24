@@ -136,7 +136,8 @@ class CampaignCourse:
 
     ``stage_count`` counts all its stages, and ``stages`` holds those that began.
     ``target_count`` counts all its targets. ``affected`` says how many different
-    ones had been unhealthy with its values, at each time that the number grew.
+    ones had been unhealthy with its values, at each time that the number grew,
+    and ``affected_targets`` names them in that order, each by kind and address.
     ``finished`` is when it first finished. It can be displaced or closed later,
     so ``outcome`` is how it stood at the end of the covered time and ``end`` is
     when that began. ``end`` is None for ``not_started`` and ``running``.
@@ -148,6 +149,7 @@ class CampaignCourse:
     stages: tuple[CampaignStage, ...]
     sick: tuple[SickSpan, ...]
     affected: tuple[tuple[Quantity, int], ...]
+    affected_targets: tuple[tuple[str, str], ...]
     displaced: tuple[Interval, ...]
     finished: Quantity | None
     outcome: Literal["not_started", "running", "finished", "displaced", "closed"]
@@ -335,6 +337,11 @@ def campaign_courses(
         return None
     unit = row["run"]["time_unit"]
     whole = {item["campaign"]: item for item in stated}
+    named: dict[str, list[tuple[str, str]]] = {}
+    for event in row["events"]:
+        if event["kind"] == "campaign_affected":
+            names = named.setdefault(event["element"]["campaign"], [])
+            names += [(kind, name) for kind, name in event["targets"]]
 
     def moment(value: Any) -> Quantity | None:
         return None if value is None else Quantity(Fraction(value), unit)
@@ -355,6 +362,7 @@ def campaign_courses(
             tuple(
                 (Quantity(Fraction(at), unit), count) for at, count in entry["affected"]
             ),
+            tuple(named.get(entry["campaign"], ())),
             tuple(_period(period, unit) for period in entry["displaced"]),
             moment(entry["finished"]),
             entry["outcome"],

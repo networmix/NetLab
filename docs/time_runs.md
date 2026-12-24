@@ -323,14 +323,15 @@ The work takes an hour. After an hour of sickness the campaign is closed, and
 another hour puts 40 back. The summary says:
 
 ```text
-sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets, from 3600 s), 1 of 2 targets affected
+sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets, from 3600 s), 1 of 2 targets affected: A
 attrs.version: at most 1 value at once, 12000 s; 40 on at most 2 of 2, 4800 s; 41 on at most 2 of 2, 7200 s
 ```
 
 The first count is the most targets that were unhealthy at one time, with the time
 when there were first so many. The second, `affected`, counts the different targets
 that were unhealthy with the new value until the campaign was closed. Two targets
-that break in turn are 1 at one time and 2 affected.
+that break in turn are 1 at one time and 2 affected. The line names the first
+three of them, and `affected_targets` in `TimeRun.campaigns` has them all.
 
 `TimeRun.campaigns` has the stages, the sick intervals, how `affected` grew and
 the `outcome` at the end of the covered time: `not_started`, `running`,
@@ -344,11 +345,11 @@ the phases of every time, and `interrupted` has the instants at which a failure
 ended the work.
 
 The Case screen draws both on the time axis. One line has the stages of the
-campaign, with its unhealthy time above them. Open it to see the elements it
-worked on that were unhealthy at some time, with their health and all their work.
-An element can break before it has the new value, so there can be more of them
-than `affected` targets. Another line has the share of the targets with each
-value: its first three values have a colour each, and later ones share a grey.
+campaign, with its unhealthy time above them. Open it to see the affected
+targets, with their health and all the work of the campaign on them. Another line
+has the share of the targets with each value: its first three values have a
+colour each, and later ones share a grey.
+Work of a plan without phases is outlined: the element stays in service.
 Point at a part to read the value and the count. Work that a failure ended has a
 red edge.
 

@@ -33,6 +33,16 @@ def target_text(target: Any) -> str:
     return " ".join([str(name), *(f"{key} {value}" for key, value in details)])
 
 
+def names_text(names: Sequence[str]) -> str:
+    """Give the first three names and count the others."""
+    more = f" and {len(names) - 3} more" if names[3:] else ""
+    return f"{', '.join(names[:3])}{more}"
+
+
+def targets_text(targets: Iterable[Sequence[str]]) -> str:
+    return names_text([name for _, name in targets])
+
+
 def member_text(member: Sequence[Any]) -> str:
     """Name a task by its plan and element, or a group by its policy and element."""
     name, _, target = member
@@ -172,6 +182,7 @@ def work_timeline(run: TimeRun) -> dict:
                     {"instant": json_value(at), "affected": count}
                     for at, count in course.affected
                 ],
+                "affected_targets": [list(item) for item in course.affected_targets],
             }
             for course in run.campaigns
         ],
@@ -394,7 +405,10 @@ def campaigns_view(run: TimeRun) -> dict | None:
             f"from {_duration(peak.interval[0])})"
             if peak
             else "",
-            f"{affected} of {course.target_count} targets affected" if affected else "",
+            f"{affected} of {course.target_count} targets affected: "
+            f"{targets_text(course.affected_targets)}"
+            if affected
+            else "",
             f"displaced {_number(displaced)} {unit}" if displaced else "",
         ]
         courses.append(

@@ -1209,6 +1209,7 @@ def event_view(event: Mapping[str, Any], run: TimeRun) -> dict:
             "ill",
             "of",
             "affected",
+            "targets",
             "set",
             "cycle",
             "read",

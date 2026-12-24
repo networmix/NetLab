@@ -19,8 +19,8 @@
   time it worked and when a failure interrupted it. The answer's text, `--json`
   and `timeline_view` say the same. The Case screen draws the stages and the share
   of targets with each value on its time axis. An element that several plans work
-  on has a line under each plan, and the campaign lists those that were
-  unhealthy. It needs a NetLab-Model that reads campaigns.
+  on has a line under each plan, and the campaign lists the targets that it
+  affected. It needs a NetLab-Model that reads campaigns.
 - **Campaigns in `compare` and `diff`**. The new study metric `campaigns` gives
   the share of runs that finished or closed a campaign, the time to finish, the
   targets affected, the unhealthy time, and how many values of a field were mixed
@@ -99,6 +99,8 @@
 
 ### Fixed
 
+- The Case screen failed on a run with a maintenance plan without phases. It now
+  shows such work as in service.
 - `run` stopped with `unhashable type: 'dict'` when automation had drained a link
   of an entry with several pairs of ends and a plan asked its `gate`.
 
