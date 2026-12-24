@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 from itertools import combinations
@@ -172,6 +173,20 @@ class Answered:
                 found[key] = picks, chance
         return found
 
+    def asked(self, timed: bool) -> Object:
+        return self.document["questions"]["timed" if timed else "placed"]
+
+    def effect(self, picks: Iterable[Pick], timed: bool, known: Any) -> Any:
+        """What fails, and in time when. Moments that change nothing are not told."""
+        if not timed:
+            return _seen(self.network.state([(picks, self.expand)]), known)
+        found: list[Any] = []
+        for start, _, state in self.network.timeline(self.timed, picks, known):
+            seen = _seen(state, known)
+            if not found or found[-1][1] != seen:
+                found.append((start, seen))
+        return tuple(found)
+
 
 _PHYSICAL = ("physical",)
 
@@ -214,40 +229,46 @@ def _seen(state: State, known: set[tuple[str, str]]) -> tuple[Any, ...]:
     )
 
 
-def _history(answered: Answered, picks: Iterable[Pick], known: Any) -> list[Any]:
-    """What fails and when in one run, without moments that change nothing."""
-    found: list[Any] = []
-    for start, _, state in answered.network.timeline(answered.timed, picks, known):
-        seen = _seen(state, known)
-        if not found or found[-1][1] != seen:
-            found.append((start, seen))
-    return found
-
-
 def _apart(before: Answered, after: Answered, timed: bool) -> bool:
     """Whether one cause fails different shared equipment in the two networks."""
     known = before.known() & after.known()
-    if timed and ("failures" in before.timed) != ("failures" in after.timed):
+    asked = [("failures" in x.asked(timed)) for x in (before, after)]
+    if asked[0] != asked[1]:
         return True
     old, new = before.causes(known), after.causes(known)
-    if timed and "failures" not in before.timed:
+    if not asked[0]:
         old = new = {frozenset(): (frozenset(), Fraction(1))}
-
-    def seen(answered: Answered, picks: frozenset[Pick]) -> Any:
-        if timed:
-            return _history(answered, picks, known)
-        return _seen(answered.network.state([(picks, answered.expand)]), known)
-
     return any(
-        seen(before, old[key][0]) != seen(after, new[key][0])
+        before.effect(old[key][0], timed, known)
+        != after.effect(new[key][0], timed, known)
         for key in old.keys() & new.keys()
     )
 
 
 def _reweighed(before: Answered, after: Answered) -> bool:
+    """Whether a joint cause has another chance."""
     known = before.known() & after.known()
     old, new = before.causes(known), after.causes(known)
     return {k: v[1] for k, v in old.items()} != {k: v[1] for k, v in new.items()}
+
+
+def _shifted(before: Answered, after: Answered, timed: bool) -> bool:
+    """Whether an answer sees other chances.
+
+    Causes that do the same as each other, in both networks, are one case of an
+    answer, so chances that move between them change nothing.
+    """
+    known = before.known() & after.known()
+    old, new = before.causes(known), after.causes(known)
+    moved: Counter[Any] = Counter()
+    for key in old.keys() | new.keys():
+        was, now = old.get(key), new.get(key)
+        seen = (
+            before.effect((was or now)[0], timed, before.known()),
+            after.effect((now or was)[0], timed, after.known()),
+        )
+        moved[seen] += (now[1] if now else 0) - (was[1] if was else 0)
+    return any(moved.values())
 
 
 def check_pair(before: Answered, after: Answered) -> list[str]:
@@ -268,9 +289,10 @@ def check_pair(before: Answered, after: Answered) -> list[str]:
             continue
         if _apart(before, after, True) if timed else apart:
             raise Mismatch(f"{name} diff")
-        law = not timed or "failures" in before.timed
+        law = "failures" in before.asked(timed)
         drawn = timed and "iterations" in before.timed
-        if law and reweighed and not drawn and CHANCES not in warnings:
+        silent = reweighed and CHANCES not in warnings
+        if law and silent and not drawn and _shifted(before, after, timed):
             raise Mismatch(f"{name} chances", warnings=answer["warnings"])
     return compared
 

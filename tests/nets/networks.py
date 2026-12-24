@@ -82,12 +82,9 @@ def _lines(physical: Object) -> list[str]:
 
 
 def _domain(
-    rng: random.Random,
-    physical: Object,
-    lines: list[str],
-    expand: bool,
-    inner: bool = True,
+    rng: random.Random, physical: Object, lines: list[str], name: str
 ) -> Object:
+    """A group, at times around others: held ones two levels deep, or ``other``."""
     pool = [*addresses(physical), "road", "west/x", "west/y", "duct"]
     found: Object = {"physical": rng.sample(pool, rng.randint(1, 2))}
     if rng.random() < 0.4:
@@ -96,12 +93,11 @@ def _domain(
         found["nodes"] = ["m"]
     if rng.random() < 0.5:
         found["failure"] = {}
-    if inner and rng.random() < 0.4:
-        found["domains"] = {"inner": _domain(rng, physical, lines, expand, False)}
-        # The language does not say whether a group that fails by expansion takes the
-        # members of the domains it holds, so no document rests on it.
-        if expand:
-            found.pop("failure", None)
+    if name == "group" and rng.random() < 0.2:
+        found["domains"] = ["other"]
+    elif name != "deep" and rng.random() < 0.4:
+        inside = "deep" if name == "inner" else "inner"
+        found["domains"] = {inside: _domain(rng, physical, lines, inside)}
     return found
 
 
@@ -233,7 +229,7 @@ def _network(rng: random.Random) -> Object:
     )
     effects = [rng.choice([{}] * 8 + [{"effect": e} for e in _EFFECTS]) for _ in modes]
     expand = rng.random() < 0.4
-    domains = {n: _domain(rng, physical, lines, expand) for n in ("group", "other")}
+    domains = {n: _domain(rng, physical, lines, n) for n in ("group", "other")}
     parts = {
         "place of m": rng.choice(["west", "west/x", "west/y", "west/y/1"]),
         "physical": physical,
@@ -338,8 +334,7 @@ def _edited(rng: random.Random, base: Object) -> tuple[list[str], Object]:
             if rng.random() < 0.5:  # Only the lines in it.
                 found["domains"][name]["links"] = [rng.choice(lines)]
             else:
-                new = _domain(rng, physical, lines, found["expand"])
-                found["domains"][name] = new
+                found["domains"][name] = _domain(rng, physical, lines, name)
         elif kind == "sets":
             sets = found["sets"]
             sets["one"], sets["two"] = sets["two"], sets["one"]
@@ -350,9 +345,6 @@ def _edited(rng: random.Random, base: Object) -> tuple[list[str], Object]:
         elif kind == "mode":
             if rng.random() < 0.4:
                 found["expand"] = not found["expand"]
-                for domain in found["domains"].values() if found["expand"] else ():
-                    if "domains" in domain:
-                        domain.pop("failure", None)
             else:
                 rng.choice(found["modes"])["weight"] = rng.choice([1, 2, 5])
         elif kind == "outage":

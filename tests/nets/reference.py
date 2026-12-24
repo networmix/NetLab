@@ -123,7 +123,8 @@ class Network:
         for name, record in held.items():
             _known(record, *KINDS, "failure", "forwarding", "spf_delay")
             self.domains[parent + name] = record
-            self._group(record.get("domains", {}), f"{parent}{name}/")
+            if isinstance(inner := record.get("domains", {}), dict):
+                self._group(inner, f"{parent}{name}/")
 
     def element(self, kind: str, address: str) -> Object:
         found = getattr(self, kind).get(address)
@@ -151,10 +152,14 @@ class Network:
     # Consequences
 
     def _members(self, name: str) -> list[Element]:
-        """The direct members of a domain. A held domain is one of them."""
+        """The direct members of a domain. One that it holds or names is among them."""
         record = self.domains[name]
-        inner = [("domains", f"{name}/{item}") for item in record.get("domains", {})]
-        return inner + [
+        inner = record.get("domains", {})
+        if isinstance(inner, dict):
+            held = [f"{name}/{item}" for item in inner]
+        else:
+            held = self.select("domains", inner)
+        return [("domains", item) for item in held] + [
             (kind, item)
             for kind in ("nodes", "links", "physical")
             if kind in record
@@ -162,7 +167,7 @@ class Network:
         ]
 
     def _contained(self, name: str) -> Iterator[Element]:
-        """Its members, those of the domains it holds, and what they all hold."""
+        """Its members, those of the domains among them, and what they all hold."""
         for kind, item in self._members(name):
             yield kind, item
             if kind == "domains":
@@ -172,7 +177,10 @@ class Network:
                 yield from ((kind, x) for x in self.physical if x.startswith(inside))
 
     def _picked(self, picks: Iterable[Pick], expand: bool) -> set[Element]:
-        """The picked elements and their groups, before shared fate adds to them."""
+        """The picked elements and their groups, before shared fate adds to them.
+
+        A group fails when a direct member does, and always with all that it contains.
+        """
         found: set[Element] = set()
         for pick in picks:
             found.add((pick.kind, pick.address))
@@ -186,8 +194,8 @@ class Network:
         while expand:
             size = len(found)
             for name, members in groups.items():
-                if ("domains", name) in found or not found.isdisjoint(members):
-                    found |= {("domains", name), *members}
+                if not found.isdisjoint(members):
+                    found |= {("domains", name), *self._contained(name)}
             if len(found) == size:
                 break
         return found
@@ -211,9 +219,11 @@ class Network:
                 return found
 
     def _joins(self, name: str) -> bool:
-        """Whether an element is a carrier: it has ends, its own or its chain's."""
-        record = self.physical[name]
-        return "ends" in record or "segments" in record
+        """Whether an element is a carrier: ends are its own, its chain's or its holder's."""
+        record, holder = self.physical[name], name.rpartition("/")[0]
+        if "ends" in record or "segments" in record:
+            return True
+        return bool(holder) and self._joins(holder)
 
     def _fall(self, groups: Iterable[tuple[Iterable[Pick], bool]]) -> _Fallen:
         found, picked = _Fallen(), set[Element]()

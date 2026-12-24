@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+from copy import deepcopy
 
 import pytest
 
@@ -146,6 +147,31 @@ def test_the_count_by_hand_of_two_failures_that_overlap_in_time():
 
 
 OVERLAP_TIME = OVERLAP["questions"]["timed"]
+
+
+def test_a_chance_that_moves_between_equal_failures_needs_no_warning():
+    from netlab._diff_answers import compare_answers
+
+    from .nets.checks import Answered, check_pair
+
+    def warnings(together):
+        """Both carriers become equally likely: 3/4 and 1/4 before, 1/2 each after."""
+        case = deepcopy(OVERLAP)
+        del case["questions"]["timed"]["outages"]
+        case["physical"]["duct"]["segments"] = ["road/s1"]
+        group = {"failure": {}, "physical": ["road/s1", "road/s2"]}
+        case["domains"]["group"] = group
+        case["failures"]["cut"]["expand_groups"] = together
+        edited = deepcopy(case)
+        edited["physical"]["road"]["physical"]["s1"]["attrs.risk"] = 1
+        before, after = Answered(case), Answered(edited)
+        assert "placed" in check_pair(before, after)
+        rows = compare_answers(before.row, after.row)
+        return next(row["warnings"] for row in rows if row["question"] == "placed")
+
+    # The line is on the first carrier. In one group either takes the other with it.
+    assert warnings(True) == []
+    assert any("probability weights changed" in text for text in warnings(False))
 
 
 def test_a_case_over_its_time_or_memory_is_stopped_and_the_next_one_runs():

@@ -20,8 +20,10 @@ NOT_WRITTEN = {
         question.type=max_flow question.type=max_scale question.source
         question.destination question.exclude question.mode question.group_mode
         question.resolution question.up_to question.scale question.max_loss
-        question.max_utilization""",
-    "the part on planned work": "maintenance question.maintenance domain.drain",
+        question.max_utilization question.max_loss_ratio question.max_excused""",
+    "the part on planned work": """
+        maintenance question.maintenance question.finish_by domain.drain
+        domain.max_unavailable health""",
     "the part on traffic": """
         demand.mode demand.group_mode demand.priority demand.scale demand.exclude
         demand.source.group_by demand.source.match demand.destination.group_by
@@ -30,7 +32,8 @@ NOT_WRITTEN = {
     "one routing without delays shows what has failed": """
         domain.forwarding.admission=controlled domain.forwarding.allocation
         domain.forwarding.bgp_edge domain.forwarding.edge_weights
-        domain.forwarding.forwarding_groups domain.forwarding.igp
+        domain.forwarding.forwarding_groups domain.forwarding.headroom
+        domain.forwarding.traffic_matrix domain.forwarding.igp
         domain.forwarding.igp_domain domain.forwarding.multipath
         domain.forwarding.parallel_edges domain.forwarding.prefer_headroom
         domain.forwarding.routes domain.forwarding.routing=pinned
@@ -45,9 +48,7 @@ NOT_WRITTEN = {
         domain.link_down_delay domain.link_up_delay domain.linkflap_initial_backoff
         domain.linkflap_max_backoff domain.route_delete_delay node.asn
         question.controller_phase""",
-    "the reference does not count a reaction to a drop": """
-        node.mitigation_time link.mitigation_time physical.mitigation_time
-        question.quiet_time""",
+    "the reference does not count a wait for quiet": "question.quiet_time",
     "the reference does not count random times": " ".join(
         f"{kind}.time_to_{event}.{field}"
         for kind in ("node", "link", "physical")
@@ -57,6 +58,9 @@ NOT_WRITTEN = {
             *("distribution=weibull", "shape", "sigma"),
         )
     ),
+    "the reference does not count rates from other fields": """
+        node.time_to_failure.rate link.time_to_failure.rate
+        physical.time_to_failure.rate failure.probability=steady_state""",
     "another way to write the same records or selections": """
         any.blueprint any.count any.expand any.params vars blueprint rule.count
         rule.expand rule.match rule.selector.match domain.nodes.match
@@ -113,7 +117,8 @@ def language() -> set[str]:
 def _records(held: Object, inner: str) -> Iterator[Object]:
     for record in held.values():
         yield record
-        yield from _records(record.get(inner, {}), inner)
+        if isinstance(within := record.get(inner, {}), dict):
+            yield from _records(within, inner)
 
 
 def _spelled(value: Any, name: str, names: set[str]) -> Iterator[str]:
