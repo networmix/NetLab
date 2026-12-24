@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from ._draws import Draws, cause_key, compare_draws, demand_draws, summarize_draws
+from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
 from .metrics.cost_rates import middle_value
 from .metrics.losses import draw_share, study_losses
 
@@ -136,7 +136,7 @@ def _draws(row: ScreenRow, facts: Object) -> Draws:
         tuple(
             key
             for entry in drawn
-            for key in [cause_key(entry.causes)] * int(entry.weight)
+            for key in failure_draws(entry.causes, entry.cause_weights)
         ),
     )
 

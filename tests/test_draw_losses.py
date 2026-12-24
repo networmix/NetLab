@@ -455,6 +455,54 @@ def test_draws_are_compared_by_their_number(before, after, expected):
     assert compare_draws(before, after) == DrawDifference(*expected)
 
 
+def test_merged_cases_count_each_failure_combination_in_both_comparisons(tmp_path):
+    report = dict(
+        metrics=["draw_losses"],
+        bw_levels=[0.9],
+        placement="asked",
+        failure_study="mix",
+        axis="variant",
+        baseline="a",
+    )
+    jobs = []
+    for name, seed in (("a", 3), ("b", 4)):
+        model = _model(sigma=0, iterations=8, seed=seed, failures="mix")
+        model["physical"] = {"spare": {}}
+        model["failures"] = {
+            "F": {"physical": "spare"},
+            "mix": {
+                "modes": [
+                    {"weight": 1, "failures": []},
+                    {"weight": 1, "failures": ["F"]},
+                ]
+            },
+        }
+        jobs.append(
+            ModelJob(
+                name,
+                model,
+                tmp_path / f"{name}.json",
+                workers=1,
+                coordinates={"variant": name},
+                **readings(report),
+            )
+        )
+    batch = run_jobs(jobs)
+    for name, count in (("a", 3), ("b", 6)):
+        (case,) = batch[name]["asked"].cases
+        assert [(bool(c), w) for c, w in case.cause_weights] == [
+            (False, 8 - count),
+            (True, count),
+        ]
+    result = compare(jobs, batch, report=report)
+    assert result["draw_differences"] == (DrawDifference(8, 0, 3, 0, 0),)
+    study = ScreenStudy.from_summaries(
+        [screen_summary(batch[job.row]) for job in jobs], report=report
+    )
+    notes = study_view(study, selection={})["draw_losses"]["notes"]
+    assert any("3 of 8 draws between a and b" in note for note in notes)
+
+
 def test_the_study_screen_gives_the_same_counts(tmp_path):
     limits = [{"demands": "gold", "limit": 0.1}, {"demands": "bulk", "limit": 0.5}]
     report = {"axis": "sigma", "baseline": 0.5, "significance": 0.05}

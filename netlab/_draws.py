@@ -47,6 +47,19 @@ def cause_key(causes: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
     )
 
 
+def failure_draws(
+    causes: Sequence[Mapping[str, Any]],
+    combinations: Sequence[tuple[tuple[int, ...], Fraction]] | None,
+) -> Iterable[tuple[str, ...]]:
+    """Expand each recorded combination by its own occurrence count."""
+    if combinations is None:
+        raise ValueError("A drawn placement must record its cause weights")
+    for indices, count in combinations:
+        key = cause_key(causes[i] for i in indices)
+        for _ in range(int(count)):
+            yield key
+
+
 def draws_demand(case: Case) -> bool:
     """Whether each draw of the case's study is a case with a demand of its own."""
     return "demand_factors" in case._case
@@ -219,12 +232,16 @@ def read_draws(outcome: Outcome, cases: Sequence[Case]) -> Draws | None:
     healthy = cases[0]
     if not healthy.iterations or healthy.kind != "placement":
         return None
-    drawn = [case for case in cases if case.weight]
+    from .results import _cause_weights
+
     return Draws(
         healthy.iterations,
         demand_draws(outcome, cases),
         tuple(
-            key for case in drawn for key in [cause_key(case.causes)] * int(case.weight)
+            key
+            for case in cases
+            if case.weight
+            for key in failure_draws(case._case["causes"], _cause_weights(case._case))
         ),
     )
 
