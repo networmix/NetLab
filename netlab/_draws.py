@@ -109,8 +109,7 @@ def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
         return "one demand"
     request = planned_request(model, question)
     demands, names = request.demands, model.nodes.addresses
-    scales, profiles = demands.drawn_scales, demands.profiles
-    means = _mean_steps(request)
+    scales, means = demands.drawn_scales, _mean_steps(request)
     offers = defaultdict(list)
     for i in range(len(demands.rows)):
         ends = [
@@ -118,7 +117,7 @@ def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
             for side in (demands.source, demands.destination)
         ]
         rate = str(Fraction(demands.rate.value_at(i)) * Fraction(demands.scale[i]))
-        steps = sorted(means[k] for k in profiles.means_by[i]) if profiles else []
+        steps = sorted(means[i]) if means else []
         priority = str(demands.priority.value_at(i))
         offers[demands.drawn_by[i]].append([ends, priority, rate, steps])
     groups = {drawn: _digest(sorted(x, key=str)) for drawn, x in offers.items()}
@@ -139,8 +138,11 @@ def run_demand(model: Model, question: str, runs: Sequence[TimeRun]) -> Demand:
     return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
 
 
-def _mean_steps(request: Request) -> list[str]:
-    """The digest of each mean that changes with time: its steps over the horizon."""
+def _mean_steps(request: Request) -> list[list[str]]:
+    """The means of each demand that change with time: a digest of their steps.
+
+    The list is empty if no mean changes.
+    """
     profiles = request.demands.profiles
     if profiles is None or not profiles.means:
         return []
@@ -152,7 +154,8 @@ def _mean_steps(request: Request) -> list[str]:
             if not found or found[-1][1] != str(value):
                 found.append([str(at), str(value)])
         at = clock.next_change(at)
-    return [_digest(found) for found in steps]
+    digests = [_digest(found) for found in steps]
+    return [[digests[k] for k in held] for held in profiles.means_by]
 
 
 def _differing_demand(before: Demand, after: Demand, draws: int) -> int:
