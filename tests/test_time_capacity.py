@@ -1,13 +1,6 @@
-"""Campaigns that give links another capacity, as a gate and the Case screen read it.
+"""Campaigns that give links another capacity, as a gate and the Case screen read it."""
 
-The answer of a campaign over an attribute stands in for one over `capacity`: its
-recorded fields and events get that name. The network and the work are real.
-"""
-
-from copy import deepcopy
-from dataclasses import replace
 from fractions import Fraction
-from pathlib import Path
 from types import SimpleNamespace
 
 import netlab_model as nm
@@ -18,9 +11,7 @@ import netlab
 from netlab._screen_case import _interval_readings
 from netlab._view_moment import steps
 from netlab.results import TimeSelection
-from netlab.simulation import _state_key
-
-RELEASE = Path(__file__).parent / "data/models/release.yaml"
+from netlab.simulation import _make_gate, _state_key
 
 
 def test_a_gate_tells_apart_states_with_other_capacities():
@@ -33,65 +24,142 @@ def test_a_gate_tells_apart_states_with_other_capacities():
     assert len(keys) == 4
 
 
-@pytest.fixture(scope="module")
-def replaced():
-    """Four links of 10 get 20, one after another, each under a hard drain for 20 s."""
+PORTS = """
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes: {a: {}, b: {}}
+  links:
+    x: {ends: [a, b], capacity: 10}
+    y: {ends: [a, b], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 0, fib_update_time: 0}}]
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+demands: {d: {source: a, destination: b, rate: 12}}
+maintenance:
+  swap: {duration: 4, phases: [{effect: down}], max_parallel: 1, gate: [safe]}
+campaigns:
+  up:
+    select: {links: [x, y]}
+    set: {capacity: 20}
+    start: 0
+    stages: [{first: 100%, order: [name]}]
+    via: [swap]
+questions:
+  safe: {questions: {fits: {type: placement, demands: d, max_loss: 0}}}
+  timed: {type: loss_over_time, demands: d, horizon: 100, campaigns: [up]}
+"""
+
+
+def test_a_gate_asks_again_when_a_link_has_another_capacity():
+    """With x down, y must carry all 12: it loses 2 with a capacity of 10."""
+    GateRequest = pytest.importorskip("netlab_sim.frontend").GateRequest
+    model = nm.build_model(yaml.safe_load(PORTS))
+    timed = nm.ask(model, "timed")
+    (plan,) = timed.time.maintenance
+    task = next(task for task in plan.tasks if task.identity[2] == "x")
+    rows = {name: int(model.links.rows((name,))[0]) for name in "xy"}
+    gate = _make_gate(timed, {}, answers={}, results=None, workers=1)
+
+    def lost(amount):
+        case = nm.TimeCaseResolver(model).resolve(
+            (), tasks=((task, 0),), capacities=((rows["y"], amount),)
+        )
+        at = Fraction(0)
+        found = gate(GateRequest(plan.gate, at, case, (), task, ((at, case),)))
+        return [v["value"] for check in found for v in check["violations"]]
+
+    assert [lost(amount) for amount in (10, 20, 10)] == [[2], [], [2]]
+
+
+def _run(doc):
     pytest.importorskip("netlab_sim.frontend")
-    doc = yaml.safe_load(RELEASE.read_text())
-    del doc["failures"], doc["health"]
-    del doc["questions"]["timed"]["outages"]
-    doc["network"]["links"]["up"]["attrs"] = {"nominal": 10}
-    doc["maintenance"]["install"]["phases"] = [{"drain": "hard"}]
-    campaign = doc["campaigns"]["release"]
-    del campaign["healthy"], campaign["rollback"]
-    campaign.update(select={"links": "up"}, set={"attrs.nominal": 20})
     selection = TimeSelection(loads=True)
     result = netlab.run(
         nm.build_model(doc), names="timed", workers=1, time_outputs=selection
     )
-    (run,) = result["timed"].time_studies[0].runs
-    row = deepcopy(run._row)
-    for event in row["events"]:
-        if "set" in event:
-            event["set"] = {"capacity": event["set"]["attrs.nominal"]}
-    fields = [{**field, "field": "capacity"} for field in run._fields]
-    return result, replace(run, _row=row, _fields=fields)
+    question = result["timed"]
+    assert question.status == "answered", question.reason
+    (run,) = question.time_studies[0].runs
+    return result, run
 
 
-def test_a_step_has_the_capacities_of_finished_work(replaced):
-    _, run = replaced
-    found = {
-        (step.start, tuple(int(amount) for _, amount in step.capacities))
-        for step in steps(run)
-    }
-    # The pilot is held for 60 s after its work, and then one link follows another.
-    assert found == {
-        (0, (10, 10, 10, 10)),
-        (20, (20, 10, 10, 10)),
-        (80, (20, 10, 10, 10)),
-        (100, (20, 20, 10, 10)),
-        (120, (20, 20, 20, 10)),
-        (140, (20, 20, 20, 20)),
+def _shown(result, run, start, stop):
+    """The readings that the Case screen has for an interval, of each link from `a`."""
+    span = Fraction(start), Fraction(stop)
+    found = _interval_readings(result.model, result["timed"].q, run, *span)
+    return {
+        link: tuple(None if amount is None else int(amount) for amount in reading)
+        for (link, sender, _), reading in found.items()
+        if sender == "a"
     }
 
 
-def test_the_screen_asks_with_the_capacities_of_each_step(replaced, monkeypatch):
-    result, run = replaced
-    asked = []
+@pytest.fixture(scope="module")
+def swapped():
+    """With 15 on y, x can go at once. Then y can go only because x now has 20."""
+    doc = yaml.safe_load(PORTS)
+    doc["network"]["links"]["y"]["capacity"] = 15
+    return _run(doc)
 
-    def capacities(model, case, q, capacities):
-        asked.append((case.links, capacities))
-        return [(Fraction(1), Fraction(1))] * len(nm.resolved_network(model).link_rows)
 
-    monkeypatch.setattr("ngraph.frontend.available_capacities", capacities)
-    _interval_readings(result.model, result["timed"].q, run, Fraction(0), Fraction(200))
-    rows = [row for row, _ in asked[0][1]]
-    assert rows == sorted(rows) and len(set(rows)) == 4
-    # Only the steps under a drain ask. Each link has 20 once its own work is over.
-    assert [[int(amount) for _, amount in given] for _, given in asked] == [
-        [10, 10, 10, 10],
-        [20, 10, 10, 10],
-        [20, 20, 10, 10],
-        [20, 20, 20, 10],
+def test_work_goes_on_with_the_capacity_that_earlier_work_gave(swapped):
+    _, run = swapped
+    assert run.lost.amount == 0
+    assert [
+        (event["instant"].amount, event["kind"], event["element"]["task"][2])
+        for event in run.events
+        if event["kind"] in ("task_start", "task_end")
+    ] == [
+        (0, "task_start", "x"),
+        (4, "task_end", "x"),
+        (4, "task_start", "y"),
+        (8, "task_end", "y"),
     ]
-    assert [links for links, _ in asked] == [(row,) for row in rows]
+
+
+def test_a_step_has_the_capacities_of_finished_work(swapped):
+    _, run = swapped
+    assert [
+        (step.start, {link["link"]: amount for link, amount in step.capacities})
+        for step in steps(run)
+    ] == [(0, {"x": 10, "y": 15}), (4, {"x": 20, "y": 15}), (8, {"x": 20, "y": 20})]
+
+
+def test_the_screen_gives_the_configured_capacity_of_the_moment(swapped):
+    """Load, open, physical and configured capacity. The 12 split evenly over two."""
+    assert _shown(*swapped, 0, 4) == {"x": (0, 0, 0, 10), "y": (12, 15, 15, 15)}
+    assert _shown(*swapped, 4, 8) == {"x": (12, 20, 20, 20), "y": (0, 0, 0, 15)}
+    assert _shown(*swapped, 8, 100) == {"x": (6, 20, 20, 20), "y": (6, 20, 20, 20)}
+
+
+def test_half_of_a_replaced_link_stays_open_in_coarse_units():
+    """Half of 16 is one unit of 8. Half of the 8 in the model would be none."""
+    doc = yaml.safe_load(PORTS)
+    doc["units"]["resolution"] = 8
+    doc["demands"]["d"]["rate"] = 8
+    doc["physical"] = {
+        "A": {},
+        "B": {},
+        **{name: {"ends": ["A", "B"], "length": 0} for name in ("one", "two")},
+    }
+    network = doc["network"]
+    network["nodes"] = {"a": {"location": "A"}, "b": {"location": "B"}}
+    network["links"]["x"].update(capacity=8, via={"one": 1, "two": 1})
+    network["links"]["y"]["capacity"] = 8
+    doc["domains"]["net"]["drain"] = {"hard": "exclude"}
+    doc["campaigns"]["up"].update(select={"links": "x"}, set={"capacity": 16})
+    del doc["maintenance"]["swap"]["gate"]
+    doc["maintenance"]["close"] = {
+        "select": {"links": "y"},
+        "duration": 30,
+        "phases": [{"drain": "hard"}],
+    }
+    doc["failures"] = {"cut": {"physical": "two"}}
+    doc["questions"]["timed"].update(
+        maintenance=["close"],
+        outages=[{"failures": "cut", "start": 20, "end": 30}],
+    )
+    assert _shown(*_run(doc), 20, 30) == {"x": (8, 8, 8, 16), "y": (0, 0, 8, None)}
