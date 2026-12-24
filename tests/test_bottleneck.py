@@ -220,9 +220,8 @@ def test_traffic_inside_one_place_needs_no_boundary():
     ]
 
 
-def test_a_search_that_misses_the_boundary_does_not_deny_its_traffic():
-    # Everything leaves {A, B} for {C, D}, but A-C and B-D have the most room, so
-    # the search joins A with C and B with D and never looks at {A, B}.
+def test_a_group_is_found_though_its_way_out_has_the_most_room():
+    # Everything leaves {A, B} for {C, D} over A-C and B-D, the widest links.
     links = {("A", "B"): 1, ("A", "C"): 9, ("B", "D"): 9, ("C", "D"): 1}
     links |= {("a", "A"): 2, ("b", "B"): 2}
     demand = {
@@ -237,11 +236,9 @@ def test_a_search_that_misses_the_boundary_does_not_deny_its_traffic():
     for name in "ABCDab":
         nodes[name] = {"location": f"/{name.upper()}"}
     view = _bottleneck(document)
-    assert (view["reason"], view["boundary"]) == ("no-boundary-found", None)
-    assert _text(document) == [
-        "scale 1 · bottleneck not established: "
-        "no boundary with mandatory traffic was found"
-    ]
+    boundary = view["boundary"]
+    assert (sorted(boundary["places"]), boundary["direction"]) == (["A", "B"], "out")
+    assert _numbers(view, "capacity", "needed", "limit") == (18, 4, Fraction(9, 2))
 
 
 def test_equal_split_that_wastes_a_corridor_proves_nothing():
@@ -369,7 +366,7 @@ def test_the_search_finds_most_boundaries_that_exist():
         existing += any(need > capacity for need, capacity in sides.values())
         found += view["status"] == "established"
     assert existing >= 20
-    assert found >= 0.9 * existing
+    assert found == existing
 
 
 # Places and records
@@ -754,19 +751,50 @@ def test_loads_in_a_table_show_a_missing_reading_and_a_shortfall():
     ]
 
 
-def test_a_reopened_record_names_the_same_boundary(tmp_path):
+_SQUARE = {("A", "C"): 4, ("B", "D"): 4, ("A", "B"): 3, ("C", "D"): 3}
+
+
+@pytest.mark.parametrize(
+    ("links", "demands", "routing"),
+    [
+        (
+            {("A", "B"): 5, ("B", "C"): 7},
+            [("A", ["B", "C"], "pairwise", 3)],
+            "shortest_paths",
+        ),
+        # Joining by capacity alone would put A with C and hide {A, B}.
+        (
+            _SQUARE,
+            [
+                (*ends, "pairwise", 4 if ends in ("AC", "BD") else 1)
+                for ends in ("AC", "BD", "AB", "CD")
+            ],
+            "shortest_paths",
+        ),
+        (
+            _SQUARE,
+            [(["A", "B"], ["C", "D"], "combine", 8)],
+            "centralized_te",
+        ),
+    ],
+)
+def test_a_reopened_record_names_the_same_boundary(tmp_path, links, demands, routing):
     document = _document(
-        {("A", "B"): 5, ("B", "C"): 7},
+        links,
         {
-            "d": {
-                "source": "A",
-                "destination": ["B", "C"],
-                "mode": "pairwise",
-                "rate": 3,
+            f"d{index}": {
+                "source": source,
+                "destination": destination,
+                "mode": mode,
+                "rate": rate,
             }
+            for index, (source, destination, mode, rate) in enumerate(demands)
         },
+        resolution=0.1,
+        routing=routing,
     )
     live = _bottleneck(document)
+    assert live["status"] == "established"
     source, path = tmp_path / "m.yaml", tmp_path / "m.run.json"
     source.write_text(yaml.safe_dump(document), encoding="utf-8")
     run_jobs((ModelJob("m", source, path, workers=1),))

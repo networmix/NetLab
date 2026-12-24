@@ -522,9 +522,11 @@ rounding. `boundary` gives the `places` of the side, up to 64 of its
 `place_count`, its `direction`, `capacity`, the traffic `needed` at the scale
 and `needed_next` at the next, the `limit`, the recorded `load` and the
 `corridors` with the most capacity. Its `id` is one for the same places and
-direction in every record. `boundary` is `None` when the search finds no
-boundary that traffic has to cross, and `reason` says why. The
-[command line guide](cli.md#what-holds-the-maximum-scale) explains the terms.
+direction in every record. Only `load` needs a record: `netlab.run` in Python
+keeps no loads of a scale search, so there it is `None`. `boundary` is `None`
+when the search finds no boundary that traffic has to cross, and `reason` says
+why. The [command line guide](cli.md#what-holds-the-maximum-scale) explains the
+terms.
 A time question states `role`,
 `covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. On a
 [backbone with tunnels](time_runs.md#run-a-backbone-with-tunnels) its `tunnels`
