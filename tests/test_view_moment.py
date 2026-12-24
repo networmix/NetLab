@@ -89,7 +89,8 @@ def test_each_line_has_the_recorded_load_of_its_fullest_direction(loaded):
                 if item.capacity and item.capacity.amount
             ]
             if not values:
-                assert load is None
+                assert load["utilization"] is load["step"] is None
+                assert load["reason"] == "zero_capacity"
                 continue
             assert Fraction(load["utilization"]["exact"]) == max(values)
             assert load["step"] == min(int(4 * max(values)), 4)

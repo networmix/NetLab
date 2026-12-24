@@ -777,7 +777,7 @@ def case_view(
             outcome, case, offset, None, causes=_causes(case.causes, base)
         )
         if view["loads"]["status"] == "observed":
-            view["loads"] = load_reading(case.loads, base, None, selected, None)
+            view["loads"] = load_reading(case, base, None, selected, None)
         return view
     graph = Graph(topology(case.model))
     return _case_frame(
@@ -1770,11 +1770,10 @@ def _case_read(
         used = _encoded_size({**detail, "loads": None}, _PAGE_BYTES)
         budget = 0 if used is None else _PAGE_BYTES - used + len("null")
         focus = None if selected is None else ref_json(selected)
-        loads = case.loads
-        reading = load_reading(loads, graph.base, frame, scope, budget, focus)
+        reading = load_reading(case, graph.base, frame, scope, budget, focus)
         detail["loads"] = reading
         if reading["scope"] is not None:
-            selected_loads = loads[
+            selected_loads = case.loads[
                 reading["scope"]["kind"], reading["scope"]["address"]
             ]
     # Only the readings that cannot continue on evidence pages remain here.

@@ -162,7 +162,13 @@ For a computed placement, `case.loads` gives physical rates keyed first by
 `(kind, address)` of the scope and then by `(link, sender, receiver)`
 of the wire. The receiver is `None` when the link and sender identify
 the direction. Requesting either `loads` or `edge_flows` keeps these
-loads. Check `case.has_loads` before reading them. Use `TimeSelection` or
+loads. Check `case.has_loads` before reading them. `case.capacities` gives,
+under the same wire keys, the capacity that the case leaves in each direction.
+It is the number that `max_utilization` is judged by: live circuits keep their
+share, rounded down to whole units of the answer's quantum `q`, and a direction
+that failed, drops its traffic or is hard-drained has zero. The bound reads the
+whole placement, so add the loads of all scopes before you divide. Every record
+gives these capacities, also one saved without loads. Use `TimeSelection` or
 `netlab_sim.frontend.Outputs` for [time outputs](time_runs.md).
 The settings take typed selections. Their constructors validate flags,
 and `run` and `ModelJob` reject raw dictionaries as output settings.
@@ -995,12 +1001,14 @@ covers one forwarding scope `{kind, address}`, with kind `domain` or
 `mesh`. A case with one scope selects it. With several and no `scope=`,
 `value` is null and there are no rows, also without a frame. `scopes`
 lists them with the number of nonzero directions in the frame, or in the
-model without one. NetLab never adds scopes together. The rows cover
-the directions of the frame's wires. `direction` is
-`[link, sender, receiver]` and `wire` is its wire ID. `utilization` is the
-`amount` divided by the configured capacity, `basis: "configured"`, also
-after circuit loss. A zero capacity gives `unavailable` with reason
-`zero_capacity`. `coverage` counts the shown, received and missing
+model without one. `case_view` never adds scopes together. The Case screen
+does, because the link carries them all. The rows cover the directions of the
+frame's wires. `direction` is `[link, sender, receiver]` and `wire` is its wire ID. `capacity` is what the
+case leaves of the `configured` capacity, as `case.capacities` gives it.
+`utilization` is the `amount` divided by `capacity`, `basis: "in_force"`. With
+no capacity left it is `unavailable` with reason `zero_capacity`. A link of
+41 Gb/s that loses one of two circuits has 20 Gb/s left at a quantum of 1 Gb/s,
+so 20 Gb/s fill it. `coverage` counts the shown, received and missing
 directions. If the rows do not fit, `continuation` names the next page.
 `facts(..., section="load_directions", scope=scope)` pages every direction
 of the model in model order. A load is the total on a direction, not a
@@ -1034,8 +1042,7 @@ direction that has a series. Pass `direction` as `(link, from, to)` to add
 `series` with every period of that direction, its `loss` over time and the
 loop intervals of the scope, or the status that explains its absence.
 Each period's `utilization` has `basis: "in_force"`: it divides by the
-capacity left after failures, unlike the `configured` basis of a placement
-case. Inside a loop interval the value and its utilization are lower bounds
+capacity left after failures, as in a placement case. Inside a loop interval the value and its utilization are lower bounds
 for a real network, and the capacity is exact. A period can be partly in a
 loop interval. Read the two directions of a link with two calls.
 

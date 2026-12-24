@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
-from typing import cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from ._case_time import static_case
 from ._screen_data import (
@@ -29,8 +29,21 @@ from ._screen_loads import case_loads, load_readings
 from ._screen_study import ScreenConflict, _key, _quantity, variant_label
 from ._screen_time import timeline_facts
 from ._view_moment import steps
-from .results import Outcome, Quantity, Run, TimeRun, _cause_weights
+from .results import (
+    Outcome,
+    Quantity,
+    Run,
+    TimeRun,
+    _capacities,
+    _cause_weights,
+    _without_capacity,
+)
 from .views import RunExplorer, _number, _unit_text
+
+if TYPE_CHECKING:
+    from netlab_model import Model
+
+    from .results import Case
 
 
 def _traffic_text(amount: Fraction) -> str:
@@ -729,7 +742,12 @@ def record_case_view(
             response["loads"] = {
                 "source": measured["source"],
                 **_map_loads(
-                    explorer, map_view, _case_readings(measured), measured["unit"]
+                    explorer,
+                    map_view,
+                    _case_readings(
+                        measured, outcome.cases[offset], Fraction(answer["q"])
+                    ),
+                    measured["unit"],
                 ),
             }
             response["loads"]["table_query"] = {
@@ -760,7 +778,8 @@ def record_case_view(
         ):
             map_view["text"][1] += " · Forwarding updates by router were not recorded"
         if chosen.loads.status == "observed":
-            readings = _interval_readings(chosen, start, stop)
+            assert run.model is not None and outcome.q is not None
+            readings = _interval_readings(run.model, outcome.q, chosen, start, stop)
             response["loads"] = {
                 "source": "recorded",
                 **_map_loads(explorer, map_view, readings, chosen.rate_unit),
@@ -919,41 +938,86 @@ def _demand_ends(run: Run, names: list[str]) -> Mapping[str, Object]:
 
 # The shares of its capacity by which a link is drawn; the last is a full link.
 _LOAD_STEPS = ("under 25%", "25–50%", "50–75%", "75–100%", "full")
-_Direction = tuple[str, str | None, str | None]
+_Direction = tuple[str, str, str | None]
 
 
-def _case_readings(measured: Object) -> dict[_Direction, tuple[Fraction, None]]:
-    """The greatest load of each direction over the scopes of a static case."""
-    readings: dict[_Direction, tuple[Fraction, None]] = {}
+class _Reading(NamedTuple):
+    """The load of a direction, the capacity open to it and the physical one."""
+
+    load: Fraction
+    capacity: Fraction
+    physical: Fraction
+
+    @property
+    def filled(self) -> Fraction:
+        """The share of the capacity in use, below any share if none is open."""
+        return self.load / self.capacity if self.capacity else Fraction(-1)
+
+
+def _open_and_physical(
+    model: Model, held: Mapping[str, Any], q: Fraction, unit: str
+) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    """What a state leaves to traffic, and what its live circuits could carry.
+
+    They differ where a hard drain or a drop closes a direction that still works.
+    """
+    nothing = {"nodes": (), "links": (), "edges": ()}
+    left = _capacities(model, held, q, unit)
+    working = {**held, "drop": nothing, "drained": {"hard": nothing}}
+    closed = any(held["drop"].values()) or any(held["drained"]["hard"].values())
+    physical = _capacities(model, working, q, unit) if closed else left
+    return {key: (left[key].amount, physical[key].amount) for key in left}
+
+
+def _case_readings(
+    measured: Object, case: Case, q: Fraction
+) -> dict[_Direction, _Reading]:
+    """The load of each direction over all scopes, and the capacity left to it."""
+    loads: dict[_Direction, Fraction] = defaultdict(Fraction)
     for row in load_readings({"selected_loads": measured["scopes"]}):
-        key = row["link"], row["from"], row["to"]
-        load = Fraction(row["load"])
-        if key not in readings or load > readings[key][0]:
-            readings[key] = load, None
-    return readings
+        loads[row["link"], row["from"], row["to"]] += Fraction(row["load"])
+    held = {name: getattr(case, name) for name in ("down", "drop", "circuits")}
+    left = _open_and_physical(
+        case.model, {**held, "drained": case.drained}, q, case.rate_unit
+    )
+    return {key: _Reading(load, *left[key]) for key, load in loads.items()}
 
 
 def _interval_readings(
-    run: TimeRun, start: Fraction, stop: Fraction
-) -> dict[_Direction, tuple[Fraction, Fraction]]:
+    model: Model, q: Fraction, run: TimeRun, start: Fraction, stop: Fraction
+) -> dict[_Direction, _Reading]:
     """The load and capacity of each direction where it is fullest in an interval."""
-    readings = {}
-    for key, periods in run.loads.directions.items():
-        held = [
-            (row.value.amount, row.capacity.amount)
-            for row in periods
-            if row.interval[0].amount < stop and start < row.interval[1].amount
-        ]
-        usable = [row for row in held if row[1]]
-        if usable:
-            readings[key] = max(usable, key=lambda row: row[0] / row[1])
+    states = steps(run)
+    ends = [*(state.start for state in states[1:]), stop]
+    readings: dict[_Direction, _Reading] = {}
+    for state, end in zip(states, ends, strict=True):
+        first, last = max(start, state.start), min(stop, end)
+        if first >= last:
+            continue
+        held = state.consequences
+        # The record has the capacity of the live circuits. NetGraph decides which
+        # directions a drop or a hard drain closes to traffic, as in a placement.
+        closed = (
+            _without_capacity(model, held, q)
+            if any(held["drop"].values()) or any(held["drained"]["hard"].values())
+            else ()
+        )
+        for key, periods in run.loads.directions.items():
+            for row in periods:
+                if row.interval[0].amount < last and first < row.interval[1].amount:
+                    physical = row.capacity.amount
+                    capacity = Fraction(0) if key in closed else physical
+                    reading = _Reading(row.value.amount, capacity, physical)
+                    best = readings.get(key)
+                    if best is None or reading.filled > best.filled:
+                        readings[key] = reading
     return readings
 
 
 def _map_loads(
     explorer: RunExplorer,
     view: Object,
-    readings: Mapping[_Direction, tuple[Fraction, Fraction | None]],
+    readings: Mapping[_Direction, _Reading],
     unit: str,
 ) -> Object:
     """Give each line, route and inner bundle the load of its fullest direction."""
@@ -968,18 +1032,20 @@ def _map_loads(
                 reading = readings.get(key, readings.get((*key[:2], None)))
                 if reading is None or side.capacity.unit != unit:
                     continue
-                load, capacity = reading
-                capacity = side.capacity.amount if capacity is None else capacity
-                if capacity:
-                    found.append((load / capacity, load, capacity, key))
+                found.append((reading.filled, *reading, key, side.capacity.amount))
         if not found:
             return None
-        share, load, capacity, direction = max(found)
+        share, load, capacity, physical, direction, configured = max(found)
         return dict(
             load=_quantity(load, unit),
             capacity=_quantity(capacity, unit),
-            utilization=_quantity(share),
-            step=min(int(4 * share), 4),
+            physical=_quantity(physical, unit),
+            configured=_quantity(configured, unit),
+            **(
+                dict(utilization=_quantity(share), step=min(int(4 * share), 4))
+                if capacity
+                else dict(utilization=None, step=None, reason="zero_capacity")
+            ),
             direction=list(direction),
         )
 

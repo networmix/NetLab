@@ -23,7 +23,7 @@ from .views import (
 
 if TYPE_CHECKING:
     from ._view_graph import Frame, Graph, WireKey
-    from .results import Outcome, Quantity
+    from .results import Case, Outcome, Quantity
     from .topology import DirectionSummary, Topology, WireSummary
 
 _T = TypeVar("_T")
@@ -129,19 +129,21 @@ def load_row(
     wire: WireSummary,
     direction: DirectionSummary,
     amount: Quantity,
+    capacity: Quantity,
 ) -> dict:
-    """Name a direction's load in one scope and its share of configured capacity."""
-    capacity = direction.capacity.amount
+    """Name a direction's load in one scope and its share of the capacity left."""
     share = (
-        _reading("observed", _exact(amount.amount / capacity))
-        if capacity
+        _reading("observed", _exact(amount.amount / capacity.amount))
+        if capacity.amount
         else _reading("unavailable", reason="zero_capacity")
     )
     return {
         "direction": list(direction.identity),
         "wire": list(wire.identity),
         "amount": json_value(amount),
-        "utilization": {**share, "basis": "configured", "scope": _scope(scope)},
+        "capacity": json_value(capacity),
+        "configured": json_value(direction.capacity),
+        "utilization": {**share, "basis": "in_force", "scope": _scope(scope)},
     }
 
 
@@ -161,7 +163,7 @@ def _directions(
 
 
 def load_reading(
-    loads: Mapping[tuple[str, str], Mapping],
+    case: Case,
     topology: Topology,
     frame: Frame | None,
     scope: tuple[str, str] | None,
@@ -174,8 +176,8 @@ def load_reading(
     together. Within a byte budget, at most 16 scopes and the directions that
     fit are included. The rest continue on the named evidence page; the scope
     page repeats the frame's ``focus`` to count the same directions.
-    ``loads`` are a case's direction loads by scope, as ``Case.loads`` gives.
     """
+    loads = case.loads
     _known_scope(loads, scope)
     keys = tuple(loads)
     if scope is None and len(keys) == 1:
@@ -244,9 +246,15 @@ def load_reading(
     )
     rows: list[dict] = []
     if scope is not None:
-        amounts = loads[scope]
+        amounts, left = loads[scope], case.capacities
         rows = fit(
-            load_row(scope, wire, direction, amounts[direction.load_key])
+            load_row(
+                scope,
+                wire,
+                direction,
+                amounts[direction.load_key],
+                left[direction.load_key],
+            )
             for _, wire, direction in shown
         )
     return view(
@@ -390,13 +398,18 @@ def fact_page(
             _known_scope(loads, selected)
             shown = _directions(graph.base, None)
             scopes = tuple(loads) if selected is None else (selected,)
+            left = case.capacities
             rows = (
                 (key, wire, direction) for key in scopes for _, wire, direction in shown
             )
             return page(
                 rows,
                 lambda row: load_row(
-                    row[0], row[1], row[2], loads[row[0]][row[2].load_key]
+                    row[0],
+                    row[1],
+                    row[2],
+                    loads[row[0]][row[2].load_key],
+                    left[row[2].load_key],
                 ),
             )
         if section == "pairs" and case.kind == "max_flow":

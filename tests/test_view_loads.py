@@ -127,10 +127,12 @@ def test_one_scope_covers_every_shown_direction_without_load_keys(tmp_path):
         "direction": ["up", "hub[1]", "leaf[41]"],
         "wire": ["up", "hub[1]", "leaf[41]"],
         "amount": {"exact": "100/1", "approx": 100.0, "unit": "Gb/s"},
+        "capacity": {"exact": "400/1", "approx": 400.0, "unit": "Gb/s"},
+        "configured": {"exact": "400/1", "approx": 400.0, "unit": "Gb/s"},
         "utilization": {
             "status": "observed",
             "value": {"exact": "1/4", "approx": 0.25, "unit": None},
-            "basis": "configured",
+            "basis": "in_force",
             "scope": scope,
         },
     }
@@ -463,14 +465,14 @@ def test_zero_capacity_share_is_unavailable(tmp_path):
         "status": "unavailable",
         "value": None,
         "reason": "zero_capacity",
-        "basis": "configured",
+        "basis": "in_force",
         "scope": {"kind": "domain", "address": "net"},
     }
     assert rows["wide", "a", "b"]["utilization"]["status"] == "observed"
 
 
-def test_partial_circuit_loss_share_uses_configured_capacity(tmp_path):
-    """Condition 9 and D3-a: two of three circuits lost, capacity 9, load 3."""
+def test_partial_circuit_loss_share_uses_the_capacity_left(tmp_path):
+    """Two of three circuits are lost: 3 of 9 is left, and a load of 3 fills it."""
     model = {
         "units": {"rate": "Gb/s", "resolution": 1},
         "physical": {
@@ -505,8 +507,10 @@ def test_partial_circuit_loss_share_uses_configured_capacity(tmp_path):
     forward = view["loads"]["value"][0]
     assert forward["direction"] == ["wire", "A", "B"]
     assert forward["amount"]["exact"] == "3/1"
-    assert forward["utilization"]["value"]["exact"] == "1/3"
-    assert forward["utilization"]["basis"] == "configured"
+    assert forward["capacity"]["exact"] == "3/1"
+    assert forward["configured"]["exact"] == "9/1"
+    assert forward["utilization"]["value"]["exact"] == "1/1"
+    assert forward["utilization"]["basis"] == "in_force"
 
 
 def _shared(bypass=False):

@@ -3,14 +3,13 @@
 import { boundaryDetails, boundaryLines, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
-import { createDrawing, describePick, drawingKey, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
+import { createDrawing, describePick, drawingKey, loadText, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
 import { absent, quantityText, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
 const withLoads = (view, loads) => {
   if (!loads.steps) return view;
-  const loaded = (item, reading) => reading ? { ...item, load: reading.step, text: [...item.text,
-    `fullest link: ${quantityText(reading.load)} of ${quantityText(reading.capacity, "number", true)} (${quantityText(reading.utilization, "percent")})`] } : item;
+  const loaded = (item, reading) => reading ? { ...item, load: reading.step, text: [...item.text, loadText(reading)] } : item;
   const all = (items, readings) => items.map((item, i) => loaded(item, readings[i]));
   return { ...view, lines: all(view.lines, loads.lines), routeLoads: loads.routes.map(reading => reading && loaded({ text: [] }, reading)),
     insets: view.insets.map((inset, i) => ({ ...inset, bundles: all(inset.bundles, loads.insets[i]) })) };
@@ -254,7 +253,7 @@ export function mount(outlet, context) {
     const hidden = [view.insets_total > failing ? `${failing} of ${view.insets_total} places with a failure inside are open` : "",
       undrawnText(view)].filter(Boolean);
     const { source, reason, message, table_query: rows, steps } = facts.loads;
-    const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link:", ...steps.map((text, i) => element("span", {},
+    const loads = steps ? [element("li", { class: "case-loads" }, "load of the fullest link, all domains and meshes added:", ...steps.map((text, i) => element("span", {},
       svgElement("svg", { class: "net-sign", viewBox: "0 0 20 14", "aria-hidden": "true" }, svgElement("g", { class: "net-line", "data-load": i },
         svgElement("path", { class: "net-wire", d: "M1 7h18", "stroke-width": 4 }))), text)))] : [];
     const measure = element("button", { class: "case-link", type: "button", "data-focus": "loads" }, "Recompute link loads");
