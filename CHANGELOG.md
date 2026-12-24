@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
 ### Added
 
 - **Bottleneck of the maximum scale**. `netlab run`, `netlab inspect`, `--json`
@@ -38,6 +40,11 @@
   failure or a variant is chosen in Study, the workspace starts to read the
   record of its worst case before the click. This can take about 2 GB of memory
   on large records.
+- **Study plans**. New plans use the schema `netlab-plan/3`, which also keeps the
+  file paths as the study writes them. NetLab 0.10.0 cannot open them. Saved
+  `netlab-plan/2` plans still open.
+- **Screen summaries**. Summaries made by `netlab.views` 0.10.0 are refused with
+  a request to read the run records again.
 
 ### Fixed
 
@@ -59,19 +66,6 @@
 - **Closing a workspace reader on macOS**. Starting a run or closing the
   workspace no longer fails with `Operation not permitted` when the process that
   read a record has just exited.
-
-## [0.10.1] - 2026-12-24
-
-### Changed
-
-- **Study plans**. New plans use the schema `netlab-plan/3`, which also keeps the
-  file paths as the study writes them. NetLab 0.10.0 cannot open them. Saved
-  `netlab-plan/2` plans still open.
-- **Screen summaries**. Summaries made by `netlab.views` 0.10.0 are refused with
-  a request to read the run records again.
-
-### Fixed
-
 - **Records of different studies**. `netlab screens` and the workspace averaged
   records of two studies, or of one study run before and after a change of an input
   file, and showed one number that neither run had. They now refuse such a set and

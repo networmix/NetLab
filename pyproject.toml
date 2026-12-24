@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netlab"
-version = "0.10.1"
+version = "0.11.0"
 description = "In-process network model runs and metrics on run records."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
