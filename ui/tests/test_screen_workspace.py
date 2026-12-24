@@ -9,6 +9,7 @@ from json import dumps, loads
 from pathlib import Path
 from shutil import copyfile
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -22,6 +23,7 @@ from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import STATIC, publish_study
+from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished
 
 
@@ -367,8 +369,14 @@ def three_records(tmp_path):
     )
     plan = tmp_path / "study.plan.json"
     write_plan(plan, run_jobs(jobs, report=report).study)
-    workspace = open_workspace(plan)
+    workspace = open_workspace(tmp_path)
     try:
+        selected = next(
+            row["id"]
+            for row in workspace.project_view()["files"]
+            if row["name"] == plan.name
+        )
+        workspace.open_file({"id": selected})
         selection = {"selection": {"question": "placed", "study": "cable"}}
         study = workspace.screen_study(selection)
         if study["progress"]["running"]:
@@ -428,6 +436,85 @@ def _reader_of(workspace, paths, name):
         ),
         None,
     )
+
+
+def _hold_first_reader_call(monkeypatch, method):
+    original = getattr(_inspection.RunReader, method)
+    entered, release = Event(), Event()
+    calls = []
+
+    def held(reader, *args, **kwargs):
+        calls.append(reader)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(20)
+        return original(reader, *args, **kwargs)
+
+    monkeypatch.setattr(_inspection.RunReader, method, held)
+    return entered, release, calls
+
+
+@pytest.mark.parametrize("method", ["open", "case"])
+def test_another_preparation_leaves_the_reader_a_case_is_waiting_for(
+    three_records, monkeypatch, method
+):
+    workspace, paths, requests = three_records
+    entered, release, readers = _hold_first_reader_call(monkeypatch, method)
+    waiting, queued = Event(), Event()
+    wait = workspace._reader_changed.wait
+
+    def observe(timeout=None):
+        if workspace._preparation_waiters:
+            waiting.set()
+        current = workspace._preparation
+        if current is not None and current[0][1].path == paths["b"]:
+            queued.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
+    with ThreadPoolExecutor(3) as pool:
+        first = pool.submit(workspace.prepare_case, requests["a"])
+        try:
+            assert entered.wait(20)
+            _, stop = workspace._preparation
+            case = pool.submit(workspace.screen_case, requests["a"])
+            assert waiting.wait(10)
+            other = pool.submit(workspace.prepare_case, requests["b"])
+            assert queued.wait(10)
+            assert not stop.is_set()
+        finally:
+            release.set()
+        assert "map" in case.result(20)
+        assert first.result(20) == other.result(20) == {}
+    assert _reader_of(workspace, paths, "a") is readers[0] and readers[0].alive()
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_case_evicts_the_prepared_record_before_the_open_one(
+    three_records, monkeypatch, finished
+):
+    workspace, paths, requests = three_records
+    workspace.screen_case(requests["b"])
+    shown = _reader_of(workspace, paths, "b")
+    entered, release, readers = _hold_first_reader_call(monkeypatch, "open")
+    with ThreadPoolExecutor(2) as pool:
+        preparing = pool.submit(workspace.prepare_case, requests["a"])
+        try:
+            assert entered.wait(20)
+            if finished:
+                release.set()
+                assert preparing.result(20) == {}
+            assert "map" in pool.submit(workspace.screen_case, requests["c"]).result(20)
+            assert not readers[0].alive()
+            assert shown.alive()
+        finally:
+            release.set()
+        if not finished:
+            with pytest.raises(WorkspaceError) as refused:
+                preparing.result(20)
+            assert refused.value.code == "closed"
+    assert _reader_of(workspace, paths, "b") is shown
+    assert _reader_of(workspace, paths, "a") is None
 
 
 def test_prepared_records_do_not_close_the_case_that_is_open(three_records):
@@ -563,6 +650,97 @@ def test_a_result_file_opens_while_its_record_is_prepared(
         assert preparing.result(20) == {}
         (reader,) = readers
         assert reader.alive()
+
+
+def test_cancelling_a_file_that_waits_for_preparation(ready_record_folder, monkeypatch):
+    workspace, files, record, _, request = ready_record_folder
+    workspace._close_run_reader()
+    entered, release, _ = _hold_first_reader_call(monkeypatch, "open")
+    waiting = Event()
+    wait = workspace._reader_changed.wait
+
+    def observe(timeout=None):
+        if workspace._preparation_waiters:
+            waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
+    with ThreadPoolExecutor(2) as pool:
+        preparing = pool.submit(workspace.prepare_case, request)
+        try:
+            assert entered.wait(20)
+            opening = pool.submit(
+                workspace.open_file, {"id": files[record.name], "operation": "one"}
+            )
+            assert waiting.wait(10)
+            workspace.cancel_inspection({"id": "one"})
+            with pytest.raises(WorkspaceError) as refused:
+                opening.result(2)
+            assert refused.value.code == "cancelled" and not preparing.done()
+        finally:
+            release.set()
+        assert preparing.result(20) == {}
+
+
+@pytest.mark.parametrize("unavailable", ["busy", "different plan", "removed file"])
+def test_http_preparation_skips_unavailable_records(three_records, unavailable):
+    workspace, paths, requests = three_records
+    service = SimpleNamespace(
+        workspace=workspace, assets={}, authority=HOST, origin=ORIGIN, token=TOKEN
+    )
+    request = requests["a"]
+
+    def send(route, body):
+        status, _, reply = post(
+            service, f"/api/v1/screens/{route}", dumps(body).encode()
+        )
+        return status, loads(reply)
+
+    invalid = {**request, "ref": {**request["ref"], "case_index": "one"}}
+    assert send("prepare-case", invalid)[0] == 400
+    if unavailable == "busy":
+        with ThreadPoolExecutor(1) as pool, workspace._reading():
+            assert pool.submit(send, "prepare-case", request).result(2) == (200, {})
+    else:
+        if unavailable == "different plan":
+            plan = paths["a"].with_name("other.plan.json")
+            report = {
+                "metrics": ["delivered"],
+                "placement": "placed",
+                "failure_study": "cable",
+                "axis": "design",
+                "baseline": "other-a",
+            }
+            jobs = tuple(
+                ModelJob(
+                    name,
+                    plan.with_name("model.yaml"),
+                    plan.with_name(f"{name}.run.json"),
+                    workers=1,
+                    coordinates={"design": name},
+                    **readings(report),
+                )
+                for name in ("other-a", "other-b")
+            )
+            write_plan(plan, run_jobs(jobs, report=report).study)
+            selected = next(
+                row["id"]
+                for row in workspace.refresh_files({})["files"]
+                if row["name"] == plan.name
+            )
+            workspace.open_file({"id": selected})
+            selection = {"selection": {"question": "placed", "study": "cable"}}
+            study = workspace.screen_study(selection)
+            if study["progress"]["running"]:
+                workspace._screen_reader.join(timeout=30)
+                study = workspace.screen_study(selection)
+            assert study["progress"] == {"ready": 2, "total": 2, "running": False}
+            assert study["snapshot"] != request["snapshot"]
+        else:
+            paths["a"].unlink()
+        assert send("case", request)[0] == 409
+        assert send("prepare-case", request) == (200, {})
+    assert not workspace._run_sessions
 
 
 def test_nothing_is_prepared_while_a_run_goes_on(ready_record_folder, monkeypatch):

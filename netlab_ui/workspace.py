@@ -565,9 +565,15 @@ class Workspace:
             if not (
                 (previous is not None and previous[0] == key)
                 or (key in self._run_sessions and self._preparing_run != record)
+                or self._reader.locked()
+                or self._waiting_cases
             ):
                 _check_cancelled(self._closing)
-                if previous is not None:
+                # A Case or the editor already waits for the record being prepared.
+                if previous is not None and not (
+                    self._preparation_waiters
+                    and (previous[0][0], previous[0][1].relative) == self._preparing_run
+                ):
                     previous[1].set()
                 stop = Event()
                 self._preparation = key, stop
@@ -644,8 +650,14 @@ class Workspace:
                 wait_for_case = True
                 self._preparation_waiters += 1
                 try:
-                    while record == self._preparing_run:
+                    while True:
                         _check_cancelled(self._closing, abandoned=abandoned)
+                        if key is not None and key in self._cancelled_inspections:
+                            del self._cancelled_inspections[key]
+                            inspection.stop.set()
+                        _check_cancelled(inspection.stop)
+                        if record != self._preparing_run:
+                            break
                         self._reader_changed.wait(_CASE_WAIT_POLL)
                 finally:
                     self._preparation_waiters -= 1
@@ -777,7 +789,8 @@ class Workspace:
                             oldest = next(
                                 entry
                                 for entry in self._run_sessions
-                                if (entry[0], entry[1].relative) != self._preparing_run
+                                if not self._preparation_waiters
+                                or (entry[0], entry[1].relative) != self._preparing_run
                             )
                             self._close_run_reader(oldest)
                         session = _RunSession(RunReader(closing=self._closing), {}, "")

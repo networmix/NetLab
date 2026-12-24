@@ -408,6 +408,15 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "screen_case":
                 result = workspace.screen_case(body, abandoned=self._client_left)
                 self._json(200, result)
+            elif action == "prepare_case":
+                try:
+                    workspace.prepare_case(body)
+                except WorkspaceError as error:
+                    if error.status == 400:
+                        raise
+                except OSError:
+                    pass
+                self._json(200, {})
             elif action is not None:
                 self._json(200, getattr(workspace, action)(body))
             elif job is not None:
