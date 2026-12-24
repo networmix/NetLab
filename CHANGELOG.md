@@ -20,12 +20,14 @@
   and `timeline_view` say the same. The Case screen draws the stages and the share
   of targets with each value on its time axis. An element that several plans work
   on has a line under each plan, and the campaign lists the targets that it
-  affected. It needs a NetLab-Model that reads campaigns.
+  affected. It needs a NetLab-Model that reads campaigns and writes the type of
+  each item of a list or a map.
 - **Campaigns in `compare` and `diff`**. The new study metric `campaigns` gives
   the share of runs that finished or closed a campaign, the time to finish, the
   targets affected, the unhealthy time, and how many values of a field were mixed
   and for how long. Claims can use each of them. `netlab diff` gives them for
-  every campaign and field.
+  every campaign and field. It subtracts two runs only if the same values break
+  the same elements with the same odds at the same times.
 - **Maintenance and health in `compare` and `diff`**. The new study metrics
   `maintenance` and `health` give the tasks done, left and interrupted, the end of
   the work and its waits for one plan, and the unhealthy groups, their time and
@@ -97,6 +99,11 @@
 - **Load of several scopes on the Case screen**. The color and the share of a
   link count the traffic of all domains and meshes over it. Before, only the
   largest of them counted.
+- **Runs with different horizons are not subtracted**. `comparison_view`,
+  `netlab compare` and the Study screen keep both values of such a pair, say that
+  the horizons differ and give no difference, ratio or median. Before, only a
+  claim checked this. `netlab diff` also gives no difference between time questions
+  with another `quiet_time`, `finish_by` or `controller_phase`.
 - Each `netlab run` or `netlab build` saves a new directory under `results/`.
   Explicit `--output-dir` checks directory permissions and refuses occupied
   record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
@@ -106,6 +113,11 @@
 
 - The Case screen failed on a run with a maintenance plan without phases. It now
   shows such work as in service.
+- The text of an answer, the Case screen and `netlab diff` stopped with
+  `unhashable type: 'dict'` if a maintenance plan, a health policy or a campaign
+  selects links. They now name each link with its ends.
+- `run` stopped with `list index out of range` when a plan without phases had a
+  `gate`.
 - `run` stopped with `unhashable type: 'dict'` when automation had drained a link
   of an entry with several pairs of ends and a plan asked its `gate`.
 

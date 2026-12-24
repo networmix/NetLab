@@ -631,6 +631,8 @@ def _measurements(
                     if metric in _NAMED
                     else _time_measurement(index)
                 )
+                if index.runs:
+                    values[metric]["horizon"] = index.runs[0].horizon
             else:
                 reference = (
                     cases(kind)[0] if metric in ("alpha_star", "delivered") else None
@@ -1196,7 +1198,7 @@ def _check_claim_units(
                 rate_unit, time_unit, horizon = readings[row].get(
                     kind, (None, None, None)
                 )
-                if rate_unit is not None and metric.partition(".")[0] not in _NAMED:
+                if rate_unit is not None:
                     rates.setdefault(rate_unit, row)
                 if time_unit is not None:
                     times.setdefault(time_unit, row)
@@ -1221,6 +1223,8 @@ def _check_claim_units(
                 unit = rate
             elif metric in _DURATIONS:
                 unit = time
+            elif metric.partition(".")[0] in _NAMED:
+                unit = None  # a count or a share of runs
             elif kind == "loss_over_time" and rate is not None and time is not None:
                 unit = (rate, time)
             elif metric.startswith("cost_power.power_per_") and rate is not None:

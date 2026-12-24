@@ -20,6 +20,7 @@ from .views import (
     _coordinate,
     _exact,
     _fields,
+    _horizon_text,
     _integer,
     _items,
     _loss_view,
@@ -1014,6 +1015,11 @@ def _medians(
     if len(stated) > 1:
         names = ", ".join(map(_unit_text, stated))
         view["reason"] = f"rows use different units: {names}"
+        return view
+    horizons = dict.fromkeys(h for *_, h in rows.values() if h is not None)
+    if len(horizons) > 1:
+        names = ", ".join(map(_horizon_text, horizons))
+        view["reason"] = f"rows observe different horizons: {names}"
         return view
     # The second part of a grid key identifies the point off the variant
     # axis. A variant with no values cannot contribute a median or veto one.

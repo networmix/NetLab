@@ -45,6 +45,9 @@ def plan_readings(run: Run, report: Mapping[str, Any]) -> Object:
         if metric.startswith("cost_power."):
             rate = values["cost_power"]["value"]["rate_unit"]
             item["unit"] = f"{'W' if '.power_' in metric else 'cost'} per {rate}"
+        horizon = values[metric.partition(".")[0]].get("horizon")
+        if horizon is not None:
+            item["horizon"] = f"{horizon.amount} {horizon.unit}"
         item["post_hoc"] = values[metric.partition(".")[0]].get("post_hoc", False)
         result[metric] = item
     return result
@@ -102,6 +105,7 @@ _COMPARISON_MESSAGES = {
     "no-planned-pairs": "No rows match the baseline coordinates.",
     "reading-unavailable": "A paired reading is unavailable.",
     "different-units": "Paired readings have different units.",
+    "different-horizons": "Paired readings cover different horizons.",
     "different-weight-kinds": "Paired readings use different kinds of weight.",
     "ratio-undefined": "The ratio needs two positive readings.",
     "no-usable-pairs": "No planned pairs have comparable readings.",
@@ -175,6 +179,8 @@ def apply_value_ratios(
                     reasons.add("different-weight-kinds")
                 elif left["unit"] != right["unit"]:
                     reasons.add("different-units")
+                elif left.get("horizon") != right.get("horizon"):
+                    reasons.add("different-horizons")
                 else:
                     a, b = _amount(left), _amount(right)
                     effect, _ = paired_effect(a, b, "log_ratio")
@@ -336,6 +342,7 @@ def apply_plan_claims(
                 left_value is None
                 or right_value is None
                 or left_value["unit"] != right_value["unit"]
+                or left_value.get("horizon") != right_value.get("horizon")
             ):
                 continue
             a, b = _amount(left_value), _amount(right_value)

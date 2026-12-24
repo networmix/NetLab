@@ -466,13 +466,14 @@ listing all claims, or choose `per_metric`. Name the significance level of
 the claims, a number between 0 and 1 such as `0.05`, as `significance`; each
 claim's result records it. Leave `claims`, `family` and `significance` out of
 a report with no claims. All answers used by a claim must
-use the same rate unit, even for shares, scales or stretch. `compare`
+use the same rate unit, even for shares, counts, scales or stretch. `compare`
 checks units before reading values and names conflicting rows and units.
 Every time claim, including convergence, also requires matching time
 units and equal exact horizons. For example, a 2 Gb/s outage on
 `[1, 5)` loses 4 over `[0, 3)` and 8 over `[0, 5)` in rate × time
 units. You can measure either run on its own. Comparing these windows
-as a time claim raises an error naming the claim, rows and windows.
+as a time claim raises an error naming the claim, rows and windows. Without a
+claim, the pair keeps both values and gives no difference.
 A row without an answer contributes no unit or metric value.
 Comparison against a study plan requires exact declared settings and metric
 versions, including the order and types of capture offsets and paired version

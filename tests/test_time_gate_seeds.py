@@ -596,7 +596,7 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (5, 5)])
+@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (4, 4), (6, 5)])
 def test_documented_answers(documented_time_run, command, output):
     text, example, _ = documented_time_run
     result = example(command)
@@ -646,7 +646,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     for attempt in range(2):
         if attempt:
             out.rename(tmp_path / "previous")
-        command = example(4)
+        command = example(5)
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
             "drawn_time__seed3 seed=3",

@@ -6,6 +6,7 @@ give what one element did and what it waited for.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
@@ -14,7 +15,6 @@ from typing import Any, Literal
 from .results import Quantity, _facts, _period
 
 Interval = tuple[Quantity, Quantity]
-_Member = tuple[str, str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,7 +149,7 @@ class CampaignCourse:
     stages: tuple[CampaignStage, ...]
     sick: tuple[SickSpan, ...]
     affected: tuple[tuple[Quantity, int], ...]
-    affected_targets: tuple[tuple[str, str], ...]
+    affected_targets: tuple[tuple[str, Any], ...]
     displaced: tuple[Interval, ...]
     finished: Quantity | None
     outcome: Literal["not_started", "running", "finished", "displaced", "closed"]
@@ -214,12 +214,17 @@ _WAITS = ("task_wait", "task_return", "health_wait")
 _PHASES = ("task_start", "task_phase", "health_phase")
 
 
-def _steps(row: Mapping, kind: str) -> dict[_Member, list[Mapping]]:
+def _member_key(member: Any) -> str:
+    """The key of a task or a group. The address of a link can be a mapping."""
+    return json.dumps(member, sort_keys=True)
+
+
+def _steps(row: Mapping, kind: str) -> dict[str, list[Mapping]]:
     """The events of each task, or of each group, in the order of the run."""
-    found: dict[_Member, list[Mapping]] = {}
+    found: dict[str, list[Mapping]] = {}
     for event in row["events"]:
         if event["kind"].startswith(("task_", "health_")) and kind in event["element"]:
-            found.setdefault(_facts(event["element"][kind]), []).append(event)
+            found.setdefault(_member_key(event["element"][kind]), []).append(event)
     return found
 
 
@@ -289,7 +294,8 @@ def task_work(row: Mapping) -> tuple[TaskWork, ...] | None:
     if "tasks" not in row:
         return None
     result = []
-    for (plan, kind, target), events in _steps(row, "task").items():
+    for events in _steps(row, "task").values():
+        plan, kind, target = _facts(events[0]["element"]["task"])
         # Work can end together with the coverage, which then has no event for it.
         status: Any = _LAST.get(events[-1]["kind"], "done")
         interrupted = tuple(
@@ -310,8 +316,8 @@ def group_health(row: Mapping) -> tuple[GroupHealth, ...] | None:
     steps = _steps(row, "group")
     result = []
     for entry in row["health"]:
-        policy, kind, target = member = _facts(entry["group"])
-        events = steps.get(member, [])
+        policy, kind, target = _facts(entry["group"])
+        events = steps.get(_member_key(entry["group"]), [])
         found = {
             Fraction(event["instant"]): tuple(
                 Breach(item["bound"], item["index"], item["value"], item["limit"])
@@ -346,11 +352,11 @@ def campaign_courses(
         return None
     unit = row["run"]["time_unit"]
     whole = {item["campaign"]: item for item in stated}
-    named: dict[str, list[tuple[str, str]]] = {}
+    named: dict[str, list[tuple[str, Any]]] = {}
     for event in row["events"]:
         if event["kind"] == "campaign_affected":
             names = named.setdefault(event["element"]["campaign"], [])
-            names += [(kind, name) for kind, name in event["targets"]]
+            names += _facts(event["targets"])
 
     def moment(value: Any) -> Quantity | None:
         return None if value is None else Quantity(Fraction(value), unit)
@@ -382,10 +388,18 @@ def campaign_courses(
 
 
 def field_value(form: Mapping) -> Any:
-    """Read a recorded value. An answer has no null, so None is free for absence."""
+    """Read a recorded value. An answer has no null, so None is free for absence.
+
+    The items of a list or a map have forms of their own.
+    """
     if "number" in form:
         return Fraction(form["number"])
-    return _facts(form["value"]) if "value" in form else None
+    value = form.get("value")
+    if isinstance(value, Mapping):
+        return {key: field_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return tuple(map(field_value, value))
+    return value
 
 
 def field_values(row: Mapping) -> tuple[FieldValues, ...] | None:

@@ -20,7 +20,13 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity
 from netlab.study_file import read_study_file
-from netlab.views import summary_text, summary_view
+from netlab.views import (
+    ScreenStudy,
+    comparison_view,
+    study_view,
+    summary_text,
+    summary_view,
+)
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
 OLD, NEW = {"value": 41}, {"value": 42}
@@ -248,6 +254,178 @@ def test_diff_reads_campaigns(tmp_path):
     first = text[: text.index("Details for")]
     assert "campaign sw.closed  0 share of runs → 1 share of runs" in first
     assert "campaign sw.mean_affected  0 targets → 1 targets" in first
+
+
+def _release(folder, coordinates=None, row=None, **changes):
+    """Publish the documented release with other settings of its parts."""
+    model = yaml.safe_load((MODEL.parent / "release.yaml").read_text())
+    for path, value in changes.items():
+        *parents, name = path.split("__")
+        part = model
+        for parent in parents:
+            part = part[int(parent) if parent.isdecimal() else parent]
+        if value is None:
+            del part[name]
+        else:
+            part[name] = deepcopy(value)
+    folder.mkdir()
+    job = ModelJob(
+        row or folder.name,
+        model,
+        folder / f"{row or folder.name}.run.json",
+        coordinates=coordinates or {},
+        workers=1,
+        **netlab.readings({**REPORT, "metrics": ["campaigns", "time_metrics"]}),
+    )
+    return job
+
+
+def _publish_release(folder, *args, **changes):
+    job = _release(folder, *args, **changes)
+    assert _publish(job, _run_job(job)).status == "completed"
+    return job
+
+
+OUTAGE = "questions__timed__outages__0__"
+FIVE = {"mean": 5, "distribution": "constant"}
+REPAIRED = {"failures": "defect", "time_to_repair": FIVE}
+CHANCE = "failures__defect__probability"
+DRAWN = {CHANCE: 0.5, "questions__timed__iterations": 5, "questions__timed__seed": 1}
+PILOT = {"campaigns__release__select": {"nodes": ["R[1]", "R[2]"]}}
+WIDE = {"failures__defect__nodes": ["R[1]", "R[2]"]}
+BEYOND = {"failures__defect__nodes": ["R[2]", "R[4]"]}
+LINKS = {
+    "network__links__up__attrs": {"version": 40},
+    "campaigns__release__select": {"links": "up"},
+    "health__watch__nodes": None,
+    "health__watch__links": "up",
+    "failures": {
+        "defect": {"links": "up", "match": {"attrs.version": 41}, "effect": "drop"}
+    },
+}
+TAGGED = {
+    "campaigns__release__set": {"attrs.version": {"tag": 41, "share": 0.5}},
+    "failures__defect__match": {"attrs.version.tag": 41},
+}
+ONE_WAY = {**LINKS, "failures__defect__from": "A"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        # The pilot breaks too, or R[2] breaks at another time.
+        ({}, WIDE, "different failures by value"),
+        ({}, {OUTAGE + "start": 150}, "different failures by value"),
+        ({}, {OUTAGE + "after": FIVE}, "different failures by value"),
+        ({}, {OUTAGE[:-5]: [REPAIRED]}, "different failures by value"),
+        (DRAWN, {**DRAWN, CHANCE: 0.6}, "different failures by value"),
+        (DRAWN, {**DRAWN, "vars__patience": 20}, None),
+        ({}, {"failures__defect__match": {"attrs.version": 40}}, "different"),
+        ({}, {"questions__timed__outages": []}, "different failures by value"),
+        ({}, {"questions__timed__quiet_time": 3}, "different question objectives"),
+        # The first campaign never reaches R[4], so its run cannot tell of it.
+        (PILOT, BEYOND, "different failures by value"),
+        ({}, PILOT, None),
+        (TAGGED, {**TAGGED, **WIDE}, "different failures by value"),
+        (TAGGED, {**TAGGED, "vars__patience": 20}, None),
+        # The links fail both ways, or only from A.
+        (LINKS, ONE_WAY, "different failures by value"),
+        (ONE_WAY, {**ONE_WAY, "vars__patience": 20}, None),
+        ({}, {"vars__patience": 20}, None),
+        ({}, {"maintenance__undo__max_parallel": 1}, None),
+        # Another router and another name for the same failure.
+        ({}, {"network__nodes__R__count": 5}, None),
+        (
+            {},
+            {
+                "failures": {"bug": {"nodes": "R[2]", "match": {"attrs.version": 41}}},
+                OUTAGE + "failures": "bug",
+            },
+            None,
+        ),
+    ],
+)
+def test_diff_subtracts_only_runs_of_one_failure_scenario(
+    tmp_path, before, after, reason
+):
+    _publish_release(tmp_path / "before", row="row", **before)
+    _publish_release(tmp_path / "after", row="row", **after)
+    report = netlab.diff(tmp_path / "before", tmp_path / "after")
+    (answer,) = report["groups"][0]["pairs"][0]["answers"]
+    reading = answer["metrics"]["campaign release.mean_affected"]
+    if reason is None:
+        assert (reading["delta"]["exact"], reading.get("reason")) == ("0/1", None)
+    else:
+        assert reading["delta"] is None
+        assert reason in reading["reason"]
+
+
+@pytest.fixture(scope="module")
+def windows(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("windows")
+    long = _release(folder / "long", {"design": "slow"})
+    short = _release(
+        folder / "short", {"design": "short"}, questions__timed__horizon=150
+    )
+    report = {**REPORT, "metrics": ["campaigns", "time_metrics"]}
+    return netlab.run_jobs([long, short], processes=1, report=report)
+
+
+def test_values_over_different_horizons_are_not_subtracted(windows):
+    plan = windows.study
+    result = netlab.compare(plan, windows)
+    (pair,) = comparison_view(result, plan=plan)["pairs"]
+    assert {
+        (reading["delta"], reading["usable"], reading["reason"])
+        for reading in pair["metrics"].values()
+    } == {(None, False, "horizon_mismatch")}
+    affected = pair["metrics"]["campaigns.mean_affected"]
+    assert affected["baseline"]["value"]["exact"] == "1/1"
+    assert affected["message"] == (
+        "long observes 200 s and short observes 150 s; "
+        "values over different horizons are not subtracted"
+    )
+    text = summary_text(summary_view(result, rows=plan.rows, report=plan.report))
+    assert "rows observe different horizons: 200 s, 150 s" in text
+
+
+def test_the_study_screen_gives_no_ratio_over_different_horizons(windows):
+    claims = {"loss": {**_claim("short", "time_metrics.weighted_loss")}}
+    report = {
+        **REPORT,
+        "metrics": ["time_metrics"],
+        "claims": claims,
+        "family": ["loss"],
+        "significance": 0.05,
+    }
+    study = ScreenStudy.from_runs(list(windows.values()), report=report)
+    view = study_view(study, selection={"question": "timed"}, axis="design")
+    short = next(v for v in view["variants"] if "short" in v["key"])
+    assert short["values"]["loss"]["comparison"]["reason"] == "different-horizons"
+    (claim,) = view["claims"]
+    assert claim["pairs"] == {"used": 0, "total": 1, "missing": 1}
+
+
+def test_claims_on_campaigns_need_one_rate_unit(tmp_path):
+    jobs = [
+        _publish_release(tmp_path / "slow", {"design": "slow"}),
+        _publish_release(tmp_path / "other", {"design": "other"}, units__rate="Mb/s"),
+    ]
+    for metric in ("campaigns.closed", "maintenance.mean_done", "health.mean_broken"):
+        report = {
+            **REPORT,
+            "metrics": [metric.partition(".")[0]],
+            "maintenance_plan": "undo",
+            "claims": {"same": _claim("other", metric)},
+            "family": ["same"],
+            "significance": 0.05,
+        }
+        if not metric.startswith("maintenance"):
+            del report["maintenance_plan"]
+        with pytest.raises(ValueError, match="'same' compares rows in different rate"):
+            netlab.compare(
+                jobs, {job.row: read_run(job.output) for job in jobs}, report=report
+            )
 
 
 def test_a_campaign_name_needs_its_metric(records):

@@ -405,23 +405,23 @@ def _affected_rows(
 ) -> tuple[list[Object], int]:
     """Give each target that the campaign affected one line with its health and work.
 
-    The work is that of the campaign's plans. A target may have needed none.
+    The work is that of the campaign's plans. A target may have needed none. Then
+    its line has only its health, and not the work of another campaign.
     """
     (plans,) = (
         item["plans"] for item in run._campaigns if item["campaign"] == course.campaign
     )
     joined = []
-    for target in course.affected_targets[:_ROWS]:
-        lines = {key[0]: bars for key, bars in rows.items() if key[1:] == target}
-        own = [bars for plan, bars in lines.items() if plan in plans]
+    for kind, target in course.affected_targets[:_ROWS]:
+        name = target_text(target)
+        lines = {key[0]: bars for key, bars in rows.items() if key[1:] == (kind, name)}
         bars = {
             (b["kind"], b["period"], b["text"]): b
-            for line in own or lines.values()
+            for plan, line in lines.items()
             for b in line
+            if plan in plans or b["kind"] in ("unhealthy", "drained", "held")
         }
-        joined.append(
-            dict(name=target[1], group=course.campaign, bars=list(bars.values()))
-        )
+        joined.append(dict(name=name, group=course.campaign, bars=list(bars.values())))
     return joined, len(course.affected_targets[_ROWS:])
 
 

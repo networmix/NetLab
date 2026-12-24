@@ -8,7 +8,16 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from ._failure_laws import element, failure_spread, named_sets, one_cause, same_spread
+from ._failure_laws import (
+    element,
+    failure_spread,
+    named_sets,
+    one_cause,
+    read_value_failures,
+    same_spread,
+    same_value_failures,
+    value_failure_rows,
+)
 from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
@@ -55,6 +64,7 @@ _FAILURE_SOURCES = {
     "failures": "different failure selections",
     "outages": "different outage schedules",
     "random_failures": "different random failure selections",
+    "value_failures": "different failures by value",
 }
 _CLOCKS = ("time_to_failure", "time_to_repair")
 
@@ -68,7 +78,7 @@ def _duration(table, row, field):
     }
 
 
-def _failure_inputs(model, question, study, details):
+def _failure_inputs(model, question, study, details, time=None):
     """Record each source on the same inventory, including unselected members."""
     from netlab_model import FailureEffects, select
 
@@ -128,13 +138,19 @@ def _failure_inputs(model, question, study, details):
                 inventory[key].update(random_failures=True, **clocks)
                 processes.append(dict(kind=key[0], member=key[1], **clocks))
             details["random_failures"] = sorted(processes, key=_key)
-    together = bool(sources["outages"] or sources["random_failures"])
+    expanded = False
+    if time is not None:
+        sources["value_failures"] = value_failure_rows(time)
+        expanded = any(source.expand_groups for source in time.value_sources)
+    together = any(chosen for field, chosen in sources.items() if field != "failures")
     if study and not together:
         together = not one_cause(model, study)
     for field, chosen in sources.items():
         # Only a failure policy can expand its groups.
-        expand = field == "failures" and effects.expands(study)
-        for key, entry in failure_spread(model, chosen, expand, together).items():
+        expand = {"failures": effects.expands(study), "value_failures": expanded}
+        for key, entry in failure_spread(
+            model, chosen, expand.get(field, False), together
+        ).items():
             inventory[key].setdefault("spread", {})[field] = entry
     return inventory
 
@@ -379,13 +395,13 @@ def _question(
     outcome = run[name]
     base = dict(status=question["status"], reason=question["reason"])
 
-    def add(study=None, state=None, **details):
+    def add(study=None, state=None, time=None, **details):
         key = (name, kind, study, _key(state or []))
         if key in result:
             raise ValueError(f"Ambiguous study for {name!r}: {study}")
         inventory = {}
         if (study or "outages" in details) and run.model is not None:
-            inventory = _failure_inputs(run.model, name, study, details)
+            inventory = _failure_inputs(run.model, name, study, details, time)
         if study and run.model is not None:
             details["failure_law"] = _law(run.model, study)
         entry = {
@@ -394,6 +410,9 @@ def _question(
             "cases": {},
             "units": outcome.rate_unit,
             "inventory": inventory,
+            "value_failures": read_value_failures(run.model, time)
+            if time is not None and run.model is not None
+            else None,
         }
         result[key] = entry
         return entry
@@ -401,6 +420,8 @@ def _question(
     if base["status"] != "answered":
         add()
         return
+    from netlab_model import ask
+
     assert run.model is not None
     questions = run.model.questions
     base["quantum"] = str(outcome.q)
@@ -412,13 +433,19 @@ def _question(
         )
     if kind == "max_flow":
         goal["mode"] = "combine"
+    if kind == "loss_over_time":
+        goal.update(quiet_time=0, finish_by=None, controller_phase="worst")
     base["goal"] = _settings(questions, name, goal)
     if kind == "loss_over_time":
+        # Only a campaign changes a value that a failure can follow.
+        campaigns = questions.effective_at("campaigns", int(questions.rows([name])[0]))
+        time = ask(run.model, name).time if campaigns else None
         for timed in outcome.time_studies:
             runs = [r for r in timed.runs if r.weight]
             entry = add(
                 timed.name,
                 timed.task,
+                time,
                 seed=timed.seed,
                 draws=timed.iterations,
                 horizon=json_value(runs[0].horizon) if runs else None,
@@ -518,6 +545,8 @@ def _incompatible(a: Object, b: Object) -> str | None:
             and field in (after := new[key].get("spread", {}))
         ):
             return f"{reason}: other elements fail together"
+    if not same_value_failures(a.get("value_failures"), b.get("value_failures")):
+        return _FAILURE_SOURCES["value_failures"]
     if left.get("grid") != right.get("grid"):
         return "different search grids"
     if left["goal"] != right["goal"]:

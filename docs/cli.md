@@ -337,7 +337,17 @@ comparison. A new carrier in a conduit allows it if the failure study fails
 one element at a time and nothing else fails in the run. Otherwise the
 carriers beside it could fail together and take down the conduit in only one
 of the runs. Changes to the sets that a policy names, or an element that moves
-from one set to another, are changes to its law. Check the warnings for
+from one set to another, are changes to its law.
+
+Failures that follow a value of a campaign are compared by what they do: which
+elements each value breaks, with which odds and effect, when, and for how long.
+Another plan, stage, patience or rollback still allows comparison, and so does
+another name for the failure. A run can tell of a failure only on the targets and
+for the values of its campaigns. If these differ between the runs, `failures` must
+also be written the same. A different `quiet_time`, `finish_by` or
+`controller_phase` prevents subtraction too.
+
+Check the warnings for
 changes in the failure population, weights, `time_to_failure` or
 `time_to_repair`. The random process settings matter even when no failure
 occurred. Each answer lists up to three cases, ranked by absolute change in
