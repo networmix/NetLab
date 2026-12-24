@@ -58,7 +58,7 @@ def _document(policy: object = None, **question: object) -> dict:
 def _answers(doc: dict, tmp_path) -> list:
     """The same question answered in this process, by a worker and from its record."""
     job = ModelJob("fit", doc, tmp_path / "fit.run.json", workers=1)
-    batch = run_jobs((job,))
+    batch = run_jobs((job,), overwrite=True)
     assert batch["fit"].status == "completed", batch["fit"].issues
     return [run(nm.build_model(doc), workers=1), batch["fit"], read_run(job.output)]
 
@@ -219,7 +219,7 @@ def test_an_answer_without_weights_does_not_say_that_nothing_failed(tmp_path):
     job = ModelJob(
         "fit", _document({"links": "ac"}), tmp_path / "fit.run.json", workers=1
     )
-    run_jobs((job,), overwrite=True)
+    run_jobs((job,))
     record = json.loads(job.output.read_text())
     # Answers older than version 6 have neither the weights nor the selected loads.
     for case in cases_of(record, "fit"):
