@@ -62,6 +62,17 @@
   record or plan names before solving. In Python, `run_jobs` and `write_plan` now require
   an explicit `overwrite=True` to replace files.
 
+### Fixed
+
+- **Healthy case with a cause that changes nothing**. A cut of an empty duct
+  leaves the network whole, and its case merges with the healthy one. Then
+  `alpha_star`, `delivered`, `bac` and `cost_power` were `not established`, a
+  comparison had no healthy load and no added limit, and `netlab diff` compared
+  the healthy network with the cut. All of them now recognize it by its state:
+  nothing is down, drops traffic or lost a circuit. The case keeps its causes.
+- **Replay of a table from a network with failures**. Its delivery no longer
+  counts as the healthy one in summaries, reports and screens.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
