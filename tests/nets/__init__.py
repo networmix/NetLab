@@ -14,7 +14,8 @@ with::
 
 A failing case is saved in the output directory, as it was found (``.full.json``) and
 made small. The small one fails the same check of the same question for the same
-reason. Its document and the counted value become a test in the repository that has the
+reason. The count refuses a document that lost a fact it relies on, such as the unit,
+so what is left still shows an error of the packages. Its document and the counted value become a test in the repository that has the
 defect. A seed repeats a case only with the same version of the part, so keep the
 document and not the seed.
 
@@ -25,8 +26,10 @@ The search does not find:
 - what needs a special number, except capacities and rates that differ by one near
   2**52, 2**53, 5 * 10**15 and 10**16;
 - an error that needs fields of both parts, such as a largest scale after a failure;
-- a scale that is too small where several demands compete or paths are shortest: a cut
-  bounds the scale from above, and only one demand on any paths has to reach it;
+- a scale that is wrong in the same way as a placement: the count itself knows the
+  scale only of one demand on any paths, or of flows that each have one shortest path.
+  Elsewhere cuts bound it from above, and NetLab's own placement has to deliver all at
+  the scale and to lose something at the next step;
 - a boundary called ruled out without a proof, when it is true that there is none. A
   boundary left open counts as right only if the nearest cut is almost full;
 - a saved answer that somebody changed: the documents vary here, not the answers;

@@ -41,13 +41,17 @@ class Cuts:
         self.places = frozenset(self.place.values())
         # Each line carries whole units in each direction.
         self.lines: list[tuple[str, str, int]] = []
+        self.metrics: list[int] = []
         for link in network["links"].values():
             _known(link, "ends", "capacity", "metric")
             a, b = link["ends"]
-            rate = link["capacity"]
+            rate, metric = link["capacity"], link.get("metric", 1)
+            if type(metric) is not int:
+                raise Unread("a metric for each direction")
             for start, end in ((a, b), (b, a)):
                 value = rate[start] if isinstance(rate, dict) else rate
                 self.lines.append((start, end, floor(_number(value) / self.quantum)))
+                self.metrics.append(metric)
         self.demands = [self._demand(x) for x in document["demands"].values()]
 
     def _demand(self, record: Object) -> Demand:
@@ -110,6 +114,57 @@ class Cuts:
             else:
                 over = middle
         return fits
+
+    # Shortest paths
+
+    def _paths(self, start: str) -> tuple[dict[str, int], dict[str, int]]:
+        """The distance to each node, and how many shortest paths lead there."""
+        steps = list(zip(self.lines, self.metrics, strict=True))
+        distance = {start: 0}
+        for _ in self.nodes:
+            for (a, b, _), metric in steps:
+                if a in distance:
+                    distance[b] = min(
+                        distance.get(b, distance[a] + metric), distance[a] + metric
+                    )
+        count = dict.fromkeys(distance, 0) | {start: 1}
+        for node in sorted(distance, key=distance.__getitem__):
+            for (a, b, _), metric in steps:
+                if a == node and distance[a] + metric == distance[b]:
+                    count[b] += count[a]
+        return distance, count
+
+    def shortest(self, scale: Fraction) -> tuple[list[int], bool]:
+        """What the lines carry at least, and whether that is all of it.
+
+        A line on every shortest path of a flow carries the whole flow. Flows between
+        groups of nodes are left out, since their parts follow other rules.
+        """
+        carried, whole = [0] * len(self.lines), True
+        paths = {node: self._paths(node) for node in self.nodes}
+        for sources, targets, units in self.offers(scale):
+            if len(sources) > 1 or len(targets) > 1:
+                whole = False
+                continue
+            (source,), (target,) = sources, targets
+            distance, count = paths[source]
+            if target not in distance:
+                whole = False
+                continue
+            whole = whole and count[target] == 1
+            for i, ((a, b, _), metric) in enumerate(
+                zip(self.lines, self.metrics, strict=True)
+            ):
+                if a not in distance or target not in paths[b][0]:
+                    continue
+                if distance[a] + metric + paths[b][0][target] == distance[target]:
+                    if count[a] * paths[b][1][target] == count[target]:
+                        carried[i] += units
+        return carried, whole
+
+    def fits(self, carried: Iterable[int]) -> bool:
+        pairs = zip(carried, self.lines, strict=True)
+        return all(units <= room for units, (_, _, room) in pairs)
 
     def largest_flow(self, sources: Iterable[str], targets: Iterable[str]) -> int:
         """The smallest cut between two groups, which is the largest flow."""

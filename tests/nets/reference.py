@@ -7,15 +7,16 @@ forms that the generator writes and stops on any other with ``Unread``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import combinations, permutations, product
 from math import prod
-from typing import Any
+from typing import Any, TypeVar
 
 Object = dict[str, Any]
+T = TypeVar("T")
 Element = tuple[str, str]
 KINDS = ("nodes", "links", "physical", "domains")
 
@@ -78,9 +79,51 @@ def _number(value: Any) -> Fraction:
     return Fraction(str(value))
 
 
+def read(kind: Callable[[Object], T], document: Object) -> T:
+    """Count from a document, or refuse one that lost a part while it was made small."""
+    try:
+        return kind(document)
+    except Unread:
+        raise
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise Unread(f"a part is missing: {error!r}") from error
+
+
+_STILL = {"detection_time": 0, "fib_update_time": 0}
+_STILL |= {"local_repair": False, "switchover": False}
+_NET = {
+    "nodes": "**",
+    "spf_delay": 0,
+    "forwarding": {"routing": "shortest_paths", "admission": "none"},
+}
+_ASKED = {"type": "placement", "failures": "cut", "demands": "**"}
+
+
+def _assumed(document: Object) -> None:
+    """Refuse a document without the facts that the count takes for granted.
+
+    Another unit rounds other shares, and a router with delays loses traffic for longer,
+    so a document that lost one of these while it was made small shows nothing.
+    """
+    timed = document["questions"]["timed"]
+    ((_, demand),) = document["demands"].items()
+    facts = [
+        document["units"] == {"rate": "Gb/s", "resolution": 1, "time": "s"},
+        document["domains"]["net"] == _NET,
+        document["questions"]["placed"] == _ASKED,
+        (timed["type"], timed["demands"]) == ("loss_over_time", "**"),
+        timed.get("failures", "cut") == "cut",
+        demand == {"source": "a", "destination": "b", "rate": demand["rate"]},
+        *(_STILL.items() <= x.items() for x in document["network"]["nodes"].values()),
+    ]
+    if not all(facts):
+        raise Unread("another unit, question, demand or clock")
+
+
 class Network:
     def __init__(self, document: Object) -> None:
         self.document = document = deepcopy(document)
+        _assumed(document)
         network = _known(document["network"], "nodes", "links")
         self.nodes: Object = network["nodes"]
         self.links: Object = {}
@@ -356,7 +399,7 @@ class Network:
         return _number(demand["rate"])
 
     def lost(self, state: State) -> Fraction:
-        """The lost rate of the demand. Equal lines share it equally."""
+        """The lost rate of the demand. Equal lines share it equally, in whole units."""
         rate = self.rate()
 
         def usable(name: str, sender: str) -> bool:
@@ -378,7 +421,11 @@ class Network:
         if {"a", "b"} & (state.nodes | state.drop_nodes):
             raise Unread("a failed end of the demand")
         if direct:
+            if any(self.links[name].get("metric", 1) != 1 for name in direct):
+                raise Unread("direct lines that are not equal")
             share = rate / len(direct)
+            if share.denominator != 1:
+                raise Unread("a share that is rounded")
             passed = [min(share, capacity[n]) for n in direct if passes(n, "a")]
             return rate - sum(passed, Fraction(0))
         first = [n for n, link in self.links.items() if ends(link) == {"a", "m"}]

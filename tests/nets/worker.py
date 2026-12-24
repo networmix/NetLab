@@ -112,23 +112,24 @@ class Worker:
         child = cast("subprocess.Popen[bytes]", self.child)
         output = cast(IO[bytes], child.stdout).fileno()
         end, line = time.monotonic() + seconds, b""
+        reason = None
         with selectors.DefaultSelector() as ready:
             ready.register(output, selectors.EVENT_READ)
-            while not line.endswith(b"\n"):
-                reason = None
+            while reason is None and not line.endswith(b"\n"):
                 if _memory(child.pid) > self.memory:
                     reason = f"memory over {self.memory} bytes"
-                elif time.monotonic() > end:
-                    reason = f"time over {seconds} s"
-                elif ready.select(_POLL):
+                elif ready.select(max(0.0, min(_POLL, end - time.monotonic()))):
                     # The child answers one case at a time, so no second line follows.
                     part = os.read(output, 1 << 16)
                     if not part:
                         reason = "the process ended"
                     line += part
-                if reason:
-                    self.stop()
-                    return {"status": "stopped", "check": reason}
+                # A whole answer that comes too late is late as well.
+                if time.monotonic() > end:
+                    reason = reason or f"time over {seconds} s"
+        if reason:
+            self.stop()
+            return {"status": "stopped", "check": reason}
         return json.loads(line)
 
     def run(self, case: dict[str, Any]) -> dict[str, Any]:
