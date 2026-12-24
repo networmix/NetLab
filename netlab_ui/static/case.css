@@ -28,6 +28,8 @@
 .case-losses h2 { margin-block-end: 6px; }
 .case-losses .screen-scroll { max-block-size: max(560px, 100dvh - 220px); }
 .case-losses > p { margin-block-start: 10px; }
+.case-losses summary { cursor: pointer; }
+.case-losses details { margin-block-start: 8px; }
 .case-rows thead { position: sticky; inset-block-start: 0; background: var(--surface); }
 .case-rows :is(td, th)[data-kind="metric"] { white-space: nowrap; }
 .case-rows [data-kind="dimension"]:last-child { text-align: end; color: var(--muted); }
@@ -84,6 +86,11 @@ circle.net-hit { stroke: none; }
 .net-line[data-state="up"]:is(:hover, [data-picked]) .net-wire { stroke: var(--select); }
 .net-guess { fill: none; stroke: var(--wire); stroke-width: 2; stroke-dasharray: 5 4; }
 .net-lost { fill: var(--lost); fill-opacity: .24; stroke: var(--lost); }
+.net-side { fill: var(--select); fill-opacity: .2; stroke: var(--select); stroke-opacity: .6; pointer-events: none; }
+/* A solid edge around the color of the load, with a gap between them. */
+.net-corridor, .net-corridor-inside { fill: none; stroke: var(--select); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.net-corridor-inside { stroke: var(--surface); }
+.net-canvas .net-amount { fill: #14539f; font-weight: 600; }
 .net-upright { stroke: #6b7b82; stroke-dasharray: 2 4; pointer-events: none; }
 .net-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 1; }
 .net-place[data-state="reduced"] .net-dot { fill: var(--lost); }

@@ -22,13 +22,20 @@ from netlab.views import (
 )
 from tests.test_screen_views import STATIC
 
-STUDY = STATIC.replace("capacity: 10", "capacity: $capacity").replace(
-    "study: {}",
-    """study:
+STUDY = (
+    STATIC.replace("capacity: 10", "capacity: $capacity")
+    .replace(
+        "study: {}",
+        """study:
   vars: {design: {A: {capacity: 8}, B: {capacity: 10}}}
   metrics: [delivered]
   baseline: {design: A}
 """,
+    )
+    .replace(
+        "questions: {",
+        "questions: {most: {type: max_scale, demands: d, resolution: 0.5}, ",
+    )
 )
 SELECTION = {"selection": {"question": "placed", "study": "cable"}}
 
@@ -110,6 +117,7 @@ def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask
     load = study._records.__getitem__
 
     whole = study_view(study, **SELECTION)
+    assert whole["bottleneck"]["boundaries"]
     for expected in (names, []):
         reads.clear()
         assert ask("study", paths, SELECTION, *options) == printed(whole)

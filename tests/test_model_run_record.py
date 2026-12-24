@@ -483,7 +483,9 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
     )
     assert max_scale_factor(record, "most") == Fraction(3, 2)
     assert answer_text(record, "most") == [
-        "scale 1.5 (worst: case 0 under lose-d, no failure)",
+        "scale 1.5 (worst: case 0 under lose-d, no failure) · "
+        "bottleneck: D, in, 1 corridor",
+        "6 Gb/s of capacity, 6.04004 needed at 1.51",
         "under lose-d: scale 1.5",
         "under lose-ab: scale 1.5",
     ]

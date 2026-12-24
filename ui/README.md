@@ -202,6 +202,30 @@ variant with its metrics. Choose a metric to see its distribution over the
 failures. Type a limit or drag it to see the share past it, the kinds of failure
 that take part, and each failed object with its worst case.
 
+If a question asks for the maximum scale, **Bottleneck** under the variants says
+what holds the network with no failure. Rows that one boundary holds stand
+together, with a line for each seed and a column for each variant. The number is
+the scale that the row reaches. Choose it to see the capacity that is there, the
+traffic that needs it at the next scale, and each corridor with its capacity and
+what is in use at the scale reached. **Not established** means that no such
+boundary was found. **The nearest boundary found** then shows the closest one,
+which is not what stops the network. [What holds the maximum
+scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
+with no failure** opens the case of that row.
+
+**Offered load** beside **Delivered under failures** is what each variant offers
+with no failure, and what it delivers if some of that is lost. Shares of
+different loads answer different questions, so the column then says `at different
+offered loads`. If all variants offer one load, a line under the table gives it
+instead of the column.
+
+The case with no failure of such a question names the boundary beside the scale.
+The drawing marks the places on its side with a blue disc and outlines the
+corridors in blue. The amount on a corridor is the traffic in use of its
+capacity. An amount without room is left out until you zoom in, and the table
+beside the drawing has them all. The nearest boundary of a case without an
+established one is only in the table.
+
 A case opens with the traffic lost and its cause, then the demands that lost it,
 then the network. **Case** lists the case without a failure first, then the
 greatest loss. Choose a demand to draw its route, and keep it while you

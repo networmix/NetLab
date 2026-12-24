@@ -1,6 +1,7 @@
 // The study screen: a row per variant, the distribution of one metric over the draws, what moves draws past
 // the limit, and which failures take part. Every number and sentence comes from the answer; the screen holds
 // only the choice, and the choice lives in the link.
+import { bottleneckBlock } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { distributionChart, limitText, typedLimit } from "./distribution.js";
 import { chooser, element, issueDetails, redraw } from "./dom.js";
@@ -29,7 +30,7 @@ export function mount(outlet, context) {
   let drawn;
 
   async function update(state, signal) {
-    const { variant, group, ...choice } = state;
+    const { variant, group, held, ...choice } = state;
     const answer = await context.request("study", { selection: {}, ...choice }, signal);
     if (answer.open_case) {
       context.go("case", { snapshot: answer.snapshot, ref: answer.open_case }, { replace: true });
@@ -84,7 +85,9 @@ export function mount(outlet, context) {
     const view = { state, answer, variants, base, selected, tone };
     const lower = answer.cost?.status === "ready" && answer.cost.metric === state.metric ? [composition(view)]
       : distribution?.series.length ? [curves(view), breakdown(view)] : [];
-    redraw(outlet, choices(view), progress(view), summary(view), claims(answer),
+    redraw(outlet, choices(view), progress(view), summary(view), loads(view), claims(answer),
+      bottleneckBlock(answer, state.held, { onChoose: held => context.change({ held }, { replace: true }),
+        caseOf: ref => context.link("case", { snapshot: answer.snapshot, ref }) }),
       lower.length ? element("div", { class: "study-pair" }, ...lower) : "",
       lower.length > 1 ? involved(view) : "",
       answer.plan ? element("details", { class: "study-details" }, element("summary", { "data-focus": "details" }, "Details"),
@@ -168,6 +171,7 @@ export function mount(outlet, context) {
           display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
         item => (kind ? item.values_by_weight_kind[kind] : item.values)?.[metric.key] ?? {});
       }
+      if (metric.key === "area" && !oneLoad(answer) && variants.some(item => item.healthy_load)) columns.push(offered({ answer, variants, base }));
     }
     for (const kind of kinds) {
       const note = kinds.length > 1 ? weights[kind]?.share ?? kind : answer.pooled;
@@ -201,6 +205,7 @@ export function mount(outlet, context) {
         });
         return { control, note };
       }
+      if (column.key === "offered") return column.cell(item);
       const { ratio, interval, pairs, comparison, table_query: query } = column.value(item);
       // Why there is no comparison stands in its place; why it has no interval shows on hover.
       const note = !ratio ? comparison?.message : [
@@ -210,6 +215,35 @@ export function mount(outlet, context) {
       ].filter(Boolean).join(" ");
       return { href: query && !absent(row[column.key]) ? context.link("tables", query) : undefined, note, title: ratio && comparison?.message, current: column.current };
     } });
+  }
+
+  const loadSpan = ({ low, high }, showUnit) => [...same(low, high) ? [] : [quantityText(low)], quantityText(high, "number", showUnit)].join(" to ");
+  // What a variant delivers with no failure is said only if some of its offer is lost.
+  const lostHealthy = load => load?.delivered && !load.delivered_in_full;
+
+  // Shares of different loads are different questions, so what a variant offers stands beside its reliability.
+  function offered({ answer, variants, base }) {
+    const units = new Set(variants.map(item => unitText(item.healthy_load?.offered?.low.unit)).filter(Boolean));
+    const span = range => loadSpan(range, units.size > 1);
+    const apart = { different: "at different offered loads", unknown: "offered loads unknown" }[answer.load_comparison?.status];
+    return { key: "offered", label: "Offered load", note: [apart, "no failure", ...units.size === 1 ? units : []].filter(Boolean).join(", "), kind: "metric",
+      value: item => ({ value: item.healthy_load?.offered?.low }),
+      cell({ healthy_load: load, load_comparison: compared }) {
+        if (!load?.offered) return { title: load?.text };
+        // Equal ranges can hide pairs that differ.
+        const hidden = compared?.status === "different" && same(load.offered, base?.healthy_load?.offered) ? compared.text : "";
+        return { text: span(load.offered), note: [lostHealthy(load) ? `delivered ${span(load.delivered)}` : "", hidden].filter(Boolean).join(" · ") };
+      } };
+  }
+
+  // One load for all variants needs no column.
+  const oneLoad = ({ load_comparison: compared, metrics, variants }) => compared?.status === "same_total" && metrics.some(metric => metric.key === "area") &&
+    variants.every(item => item.healthy_load?.offered && same(item.healthy_load.offered, variants[0].healthy_load.offered));
+  function loads({ answer, variants }) {
+    if (!oneLoad(answer)) return "";
+    return element("p", { class: "screen-note study-loads" }, [`Offered load with no failure: ${loadSpan(variants[0].healthy_load.offered, true)}`,
+      ...variants.filter(item => lostHealthy(item.healthy_load)).map(item => `${item.label} delivered ${loadSpan(item.healthy_load.delivered, true)}`),
+      answer.load_comparison.text].join(" · "));
   }
 
   function curves({ answer, variants, tone }) {

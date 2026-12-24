@@ -711,7 +711,7 @@ def test_a_line_names_the_causes_of_its_field_and_counts_the_rest():
     }
     run = netlab.run(nm.build_model(model), workers=1)
     (question,) = summary_view(run)["questions"]
-    worst, (line,) = question["worst"], question["text"]
+    worst, line = question["worst"], question["text"][0]
     assert (len(worst["causes"]), worst["causes_omitted"]) == (8, 1)
     assert line.endswith("link l6 down, link l7 down and 1 more)")
 

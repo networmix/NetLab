@@ -71,7 +71,8 @@ netlab run tests/data/models/failover.yaml --question under_cut \
 
 ```text
 failover
-  margin_m3      scale 1.1 (worst: case 0, no failure)
+  margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck: M1, out, 1 corridor
+                 66 Gb/s of capacity, 66.6016 needed at 1.11
   sampled_links  violated in 11 of 16 draws · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
   under_cut      violated in 1 of 2 cases · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
   build/cli/records/failover.run.json
@@ -128,9 +129,29 @@ The `two_sets` question of `tests/data/models/backup_path.yaml` prints these lin
 
 ```text
   two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
+            healthy scale 1.25 · bottleneck not established
+            nearest: M, out: 190 Gb/s of capacity allow 2.37
+            at 1.25: 100 must cross, 100 cross
             under mb-down: scale 1.12
             under mc-down: scale 1.25
 ```
+
+### What holds the maximum scale
+
+A `max_scale` line also names the `bottleneck` of the network with nothing
+failed or drained: a group of places whose links cannot carry what has to cross
+them at the next step of the search. Places are those of the map: a city, or a
+site that stands in none. A corridor is all links between two places.
+
+| Part | Meaning |
+| --- | --- |
+| `bottleneck: M1, out, 1 corridor` | The place `M1` and the direction. Two places are both named, as in `A and D`, and a larger group by its place with the most capacity across the boundary, as in `Denver Aurora and 8 more places`. The smaller side of the boundary is named: out of it is into the rest. |
+| `66 Gb/s of capacity, 66.6016 needed at 1.11` | Traffic whose sources are all inside and whose destinations are all outside, or the reverse for `in`, needs more than the links carry. Both numbers are whole units of the answer's `quantum`, rounded as in a placement. With this quantum no routing delivers all of it, so a change of routing cannot help. |
+| `bottleneck not established` | No such boundary was found. The search joins places by spare capacity and does not try every group, so there can still be one. |
+| `nearest: M, out: 190 Gb/s of capacity allow 2.37` | The boundary found that is closest to its limit, and the last step of the search that it allows. Something else stops the network before it, such as the split over equal paths. |
+| `at 1.25: 100 must cross, 100 cross` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
+
+A search that ends at `up_to` or fits every multiple names no bottleneck.
 
 A placement question with `max_delay` extends its verdict. For a study
 with more than one judged case and positive offered traffic in at least one

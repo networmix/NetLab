@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -922,6 +922,19 @@ def _variant_values(
     return values
 
 
+def _scale_note(observations: list[Observation], pooled: bool) -> str:
+    """What the scale of a variant is of its cases and its seeds."""
+    cases = Counter(
+        row.ref.record_revision
+        for row in observations
+        if row.weight and row.basis != "control" and "scale" in row.readings
+    )
+    several = max(cases.values(), default=0) > 1
+    if pooled:
+        return "mean, median of seeds" if several else "median of seeds"
+    return "mean of draws" if several else _METRIC_NOTES["scale"]
+
+
 def _group_facts(study: ScreenStudy, observations: list[Observation]) -> Object:
     revisions = {row.ref.record_revision for row in observations}
     facts: Object = {}
@@ -1146,6 +1159,7 @@ def study_view(
     """Project exact weighted step curves and links to their underlying cases."""
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view
+    from ._screen_offers import apply_offers, bottleneck_view
 
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
@@ -1366,23 +1380,23 @@ def study_view(
                 continue
             values = _variant_values(study.snapshot, narrowed, group)
             by_kind[kind] = values
+            per_seed = [
+                _variant_values(study.snapshot, narrowed, rows)
+                for cohort, rows in cohorts.items()
+                if cohort[0] == tag
+                and cohort[-1] == kind
+                and metadata[cohort][1] is not None
+            ]
+            for name in values.keys() & {"delivery", "scale"}:
+                known = [
+                    Fraction(item[name]["value"]["exact"])
+                    for item in per_seed
+                    if "exact" in item.get(name, {}).get("value", {})
+                ]
+                if known:
+                    values[name]["value"] = _quantity(median(known))
             if "delivery" in values:
-                delivery = values.pop("delivery")
-                per_seed = []
-                for cohort, seed_rows in cohorts.items():
-                    if (
-                        cohort[0] != tag
-                        or cohort[-1] != kind
-                        or metadata[cohort][1] is None
-                    ):
-                        continue
-                    seed_values = _variant_values(study.snapshot, narrowed, seed_rows)
-                    reading = seed_values.get("delivery", {}).get("value", {})
-                    if "exact" in reading:
-                        per_seed.append(Fraction(reading["exact"]))
-                if per_seed:
-                    delivery["value"] = _quantity(median(per_seed))
-                values["area"] = delivery
+                values["area"] = values.pop("delivery")
             variant["within"].append(
                 dict(
                     weight_kind=kind,
@@ -1503,8 +1517,12 @@ def study_view(
                     if key == "delivery" and pooled
                     else "mean of runs"
                     if key == "loss" and timed
+                    else "mean of draws, all seeds together"
+                    if key in {"loss", "p99"} and pooled
                     else "mean of draws"
                     if key in {"loss", "p99"}
+                    else _scale_note(observations, pooled is not None)
+                    if key == "scale"
                     else _METRIC_NOTES[key]
                 ),
             )
@@ -1565,6 +1583,7 @@ def study_view(
                     )
     claims = apply_plan_claims(study, variants, selection, axis, readings)
     apply_value_ratios(study, variants, axis, readings)
+    load_comparison = apply_offers(study, variants, selection, axis, claims)
     if any("alpha_star" in item["values"] for item in variants.values()):
         metrics.append(
             dict(
@@ -1608,4 +1627,6 @@ def study_view(
         participants=participants,
         cost=cost,
         claims=claims,
+        load_comparison=load_comparison,
+        bottleneck=bottleneck_view(study, selection, axis),
     )

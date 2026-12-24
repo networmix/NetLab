@@ -135,7 +135,7 @@ def test_cli_guide_shows_the_multi_study_scale_line(backup):
     guide = (Path(__file__).resolve().parents[1] / "docs/cli.md").read_text()
     lines = guide.splitlines()
     (start,) = [i for i, text in enumerate(lines) if text.startswith("  two_sets  ")]
-    shown = [text[len("  two_sets  ") :] for text in lines[start : start + 3]]
+    shown = [text[len("  two_sets  ") :] for text in lines[start : start + 6]]
     assert shown == answer_text(backup, "two_sets")
     # A question where every multiple fits is refused.
     assert answer_text(backup, "margin_zero")[0].startswith("refused: ")
@@ -413,16 +413,23 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(
 
 def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     assert answer_text(diamonds["margin"], "margin") == [
-        "scale 1.1 (worst: case 1, link bd down)"
+        "scale 1.1 (worst: case 1, link bd down)",
+        "healthy scale 2.2 · bottleneck: A, out, 2 corridors",
+        "22 Gb/s of capacity, 23 needed at 2.21",
     ]
     # Each failure set and maintenance state gets its least scale.
     assert answer_text(backup, "two_sets") == [
         "scale 1.12 (worst: case 1 under mb-down, link mb down)",
+        "healthy scale 1.25 · bottleneck not established",
+        "nearest: M, out: 190 Gb/s of capacity allow 2.37",
+        "at 1.25: 100 must cross, 100 cross",
         "under mb-down: scale 1.12",
         "under mc-down: scale 1.25",
     ]
     assert answer_text(failover, "margin_two") == [
         "no scale fits (worst: case 1 under cut, link m2 down)",
+        "healthy scale 1.1 · bottleneck: M1, out, 1 corridor",
+        "66 Gb/s of capacity, 66.6016 needed at 1.11",
         "under cut: no scale fits",
         "under one-link: no scale fits",
     ]
@@ -477,6 +484,8 @@ def test_a_line_checks_the_answer_once(tmp_path):
         assert visits.call_count == 0
     assert lines == [
         "no scale fits (worst: case 1 under loss-00, link ab down)",
+        "healthy scale 1.1 · bottleneck: A, out, 1 corridor",
+        "11 Gb/s of capacity, 11.1016 needed at 1.11",
         *(f"under {name}: no scale fits" for name in names),
     ]
 
@@ -551,7 +560,9 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         "  flow_cut       least of 3 pairs: healthy 33 Gb/s",
         "  healthy        healthy 100 Gb/s",
         "  margin_m3      scale 1.1 (worst: case 0, no failure)",
+        "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
         "  margin_none    scale 1.1",
+        "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
         "  none           held",
         "  sampled_links  violated in 11 of 16 draws",
         "  under_cut      violated in 1 of 2 cases",

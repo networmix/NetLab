@@ -322,6 +322,24 @@ quantities in `value` and uses `None` for missing components. Its
 
 `summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a
 comparison to the median of each metric by variant and the claims.
+With a `placement` in the report, `healthy_loads` of the result has what each
+row offers and delivers with nothing failed, even if that case has no weight.
+The summary gives them by variant in `healthy_load`, as a range where the rows
+of a variant differ. `BAC` and `BW@` of two variants describe one question only
+at one load, so `load_comparison` compares the offers pair by pair. When some
+pair differs or has no reading, the table says so below:
+
+```text
+  median, 1 pair                       1.3     1.6     2.0
+  healthy offered and delivered, Gb/s  441000  576000  702000
+  BAC                                  0.9899  0.9845  0.9800
+  BW@90                                0.9596  0.9448  0.9321
+  BAC and BW@: at different offered loads in 2 of 2 pairs: 1.3 441000 Gb/s, 1.6 576000 Gb/s at seed=12
+```
+
+A `bac` claim names the loads of its own pairs. An equal total offer does not
+show that the demands are equal.
+
 `summary_text` prints it as `netlab compare` does. An unbounded cost or power
 rate counts in the median as greater than every number, so the median of 10,
 20 and unbounded is 20. When the median itself is unbounded, its `status`

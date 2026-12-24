@@ -67,7 +67,8 @@ netlab --json compare study/plan.json study/shared.run.json \
   --input plans/rerouted.yaml
 ```
 
-Without `--json`, the command prints the median of each metric by variant and
+Without `--json`, the command prints the median of each metric by variant, the
+[healthy load](studies.md#pairing-and-results) beside `BAC` and `BW@`, and
 the claims. Python prints the same lines:
 
 ```python

@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Bottleneck of the maximum scale**. `netlab run`, `netlab inspect`, `--json`
+  and `summary_view` name the places whose links cannot carry what has to cross
+  them at the next step, with the capacity, the traffic and the corridors. With
+  the same rounding, no routing delivers that traffic. If no such boundary is
+  found, the answer says so and gives the closest one.
+- **Offered load beside reliability**. The table of `netlab run` and
+  `netlab compare` gives the healthy load of each variant beside `BAC` and `BW@`
+  and says when they compare rows `at different offered loads`, also in the text
+  of a claim. The numbers are in `--json` and `summary_view`. The answer of Study
+  has them too, with the rows held by one boundary joined.
+- **Bottleneck on the Study screen**. Under the variants stands what holds each
+  of them at its maximum scale, seed by seed, with the capacity and the use of
+  every corridor. If nothing is established, the screen says so and keeps the
+  nearest boundary folded. A link opens the case with no failure. The offered
+  load stands beside `Delivered under failures`, or under the table if it is the
+  same for all variants.
+- **Bottleneck on the Case screen**. The case with no failure of a maximum-scale
+  question names what holds the network. The drawing marks the side, outlines the
+  corridors and writes their use and capacity on them. A table gives the same
+  numbers.
+
 ### Changed
 
 - **Repeated questions with `netlab screens`**. The command keeps a summary of
@@ -9,6 +32,13 @@
   and the code stay the same, the next question reads the summary. The recorded
   link loads are kept too.
 - **`netlab screens --jobs N`** reads up to `N` records at once.
+
+### Fixed
+
+- **Scale over several seeds**. Study gives the median of the seeds, as for
+  delivery, and says so. Before, it gave their mean without a word, which can
+  be a scale that no row reaches. Path stretch and loss now say that their mean is
+  over the draws of all seeds together.
 
 ## [0.10.1] - 2026-12-24
 

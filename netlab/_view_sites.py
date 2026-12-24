@@ -114,6 +114,32 @@ def _keep(
     return [item for item in items if item in kept]
 
 
+def city_groups(places: Mapping[Site, Position | None]) -> list[list[Site]]:
+    """Put sites that stand at one point together; the rest are in no city."""
+    cities: dict[tuple[float, float], list[Site]] = {}
+    for site, place in places.items():
+        if place is not None:
+            latitude, longitude = place.point
+            key = one_name((round(latitude, 6), round(longitude, 6)))
+            cities.setdefault(key, []).append(site)
+    return list(cities.values())
+
+
+def city_site(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> Site:
+    """The site that stands for a city: the one that states its coordinates, if any."""
+    for site in sites:
+        place = places[site]
+        assert place is not None
+        if place.source in ("stated", "inherited"):
+            inherited = place.inherited_from
+            return site if inherited is None else ("physical", inherited)
+    return sites[0]
+
+
+def city_name(sites: Sequence[Site], places: Mapping[Site, Position | None]) -> str:
+    return city_site(sites, places)[1]
+
+
 class Received:
     """What one case offered to each receiver and delivered there, each flow once.
 
@@ -188,18 +214,12 @@ class SiteMap:
             else geography.node(site[1])
             for site in self._nodes
         }
-        cities: dict[tuple[float, float], list[Site]] = {}
-        for site, place in self._place.items():
-            if place is not None:
-                latitude, longitude = place.point
-                key = one_name((round(latitude, 6), round(longitude, 6)))
-                cities.setdefault(key, []).append(site)
-        self._cities = list(cities.values())
+        self._cities = city_groups(self._place)
         self._city = {
             site: index for index, sites in enumerate(self._cities) for site in sites
         }
         self._map: NetworkMap | None = None
-        if not cities:
+        if not self._cities:
             return
         points = [self._point(sites[0]) for sites in self._cities]
         stands = vectors(points)
@@ -210,7 +230,7 @@ class SiteMap:
             for key in keys
         }
         self._map = NetworkMap(geography, wires, stands, self._nodes, graph)
-        names = [self._city_name(sites) for sites in self._cities]
+        names = [city_name(sites, self._place) for sites in self._cities]
         self._city_views = [
             {"name": name, "label": label, "x": x, "y": y}
             for name, label, (x, y) in zip(
@@ -225,15 +245,6 @@ class SiteMap:
         place = self._place[site]
         assert place is not None
         return place.point
-
-    def _city_name(self, sites: Sequence[Site]) -> str:
-        """Name a city by the place that states its coordinates, if there is one."""
-        for site in sites:
-            place = self._place[site]
-            assert place is not None
-            if place.source in ("stated", "inherited"):
-                return place.inherited_from or site[1]
-        return sites[0][1]
 
     def wires_of(self, route: object) -> Collection[WireID]:
         """The links that follow a route, by its position on the map."""

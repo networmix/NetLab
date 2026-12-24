@@ -120,6 +120,7 @@ class ScreenRow:
     failure_groups: Object = field(default_factory=dict)
     failure_kind_facts: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
     identity: Object | None = None
+    bottlenecks: list[Object] = field(default_factory=list)
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -310,6 +311,7 @@ def summarize(
     run: Run, *, report: Mapping[str, Any] | None = None, keep_demands: bool = True
 ) -> ScreenRow:
     """Extract screen readings and retain only their published case addresses."""
+    from ._bottleneck import healthy_bottleneck
     from ._screen_claims import plan_readings
     from ._screen_cost import summarize_cost
     from .views import issues_view
@@ -319,11 +321,24 @@ def summarize(
     observations = []
     failure_groups = FailureGroups(run.model)
     demands = {} if keep_demands else None
+    bottlenecks = []
     issues = issues_view(run.issues)
     for question in doc["questions"]:
         outcome = run.get(question["name"])
         if outcome is not None:
             issues.extend(issues_view(outcome.issues))
+            if (
+                outcome.type == "max_scale"
+                and outcome.status == "answered"
+                and (held := healthy_bottleneck(outcome)) is not None
+            ):
+                case, view = held
+                studies = [(each.name, each.state) for each in outcome.static_studies]
+                at = studies.index((case.study, case.state))
+                ref = CaseRef(revision, outcome.name, at, case.index)
+                bottlenecks.append(
+                    {"question": outcome.name, "ref": ref.view(), **view}
+                )
         observation = question.get("observation")
         if not observation:
             continue
@@ -384,6 +399,7 @@ def summarize(
         failure_groups.groups,
         failure_kind_facts(run.model),
         screen_record_identity(run),
+        bottlenecks,
     )
 
 
@@ -425,6 +441,7 @@ def pack_summary(row: ScreenRow) -> Object:
         failure_groups=groups,
         failure_wires=wires,
         failure_kind_facts=row.failure_kind_facts,
+        bottlenecks=row.bottlenecks,
         observations=[
             dict(
                 ref=[
@@ -565,4 +582,5 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         groups,
         {path: tuple(fact) for path, fact in row.get("failure_kind_facts", {}).items()},
         identity,
+        [] if group is not None else row.get("bottlenecks", []),
     )

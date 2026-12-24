@@ -403,9 +403,11 @@ def summary_view(
 
     A run lists each question: the maximum scale, the healthy delivery, the
     worst case with its loss, BW@90 and BAC of a placement, or the loss and the
-    worst run of a time question. A question with several failure studies lists
-    them all. The worst case has the greatest total loss among the cases with
-    positive weight.
+    worst run of a time question. With the maximum scale comes the bottleneck of
+    the healthy network: the places whose links cannot carry what has to cross
+    them at the next scale, or the closest such boundary found. A question with
+    several failure studies lists them all. The worst case has the greatest total
+    loss among the cases with positive weight.
 
     A comparison needs the ``rows`` and ``report`` it was made with, such as
     those of its ``StudyPlan``. It gives the median of each metric by variant,
@@ -2564,6 +2566,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
                     for metric in scalars
                 },
                 "claims": pair_claims,
+                **_pair_offers(result, base, variant),
             }
         )
     return {
@@ -2588,6 +2591,11 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
                     metric: _measurement_view(metric, reading)
                     for metric, reading in readings[job.row].items()
                 },
+                **(
+                    {"healthy_load": json_value(result["healthy_loads"][job.row])}
+                    if "healthy_loads" in result
+                    else {}
+                ),
             }
             for job in plan.rows
         ],
@@ -2601,6 +2609,20 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
             for name, claim in result["claims"].items()
         },
     }
+
+
+def _pair_offers(result: Mapping, base: str, variant: str) -> dict:
+    """Whether both rows of a pair offer one healthy load."""
+    from ._offers import compare_offers
+
+    if "healthy_loads" not in result:
+        return {}
+    loads = [result["healthy_loads"][row] for row in (base, variant)]
+    view = compare_offers(
+        [({}, [(None, None if load is None else load["offered"]) for load in loads])]
+    )
+    assert view is not None
+    return {"offered_load": view["status"]}
 
 
 _Unit = str | tuple[str, str] | None

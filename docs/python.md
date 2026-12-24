@@ -24,6 +24,20 @@ request = check_screen_request("study", {"selection": {"question": "placed"}})
 answer = study_view(study, **request)
 ```
 
+In the answer, `bottleneck` joins the rows that one boundary holds at their
+[maximum scale](cli.md#what-holds-the-maximum-scale). Each of its `boundaries`
+has the rows with their own scale, limit and corridors.
+
+`healthy_load` of a variant is the traffic that its rows offer and deliver with
+nothing failed, even if that case has no weight. Shares such as `BAC` and
+`BW@90` of two variants describe one question only at one offered load, so
+`load_comparison` compares the loads of rows with the same other coordinates,
+pair by pair. Its `status` is `different`, `unknown` when a reading is missing,
+or `same_total`. An equal total does not show that the demands are equal. The
+answer, each variant beside the baseline and each `bac` claim have their own
+`load_comparison`. The text of a claim says `At different offered loads` with
+the loads of the first pair that differs.
+
 Pass a table query from Study to `table_view` and a case query to
 `case_screen_view`. Both accept a loader that opens a run by its record
 revision. Study also takes its failure member and composition queries.
@@ -480,8 +494,8 @@ It produces no cancelled run record or partial study plan.
 ## Read the summary of a run
 
 `summary_view` gives the short answer that `netlab run` and `netlab inspect`
-print: the maximum scale, the healthy delivery, the worst case with its
-loss, BW@90 and BAC, or the loss and the worst run of a time question.
+print: the maximum scale and what holds it, the healthy delivery, the worst
+case with its loss, BW@90 and BAC, or the loss and the worst run of a time question.
 `summary_text` writes it as the same lines.
 
 ```python
@@ -501,7 +515,17 @@ in a line has its own field, so a client never derives one by comparing
 numbers. A placement study states `verdict`, `loses_traffic`,
 `excuses_traffic` and `complete`, which is false when the worst case is known
 only among answered cases. A maximum scale states `fit`: `largest`,
-`at_least`, `none` or `every_multiple`. A time question states `role`,
+`at_least`, `none` or `every_multiple`. Its `bottleneck` is `None` when no step
+of the search stopped the healthy network. Otherwise `status` is `established`
+or `not_established`, with `scale`, `next_scale` and the `quantum` of the
+rounding. `boundary` gives the `places` of the side, up to 64 of its
+`place_count`, its `direction`, `capacity`, the traffic `needed` at the scale
+and `needed_next` at the next, the `limit`, the recorded `load` and the
+`corridors` with the most capacity. Its `id` is one for the same places and
+direction in every record. `boundary` is `None` when the search finds no
+boundary that traffic has to cross, and `reason` says why. The
+[command line guide](cli.md#what-holds-the-maximum-scale) explains the terms.
+A time question states `role`,
 `covers_time`, `loses_traffic`, `stable` and `complete` in `shown`. On a
 [backbone with tunnels](time_runs.md#run-a-backbone-with-tunnels) its `tunnels`
 states the controller's clock with `mode`, the loss by demand and the tunnel

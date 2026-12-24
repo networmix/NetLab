@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 # Latitude, longitude and the place that declares them, or None for an own pair.
 Location = tuple[Any, Any, str | None]
+LATITUDE, LONGITUDE = "attrs.lat", "attrs.lon"
 _ROLE = "must be a string"
 _TIER = "must be an integer of at least 1"
 _LATITUDE = "must be a number from -90 to 90"
@@ -48,9 +49,14 @@ def _inherited(location: Location | None, place: str) -> Location | None:
 _FIELDS = {
     "attrs.role": (_role, _ROLE),
     "attrs.tier": (_tier, _TIER),
-    "attrs.lat": (_degrees(90), _LATITUDE),
-    "attrs.lon": (_degrees(180), _LONGITUDE),
+    LATITUDE: (_degrees(90), _LATITUDE),
+    LONGITUDE: (_degrees(180), _LONGITUDE),
 }
+
+
+def checked(field: str, value: object) -> bool:
+    """Whether a value fits its field of the convention."""
+    return _FIELDS[field][0](value)
 
 
 class Attributes:

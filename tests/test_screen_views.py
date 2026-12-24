@@ -60,6 +60,94 @@ def checked(tmp_path):
     return source, run, study, selection
 
 
+def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    document["network"]["links"]["ab2"] = {"ends": ["A", "B"], "capacity": 5}
+    document["questions"]["most"] = {
+        "type": "max_scale",
+        "demands": "d",
+        "failures": ["cable"],
+        "resolution": 0.1,
+    }
+    source = tmp_path / "scale.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("scale", source, tmp_path / "scale.run.json", workers=1)
+    run_jobs((job,))
+    run = read_run(job.output)
+    study = ScreenStudy.from_runs([run])
+
+    def case(question, index, **options):
+        ref = {
+            "record_revision": run.content_sha256,
+            "question": question,
+            "study_index": 0,
+            "case_index": index,
+        }
+        return case_screen_view(study, ref=ref, load=lambda _: run, **options)
+
+    held = case("most", 0)["bottleneck"]
+    assert (held["name"], held["status"]) == ("A, out", "established")
+    assert held["text"] == [
+        "bottleneck: A, out, 1 corridor",
+        "15 Gb/s of capacity, 16 needed at 1.6",
+    ]
+    (corridor,) = held["boundary"]["corridors"]
+    assert (corridor["ends"], corridor["load"]["exact"]) == (["A", "B"], "15/1")
+    assert case("most", 0, map=False)["bottleneck"] == held
+    for other in (("most", 1), ("placed", 0)):
+        assert "bottleneck" not in case(*other, map=False)
+
+
+@pytest.mark.parametrize(
+    ("capacities", "fails", "scale", "note"),
+    [
+        # Their mean, 1.7, is a scale that no row reaches.
+        ([15, 16, 20], False, "8/5", "median of seeds"),
+        ([16, 18, 24], True, "9/10", "mean, median of seeds"),
+        ([16], True, "4/5", "mean of draws"),
+        ([15], False, "3/2", "Largest feasible demand multiplier"),
+    ],
+)
+def test_the_scale_of_a_variant_says_what_it_is_of_its_seeds(
+    tmp_path, capacities, fails, scale, note
+):
+    jobs = []
+    for seed, capacity in enumerate(capacities):
+        document = yaml.safe_load(STATIC)
+        document.pop("study")
+        network = document["network"]
+        network["links"] = {
+            name: {"ends": ["A", "B"], "capacity": capacity // (2 if fails else 1)}
+            for name in (("ab", "ab2") if fails else ("ab",))
+        }
+        document["failures"] = {"half": {"links": "*", "any": 1}}
+        document["questions"] = {
+            "most": {"type": "max_scale", "demands": "d", "resolution": 0.1}
+            | ({"failures": ["half"]} if fails else {})
+        }
+        source = tmp_path / f"{seed}.yaml"
+        source.write_text(yaml.safe_dump(document))
+        jobs.append(
+            ModelJob(
+                f"row-{seed}",
+                source,
+                tmp_path / f"{seed}.run.json",
+                workers=1,
+                coordinates={"design": "one", "seed": seed},
+            )
+        )
+    run_jobs(tuple(jobs))
+    study = ScreenStudy.from_runs(
+        [read_run(job.output) for job in jobs], report={"axis": "design"}
+    )
+    answer = study_view(study, selection={"question": "most"})
+    (variant,) = answer["variants"]
+    (metric,) = (item for item in answer["metrics"] if item["key"] == "scale")
+    assert variant["values"]["scale"]["value"]["exact"] == scale
+    assert metric["note"] == note
+
+
 def test_source_and_exact_table_links_survive_summary_transport(checked):
     source, run, study, selection = checked
     (row,) = study.rows
@@ -783,6 +871,15 @@ def test_same_point_allows_disjoint_questions_on_one_effective_model(
     loss = candidate["values"]["loss"]
     assert loss["ratio"]["approx"] == pytest.approx(1.0)
     assert loss["pairs"] == {"used": 1, "total": 1, "missing": 0}
+    # The record that answers the other question does not hide the offered load.
+    for runs in ([base, first, second], [second, first, base]):
+        study = build_screen_study(runs, report={"axis": "cap", "baseline": 8})
+        answer = study_view(study, selection={"question": "placed"})
+        candidate = next(item for item in answer["variants"] if item["key"] == 10)
+        assert candidate["healthy_load"]["rows"] == 1
+        for compared in (answer["load_comparison"], candidate["load_comparison"]):
+            assert compared["status"] == "same_total"
+            assert compared["pairs"] == {"total": 1, "different": 0, "unknown": 0}
 
 
 def test_summary_from_release_without_source_kind_requires_rereading(checked):

@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from netlab_sim.frontend import Outputs as TimeOutputs
     from ngraph import Outputs
 
+    from ._offers import Load
     from .metrics.paired import Normalization, SeedValue
     from .plan import StudyPlan
     from .results import Case, Outcome, TimeSelection
@@ -725,6 +726,26 @@ def _not_kept(record: Run, missing: Sequence[str]) -> ValueError:
     )
 
 
+def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
+    """What the selected placement offers and delivers with nothing failed.
+
+    The case counts even when no draw lands on it.
+    """
+    outcome, index = targets.get("placement", (None, None))
+    if outcome is None or index is None or isinstance(index, TimeStudy):
+        return None
+    cases = outcome._published_cases(index) if isinstance(index, int) else index
+    healthy = cases[0]
+    if healthy.failure is not None or healthy.causes:
+        return None
+
+    def total(rates: Mapping[Any, Quantity]) -> Quantity:
+        amounts = (rate.amount for rate in rates.values())
+        return Quantity(sum(amounts, Fraction()), healthy.rate_unit)
+
+    return {"offered": total(healthy.offered), "delivered": total(healthy.delivered)}
+
+
 def _check_run(
     record: Run, report: StudyReport, selected: StudyReadings, *, formal: bool
 ) -> dict[str, _Target]:
@@ -1241,6 +1262,7 @@ class _FileReadings:
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
+    healthy_load: Load | None = None
     projection: Any = None
 
 
@@ -1292,6 +1314,7 @@ def _read_comparison_row(
         _build_trace(record),
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
+        _healthy_load(checks),
         project(row, record) if project is not None else None,
     )
 
@@ -1483,6 +1506,7 @@ def _compare(
             row: _measurements(records[row], checks[row], report, probabilities)
             for row in keys
         }
+        loads = {name: _healthy_load(checks[name]) for name in keys}
         coordinates = {name: record.coordinates for name, record in records.items()}
         if project is not None:
             projections = {row.row: project(row, records[row.row]) for row in plan}
@@ -1521,6 +1545,7 @@ def _compare(
             claim_pairs,
         )
         values = {name: result.values for name, result in observed.items()}
+        loads = {name: result.healthy_load for name, result in observed.items()}
         coordinates = {name: result.coordinates for name, result in observed.items()}
         if project is not None:
             projections = {name: result.projection for name, result in observed.items()}
@@ -1565,6 +1590,7 @@ def _compare(
         "rows": values,
         "pairs": tuple(pairs),
         "claims": results,
+        **({"healthy_loads": loads} if "placement" in report else {}),
         **_same_model_rows(digests),
         **({"projections": projections} if project is not None else {}),
     }
