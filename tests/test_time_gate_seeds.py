@@ -513,14 +513,19 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
         f"Maintenance ends for upgrade on {node}" for node in ("B", "C", "E")
     ]
     assert any(
-        event["text"] == "Maintenance waits for upgrade on C: gate operating/one-more"
+        event["text"] == "Maintenance waits for upgrade on C: gate operating/one-more, "
+        "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
         for event in events
     )
     details = case["statement"]["details"]
-    assert (
-        "Maintenance gate operating/one-more held for upgrade on C. Observed loss for gold 8 Gb/s, limit 0 Gb/s."
-        in details
-    )
+    # The run loses nothing, so its facts do not name a loss that a gate foresaw.
+    assert not any("loss" in item for item in details)
+    (group,) = case["timeline"]["tracks"]["groups"]
+    assert [
+        (wait["period"], wait["text"].partition(",")[0]) for wait in group["waits"]
+    ] == [
+        ("[0, 120) s", "1 to 2 wait: gate operating/one-more"),
+    ]
     assert any(item.startswith("Certified stable from ") for item in details)
     assert not any(item.startswith("Incomplete window.") for item in details)
 
@@ -571,7 +576,9 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     details = case["statement"]["details"]
     assert "Incomplete window. Covered [0, 10) s of 200 s (gate refused)." in details
     assert any(
-        item.startswith("Maintenance gate operating/one-more refused.")
+        item.startswith(
+            "Maintenance stopped: gate operating/one-more refused: Write the address"
+        )
         for item in details
     )
     assert not any(item.startswith("Certified stable from ") for item in details)

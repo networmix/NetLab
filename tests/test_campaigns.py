@@ -348,26 +348,26 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
     tracks = _track(closed)
     (campaign,) = tracks["campaigns"]
     assert campaign["name"] == "sw"
-    assert campaign["notes"] == ["closed at 7200 s", "1 of 2 targets affected"]
+    assert campaign["notes"] == ["closed at 2 h", "1 of 2 targets affected"]
     # The campaign affected A alone. Its line joins the work of both plans on it.
     (ill,) = campaign["rows"]
     assert ill["name"] == "A"
     assert [(b["kind"], b["period"], b["text"]) for b in ill["bars"]] == [
         (
             "unhealthy",
-            "[3600, 10800) s",
+            "[1 h, 3 h)",
             "ok on A, unhealthy: min_passing 0 of 1",
         ),
-        ("work", "[0, 3600) s", "reload on A, attrs.version 41, drain: hard"),
-        ("work", "[7200, 10800) s", "urgent on A, attrs.version 40, drain: hard"),
+        ("work", "[0 s, 1 h)", "reload on A, attrs.version 41, drain: hard"),
+        ("work", "[2 h, 3 h)", "urgent on A, attrs.version 40, drain: hard"),
     ]
     assert [(b["kind"], b["period"], b["text"]) for b in campaign["bars"]] == [
-        ("stage", "[0, 7200) s", "sw, stage 1 of 1"),
-        ("unhealthy", "[3600, 7200) s", "sw, 1 of 2 targets unhealthy"),
+        ("stage", "[0 s, 2 h)", "sw, stage 1 of 1"),
+        ("unhealthy", "[1 h, 2 h)", "sw, 1 of 2 targets unhealthy"),
     ]
     (field,) = tracks["values"]
     assert (field["values"], field["targets"]) == (["40", "41"], 2)
-    assert field["note"] == "max 1 at once, 12000 s"
+    assert field["note"] == "max 1 at once, 3 h 20 min"
     assert [
         [(part["colour"], part["count"], part["text"]) for part in step["parts"]]
         for step in field["steps"]
@@ -383,11 +383,11 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
         ("urgent", "A"),
         ("urgent", "B"),
     ]
-    assert [bar["period"] for bar in tracks["rows"][3]["bars"]] == ["[7200, 10800) s"]
+    assert [bar["period"] for bar in tracks["rows"][3]["bars"]] == ["[2 h, 3 h)"]
     # The sickness is not quiet although no work runs in it.
     assert [(item["period"], item["quiet"]) for item in tracks["segments"]] == [
-        ("[0, 10800) s", False),
-        ("[10800, 12000) s", True),
+        ("[0 s, 3 h)", False),
+        ("[3 h, 3 h 20 min)", True),
     ]
 
 
@@ -408,14 +408,14 @@ def test_the_time_axis_shows_when_each_element_failed(closed):
         (row["name"], [(bar["period"], bar["text"]) for bar in row["bars"]])
         for row in tracks["failures"]["rows"]
     ] == [
-        ("node A", [("[3600, 10800) s", "node A down, defect")]),
-        # A third of a second is written with the digits of the axis.
-        ("node B", [("[11334, 12000) s", "node B drop, cut")]),
+        ("node A", [("[1 h, 3 h)", "node A down, defect")]),
+        # 34001/3 s is 3 h 8 min 160/3 s, and its seconds have the digits of the axis.
+        ("node B", [("[3 h 8 min 53.67 s, 3 h 20 min)", "node B drop, cut")]),
     ]
     assert [step["counts"]["failed"] for step in tracks["failures"]["steps"]] == [1, 1]
     # Nothing works or is unhealthy after 10800, but B fails there.
     assert [(item["period"], item["quiet"]) for item in tracks["segments"]][-1] == (
-        "[11334, 12000) s",
+        "[3 h 8 min 53.67 s, 3 h 20 min)",
         False,
     )
 
@@ -444,6 +444,26 @@ def test_the_screen_rounds_a_long_number_as_its_axis_does(value, digits, text):
 def test_a_short_interval_keeps_the_digits_that_tell_its_ends_apart():
     start = Fraction(100, 3)
     assert _period_text(start, start + Fraction(1, 1000), "s") == "[33.333, 33.334) s"
+
+
+@pytest.mark.parametrize(
+    ("start", "stop", "unit", "text"),
+    [
+        (0, 599, "s", "[0, 599) s"),
+        (0, 600, "s", "[0 s, 10 min)"),
+        (270000, Fraction(2700003, 10), "s", "[3 d 3 h, 3 d 3 h 0.3 s)"),
+        (5400000, 5400250, "ms", "[1 h 30 min, 1 h 30 min 0.25 s)"),
+        # 1/3 and 0.3333366... need five digits to differ.
+        (
+            3600 + Fraction(1, 3),
+            3600 + Fraction(100001, 300000),
+            "s",
+            "[1 h 0.33333 s, 1 h 0.33334 s)",
+        ),
+    ],
+)
+def test_a_long_interval_is_written_in_days_hours_and_minutes(start, stop, unit, text):
+    assert _period_text(Fraction(start), Fraction(stop), unit) == text
 
 
 @pytest.mark.parametrize(

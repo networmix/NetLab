@@ -48,6 +48,24 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
 
+// Whether a time is written in days, hours, minutes and seconds.
+export const isLong = ({ approx, unit }) => approx >= (unit === "ms" ? 600_000 : 600);
+
+// A time as "3 d 1 h 30 min" from ten minutes on, or in its own unit, as in the text of an answer.
+export function timeText(quantity) {
+  if (absent(quantity) || !isLong(quantity)) return quantityText(quantity, "number", true);
+  const [above, below] = fraction(quantity), scale = below * (quantity.unit === "ms" ? 1000n : 1n);
+  const parts = [];
+  let left = above;
+  for (const [name, size] of [["d", 86400n], ["h", 3600n], ["min", 60n]]) {
+    const count = left / (size * scale);
+    left -= count * size * scale;
+    if (count) parts.push(`${count} ${name}`);
+  }
+  if (left) parts.push(`${Number((Number(left) / Number(scale)).toPrecision(4))} s`);
+  return parts.join(" ");
+}
+
 // Two different amounts of one unit, with as many decimals as it takes to tell them apart.
 export function distinctTexts(...quantities) {
   const texts = quantities.map(quantity => quantityText(quantity));

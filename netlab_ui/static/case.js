@@ -4,7 +4,7 @@ import { boundaryDetails, boundaryLines, scaleText } from "./bottleneck.js";
 import { dataTable } from "./data-table.js";
 import { chooser, element, redraw, svgElement } from "./dom.js";
 import { createDrawing, describePick, drawingKey, loadText, openedAfter, passingText, placeOf, sign, undrawnText } from "./network-drawing.js";
-import { absent, quantityText, unitText } from "./quantity.js";
+import { absent, isLong, quantityText, timeText, unitText } from "./quantity.js";
 
 // A connection has the load of its fullest link and direction, in words and as a step of its color.
 const withLoads = (view, loads) => {
@@ -32,19 +32,20 @@ const trackKinds = [["failed", "failed"], ["unhealthy", "unhealthy"], ["drained"
 const failuresKey = "failures ";
 const campaignKinds = [["stage", "campaign stage"], ["displaced", "displaced by later campaigns"]];
 
-// Time in percent of the axis. A segment without a change is drawn no longer than a twentieth of the rest.
+// Time in percent of the axis, and the segments drawn shorter: one without a change takes at most a twentieth of the rest.
 function timeScale(segments) {
   const long = ({ start, stop }) => stop.approx - start.approx;
   const busy = segments.filter(item => !item.quiet).reduce((sum, item) => sum + long(item), 0);
   const sizes = segments.map(item => item.quiet && busy ? Math.min(long(item), busy / 20) : long(item));
   const all = sizes.reduce((a, b) => a + b, 0);
-  return at => {
+  const at = moment => {
     let before = 0;
     for (const [i, item] of segments.entries()) {
-      if (at <= item.stop.approx || i === segments.length - 1) return 100 * (before + sizes[i] * (at - item.start.approx) / long(item)) / all;
+      if (moment <= item.stop.approx || i === segments.length - 1) return 100 * (before + sizes[i] * (moment - item.start.approx) / long(item)) / all;
       before += sizes[i];
     }
   };
+  return { at, shorter: segments.filter((item, i) => sizes[i] < long(item)) };
 }
 
 export function mount(outlet, context) {
@@ -366,12 +367,12 @@ export function mount(outlet, context) {
     const eventList = events?.length ? element("details", {},
       element("summary", { "data-focus": "time-events" }, "Events over time"),
       element("ol", {}, ...events.map(({ instant, text }) =>
-        element("li", {}, element("strong", {}, quantityText(instant, "number", true)), " · ", text)))) : "";
+        element("li", {}, element("strong", {}, timeText(instant)), " · ", text)))) : "";
     if (!intervals.length && !tracks) return redraw(time, eventList);
     // Many tasks start as one line for each plan. A few are all shown.
     if (tracks && openGroups.run !== state.ref.record_revision) openGroups = { run: state.ref.record_revision, names: new Set(tracks.rows.length + (tracks.failures?.rows.length ?? 0) > 12 ? [] : [failuresKey, ...tracks.groups.map(item => item.name), ...tracks.campaigns.map(item => `campaign ${item.name}`)]) };
     const segments = tracks?.segments ?? [{ start: intervals[0].start, stop: intervals.at(-1).stop }];
-    const at = timeScale(segments);
+    const { at, shorter } = timeScale(segments);
     const place = (node, { start, stop }) => {
       node.style.insetInlineStart = `${at(start.approx)}%`;
       node.style.inlineSize = `${at(stop.approx) - at(start.approx)}%`;
@@ -420,7 +421,7 @@ export function mount(outlet, context) {
         return node;
       })))];
     const rowLane = ({ name, group, bars }) => [element("span", { class: "case-lane case-member" }, name),
-      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`, bar.reason?.[2])))];
+      element("div", { class: "case-track" }, ...bars.map((bar, i) => barOf(bar, `bar:${group}:${name}:${i}`, bar.label)))];
     // The height of a step is how many elements work at once. Health is a strip, as in the line of one element.
     const groupLane = ({ name, key = name, members, steps, waits }) => {
       const top = Math.max(...steps.map(({ counts }) => counts.failed + counts.down + counts.work + counts.service), 0);
@@ -434,7 +435,7 @@ export function mount(outlet, context) {
         return node;
       }));
       return [element("span", { class: "case-lane" }, opener(key, `${name} · ${members}`), ...(top ? [element("small", {}, `max ${top} at once`)] : [])),
-        element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`, wait.label)))];
+        element("div", { class: "case-track case-sum" }, ...parts, ...waits.map((wait, i) => barOf({ ...wait, kind: "wait" }, `wait:${name}:${i}`, wait.text)))];
     };
     const failed = tracks?.failures;
     // One failed element needs no sum.
@@ -453,7 +454,9 @@ export function mount(outlet, context) {
     for (const [i, cells] of lanes.entries()) for (const cell of cells) cell.style.gridRow = i + 1;
     // The ends of each stretch drawn to scale come first, then changes of the loss, then those of health and work.
     // A moment is left out where its number would touch one that is already there.
-    // A digit takes about 9 pixels of the axis, which has the page without the names on its left.
+    // A character takes about 9 pixels of the axis, which has the page without the names on its left.
+    // On a long axis each number has its own units.
+    const long = isLong(segments.at(-1).stop), markText = mark => long ? timeText(mark) : quantityText(mark);
     drawnWidth = time.clientWidth;
     const taken = [], axis = Math.max(drawnWidth - 140, 48);
     const moments = tracks ? [
@@ -463,7 +466,7 @@ export function mount(outlet, context) {
       ...tracks.campaigns.flatMap(({ bars }) => bars.map(item => [item.start, 0.5])),
       ...tracks.groups.flatMap(({ steps }) => steps.flatMap(item => [[item.start, 0.5], [item.stop, 0.5]])),
     ].flatMap(([mark, side]) => {
-      const x = at(mark.approx), wide = 100 * (9 * quantityText(mark).length + 8) / axis, from = x - side * wide, to = from + wide;
+      const x = at(mark.approx), wide = 100 * (9 * markText(mark).length + 8) / axis, from = x - side * wide, to = from + wide;
       if (from < -0.01 || to > 100.01 || taken.some(other => from < other.to && other.from < to)) return [];
       taken.push({ from, to });
       return [{ mark, x, side }];
@@ -472,24 +475,25 @@ export function mount(outlet, context) {
       node.style.insetInlineStart = `${x}%`;
       return node;
     };
-    const labels = element("div", { class: "case-marks" }, ...moments.map(({ mark, x, side }) => put(element("span", { "data-side": String(side) }, quantityText(mark)), x)));
+    const labels = element("div", { class: "case-marks" }, ...moments.map(({ mark, x, side }) => put(element("span", { "data-side": String(side) }, markText(mark)), x)));
     const layer = (name, ...nodes) => {
       const node = element("div", { class: `case-over ${name}`, "aria-hidden": "true" }, ...nodes);
       node.style.gridRow = `${now ? 2 : 1} / ${lanes.length + 1}`;
       return node;
     };
-    const under = layer("case-under", ...segments.filter(item => item.quiet).map(item => place(element("i", { class: "case-quiet" }), item)), ...moments.map(({ x }) => put(element("i", { class: "case-tick" }), x)));
+    const under = layer("case-under", ...shorter.map(item => place(element("i", { class: "case-quiet" }), item)), ...moments.map(({ x }) => put(element("i", { class: "case-tick" }), x)));
     const over = layer("", ...(now ? [place(element("i", { class: "case-now" }), now)] : []));
     redraw(time, element("h2", {}, !tracks ? "Traffic lost over time" : intervals.length ? "Loss, health and work over time" : "Health and work over time"),
       element("div", { class: "case-tracks", ...(tracks ? { "data-lanes": "" } : {}) },
         ...(tracks ? [under] : []), ...lanes.flat(), ...(tracks ? [over] : []),
-        ...(tracks ? [element("span", { class: "case-lane" }, unit), labels] : [])),
+        ...(tracks ? [element("span", { class: "case-lane" }, long ? "time" : unit), labels] : [])),
       ...(tracks ? [element("ul", { class: "case-track-key" }, ...[...campaignKinds.filter(([kind]) => tracks.campaigns.some(({ bars }) => bars.some(bar => bar.kind === kind))), ...trackKinds.filter(([kind]) => kind === "failed" ? failed : kind !== "service" || tracks.groups.some(({ steps }) => steps.some(({ counts }) => counts.service)))].map(([kind, label]) =>
-        element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)))] : []),
+        element("li", {}, element("i", { class: "case-bar", "data-kind": kind }), label)),
+        ...(shorter.length ? [element("li", {}, element("i", { class: "case-quiet" }), "no loss, failure or work, drawn shorter")] : []))] : []),
       element("p", { class: "screen-note case-ends" },
-        element("span", {}, tracks ? "" : quantityText(segments[0].start)), element("span", {},
+        element("span", {}, tracks ? "" : markText(segments[0].start)), element("span", {},
           now && !tracks ? `${now.period}: ${quantityText(now.lost, "number", true)} of ${quantityText(now.offered, "number", true)} lost` : ""),
-        element("span", {}, tracks ? "" : `${quantityText(segments.at(-1).stop)} ${unit}`)),
+        element("span", {}, tracks ? "" : timeText(segments.at(-1).stop))),
       element("p", { class: "screen-note case-static" }, ...(still ? ["Static case ", element("a", { href: context.link("case", { ref: still.ref, axis: state.axis }) }, still.label), `: ${still.text}`] : [])), eventList);
   }
 

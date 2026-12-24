@@ -102,18 +102,25 @@ def _number(value: Fraction) -> str:
     return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
 
 
-def _time_text(amount: Fraction, unit: str) -> str:
+def _is_long(amount: Fraction, unit: str) -> bool:
+    """Whether a time is written in days, hours, minutes and seconds."""
+    return amount >= (600_000 if unit == "ms" else 600)
+
+
+def _time_text(
+    amount: Fraction, unit: str, number: Callable[[Fraction], str] = _number
+) -> str:
     """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
+    if not _is_long(amount, unit):
+        return f"{number(amount)} {unit}"
     seconds = amount / (1000 if unit == "ms" else 1)
-    if seconds < 600:
-        return f"{_number(amount)} {unit}"
     parts = []
     for name, size in (("d", 86400), ("h", 3600), ("min", 60)):
         count, seconds = divmod(seconds, size)
         if count:
             parts.append(f"{count} {name}")
     if seconds:
-        rest = _number(seconds)
+        rest = number(seconds)
         if rest.startswith("about "):
             parts.insert(0, "about")
         parts.append(f"{rest.removeprefix('about ')} s")

@@ -337,8 +337,12 @@ drains and waits of each group. `timeline_view` and `netlab inspect --timeline`
 have the tasks and the groups under `tasks` and `health`. The Case screen draws
 them under the lost traffic on one time axis. A plan has one line with the number
 of elements drained or down at once and what most of its tasks wait for. The line
-opens the lines of its elements. The axis shortens the time in which nothing is
-lost, unhealthy, drained or under work.
+opens the lines of its elements. A line names what waits, the limit that holds it
+and how much of the limit is used. For a gate it gives the loss, utilization or
+delay that the gate foresaw with the work. This is a forecast: the run itself may
+lose nothing. From ten minutes on, times are in days, hours, minutes and seconds.
+The axis draws a long stretch shorter, and hatches it, if nothing in it is lost,
+failed, unhealthy, drained or under work.
 
 ```python
 from netlab_model import read_model

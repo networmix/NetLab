@@ -211,20 +211,20 @@ def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
     )
     tracks = case["timeline"]["tracks"]
     assert [(item["period"], item["quiet"]) for item in tracks["segments"]] == [
-        ("[0, 6000) s", False),
-        ("[6000, 86400) s", True),
-        ("[86400, 87600) s", False),
-        ("[87600, 172800) s", True),
+        ("[0 s, 1 h 40 min)", False),
+        ("[1 h 40 min, 1 d)", True),
+        ("[1 d, 1 d 20 min)", False),
+        ("[1 d 20 min, 2 d)", True),
     ]
     assert [row["name"] for row in tracks["rows"]] == ["S[1]", "S[2]", "S[3]", "S[4]"]
     assert [(bar["kind"], bar["period"]) for bar in tracks["rows"][2]["bars"]] == [
-        ("unhealthy", "[1800, 5400) s"),
-        ("held", "[1860, 2400) s"),
-        ("drained", "[2400, 6000) s"),
-        ("wait", "[0, 2400) s"),
-        ("work", "[2400, 2700) s"),
-        ("down", "[2700, 3480) s"),
-        ("work", "[3480, 3600) s"),
+        ("unhealthy", "[30 min, 1 h 30 min)"),
+        ("held", "[31 min, 40 min)"),
+        ("drained", "[40 min, 1 h 40 min)"),
+        ("wait", "[0 s, 40 min)"),
+        ("work", "[40 min, 45 min)"),
+        ("down", "[45 min, 58 min)"),
+        ("work", "[58 min, 1 h)"),
     ]
     assert tracks["rows"][2]["bars"][0]["text"] == (
         "silent on S[3], unhealthy: min_passing 0 of 1"
@@ -233,16 +233,18 @@ def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
     (group,) = tracks["groups"]
     assert (group["name"], group["members"]) == ("os", 4)
     assert [(item["period"], item["text"]) for item in group["waits"]] == [
-        ("[0, 5400) s", "1 to 3 wait: max_unavailable nodes of spines"),
-        ("[5400, 86400) s", "1 wait: windows"),
+        (
+            "[0 s, 1 h 30 min)",
+            "1 to 3 wait: max_unavailable nodes of spines, 1 of 1 used",
+        ),
+        ("[1 h 30 min, 1 d)", "S[4] waits: windows"),
     ]
-    assert group["waits"][0]["label"] == "1 to 3 wait: spines"
     # S[2] is down from 1500 to 2280, and S[3] is unhealthy from 1800.
     steps = {
         item["period"]: {kind: n for kind, n in item["counts"].items() if n}
         for item in group["steps"]
     }
     assert steps["[0, 300) s"] == {"work": 1}
-    assert steps["[1500, 1800) s"] == {"down": 1}
-    assert steps["[1800, 2280) s"] == {"down": 1, "unhealthy": 1}
-    assert steps["[2400, 2700) s"] == {"work": 1, "unhealthy": 1, "drained": 1}
+    assert steps["[25 min, 30 min)"] == {"down": 1}
+    assert steps["[30 min, 38 min)"] == {"down": 1, "unhealthy": 1}
+    assert steps["[40 min, 45 min)"] == {"work": 1, "unhealthy": 1, "drained": 1}

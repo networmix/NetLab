@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from decimal import Context, Decimal
 from fractions import Fraction
 from itertools import pairwise
@@ -23,14 +23,20 @@ from ._view_work import (
     names_text,
     reading_text,
     reason_text,
-    subject_text,
     target_text,
     targets_text,
     value_key,
     value_text,
 )
 from .results import Quantity, TimeRun
-from .views import _number, _time_reason, _unit_text, json_value
+from .views import (
+    _is_long,
+    _number,
+    _time_reason,
+    _time_text,
+    _unit_text,
+    json_value,
+)
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -97,28 +103,25 @@ _BOUNDS = {
 }
 
 
-def _gate_details(
-    reason: Any, rate_unit: str, time_unit: str, decision: str, task: str = ""
-) -> list[str]:
-    if not isinstance(reason, Mapping) or reason.get("kind") != "gate":
-        return []
-    details = []
-    for check in _time_reason(reason, rate_unit, time_unit)["checks"]:
-        target = f" for {task}" if task else ""
-        lead = f"Maintenance gate {check['question']} {decision}{target}"
+def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
+    """What a gate foresaw with the work, which the run itself need not show."""
+    for check in _time_reason(reason, run.rate_unit, run.time_unit)["checks"]:
+        lead = f"gate {check['question']}"
         if check.get("message"):
-            details.append(f"{lead}. {check['message']}")
+            yield f"{lead} refused: {check['message']}"
+        at = instant_text(Quantity(Fraction(check["at"]["exact"]), run.time_unit))
         for witness in check.get("violations", ()):
-            observed, limit = witness["value"], witness["limit"]
-            unit = f" {_unit_text(observed['unit'])}" if observed["unit"] else ""
-            bound = _BOUNDS[witness["bound"]]
-            subject = witness.get("demands")
-            at = f" for {subject}" if subject else ""
-            details.append(
-                f"{lead}. Observed {bound}{at} {number_text(Fraction(observed['exact']))}{unit}, "
-                f"limit {number_text(Fraction(limit['exact']))}{unit}."
+            value, limit = (
+                number_text(Fraction(witness[name]["exact"]))
+                + (f" {_unit_text(unit)}" if (unit := witness[name]["unit"]) else "")
+                for name in ("value", "limit")
             )
-    return list(dict.fromkeys(details))
+            subject = f" for {name}" if (name := witness.get("demands")) else ""
+            case = f" in a case of {name}" if (name := witness.get("study")) else ""
+            yield (
+                f"{lead}, forecast {_BOUNDS[witness['bound']]}{subject} {value} "
+                f"at {at}{case}, limit {limit}"
+            )
 
 
 def phase_reader(model: Model) -> _Phase:
@@ -137,17 +140,23 @@ def phase_reader(model: Model) -> _Phase:
     return action
 
 
-def _reason_text(reason: Mapping[str, Any]) -> str:
-    return " ".join(filter(None, (reason_text(reason), reading_text(reason))))
+def _reason_text(reason: Mapping[str, Any], run: TimeRun) -> str:
+    """What a wait was for and how much of it was taken, or what a gate foresaw."""
+    if reason["kind"] == "gate":
+        first, *more = dict.fromkeys(_forecasts(reason, run)) or [reason_text(reason)]
+        return f"{first} and {len(more)} more" if more else first
+    reading = reading_text(reason)
+    form = {"limits": "{} used", "parallel": "limit {}"}.get(reason["kind"], "{}")
+    return reason_text(reason) + (f", {form.format(reading)}" if reading else "")
 
 
-def _work_text(event: Mapping[str, Any], action: _Phase) -> str:
+def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     kind = event["kind"]
     is_task = kind in _TASK_EVENTS
     member = event["element"]["task" if is_task else "group"]
     text = f"{(_TASK_EVENTS | _HEALTH_EVENTS)[kind]} for {member_text(member)}"
     if "reason" in event:
-        return f"{text}: {_reason_text(event['reason'])}"
+        return f"{text}: {_reason_text(event['reason'], run)}"
     if "set" in event:
         return f"{text}: {_set_text(event['set'])}"
     if "phase" in event:
@@ -190,10 +199,10 @@ def _notice_text(event: Mapping[str, Any]) -> str:
     return f"from {instant_text(cast(Quantity, start))} {until}"
 
 
-def _event_text(event: Mapping[str, Any], action: _Phase) -> str | None:
+def _event_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str | None:
     kind = event["kind"]
     if kind in _TASK_EVENTS or kind in _HEALTH_EVENTS:
-        return _work_text(event, action)
+        return _work_text(event, action, run)
     if kind in _CAMPAIGN_EVENTS:
         return _campaign_text(event)
     if kind in _FAILURE_EVENTS:
@@ -230,17 +239,28 @@ def number_text(value: Fraction, digits: int = 4) -> str:
     return f"{number:{'f' if -5 < number.adjusted() < 12 else 'e'}}"
 
 
-def instant_text(at: Quantity) -> str:
-    return f"{number_text(at.amount)} {at.unit}"
+def instant_text(at: Quantity, digits: int = 4) -> str:
+    """Write a time in days, hours and minutes if it is long, as a report does."""
+    return _time_text(at.amount, str(at.unit), lambda rest: number_text(rest, digits))
 
 
 def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
     """Write the bounds of an interval, with the digits that tell them apart."""
-    digits, first, last = 4, number_text(start), number_text(stop)
-    while first == last and start != stop:
+    long = _is_long(stop, unit)
+
+    def text(at: Fraction, digits: int) -> str:
+        return (
+            instant_text(Quantity(at, unit), digits)
+            if long
+            else number_text(at, digits)
+        )
+
+    digits = 4
+    while (first := text(start, digits)) == (last := text(stop, digits)):
+        if start == stop:
+            break
         digits += 1
-        first, last = number_text(start, digits), number_text(stop, digits)
-    return f"[{first}, {last}) {unit}"
+    return f"[{first}, {last})" + ("" if long else f" {unit}")
 
 
 def _bar(
@@ -257,21 +277,21 @@ def _bar(
     )
 
 
-def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
+def _task_bars(task: TaskWork, action: _Phase, run: TimeRun) -> list[Object]:
     member = member_text((task.plan, task.kind, task.target))
-    bars = [
-        _bar(
-            "wait",
-            wait.interval,
-            f"{member} waits: {_reason_text(wait.reason)}",
-            reason=(
-                wait.reason["kind"],
-                reason_text(wait.reason),
-                subject_text(wait.reason),
-            ),
+    bars = []
+    for wait in task.waits:
+        full = _reason_text(wait.reason, run)
+        bars.append(
+            _bar(
+                "wait",
+                wait.interval,
+                f"{member} waits: {full}",
+                label=full,
+                member=target_text(task.target),
+                reason=(wait.reason["kind"], reason_text(wait.reason), full),
+            )
         )
-        for wait in task.waits
-    ]
     for span in task.phases:
         text = action("maintenance", task.plan, span.phase)
         sets = "".join(
@@ -289,7 +309,7 @@ def _task_bars(task: TaskWork, action: _Phase) -> list[Object]:
     return bars
 
 
-def _group_bars(group: GroupHealth, action: _Phase) -> list[Object]:
+def _group_bars(group: GroupHealth, action: _Phase, run: TimeRun) -> list[Object]:
     name = member_text((group.policy, group.kind, group.target))
     return [
         *(
@@ -302,7 +322,9 @@ def _group_bars(group: GroupHealth, action: _Phase) -> list[Object]:
             for span in group.unhealthy
         ),
         *(
-            _bar("held", wait.interval, f"{name} waits: {_reason_text(wait.reason)}")
+            _bar(
+                "held", wait.interval, f"{name} waits: {_reason_text(wait.reason, run)}"
+            )
             for wait in group.waits
         ),
         *(
@@ -368,13 +390,24 @@ def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]
                     )
                 )
     for wait in waits:
-        counts, reasons = wait.pop("counts"), sorted(wait.pop("reasons"))
+        counts, reasons = wait.pop("counts"), wait.pop("reasons")
         low, high = min(counts), max(counts)
-        many = str(high) if low == high else f"{low} to {high}"
-        more = f" and {len(reasons) - 1} more" if reasons[1:] else ""
-        _, text, subject = reasons[0]
-        wait["label"] = f"{many} wait: {subject}{more}"
-        wait["text"] = f"{many} wait: {text}{more}"
+        who = str(high) if low == high else f"{low} to {high}"
+        if high == 1:
+            names = {
+                bar["member"]
+                for bar in bars
+                if bar["kind"] == "wait"
+                and bar["reason"][0] == wait["reason"]
+                and _bounds(bar)[0] < wait["stop"]
+                and wait["start"] < _bounds(bar)[1]
+            }
+            who = names.pop() if len(names) == 1 else "1"
+        # Several readings of one limit are one reason. A single reading is told.
+        limits = sorted({limit for _, limit, _ in reasons})
+        what = next(iter(reasons))[2] if len(reasons) == 1 else limits[0]
+        more = f" and {len(limits) - 1} more" if limits[1:] else ""
+        wait["text"] = f"{who} wait{'s'[: high == 1]}: {what}{more}"
     for item in (*steps, *waits):
         start, stop = item["start"], item["stop"]
         item["period"] = _period_text(start, stop, unit)
@@ -530,7 +563,7 @@ def time_tracks(
     health: dict[tuple[str, str], list[Object]] = {}
     policies: dict[tuple[str, str], str] = {}
     for group in run.health or ():
-        if bars := _group_bars(group, action):
+        if bars := _group_bars(group, action, run):
             key = group.kind, member_key(group.target)
             health.setdefault(key, []).extend(bars)
             policies.setdefault(key, group.policy)
@@ -538,7 +571,7 @@ def time_tracks(
     rows: dict[tuple[str, str, str], list[Object]] = {}
     worked = set()
     for task in run.tasks or ():
-        if bars := _task_bars(task, action):
+        if bars := _task_bars(task, action, run):
             key = task.kind, member_key(task.target)
             rows[task.plan, key[0], key[1]] = [*health.get(key, ()), *bars]
             worked.add(key)
@@ -615,7 +648,10 @@ def time_tracks(
 
 def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str]]:
     """Project dated events and the run-level explanations from recorded facts."""
-    details = _gate_details(run.reason, run.rate_unit, run.time_unit, "refused")
+    details = []
+    if isinstance(run.reason, Mapping) and run.reason.get("kind") == "gate":
+        found = dict.fromkeys(_forecasts(run.reason, run))
+        details += [f"Maintenance stopped: {text}" for text in found]
     if (dispute := dispute_text(run)) is not None:
         details.append(dispute)
     events = []
@@ -629,18 +665,9 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
             names = stepped.pop(event["instant"], None)
             text = names and f"Next step of demand {names_text(names)}"
         else:
-            text = _event_text(event, action)
+            text = _event_text(event, action, run)
         if text is None:
             continue
-        if event["kind"] == "task_wait":
-            gate = _gate_details(
-                event.get("reason"),
-                run.rate_unit,
-                run.time_unit,
-                "held",
-                member_text(event["element"]["task"]),
-            )
-            details.extend(gate)
         events.append(
             dict(kind=event["kind"], instant=json_value(event["instant"]), text=text)
         )
@@ -652,7 +679,8 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
         start, stop = run.covered
         status = run.status.replace("_", " ")
         details.append(
-            f"Incomplete window. Covered [{number_text(start.amount)}, {number_text(stop.amount)}) "
-            f"{run.time_unit} of {instant_text(run.horizon)} ({status})."
+            "Incomplete window. Covered "
+            f"{_period_text(start.amount, stop.amount, run.time_unit)} "
+            f"of {instant_text(run.horizon)} ({status})."
         )
     return events, list(dict.fromkeys(details))

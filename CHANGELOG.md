@@ -120,7 +120,13 @@
 ### Changed
 
 - **Long times in text**. A time of ten minutes or more reads `3 d 1 h 30 min` and
-  not `264600 s`. `--json` keeps numbers in the unit of the model.
+  not `264600 s`, also on the Case screen and its time axis. `--json` keeps numbers in
+  the unit of the model.
+- **What work waits for on the Case screen**. The axis names what waits, the limit
+  that holds it and how much of it is used. The loss that a gate foresaw is called a
+  forecast and stands with the wait. It stood under the heading as an observed loss,
+  even of a run that lost nothing. A stretch of the axis that is drawn shorter is
+  explained in the key, and one drawn to scale is no longer hatched.
 - **Name of the stability reading**. Tables call `time_metrics.largest_convergence`
   `latest start of stable forwarding`. With work in the run it is usually the end of
   the last task and says nothing about how fast routes converge.

@@ -4,6 +4,7 @@ import { createTransport } from "../../netlab_ui/static/app.js";
 import { mount } from "../../netlab_ui/static/case.js";
 import { openScreens } from "../../netlab_ui/static/screens.js";
 import { writeLink } from "../../netlab_ui/static/link.js";
+import { timeText } from "../../netlab_ui/static/quantity.js";
 import { settle } from "./client_page.mjs";
 
 const at = seconds => ({ exact: `${seconds}/1`, approx: seconds, unit: "s" });
@@ -53,6 +54,46 @@ async function draw(t, timeline) {
     failed: page.querySelectorAll(".case-bar").filter(node => node.dataset.kind === "failed").map(node => node.getAttribute("title")),
   };
 }
+
+// The same times as in test_a_long_interval_is_written_in_days_hours_and_minutes, in the words of a report.
+test("a time of ten minutes or more is in days, hours, minutes and seconds", () => {
+  const text = (above, below, unit = "s") => timeText({ exact: `${above}/${below}`, approx: above / below, unit });
+  assert.equal(text(599, 1), "599 s");
+  assert.equal(text(600, 1), "10 min");
+  assert.equal(text(270000, 1), "3 d 3 h");
+  assert.equal(text(2700003, 10), "3 d 3 h 0.3 s");
+  assert.equal(text(5400250, 1, "ms"), "1 h 30 min 0.25 s");
+  assert.equal(text(10801, 3), "1 h 0.3333 s");
+});
+
+test("the numbers of a long axis have their units", async t => {
+  const hour = 3600, scaled = item => ({ ...item, start: at(item.start.approx * hour), stop: at(item.stop.approx * hour) });
+  await draw(t, { tracks: { ...plan, failures: null, segments: plan.segments.map(scaled),
+    groups: plan.groups.map(group => ({ ...group, steps: group.steps.map(scaled) })) } });
+  const marks = page.querySelector(".case-marks").children.map(node => node.textContent);
+  // The page of this test has no width, so no number is left out for another.
+  assert.deepEqual([...new Set(marks)], ["0 s", "7 h", "4 h"]);
+  assert.equal(page.querySelectorAll(".case-lane").at(-1).textContent, "time");
+});
+
+test("only a stretch that is drawn shorter is hatched, and the key says so", async t => {
+  const hatched = () => page.querySelectorAll(".case-quiet").map(node => node.parentNode.textContent);
+  // 7 s of work and 9 s without a change: these are drawn as 7 / 20 of a second.
+  await draw(t, { tracks: { ...plan, failures: null } });
+  assert.deepEqual(hatched(), ["", "no loss, failure or work, drawn shorter"]);
+  // 0.3 s are shorter than that and stay to scale.
+  await draw(t, { tracks: { ...plan, failures: null, segments: [plan.segments[0], { ...span(7, 7.3), quiet: true }] } });
+  assert.deepEqual(hatched(), []);
+});
+
+test("a wait says on the axis who waits and for what", async t => {
+  const reason = "max_unavailable nodes of pair, 1 of 1 used";
+  const waits = [{ ...span(0, 4), text: `R2 waits: ${reason}` }];
+  const rows = [{ name: "R2", group: "install", bars: [{ ...span(0, 4), kind: "wait", text: `install on R2 waits: ${reason}`, label: reason }] }];
+  await draw(t, { tracks: { ...plan, failures: null, groups: [{ ...plan.groups[0], waits }], rows } });
+  const shown = page.querySelectorAll(".case-bar").filter(node => node.dataset.kind === "wait" && node.children.length);
+  assert.deepEqual(shown.map(node => node.textContent), [`R2 waits: ${reason}`, reason]);
+});
 
 test("the title names the loss only if the axis shows it", async t => {
   const without = await draw(t, { tracks: { ...plan, failures: null } });
