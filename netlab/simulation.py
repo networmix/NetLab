@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import replace
+from importlib.metadata import PackageNotFoundError, distribution
 from time import perf_counter
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -154,6 +156,37 @@ def _make_controller(
     return controller
 
 
+def _release(version: str) -> tuple[int, ...]:
+    """The numbers of a version. A build made before a release counts as the release."""
+    found = re.match(r"\d+(\.\d+)*", version)
+    assert found is not None, version
+    numbers = [int(number) for number in found[0].split(".")]
+    while numbers and not numbers[-1]:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def _sim_mismatch() -> tuple[str, str] | None:
+    """The versions of NetLab-Sim that NetLab needs and the installed one, if it is not one of them.
+
+    NetLab-Sim is optional, so pip keeps an earlier one when it updates NetLab
+    alone, and `pip check` does not report it. The bounds are those of the `sim`
+    extra in the metadata of the installed NetLab.
+    """
+    try:
+        requirements = distribution("netlab").requires or ()
+        installed = distribution("netlab-sim").version
+    except PackageNotFoundError:
+        # An absent Sim is refused at its import. A bare source tree has no bounds.
+        return None
+    (needed,) = (entry for entry in requirements if entry.startswith("netlab-sim"))
+    bounds = dict(re.findall(r"(>=|<)([\d.]+)", needed))
+    low, high = bounds[">="], bounds["<"]
+    if _release(low) <= _release(installed) < _release(high):
+        return None
+    return f">={low},<{high}", installed
+
+
 def run(
     model: Model,
     *,
@@ -275,19 +308,33 @@ def _run_questions(
             (row for row, kind in selected_types if kind == "loss_over_time"), None
         )
         if first_time is not None:
+            name = model.questions.addresses[first_time]
+            place = model.place(int(kinds.place[first_time]))
+            if mismatch := _sim_mismatch():
+                needed, installed = mismatch
+                raise Refused(
+                    (
+                        Refusal(
+                            "sim-version",
+                            f"Question {name!r} requires NetLab-Sim {needed}, and "
+                            f"{installed} is installed. Run `pip install 'netlab[sim]'`",
+                            places=(place,),
+                            elements=(name,),
+                        ),
+                    )
+                )
             try:
                 from netlab_sim.frontend import Outputs as SimOutputs
                 from netlab_sim.frontend import run as run_time
             except ModuleNotFoundError as error:
                 if error.name != "netlab_sim":
                     raise
-                name = model.questions.addresses[first_time]
                 raise Refused(
                     (
                         Refusal(
                             "missing-sim",
                             f"Question {name!r} requires NetLab-Sim. Run `pip install 'netlab[sim]'`",
-                            places=(model.place(int(kinds.place[first_time])),),
+                            places=(place,),
                             elements=(name,),
                         ),
                     )

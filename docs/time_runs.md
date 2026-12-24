@@ -3,8 +3,10 @@
 NetLab sends `loss_over_time` questions to NetLab-Sim and static questions to
 NetGraph. [Install](../README.md#install) `'netlab[sim]'` to run time
 questions. Saved time evidence opens with the base installation.
-Without NetLab-Sim, selecting a time question gives a refusal before any
-question runs, with the source location and the install command.
+Without NetLab-Sim, or with a version that this NetLab does not take, selecting
+a time question gives a refusal before any question runs, with the source
+location and the install command. `pip install -U netlab` alone does not update
+NetLab-Sim.
 You can still select static questions from the same model.
 
 Run the [outage example](../tests/data/models/timed_outage.yaml) from the

@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from copy import deepcopy
 from dataclasses import asdict, replace
 from fractions import Fraction
@@ -207,6 +208,62 @@ def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
         line,
         ["questions", "timed", "type"],
     )
+
+
+def _install(directory, name, version, *requires):
+    info = directory / f"{name}-{version}.dist-info"
+    info.mkdir()
+    lines = ["Metadata-Version: 2.4", f"Name: {name}", f"Version: {version}"]
+    lines += [f"Requires-Dist: {requirement}" for requirement in requires]
+    (info / "METADATA").write_text("\n".join(lines) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        ("0.6.9", False),
+        ("0.7.1", False),
+        ("0.7.2", True),
+        ("0.7.2.dev3", True),  # A build made before the release it leads to.
+        ("0.7.10", True),
+        ("0.8", False),
+        ("0.8.0", False),
+        ("0.10.0", False),
+    ],
+)
+def test_a_time_question_checks_the_version_of_sim(
+    monkeypatch, tmp_path, sim, version, accepted
+):
+    needed = 'netlab-sim[model]<0.8,>=0.7.2; extra == "sim"'
+    _install(tmp_path, "netlab", "0.99.0", "numpy>=1.24", needed)
+    _install(tmp_path, "netlab_sim", version)
+    monkeypatch.syspath_prepend(tmp_path)
+    model = nm.read_model(Path(__file__).parent / "data/models/timed_outage.yaml")
+    assert run(model, names="static", workers=1).status == "completed"
+    if not accepted:
+        # An old Sim can fail while it is imported, before it says anything.
+        monkeypatch.setitem(sys.modules, "netlab_sim.frontend", None)
+    record = run(model, names="timed", workers=1)
+    if accepted:
+        assert record["timed"].status == "answered"
+        return
+    assert record.status == "refused"
+    (issue,) = record.issues
+    assert (issue["rule"], issue["elements"]) == ("sim-version", ["timed"])
+    assert issue["message"] == (
+        "Question 'timed' requires NetLab-Sim >=0.7.2,<0.8, and "
+        f"{version} is installed. Run `pip install 'netlab[sim]'`"
+    )
+    (place,) = issue["places"]
+    assert place["key_path"] == ["questions", "timed", "type"]
+
+
+def test_the_bounds_of_sim_have_the_form_that_a_run_reads():
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())[
+        "project"
+    ]
+    (needed,) = project["optional-dependencies"]["sim"]
+    assert re.fullmatch(r"netlab-sim\[model\]>=\d+(\.\d+)*,<\d+(\.\d+)*", needed)
 
 
 def test_refused_time_question_does_not_discard_static_or_time_answers(two_nodes, sim):
