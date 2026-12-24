@@ -312,7 +312,15 @@ def test_case_sentence_rounds_without_changing_loss_amounts():
     }
     statement, _, _ = _static_losses(
         {"q": "1/32", "rate_unit": "Gb/s"},
-        [{"demands": [healthy]}, {"demands": [affected]}],
+        [
+            {"down": {}, "drop": {}, "circuits": [], "demands": [healthy]},
+            {
+                "down": {"links": ["l"]},
+                "drop": {},
+                "circuits": [],
+                "demands": [affected],
+            },
+        ],
         1,
         None,
     )
