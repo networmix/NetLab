@@ -326,7 +326,7 @@ class FailureGroups:
                 length = model.physical.value("length", row)
                 if length is not None:
                     value = Fraction(model_number(cast(Any, length)))
-                    if getattr(model.units.length, "value", "km") == "m":
+                    if model.units.effective_length == "m":
                         value /= 1000
                     member["length_km"] = str(value)
                 member["direct"] = False

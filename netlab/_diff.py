@@ -95,12 +95,13 @@ def _plans(folder: Path, paths: list[Path], parent: tuple[int, int]) -> Object:
     return expected
 
 
-def _equipment(run: Run, unit: str, costs: Object | None) -> Object:
+def _equipment(run: Run, costs: Object | None) -> Object:
+    from netlab_model import FailureEffects, installed_equipment
+
     result: Object = {}
     if run.model is None:
         return result
-    from netlab_model import FailureEffects, installed_equipment
-
+    unit = run.model.units.effective_rate
     inventory: dict[str, Fraction] = defaultdict(Fraction)
     for installed in installed_equipment(run.model):
         name = run.model.components.addresses[installed.component]
@@ -179,8 +180,7 @@ def _read_row(
     document = json.loads(model["document"]) if model else {}
     costs = summarize_cost(run)
     projected = answers(run, summary, report.get("bw_levels", ()), costs)
-    rate_unit = document.get("units", {}).get("rate", "Gb/s")
-    equipment = _equipment(run, rate_unit, costs)
+    equipment = _equipment(run, costs)
     warnings = []
     if not model:
         warnings.append("Effective model unavailable.")
@@ -229,7 +229,7 @@ def _read_row(
         source_digest=_digest(document) if source_complete else None,
         view=model and model["view_digest"],
         equipment=equipment,
-        rate_unit=rate_unit,
+        rate_unit=run.model.units.effective_rate if run.model is not None else None,
         packages=packages,
         files=files,
         warnings=warnings,

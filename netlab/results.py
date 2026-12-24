@@ -2232,14 +2232,9 @@ def _from_record(
     outcomes = {}
     limits = record.get("provenance", {}).get("loads", {}).get("questions", {})
     if model is not None and record["questions"]:
-        from netlab_model import LoadSizeLimit, RequestUnits, Stated
+        from netlab_model import LoadSizeLimit
 
-        stated_time = model.units.time
-        time_unit = (
-            cast(str, stated_time.value)
-            if isinstance(stated_time, Stated)
-            else RequestUnits().time
-        )
+        time_unit = model.units.effective_time
         column = model.questions.column("type")
         rows = {name: index for index, name in enumerate(model.questions.addresses)}
         for item in record["questions"]:

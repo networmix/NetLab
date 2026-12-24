@@ -280,7 +280,7 @@ class Geography:
     def _read_elements(self) -> None:
         physical, places = self._physical, self._attributes.places
         units = cast("_WireTable", self._base.wires).model.units
-        self._unit_km = 0.001 if getattr(units.length, "value", "km") == "m" else 1.0
+        self._unit_km = 0.001 if units.effective_length == "m" else 1.0
         elements = [at for at, item in physical.items() if item.ends is not None]
         stated = self._stated_lengths(elements)
         delayed = self._delayed(elements)

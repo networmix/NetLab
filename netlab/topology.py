@@ -326,7 +326,7 @@ def _length(column: NumericColumn, row: int, unit: str) -> Quantity:
 def _physical(
     model: Model, nodes_by_site: Mapping[str, list[str]]
 ) -> dict[str, Physical]:
-    from netlab_model import State, Stated
+    from netlab_model import State
 
     stated = State.STATED
     table = model.physical
@@ -346,8 +346,7 @@ def _physical(
             )
     length = cast("NumericColumn", table.effective("length").value)
     measured = (length.state == stated).tolist()
-    stated_unit = model.units.length
-    unit = str(stated_unit.value) if isinstance(stated_unit, Stated) else "km"
+    unit = model.units.effective_length
     holder_column = cast("ReferenceColumn", table.column("holder"))
     holders: list[str | None] = [None] * len(addresses)
     for row in (holder_column.state == stated).nonzero()[0].tolist():

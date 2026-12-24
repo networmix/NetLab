@@ -147,10 +147,8 @@ def _pool_facts(model: Model, law: list[_Mode]) -> tuple[list[_Pool], str]:
 
     A length-weighted pool measures its members' lengths in that unit.
     """
-    from netlab_model import Refused, Stated, failure_pool
+    from netlab_model import failure_pool
 
-    length_unit = model.units.length
-    unit = str(length_unit.value) if isinstance(length_unit, Stated) else "km"
     tables = model.tables()
     facts = []
     for mode in law:
@@ -160,15 +158,7 @@ def _pool_facts(model: Model, law: list[_Mode]) -> tuple[list[_Pool], str]:
             for key, value in mode.failure.items()
             if key not in ("any", "weight_by")
         }
-        try:
-            pool = failure_pool(model, selection).rows
-        except Refused as error:
-            # Only a set that finds nothing is an empty pool; an unknown
-            # address, an invalid selector or any other refusal is an error.
-            if [issue.rule for issue in error.refusals] != ["selection-finds-nothing"]:
-                raise
-            facts.append(_Pool(0, Fraction(0)))
-            continue
+        pool = failure_pool(model, selection, allow_empty=True).rows
         measure = Fraction(len(pool))
         lengths = []
         if mode.length_weighted:
@@ -188,7 +178,7 @@ def _pool_facts(model: Model, law: list[_Mode]) -> tuple[list[_Pool], str]:
             weights = lengths if mode.length_weighted else [Fraction(1)] * len(pool)
             members = tuple(zip(identities, weights, strict=True))
         facts.append(_Pool(len(pool), measure, members))
-    return facts, unit
+    return facts, model.units.effective_length
 
 
 def _check_common(

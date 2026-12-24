@@ -545,16 +545,7 @@ def _check_loads(
         )
     if rosters is None:
         return
-    selected = [
-        {
-            "scope": {"kind": roster.scope[0], "address": roster.scope[1]},
-            "directions": [
-                {"link": key.link, "from": key.from_, "to": key.to}
-                for key in roster.directions
-            ],
-        }
-        for roster in rosters
-    ]
+    selected = [roster.record() for roster in rosters]
     if any(study["scopes"] != selected for study in studies):
         raise _invalid(
             question,
