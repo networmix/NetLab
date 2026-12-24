@@ -291,7 +291,11 @@ def case_loads(
             ],
         }
     if answer["result"]["kind"] not in {"placement", "max_scale"}:
-        return {"source": "unavailable", "reason": "case-has-no-placement"}
+        return {
+            "source": "unavailable",
+            "reason": "case-has-no-placement",
+            "message": "Link loads are unavailable because this case has no computed placement.",
+        }
     if not replay:
         return {
             "source": "unavailable",

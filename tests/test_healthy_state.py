@@ -1,6 +1,8 @@
 """The healthy case is the network with nothing down, whatever its case lists as causes."""
 
+import csv
 from fractions import Fraction
+from io import StringIO
 
 import netlab_model as nm
 import pytest
@@ -277,6 +279,32 @@ def test_replay_loss_is_measured_but_its_split_is_inapplicable(replayed):
             assert entry[key]["status"] == "inapplicable"
     assert row["lost"]["exact"] == "10/1"
     assert row["path"]["status"] == "inapplicable"
+
+
+def test_replay_names_the_missing_placement_in_case(replayed):
+    study = ScreenStudy.from_runs([replayed])
+    (row,) = table_view(study, selection={"question": "plan"})["rows"]
+    screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
+    assert screen["loads"]["reason"] == "case-has-no-placement"
+    assert (
+        screen["loads"]["message"]
+        == "Link loads are unavailable because this case has no computed placement."
+    )
+
+
+@pytest.mark.parametrize("group_by", [[], ["kind"]])
+def test_replay_retains_the_rate_unit_of_no_path(replayed, group_by):
+    study = ScreenStudy.from_runs([replayed])
+    selection = {"question": "plan"}
+    page = table_view(study, selection=selection, group_by=group_by)
+    column = next(item for item in page["columns"] if item["key"] == "path")
+    assert column["unit"] == "Gb/s"
+    header, row = csv.reader(
+        StringIO(
+            table_view(study, selection=selection, group_by=group_by, format="csv")
+        )
+    )
+    assert row[header.index("path (Gb/s)")] == ""
 
 
 def test_the_screens_keep_the_merged_case_healthy(merged):

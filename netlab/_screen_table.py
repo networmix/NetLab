@@ -51,6 +51,15 @@ _SUMMARY_LABELS = {
 }
 
 
+def _units_in(rows: Sequence[Object], key: str) -> set[Unit]:
+    return {
+        reading.unit
+        for row in rows
+        if isinstance(reading := row.get(key), Reading)
+        and (reading.value is not None or reading.unit is not None)
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Column:
     key: str
@@ -62,17 +71,12 @@ class Column:
     groupable: bool = True
 
     def view(self, rows: Sequence[Object]) -> Object:
-        units = {
-            _key(value.unit): value.unit
-            for row in rows
-            if isinstance(value := row.get(self.key), Reading)
-            and value.value is not None
-        }
+        units = _units_in(rows, self.key)
         return dict(
             key=self.key,
             label=self.label,
             kind=self.kind,
-            unit=next(iter(units.values())) if len(units) == 1 else None,
+            unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
             summary_label=None
             if self.aggregate is None
@@ -712,7 +716,10 @@ def _summary(
             and (amount := reading.value) is not None
         ]
         if not readings:
-            output[column.key] = Reading(None)
+            units = _units_in(rows, column.key)
+            output[column.key] = Reading(
+                None, next(iter(units)) if len(units) == 1 else None
+            )
             continue
         units = {unit for unit, _, _ in readings}
         if len(units) != 1:
@@ -945,18 +952,10 @@ def _csv(
     file = StringIO(newline="")
     writer = csv.writer(file)
 
-    def units_in(entries: list[Object], key: str) -> set[Unit]:
-        return {
-            reading.unit
-            for row in entries
-            if isinstance(reading := row.get(key), Reading)
-            and reading.value is not None
-        }
-
     headings = []
     for column in columns:
         source_key = (value_key or column.key) if column.pivot else column.key
-        units = units_in(rows, column.key) or units_in(source_rows, source_key)
+        units = _units_in(rows, column.key) or _units_in(source_rows, source_key)
         unit = next(iter(units)) if len(units) == 1 else None
         suffix = (
             " (mixed units)"

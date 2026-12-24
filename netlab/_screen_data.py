@@ -233,7 +233,7 @@ def _static(
             "delivered_rate": Reading(
                 delivered * Fraction(answer["q"]), answer["rate_unit"]
             ),
-            "path": Reading(None, reason="replay-loss")
+            "path": Reading(None, answer["rate_unit"], reason="replay-loss")
             if answer["result"]["kind"] == "replay"
             else Reading(
                 sum(row["lost_path_units"] for row in case["demands"])
