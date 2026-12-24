@@ -33,6 +33,11 @@
   and the code stay the same, the next question reads the summary. The recorded
   link loads are kept too.
 - **`netlab screens --jobs N`** reads up to `N` records at once.
+- **Opening cases in the workspace**. The workspace keeps the two run records
+  used last, so a return to the previous one does not read it again. When a
+  failure or a variant is chosen in Study, the workspace starts to read the
+  record of its worst case before the click. This can take about 2 GB of memory
+  on large records.
 
 ### Fixed
 
