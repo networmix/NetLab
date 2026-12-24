@@ -2,12 +2,13 @@
 
 import json
 import os
+import random
 from copy import deepcopy
 from fractions import Fraction
 
 import pytest
 
-from netlab import diff
+from netlab import _diff_answers, diff
 from netlab.cli import main
 
 
@@ -558,3 +559,242 @@ def test_initial_failure_sources_use_the_shared_inventory(tmp_path, source):
     answer = answers["timed" if source == "initial" else "placed"]
     assert "failure" in (answer["reason"] or "")
     assert all(v["delta"] is None for v in answer["metrics"].values())
+
+
+def _reason(tmp_path, before, after, question="placed"):
+    """Why the answers cannot be subtracted. Then no metric has a delta."""
+    answer = _compare(tmp_path, before, after)[2][question]
+    deltas = [value["delta"] for value in answer["metrics"].values()]
+    assert deltas and all((d is None) == bool(answer["reason"]) for d in deltas)
+    return answer["reason"]
+
+
+def _spreading(source, group, picks=None, expand=False):
+    """A model whose only failure picks these elements beside a domain."""
+    model = _model() if source == "failures" else _timed_model()
+    model["domains"]["group"] = group
+    picks = picks or {"domains": "group"}
+    if source == "outages":
+        model["failures"] = {"cut": picks}
+        outage = {"failures": "cut", "start": 1, "end": 3}
+        model["questions"]["timed"]["outages"] = [outage]
+        return model, "timed"
+    modes = [{"weight": 1, "failures": [picks]}]
+    model["failures"] = {"cut": {"modes": modes, "expand_groups": expand}}
+    if source == "failures":
+        del model["questions"]["most"]
+        return model, "placed"
+    model["questions"]["timed"]["failures"] = "cut"
+    return model, "timed"
+
+
+FACET = {"failure": {}}
+SPREADS = {
+    "a picked domain gains a line": (
+        {"links": ["ab"]},
+        {"links": ["ab", "cd"]},
+        {},
+    ),
+    "an inner domain gains a line": (
+        {"domains": {"inner": {"links": ["ab"]}}},
+        {"domains": {"inner": {"links": ["ab", "cd"]}}},
+        {},
+    ),
+    "an expanded domain gains a line": (
+        {"links": ["ab"], **FACET},
+        {"links": ["ab", "cd"], **FACET},
+        {"picks": {"links": "ab"}, "expand": True},
+    ),
+    "a line moves to an inner domain": (
+        {"links": ["ab", "cd"], "domains": {"inner": {"links": ["ab"]}}, **FACET},
+        {"links": ["cd"], "domains": {"inner": {"links": ["ab"]}}, **FACET},
+        {"picks": {"links": "ab"}, "expand": True},
+    ),
+    "a domain stops failing": (
+        {"links": ["ab", "cd"], **FACET},
+        {"links": ["ab", "cd"]},
+        {"picks": {"links": "ab"}, "expand": True},
+    ),
+}
+
+
+@pytest.mark.parametrize("source", ["failures", "timed", "outages"])
+@pytest.mark.parametrize("name", SPREADS)
+def test_another_spread_on_shared_equipment_is_not_subtracted(tmp_path, name, source):
+    before, after, law = SPREADS[name]
+    if source == "outages" and law:
+        pytest.skip("an outage does not expand groups")
+    (a, question), (b, _) = (
+        _spreading(source, group, **law) for group in (before, after)
+    )
+    reason = _reason(tmp_path, a, b, question)
+    assert reason and "other elements fail together" in reason
+
+
+def _chained(source, segment, carriers=("s1",)):
+    model = _model() if source == "failures" else _timed_model()
+    model["physical"] = {
+        "west": {},
+        "east": {},
+        "road": {"ends": ["west", "east"], "physical": dict.fromkeys(carriers, {})},
+        "rail": {"ends": ["west", "east"]},
+        "duct": {"segments": [segment]},
+    }
+    model["network"]["nodes"]["a"]["location"] = "west"
+    model["network"]["nodes"]["b"]["location"] = "east"
+    model["network"]["links"]["ab"]["via"] = "duct"
+    model["failures"] = {"cut": {"physical": "road/s1"}}
+    if source == "failures":
+        return model, "placed"
+    question = model["questions"]["timed"]
+    if source == "outages":
+        question["outages"] = [{"failures": "cut", "start": 1, "end": 3}]
+    else:
+        question.update(random_failures={"physical": "road/s1"}, iterations=5, seed=2)
+        times = {"time_to_failure": {"mean": 3}, "time_to_repair": {"mean": 2}}
+        for name in carriers:
+            model["physical"]["road"]["physical"][name] = times
+    return model, "timed"
+
+
+@pytest.mark.parametrize("source", ["failures", "outages", "random_failures"])
+@pytest.mark.parametrize("change", ["segment", "carrier"])
+def test_another_spread_over_carriers_is_not_subtracted(tmp_path, source, change):
+    a, question = _chained(source, "road")
+    b, _ = (
+        _chained(source, "rail")
+        if change == "segment"
+        else _chained(source, "road", ["s1", "s2"])
+    )
+    reason = _reason(tmp_path, a, b, question)
+    assert reason and "other elements fail together" in reason
+
+
+def test_a_new_carrier_changes_what_two_others_fail_together(tmp_path):
+    # Both carriers fail. The road falls with them, unless it holds a third one.
+    a, b = (
+        _chained("failures", "road", held)[0]
+        for held in (["s1", "s2"], "s1 s2 s3".split())
+    )
+    for model in (a, b):
+        model["failures"]["cut"] = {"physical": ["road/s1", "road/s2"], "any": "all"}
+    reason = _reason(tmp_path, a, b)
+    assert reason and "other elements fail together" in reason
+
+
+@pytest.mark.parametrize("group", ["picked", "expanded"])
+def test_a_new_line_in_a_domain_of_all_lines_is_comparable(tmp_path, group):
+    law = {"picks": {"links": "ab"}, "expand": True} if group == "expanded" else {}
+    a, _ = _spreading("failures", {"links": "**", **FACET}, **law)
+    b = deepcopy(a)
+    b["network"]["links"]["new"] = {"ends": ["a", "b"], "capacity": 10}
+    assert _reason(tmp_path, a, b) is None
+
+
+NAMED = {
+    "any": ({"any": 1}, {"any": 2}),
+    "probability": ({"probability": 0.1}, {"probability": 0.5}),
+    "weight_by": (
+        {"any": 1, "weight_by": "attrs.near"},
+        {"any": 1, "weight_by": "attrs.far"},
+    ),
+    "effect": ({"any": 1}, {"any": 1, "effect": "drop"}),
+}
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("field", NAMED)
+def test_a_set_that_a_mode_names_is_in_the_law(tmp_path, field, grouped):
+    models = []
+    for settings in NAMED[field]:
+        model = _model()
+        for name, far in (("ab", 3), ("cd", 1)):
+            model["network"]["links"][name].update({"attrs.near": 1, "attrs.far": far})
+        model["failures"] = {
+            "one": {"links": "/**", **settings},
+            "cut": {"modes": [{"weight": 1, "failures": ["one"]}]},
+        }
+        if grouped:
+            model["failures"] = {"west": {"failures": model["failures"]}}
+            model["questions"]["placed"]["failures"] = "west/cut"
+        models.append(model)
+    assert _reason(tmp_path, *models) == "different failure laws"
+
+
+def _random_physical(rng):
+    """Carriers in two conduits, chains over them, and a domain with some of them."""
+    held = {
+        name: {"s1": {}} | {f"s{i}": {} for i in (2, 3) if rng.random() < 0.4}
+        for name in ("road", "rail")
+    }
+    ends = {"ends": ["west", "east"]}
+    physical = {"west": {}, "east": {}} | {
+        name: {**ends, "physical": inner} for name, inner in held.items()
+    }
+    carriers = list(held)
+    carriers += [f"{name}/{inner}" for name in held for inner in held[name]]
+    for chain in ("duct", "loop"):
+        physical[chain] = {"segments": [rng.choice(carriers)]}
+    group = {"physical": rng.sample(carriers, rng.randint(1, 2))}
+    if rng.random() < 0.6:
+        group |= FACET
+    return physical, group
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_a_subtracted_pair_fails_the_same_shared_lines_for_each_cause(seed):
+    netlab_model = pytest.importorskip("netlab_model")
+    rng = random.Random(seed)
+    picks = rng.choice(
+        [
+            {"physical": ["road/*", "rail/s1"], "any": rng.randint(1, 2)},
+            {"physical": ["road", "road/s1"], "any": 1},
+            {"domains": "group", "any": 1},
+        ]
+    )
+    expand = rng.random() < 0.6
+    base = _random_physical(rng)
+
+    def read(physical, group, new):
+        model = _model()
+        model["physical"], model["domains"]["group"] = physical, group
+        for node, place in (("a", "west"), ("b", "east")):
+            model["network"]["nodes"][node]["location"] = place
+        line = {"ends": ["a", "b"], "capacity": 10}
+        carriers = ["duct", "loop", "road/s1", "rail/s1"]
+        model["network"]["links"] = {
+            f"over-{name.replace('/', '-')}": line | {"via": name} for name in carriers
+        }
+        if new:
+            model["network"]["links"]["new"] = line
+        modes = [{"weight": 1, "failures": [picks]}]
+        model["failures"] = {"cut": {"modes": modes, "expand_groups": expand}}
+        built = netlab_model.build_model(model)
+        details = {"status": "answered"}
+        inventory = _diff_answers._failure_inputs(built, "placed", "cut", details)
+        details["goal"] = None
+        cases = netlab_model.ask(built, "placed").studies[0].cases
+        names = built.links.addresses
+        failed = {
+            frozenset(cases.causes[i][j] for j in chosen): {
+                names[int(row)] for row in cases.links.targets_at(i)
+            }
+            - {"new"}
+            for i, weights in enumerate(cases.cause_weights)
+            for chosen, _ in weights
+        }
+        return {"details": details, "units": "Gb/s", "inventory": inventory}, failed
+
+    before, failed = read(*base, False)
+    for i in range(6):
+        other = _random_physical(rng)
+        chosen = [other[0], base[1]] if i % 2 else other
+        try:
+            after, found = read(*chosen, i > 2)
+        except netlab_model.Refused:
+            continue  # The domain names a carrier that this network does not have.
+        if _diff_answers._incompatible(before, after) is None:
+            for cause in failed.keys() & found.keys():
+                assert found[cause] == failed[cause]
+    # The same network with one more line is comparable.
+    assert _diff_answers._incompatible(before, read(*base, True)[0]) is None

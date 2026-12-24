@@ -8,6 +8,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
+from ._failure_laws import element, failure_spread, named_sets
 from ._view_summary import _amount, _total, delivery_view
 from .jobs import _plain
 from .metrics.model import _placement_availability
@@ -70,21 +71,17 @@ def _failure_inputs(model, question, study, details):
     from netlab_model import FailureEffects, select
 
     tables = model.tables()
-
-    def member(section, row):
-        table = tables[section]
-        name = table.identity(row) if section == "links" else table.addresses[row]
-        return section, name
-
     inventory: dict[tuple, Object] = {
-        member(section, row): {}
+        element(model, section, row): {}
         for section in ("nodes", "links", "physical", "domains")
         for row in range(len(tables[section]))
     }
     effects = FailureEffects(model)
+    sources = {field: [] for field in _FAILURE_SOURCES}
     if study:
         for choice in effects.choices(question, study, include_zero=True):
-            target = inventory[member(choice.section, choice.row)]
+            sources["failures"].append((choice.section, choice.row))
+            target = inventory[element(model, choice.section, choice.row)]
             target.setdefault("failures", set()).add(_key(_cause(choice.cause)))
         details["candidates"] = dict(
             inventory=_digest(sorted(inventory)),
@@ -102,7 +99,8 @@ def _failure_inputs(model, question, study, details):
             choice = effects.resolve(outage["cause"])
             if choice is None:
                 raise ValueError(f"Unresolved outage in {question!r}")
-            target = inventory[member(choice.section, choice.row)]
+            sources["outages"].append((choice.section, choice.row))
+            target = inventory[element(model, choice.section, choice.row)]
             outage["cause"] = _cause(choice.cause)
             target.setdefault("outages", []).append(_key(outage))
         details["outages"].sort(key=_key)
@@ -116,7 +114,8 @@ def _failure_inputs(model, question, study, details):
             pool = select(model, _plain(selection[0]))
             processes = []
             for index in pool.rows:
-                key = member(pool.kind, int(index))
+                sources["random_failures"].append((pool.kind, int(index)))
+                key = element(model, pool.kind, int(index))
                 clocks = {
                     field: _duration(tables[pool.kind], int(index), field)
                     for field in _CLOCKS
@@ -124,6 +123,11 @@ def _failure_inputs(model, question, study, details):
                 inventory[key].update(random_failures=True, **clocks)
                 processes.append(dict(kind=key[0], member=key[1], **clocks))
             details["random_failures"] = sorted(processes, key=_key)
+    for field, chosen in sources.items():
+        # Only a failure policy can expand its groups.
+        expand = field == "failures" and effects.expands(study)
+        for key, entry in failure_spread(model, chosen, expand).items():
+            inventory[key].setdefault("spread", {})[field] = entry
     return inventory
 
 
@@ -309,18 +313,18 @@ def _question(
         if (study or "outages" in details) and run.model is not None:
             inventory = _failure_inputs(run.model, name, study, details)
         if study and run.model is not None:
+            fields = dict(any=None, probability=None, effect="down", weight_by=None)
             details["failure_law"] = _settings(
                 run.model.failures,
                 study,
-                dict(
-                    modes=None,
-                    any=None,
-                    probability=None,
-                    effect="down",
-                    weight_by=None,
-                    expand_groups=False,
-                ),
+                dict(modes=None, expand_groups=False, **fields),
             )
+            if named := named_sets(run.model, study):
+                # The effect of a set in a mode can come from the mode.
+                fields["effect"] = None
+                details["failure_law"]["sets"] = [
+                    _settings(run.model.failures, item, fields) for item in named
+                ]
         entry = {
             "details": {**base, **details},
             "metrics": {},
@@ -437,9 +441,28 @@ def _incompatible(a: Object, b: Object) -> str | None:
         return "different failure laws"
     old, new = a["inventory"], b["inventory"]
     shared = old.keys() & new.keys()
+
+    def spreads(target, field):
+        """What fails with an element, on the equipment that both rows have."""
+        entry = target.get("spread", {}).get(field)
+        return entry and (
+            entry["fails"] & shared,
+            {
+                holder: (part["carriers"], part["fails"] & shared)
+                for holder, part in entry["holders"].items()
+            },
+        )
+
     for field, reason in _FAILURE_SOURCES.items():
         if any(old[key].get(field) != new[key].get(field) for key in shared):
             return reason
+        if any(
+            before != after
+            for key in shared
+            if (before := spreads(old[key], field)) is not None
+            and (after := spreads(new[key], field)) is not None
+        ):
+            return f"{reason}: other elements fail together"
     if left.get("grid") != right.get("grid"):
         return "different search grids"
     if left["goal"] != right["goal"]:

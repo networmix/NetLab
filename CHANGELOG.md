@@ -34,6 +34,7 @@
   match rows by coordinates and read the shift in each comparable answer.
   The report checks effective demand matrices, denominators and search
   grids, failure selections and outage schedules on shared equipment.
+  It also checks what fails together through domains, chains and conduits.
   It flags changes in failure and repair times, verdicts and losses by
   demand, and explains omitted differences.
   The JSON report includes every case and the share of draws it represents.

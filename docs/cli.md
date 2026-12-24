@@ -329,7 +329,12 @@ means over cases. Without failures they describe the healthy network.
 On equipment present in both runs, a change to the selection in `failures`
 or `random_failures`, or to the targets, effects or intervals in `outages`,
 prevents subtraction. If a scheduled outage cuts an entire trunk, adding a
-line to that trunk still allows comparison. Check the warnings for changes
+line to that trunk still allows comparison. A change to what fails together with a
+failed element also prevents subtraction: through domains, chains of segments, or a
+conduit whose carriers have all failed. Only equipment present in both runs counts,
+so a new line in a domain of all lines still allows comparison. A new carrier in a
+conduit does not, if a failure can reach the carriers beside it. Changes to the sets
+that a policy names are changes to its law. Check the warnings for changes
 in the failure population, weights, `time_to_failure` or `time_to_repair`.
 The random process settings matter even when no failure occurred.
 Each answer lists up to three cases, ranked by absolute
