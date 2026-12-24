@@ -612,12 +612,16 @@ class RunReader:
     def _stopping(self) -> bool:
         return self._closing.is_set() or self._closed.is_set()
 
+    def alive(self) -> bool:
+        with self._lock:
+            return self._session is not None and self._session[0].is_alive()
+
     def open(
         self,
         staged_path: Path | Artifact,
         *,
         source: Path,
-        cancel: Event | None = None,
+        cancel: Callable[[], bool] | None = None,
         expected: str | None = None,
     ) -> dict:
         if isinstance(staged_path, Artifact):
@@ -633,7 +637,7 @@ class RunReader:
         argument: Path | tuple[Artifact, Path, str | None],
         path: Path,
         source: Path,
-        cancel: Event | None,
+        cancel: Callable[[], bool] | None,
     ) -> dict:
         with self._lock:
             _check_closing(self._stopping)
@@ -662,7 +666,7 @@ class RunReader:
                 self._dispose()
                 raise
 
-    def case(self, options: dict) -> dict:
+    def case(self, options: dict, *, cancel: Callable[[], bool] | None = None) -> dict:
         payload = _encode(options)
         seconds = (
             _RUN_DELAY_SECONDS if options.get("loads") is True else INSPECTION_SECONDS
@@ -675,7 +679,7 @@ class RunReader:
                     status=413,
                 )
                 raise _artifact_error(error, self._subject)
-            return self._request(monotonic() + seconds, seconds, payload)
+            return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
 
     def _request(
         self,
@@ -683,10 +687,10 @@ class RunReader:
         seconds: float,
         payload: bytes | None = None,
         *,
-        cancel: Event | None = None,
+        cancel: Callable[[], bool] | None = None,
     ) -> dict:
         def stopping() -> bool:
-            if cancel is not None and cancel.is_set():
+            if cancel is not None and cancel():
                 raise WorkspaceError(
                     "The operation was cancelled.", code="cancelled", status=409
                 )

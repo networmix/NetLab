@@ -163,6 +163,9 @@ def readers(monkeypatch):
         def close(self):
             self.closed = True
 
+        def alive(self):
+            return not self.closed
+
     monkeypatch.setattr(_inspection, "RunReader", Reader, raising=False)
     return opened
 

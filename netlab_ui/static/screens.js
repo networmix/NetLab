@@ -108,6 +108,7 @@ export function embedScreen(root, transport, screen, onAnswer) {
       }
       return answer;
     },
+    prepareCase: body => prepareCase(transport, body),
     signal: visit.signal,
     async more(path, body, signal = lifetime.signal) {
       try {
@@ -127,6 +128,10 @@ export function embedScreen(root, transport, screen, onAnswer) {
       visit.abort();
     },
   };
+}
+
+function prepareCase(transport, body) {
+  return transport.request("/screens/prepare-case", body).catch(() => {});
 }
 
 export function openScreens(root, transport, screens) {
@@ -179,6 +184,7 @@ export function openScreens(root, transport, screens) {
   function context(id) {
     return {
       signal: visit.signal,
+      prepareCase: body => prepareCase(transport, body),
       link: links.link,
       go: open,
       change(patch, options) { open(id, { ...readLink(window.location.hash)?.state, ...patch }, options); },
