@@ -1464,16 +1464,19 @@ def _medians(
 
 
 def _write_times(item: dict) -> None:
-    """Write the medians of a time as in the answers, if one is long."""
+    """Write the medians of a time as in the answers, if one is long or rounded.
+
+    A median next to a deadline must not read as the deadline.
+    """
     cells = [
         cell
         for cell in item["variants"]
         if cell["median"] is not None and cell["median"].get("unit") in ("s", "ms")
     ]
-    if not cells:
+    if not cells or not all("exact" in cell["median"] for cell in cells):
         return
     unit = cells[0]["median"]["unit"]
-    texts = [_time_text(Fraction(cell["text"]), unit) for cell in cells]
+    texts = [_time_text(Fraction(cell["median"]["exact"]), unit) for cell in cells]
     if all(text == f"{c['text']} {unit}" for text, c in zip(texts, cells, strict=True)):
         return
     item["label"] = _metric_label(item["metric"], None)

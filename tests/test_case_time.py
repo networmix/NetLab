@@ -617,6 +617,22 @@ def test_an_interval_names_the_static_case_with_its_failure(tmp_path):
     assert _shown(run, interval=2)["static"] is None
 
 
+def test_the_static_case_of_a_failure_of_one_of_two_parallel_links(tmp_path):
+    # The two links have one address, so a cause names the ends of the one that fails.
+    pytest.importorskip("netlab_sim")
+    model = _model()
+    model["network"]["nodes"]["B"]["count"] = 2
+    model["demands"]["gold"]["destination"] = "B[1]"
+    model["failures"]["cut"] = {"links": "**", "match": {"ends": ["A", "B[1]"]}}
+    _, run = _publish(tmp_path, model)
+    timeline = _shown(run)
+    assert timeline["interval"] == 1
+    assert timeline["static"]["ref"]["case_index"] == 1
+    assert timeline["static"]["text"] == (
+        "2 of 2 Gb/s lost (100%), with the same failure as on [1, 3) s"
+    )
+
+
 def test_an_interval_has_no_static_case_if_the_record_has_none(tmp_path):
     pytest.importorskip("netlab_sim")
     model = _model()

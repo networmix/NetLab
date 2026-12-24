@@ -141,13 +141,61 @@ def test_a_deadline_is_judged_over_every_draw():
 
 def test_the_line_of_a_deadline_counts_the_runs():
     late = {**CALM, "tasks": [_plan(2, 0, 60)]}
-    study = _study((2, CALM), (1, late), (1, HARD), finish_by=50)
-    # The recorded share is read, not derived.
-    study = replace(study, in_time=Fraction(1, 2))
-    assert finish_view(study)["text"] == (
-        "finish_by 50 s: met in 50.0% of runs, at most 10 s late, "
+    view = finish_view(_study((2, CALM), (2, late), finish_by=50))
+    assert view["text"] == "finish_by 50 s: met in 50.0% of runs, at most 10 s late"
+    assert view["most_late"]["exact"] == "10/1"
+    # At 100 work is left, 50 after the deadline, so 10 is not the most.
+    view = finish_view(_study((2, CALM), (1, late), (1, HARD), finish_by=50))
+    assert view["text"] == (
+        "finish_by 50 s: met in 50.0% of runs, late in 1 of 3, "
         "the work was not over at the end in 1 of 3"
     )
+    assert view["most_late"] is None
+
+
+@pytest.mark.parametrize(
+    ("met", "late", "stopped", "bounds", "text"),
+    [
+        (0, 0, 4, (0, 4), "not known"),
+        (3, 0, 1, (3, 4), "met in at least 75.0% of runs"),
+        (0, 3, 1, (0, 1), "met in at most 25.0% of runs, late in 1 of 2"),
+        (1, 2, 1, (1, 2), "met in 25.0% to 50.0% of runs, late in 1 of 3"),
+    ],
+)
+def test_a_run_that_stopped_before_the_deadline_bounds_the_share(
+    met, late, stopped, bounds, text
+):
+    # Weights out of 4. The run that stops has work left at 20, before 50.
+    tardy = {**CALM, "tasks": [_plan(2, 0, 60)]}
+    draws = [(met, CALM), (late, tardy)]
+    whole = _study(*(draw for draw in draws if draw[0]), finish_by=50)
+    short = _study((stopped, HARD), covered=20, finish_by=50)
+    study = replace(whole, runs=whole.runs + short.runs)
+    low, high = (Fraction(part, 4) for part in bounds)
+    assert study.in_time_bounds == (low, high)
+    assert study.in_time is None
+    view = finish_view(study)
+    assert view["in_time"] is None
+    share, _, _ = view["text"].removeprefix("finish_by 50 s: ").partition(", the run")
+    if len(study.runs) > 1:
+        assert share == text
+        assert view["text"].endswith(
+            f"the run stopped before it in 1 of {len(study.runs)}"
+        )
+    else:
+        assert view["text"] == "finish_by 50 s: not known, the run stopped before it"
+
+
+def test_a_finished_campaign_can_still_close_after_an_early_stop():
+    course = {"campaign": "sw", "outcome": "finished", "finished": 40}
+    row = {**CALM, "campaigns": [course]}
+    (run,) = _study((1, row), covered=45, finish_by=50).runs
+    assert run.finish.status == "stopped"
+    (run,) = _study((1, row), covered=50, finish_by=50).runs
+    assert run.finish.status == "in_time"
+    closed = {**row, "campaigns": [{**course, "outcome": "closed"}]}
+    (run,) = _study((1, closed), covered=45, finish_by=50).runs
+    assert run.finish.status == "closed"
 
 
 def test_time_in_which_groups_overlap_counts_once():

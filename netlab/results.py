@@ -1683,8 +1683,31 @@ class TimeStudy:
     largest_convergence: Quantity | None
     name: str | None = None
     _task: _Task | None = field(default=None, repr=False)
-    in_time: Fraction | None = None
-    """The share of runs that met ``finish_by``, or None without a deadline."""
+
+    @property
+    def in_time_bounds(self) -> tuple[Fraction, Fraction] | None:
+        """The least and the largest share of runs that can have met ``finish_by``.
+
+        They differ if a run stopped before it, and are None without a deadline.
+        """
+        met = open_ = total = Fraction(0)
+        for run in self.runs:
+            if not run.weight:
+                continue
+            if (finish := run.finish) is None:
+                return None
+            weight = Fraction(run.weight)
+            total += weight
+            met += weight * (finish.status == "in_time")
+            open_ += weight * (finish.status == "stopped")
+        return (met / total, (met + open_) / total) if total else None
+
+    @property
+    def in_time(self) -> Fraction | None:
+        """The share of runs that met ``finish_by``, or None if it is not known."""
+        if (bounds := self.in_time_bounds) is None or bounds[0] != bounds[1]:
+            return None
+        return bounds[0]
 
     @property
     def task(self) -> _Task | None:
@@ -1727,9 +1750,6 @@ def _time_study(
         else Quantity(Fraction(largest_convergence), time),
         name if all(run.study == name for run in runs) else None,
         task if all(run.task == task for run in runs) else None,
-        Fraction(study["finish"]["in_time"])
-        if study.get("finish", {}).get("in_time") is not None
-        else None,
     )
 
 

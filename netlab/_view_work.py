@@ -273,8 +273,13 @@ def schedule_view(run: TimeRun) -> list[dict]:
             start, stop = visit.interval or (None, None)
             values = visit.values or {}
             sets = ", ".join(f"{k}={value_text(v)}" for k, v in values.items())
-            waited = _held_text(visit.waits, run.time_unit)
-            key = task.plan, start, stop, visit.outcome, sets, waited
+            waits = _waits(visit.waits, run)
+            # Only the same values and waits are one row, not those that read alike.
+            same = json.dumps(
+                [[(k, _value_form(v)) for k, v in values.items()], waits],
+                sort_keys=True,
+            )
+            key = task.plan, start, stop, visit.outcome, same
             row = found.setdefault(
                 key,
                 {
@@ -284,7 +289,7 @@ def schedule_view(run: TimeRun) -> list[dict]:
                     "end": json_value(stop),
                     "outcome": visit.outcome,
                     "set": {k: _value_form(v) for k, v in values.items()},
-                    "waits": _waits(visit.waits, run),
+                    "waits": waits,
                     "cells": [
                         task.plan,
                         "",
@@ -292,7 +297,7 @@ def schedule_view(run: TimeRun) -> list[dict]:
                         "" if stop is None else _duration(stop),
                         _OUTCOMES.get(visit.outcome, ""),
                         sets,
-                        waited,
+                        _held_text(visit.waits, run.time_unit),
                     ],
                 },
             )
@@ -355,12 +360,16 @@ def finish_line(finish: RunFinish) -> str:
 
 
 def finish_view(study: TimeStudy) -> dict | None:
-    """In what share of its runs a study met ``finish_by``, or None without one."""
+    """In what share of its runs a study met ``finish_by``, or None without one.
+
+    ``most_late`` needs the end of the work in every run, since one without an end
+    can be later than all the others.
+    """
     from ._view_summary import _percents
 
     runs = [run for run in study.runs if run.weight]
     found = [finish for run in runs if (finish := run.finish) is not None]
-    if not found or study.in_time is None:
+    if not found or (bounds := study.in_time_bounds) is None:
         return None
     counts = {
         name: sum(finish.status == name for finish in found)
@@ -371,13 +380,28 @@ def finish_view(study: TimeStudy) -> dict | None:
         key=lambda late: late.amount,
         default=None,
     )
+    if any(f.late is None for f in found):
+        latest = None
     if len(found) == 1:
         text = finish_text(found[0])
     else:
-        text = f"met in {_percents([study.in_time])[0]} of runs"
+        low, high = _percents(bounds)
+        if bounds[0] == bounds[1]:
+            text = f"met in {low} of runs"
+        elif counts["stopped"] == len(found):
+            text = "not known"
+        elif not bounds[0]:
+            text = f"met in at most {high} of runs"
+        elif bounds[1] == 1:
+            text = f"met in at least {low} of runs"
+        else:
+            text = f"met in {low} to {high} of runs"
         if counts["late"]:
-            assert latest is not None
-            text += f", at most {_duration(latest)} late"
+            text += (
+                f", late in {counts['late']} of {len(found)}"
+                if latest is None
+                else f", at most {_duration(latest)} late"
+            )
         for name, what in (
             ("unfinished", "the work was not over at the end"),
             ("closed", "a campaign was closed"),
@@ -387,7 +411,8 @@ def finish_view(study: TimeStudy) -> dict | None:
                 text += f", {what} in {counts[name]} of {len(found)}"
     return {
         "finish_by": json_value(found[0].finish_by),
-        "in_time": _exact(study.in_time),
+        "in_time": None if study.in_time is None else _exact(study.in_time),
+        "in_time_bounds": [_exact(share) for share in bounds],
         "runs": counts,
         "most_late": json_value(latest),
         "text": f"finish_by {_duration(found[0].finish_by)}: {text}",
@@ -496,7 +521,12 @@ def value_text(value: Any) -> str:
     if isinstance(value, Fraction):
         text = _number(value)
         return str(value) if text.startswith("about ") else text
-    if isinstance(value, str) and value != _NOT_WRITTEN:
+    if (
+        isinstance(value, str)
+        and value != _NOT_WRITTEN
+        and value == value.strip()
+        and not set(value) & set(',;="')
+    ):
         for read in (json.loads, Fraction):
             try:
                 read(value)

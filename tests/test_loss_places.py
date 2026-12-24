@@ -3,12 +3,14 @@
 from dataclasses import replace
 
 import pytest
+import yaml
 
-from netlab import TimeSelection
+from netlab import TimeSelection, read_run
 from netlab._view_summary import loss_places
+from netlab.cli import main
 from netlab.results import TimeRun
 from netlab.views import _loads_view, _loss_periods, _loss_view
-from tests.test_loss_line import answered, frontend
+from tests.test_loss_line import MODELS, answered, frontend
 
 
 def last_run(name, changes):
@@ -148,3 +150,30 @@ def test_exceeded_size_limit_is_named(monkeypatch):
     assert list(loss_places(timed)) == [
         "places unknown: load series exceeded 460 bytes and were not recorded"
     ]
+
+
+@pytest.mark.parametrize("stated", [None, {"tables_at": [50]}])
+def test_the_command_records_loads_for_a_study_with_metrics(tmp_path, capsys, stated):
+    # Half of the 10 or 4 Gb/s meets the failed link for 50 ms. The author's own
+    # tables stay.
+    model = yaml.safe_load((MODELS / "timed_loads.yaml").read_text())
+    model["vars"] = {"rate": 10}
+    model["demands"]["d"]["rate"] = "$rate"
+    model["study"] = {
+        "vars": {"rate": [10, 4]},
+        "metrics": ["time_metrics"],
+        "loss_over_time": "timed",
+        "baseline": {"rate": 10},
+        **({"time_outputs": stated} if stated else {}),
+    }
+    path = tmp_path / "rates.yaml"
+    path.write_text(yaml.safe_dump(model))
+    main(["run", str(path), "--loads", "--output-dir", str(tmp_path / "out")])
+    text = capsys.readouterr().out
+    assert "out B-D from B to D: 250 Mb, down, priority 0" in text
+    assert "out B-D from B to D: 100 Mb, down, priority 0" in text
+    for number in (1, 2):
+        run = read_run(tmp_path / "out" / f"rates-{number}.run.json")
+        assert run.time_outputs == TimeSelection(
+            delivery=True, loads=True, tables_at=[50] if stated else []
+        )

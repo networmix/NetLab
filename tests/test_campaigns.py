@@ -822,7 +822,11 @@ def test_a_campaign_over_links_names_them_by_their_ends():
         "require": {"min_up": "100%"},
         "counts": ["failures"],
     }
-    doc["failures"]["defect"] = {"links": "up", "match": {"attrs.version": 41}}
+    doc["failures"]["defect"] = {
+        "links": "up",
+        "match": {"attrs.version": 41},
+        "any": "all",
+    }
     model = nm.build_model(doc)
     result = netlab.run(model, names="timed", workers=1)
     (run,) = result["timed"].time_studies[0].runs
