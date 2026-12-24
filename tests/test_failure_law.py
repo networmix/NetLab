@@ -589,23 +589,29 @@ def test_common_mode_names_must_form_a_leading_set(common_modes, message):
     assert str(error.value) == message
 
 
-def test_exact_thirds_use_integer_model_weights():
+@pytest.mark.parametrize(
+    ("rate", "multiplier", "written"),
+    [
+        (Fraction(1, 3), 3, [1, 3, 0]),
+        (Fraction(1, 2), 1, [0.5, 1, 0]),
+        # Exact in binary64, but Model reads 5.960464477539063e-08 as a decimal.
+        (Fraction(1, 2**24), 2**24, [1, 2**24, 0]),
+    ],
+)
+def test_written_weights_preserve_exact_case_chances(rate, multiplier, written):
     doc = _diamond()
     modes = {"a": {"links": "ab", "any": 1}, "b": {"links": "bd", "any": 1}}
-    rates = {
-        "a": Rate(Fraction(1, 3), "example per year"),
-        "b": Rate(1, "example per year"),
-    }
+    rates = {"a": Rate(rate, "example per year"), "b": Rate(1, "example per year")}
     result = _policies({"one": doc}, modes, rates)["one"]
-    assert result.common_total == Fraction(4, 3)
-    assert result.multiplier == 3
-    assert [mode.weight for mode in result.modes] == [Fraction(1, 3), 1, 0]
-    assert [mode["weight"] for mode in result.policy["modes"]] == [1, 3, 0]
     assert _chance_by_cause(_request(doc, result.policy)) == {
-        ("ab",): Fraction(1, 4),
-        ("bd",): Fraction(3, 4),
+        ("ab",): rate / (rate + 1),
+        ("bd",): 1 / (rate + 1),
         (): 0,
     }
+    assert result.common_total == rate + 1
+    assert result.multiplier == multiplier
+    assert [mode.weight for mode in result.modes] == [rate, 1, 0]
+    assert [mode["weight"] for mode in result.policy["modes"]] == written
 
 
 def test_one_exact_multiplier_includes_the_second_designs_remainder():

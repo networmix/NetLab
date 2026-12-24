@@ -201,6 +201,10 @@
 
 ### Fixed
 
+- `build_failure_policies` preserves exact probabilities when a weight fits
+  in a float but its decimal spelling changes the value. For example, weights
+  1/16777216 and 1 now give the first mode a probability of exactly 1/16777217.
+  Rebuilding an affected policy can change the draws for the same seed.
 - When checking a run, NetLab matches the groups and values of recorded
   limits to the model. A misplaced limit can no longer hide a violation
   in draw statistics.

@@ -209,11 +209,13 @@ def _check_common(
 
 
 def _language_weight(weight: Fraction) -> int | float | None:
+    from netlab_model import model_number
+
     if weight.denominator == 1:
         return weight.numerator
     try:
         number = float(weight)
-        if Fraction(number) == weight:
+        if Fraction(number) == weight == model_number(number):
             return number
     except (OverflowError, ValueError):
         pass

@@ -45,10 +45,12 @@ same geographic failure in every design.
 
 Weights are calculated as exact rationals. A Python float is read from its
 decimal spelling. Use `Decimal` to supply digits a float does not retain or
-`Fraction` for rates such as one third. If any weight cannot be written
-exactly as a model number, every policy weight and healthy remainder is
-multiplied by the same integer. For instance, weights 1/3 and 1 are written as
-1 and 3. The common multiplier preserves all probabilities.
+`Fraction` for rates such as one third. A weight can be written as a float
+only if both its binary value and the decimal spelling read by NetLab-Model
+equal the original fraction. Otherwise every weight and healthy remainder
+across the designs is multiplied by the same integer. For instance, weights
+1/3 and 1 are written as 1 and 3. The common multiplier preserves all
+probabilities.
 
 ## Example
 
