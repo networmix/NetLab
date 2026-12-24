@@ -251,6 +251,11 @@ A refused question stops the run and records the reason and the window
 covered up to that decision.
 
 ```bash
+If demand changes with time, a gate question that states no `at` has no answer
+by itself. `netlab run` without `--question` then answers the other questions and
+prints a line such as `left to the gate: safe/fits, with demand that changes with
+time`. With `--question safe/fits` it is refused.
+
 netlab run tests/data/models/gated_upgrade.yaml --question timed --output-dir build/time
 ```
 

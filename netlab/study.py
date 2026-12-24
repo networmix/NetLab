@@ -946,11 +946,10 @@ def _check_run(
 def _selection(
     model: Model, names: tuple[str, ...]
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    from netlab_model import question_order
-
+    from ._planned import run_order
     from .results import _resolve
 
-    order = question_order(model, names)
+    order = run_order(model, names)
     targets = tuple(_resolve(model, name) for name in names) if names else order
     return targets, order
 

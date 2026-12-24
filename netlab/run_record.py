@@ -1513,7 +1513,7 @@ def _check_record(
     *,
     checked: _CheckedModel | None = None,
 ) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
-    from netlab_model import question_order
+    from ._planned import run_order
 
     if not isinstance(record, dict) or record.get("schema") not in (
         RUN_SCHEMA,
@@ -1620,7 +1620,7 @@ def _check_record(
     ):
         raise ValueError("requested_questions or questions has an invalid shape")
     with _located("settings.names"):
-        ordered = question_order(model, record["settings"]["names"])
+        ordered = run_order(model, tuple(record["settings"]["names"]))
     if list(ordered) != requested or requested != [
         question["name"] for question in questions
     ]:

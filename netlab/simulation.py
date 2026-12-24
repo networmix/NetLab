@@ -165,6 +165,8 @@ def run(
 ) -> Run:
     """Answer selected model questions in-process and index them by address.
 
+    Without ``names`` it answers all but those that only a maintenance ``gate`` can
+    ask, because their demand changes with time and they state no ``at``.
     Each question is asked as its model states it: a drawn study draws with
     the seed the model writes, and a scale search keeps to the question's
     ``resolution`` and ``up_to``. For another draw, ask a model made with
@@ -211,8 +213,9 @@ def _run_questions(
         Results,
         ask,
         attach,
-        question_order,
     )
+
+    from ._planned import run_order
 
     start = perf_counter()
     if not isinstance(model, Model):
@@ -255,7 +258,7 @@ def _run_questions(
     run_time = None
     time_readings: TimeOutputs | None = None
     try:
-        ordered = question_order(model, selected)
+        ordered = run_order(model, selected)
         kinds = model.questions.column("type")
         selected_types = (
             tuple(

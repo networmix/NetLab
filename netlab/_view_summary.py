@@ -1082,16 +1082,35 @@ def _question(outcome: Outcome, report: Mapping) -> dict:
 
 
 def run_summary(run: Run, report: Mapping) -> dict:
+def _gate_only(run: Run) -> list[str]:
+    """The questions that a run of all questions left to a gate."""
+    if run.names or run.model is None or run.status != "completed":
+        return []
+    from ._planned import gate_only_questions
+
+    return [name for name in gate_only_questions(run.model) if name not in run]
+
+
     return {
+    left = _gate_only(run)
         **_fields(run, "row", "status", "reason"),
         "coordinates": {
             name: _coordinate(value) for name, value in run.coordinates.items()
         },
         "questions": [_question(run[name], report) for name in run],
         "text": [
+        "gate_only": left,
             row_label(run.row, run.coordinates),
             *([] if run.status == "completed" else [f"  {_refusal(run)}"]),
         ],
+            *(
+                [
+                    f"  left to the gate: {', '.join(left)}, "
+                    "with demand that changes with time"
+                ]
+                if left
+                else []
+            ),
     }
 
 

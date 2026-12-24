@@ -9,9 +9,9 @@ request.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ._limits import question_setting
 
@@ -52,6 +52,53 @@ def planned_request(model: Model, question: str) -> Request:
                     view_digest="",
                     document_digest="",
                 )
+
+
+def gate_only_questions(model: Model) -> tuple[str, ...]:
+    """The questions of maintenance gates that have no answer without an instant.
+
+    A gate asks its questions at the times of a run. One whose demand changes with
+    time is refused alone, although nothing is wrong with it.
+    """
+    from netlab_model import Refused, State, TimeCaseResolver, ask
+
+    gates = model.maintenance.get_column("gate")
+    if gates is None:
+        return ()
+    groups = tuple(
+        f"{name.removeprefix('/')}/"
+        for row, state in enumerate(gates.state)
+        if state == State.STATED
+        for name in cast("tuple[str, ...]", gates.value_at(row))
+    )
+    is_group = model.questions.column("is_group")
+    found = []
+    for row, name in enumerate(model.questions.addresses):
+        if not name.startswith(groups) or is_group.value_at(row):
+            continue
+        try:
+            ask(model, name)
+        except Refused:
+            try:
+                ask(model, name, base=TimeCaseResolver(model).resolve(()), at=0)
+            except Refused:
+                continue
+            found.append(name)
+    return tuple(found)
+
+
+def run_order(model: Model, names: Sequence[str]) -> tuple[str, ...]:
+    """The questions that a run answers, in order. Without names it takes them all.
+
+    It then leaves out those that only a gate can ask, if any other is left.
+    """
+    from netlab_model import question_order
+
+    order = question_order(model, names)
+    if names or not (apart := gate_only_questions(model)):
+        return order
+    rest = tuple(name for name in order if name not in apart)
+    return question_order(model, rest) if rest else order
 
 
 def demand_ends(case: Case) -> dict[str, set[tuple[tuple[str, ...], ...]]]:
