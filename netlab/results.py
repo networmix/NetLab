@@ -48,7 +48,13 @@ if TYPE_CHECKING:
     )
     from netlab_sim.frontend import Outputs as TimeOutputs
 
-    from ._time_work import GroupHealth, PlanWork, TaskWork
+    from ._time_work import (
+        CampaignCourse,
+        FieldValues,
+        GroupHealth,
+        PlanWork,
+        TaskWork,
+    )
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .plan import StudyPlan
@@ -1367,6 +1373,7 @@ class TimeRun:
 
     _row: _Data = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
+    _stage_counts: Mapping[str, int] = field(default_factory=dict, repr=False)
 
     @property
     def rate_unit(self) -> str:
@@ -1555,6 +1562,23 @@ class TimeRun:
         return task_work(self._row)
 
     @property
+    def campaigns(self) -> tuple[CampaignCourse, ...] | None:
+        """The stages of each campaign, when it was sick and how it ended.
+
+        None without campaigns, or without a baseline.
+        """
+        from ._time_work import campaign_courses
+
+        return campaign_courses(self._row, self._stage_counts)
+
+    @property
+    def values(self) -> tuple[FieldValues, ...] | None:
+        """How many targets had each value of the fields that campaigns change."""
+        from ._time_work import field_values
+
+        return field_values(self._row)
+
+    @property
     def health(self) -> tuple[GroupHealth, ...] | None:
         """When each group broke its health policy and when automation drained it.
 
@@ -1604,6 +1628,7 @@ class TimeStudy:
 
 
 def _time_study(
+    result: _Data,
     study: _Data,
     limit: LoadSizeLimit | None,
     *,
@@ -1612,7 +1637,8 @@ def _time_study(
     largest_convergence: _Amount | None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
-    runs = tuple(TimeRun(row, source) for row in study["runs"])
+    stages = {item["campaign"]: item["stages"] for item in result.get("campaigns", ())}
+    runs = tuple(TimeRun(row, source, stages) for row in study["runs"])
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
@@ -1818,7 +1844,7 @@ class Outcome:
         if self._inner is not None:
             assert self._observation is not None
             return tuple(
-                _time_study(study, self._load_limit, **metrics)
+                _time_study(self._inner["result"], study, self._load_limit, **metrics)
                 for study, metrics in zip(
                     self._inner["result"]["studies"],
                     self._observation["time_metrics"],
@@ -1845,6 +1871,7 @@ class Outcome:
             metrics = _study_metrics(study)
             studies.append(
                 _time_study(
+                    inner["result"],
                     study,
                     answer.load_size_limit,
                     worst_loss=metrics.worst_loss,

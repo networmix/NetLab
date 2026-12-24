@@ -462,7 +462,7 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (5, 4)])
+@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (5, 5)])
 def test_documented_answers(documented_time_run, command, output):
     text, example, _ = documented_time_run
     result = example(command)

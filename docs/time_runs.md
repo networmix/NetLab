@@ -315,6 +315,26 @@ limits 0 5400
 windows 5400 86400
 ```
 
+A campaign gives a field of its targets a new value, one stage after another. For
+example, version 41 goes to both of two devices at once and breaks one of them.
+The work takes an hour. After an hour of sickness the campaign is closed, and
+another hour puts 40 back. The summary says:
+
+```text
+sw: closed at 7200 s, 1 of 1 stages began, sick 3600 s (at most 1 of 2 targets)
+attrs.version: at most 1 value at once, 12000 s; 40 on at most 2 of 2, 4800 s; 41 on at most 2 of 2, 7200 s
+```
+
+`TimeRun.campaigns` has the stages, the sick intervals and the `outcome` at the end
+of the covered time: `not_started`, `running`, `finished`, `displaced` or `closed`.
+A campaign that finished can still be displaced or closed, so `finished` keeps the
+time when it first finished. `TimeRun.values` has, for each field, the number of
+targets with each value over time. There a value of `None` is a field that is not
+written, and a decimal is an exact `Fraction`. `timeline_view` has both under
+`campaigns` and `values`. A campaign can work on a target several times. Its
+`TimeRun.tasks` entry then has the phases of every time, and `interrupted` has the
+instants at which a failure ended the work.
+
 ## Repeat a drawn time question with several seeds
 
 ```bash

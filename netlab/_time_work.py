@@ -30,7 +30,9 @@ class WorkWait:
     """The time that work or automation waited for one recorded reason.
 
     ``reason`` has a ``kind``: ``windows``, ``limits``, ``health``, ``gate``,
-    ``horizon`` or ``order``. A run records a new reason when it reads a change.
+    ``horizon`` or ``order``. Work of a campaign can also wait for ``parallel``,
+    ``require``, ``busy`` or ``campaign``. A run records a new reason when it
+    reads a change.
     """
 
     interval: Interval
@@ -53,14 +55,20 @@ class PlanWork:
 
 @dataclass(frozen=True, slots=True)
 class TaskWork:
-    """The phases and the waits of a plan's work on one element."""
+    """The phases and the waits of a plan's work on one element.
+
+    A campaign can work on an element several times. ``phases`` then has every
+    time, ``interrupted`` the instants at which a failure ended the work, and
+    ``status`` is that of the last time.
+    """
 
     plan: str
     kind: str
     target: Any
-    status: Literal["done", "not_started", "not_finished"]
+    status: Literal["done", "not_started", "not_finished", "interrupted"]
     phases: tuple[PhaseSpan, ...]
     waits: tuple[WorkWait, ...]
+    interrupted: tuple[Quantity, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +103,73 @@ class GroupHealth:
     unhealthy: tuple[UnhealthySpan, ...]
     drains: tuple[PhaseSpan, ...]
     waits: tuple[WorkWait, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignStage:
+    """When a stage of a campaign began. Stages count from zero."""
+
+    stage: int
+    start: Quantity
+
+
+@dataclass(frozen=True, slots=True)
+class SickSpan:
+    """The time in which ``ill`` of the ``of`` targets of a campaign were unhealthy."""
+
+    interval: Interval
+    ill: int
+    of: int
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignCourse:
+    """The stages of one campaign, when it was sick, and how it stood at the end.
+
+    ``stage_count`` counts all its stages, and ``stages`` holds those that began.
+    ``finished`` is when it first finished. It can be displaced or closed later,
+    so ``outcome`` is how it stood at the end of the covered time and ``end`` is
+    when that began. ``end`` is None for ``not_started`` and ``running``.
+    """
+
+    campaign: str
+    stage_count: int
+    stages: tuple[CampaignStage, ...]
+    sick: tuple[SickSpan, ...]
+    displaced: tuple[Interval, ...]
+    finished: Quantity | None
+    outcome: Literal["not_started", "running", "finished", "displaced", "closed"]
+    end: Quantity | None
+
+
+@dataclass(frozen=True, slots=True)
+class ValueCount:
+    """How many targets have one value of a field. None is a field not written."""
+
+    value: Any
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ValueStep:
+    """The values of a field on its targets, unchanged in this interval."""
+
+    interval: Interval
+    counts: tuple[ValueCount, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldValues:
+    """The values that campaigns gave a field over time.
+
+    ``most`` is the largest number of different values at once, and ``most_time``
+    is how long there were so many.
+    """
+
+    field: str
+    steps: tuple[ValueStep, ...]
+    most: int
+    most_time: Quantity
 
 
 def total(spans: Iterable[Any], unit: str) -> Quantity:
@@ -176,7 +251,11 @@ def plan_work(row: Mapping) -> tuple[PlanWork, ...] | None:
     )
 
 
-_LAST = {"task_never_started": "not_started", "task_still_running": "not_finished"}
+_LAST = {
+    "task_never_started": "not_started",
+    "task_still_running": "not_finished",
+    "task_interrupt": "interrupted",
+}
 
 
 def task_work(row: Mapping) -> tuple[TaskWork, ...] | None:
@@ -186,7 +265,14 @@ def task_work(row: Mapping) -> tuple[TaskWork, ...] | None:
     for (plan, kind, target), events in _steps(row, "task").items():
         # Work can end together with the coverage, which then has no event for it.
         status: Any = _LAST.get(events[-1]["kind"], "done")
-        result.append(TaskWork(plan, kind, target, status, *_spans(row, events)))
+        interrupted = tuple(
+            Quantity(Fraction(event["instant"]), row["run"]["time_unit"])
+            for event in events
+            if event["kind"] == "task_interrupt"
+        )
+        result.append(
+            TaskWork(plan, kind, target, status, *_spans(row, events), interrupted)
+        )
     return tuple(result)
 
 
@@ -224,3 +310,65 @@ def group_health(row: Mapping) -> tuple[GroupHealth, ...] | None:
             )
         )
     return tuple(result)
+
+
+def campaign_courses(
+    row: Mapping, stage_counts: Mapping[str, int]
+) -> tuple[CampaignCourse, ...] | None:
+    if "campaigns" not in row:
+        return None
+    unit = row["run"]["time_unit"]
+
+    def moment(value: Any) -> Quantity | None:
+        return None if value is None else Quantity(Fraction(value), unit)
+
+    return tuple(
+        CampaignCourse(
+            entry["campaign"],
+            stage_counts[entry["campaign"]],
+            tuple(
+                CampaignStage(item["stage"], Quantity(Fraction(item["start"]), unit))
+                for item in entry["stages"]
+            ),
+            tuple(
+                SickSpan(_period((start, stop), unit), ill, of)
+                for start, stop, ill, of in entry["sick"]
+            ),
+            tuple(_period(period, unit) for period in entry["displaced"]),
+            moment(entry["finished"]),
+            entry["outcome"],
+            moment(entry["end"]),
+        )
+        for entry in row["campaigns"]
+    )
+
+
+def _field_value(form: Mapping) -> Any:
+    """Read a recorded value. An answer has no null, so None is free for absence."""
+    if "number" in form:
+        return Fraction(form["number"])
+    return _facts(form["value"]) if "value" in form else None
+
+
+def field_values(row: Mapping) -> tuple[FieldValues, ...] | None:
+    if "values" not in row:
+        return None
+    unit = row["run"]["time_unit"]
+    return tuple(
+        FieldValues(
+            entry["field"],
+            tuple(
+                ValueStep(
+                    _period((step["start"], step["stop"]), unit),
+                    tuple(
+                        ValueCount(_field_value(item), item["count"])
+                        for item in step["counts"]
+                    ),
+                )
+                for step in entry["steps"]
+            ),
+            entry["most"],
+            Quantity(Fraction(entry["most_time"]), unit),
+        )
+        for entry in row["values"]
+    )

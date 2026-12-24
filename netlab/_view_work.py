@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
@@ -10,7 +11,7 @@ from ._time_work import covered_time, total
 from .views import _exact, _fields, _number, _time_reason, json_value
 
 if TYPE_CHECKING:
-    from ._time_work import GroupHealth, PhaseSpan, TaskWork, WorkWait
+    from ._time_work import FieldValues, GroupHealth, PhaseSpan, TaskWork, WorkWait
     from .results import Quantity, TimeRun
 
 _ROWS = 5
@@ -31,6 +32,9 @@ def member_text(member: Sequence[Any]) -> str:
     return f"{name} on {target_text(target)}"
 
 
+_SUBJECTS = {"parallel": "plan", "require": "bound", "campaign": "campaign"}
+
+
 def subject_text(reason: Mapping[str, Any]) -> str:
     """Name the domain, group, questions or members that a wait was for."""
     kind = reason["kind"]
@@ -42,7 +46,7 @@ def subject_text(reason: Mapping[str, Any]) -> str:
         return ", ".join(check["question"] for check in reason["checks"])
     if kind == "order":
         return " and ".join(map(member_text, reason["members"]))
-    return kind
+    return str(reason[_SUBJECTS[kind]]) if kind in _SUBJECTS else kind
 
 
 def reason_text(reason: Mapping[str, Any]) -> str:
@@ -50,7 +54,9 @@ def reason_text(reason: Mapping[str, Any]) -> str:
     kind, subject = reason["kind"], subject_text(reason)
     if kind == "limits":
         return f"max_unavailable {reason['of']} of {subject}"
-    if kind in ("health", "gate"):
+    if kind == "parallel":
+        return f"max_parallel of {subject}"
+    if kind in ("health", "gate", "require", "campaign"):
         return f"{kind} {subject}"
     return f"order of {subject}" if kind == "order" else kind
 
@@ -59,6 +65,10 @@ def reading_text(reason: Mapping[str, Any]) -> str:
     """The values that a reason compares, or an empty text."""
     if reason["kind"] == "limits":
         return f"{reason['usage']} of {reason['limit']}"
+    if reason["kind"] == "parallel":
+        return str(reason["limit"])
+    if reason["kind"] == "require":
+        return f"{reason['value']} of {reason['limit']}"
     if reason["kind"] == "health":
         return f"{reason['bound']} {reason['value']} of {reason['limit']}"
     return ""
@@ -96,6 +106,7 @@ def work_timeline(run: TimeRun) -> dict:
                 "status": task.status,
                 "phases": _phases(task.phases),
                 "waits": _waits(task.waits, run),
+                "interrupted": json_value(task.interrupted),
             }
             for task in run.tasks
         ],
@@ -118,6 +129,44 @@ def work_timeline(run: TimeRun) -> dict:
                 "waits": _waits(group.waits, run),
             }
             for group in run.health
+        ],
+        "campaigns": None
+        if run.campaigns is None
+        else [
+            {
+                **_fields(
+                    course,
+                    "campaign",
+                    "stage_count",
+                    "displaced",
+                    "finished",
+                    "outcome",
+                    "end",
+                ),
+                "stages": [_fields(item, "stage", "start") for item in course.stages],
+                "sick": [
+                    _fields(span, "interval", "ill", "of") for span in course.sick
+                ],
+            }
+            for course in run.campaigns
+        ],
+        "values": None
+        if run.values is None
+        else [
+            {
+                **_fields(field, "field", "most", "most_time"),
+                "steps": [
+                    {
+                        "interval": json_value(step.interval),
+                        "counts": [
+                            {**_value_form(item.value), "count": item.count}
+                            for item in step.counts
+                        ],
+                    }
+                    for step in field.steps
+                ],
+            }
+            for field in run.values
         ],
     }
 
@@ -162,7 +211,11 @@ def work_view(run: TimeRun) -> dict | None:
     if not run.plans:
         return None
     plans = []
+    stopped: dict[str, int] = {}
+    for task in run.tasks or ():
+        stopped[task.plan] = stopped.get(task.plan, 0) + len(task.interrupted)
     for plan in run.plans:
+        interrupted = stopped.get(plan.plan, 0)
         left = (
             f", {count} {name.replace('_', ' ')}"
             for name in ("not_started", "not_finished")
@@ -172,7 +225,10 @@ def work_view(run: TimeRun) -> dict | None:
         plans.append(
             {
                 **_fields(plan, "plan", "done", "not_started", "not_finished", "end"),
-                "text": f"{plan.plan}: {plan.done} done{''.join(left)}{end}",
+                "interrupted": interrupted,
+                "text": f"{plan.plan}: {plan.done} done{''.join(left)}"
+                + (f", {interrupted} interrupted" if interrupted else "")
+                + end,
             }
         )
     waits = _held(run.tasks or (), run.time_unit)
@@ -222,6 +278,117 @@ def health_view(run: TimeRun) -> dict | None:
     }
 
 
+def _value_form(value: Any) -> dict:
+    """Write a value as answers do, so that 4.1, its text and absence differ."""
+    if value is None:
+        return {"absent": True}
+    if isinstance(value, Fraction):
+        return {"number": str(value)}
+    return {"value": json_value(value)}
+
+
+def _value_text(value: Any) -> str:
+    """Write a value, in quotes where a text would read as another value."""
+    if value is None:
+        return "not written"
+    if isinstance(value, Fraction):
+        return _number(value)
+    if isinstance(value, str):
+        try:
+            json.loads(value)
+        except ValueError:
+            return value
+    return json.dumps(json_value(value), ensure_ascii=False)
+
+
+def _value_spread(field: FieldValues, unit: str) -> list[dict]:
+    """The most targets that had each value, and for how long any had it."""
+    found: dict[str, dict] = {}
+    for step in field.steps:
+        start, stop = (end.amount for end in step.interval)
+        targets = sum(item.count for item in step.counts)
+        for item in step.counts:
+            form = _value_form(item.value)
+            entry = found.setdefault(
+                json.dumps(form, sort_keys=True),
+                {
+                    **form,
+                    "most": 0,
+                    "targets": targets,
+                    "time": Fraction(0),
+                    "text": _value_text(item.value),
+                },
+            )
+            entry["most"] = max(entry["most"], item.count)
+            entry["time"] += stop - start
+    return [
+        {
+            **entry,
+            "time": _exact(entry["time"], unit),
+            "text": f"{entry['text']} on at most {entry['most']} of "
+            f"{entry['targets']}, {_number(entry['time'])} {unit}",
+        }
+        for entry in found.values()
+    ]
+
+
+def campaigns_view(run: TimeRun) -> dict | None:
+    """How each campaign ended and the values it left, or None without campaigns."""
+    if not run.campaigns:
+        return None
+    unit = run.time_unit
+    courses = []
+    for course in run.campaigns:
+        sick, ill = (
+            total(course.sick, unit),
+            max((s.ill for s in course.sick), default=0),
+        )
+        displaced = covered_time((a.amount, b.amount) for a, b in course.displaced)
+        first = course.finished
+        parts = [
+            course.outcome.replace("_", " ")
+            + ("" if course.end is None else f" at {_duration(course.end)}"),
+            f"{len(course.stages)} of {course.stage_count} stages began",
+            f"first finished at {_duration(first)}"
+            if first is not None and first != course.end
+            else "",
+            f"sick {_duration(sick)} (at most {ill} of {course.sick[0].of} targets)"
+            if course.sick
+            else "",
+            f"displaced {_number(displaced)} {unit}" if displaced else "",
+        ]
+        courses.append(
+            {
+                **_fields(
+                    course, "campaign", "stage_count", "finished", "outcome", "end"
+                ),
+                "stages_begun": len(course.stages),
+                "sick": json_value(sick),
+                "most_ill": ill,
+                "displaced": _exact(displaced, unit),
+                "text": f"{course.campaign}: {', '.join(filter(None, parts))}",
+            }
+        )
+    values = []
+    for field in run.values or ():
+        spread = _value_spread(field, unit)
+        shown, rest = spread[:_ROWS], len(spread[_ROWS:])
+        texts = [entry["text"] for entry in shown]
+        if rest:
+            texts.append(f"{rest} more values")
+        many = f"{field.most} value{'s'[: field.most != 1]}"
+        values.append(
+            {
+                **_fields(field, "field", "most", "most_time"),
+                "values": shown,
+                "values_omitted": rest,
+                "text": f"{field.field}: at most {many} at once, "
+                f"{_duration(field.most_time)}; {'; '.join(texts)}",
+            }
+        )
+    return {"campaigns": courses, "values": values}
+
+
 def dispute_text(run: TimeRun) -> str | None:
     """Name the instant and the members whose order nothing decides."""
     reason = run.reason
@@ -231,11 +398,15 @@ def dispute_text(run: TimeRun) -> str | None:
     return f"disputed at {instant}: {reason_text(reason)}"
 
 
-def work_lines(run: TimeRun, work: dict | None, health: dict | None) -> Iterator[str]:
-    """Write the work and health fields of a summary."""
+def work_lines(
+    run: TimeRun, work: dict | None, health: dict | None, campaigns: dict | None
+) -> Iterator[str]:
+    """Write the campaign, work and health fields of a summary."""
     if (dispute := dispute_text(run)) is not None:
         yield dispute
     for view, rows, omitted in (
+        (campaigns, "campaigns", None),
+        (campaigns, "values", None),
         (work, "plans", None),
         (work, "waits", "waits_omitted"),
         (health, "groups", "groups_omitted"),

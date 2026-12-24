@@ -12,7 +12,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
-from ._view_work import health_view, work_lines, work_view
+from ._view_work import campaigns_view, health_view, work_lines, work_view
 from .views import (
     _case_ref,
     _cause_preview,
@@ -794,6 +794,7 @@ def _time(outcome: Outcome) -> dict:
         line += f" [draw seeds: {seeds}]"
     tunnels = tunnels_view(run)
     work, health = work_view(run), health_view(run)
+    campaigns = campaigns_view(run)
     return {
         "shown": {
             "ref": _time_ref(outcome, run, *places[id(run)]),
@@ -807,6 +808,7 @@ def _time(outcome: Outcome) -> dict:
         "tunnels": tunnels,
         "work": work,
         "health": health,
+        "campaigns": campaigns,
         "loss": None if run.loads.status == "not_requested" else _loss_view(run),
         "loss_limit": (
             None
@@ -818,7 +820,7 @@ def _time(outcome: Outcome) -> dict:
         "incomplete_run_count": len(stopped),
         "text": [
             line,
-            *work_lines(run, work, health),
+            *work_lines(run, work, health, campaigns),
             *_tunnel_lines(tunnels),
             *loss_places(run),
         ],
