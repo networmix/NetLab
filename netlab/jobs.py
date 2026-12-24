@@ -222,8 +222,8 @@ def _error(
 
 
 def _question_kind(model: Model, answer: Answer) -> str:
-    (row,) = model.questions.rows((answer.question,))
-    return str(model.questions.column("type").value_at(int(row)))
+    table = model.questions
+    return str(table.value("type", table.row(answer.question)))
 
 
 def _projected(model: Model, answer: Answer, engines: tuple[str, ...]) -> dict:

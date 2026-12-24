@@ -134,7 +134,7 @@ def phase_reader(model: Model) -> _Phase:
 
     def action(section: str, name: str, phase: int) -> str:
         table = getattr(model, section)
-        phases = table.effective_at("phases", int(table.rows((name,))[0]))[0]
+        phases = table.value("phases", table.row(name))
         if not phases:
             return "no phases"
         written = phases[phase]

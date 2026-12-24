@@ -227,11 +227,11 @@ def _flows(
     its flows, with the remainder going to the first ones. So a multiple of the
     units at one scale is not what the flow asks at another.
     """
-    from netlab_model import DemandFlow, DemandSplit
+    from netlab_model import DemandFlow, DemandSplit, flow_excused
 
     def walk(tree: DemandTree, units: Sequence[int]) -> Iterator[_Crossing]:
         if isinstance(tree, DemandFlow):
-            if not (down.issuperset(tree.sources) or down.issuperset(tree.targets)):
+            if not flow_excused(tree.sources, tree.targets, down):
                 yield _Crossing(
                     tuple({places[row]: None for row in tree.sources}),
                     tuple({places[row]: None for row in tree.targets}),

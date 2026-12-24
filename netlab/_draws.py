@@ -224,8 +224,7 @@ def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
         rate = planned(row)
         if case.kind != "replay":  # A replay offers its table as recorded.
             rate *= outcome._applied_scale
-        fact = table.effective_at("priority", row)
-        priority = None if fact is None else fact[0]
+        priority = table.value("priority", row)
         drawn_by = tuple(address for address, drawn in scales if name in drawn)
         found[drawn_by].append([sorted(flows[name]), priority, str(rate)])
     return {key: sorted(offers, key=str) for key, offers in found.items()}

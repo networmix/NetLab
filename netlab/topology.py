@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict, deque
+from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -386,13 +386,13 @@ def _wire_summaries(model: Model, network: RequestNetwork) -> dict[WireID, WireS
     links = model.links
     nodes = model.nodes.addresses
     names = links.addresses
-    multiplicity = Counter(names)
     carriers = links.relation("runs_over")
     forward = (network.metric.from_a, network.capacity.from_a)
     reverse = (network.metric.from_b, network.capacity.from_b)
     wires: dict[WireID, WireSummary] = {}
     for position, row in enumerate(map(int, network.link_rows)):
         link = names[row]
+        multiple = "ends" in links.reference(row)
         a, b = nodes[int(network.a[position])], nodes[int(network.b[position])]
         key = (link, a, b)
         circuits = {
@@ -410,7 +410,7 @@ def _wire_summaries(model: Model, network: RequestNetwork) -> dict[WireID, WireS
             directions.append(
                 DirectionSummary(
                     (link, source, target),
-                    (link, source, target if multiplicity[link] > 1 else None),
+                    (link, source, target if multiple else None),
                     Fraction(metric.value_at(position)),
                     Quantity(Fraction(capacity.value_at(position)), network.units.rate),
                 )

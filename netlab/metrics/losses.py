@@ -125,10 +125,10 @@ def demand_classes(model: Model, names: Sequence[str]) -> dict[int, tuple[str, .
     table = model.demands
     groups: dict[int, list[str]] = defaultdict(list)
     for name, row in zip(names, table.rows(names), strict=True):
-        fact = table.effective_at("priority", int(row))
+        fact = table.value("priority", int(row))
         if fact is None:
             return {}
-        groups[cast(int, fact[0])].append(name)
+        groups[cast(int, fact)].append(name)
     if len(groups) < 2:
         return {}
     return {priority: tuple(groups[priority]) for priority in sorted(groups)}

@@ -429,9 +429,8 @@ def _check_static_answer(question: dict, record: dict) -> dict:
             raise _invalid(
                 question, "settings.outputs", "cannot give these readings for replay"
             )
-        _check_replay(
-            question, result, require_flows=bool(outputs & {"loads", "edge_flows"})
-        )
+        if outputs & {"loads", "edge_flows"}:
+            _check_replay_flows(question, result)
         return answer
     if "loads" in outputs and kind not in {"placement", "max_scale"}:
         raise _invalid(
@@ -1140,28 +1139,17 @@ def _check_question_shape(question: dict) -> None:
         raise _invalid(question, "status", "does not match issues or missing_inputs")
 
 
-def _check_replay(question: dict, result: dict, *, require_flows: bool) -> None:
+def _check_replay_flows(question: dict, result: dict) -> None:
     for index, study in enumerate(result["studies"]):
         for case in study["cases"]:
             if "failed" in case:
                 continue
-            if require_flows and "edge_flows" not in case:
+            if "edge_flows" not in case:
                 raise _invalid(
                     question,
                     f"observation.document result.studies[{index}].cases[{case['index']}].edge_flows",
                     "is required by settings.outputs",
                 )
-            sums = dict.fromkeys((demand["demand"] for demand in case["demands"]), 0)
-            for pair in case["pairs"]:
-                sums[pair["demand"]] += pair["delivered_units"]
-            for demand in case["demands"]:
-                name = demand["demand"]
-                if sums[name] != demand["delivered_units"]:
-                    raise _invalid(
-                        question,
-                        f"observation.document result.studies[{index}].cases[{case['index']}].demands[{name!r}].delivered_units",
-                        "does not match delivered units across replay pairs",
-                    )
 
 
 def _check_answers(
@@ -1172,6 +1160,7 @@ def _check_answers(
 ) -> tuple[list, bool, bool]:
     from netlab_model import (
         State,
+        model_number,
         question_dependencies,
         question_order,
         resolved_network,
@@ -1225,8 +1214,8 @@ def _check_answers(
         row = rows[name]
         if scale_column is not None and scale_column.state[row] == State.STATED:
             value = scale_column.value_at(row)
-            if type(value) in (int, float, Fraction):
-                return Fraction(str(value))
+            if type(value) is int or type(value) is float or type(value) is Fraction:
+                return Fraction(model_number(value))
         return Fraction(1)
 
     def has_table(name: str) -> bool:
@@ -1248,10 +1237,12 @@ def _check_answers(
             if column is not None and column.state[row] == State.STATED
             else default
         )
-        if type(value) is float and math.isfinite(value):
-            return Fraction(repr(value))
-        if isinstance(value, Fraction) or type(value) is int:
-            return Fraction(value)
+        if (
+            isinstance(value, Fraction)
+            or type(value) is int
+            or (type(value) is float and math.isfinite(value))
+        ):
+            return Fraction(model_number(value))
         raise _invalid(question, field, "requires an exact effective model value")
 
     for question in record["questions"]:

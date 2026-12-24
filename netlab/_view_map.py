@@ -194,7 +194,7 @@ class Geography:
             elif item.holder is None or physical[item.holder].length != item.length:
                 stated = True
             elif physical[item.holder].segments:
-                (row,) = table.rows((address,))
+                row = table.row(address)
                 stated = states[row] == State.STATED
             else:
                 stated = False
@@ -212,12 +212,12 @@ class Geography:
         if not any(state == State.STATED for state in set(delays.state)):
             return found
         for address in elements:
-            (row,) = table.rows((address,))
+            row = table.row(address)
             if delays.state[row] != State.STATED:
                 continue
             at: str | None = address
             while at is not None:
-                (source,) = table.rows((at,))
+                source = table.row(at)
                 if rates.state[source] == State.STATED:
                     rate = Fraction(cast(Any, rates.value_at(source)))
                     if rate:

@@ -71,12 +71,12 @@ def _digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _setting(model: Model, question: str, field: str) -> Any:
+def _settings(model: Model, question: str) -> Object:
     from .jobs import _plain
 
     table = model.questions
-    fact = table.effective_at(field, int(table.rows([question])[0]))
-    return None if fact is None else _plain(fact[0])
+    row = table.row(question)
+    return {field: _plain(table.value(field, row)) for field in _SETTINGS}
 
 
 def _demands(model: Model, case: Case) -> dict[str, list[str]]:
@@ -85,14 +85,13 @@ def _demands(model: Model, case: Case) -> dict[str, list[str]]:
     flows = demand_ends(case)
     names = sorted(flows)
 
-    def value(field: str, row: int) -> Any:
-        fact = table.effective_at(field, row)
-        return None if fact is None else fact[0]
-
     rate = planned_rates(case)
     found = {}
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rest = [sorted(flows[name]), *(value(f, row) for f in ("priority", "exclude"))]
+        rest = [
+            sorted(flows[name]),
+            *(table.value(f, row) for f in ("priority", "exclude")),
+        ]
         found[name] = [str(rate(row)), _digest(rest)[:16]]
     return found
 
@@ -135,7 +134,7 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
             f"the search of {outcome.name!r} found no greatest scale "
             f"({case.stop_reason})"
         )
-    settings = {field: _setting(model, outcome.name, field) for field in _SETTINGS}
+    settings = _settings(model, outcome.name)
     return {
         "question": outcome.name,
         "value": str(case.scale),
@@ -155,17 +154,18 @@ def _planned_placement(
     from the same failure study.
     """
     study = report.get("failure_study")
+    table = model.questions
 
     def laws(name: str) -> tuple[str, ...]:
         """The failure studies of a question, which may write one as text."""
-        written = _setting(model, name, "failures") or ()
+        written = cast(Any, table.value("failures", table.row(name))) or ()
         return (written,) if isinstance(written, str) else tuple(written)
 
     planned = {
         outcome.name: laws(outcome.name)
         for outcome in run.values()
         if outcome.type == "placement"
-        and _setting(model, outcome.name, "scale") in (None, 1)
+        and table.value("scale", table.row(outcome.name)) in (None, 1)
     }
     if study is not None:
         planned = {name: found for name, found in planned.items() if study in found}
@@ -196,7 +196,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     study = cases[0].study
     if study is None:
         raise _UnavailableReading(f"question {outcome.name!r} has no failure study")
-    settings = {field: _setting(model, outcome.name, field) for field in _SETTINGS}
+    settings = _settings(model, outcome.name)
     return {
         "question": outcome.name,
         "study": study,
@@ -216,7 +216,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
 
 def _capex(run: Run, model: Model) -> Object:
     components = model.components
-    if all(components.effective_at("capex", i) is None for i in range(len(components))):
+    if all(components.value("capex", i) is None for i in range(len(components))):
         raise _NoPrices("the model states no prices of equipment")
     return {"value": str(equipment_totals(run).capex)}
 

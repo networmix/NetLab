@@ -44,13 +44,6 @@ def selection_text(selection: Any) -> str:
     return " with ".join(filter(None, (names, match)))
 
 
-def question_setting(model: Model, question: str, field: str) -> Any:
-    """Read one resolved field of a question, or None if nothing states it."""
-    table = model.questions
-    fact = table.effective_at(field, int(table.rows((question,))[0]))
-    return None if fact is None else fact[0]
-
-
 def limit_label(item: QuestionLimit) -> str | None:
     return None if item.demands is None else selection_text(item.demands)
 
@@ -109,7 +102,7 @@ def check_answer_limits(model: Model, answer: dict) -> None:
 
     @cache
     def percentile(name: str) -> Fraction:
-        value = question_setting(model, name, "delay_percentile")
+        value = model.questions.value("delay_percentile", model.questions.row(name))
         return Fraction(100) if value is None else Fraction(str(value))
 
     def witnesses(name: str, rows: list[dict]) -> None:

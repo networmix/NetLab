@@ -16,7 +16,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from netlab_model import LinkTable, Model, Table, TimeRequest, ValueSource
+    from netlab_model import LinkTable, Model, TimeRequest, ValueSource
 
 Object = dict[str, Any]
 Source = tuple[str, int]
@@ -39,11 +39,6 @@ def _digest(value: Any) -> str:
 
     text = json.dumps(value, sort_keys=True, default=plain)
     return sha256(text.encode()).hexdigest()
-
-
-def _value(table: Table, field: str, row: int) -> Any:
-    fact = table.effective_at(field, row)
-    return None if fact is None else fact[0]
 
 
 def element(model: Model, kind: str, row: int) -> Element:
@@ -149,10 +144,9 @@ def _causes(model: Model, spread: Mapping[Element, Object]) -> dict[str, str]:
 
 def named_sets(model: Model, name: str) -> list[str]:
     """The addresses of the sets that the modes of a policy name, in their order."""
-    (row,) = model.failures.rows([name])
     from netlab_model import failure_policy
 
-    if _value(model.failures, "modes", int(row)) is None:
+    if model.failures.value("modes", model.failures.row(name)) is None:
         return []
     return [
         item.name
@@ -167,10 +161,10 @@ def one_cause(model: Model, name: str) -> bool:
     from netlab_model import failure_policy
 
     table = model.failures
-    (row,) = map(int, table.rows([name]))
-    if _value(table, "modes", row) is None:
+    row = table.row(name)
+    if table.value("modes", row) is None:
         size = sum(len(table.relation(kind).targets_at(row)) for kind in _KINDS)
-        return size <= 1 or _value(table, "any", row) == 1
+        return size <= 1 or table.value("any", row) == 1
     return all(
         len(mode.failures) <= 1
         and all(
@@ -192,9 +186,9 @@ def read_law(model: Model, name: str) -> Object:
     table = model.failures
 
     def record(address: str) -> tuple[int, Object]:
-        (row,) = map(int, table.rows([address]))
+        row = table.row(address)
         fields = (*_SET, "expand_groups", "modes")
-        return row, {field: _value(table, field, row) for field in fields}
+        return row, {field: table.value(field, row) for field in fields}
 
     row, own = record(name)
     if own["modes"] is None:
@@ -217,7 +211,7 @@ def read_law(model: Model, name: str) -> Object:
     picked = [[(kind, int(row)) for row in rows] for _, kind, rows in sets]
     elements = [[element(model, *item) for item in items] for items in picked]
     weights = [
-        [_value(model.tables()[kind], field, row) for kind, row in items]
+        [model.tables()[kind].value(field, row) for kind, row in items]
         for (fields, *_), items in zip(sets, picked, strict=True)
         if (field := fields.get("weight_by")) is not None
     ]

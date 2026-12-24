@@ -740,9 +740,9 @@ def _check_unanswered_study(model: Model, question: str, study: str) -> None:
     from netlab_model import State
 
     table = model.questions
-    (row,) = table.rows((f"/{question}",))
+    row = table.row(f"/{question}")
     selection = table.get_column("failures")
-    if selection is not None and selection.state[int(row)] == State.STATED:
+    if selection is not None and selection.state[row] == State.STATED:
         failures = model.failures
         kinds = failures.column("failure_kind")
         if any(

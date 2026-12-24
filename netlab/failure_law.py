@@ -173,11 +173,11 @@ def _pool_facts(model: Model, law: list[_Mode]) -> tuple[list[_Pool], str]:
         lengths = []
         if mode.length_weighted:
             for member in pool:
-                value = model.physical.effective_at("length", int(member))
+                value = model.physical.value("length", int(member))
                 if value is None:
                     address = model.physical.addresses[int(member)]
                     raise ValueError(f"Physical element {address!r} needs length")
-                lengths.append(_nonnegative(value[0], "Length"))
+                lengths.append(_nonnegative(value, "Length"))
             measure = sum(lengths, Fraction(0))
         members = ()
         if mode.common:

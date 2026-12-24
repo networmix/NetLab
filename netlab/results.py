@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
     from netlab_model import (
         Answer,
-        CaseRows,
         ForwardingFailure,
         LoadSizeLimit,
         Model,
@@ -38,7 +37,6 @@ if TYPE_CHECKING:
         Request,
         RequestNetwork,
         Results,
-        ResultStudy,
         Study,
     )
     from netlab_model import (
@@ -155,27 +153,6 @@ class Delay:
         if self.within is not None and self.offered is not None and self.offered.amount:
             return self.within.amount / self.offered.amount
         return None
-
-
-@dataclass(frozen=True, slots=True)
-class _Search:
-    stop_reason: str
-    bound: Fraction | None
-    best_probe: int | None
-
-
-def _search_facts(
-    studies: tuple[ResultStudy, ...],
-) -> tuple[tuple[_Search | None, ...], ...]:
-    return tuple(
-        tuple(
-            _Search(search.stop_reason, _fraction(search.bound), search.best_probe)
-            if item is not None and (search := item.search) is not None
-            else None
-            for item in study.evidence or ()
-        )
-        for study in studies
-    )
 
 
 def _fraction(value: _Amount | None) -> Fraction | None:
@@ -358,8 +335,7 @@ def _resolve(model: Model, selector: str) -> str:
     from netlab_model import question_order
 
     question_order(model, (selector,))
-    (row,) = model.questions.rows((selector,))
-    return model.questions.addresses[int(row)]
+    return model.questions.addresses[model.questions.row(selector)]
 
 
 class _OutputError(ValueError):
@@ -570,7 +546,6 @@ class _LiveStudy:
     study: Study
     request: Request
     demands: tuple[str, ...]
-    search: tuple[_Search | None, ...] = ()
 
     @cached_property
     def facts(self) -> _Data:
@@ -810,8 +785,6 @@ class Case:
                 for row in self._live.study.delivery(self.index)
             )
         if self._kind == "placement":
-            # A row keeps what its demand asks, before the case excuses any of it.
-            down = set(self._case["down"]["nodes"])
             return tuple(
                 Leaf(
                     row["demand"],
@@ -819,12 +792,7 @@ class Case:
                     tuple(row["sources"]),
                     tuple(row["destinations"]),
                     self._rate(row["result"]["delivered_units"]),
-                    self._rate(
-                        0
-                        if down.issuperset(row["sources"])
-                        or down.issuperset(row["destinations"])
-                        else row["reference_request_units"]
-                    ),
+                    self._rate(row["offered_units"]),
                 )
                 for row in self._case["rows"]
             )
@@ -837,7 +805,7 @@ class Case:
                     name,
                     ordinals[name],
                     tuple(row["sources"]),
-                    tuple(row["targets"]),
+                    tuple(row["destinations"]),
                     self._rate(row["delivered_units"]),
                     self._rate(row["offered_units"]),
                 )
@@ -872,29 +840,25 @@ class Case:
             return _fraction(self._live.study.value("scale", self.index))
         return _fraction(self._case["scale"])
 
-    def _search(self, name: str) -> _Search:
+    def _search(self, name: Literal["stop_reason", "bound", "best_probe"]) -> Any:
         self._check(name, "max_scale")
         if self._live is None:
-            return _Search(
-                self._case["stop_reason"],
-                _fraction(self._case["bound"]),
-                self._case["best_probe"],
-            )
-        search = self._live.search[self.index]
+            return self._case[name]
+        search = self._live.study.search(self.index)
         assert search is not None
-        return search
+        return getattr(search, name)
 
     @property
     def stop_reason(self) -> str:
-        return self._search("stop_reason").stop_reason
+        return self._search("stop_reason")
 
     @property
     def bound(self) -> Fraction | None:
-        return self._search("bound").bound
+        return _fraction(self._search("bound"))
 
     @property
     def best_probe(self) -> int | None:
-        return self._search("best_probe").best_probe
+        return self._search("best_probe")
 
     @property
     def delay_within(self) -> tuple[Delay, ...]:
@@ -1012,12 +976,12 @@ def _capacities(
 ) -> dict[_Direction, Quantity]:
     """Read what the recorded failures, drops and hard drain leave to traffic."""
     from netlab_model import resolved_network
-    from ngraph.frontend import available_capacities
 
-    left = available_capacities(model, _closed(model, held), q)
-    directions = _load_directions(model, resolved_network(model))
+    network = resolved_network(model)
+    left = _remaining(model, network, held, q)
+    directions = _load_directions(model, network)
     return {
-        key: Quantity(amount, unit)
+        key: Quantity(Fraction(amount), unit)
         for pair, amounts in zip(directions, left, strict=True)
         for (_, key), amount in zip(pair, amounts, strict=True)
     }
@@ -1034,7 +998,6 @@ def _without_capacity(
     ``capacities`` are those of whole links that campaigns set, as configured then.
     """
     from netlab_model import resolved_network
-    from ngraph.frontend import available_capacities
 
     network, names, nodes = (
         resolved_network(model),
@@ -1043,7 +1006,7 @@ def _without_capacity(
     )
     closed = set()
     nominal = tuple(sorted((_link_row(model, link), c) for link, c in capacities))
-    left = available_capacities(model, _closed(model, held), q, nominal)
+    left = _remaining(model, network, held, q, nominal)
     for i, pair in enumerate(left):
         if all(pair):
             continue
@@ -1057,17 +1020,20 @@ def _without_capacity(
 
 def _link_row(model: Model, reference: Mapping[str, Any]) -> int:
     link, links = reference["link"], model.links
-    rows = (
-        links.link_rows([(link, *reference["ends"])])
-        if "ends" in reference
-        else links.rows(link)
-    )
-    return int(rows[0])
+    if "ends" in reference:
+        return int(links.link_rows([(link, *reference["ends"])])[0])
+    return links.row(link)
 
 
-def _closed(model: Model, held: Mapping[str, Any]) -> CaseRows:
-    """Name by model row what a recorded state and its hard drain take away."""
-    from netlab_model import CaseRows
+def _remaining(
+    model: Model,
+    network: RequestNetwork,
+    held: Mapping[str, Any],
+    q: Fraction,
+    capacities: Iterable[tuple[int, Fraction]] = (),
+) -> tuple[tuple[int | Fraction, int | Fraction], ...]:
+    """Resolve the recorded failures and hard drain to the rows Model takes."""
+    from netlab_model import ActionTargets, CaseRows, open_capacities
 
     nodes = model.nodes
     link_row = partial(_link_row, model)
@@ -1076,33 +1042,39 @@ def _closed(model: Model, held: Mapping[str, Any]) -> CaseRows:
         sender, receiver = reference["from"], reference.get("to")
         ends = {} if receiver is None else {"ends": (sender, receiver)}
         row = link_row({"link": reference["link"], **ends})
-        return row, int(nodes.rows(sender)[0])
+        return row, nodes.row(sender)
 
-    def rows(record: _Data) -> tuple[tuple[Any, ...], ...]:
-        return (
-            tuple(int(nodes.rows(name)[0]) for name in record["nodes"]),
+    def rows(record: _Data) -> ActionTargets:
+        return ActionTargets(
+            tuple(map(nodes.row, record["nodes"])),
             tuple(map(link_row, record["links"])),
             tuple(map(edge, record["edges"])),
         )
 
     failed, dropped = rows(held["down"]), rows(held["drop"])
-    drained = rows(held["drained"]["hard"])
-    down = [mine + others for mine, others in zip(failed, drained, strict=True)]
-    return CaseRows(
-        nodes=down[0],
-        links=down[1],
-        edges=down[2],
+    case = CaseRows(
+        nodes=failed.nodes,
+        links=failed.links,
+        edges=failed.edges,
         circuits=tuple(
             (
                 link_row(row["link"]),
-                int(model.physical.rows(row["carrier"])[0]),
+                model.physical.row(row["carrier"]),
                 row["down"],
             )
             for row in held["circuits"]
         ),
-        drop_nodes=dropped[0],
-        drop_links=dropped[1],
-        drop_edges=dropped[2],
+        drop_nodes=dropped.nodes,
+        drop_links=dropped.links,
+        drop_edges=dropped.edges,
+    )
+    return open_capacities(
+        model,
+        network,
+        case,
+        q,
+        drained=rows(held["drained"]["hard"]),
+        capacities=capacities,
     )
 
 
@@ -1111,7 +1083,6 @@ def _load_directions(
 ) -> list[tuple[tuple[int, _Direction], tuple[int, _Direction]]]:
     """Name both directions of each forwarding link by its sending node's row."""
     names, nodes = model.links.addresses, model.nodes.addresses
-    multiplicity = Counter(names)
     directions = []
     for wire, a, b in zip(
         map(int, network.link_rows),
@@ -1120,7 +1091,7 @@ def _load_directions(
         strict=True,
     ):
         link, left, right = names[wire], nodes[a], nodes[b]
-        multiple = multiplicity[link] > 1
+        multiple = "ends" in model.links.reference(wire)
         directions.append(
             (
                 (a, (link, left, right if multiple else None)),
@@ -1770,7 +1741,6 @@ class Outcome:
     _issues: tuple[Issue, ...] = field(default=(), repr=False)
     _observation: _Data | None = field(default=None, repr=False)
     _inner: _Data | None = field(default=None, repr=False)
-    _search: tuple[tuple[_Search | None, ...], ...] = field(default=(), repr=False)
     _has_loads: bool = field(default=False, repr=False)
     _model: Model | None = field(default=None, repr=False)
     _time_unit: str | None = field(default=None, repr=False)
@@ -1940,10 +1910,8 @@ class Outcome:
         demands = tuple(request.model.demands.address(request.demands.rows))
         bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
-        for index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
-            live = _LiveStudy(
-                study, request, demands, self._search[index] if self._search else ()
-            )
+        for study in cast("tuple[Study, ...]", answer.studies):
+            live = _LiveStudy(study, request, demands)
             cases.extend(
                 Case(
                     None,

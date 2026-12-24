@@ -1127,13 +1127,15 @@ def test_replay_demand_must_equal_its_grouped_pairs(tmp_path):
     record = json.loads(job.output.read_text())
     (question,) = record["questions"]
     document = question["observation"]["document"]
-    document["answers"][0]["result"]["studies"][0]["cases"][0]["pairs"][0][
-        "delivered_units"
-    ] = 0
+    pair = document["answers"][0]["result"]["studies"][0]["cases"][0]["pairs"][0]
+    # Keep the pair balanced. Only its sum with its sibling contradicts the demand.
+    pair["dropped_units"] += pair["delivered_units"]
+    pair["delivered_units"] = 0
     question["expected"]["answer_sha256"] = fingerprint(document)
-    nm.build_answers(document)
+    with pytest.raises(ValueError, match="delivered units disagree with the pairs"):
+        nm.build_answers(document)
     previous = job.output.read_bytes()
-    problem = "Question 'replay': .*delivered_units does not match delivered units across replay pairs"
+    problem = "Question 'replay': .*delivered units disagree with the pairs"
     with pytest.raises(ValueError, match=problem):
         _publish(job, deepcopy(record))
     assert job.output.read_bytes() == previous

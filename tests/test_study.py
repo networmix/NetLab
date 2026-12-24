@@ -1425,7 +1425,9 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
 
     wire = _wire(jobs[0].output)
     digest = deepcopy(wire)
-    (demand,) = cases_of(digest, "placed")[0]["demands"]
+    _named(digest, "placed")["expected"]["answer_sha256"] = "0" * 64
+    unbalanced = deepcopy(wire)
+    (demand,) = cases_of(unbalanced, "placed")[0]["demands"]
     assert demand["delivered_units"] == 5
     demand["lost_capacity_units"] = 1
     unreadable = deepcopy(wire)
@@ -1435,6 +1437,7 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
     }
     for changed, reason in (
         (digest, "Question 'placed': .*answer_sha256"),
+        (unbalanced, "Question 'placed': .*offered_units must be the sum"),
         (unreadable, "Question 'most': observation.kind"),
         (unlisted, "requested_questions"),
         (

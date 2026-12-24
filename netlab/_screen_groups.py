@@ -321,12 +321,11 @@ class FailureGroups:
                 "id": model.tables()[section].addresses[row],
             }
             if section == "physical":
-                length = model.physical.effective_at("length", row)
+                from netlab_model import model_number
+
+                length = model.physical.value("length", row)
                 if length is not None:
-                    amount = cast(Any, length[0])
-                    value = Fraction(
-                        str(amount) if isinstance(amount, float) else amount
-                    )
+                    value = Fraction(model_number(cast(Any, length)))
                     if getattr(model.units.length, "value", "km") == "m":
                         value /= 1000
                     member["length_km"] = str(value)

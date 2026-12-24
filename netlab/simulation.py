@@ -16,7 +16,6 @@ from .results import (
     _keeps_loads,
     _normalize_static_outputs,
     _normalize_time_outputs,
-    _search_facts,
 )
 
 if TYPE_CHECKING:
@@ -344,7 +343,6 @@ def _run_questions(
         failure_seeds: tuple[int | None, ...] = ()
         refusals: tuple[Refusal, ...] = ()
         missing_inputs: tuple[str, ...] = ()
-        search = ()
         try:
             request = ask(model, name, answers=answers, results=recorded)
             failure_seeds = tuple(study.seed for study in request.studies)
@@ -405,8 +403,6 @@ def _run_questions(
                             ),
                         )
                     ) from error
-                if request.type == "max_scale":
-                    search = _search_facts(static.studies)
                 answer = attach(model, request, static)
         except Refused as exc:
             status, refusals = "refused", exc.refusals
@@ -424,7 +420,6 @@ def _run_questions(
             missing_inputs=missing_inputs,
             failure_seeds=failure_seeds,
             _issues=tuple(map(_issue, refusals)),
-            _search=search,
             _has_loads=_keeps_loads(flags),
         )
     return Run(

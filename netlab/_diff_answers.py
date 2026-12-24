@@ -75,10 +75,12 @@ _CLOCKS = ("time_to_failure", "time_to_repair")
 
 def _duration(table, row, field):
     """Resolve the default distribution even when a process never fired."""
-    value = table.effective_at(field, row)[0]
+    from netlab_model import model_number
+
+    value = table.value(field, row)
     return {
         "distribution": value.get("distribution", "exponential"),
-        **{k: str(Fraction(str(v))) for k, v in value.items() if k != "distribution"},
+        **{k: str(model_number(v)) for k, v in value.items() if k != "distribution"},
     }
 
 
@@ -127,10 +129,10 @@ def _failure_inputs(model, question, study, details, time=None):
             if "outages" in target:
                 target["outages"].sort()
 
-        row = int(model.questions.rows([question])[0])
-        selection = model.questions.effective_at("random_failures", row)
-        if selection:
-            pool = select(model, _plain(selection[0]))
+        row = model.questions.row(question)
+        selection = model.questions.value("random_failures", row)
+        if selection is not None:
+            pool = select(model, _plain(selection))
             processes = []
             for index in pool.rows:
                 sources["random_failures"].append((pool.kind, int(index)))
@@ -332,13 +334,15 @@ def _matrix(case: Case) -> dict:
 
 def _settings(table, name, defaults: Object) -> Object:
     """Read resolved fields without asking or solving the question again."""
-    row = int(table.rows([name])[0])
+    from netlab_model import model_number
+
+    row = table.row(name)
     result = {}
     for field, default in defaults.items():
-        fact = table.effective_at(field, row)
-        value = _plain(fact[0]) if fact else default
+        fact = table.value(field, row)
+        value = _plain(fact) if fact is not None else default
         if type(value) in (float, int):
-            value = str(Fraction(str(value)))
+            value = str(model_number(value))
         if value is not None:
             result[field] = value
     return result
@@ -483,7 +487,7 @@ def _question(
     base["goal"] = _settings(questions, name, goal)
     if kind == "loss_over_time":
         # Only a campaign changes a value that a failure can follow.
-        campaigns = questions.effective_at("campaigns", int(questions.rows([name])[0]))
+        campaigns = questions.value("campaigns", questions.row(name))
         time = ask(run.model, name).time if campaigns else None
         for timed in outcome.time_studies:
             runs = [r for r in timed.runs if r.weight]
