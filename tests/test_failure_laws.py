@@ -1,4 +1,4 @@
-"""Failure laws compare by what they do, and a price needs one law on both sides."""
+"""A price of the mean delivery needs one failure law, input by input, on both sides."""
 
 from __future__ import annotations
 
@@ -76,8 +76,9 @@ def _policy(fail=1, stand=3, mode=None, **changes):
     }
 
 
-def _added(folder, before, after, laws=None):
+def _added(folder, before, after, laws=None, recipes=((), ())):
     """What the comparison and the Study screen say of the two designs."""
+    study = REPORT | ({"shared_through": None} if any(recipes) else {})
     jobs = [
         ModelJob(
             name,
@@ -86,17 +87,18 @@ def _added(folder, before, after, laws=None):
             coordinates={"choice": name, "seed": 11},
             workers=1,
             failure_laws={"cuts": laws[i]} if laws else {},
-            **readings(REPORT),
+            recipe=recipes[i],
+            **readings(study),
         )
         for i, (name, document) in enumerate((("before", before), ("after", after)))
     ]
-    batch = run_jobs(jobs, report=REPORT)
+    batch = run_jobs(jobs, report=study)
     assert {run.status for run in batch.values()} == {"completed"}
     runs = [read_run(job.output) for job in jobs]
     found = compare(batch.study, {run.row: run for run in runs})["added_capacity"]
     pair = found["before", "after"]
     report = screen_report(
-        REPORT, coordinates={job.row: job.coordinates for job in jobs}
+        study, coordinates={job.row: job.coordinates for job in jobs}
     )
     shown = study_view(ScreenStudy.from_runs(runs, report=report), selection={})
     for field in shown["extra_capacity"]["fields"]:
@@ -130,37 +132,9 @@ def _built(documents, modes, together=True):
 # the mean grows by 3 and the price is 8.
 SAME = {
     "as it is": ({}, {}, 8),
-    "reversed modes": ({}, {"law": {"modes": _policy()["modes"][::-1]}}, 8),
-    "weights in another scale": (
-        {"law": _policy(0.3, 0.7)},
-        {"law": _policy(3, 7)},
-        Fraction(60, 7),
-    ),
-    "a split mode": (
-        {"law": _policy(2, 6)},
-        {"law": {"modes": [*_policy()["modes"], *_policy()["modes"]]}},
-        8,
-    ),
-    "a mode that never comes": (
-        {},
-        {
-            "law": {
-                "modes": [
-                    *_policy()["modes"],
-                    {"weight": 0, "failures": [{"links": "upper", "any": 1}]},
-                ]
-            }
-        },
-        8,
-    ),
     "a variable for a value": (
         {"law": _policy(fail="$risk"), "vars": {"risk": 1, "other": 1}},
         {"law": _policy(), "vars": {"risk": 5, "other": 2}},
-        8,
-    ),
-    "a condition in other words": (
-        {"law": _policy(links="*", match={"metric": "$near"}), "vars": {"near": 1}},
-        {"law": _policy(links="*", match={"metric": [1.0]}), "vars": {"near": 4}},
         8,
     ),
     "a condition on a tag of a rule": (
@@ -168,64 +142,68 @@ SAME = {
         {"law": _policy(links="*", match={"attrs.risk": 1})},
         8,
     ),
-    "an effect of the mode": (
-        {"law": _policy(effect="drop")},
-        {"law": _policy(mode={"effect": "$fault"}), "vars": {"fault": "drop"}},
-        # A dropped line loses its traffic: 3/4 of the 4 more that it carries.
-        8,
-    ),
     "a set in a group": (
-        {"law": _policy()},
-        {"law": {"modes": [{"weight": 1, "failures": ["/group/outer/cut"]}, _policy()["modes"][1]]}},
-        8,
-    ),
-}  # fmt: skip
-DIFFERENT = {
-    "effect by a variable": (
-        {"law": _policy(effect="$fault"), "vars": {"fault": "drop"}},
-        {"law": _policy(effect="$fault"), "vars": {"fault": "down"}},
-        "(drop) in 1/4 of the draws against all of 1 links (down)",
-    ),
-    "effect": (
-        {"law": _policy(effect="drop")},
-        {},
-        "(drop) in 1/4 of the draws against all of 1 links (down)",
-    ),
-    "effect of the mode": (
-        {"law": _policy(mode={"effect": "drop"})},
-        {},
-        "(drop) in 1/4 of the draws against all of 1 links (down)",
-    ),
-    "weight": (
-        {},
-        {"law": _policy(fail=2)},
-        "in 1/4 of the draws against all of 1 links (down) in 2/5",
-    ),
-    "weight by a variable": (
-        {"law": _policy(fail="$risk"), "vars": {"risk": 1}},
-        {"law": _policy(fail="$risk"), "vars": {"risk": 2}},
-        "in 1/4 of the draws against all of 1 links (down) in 2/5",
-    ),
-    "selection": ({}, {"law": _policy(links="upper")}, "different elements can fail"),
-    "condition by a variable": (
-        {"law": _policy(links="*", match={"metric": "$m"}), "vars": {"m": 4}},
-        {"law": _policy(links="*", match={"metric": "$m"}), "vars": {"m": 1}},
-        "different elements can fail",
-    ),
-    "count": (
-        {"law": _policy(links="*")},
-        {"law": _policy(links="*", any=2)},
-        "any 1 of 3 links (down) in 1/4 of the draws against any 2 of 3 links",
-    ),
-    "groups": (
-        {"law": _policy(links="upper") | {"expand_groups": True}},
-        {"law": _policy(links="upper")},
-        "different groups fail",
+        {"law": {"modes": [{"weight": 1, "failures": ["/group/outer/cut"]}]}},
+        {"law": {"modes": [{"weight": 1, "failures": ["/group/outer/cut"]}]}},
+        None,
     ),
     "weights of the elements": (
         {"law": _policy(links="*", match={"metric": 4}, weight_by="attrs.near")},
-        {"law": _policy(links="*", match={"metric": 4}, weight_by="attrs.far")},
-        "other probabilities",
+        {"law": _policy(links="*", match={"metric": 4}, weight_by="attrs.near")},
+        # The direct line always stands: 4 more for 24.
+        6,
+    ),
+}
+RECORD = "the failure records differ"
+ELEMENTS = "different elements can fail"
+# The first ones would draw the same outcomes, but are written in another way.
+DIFFERENT = {
+    "reversed modes": ({}, {"law": {"modes": _policy()["modes"][::-1]}}, RECORD),
+    "weights in another scale": (
+        {"law": _policy(0.3, 0.7)},
+        {"law": _policy(3, 7)},
+        RECORD,
+    ),
+    "a split mode": (
+        {"law": _policy(2, 6)},
+        {"law": {"modes": [*_policy()["modes"], *_policy()["modes"]]}},
+        RECORD,
+    ),
+    "a condition in other words": (
+        {"law": _policy(links="*", match={"metric": 1})},
+        {"law": _policy()},
+        RECORD,
+    ),
+    "effect by a variable": (
+        {"law": _policy(effect="$fault"), "vars": {"fault": "drop"}},
+        {"law": _policy(effect="$fault"), "vars": {"fault": "down"}},
+        RECORD,
+    ),
+    "effect": ({"law": _policy(effect="drop")}, {}, RECORD),
+    "effect of the mode": ({"law": _policy(mode={"effect": "drop"})}, {}, RECORD),
+    "weight": ({}, {"law": _policy(fail=2)}, RECORD),
+    "weight by a variable": (
+        {"law": _policy(fail="$risk"), "vars": {"risk": 1}},
+        {"law": _policy(fail="$risk"), "vars": {"risk": 2}},
+        RECORD,
+    ),
+    "selection": ({}, {"law": _policy(links="upper")}, ELEMENTS),
+    "condition by a variable": (
+        {"law": _policy(links="*", match={"metric": "$m"}), "vars": {"m": 4}},
+        {"law": _policy(links="*", match={"metric": "$m"}), "vars": {"m": 1}},
+        ELEMENTS,
+    ),
+    "count": ({"law": _policy(links="*")}, {"law": _policy(links="*", any=2)}, RECORD),
+    "groups": (
+        {"law": _policy(links="upper") | {"expand_groups": True}},
+        {"law": _policy(links="upper")},
+        RECORD,
+    ),
+    # The wider line is also likelier to fail.
+    "weights of the elements": (
+        {"law": _policy(links="*", weight_by="capacity")},
+        {"law": _policy(links="*", weight_by="capacity")},
+        "the elements have different weights",
     ),
 }
 
@@ -252,7 +230,11 @@ def _documents(old, new):
 def test_one_law_in_other_words_keeps_the_price(tmp_path, name):
     old, new, price = SAME[name]
     pair = _added(tmp_path, *_documents(old, new))
-    assert (pair[PRICE]["status"], pair[PRICE]["value"]) == ("established", price)
+    if price is None:
+        # The line always fails, so the detour carries the same.
+        assert pair[PRICE]["status"] == "no gain"
+    else:
+        assert pair[PRICE]["value"] == price
 
 
 @pytest.mark.parametrize("name", DIFFERENT)
@@ -277,7 +259,7 @@ def test_a_rule_that_turns_the_groups_off_changes_a_built_law(tmp_path):
         assert pair[PRICE]["status"] == "not comparable"
 
 
-def test_the_names_and_the_order_of_built_modes_are_not_the_law(tmp_path):
+def test_the_names_of_built_modes_are_not_in_the_law_and_their_order_is(tmp_path):
     cut = {"links": "direct", "any": 1}
     detour = {"links": "upper", "any": 1}
     documents = [_design(), _design(124, 9)]
@@ -287,8 +269,8 @@ def test_the_names_and_the_order_of_built_modes_are_not_the_law(tmp_path):
     documents = [_design(), _design(124, 9)]
     modes = [{"a": cut, "b": detour}, {"b": detour, "a": cut}]
     laws = _built(documents, modes, together=False)
-    # The line stands in one outcome of two.
-    assert _added(tmp_path / "order", *documents, laws)[PRICE]["value"] == 12
+    order = _added(tmp_path / "order", *documents, laws)
+    assert RECORD in order[PRICE]["reason"]
 
 
 def test_built_laws_that_fail_other_lines_have_no_price(tmp_path):
@@ -315,7 +297,7 @@ def test_a_design_with_more_lines_that_fail_has_gains_and_no_price(tmp_path, rec
     assert pair["added_mean_delivery"]["value"].amount == 3
     assert pair[PRICE]["status"] == "not comparable"
     for field in ("added_mean_delivery", PRICE):
-        assert "different elements can fail" in pair[field]["reason"]
+        assert ELEMENTS in pair[field]["reason"]
     # The limit does not depend on failures: 6 Gb/s more for 24.
     assert pair[LIMIT]["value"] == 4
 
@@ -356,27 +338,33 @@ def test_designs_without_prices_keep_both_gains(tmp_path):
     assert pair[LIMIT]["status"] == pair[PRICE]["status"] == "no prices"
 
 
-def test_a_set_reads_the_same_by_its_name_and_in_its_mode():
+def test_a_named_set_brings_its_own_fields_into_the_policy():
+    def law(**changes):
+        cut = {"links": ["upper", "lower"], "any": 1, "from": "C"} | changes
+        model = _design()
+        modes = [{"weight": 1, "failures": ["cut"]}]
+        inner = {"cut": cut, "cuts": {"modes": modes}}
+        model["failures"] = {"group": {"failures": inner}}
+        model["questions"]["at-plan"]["failures"] = "group/cuts"
+        return _read(model, "group/cuts")
+
+    assert law_difference(law(), law()) is None
+    assert law_difference(law(), law(weight_by="metric"))
+    assert law_difference(law(), law(effect="drop"))
+    whole = law()
+    del (cut := {"links": ["upper", "lower"], "any": 1})["any"]
+    assert law_difference(whole, law(**cut, any="all"))
+
+
+def test_a_set_and_the_policy_of_that_set_are_two_records():
     model = _design()
-    cut = {"links": ["direct", "upper"], "any": 1, "from": "A", "weight_by": "metric"}
-    model["failures"] |= {
-        "named": cut,
-        "inline": {"modes": [{"weight": 2, "failures": [cut]}]},
-        "by_name": {"modes": [{"weight": 1, "failures": ["named"]}]},
-        "whole": {"links": "direct"},
-        "sure": {"links": "direct", "probability": 1},
-        "never": {"links": "direct", "probability": 0},
-    }
+    cut = {"links": "direct", "any": 1}
+    model["failures"] |= {"named": cut, "sure": {"links": "direct", "probability": 1}}
     built = netlab_model.build_model(model)
-    laws = {name: read_law(built, name) for name in model["failures"]}
-    assert law_difference(laws["named"], laws["inline"]) is None
-    assert law_difference(laws["named"], laws["by_name"]) is None
-    assert law_difference(laws["whole"], laws["sure"]) is None
-    assert law_difference(laws["whole"], laws["never"])
-    assert law_difference(laws["whole"], laws["named"]) == "different elements can fail"
-    del cut["from"]
-    without = netlab_model.build_model(model)
-    assert law_difference(laws["named"], read_law(without, "named"))
+    laws = {name: read_law(built, name) for name in ("cuts", "named", "sure")}
+    assert law_difference(laws["named"], laws["named"]) is None
+    for first, second in itertools.combinations(laws.values(), 2):
+        assert law_difference(first, second).startswith(RECORD)
 
 
 def test_members_of_one_record_with_their_own_lines_are_two_laws():
@@ -403,7 +391,7 @@ def test_draws_of_one_law_need_one_seed_and_number(tmp_path):
     assert status("number", draws, draws | {"iterations": 19}) == "not comparable"
     assert status("exact", {}, draws) == "not comparable"
     backwards = {"law": {"modes": _policy()["modes"][::-1]}}
-    assert status("order", draws, draws | backwards) == "established"
+    assert status("order", draws, draws | backwards) == "not comparable"
 
 
 def _lines(weights, any_=1, share=Fraction(1), rules=(), weighted=True):
@@ -459,14 +447,14 @@ NEVER = {"links": "l1", "probability": 0}
 
 
 @pytest.mark.parametrize("seed", range(100))
-def test_laws_of_lines_are_one_exactly_if_their_outcomes_are(seed):
+def test_one_law_of_lines_has_one_set_of_outcomes(seed):
     rng = random.Random(seed)
-    kind = ("other line", "scaled", "rates", "never", "share", "swapped")[seed % 6]
+    kind = ("same", "line", "scaled", "rates", "never", "share", "swapped")[seed % 7]
     count = 2 if kind == "rates" else 1
     before = [rng.randint(1, 7) for _ in range(rng.randint(2, 4))]
     shares = [Fraction(rng.randint(1, 6), 6)] * 2
     after, weighted = list(before), True
-    if kind in ("other line", "rates"):
+    if kind in ("line", "rates"):
         after.append(rng.randint(1, 6))
     if kind == "rates":
         shares[0] *= Fraction(sum(before), sum(after))
@@ -492,7 +480,9 @@ def test_laws_of_lines_are_one_exactly_if_their_outcomes_are(seed):
         solved = {failed[1]: chance for failed, chance in _outcomes(document).items()}
         assert solved == expected
     difference = law_difference(*map(_read, documents))
-    assert (difference is None) == (outcomes[0] == outcomes[1]), difference
+    assert (difference is None) == (documents[0] == documents[1]), difference
+    if difference is None:
+        assert outcomes[0] == outcomes[1]
 
 
 def test_a_smaller_chance_beside_a_rule_that_never_picks_has_no_price(tmp_path):
@@ -508,17 +498,7 @@ def test_two_weighted_picks_of_three_lines_are_not_those_of_two(tmp_path):
     after = _lines([1, 9, 1], 2)
     pair = _added(tmp_path, before, after)
     assert pair[PRICE]["status"] == "not comparable"
-    assert "different elements can fail" in pair[PRICE]["reason"]
-
-
-def test_modes_that_differ_by_a_rule_that_never_picks_are_one():
-    document = _lines([1, 1], share=Fraction(1, 2), weighted=False)
-    once = _read(document)
-    modes = document["failures"]["cuts"]["modes"]
-    more = {"weight": 1, "failures": [*modes[0]["failures"], NEVER]}
-    for order in ([more, *modes], [modes[0], more, modes[1]]):
-        document["failures"]["cuts"]["modes"] = [*order, {"weight": 1, "failures": []}]
-        assert law_difference(once, _read(document)) is None
+    assert ELEMENTS in pair[PRICE]["reason"]
 
 
 def _family(line, capex, capacity=5):
@@ -577,43 +557,210 @@ def test_a_mode_without_elements_in_one_design_is_not_in_its_law(tmp_path):
     assert _added(tmp_path / "none", *documents, laws)[PRICE]["status"] == "no gain"
 
 
-def test_a_direction_is_its_sender_and_a_missing_effect_is_down():
-    def law(sender, effect):
+def test_a_direction_is_in_the_law():
+    def law(sender):
         cut = {"links": "direct", "any": 1, "weight_by": "metric", "from": sender}
-        return _read(_design(law=_policy(**cut, **effect)))
+        return _read(_design(law=_policy(**cut)))
 
-    down = law("A", {})
-    assert law_difference(down, law("/A", {"effect": "down"})) is None
-    assert law_difference(down, law("A", {"effect": "drop"}))
-    assert law_difference(down, law("B", {})) == "different elements can fail"
+    assert law_difference(law("A"), law("A")) is None
+    assert law_difference(law("A"), law("B")).startswith(RECORD)
 
 
 def test_a_link_is_the_same_only_between_the_same_devices():
-    document, turned, moved = _design(), _design(), _design()
-    turned["network"]["links"]["direct"]["ends"] = ["B", "A"]
+    document, moved = _design(), _design()
     moved["network"]["links"]["direct"]["ends"] = ["A", "C"]
-    assert law_difference(_read(document), _read(turned)) is None
-    assert (
-        law_difference(_read(document), _read(moved)) == "different elements can fail"
-    )
+    assert law_difference(_read(document), _read(document)) is None
+    assert law_difference(_read(document), _read(moved)) == ELEMENTS
 
 
 def test_a_group_with_other_members_is_another_law():
-    def law(*links, expand=True, pick=None):
+    def law(*links, expand=True, pick=None, facet=True):
         document = _design(law=_policy(links="upper") | {"expand_groups": expand})
-        document["domains"]["together"] = {"links": list(links), "failure": {}}
+        group = {"links": list(links)} | ({"failure": {}} if facet else {})
+        document["domains"]["together"] = group
         if pick:
             document["failures"]["cuts"] = {pick: "together", "any": 1}
         return _read(document)
 
     group = law("upper", "direct")
     assert law_difference(group, law("direct", "upper")) is None
-    assert law_difference(group, law("upper", "lower"))
-    assert law_difference(group, law("upper", "direct", expand=False))
-    # A group that no failed element is in changes nothing.
-    assert law_difference(law("lower"), law("lower", expand=False)) is None
+    for other in (law("upper", "lower"), law("upper", "direct", facet=False)):
+        assert (
+            law_difference(group, other) == "the groups of the failed elements differ"
+        )
+    # A group that no failed element is in is not in the law, nor one that stays.
+    assert law_difference(law("lower"), law("direct")) is None
+    still = [law("upper", name, expand=False) for name in ("lower", "direct")]
+    assert law_difference(*still) is None
     picked = law("upper", "direct", pick="domains")
     assert law_difference(picked, law("upper", "lower", pick="domains"))
+
+
+def _grouped(capex, domains, modes, expand):
+    """A line of the demand and an idle one, and domains that can fail them."""
+    document = _design(capex, 10, {"modes": modes, "expand_groups": expand})
+    document["network"]["nodes"]["D"] = {}
+    document["network"]["links"] = {
+        "main": {"ends": ["A", "B"], "capacity": 10},
+        "idle": {"ends": ["C", "D"], "capacity": 10},
+    }
+    document["demands"]["shipment"]["rate"] = 10
+    document["domains"] |= domains
+    return document
+
+
+def test_each_input_of_the_draw_is_in_the_law():
+    def differ(modes, *groups):
+        """Laws of two sets of domains, and whether other lines fail."""
+        documents = [_grouped(100, group, modes, True) for group in groups]
+        assert _outcomes(documents[0]) != _outcomes(documents[1])
+        return law_difference(*map(_read, documents))
+
+    idle = {"weight": 1, "failures": [{"links": "idle", "any": 1}]}
+    whole = {"weight": 1, "failures": [{"domains": "outer", "any": 1}]}
+    # The inner group is in the first mode. In the second, its facet lets it spread.
+    inner = [{"links": ["main", "idle"]} | facet for facet in ({}, {"failure": {}})]
+    nested = [{"outer": {"domains": {"inner": group}}} for group in inner]
+    assert differ([whole, idle], *nested)
+    # The picked group fails its member, which fails the next group.
+    outer = {"outer": {"links": "idle"}}
+    others = [{"next": {"failure": {}, "links": links}} for links in ("*", "idle")]
+    assert differ([whole], *(outer | other for other in others))
+    # A wider line is likelier to be picked.
+    law = _policy(links="*", weight_by="capacity")
+    wide = [_design(capacity=size, law=law) for size in (5, 9)]
+    assert law_difference(*map(_read, wide)) == "the elements have different weights"
+
+
+def test_a_failure_that_spreads_in_another_way_has_no_price(tmp_path):
+    idle, inner = {"links": "idle", "any": 1}, {"inner": {"links": "idle"}}
+    modes = [{"weight": 1, "failures": [idle]}]
+    # The line fails with the idle one only if both are direct members of the group.
+    documents = [
+        _grouped(
+            capex,
+            {"group": {"failure": {}, "domains": inner, "links": links}},
+            modes,
+            True,
+        )
+        for capex, links in ((100, ["main", "idle"]), (130, ["main"]))
+    ]
+    assert [len(_failed_lines(document)) for document in documents] == [2, 1]
+    nested = _added(tmp_path / "nested", *documents)
+    # The group of the first mode is in both laws. Only the second mode spreads.
+    group = {"group": {"failure": {}, "links": ["main", "idle"]}}
+    modes = [*modes, {"weight": 1, "failures": [{"domains": "group", "any": 1}]}]
+    documents = [
+        _grouped(100, group, modes, True),
+        _grouped(130, group, modes, False),
+    ]
+    flag = _added(tmp_path / "flag", *documents)
+    for pair in (nested, flag):
+        for field in (PRICE, "added_mean_delivery"):
+            assert pair[field]["status"] == "not comparable"
+
+
+def _failed_lines(document):
+    ((nodes, lines, *_), _) = max(_outcomes(document).items(), key=lambda item: item[1])
+    return lines
+
+
+def _cut(kind, capex, early):
+    """A line in a conduit that is always cut, or a device in a place that fails."""
+    document = _design(capex, 10, {"physical": "cut", "any": 1})
+    document["physical"] = {name: {} for name in ("west", "east", "hall", "annex")}
+    for name in ("cut", "other"):
+        conduit = {"ends": ["west", "east"], "length": 1}
+        document["physical"][name] = conduit
+    nodes = document["network"]["nodes"]
+    del nodes["C"]
+    nodes["A"]["location"], nodes["B"]["location"] = "west", "east"
+    line = {"ends": ["A", "B"], "capacity": 10}
+    links = {"main": line | {"via": "cut"}}
+    if kind == "another route" and not early:
+        links["main"]["via"] = "other"
+    if kind == "one more line" and not early:
+        links["more"] = line | {"via": "other"}
+    if kind == "another place":
+        document["failures"]["cuts"] = {"physical": "hall", "any": 1}
+        nodes["M"] = {"location": "hall" if early else "annex"}
+        links = {
+            "near": {"ends": ["A", "M"], "capacity": 10},
+            "far": {"ends": ["M", "B"], "capacity": 10},
+        }
+    document["network"]["links"] = links
+    document["demands"]["shipment"]["rate"] = 10
+    return document
+
+
+@pytest.mark.parametrize("kind", ["another route", "one more line", "another place"])
+def test_a_design_that_avoids_the_same_failure_has_a_price(tmp_path, kind):
+    pair = _added(tmp_path, _cut(kind, 100, True), _cut(kind, 130, False))
+    # Nothing arrives before, and all 10 after for 30 more.
+    assert pair["added_mean_delivery"]["value"].amount == 10
+    assert pair[PRICE]["value"] == 3
+
+
+def test_a_recipe_that_raises_a_line_keeps_the_law(tmp_path):
+    recipes = [
+        ({"augment": {"links": [{"match": {"ends": ["A", "B"]}, "factor": factor}]}},)
+        for factor in (5, 10)
+    ]
+    law = _policy(links="*", weight_by="metric")
+    documents = [_design(100, 1, law) for _ in recipes]
+    pair = _added(tmp_path, *documents, recipes=recipes)
+    # The line fails in 1/4 * 1/9 of the outcomes and carries 5 more in the others.
+    # Another law would not be comparable. Here only the priced equipment is the same.
+    assert pair["added_mean_delivery"]["value"].amount == Fraction(35 * 5, 36)
+    assert pair[PRICE]["status"] == "no added cost"
+
+
+def test_the_segments_of_a_chain_are_in_the_law_and_what_it_holds_is_not():
+    def law(segments, held=()):
+        document = _cut("one more line", 100, True)
+        document["physical"]["chain"] = {
+            "ends": ["west", "east"],
+            "segments": segments,
+            "physical": {name: {"ends": ["/west", "/east"]} for name in held},
+        }
+        return _read(document)
+
+    chain = law(["cut"])
+    assert law_difference(chain, law(["cut"], ["port1", "port2"])) is None
+    assert law_difference(chain, law(["other"]))
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_one_law_of_nested_groups_has_one_set_of_outcomes(seed):
+    rng = random.Random(seed)
+
+    def groups():
+        def group(depth):
+            found = {"links": rng.sample(["main", "idle"], rng.randint(1, 2))}
+            if rng.random() < 0.6:
+                found["failure"] = {}
+            if depth and rng.random() < 0.7:
+                found["domains"] = {"inner": group(depth - 1)}
+            return found
+
+        return {"one": group(2), "two": group(1)}
+
+    def modes():
+        picks = [{"links": "idle", "any": 1}, {"domains": "one", "any": 1}]
+        chosen = rng.sample(picks, rng.randint(1, 2))
+        return [{"weight": 1, "failures": [pick]} for pick in chosen]
+
+    base = [groups(), modes(), rng.random() < 0.7]
+    read, outcomes = (f(_grouped(100, *base)) for f in (_read, _outcomes))
+    assert law_difference(read, _read(_grouped(130, *deepcopy(base)))) is None
+    for i, other in enumerate((groups, groups, groups, modes)):
+        changed = list(base)
+        changed[i // 3] = other()
+        document = _grouped(130, *changed)
+        if law_difference(read, _read(document)) is None:
+            assert _outcomes(document) == outcomes
+    turned = _grouped(130, *base[:2], not base[2])
+    assert law_difference(read, _read(turned))
 
 
 def _some_law(rng):
@@ -647,8 +794,8 @@ def _some_law(rng):
 LINKS = ("direct", "upper", "lower")
 
 
-def _reworded(rng, law):
-    """The same law in another order and scale, with variables for its values."""
+def _with_variables(rng, law):
+    """The same law with variables for some of its values."""
     law, variables = deepcopy(law), {}
 
     def variable(value):
@@ -656,24 +803,12 @@ def _reworded(rng, law):
         variables[name] = value
         return f"${name}"
 
-    scale = rng.choice([1, 2, 4])
     for mode in law["modes"]:
-        mode["weight"] = variable(mode["weight"] * scale)
-        effects = {body.get("effect", "down") for body in mode["failures"]}
+        mode["weight"] = variable(mode["weight"])
         for body in mode["failures"]:
             for field in ("any", "probability", "effect"):
                 if field in body and rng.random() < 0.7:
                     body[field] = variable(body[field])
-            section = "links" if "links" in body else "nodes"
-            rng.shuffle(body[section])
-            body[section] = [f"/{name}" for name in body[section]]
-        if len(effects) == 1 and mode["failures"] and rng.random() < 0.5:
-            for body in mode["failures"]:
-                body.pop("effect", None)
-            mode["effect"] = variable(effects.pop())
-        rng.shuffle(mode["failures"])
-    law["modes"].append({"weight": 0, "failures": [{"links": "*", "any": 1}]})
-    rng.shuffle(law["modes"])
     return law, variables
 
 
@@ -719,9 +854,8 @@ def test_one_law_always_has_one_set_of_outcomes(seed):
     law = _some_law(rng)
     document = _with_group(law)
     read, outcomes = _read(document), _outcomes(document)
-    same = _with_group(*_reworded(rng, law))
+    same = _with_group(*_with_variables(rng, law))
     assert law_difference(read, _read(same)) is None
     assert _outcomes(same) == outcomes
     for other in map(_with_group, _changes(law)):
-        if _outcomes(other) != outcomes:
-            assert law_difference(read, _read(other))
+        assert law_difference(read, _read(other))
