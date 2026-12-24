@@ -1130,7 +1130,8 @@ def _loss_view(run: TimeRun, every: bool = False) -> dict:
     lost, volumes = run.lost, [row.volume for row in rows]
 
     def volume(parts: Sequence[Fraction]) -> str:
-        return f"{_number(sum(parts, Fraction(0)))} {run.rate_unit}·{run.time_unit}"
+        unit = _unit_text((run.rate_unit, run.time_unit))
+        return f"{_number(sum(parts, Fraction(0)))} {unit}"
 
     value = []
     for row in rows if every else rows[:5]:
@@ -2745,8 +2746,17 @@ def _horizon_text(horizon: Quantity) -> str:
     return f"{horizon.amount} {horizon.unit}"
 
 
+# A rate over a time in milliseconds is a volume in the next smaller unit.
+_SMALLER = {"Tb": "Gb", "Gb": "Mb", "Mb": "kb", "kb": "b"}
+
+
 def _unit_text(unit: _Unit) -> str:
-    return " × ".join(unit) if isinstance(unit, tuple) else str(unit)
+    """Name a unit. A rate times a time is a volume: Gb/s and ms give Mb."""
+    if not isinstance(unit, tuple):
+        return str(unit)
+    rate, time = unit
+    volume = rate.removesuffix("/s")
+    return volume if time == "s" else _SMALLER[volume]
 
 
 def _paired_amount(amount: Fraction | float, unit: _Unit) -> dict:

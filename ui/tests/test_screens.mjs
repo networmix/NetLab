@@ -31,7 +31,7 @@ test("a rounded share does not claim all or nothing", () => {
 test("numbers keep their unit, their absence and their exact form", () => {
   assert.equal(quantityText(quantity("120954/1", 120954, "Gb/s"), "number", true), "120\u202f954 Gb/s");
   assert.equal(quantityText(quantity("2907/1000", 2.907), "ratio"), "2.907×");
-  assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "s"]), "number", true), "12 Gb/s × s");
+  assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "s"]), "number", true), "12 Gb");
   assert.equal(quantityText({ status: "unavailable", reason: "no-delivered-paths" }), "–");
   assert.equal(quantityText(null), "–");
   assert.equal(quantityText({ approx: 1.375, unit: null }, "ratio"), "1.375×");

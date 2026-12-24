@@ -15,9 +15,9 @@ def test_ibgp_over_an_igp_loops_until_the_far_router_moves():
     model = nm.read_model(MODELS / "bgp_exits.yaml")
     result = run(model, workers=1, time_outputs=TimeSelection(loads=True))
     assert answer_text(result, "timed") == [
-        "lost 4160 Gb/s·ms, stable from 52 ms",
-        "out E1-X from E1 to X: 3600 Gb/s·ms, down, priority 0",
-        "in R-E1 from E1 to R: 560 Gb/s·ms, loop, priority 0",
+        "lost 4160 Mb, stable from 52 ms",
+        "out E1-X from E1 to X: 3600 Mb, down, priority 0",
+        "in R-E1 from E1 to R: 560 Mb, loop, priority 0",
     ]
 
 

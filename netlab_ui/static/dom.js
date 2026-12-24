@@ -1,3 +1,5 @@
+import { unitText } from "./quantity.js";
+
 const svgNamespace = "http://www.w3.org/2000/svg";
 
 function populate(node, attributes, children) {
@@ -20,7 +22,7 @@ export function exactText(quantity, showUnit = true) {
   if (quantity == null) return "Unavailable";
   const { exact, unit } = quantity;
   const amount = exact.endsWith("/1") ? exact.slice(0, -2) : exact;
-  const units = Array.isArray(unit) ? unit.join(" × ") : unit;
+  const units = unitText(unit);
   return showUnit && units ? `${amount} ${units}` : amount;
 }
 

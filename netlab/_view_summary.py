@@ -32,6 +32,7 @@ from .views import (
     _reading,
     _telling_run,
     _time_ref,
+    _unit_text,
     json_value,
 )
 
@@ -826,7 +827,7 @@ def loss_text(run: TimeRun) -> str:
     if run.lost is None or not state["covers_time"]:
         return f"nothing covered, {run.status}"
     loses = state["loses_traffic"]
-    lost = f"lost {_number(run.lost.amount)} {run.rate_unit}·{time}"
+    lost = f"lost {_number(run.lost.amount)} {_unit_text((run.rate_unit, time))}"
     text = lost if loses else "no loss"
     if not run.complete:
         horizon = _number(run.horizon.amount)
@@ -1081,7 +1082,6 @@ def _question(outcome: Outcome, report: Mapping) -> dict:
     return {**header, **readers[outcome.type](outcome)}
 
 
-def run_summary(run: Run, report: Mapping) -> dict:
 def _gate_only(run: Run) -> list[str]:
     """The questions that a run of all questions left to a gate."""
     if run.names or run.model is None or run.status != "completed":
@@ -1091,18 +1091,18 @@ def _gate_only(run: Run) -> list[str]:
     return [name for name in gate_only_questions(run.model) if name not in run]
 
 
-    return {
+def run_summary(run: Run, report: Mapping) -> dict:
     left = _gate_only(run)
+    return {
         **_fields(run, "row", "status", "reason"),
         "coordinates": {
             name: _coordinate(value) for name, value in run.coordinates.items()
         },
         "questions": [_question(run[name], report) for name in run],
-        "text": [
         "gate_only": left,
+        "text": [
             row_label(run.row, run.coordinates),
             *([] if run.status == "completed" else [f"  {_refusal(run)}"]),
-        ],
             *(
                 [
                     f"  left to the gate: {', '.join(left)}, "
@@ -1111,6 +1111,7 @@ def _gate_only(run: Run) -> list[str]:
                 if left
                 else []
             ),
+        ],
     }
 
 
@@ -1161,10 +1162,6 @@ def load_comparison_text(view: Mapping) -> str:
 
 
 # A comparison
-
-
-def _unit_text(unit: str | tuple[str, str]) -> str:
-    return "·".join(unit) if isinstance(unit, tuple) else unit
 
 
 def _reading_unit(readings: dict, metric: str) -> str | tuple[str, str] | None:

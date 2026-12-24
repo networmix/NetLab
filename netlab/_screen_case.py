@@ -541,8 +541,8 @@ def record_case_view(
         if timeline is not None:
             shown = timeline["intervals"][timeline["interval"]]
             timeline["static"] = _static_line(run, question, index, position, shown)
-        rate, time = chosen.rate_unit, chosen.time_unit
-        unit = rate[:-2] if time == "s" and rate.endswith("/s") else (rate, time)
+        time = chosen.time_unit
+        unit = _unit_text((chosen.rate_unit, time))
         lost = chosen.lost
         by_demand = chosen.lost_by_demand if lost is not None else {}
         assert run.model is not None
@@ -567,7 +567,7 @@ def record_case_view(
         elif not lost.amount:
             text = "No traffic is lost"
         else:
-            text = f"{_traffic_text(lost.amount)} {_unit_text(unit)} lost over the measured window"
+            text = f"{_traffic_text(lost.amount)} {unit} lost over the measured window"
         statement: Object = dict(
             text=text,
             details=details,

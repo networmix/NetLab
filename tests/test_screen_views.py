@@ -434,7 +434,7 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
     assert second["next"] is None
 
     exported = csv.DictReader(StringIO(table_view(study, **request, format="csv")))
-    assert [row["loss (Gb/s × s)"] for row in exported] == ["8", "0"]
+    assert [row["loss (Gb)"] for row in exported] == ["8", "0"]
     ascending = table_view(
         study, **request, table="runs", sort=[{"key": "loss", "order": "asc"}]
     )

@@ -45,16 +45,16 @@ LOOP = {
         (
             "timed_outage",
             PRIORITIES,
-            [f"at A: {2 * n} Gb/s·s, no_route, priority {n}" for n in (7, 6, 5, 4, 3)]
-            + ["2 more not shown: 6 Gb/s·s"],
+            [f"at A: {2 * n} Gb, no_route, priority {n}" for n in (7, 6, 5, 4, 3)]
+            + ["2 more not shown: 6 Gb"],
         ),
         # 4.5 Gb/s loops for 150 ms, after 9 Gb/s met the failed link for 50 ms.
         (
             "timed_loads",
             LOOP,
             [
-                "in A-B from A to B: 675 Gb/s·ms, loop, priority 0",
-                "out B-D from B to D: 450 Gb/s·ms, down, priority 0",
+                "in A-B from A to B: 675 Mb, loop, priority 0",
+                "out B-D from B to D: 450 Mb, down, priority 0",
             ],
         ),
         ("gated_upgrade", {}, []),
@@ -67,7 +67,7 @@ def test_places_are_ordered_by_volume(name, changes, expected):
 def test_the_view_lists_the_rest_on_request():
     timed = last_run("timed_outage", PRIORITIES)
     first, every = _loss_view(timed), _loss_view(timed, every=True)
-    assert first["rest"] == {"count": 2, "volume": "6 Gb/s·s"}
+    assert first["rest"] == {"count": 2, "volume": "6 Gb"}
     assert [row["priority"] for row in every["value"]] == [7, 6, 5, 4, 3, 2, 1]
     assert first == every | {"value": every["value"][:5]}
 
@@ -112,7 +112,7 @@ def test_unknown_places_are_not_zero():
     for changed, text in (
         (older, "places unknown: the answer does not give them"),
         (unrecorded, "places unknown: the answer does not give them"),
-        (short, "places unknown: they add up to 240 Gb/s·ms"),
+        (short, "places unknown: they add up to 240 Mb"),
     ):
         run = TimeRun(timed._row | {"loads": [changed]}, timed._model, timed._loads)
         assert list(loss_places(run)) == [text]

@@ -119,7 +119,7 @@ def test_summary_and_timeline_say_the_same(nights):
     # Waits for the limit: 1200 + 2400 + 5400. S[4] waits for the window from 5400.
     question = _question(nights)
     assert question["text"] == [
-        "lost 3600 Gb/s·s, stable from 87600 s",
+        "lost 3600 Gb, stable from 87600 s",
         "os: 4 done, ended at 87600 s",
         "os waited for windows: 81000 s in 1 task",
         "os waited for max_unavailable nodes of spines: 9000 s in 3 tasks",

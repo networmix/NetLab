@@ -134,17 +134,17 @@ def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
     name, *lines, path = capsys.readouterr().out.splitlines()
     assert (name, path) == ("backbone_tunnels", f"  {record}")
     assert [line[9:] for line in lines] == [
-        "lost 621800 Gb/s·ms, stable from 31050 ms",
-        "gold: lost 621000 Gb/s·ms",
-        "x1: lost 800 Gb/s·ms",
+        "lost 621800 Mb, stable from 31050 ms",
+        "gold: lost 621000 Mb",
+        "x1: lost 800 Mb",
         "controller: period 30000 ms, first read 30000 ms (controller_phase: worst)",
         "0 ms: link P1-E1 broke "
         "wan/bulk E1 to R over P1-E1, R-P1; "
         "wan/gold E1 to R over P1-E1, R-P1, weight 2; "
         "wan/gold R to E1 over R-P1, P1-E1",
         "31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3",
-        "out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0",
-        "out P1-E1 from P1 to E1: 800 Gb/s·ms, down, priority 1",
+        "out P1-E1 from P1 to E1: 621000 Mb, down, priority 0",
+        "out P1-E1 from P1 to E1: 800 Mb, down, priority 1",
     ]
     main(["inspect", record])
     assert capsys.readouterr().out.splitlines()[1:] == lines

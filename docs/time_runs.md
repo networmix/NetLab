@@ -17,7 +17,7 @@ netlab run tests/data/models/timed_outage.yaml --question timed --output-dir bui
 
 ```text
 timed_outage
-  timed  lost 4 Gb/s·s, stable from 3 s
+  timed  lost 4 Gb, stable from 3 s
   build/time/timed_outage.run.json
 ```
 
@@ -99,15 +99,16 @@ time studies.
 ## Read the loss line
 
 `netlab run` prints one line for each answered `loss_over_time` question.
-Loss is the total over the horizon, in the rate unit times the time unit.
+Loss is the total volume over the horizon. A model in Gb/s has Gb with seconds as
+its unit of time and Mb with milliseconds.
 Numbers are exact, or start with `about` when they need more than 12 digits.
 
 | Line | Meaning |
 | --- | --- |
-| `lost 250 Gb/s·ms, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
+| `lost 250 Mb, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
 | `no loss` | Every run reached its horizon without loss. Traffic is excused, not lost, while its own source or destination is down. |
-| `lost 200 Gb/s·ms by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, and forwarding was still changing or had not been stable for `quiet_time`. |
-| `no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers the first 50 ms only. |
+| `lost 200 Mb by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, and forwarding was still changing or had not been stable for `quiet_time`. |
+| `no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers the first 50 ms only. |
 | `no answer: nothing covered, gate_refused` | The run stopped before it covered any time. |
 
 With several runs, the line describes the one that lost the most and
@@ -130,8 +131,8 @@ netlab run tests/data/models/timed_loads.yaml --question timed --loads \
 
 ```text
 timed_loads
-  timed  lost 250 Gb/s·ms, stable from 50 ms
-         out B-D from B to D: 250 Gb/s·ms, down, priority 0
+  timed  lost 250 Mb, stable from 50 ms
+         out B-D from B to D: 250 Mb, down, priority 0
   build/time/timed_loads.run.json
 ```
 
@@ -250,12 +251,12 @@ instant, so work that would lose traffic by day can wait for the night.
 A refused question stops the run and records the reason and the window
 covered up to that decision.
 
-```bash
 If demand changes with time, a gate question that states no `at` has no answer
 by itself. `netlab run` without `--question` then answers the other questions and
 prints a line such as `left to the gate: safe/fits, with demand that changes with
 time`. With `--question safe/fits` it is refused.
 
+```bash
 netlab run tests/data/models/gated_upgrade.yaml --question timed --output-dir build/time
 ```
 
@@ -279,7 +280,7 @@ netlab run tests/data/models/rollout.yaml --question nights --output-dir build/t
 
 ```text
 rollout
-  nights  lost 3600 Gb/s·s, stable from 87600 s
+  nights  lost 3600 Gb, stable from 87600 s
           os: 4 done, ended at 87600 s
           os waited for windows: 81000 s in 1 task
           os waited for max_unavailable nodes of spines: 9000 s in 3 tasks
@@ -343,7 +344,7 @@ netlab run tests/data/models/release.yaml --question timed --output-dir build/ti
 
 ```text
 release
-  timed  lost 40 Gb/s·s, stable from 150 s
+  timed  lost 40 Gb, stable from 150 s
          release: closed at 140 s, 2 of 2 stages began, sick 40 s (at most 1 of 4 targets, from 100 s), 1 of 4 targets affected: R[2]
          attrs.version: at most 2 values at once, 130 s; 40 on at most 4 of 4, 200 s; 41 on at most 2 of 4, 130 s
          install: 2 done, ended at 100 s
@@ -430,9 +431,9 @@ netlab run tests/data/models/bgp_fabric.yaml --loads --output-dir build/time
 
 ```text
 bgp_fabric
-  timed  lost 1560 Gb/s·ms, stable from 52 ms
-         out up from spine[1] to leaf[65001]: 1350 Gb/s·ms, down, priority 0
-         in up from leaf[65002] to spine[1]: 210 Gb/s·ms, no_route, priority 0
+  timed  lost 1560 Mb, stable from 52 ms
+         out up from spine[1] to leaf[65001]: 1350 Mb, down, priority 0
+         in up from leaf[65002] to spine[1]: 210 Mb, no_route, priority 0
   build/time/bgp_fabric.run.json
 ```
 
@@ -467,14 +468,14 @@ netlab run tests/data/models/backbone_tunnels.yaml --loads --output-dir build/ti
 
 ```text
 backbone_tunnels
-  timed  lost 621800 Gb/s·ms, stable from 31050 ms
-         gold: lost 621000 Gb/s·ms
-         x1: lost 800 Gb/s·ms
+  timed  lost 621800 Mb, stable from 31050 ms
+         gold: lost 621000 Mb
+         x1: lost 800 Mb
          controller: period 30000 ms, first read 30000 ms (controller_phase: worst)
          0 ms: link P1-E1 broke wan/bulk E1 to R over P1-E1, R-P1; wan/gold E1 to R over P1-E1, R-P1, weight 2; wan/gold R to E1 over R-P1, P1-E1
          31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3
-         out P1-E1 from P1 to E1: 621000 Gb/s·ms, down, priority 0
-         out P1-E1 from P1 to E1: 800 Gb/s·ms, down, priority 1
+         out P1-E1 from P1 to E1: 621000 Mb, down, priority 0
+         out P1-E1 from P1 to E1: 800 Mb, down, priority 1
   build/time/backbone_tunnels.run.json
 ```
 

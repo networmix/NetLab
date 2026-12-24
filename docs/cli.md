@@ -124,7 +124,7 @@ netlab run tests/data/models/timed_loads.yaml --question timed \
 
 ```text
 timed_loads
-  timed  lost 250 Gb/s·ms, stable from 50 ms
+  timed  lost 250 Mb, stable from 50 ms
   build/cli/records/timed_loads.run.json
 ```
 

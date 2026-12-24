@@ -182,6 +182,14 @@
   different demand. It now names the difference and gives both values.
 - **Replay of a table under drawn failures**. `netlab diff` and the Study screen
   stopped with `KeyError: 'rows'`.
+- **Questions that only a gate can ask**. If demand changes with time, `netlab run`
+  without `--question` refused each question of a `gate` and exited with 1, although
+  the time question had an answer. It now leaves them to the gate and says so in one
+  line, and so do `netlab.run` without `names` and studies.
+- **One unit for lost volume**. The text gave `24 Gb/s·s`, tables `Gb/s × s` and Case
+  `24 Gb`. All of them now give `24 Gb`, or Mb if the unit of time is a millisecond.
+  The amounts are the same. Quantities in Python and `--json` still have the pair of
+  units.
 - **Loss over time from `netlab run`**. `--loads` recorded the traffic of links
   but not the delivery over time, so Case had no loss on its time axis and no map
   for an interval. It now records both. If a record has no delivery over time,

@@ -703,13 +703,13 @@ def test_timeline_describes_loads_and_reads_one_direction(tmp_path):
                     "side": "out",
                     "place": ["B-D", "B", "D"],
                     "text": "out B-D from B to D",
-                    "volume": "250 Gb/s·ms",
+                    "volume": "250 Mb",
                     "cause": "down",
                     "priority": 0,
                 }
             ],
-            "volume": "250 Gb/s·ms",
-            "rest": {"count": 0, "volume": "0 Gb/s·ms"},
+            "volume": "250 Mb",
+            "rest": {"count": 0, "volume": "0 Mb"},
             "complete": True,
         },
     }

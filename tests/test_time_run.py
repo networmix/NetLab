@@ -941,7 +941,7 @@ def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_p
         time_outputs=sim.Outputs(delivery=True, tables_at=(3, Fraction(1, 2))),
     )
     batch = run_jobs((job,))
-    line = "lost 4 Gb/s·s, stable from 3 s"
+    line = "lost 4 Gb, stable from 3 s"
     assert answer_text(batch["outage"], "timed") == [line]
     record = json.loads(job.output.read_text())
     assert record["provenance"]["time_captures"]
@@ -1040,7 +1040,7 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
     assert cli_process.stdout.splitlines() == [
         "one_link",
         "  static  healthy 2 Gb/s",
-        "  timed   lost 4 Gb/s·s, stable from 3 s",
+        "  timed   lost 4 Gb, stable from 3 s",
         f"  {path}",
     ]
     cli = json.loads(path.read_text())

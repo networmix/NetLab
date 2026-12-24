@@ -82,19 +82,19 @@ TWO_FAILURES = {
     ("name", "changes", "expected"),
     [
         # 2 Gb/s is lost from 1 s to 3 s.
-        ("timed_outage", {}, "lost 4 Gb/s·s, stable from 3 s"),
+        ("timed_outage", {}, "lost 4 Gb, stable from 3 s"),
         # Half of 10 Gb/s is lost until the new route at 50 ms.
-        ("timed_loads", {}, "lost 250 Gb/s·ms, stable from 50 ms"),
+        ("timed_loads", {}, "lost 250 Mb, stable from 50 ms"),
         (
             "timed_loads",
             {f"{ASKED}/horizon": 40},
-            "lost 200 Gb/s·ms by 40 ms, no stable interval",
+            "lost 200 Mb by 40 ms, no stable interval",
         ),
         # Every link drops 10 Gb/s for 100 ms. Without mitigation_time nobody reacts.
         (
             "timed_loads",
             DROPS,
-            "lost 1000 Gb/s·ms, stable from 0 ms (worst: case 1 under all, "
+            "lost 1000 Mb, stable from 0 ms (worst: case 1 under all, "
             "link A-B drop, link A-C drop, link B-D drop and 1 more)",
         ),
         # Traffic is excused, not lost, when its source is down.
@@ -103,13 +103,13 @@ TWO_FAILURES = {
         (
             "drawn_time",
             {},
-            "lost 8 Gb/s·s, stable from 0 s (worst: case 1, link ab down)",
+            "lost 8 Gb, stable from 0 s (worst: case 1, link ab down)",
         ),
         ("drawn_time", {f"{ASKED}/iterations": 0}, "no answer: 0 draws"),
         (
             "drawn_time",
             FAULTS,
-            "lost 4 Gb/s·s, stable from 3 s "
+            "lost 4 Gb, stable from 3 s "
             "(worst: case 0 draw 0, link ab down, link bc down)",
         ),
         ("gated_upgrade", {}, "no loss"),
@@ -118,7 +118,7 @@ TWO_FAILURES = {
         (
             "gated_upgrade",
             ONE_TASK,
-            "lost 80 Gb/s·s, stable from 60 s (worst: case 0 during upgrade of B, "
+            "lost 80 Gb, stable from 60 s (worst: case 0 during upgrade of B, "
             "link A-B down, link A-C down, link A-E down and 3 more)",
         ),
     ],
@@ -152,7 +152,7 @@ def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where)
     monkeypatch.setattr(
         frontend, "run", lambda *a, **options: solve(*a, event_budget=budget, **options)
     )
-    text = "no answer: lost 250 Gb/s·ms by 50 of 100 ms, then budget_exceeded"
+    text = "no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded"
     result = answered("timed_loads", changes)
     assert answer_text(result, "timed") == [text + where]
     view = outcome_view(result["timed"], detail=True)

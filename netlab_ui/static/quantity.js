@@ -27,8 +27,13 @@ function percent(quantity) {
   return share === 0 ? "0%" : `${hundredths(share)}%`;
 }
 
+const smaller = { Tb: "Gb", Gb: "Mb", Mb: "kb", kb: "b" };
+
+// A rate times a time is a volume: Gb/s and ms give Mb.
 export function unitText(unit) {
-  return Array.isArray(unit) ? unit.join(" × ") : unit ?? "";
+  if (!Array.isArray(unit)) return unit ?? "";
+  const [rate, time] = unit, volume = rate.replace(/\/s$/, "");
+  return time === "s" ? volume : smaller[volume];
 }
 
 export function quantityText(quantity, display = "number", showUnit = false) {

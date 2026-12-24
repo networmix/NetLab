@@ -657,10 +657,10 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         assert command.returncode == 0, command.stderr
         assert command.stdout.splitlines() == [
             "drawn_time__seed3 seed=3",
-            "  timed  lost 8 Gb/s·s, stable from 0 s [draw seeds: 3]",
+            "  timed  lost 8 Gb, stable from 0 s [draw seeds: 3]",
             "  build/time/drawn_time__seed3.run.json",
             "drawn_time__seed4 seed=4",
-            "  timed  lost 8 Gb/s·s, stable from 0 s "
+            "  timed  lost 8 Gb, stable from 0 s "
             "(worst: case 1, link ab down) [draw seeds: 4]",
             "  build/time/drawn_time__seed4.run.json",
         ]
