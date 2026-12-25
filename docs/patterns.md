@@ -1,19 +1,19 @@
 # Modelling patterns
 
-Some questions have no field of their own in the language, but one more node or
-demand answers them. Each pattern gives the question, a complete model, its
-answer worked out by hand and what the answer leaves out.
+The language has no field for some questions about a network, but an additional node or
+demand can express them. This page shows three such questions. Each section has a complete
+model, its answer worked out by hand and what the model leaves out.
 
-The first two add a node that stands for no equipment, `Service` or `Records`,
-and links to it. Name the real elements in `failures`. A selection such as `'**'`
-also fails the added ones.
+The first two patterns add a node that stands for no equipment, `Service` or `Records`,
+with links to it. In such models, name the real elements in `failures`, because a selection
+such as `'**'` also fails the added ones.
 
 ## A service at two sites
 
 *Where do the clients go when one site fails, and is there room for them?*
 
-Put a node for the service behind both sites and send the clients' demand to it.
-The routing picks the nearer site.
+Put a node for the service behind both sites and send the clients' demand to it. The
+routing then picks the nearer site.
 
 ```bash
 cat > sites.yaml <<'YAML'
@@ -47,25 +47,25 @@ sites
   build/patterns/sites.run.json
 ```
 
-Without a failure the clients use East. When East fails, the link to West must
-carry 30 + 80 = 110 Gb/s and takes 100, so 10 Gb/s is lost. When both sites
-fail, the 30 Gb/s of the service is lost. The 80 Gb/s for West itself is
-excused, because its destination is down.
+Without a failure the clients use East. When East fails, the link to West would have to
+carry 30 + 80 = 110 Gb/s. It takes 100, so 10 Gb/s is lost. When both sites fail, the
+30 Gb/s of the service is lost, and the 80 Gb/s for West itself is excused, because its
+destination is down.
 
-The links to `Service` carry nothing back. With capacity in both directions,
-traffic between the sites could pass through `Service` as if it were a router.
+The links to `Service` have no capacity in the other direction. Otherwise traffic between
+the sites could pass through `Service` as if it were a router.
 
-**Limits.** All clients move, and as fast as the routing does. A cached DNS
-answer or a health check that holds some of them back is not in the model. The
-replies are not either: write them as demands from each site.
+The model moves all clients to the other site as fast as the routing does. It leaves out
+cached DNS answers and health checks, which hold some of them back. It also has no
+replies. If they matter, add demands from each site to the clients.
 
 ## A service that needs a data centre behind its site
 
-*The edge site is up, but it is cut off from the data centres. Does the service
-still answer?*
+*The edge site is up, but it is cut off from the data centres. Does the service still
+answer?*
 
-Send the demand to what the service needs, not to the edge site. Here `Records`
-stands for the data that both data centres hold.
+Send the demand to what the service needs and not to the edge site. Here `Records` stands
+for the data that both data centres hold.
 
 ```bash
 cat > lookup.yaml <<'YAML'
@@ -100,26 +100,25 @@ lookup
   build/patterns/lookup.run.json
 ```
 
-With both backbone links down, all 30 Gb/s still reaches `Edge1`, but none of it
-reaches a data centre. The first question reports a healthy service, the second
-one a dead service.
+With both backbone links down, all 30 Gb/s still reaches `Edge1`, but nothing reaches a data
+centre. By the first question the service is healthy, while the second one shows that it
+cannot answer.
 
-Do not use the data centre itself as the destination. If it fails, its demand is
-excused and the bound holds.
+The destination must not be the data centre itself. If the data centre failed, its demand
+would be excused and the bound would hold.
 
-**Limits.** If only `b1` fails, the model sends the users through `Edge2`. That is
-right if `Edge1` then withdraws the address of the service. If it does not, its
-users get no answer and the model does not show it. The demand also loads the
-backbone with its full rate, so write the rate that really goes to the data
-centre.
+If only `b1` fails, the model sends the users through `Edge2`. This is right if `Edge1`
+withdraws the address of the service in that case. If it does not, its users get no
+answer, and the model does not show it. The demand also loads the backbone with its full
+rate, so give it the rate that really goes on to the data centre.
 
 ## Reaching the equipment during an outage
 
 *When a failure fills the network, can the operators' tools still get through?*
 
-Write the tools' traffic as a small demand beside the users' traffic, and bound
-its own loss. This model asks with the lowest and with the highest priority. A
-lower number is served first.
+Write the traffic of the tools as a small demand beside that of the users, and put a limit
+on its own loss. This model asks once with the lowest priority for the tools and once with
+the highest. A lower number is served first.
 
 ```bash
 cat > tools.yaml <<'YAML'
@@ -151,11 +150,11 @@ tools
   build/patterns/tools.run.json
 ```
 
-One link remains with 100 Gb/s. In `last` the users take all of it and the tools
-get 0 of 1. In `first` the tools get their 1 and the users 99. Both lose 21 Gb/s
-in total, so only the bound on the tools tells them apart.
+One link with 100 Gb/s remains. In `last` the users take all of it, and the tools get
+nothing of their 1 Gb/s. In `first` the tools get their 1 Gb/s and the users 99. Both
+questions lose 21 Gb/s in total, so only the limit on the tools tells them apart.
 
-**Limits.** A session also needs the way back: write a second demand from B to A.
-If B itself fails, its demand is excused and the bound holds, although nobody can
-reach it. The answer does not change the length of the outage. If the repair waits
-for the tools, set the end of the outage yourself.
+A session also needs the way back, which takes a second demand from B to A. If B itself
+fails, its demand is excused and the bound holds, although nobody can reach B. The answer
+does not affect how long the outage lasts. If the repair has to wait for the tools, set
+the end of the outage yourself.

@@ -1,12 +1,12 @@
 # Plan for a forecast that can be wrong
 
-How often does the network fail if the demand forecast is wrong, and how much
-traffic does it lose then? Write the error of the forecast into the demand, ask
-a placement question with `iterations`, and read the share of draws that lose
-traffic.
+A network that carries the forecast demand may still lose traffic if the forecast is
+wrong. To find out how often and how much, describe the error of the forecast in the
+demand and ask a placement question with `iterations`. NetLab then draws the demand many
+times and reports the share of draws that lose traffic.
 
-[This model](../tests/data/models/uncertain_demand.yaml) has one link and one
-demand of 80 Gb/s. Its three rows give the link 100, 120 and 140 Gb/s.
+[This model](../tests/data/models/uncertain_demand.yaml) has one link and one demand of
+80 Gb/s, and its study compares links of 100, 120 and 140 Gb/s:
 
 ```yaml
 demands:
@@ -29,15 +29,14 @@ study:
   significance: 0.05
 ```
 
-`sigma` is the standard deviation of ln(actual / forecast). Take it from the
-errors of earlier forecasts. `mean: 1` says that the forecast is right on
-average.
+`sigma` is the standard deviation of ln(actual / forecast), which you can estimate from
+the errors of earlier forecasts. `mean: 1` says that the forecast is right on average.
 
 ```bash
 netlab run tests/data/models/uncertain_demand.yaml --output-dir build/uncertain
 ```
 
-The first row prints these lines.
+The output for the first row, with the link of 100 Gb/s, is:
 
 ```text
 uncertain_demand-1 capacity=100
@@ -47,24 +46,31 @@ uncertain_demand-1 capacity=100
         uncertain demand: traffic lognormal, sigma 0.2
 ```
 
-## Check it by hand
+## What the lines say
 
-The link loses traffic when the demand passes 100 Gb/s, 1.25 times the mean. The
-logarithm of a lognormal factor with mean 1 is normal, with the mean -sigma²/2
-and the deviation sigma. So the factor passes 1.25 when a standard normal number
-passes
+| Part | Meaning |
+| --- | --- |
+| `traffic lost in 11.7% of draws` | `loss_probability`, the share of draws that lose any traffic. The healthy network at the mean demand is not a draw and has its own part, `healthy 80 Gb/s`. |
+| `95% interval 9.8% to 13.9%` | The exact binomial interval at confidence 1 − `significance`. There is no default for `significance`, and without it the line has no interval. |
+| `1.4% of the offered volume` | `lost_volume_ratio`, the volume lost in all draws divided by the volume offered in them. |
+| `90% of draws with positive demand deliver at least 98.7% of their demand` | `satisfied_demand`, the share of its own offer that a draw delivers, after exclusions. A draw that offers nothing does not count. Set `bw_levels` in the study for shares of draws other than 90%. |
+| `max_loss_ratio 1% broken in 10.5% of draws` | `violation_rate` of this limit. A [list of limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md) gives a line for each, with the demands that it selects. |
 
-(ln 1.25 + 0.2²/2) / 0.2 = (0.2231 + 0.02) / 0.2 = 1.216,
+If the demands have several values of `priority`, the shares are given for all demands
+together and for each value.
 
-which has the chance 11.2%. The 1000 draws gave 11.7%, and the interval from
-9.8% to 13.9% holds the exact chance.
+The verdict answers another question than the shares. It is `violated` if any case breaks
+a limit, and the healthy network at the mean demand is one of the cases.
 
-The mean loss is the demand above 100 Gb/s. As a share of the mean demand it is
-Φ(-1.016) - 1.25 Φ(-1.216) = 0.1549 - 1.25 × 0.1120 = 1.5%. The draws gave 1.4%.
+With drawn demand there is no BW@X and no BAC. Both divide by the healthy delivery at the
+mean demand, so a draw that asks for less would look like a loss. For the same reason
+`cost_power` prices only the healthy delivery. If the draws change only the failures and
+not the demand, the output has the same lines, and each value of `priority` also has its
+own BW@90 and BAC.
 
 ## Choose the reserve
 
-The comparison counts the draws of each row.
+The comparison at the end of the output puts the rows side by side:
 
 ```text
   share of draws losing traffic, 100: in 11.7% of draws (95% interval 9.8% to 13.9%), 1000 draws
@@ -72,34 +78,27 @@ The comparison counts the draws of each row.
   share of draws losing traffic, 140: in 0.20% of draws (95% interval 0.02% to 0.72%), 1000 draws
 ```
 
-Choose by the upper end of the interval. If traffic may be lost in 2% of cases,
-120 Gb/s is not shown to be enough: the draws leave up to 2.8% open. 140 Gb/s is.
-More draws narrow the interval.
+Judge a row by the upper end of its interval. Suppose that losing traffic in 2% of cases
+is acceptable. A link of 120 Gb/s lost traffic in 1.8% of the draws, but the interval
+allows up to 2.8%, so these draws do not show that it is enough. A link of 140 Gb/s is
+enough, with at most 0.72%. More draws make the intervals narrower.
 
-All three rows meet the same demand in each draw. If they did not, the comparison
-would say in how many draws the demand differs. It counts apart the draws that only
-the longer of two samples has. `sigma`, `mean`, `headroom`,
-`traffic_matrix` and the limits can be axes of a study too, in the same way as
-`capacity` here.
+The three rows have the same demand in each draw, so the difference between them comes
+from the capacity alone. If the draws differed, the comparison would say
+[in how many](studies.md#pairing-and-results). `sigma`, `mean`, `headroom`,
+`traffic_matrix` and the limits can be axes of a study in the same way as `capacity`.
 
-## What the lines say
+## Check it by hand
 
-| Part | Meaning |
-| --- | --- |
-| `traffic lost in 11.7% of draws` | `loss_probability`: the draws that lose any traffic, out of all draws. The healthy network at the mean demand is not one of them. It has its own part, `healthy 80 Gb/s`. |
-| `95% interval 9.8% to 13.9%` | The exact binomial interval at confidence 1 − `significance`. The setting has no default. Without it the line has no interval. |
-| `1.4% of the offered volume` | `lost_volume_ratio`: the volume lost over all draws, divided by the volume offered. |
-| `90% of draws with positive demand deliver at least 98.7% of their demand` | `satisfied_demand`: what a draw delivers of its own offer, after exclusions. A draw that offers nothing does not count. `bw_levels` in the study settings gives other shares than 90%. |
-| `max_loss_ratio 1% broken in 10.5% of draws` | `violation_rate` of this limit. A [list of limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md) gives one line for each, with the demands that it selects. |
+This example is simple enough to compute. The link loses traffic when the demand exceeds
+100 Gb/s, which is 1.25 times the mean. The logarithm of a lognormal factor with mean 1 is
+normal with mean -sigma²/2 and standard deviation sigma. The factor therefore exceeds 1.25
+when a standard normal number exceeds
 
-If the demands of the question have several values of `priority`, the shares are
-given for all of them together and for each value.
+(ln 1.25 + 0.2²/2) / 0.2 = (0.2231 + 0.02) / 0.2 = 1.216,
 
-With drawn demand there is no BW@X and no BAC. Both divide by the healthy delivery
-at the mean demand, so a draw that asks for less would look like a loss. For the
-same reason `cost_power` gives a price of the healthy delivery only. If the draws
-change only the failures, each value of `priority` has its own BW@90 and BAC.
+which has a probability of 11.2%. The 1000 draws gave 11.7%, and their interval, from 9.8%
+to 13.9%, contains the exact value.
 
-The verdict is a different answer: it is `violated` if any judged case breaks a
-limit, also the healthy network at the mean demand. The same lines describe a
-question whose draws change only the failures.
+The mean loss is the demand above 100 Gb/s. As a share of the mean demand it is
+Φ(-1.016) - 1.25 Φ(-1.216) = 0.1549 - 1.25 × 0.1120 = 1.5%, and the draws gave 1.4%.
