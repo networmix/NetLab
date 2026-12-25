@@ -1,4 +1,4 @@
-"""One set of table predicates and reducers for Python, JSON and CSV."""
+"""The Tables screen: filters, sums and pages of rows, for Python, JSON and CSV."""
 
 from __future__ import annotations
 
@@ -569,7 +569,7 @@ def _demand_rows(cases: Iterable[DemandCase]) -> Iterable[Object]:
 
 
 def _demand_case_totals(cases: Iterable[DemandCase]) -> Iterable[Object]:
-    """Reduce only within a case, where all demand rows share one weight."""
+    """Add up the demands of each case, which all have the weight of the case."""
     for base, unit, quantum, demands in cases:
         count = len(demands)
         weight = base["weight"].value

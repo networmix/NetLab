@@ -1,4 +1,4 @@
-"""Project the measurements and pairings declared in an authored study plan."""
+"""The claims of a study plan and their measurements, for the Study screen."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def planned_rows(
 def _point_reading(
     names: Sequence[str], readings: Mapping[str, Object], metric: str
 ) -> Object | None:
-    """Find a reading for the point, independent of publication order."""
+    """The one reading that the rows of a point have, or None if they disagree."""
     found = None
     for name in names:
         if (reading := readings.get(name, {}).get(metric)) is not None:

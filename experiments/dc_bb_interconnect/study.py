@@ -24,7 +24,7 @@ _DIRECTIONS = ("east", "west")
 
 @dataclass(frozen=True)
 class FailureCase:
-    """One measured case, with exact chance or draw count and physical rates."""
+    """One case with its weight, a chance or a number of draws, and its rates."""
 
     index: int
     causes: list[dict]

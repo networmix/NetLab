@@ -1,4 +1,4 @@
-"""Model-derived identities for the independent network action of each cause."""
+"""Group the causes of failures by what each does to the network of the model."""
 
 from __future__ import annotations
 
@@ -211,7 +211,7 @@ def _identity(cause: Mapping[str, object], action: FailureAction | None) -> str:
 
 
 class FailureGroups:
-    """Resolve each recorded cause through the checked effective Model."""
+    """Put recorded causes into groups by their failure, effect, nodes and links."""
 
     def __init__(self, model: Model | None) -> None:
         from netlab_model import FailureEffects
@@ -388,7 +388,7 @@ class FailureGroups:
         study: str | None,
         observed: Object,
     ) -> Object:
-        """Read the declared population for an action, including unobserved elements."""
+        """Add the elements that could fail like the observed ones of a group."""
         result = dict(observed)
         if self.effects is None or not (group["wires"] or group["nodes"]):
             return result

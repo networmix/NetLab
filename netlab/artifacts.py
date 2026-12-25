@@ -67,7 +67,7 @@ def _publication_errors() -> Iterator[None]:
 def atomic_path(
     path: Path, *, before_replace: Callable[[], None] | None = None
 ) -> Iterator[Path]:
-    """Publish a same-filesystem temporary file only after a successful write."""
+    """Yield a temporary file beside ``path`` that replaces it if the block succeeds."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".netlab-{uuid4().hex}")
     try:

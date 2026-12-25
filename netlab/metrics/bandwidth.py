@@ -60,7 +60,7 @@ def _normalized(
 
 @dataclass(frozen=True)
 class Availability:
-    """An event survival curve: the share of draws delivering at least each fraction."""
+    """For each delivered fraction, the share of draws that deliver at least so much."""
 
     event_area: float
     thresholds: tuple[float, ...]
@@ -73,7 +73,10 @@ class Availability:
         return self._cumulative_counts[-1]
 
     def bw_at(self, probability: float | Fraction) -> float:
-        """Largest fraction met by at least this share of draws, not time."""
+        """The largest fraction that at least this share of the draws delivers.
+
+        The share counts draws and says nothing about time.
+        """
         return float(self._bw_at(probability))
 
     def _bw_at(self, probability: float | Fraction) -> float | Fraction:
@@ -84,7 +87,11 @@ class Availability:
 def bandwidth_availability(
     draws: Iterable[DeliveryObservation], healthy: float | None
 ) -> Availability | None:
-    """Normalize once using the reference, with no synthetic draws."""
+    """Read the curve of draws relative to the healthy delivery, which is no draw itself.
+
+    The answer is None without draws, or if a delivery is unknown or the healthy
+    one is zero or unknown.
+    """
     observations = _normalized(draws, healthy)
     return None if observations is None else _availability(observations)
 

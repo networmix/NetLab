@@ -26,7 +26,10 @@ _SET_FIELDS = _SELECTORS | {"any", "match", "from", "weight_by", "effect"}
 
 @dataclass(frozen=True)
 class Rate:
-    """An event frequency, optionally multiplied by repair time in matching units."""
+    """How often an event happens and its source.
+
+    ``repair_time``, in the matching unit, multiplies the frequency if it is given.
+    """
 
     frequency: _Number
     source: str
@@ -35,7 +38,7 @@ class Rate:
 
 @dataclass(frozen=True)
 class ModeRecord:
-    """The resolved pool size, exact mode weight and number to take."""
+    """One mode of a policy: the size of its pool, its exact weight and its picks."""
 
     name: str | None
     pool_size: int
@@ -45,7 +48,7 @@ class ModeRecord:
 
 @dataclass(frozen=True)
 class DesignFailurePolicy:
-    """A model-language policy and its evidence on the row's shared scale."""
+    """A failure policy for a model, with what its weights on the common scale rest on."""
 
     policy: dict[str, list[dict[str, object]]]
     modes: tuple[ModeRecord, ...]
@@ -240,7 +243,7 @@ def build_failure_policies(
     *,
     common_modes: Collection[str] = (),
 ) -> dict[str, DesignFailurePolicy]:
-    """Write one policy per design and verify the declared common leading modes.
+    """Write one policy for each design, and check that its first modes are common.
 
     Each design is a built NetLab-Model ``Model``; the law reads its pools
     without rebuilding it.

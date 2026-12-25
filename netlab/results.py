@@ -79,7 +79,11 @@ _PathStep = str | int | float | bool | _Position
 
 
 class Place(TypedDict):
-    """Diagnostic location, with Boolean keys allowed on invalid-name paths."""
+    """Where a diagnostic points to in a source.
+
+    ``key_path`` leads to the field. A key that is not a valid name can be a
+    boolean there.
+    """
 
     source: str
     line: int
@@ -347,7 +351,11 @@ class _OutputError(ValueError):
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class StaticSelection(Mapping[str, bool]):
-    """Immutable enabled NetGraph output flags."""
+    """The extra NetGraph readings to keep with static answers, given as flags.
+
+    A job record cannot hold ``calls``, ``cost``, ``delay_distribution`` and
+    ``forwarding``. Only an in-process run gives these.
+    """
 
     _enabled: tuple[str, ...] = field(repr=False)
 
@@ -378,9 +386,10 @@ class StaticSelection(Mapping[str, bool]):
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
-    """Immutable delivery, capture and load choices in their original types.
+    """What a time run keeps: its delivery, forwarding tables and link loads.
 
-    ``loads`` selects the links whose traffic and capacity a run keeps: True for
+    ``delivery`` keeps what each demand delivers over time. ``tables_at`` lists the
+    instants at which the forwarding tables are captured. ``loads`` selects the links whose traffic and capacity a run keeps: True for
     every link, or a tuple of link addresses. The mapping names it only when set.
     Its addresses are checked against the model when a time question is asked.
     """
@@ -1123,6 +1132,8 @@ def _live_loads(
 
 @dataclass(frozen=True, slots=True)
 class TimeDelivery:
+    """What one expansion of a demand offered and delivered in one interval."""
+
     demand: str
     expansion: int
     interval: tuple[Quantity, Quantity]
@@ -1134,6 +1145,8 @@ class TimeDelivery:
 
 @dataclass(frozen=True, slots=True)
 class TableCapture:
+    """A forwarding table captured at an instant, or the reason why there is none."""
+
     instant: Quantity
     status: str
     table: str | None
@@ -1366,7 +1379,11 @@ class TimeLoads:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class TimeRun:
-    """One exact or sampled time run, including incomplete covered intervals."""
+    """One run of a time question, for an exact case or for one draw.
+
+    A run can stop before its horizon. ``covered`` is the period it measured, and
+    ``complete`` says whether that is the whole window.
+    """
 
     _row: _Data = field(repr=False)
     _model: Model = field(repr=False)
@@ -2167,7 +2184,11 @@ class _PublishedRow:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Batch(Mapping[str, Run]):
-    """Published runs and an independent plan in submission order."""
+    """The published runs of a batch by row name, in the order they were submitted.
+
+    ``plan`` has the jobs as they were run. ``study`` is the plan of a declared
+    study, or None if the batch was run without a report.
+    """
 
     _runs: Mapping[str, Run | _PublishedRow] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)

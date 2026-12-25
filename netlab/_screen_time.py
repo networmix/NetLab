@@ -1,4 +1,4 @@
-"""Time evidence shown in Case, using the checked run's events and observations."""
+"""What Case shows of a time run: its events, its chart and its explanations."""
 
 from __future__ import annotations
 
@@ -700,7 +700,7 @@ def time_tracks(
 
 
 def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str]]:
-    """Project dated events and the run-level explanations from recorded facts."""
+    """The events of a run with their times, and what explains the run as a whole."""
     details = []
     if isinstance(run.reason, Mapping) and run.reason.get("kind") == "gate":
         found = dict.fromkeys(_forecasts(run.reason, run))

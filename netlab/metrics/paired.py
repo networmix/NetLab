@@ -243,7 +243,10 @@ def _student(
 
 
 def holm_adjust(p_values: Sequence[tuple[K, float | None]]) -> dict[K, float | None]:
-    """Adjust known p-values without shrinking the declared family."""
+    """Adjust p-values by Holm's method for the whole family.
+
+    A test without a p-value keeps None and still counts in the size of the family.
+    """
     if len({key for key, _ in p_values}) != len(p_values):
         raise ValueError("Holm test identifiers must be unique")
     valid = [(key, p) for key, p in p_values if p is not None]
@@ -538,10 +541,10 @@ def paired_comparison(
 ) -> dict[str, Any]:
     """Test a complete set of planned pairs.
 
-    Integer and rational pairs are normalized exactly before the effects are
-    converted for Student inference. Floating observations retain relative
-    spread tolerance. A known exact estimate survives a limit on floating
-    display or inference.
+    Pairs of integers or fractions are normalized exactly, and only their effects
+    are converted to floats for the Student test. For floats, a spread within
+    rounding error counts as none. If the exact estimate is known, it is given even
+    when the test cannot be computed in floats.
     """
     effects = {}
     magnitude = 0.0

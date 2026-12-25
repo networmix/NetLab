@@ -80,7 +80,7 @@ Coordinate = str | int | float | bool | None
 
 @dataclass(frozen=True)
 class ModelJob:
-    """One named row with an explicit input, settings and publication path."""
+    """One row to run: its name, its model or recipe, its settings and its record path."""
 
     row: str
     model: ModelInput
@@ -126,7 +126,7 @@ _EventKind = Literal["queued", "started", "finished", "published", "cancelled"]
 
 @dataclass(frozen=True, slots=True)
 class JobEvent:
-    """One transition delivered synchronously to a batch's caller."""
+    """One step of a row in a batch, as ``run_jobs`` passes it to ``on_event``."""
 
     kind: _EventKind
     row: str
@@ -2111,19 +2111,21 @@ def run_jobs(
     input_max_bytes: int | None = None,
     overwrite: bool = False,
 ) -> Batch:
-    """Run independent rows and publish each finalized row atomically.
+    """Run independent rows in worker processes and publish each one when it is done.
 
-    Events are delivered on the caller's thread. A stage deadline measures
-    worker entry through result receipt. The pool checks overdue work
-    periodically. Setting cancel stops pending work, preserves committed rows
-    and raises concurrent.futures.CancelledError if any rows remain unpublished.
-    When supplied, output_parent pins every destination's immediate directory
-    to the caller's selected (device, inode). input_max_bytes bounds each
-    authorized source read. By default every destination must be
-    absent, and publication fails if another writer occupies it before commit.
-    A picklable project_run callable can extract a small projection from the
-    checked Run. The published event carries that projection and the exact
-    file digest after commit.
+    A record is committed atomically. By default its path must be unused, also at
+    the moment of the commit; ``overwrite=True`` replaces an existing file.
+    ``output_parent`` is the (device, inode) that the directory of every record
+    must have, and ``input_max_bytes`` limits each read of a file in ``inputs``.
+
+    The ``timeout`` of a job limits its solve and ``build_timeout`` each build, from
+    the start in the worker until the result is received. Setting ``cancel`` stops
+    the work that is left and keeps the published records. If any row is then
+    unpublished, ``concurrent.futures.CancelledError`` is raised.
+
+    ``on_event`` is called on the thread of the caller. ``project_run`` can take a
+    few values from each checked ``Run``; it has to be picklable. The ``published``
+    event of the row then has its result, beside the digest of the file.
     """
     from .pipeline import _prepare_jobs, _validate_steps
 

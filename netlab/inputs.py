@@ -1,4 +1,4 @@
-"""Bind operation-local permissions and ordered facts to job source reads."""
+"""Read the source files of jobs, each only if permitted and in its chosen revision."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ _staging_root: str | None = None
 
 
 def _init_input_staging(directory: str) -> None:
-    """Keep staged copies under the directory owned by this worker pool's caller."""
+    """Tell a worker the directory of the caller in which to keep copies of inputs."""
     global _staging_root
     _staging_root = directory
 
@@ -181,7 +181,7 @@ class _Inputs:
         return replace(self, _files=files)
 
     def location(self, path: Path) -> _Location:
-        """Report an admitted source identity for output overlap checking."""
+        """Identify a permitted source, to find an output that would overlap it."""
         absolute = self.require(path)
         if not absolute.name:
             raise _AccessError(path, "expected a file path")
@@ -256,7 +256,7 @@ class _Inputs:
         return self.check(path, self._check_size(path, cache[key]))
 
     def check(self, path: Path, data: bytes, *, step_path: Path | None = None) -> bytes:
-        """Check the selected revision and every frozen fact against the read bytes."""
+        """Refuse bytes that are not the selected revision or differ from a recorded fact."""
         absolute = self.require(path)
         expected = [digest for name, digest in self._revisions if name == absolute]
         for record in self.files:
@@ -389,7 +389,7 @@ def _staged(
     cache: dict[tuple[Path, bool], bytes] | None = None,
     recipe_steps: bool = False,
 ):
-    """Give path-only readers closed copies of already authorized bytes."""
+    """Copy permitted files for readers that need a path."""
     paths = tuple(dict.fromkeys(paths))
     if binding is None or not paths:
         yield {}

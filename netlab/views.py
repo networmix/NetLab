@@ -185,7 +185,7 @@ def _decimal_integer(value: object) -> int:
 
 
 def decode_coordinate(value: object) -> str | bool | int | float | None:
-    """Read a typed coordinate without merging values of different types."""
+    """Read a coordinate written as ``type`` and ``value``, so that 1 and true differ."""
     if not isinstance(value, Mapping) or set(value) != {"type", "value"}:
         raise ValueError("A coordinate needs type and value")
     tag, item = value["type"], value["value"]
@@ -207,7 +207,7 @@ def decode_coordinate(value: object) -> str | bool | int | float | None:
 
 
 def decode_coordinates(coordinates: object) -> dict:
-    """Read a named mapping of typed coordinates for a model job."""
+    """Read the typed coordinates of a job, by name."""
     if not isinstance(coordinates, Mapping) or any(
         type(key) is not str for key in coordinates
     ):
@@ -235,7 +235,7 @@ def _decode_offset(value: object) -> int | float | Fraction:
 
 
 def decode_settings(settings: object) -> dict:
-    """Decode transport options through the public output selection types."""
+    """Read the JSON form of the output selections and the seed of a job."""
     from .results import StaticSelection, TimeSelection
 
     if settings is None:
@@ -341,7 +341,7 @@ def issues_view(issues: Iterable[Mapping]) -> list[dict]:
 
 
 def run_view(run: Run, *, detail: bool = False) -> dict:
-    """Read row data and ordered question headers, with optional case navigation."""
+    """Read a run and the headers of its questions in order, with cases if asked."""
     return _run_view(run, detail=detail)
 
 
@@ -2165,7 +2165,7 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
 
 
 class RunExplorer:
-    """Bounded navigation of one checked publication and its reusable topology."""
+    """Read one checked record in parts of limited size: cases, objects, sites and runs."""
 
     def __init__(self, run: Run) -> None:
         from .results import Run
@@ -2293,7 +2293,7 @@ class RunExplorer:
         )
 
     def row(self) -> dict:
-        """Return row detail with bounded static case previews."""
+        """Return the run with its questions and the first static cases of each."""
         return _run_view(self._run, detail=True, paged=True)
 
     def focus_context(self, selection: object, *, find_time: bool = False) -> dict:

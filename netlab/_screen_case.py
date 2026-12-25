@@ -1,4 +1,4 @@
-"""Read case facts and optional map evidence from one checked run."""
+"""The Case screen: the facts of one case, and its map if asked."""
 
 from __future__ import annotations
 
@@ -412,7 +412,7 @@ def record_case_view(
     failure_group: str | None = None,
     group_context: Object | None = None,
 ) -> Object:
-    """Use the already checked run and explorer for both the facts and the map."""
+    """Build the answer of the Case screen from an open run."""
     if (
         type(map) is not bool
         or type(loads) is not bool

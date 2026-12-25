@@ -1,4 +1,4 @@
-"""Comparable readings from two independently checked publications."""
+"""Readings of a run in the form in which two runs can be compared."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _digest(value: object) -> str:
 def reading(
     before: Object | None, after: Object | None, reason: str | None = None
 ) -> Object:
-    """Subtract exact amounts only after their interpretation has been checked."""
+    """Pair two readings, with their difference or the reason why there is none."""
     delta = None
     if before is None or after is None:
         reason = reason or "reading unavailable"
@@ -362,7 +362,7 @@ def _law(model, study) -> Object:
 
 
 def answers(run: Run, summary: Object, levels, costs) -> dict[tuple, Object]:
-    """Keep scalar readings, identity and basis. Release model and cases in the reader."""
+    """Read the numbers of a run and what they rest on, without its model and cases."""
     result = {}
     for question in summary["questions"]:
         _question(result, run, question, levels, costs)

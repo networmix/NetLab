@@ -23,7 +23,7 @@ BANDWIDTH_AVAILABILITY_VERSION = "3"
 
 @dataclass(frozen=True)
 class PlacementBandwidth:
-    """Availability normalized to a separate healthy delivery in the recorded unit."""
+    """Availability relative to the healthy delivery, which is given in ``rate_unit``."""
 
     healthy: Fraction
     rate_unit: str
@@ -42,7 +42,7 @@ class EquipmentTotals:
 
 @dataclass(frozen=True, slots=True)
 class StaticStudy:
-    """Judged cases and their limiting evidence in one static study and state."""
+    """One failure study in one maintenance state: its judged cases and the worst ones."""
 
     name: str | None
     seed: int | None

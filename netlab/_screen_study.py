@@ -1,4 +1,4 @@
-"""Weighted distributions, threshold breakdowns and portable drill-downs."""
+"""The Study screen: distributions, shares past a limit and links to the rows."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
 def screen_snapshot(
     expected: Sequence[str], revisions: Sequence[str], report: Mapping[str, Any]
 ) -> str:
-    """Identify a screen snapshot from planned rows and ready record revisions."""
+    """Name a state of the study by its planned rows, ready records and settings."""
     return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
 
 
@@ -131,7 +131,7 @@ def variant_label(variant: Any) -> str:
 
 
 class ScreenConflict(ValueError):
-    """The client chose rows from a superseded study snapshot."""
+    """The request was made for records that the study no longer has."""
 
 
 def page_start(cursor: object, tag: str, message: str) -> int:
@@ -149,7 +149,7 @@ def page_start(cursor: object, tag: str, message: str) -> int:
 
 
 class ScreenRecordConflict(ValueError):
-    """The selected records cannot belong to one study snapshot."""
+    """The selected records cannot stand together in one study."""
 
 
 def _record_label(record: Mapping[str, Any]) -> str:
@@ -301,7 +301,7 @@ def _record_header(row: ScreenRow) -> Object:
 
 @dataclass(frozen=True, slots=True)
 class ScreenStudy:
-    """An ordered, compact snapshot of checked rows prepared outside the HTTP server."""
+    """The checked rows of a study in order, as the screens read them."""
 
     rows: tuple[ScreenRow, ...]
     expected: tuple[str, ...]
@@ -966,7 +966,7 @@ class StudyPoints:
 def point_medians(
     values: Mapping[str, Mapping[str, Fraction | float]], selected: StudyPoints
 ) -> dict[str, Object]:
-    """Use the same measured points for every variant in a column."""
+    """The median of each variant over the points that all variants of a column have."""
     shared = common_points(values.values())
     result = {}
     for key, points in values.items():
@@ -1216,7 +1216,7 @@ def study_view(
     load: Callable[[str], Run] | None = None,
     populations: Callable[[set[str]], Object] | None = None,
 ) -> Object:
-    """Project exact weighted step curves and links to their underlying cases."""
+    """Build the answer of the Study screen for one selection."""
     from ._screen_capacity import capacity_view
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view

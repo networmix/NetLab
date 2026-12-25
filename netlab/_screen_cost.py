@@ -1,4 +1,4 @@
-"""Equipment parts with the same exact totals and units as the priced record."""
+"""The cost and power of each kind of equipment, which add up to the record's totals."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Proof of a portable case selection and its recorded time comparison."""
+"""Check the selection of a case, and find the period of a time run that matches it."""
 
 from __future__ import annotations
 
@@ -275,7 +275,10 @@ def _regimes(
     causes: Counter,
     expected_down: dict,
 ) -> list[_Regime]:
-    """Verify all scheduled occurrences, then use the end state of each event instant."""
+    """Split a run into periods by its events, each with the state after its instant.
+
+    Every scheduled failure has to have its events in the record.
+    """
     horizon = timed.horizon.amount
     expected: Counter = Counter()
     initial = set()
@@ -529,7 +532,7 @@ def _runs(run: Run, question: str | None, coordinates: tuple | None, field: str)
 
 
 def _matches(regimes, streams, mismatches, instant, flow):
-    """Only slice compatible regimes and keep separate recorded sample intervals."""
+    """Yield the recorded intervals of delivery that lie in the matching periods."""
     selected = streams.values() if flow is None else (streams[(flow["demand"], 0)],)
     bad = 0
     for position, (left, right, matches, _) in enumerate(regimes):

@@ -71,7 +71,11 @@ def _default_model_limit() -> int:
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class StudyPlan:
-    """Independent expected jobs, report and receipts of their publications."""
+    """The jobs and the report of a study as declared, with receipts of its records.
+
+    ``run_jobs`` makes one when it is given a report, and ``read_plan`` opens a
+    saved one.
+    """
 
     _study_plan_document: dict = field(repr=False)
     _jobs: tuple[ModelJob, ...] = field(repr=False)
@@ -109,7 +113,7 @@ class StudyPlan:
 
     @property
     def rows(self) -> tuple[ModelJob, ...]:
-        """Detached effective jobs in submission order, with bound inputs."""
+        """Copies of the jobs as they were run, in the order they were submitted."""
         rows = []
         for job in deepcopy(self._jobs):
             if job._inputs is not None:
@@ -133,17 +137,17 @@ class StudyPlan:
 
     @property
     def report(self) -> StudyReport:
-        """The detached report retained before execution."""
+        """A copy of the report as it was declared before the run."""
         return _read_report(deepcopy(self._study_plan_document["report"]))
 
     @property
     def receipts(self) -> Mapping[str, str]:
-        """Detached sealed publication digests by row name."""
+        """The ``content_sha256`` of each published record, by row name."""
         return self._study_plan_document["receipts"].copy()
 
     @property
     def publications(self) -> tuple[Path, ...]:
-        """The planned publication paths, in row order."""
+        """The paths of the records, in row order."""
         return tuple(job._inputs.base / job.output for job in self._jobs if job._inputs)
 
     def _require_representable(self) -> None:
@@ -853,10 +857,11 @@ def write_plan(
     output_parent: tuple[int, int] | None = None,
     overwrite: bool = False,
 ) -> str:
-    """Save a locally produced plan atomically and return its exact byte digest.
+    """Save the plan of a study run in this process, and return the file's SHA-256.
 
-    An output_parent pins the immediate publication directory to its device and inode.
-    Set overwrite=True to allow replacing an existing plan.
+    ``read_plan`` takes this digest, so keep it separately from the plan. An
+    existing file is replaced only with ``overwrite=True``. ``output_parent`` is
+    the (device, inode) that the directory of the plan must have.
     """
     from .inputs import _Inputs
 
@@ -926,10 +931,12 @@ def read_plan(
     expected_sha256: str | None = None,
     input_max_bytes: int | None = None,
 ) -> StudyPlan:
-    """Open one plan for inspection or bind it to a digest and source grants.
+    """Open a saved plan, to look at it or to compare records against it.
 
-    Without a digest or grants, inspect the structure without authorizing any
-    referenced files. input_max_bytes governs later reads of authorized sources.
+    A plan opened by its path alone shows its structure and gives no permission to
+    read the files that it names. To verify a comparison, give the digest that
+    ``write_plan`` returned as ``expected_sha256`` and every original input in
+    ``inputs``. ``input_max_bytes`` limits each later read of an input.
     """
     from .inputs import _Inputs
     from .study import _planned_report

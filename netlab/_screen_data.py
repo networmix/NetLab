@@ -145,7 +145,7 @@ def screen_source_fact(run: Run) -> Object | None:
 
 
 def screen_record_identity(run: Run) -> Object:
-    """Extract the sealed facts needed to combine publications on the screens."""
+    """Read from a record what decides whether it can join others in one study."""
     record = _published(run)
     source = screen_source_fact(run)
     return {
@@ -388,7 +388,7 @@ def time_causes(row: Object) -> tuple[Object, ...]:
 
 
 def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow:
-    """Extract screen readings and retain only their published case addresses."""
+    """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
     from ._screen_claims import plan_readings
@@ -505,7 +505,7 @@ def unpack_failure_group(group: Object, wires: Sequence[list[str]]) -> Object:
 
 
 def pack_summary(row: ScreenRow) -> Object:
-    """Transport a compact summary from the record reader to a screen worker."""
+    """Write a summary as compact JSON data, for another process or for the cache."""
     groups, wires = _pack_failure_groups(row.failure_groups)
     return dict(
         row=row.row,
@@ -589,7 +589,7 @@ def valid_inputs(identity: Object) -> bool:
 
 
 def complete_summary(row: Object) -> bool:
-    """Check the transport before a cache hit or a partial projection can hide omissions."""
+    """Whether a packed summary has all its fields, so that nothing is silently left out."""
     if not _SUMMARY_FIELDS <= row.keys():
         return False
     identity = row["identity"]
@@ -624,7 +624,7 @@ def complete_summary(row: Object) -> bool:
 
 
 def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
-    """Restore exact arithmetic from the record reader's summary transport."""
+    """Read a packed summary back, with its exact numbers."""
     from ._screen_study import ScreenRecordConflict
 
     # The workspace can assign a revision to a rejected file even though

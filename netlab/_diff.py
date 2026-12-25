@@ -1,4 +1,4 @@
-"""Read two self-contained run directories and pair publications by coordinate."""
+"""Compare two run records, or the records of two folders paired by coordinates."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from .views import _exact, summary_view
 def _snapshot(
     path: Path, parent: tuple[int, int], staging: str | None = None
 ) -> Iterator[Path]:
-    """Give path-based readers a private copy of one regular file, never a link."""
+    """Copy one regular file, and never a link, for readers that need a path."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with _parent(path) as (directory, _, tail):
         info = os.fstat(directory)

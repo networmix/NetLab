@@ -1,4 +1,4 @@
-"""Measure directional loads for selected static cases and check their replay."""
+"""The link loads of static cases: as recorded, or from solving a case again."""
 
 from __future__ import annotations
 
@@ -267,7 +267,10 @@ def _request(record: Run, name: str) -> Request:
 def case_loads(
     record: Run, answer: Object, study_index: int, index: int, *, replay: bool = True
 ) -> Object:
-    """Get exact direction loads at the stored placement or report the replay refusal."""
+    """Read the link loads of a case, or solve it again if the record has none.
+
+    If that is refused or does not match the record, say so instead.
+    """
     from netlab_model import Refused
     from ngraph import InputError
 

@@ -91,6 +91,8 @@ if TYPE_CHECKING:
 
 
 class StudyClaim(TypedDict):
+    """A comparison of one variant with the baseline in one metric, to be tested."""
+
     variant: Coordinate
     metric: str
     normalization: Normalization
@@ -98,6 +100,8 @@ class StudyClaim(TypedDict):
 
 
 class StudyReport(TypedDict):
+    """What a study reads and compares: its metrics, questions, axis and claims."""
+
     metrics: Sequence[str]
     axis: NotRequired[str]
     baseline: NotRequired[Coordinate]
@@ -122,6 +126,8 @@ class StudyReport(TypedDict):
 
 
 class StudyReadings(TypedDict):
+    """The options that a ``ModelJob`` needs to record what a report reads."""
+
     outputs: StaticSelection | None
     time_outputs: NotRequired[TimeSelection | None]
     price_equipment: bool
@@ -225,7 +231,7 @@ def _levels(values: object) -> dict[str, float]:
 
 
 def readings(report: StudyReport) -> StudyReadings:
-    """Validate a report and return its reading options for ModelJob."""
+    """Check a report and return the ``ModelJob`` options that record its readings."""
     return _validate(report)[0]
 
 
@@ -988,7 +994,7 @@ def _check_build(row: ModelJob, build: dict | None, label: str) -> None:
 
 
 def check_row(row: ModelJob, record: Run) -> None:
-    """Check a published run against its independently specified effective job."""
+    """Raise ValueError unless a published run is the run of this planned job."""
     _check_row(row, record)
 
 
@@ -1159,7 +1165,7 @@ def _check_row(
 
 
 def measure(record: Run, *, report: StudyReport) -> dict[str, dict[str, Any]]:
-    """Read compatible measurements from a saved or live run without solving."""
+    """Read the metrics of a report from a saved or live run, without solving again."""
     selected, levels = _validate(report)
     targets = _check_run(record, report, selected, formal=False)
     return _measurements(record, targets, report, tuple(levels.values()))
@@ -1574,17 +1580,17 @@ def compare(
     processes: int = 1,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Compare the planned rows without launching or rewriting any job.
+    """Compare the runs of planned rows, without running or changing any of them.
 
-    Only a ``StudyPlan`` keeps the report that was declared before the run. It
-    requires records that were run for exactly its readings and metric versions.
-    A comparison of ordinary rows is descriptive. It reads any metric the
-    records can give, and marks each claim ``post_hoc`` in place of a conclusion.
+    A ``StudyPlan`` has the report that was declared before the run, and requires
+    records that were run for exactly its readings and metric versions. Ordinary
+    rows give a descriptive comparison: ``report`` can name any metric that the
+    records have, and each claim is marked ``post_hoc`` instead of concluded.
 
-    Given a StudyPlan and a sequence of publication paths, open and check one
-    record per task in up to ``processes`` workers. The row identity comes from
-    the checked record. Setting ``cancel`` stops the comparison and raises
-    concurrent.futures.CancelledError. A mapping supplies already opened runs.
+    ``records`` is a mapping of opened runs by row name or, for a ``StudyPlan``, a
+    sequence of record paths. Paths are opened and checked in up to ``processes``
+    workers, and the name of each row is read from its record. Setting ``cancel``
+    stops the comparison and raises ``concurrent.futures.CancelledError``.
     """
     return _compare(rows, records, report=report, processes=processes, cancel=cancel)
 

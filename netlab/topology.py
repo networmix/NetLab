@@ -94,7 +94,7 @@ class Direction(DirectionSummary):
 
 @dataclass(frozen=True, slots=True)
 class WireSummary:
-    """A forwarding wire and its directions before propagation delay is read."""
+    """A forwarding wire and its directions, without their propagation delay."""
 
     identity: WireID
     carriers: tuple[Carrier, ...]

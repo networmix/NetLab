@@ -66,7 +66,7 @@ _MISSING = object()
 
 
 class InputError(ValueError):
-    """The preview inputs were refused, with structured source diagnostics."""
+    """The inputs of a preview were refused. ``issues`` says why and where."""
 
     def __init__(self, issues: Iterable[Issue]) -> None:
         self.issues = tuple(issues)
@@ -597,7 +597,7 @@ def _build_document(
 
 
 def builtin_steps() -> dict[str, Step]:
-    """Return the built-in TopoGen step set, ready for explicit SDK composition."""
+    """Return the built-in TopoGen steps by name, to combine with steps of your own."""
     from netlab_topogen import builtin_steps as definitions
 
     return definitions()
@@ -1124,11 +1124,12 @@ def preview(
     _traces: dict[str, _Trace] | None = None,
     _warnings: list[dict] | None = None,
 ) -> Model:
-    """Check one job and return its effective model without solving or publishing.
+    """Build and check the effective model of a job, without solving or publishing.
 
-    An editor override supplies bytes under the named recipe or model path.
-    That path and every dependency still require permission when inputs are given.
-    If set, input_max_bytes limits each dependency and the editor text.
+    ``source`` replaces the bytes of the recipe or model file of the job, such as
+    with the unsaved text of an editor. With ``inputs``, only the listed files can
+    be read, and the replaced file has to be among them. ``input_max_bytes`` limits
+    the size of each file and of ``source``.
     """
     from netlab_model import Refused, load_model
 
