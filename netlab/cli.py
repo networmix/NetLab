@@ -981,7 +981,12 @@ def _parser() -> _Parser:
         "Build models from TopoGen recipes and answer their questions",
     )
     for child, source in ((run, "FILE_OR_DIR"), (build, "FILE_OR_DIR")):
-        child.add_argument("source", type=Path, metavar=source)
+        child.add_argument(
+            "source",
+            type=Path,
+            metavar=source,
+            help="Model, study or recipe file, or a folder of them",
+        )
         child.add_argument(
             "--output-dir",
             type=Path,
@@ -1027,12 +1032,14 @@ def _parser() -> _Parser:
     check = command(
         "check", _cmd_check, "Check a model or recipe without answering its questions"
     )
-    check.add_argument("source", type=Path, metavar="FILE")
+    check.add_argument(
+        "source", type=Path, metavar="FILE", help="Model, study or recipe file"
+    )
     limits(check)
     inputs(check)
 
     inspect = command("inspect", _cmd_inspect, "Show the answers of a run record")
-    inspect.add_argument("source", type=Path, metavar="RUN")
+    inspect.add_argument("source", type=Path, metavar="RUN", help="Run record")
     inspect.add_argument(
         "--question", metavar="SELECTOR", help="Show only this question"
     )
@@ -1056,8 +1063,15 @@ def _parser() -> _Parser:
         _cmd_diff,
         "Show which answers differ between two result folders or run records",
     )
-    difference.add_argument("before", type=Path, metavar="BEFORE")
-    difference.add_argument("after", type=Path, metavar="AFTER")
+    difference.add_argument(
+        "before",
+        type=Path,
+        metavar="BEFORE",
+        help="Earlier result folder or run record",
+    )
+    difference.add_argument(
+        "after", type=Path, metavar="AFTER", help="Later result folder or run record"
+    )
     difference.add_argument(
         "--jobs",
         type=int,
@@ -1070,9 +1084,20 @@ def _parser() -> _Parser:
         _cmd_compare,
         "Check the runs of a study against its plan and compare them",
     )
-    comparison.add_argument("plan", type=Path, metavar="PLAN")
-    comparison.add_argument("runs", type=Path, nargs="+", metavar="RUN")
-    comparison.add_argument("--plan-sha256", required=True, metavar="HEX")
+    comparison.add_argument("plan", type=Path, metavar="PLAN", help="Plan of the study")
+    comparison.add_argument(
+        "runs",
+        type=Path,
+        nargs="+",
+        metavar="RUN",
+        help="Run records of the planned rows",
+    )
+    comparison.add_argument(
+        "--plan-sha256",
+        required=True,
+        metavar="HEX",
+        help="SHA-256 that the plan must have, kept apart from the plan",
+    )
     comparison.add_argument(
         "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
     )
@@ -1083,10 +1108,26 @@ def _parser() -> _Parser:
         _cmd_screens,
         "Print the data behind the Study, Tables and Case screens",
     )
-    screens.add_argument("screen", choices=("study", "table", "case"))
-    screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
-    screens.add_argument("--request", type=Path, required=True, metavar="JSON")
-    screens.add_argument("--plan", type=Path, metavar="PLAN")
+    screens.add_argument(
+        "screen", choices=("study", "table", "case"), help="Screen to print"
+    )
+    screens.add_argument(
+        "runs",
+        type=Path,
+        nargs="+",
+        metavar="RUN",
+        help="Run records to read",
+    )
+    screens.add_argument(
+        "--request",
+        type=Path,
+        required=True,
+        metavar="JSON",
+        help="File with the request: what the screen has to show",
+    )
+    screens.add_argument(
+        "--plan", type=Path, metavar="PLAN", help="Plan of the study, if it has one"
+    )
     screens.add_argument(
         "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
     )
