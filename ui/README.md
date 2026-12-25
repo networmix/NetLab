@@ -96,23 +96,36 @@ start or were unhealthy, on a line for each element that has such intervals in
 the record. See [Follow work, health and
 automation](../docs/time_runs.md#follow-work-health-and-automation).
 
-An example records its delivery over time by itself, but not the load of its
-links. When you run a batch of your own, choose what to record under **Recorded
-readings** in the batch settings: **Timeline delivery** gives the bars, and
-**Timeline link loads (all links)** the load of each link in the interval that
-you choose in the case. The command line prints a summary of a recorded run:
+A run records only the readings that were asked for before it started. **Static
+and timed cut** asks for the delivery over time, which gives the bars, but not
+for the load of the links or for forwarding tables. In a batch of your own,
+choose the readings under **Recorded readings** in the batch settings. The case
+takes its intervals from the delivery, so to see the load of each link in the
+interval that you choose, select both **Timeline delivery** and **Timeline link
+loads (all links)**. On the command line, `netlab run --loads` records both. A
+file with a `study` block states its readings itself, and the workspace follows
+it. This is also how you capture forwarding tables without writing Python:
+
+```yaml
+study:
+  time_outputs: {delivery: true, loads: true, tables_at: [2]}
+```
+
+`tables_at` lists the times of the captures in the time unit of the model. In
+Python, `TimeSelection` takes the same three settings.
+
+The case shows the delivery and the link loads. For a summary of everything that
+the run recorded over time, including the captured tables, use the command line:
 
 ```bash
 netlab --json inspect RECORD --question duct-timeline --timeline 0 0
 ```
 
-For link loads the summary counts the directions and intervals that were
-recorded. To read how the load of one direction changes, use Python as in [Read
-the traffic on a link over
-time](../docs/time_runs.md#read-the-traffic-on-a-link-over-time). Forwarding
-tables are captured only if a run from Python asks for them with
-`TimeSelection(tables_at=...)`. The summary then names the captured tables, and
-their contents are in the `records` of the study in
+The summary counts the directions and intervals of the link loads and names the
+captured tables. To read how the load of one direction changes, use Python as in
+[Read the traffic on a link over
+time](../docs/time_runs.md#read-the-traffic-on-a-link-over-time). The contents
+of the tables are in the `records` of the study in
 `outcome.evidence["document"]`.
 
 ## Inspect a saved run

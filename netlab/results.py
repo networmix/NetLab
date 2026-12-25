@@ -389,9 +389,10 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
     """What a time run keeps: its delivery, forwarding tables and link loads.
 
     ``delivery`` keeps what each demand delivers over time. ``tables_at`` lists the
-    instants at which the forwarding tables are captured. ``loads`` selects the links whose traffic and capacity a run keeps: True for
-    every link, or a tuple of link addresses. The mapping names it only when set.
-    Its addresses are checked against the model when a time question is asked.
+    instants at which the forwarding tables are captured. ``loads`` selects the links
+    whose traffic and capacity a run keeps: True for every link, or a tuple of link
+    addresses. The mapping names it only when set. Its addresses are checked against
+    the model when a time question is asked.
     """
 
     delivery: bool
