@@ -1,13 +1,19 @@
 # NetLab
 
-**To keep 80 Gb/s flowing after a duct cut, should you double link capacity
-or separate the fibres?** NetLab runs network models and records what each
-design delivers under the failures you specify.
+NetLab runs models of networks and reports how much traffic each design
+delivers, both when everything works and under the failures you describe. A
+model is a YAML file with the network, the physical routes under it, the
+traffic demands and the questions to answer. NetLab keeps the answers of each
+run in a file together with the model they came from, and compares designs by
+delivery, cost and power. You can work from the command line, in Python or in a
+workspace in your browser.
 
-In this example, data centre DC1 sends 80 Gb/s to data centre DC2 through
-two points of presence, PoP1 and PoP2. With four 100 Gb/s links, equal-cost
-multipath routing (ECMP) sends 40 Gb/s along each path. Links `a` and `b`
-share the first 3 km of duct from DC1.
+The example on this page compares two ways to protect a connection between two
+data centres. DC1 sends 80 Gb/s to DC2 through two points of presence, PoP1 and
+PoP2. All four links have 100 Gb/s, and equal-cost multipath routing (ECMP)
+sends 40 Gb/s along each path. Links `a` and `b` leave DC1 in the same duct and
+share its first 3 km, so one cut can take both down. You could double the
+capacity of the links or move `b` to a route of its own.
 
 ```
     /-- a -- PoP1 -- c --\
@@ -21,13 +27,13 @@ DC1                       DC2
 | Shared duct, 200 Gb/s per link | 80 Gb/s | 80 Gb/s | 0 Gb/s |
 | Separate routes, 100 Gb/s per link | 80 Gb/s | 80 Gb/s | 80 Gb/s |
 
-Separate the fibres. A cut through the original duct leaves the PoP2
-path intact. Either path alone has room for all 80 Gb/s once routing
-converges.
+More capacity does not help, because the cut still takes both links. With
+separate routes the path through PoP2 survives, and once routing has converged
+it has room for all 80 Gb/s.
 
 ## Install
 
-Use Python 3.11–3.13.
+NetLab runs on macOS and Linux with Python 3.11, 3.12 or 3.13.
 
 ```bash
 python3 -m venv .venv
@@ -36,19 +42,23 @@ python -m pip install --upgrade pip
 python -m pip install netlab
 ```
 
-Install `'netlab[sim]'` instead to run questions about loss over time.
+To ask how much traffic is lost over time, while routers react to a failure,
+install `'netlab[sim]'` instead, which adds the simulator NetLab-Sim.
 
-NetLab includes the local workspace. Run `netlab ui` to open the duct-cut
-example, or follow the [workspace quickstart](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#install-and-open)
-to open your project.
+ipSpace's `networklab` also installs a command called `netlab`. If you use
+both, keep them in separate environments.
 
-If you also use ipSpace's `networklab`, keep it in a separate environment.
-Both packages install a `netlab` command.
+To look at the example on this page without typing it in, run `netlab ui`, which
+opens the local workspace with the same three designs. The
+[workspace guide](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#install-and-open)
+explains how to open a project of your own.
 
 ## Run and build models from the command line
 
-Create the shared-duct model. Its two questions require zero traffic
-loss after routing converges.
+First write the model of the shared duct. The `physical` section describes the
+routes, and `via` puts a link on one of them. The two questions fail link `a`
+and the duct in turn, and `max_loss: 0` asks that no traffic is lost once
+routing has converged.
 
 ```bash
 mkdir plans
@@ -89,8 +99,8 @@ questions:
 YAML
 ```
 
-Make two copies of the model. Double each link's capacity in one. In
-the other, put link `b` on the separate physical route. Run all three.
+Derive the other two designs from it, one with twice the capacity on every link
+and one with link `b` on the separate route, and run all three.
 
 ```bash
 sed 's/capacity: 100/capacity: 200/g' plans/shared.yaml > plans/upgraded.yaml
@@ -113,33 +123,33 @@ upgraded
   records/upgraded.run.json
 ```
 
-NetLab prints each model's name, a line for each question and the record
-path. Each question checks two cases. Case 0 is healthy, with all links up.
-Case 1 removes link `a` alone (`single-link`) or cuts the duct
-(`duct-cut`). `held in 2 of 2 cases` means all 80 Gb/s reached DC2 in
-both cases. In the shared and upgraded designs, the duct cut leaves 0 Gb/s
-and `violated in 1 of 2 cases` names it as case 1. `BW@90` is the share of
-the healthy delivery available with probability 90%, and `BAC` is the
-[average share](metrics.md#bandwidth-at-an-availability-level).
-The command completes successfully even when a design violates the bound.
-Each `.run.json` records the model, the cases and their deliveries. Open
-one with `read_run` to read answers by question name.
+Each question has a line with its answer. Both questions check two cases: case 0
+is the healthy network, and in case 1 the failure has happened. `held in 2 of 2
+cases` means that all 80 Gb/s reached DC2 in both. In the shared and the
+upgraded design the duct cut leaves nothing, so `duct-cut` is violated, with
+case 1 as the worst. `BW@90` is the share of the healthy delivery that is
+available with a probability of 90%, and `BAC` is the weighted
+[average share](https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md#capacity-and-delivered-bandwidth)
+over the cases. These questions treat the failure as certain, so both numbers
+describe case 1 alone. A violated bound is an answer like any other, and the
+command still exits with code 0.
 
-For repeated runs, omit `--output-dir records`. Each invocation saves its
-own directory, starting with `results/plans-1`. With an explicit directory,
-choose unused filenames for all records and plans. After editing a model and
-running the directory a second time, use
-`netlab diff results/plans-1 results/plans-2` to see which answers changed.
+The last line of each block names the run record, a file with the model, its
+cases and their deliveries. A run never replaces an existing record: if
+`records` already holds one of these names, the command stops before it solves
+anything. Without `--output-dir`, every run gets a new directory,
+`results/plans-1`, then `results/plans-2` and so on. After you edit a model and
+run the directory again, `netlab diff results/plans-1 results/plans-2` shows
+which answers changed.
 
-Use `netlab build` when you want to generate models from a TopoGen recipe
-and run their questions in one command. See the [command-line guide][cli]
-for batch inputs, verdicts and recipe examples.
+`netlab build` runs a model that a TopoGen recipe generates. The
+[command-line guide][cli] covers recipes, the exit codes and the other commands.
 
 ## Read the delivery in Python
 
-Save this as `delivery.py` and run `python delivery.py` in the same directory.
-It prints the healthy and duct-cut rates for each model and checks them
-against the published runs.
+This script runs the `duct-cut` question again in Python and compares the
+answers with the records from the command line. Save it as `delivery.py` beside
+`plans` and `records` and run `python delivery.py`.
 
 ```python
 from pathlib import Path
@@ -165,50 +175,57 @@ upgraded: 80 -> 0 Gb/s
 rerouted: 80 -> 80 Gb/s
 ```
 
-The same question lookup works on a row returned by `run_jobs`.
-Each delivery has an exact `amount` and the model's rate `unit`.
+A run gives its answers by question name, whether it was computed here or read
+from a file. The delivery of a case is keyed by demand and has an exact `amount`
+and the `unit` of rate that the model uses.
 
 ## Next steps
 
-- [Run model jobs in Python][python] to publish records from separate worker processes.
-- [Compare designs in a study][studies] with [metrics][metrics] for delivery,
-  equipment cost, power and the largest demand multiplier the routing policy can support.
-- [Save and reopen a checked comparison](https://github.com/networmix/NetLab/blob/v0.12.0/docs/study_plan.md) with its original
-  inputs, published runs and independently retained plan digest.
-- [Measure traffic lost before convergence][time] with the optional `netlab[sim]` extra.
-- [Plan for a forecast that can be wrong][uncertain]: how often the network loses traffic
-  and how much, with the interval of each share.
-- [Modelling patterns][patterns] answer questions that have no field of their own: a service
-  at two sites, one that needs a data centre, the operators' access during an outage.
-- Try [Static and timed cut](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#compare-a-case-with-recorded-delivery)
-  in the local workspace to compare a static case with recorded delivery in each
-  interval. Running the example requires NetLab-Sim. The base
-  installation can open saved results.
-- [External-client skill](https://github.com/networmix/NetLab/blob/v0.12.0/skills/netlab/SKILL.md) shows the same public commands
-  and Python calls for automation.
+- [Run many models in Python][python] in separate worker processes, with a
+  record for each.
+- [Compare designs in a study][studies] by delivery, equipment cost, power or the
+  largest multiple of the demand that they can carry. The [metrics][metrics] page
+  defines each number, and a [study plan][plan] lets you check a comparison again
+  later against its original inputs.
+- [Measure the traffic lost over time][time], from a single failure to
+  maintenance and staged releases. This needs `netlab[sim]`.
+- [Plan for a forecast that can be wrong][uncertain] and find out how often the
+  network would lose traffic, and how much.
+- [Model a service at two sites][patterns], a service that depends on a data
+  centre, or the operators' access during an outage.
+- Work in the [local workspace][workspace], where you can edit models, run them
+  and see what each failure does to the network.
+- Give an AI agent the [NetLab skill][skill], which shows the same commands and
+  Python calls.
 
-[NetLab-Model][model] defines the model and its questions. [NetGraph][graph]
-solves placement and capacity questions, [NetLab-TopoGen][topogen] generates
-models from recipes, and [NetLab-Sim][sim] simulates changes over time.
+NetLab is built on four packages that can also be used on their own.
+[NetLab-Model][model] defines the language of models and questions,
+[NetGraph][graph] answers the questions about placement and capacity,
+[NetLab-TopoGen][topogen] generates models from recipes, and
+[NetLab-Sim][sim], which the `sim` extra adds, simulates changes over time.
 
 ## Development
 
-See [developer setup and checks][development], the [model fixtures][fixtures]
-and the [run record format][records]. [Changelog][changelog] · [MIT license][license]
+The [development guide][development] explains the setup, the checks and the
+release. The [architecture][architecture] page describes how a run is carried out
+and what its record holds. See also the [changelog][changelog]. NetLab is
+available under the [MIT license][license].
 
-[cli]: docs/cli.md
-[python]: docs/python.md
-[studies]: docs/studies.md
-[metrics]: metrics.md
-[time]: docs/time_runs.md
-[patterns]: docs/patterns.md
-[uncertain]: docs/uncertain_demand.md
+[cli]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/cli.md
+[python]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/python.md#run-model-jobs-in-python
+[studies]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/studies.md
+[metrics]: https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md
+[plan]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/study_plan.md
+[time]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/time_runs.md
+[uncertain]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/uncertain_demand.md
+[patterns]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/patterns.md
+[workspace]: https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md
+[skill]: https://github.com/networmix/NetLab/blob/v0.12.0/skills/netlab/SKILL.md
 [model]: https://github.com/networmix/NetLab-Model/blob/v0.5.0/README.md
 [graph]: https://github.com/networmix/NetGraph/blob/v0.30.0/README.md
 [topogen]: https://github.com/networmix/NetLab-TopoGen/blob/v0.11.0/README.md
 [sim]: https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md
-[development]: docs/development.md
-[fixtures]: tests/data/README.md
-[records]: dev/ARCHITECTURE.md#run-records
-[changelog]: CHANGELOG.md
-[license]: LICENSE
+[development]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/development.md
+[architecture]: https://github.com/networmix/NetLab/blob/v0.12.0/dev/ARCHITECTURE.md
+[changelog]: https://github.com/networmix/NetLab/blob/v0.12.0/CHANGELOG.md
+[license]: https://github.com/networmix/NetLab/blob/v0.12.0/LICENSE
