@@ -948,12 +948,12 @@ def _parser() -> _Parser:
         child.set_defaults(func=handler, parser=child)
         return child
 
-    def limits(child: _Parser) -> None:
+    def limits(child: _Parser, deadline: str) -> None:
         child.add_argument(
             "--deadline",
             type=float,
             metavar="SECONDS",
-            help="Time limit for each build and, separately, for the answers of a row",
+            help=deadline,
         )
         child.add_argument(
             "--max-rows",
@@ -998,7 +998,10 @@ def _parser() -> _Parser:
             default=1,
             help="Rows to run at the same time (default: 1)",
         )
-        limits(child)
+        limits(
+            child,
+            "Time limit for each build and, separately, for the answers of a row",
+        )
     run.add_argument(
         "--question",
         action="append",
@@ -1035,7 +1038,7 @@ def _parser() -> _Parser:
     check.add_argument(
         "source", type=Path, metavar="FILE", help="Model, study or recipe file"
     )
-    limits(check)
+    limits(check, "Time limit for building the model of each row")
     inputs(check)
 
     inspect = command("inspect", _cmd_inspect, "Show the answers of a run record")
