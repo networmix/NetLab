@@ -1,310 +1,316 @@
 # NetLab local workspace
 
-Open the shared-duct example to see why doubling link capacity leaves
-DC2 without its 80 Gb/s after a cut, and how the bypass keeps it connected.
+The workspace is NetLab in a browser. It runs on your machine, shows the
+results of a study from the comparison of its variants down to a single failure,
+and has an editor in which you can change a model, see its network and run it
+again. It works on the same files as the `netlab` command, so you can move
+between the two at any point.
 
 ## Install and open
 
-Use a current version of Chrome, Edge, Firefox or Safari. The browser must
-support JSON modules with [import attributes](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with)
-(`with { type: "json" }`). The workspace needs this feature to load the
-unit definitions at startup.
-
-Install NetLab on macOS or Linux using the
-[install instructions](../README.md#install). Then run
+Install NetLab on macOS or Linux as described in its
+[README](../README.md#install), then run
 
 ```bash
 netlab ui
 ```
 
-To run time questions, install `netlab[sim]`. The base installation can
-open saved time evidence.
+The command starts a server on a private loopback port, prints the URL of the
+session and opens it in your browser. With `--no-browser` it only prints the
+URL, which you then open in full, since it contains the key of the session.
+Ctrl-C in the terminal ends the session. Project files stay on your machine.
 
-`netlab ui` prints a private loopback session URL and opens it in your
-browser. Use `--no-browser` to open the full URL yourself. Ctrl-C in the
-terminal ends the session. Project files stay on your machine.
+Use a current version of Chrome, Edge, Firefox or Safari. The page loads its
+unit definitions as a JSON module, so the browser has to support
+[import attributes](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with)
+(`with { type: "json" }`).
+
+Running time questions requires the `netlab[sim]` extra. Without it you can
+still open records that contain their answers.
 
 ## Work through a cut
 
-1. With no path on the command line, NetLab starts a fresh editable
-   **Shared duct** example and opens its study. Each variant takes a row as its
-   run finishes. For question `duct-cut`, `shared` and `upgraded` lose 80 Gb/s
-   in the cut and `rerouted` loses nothing. The line under the table gives the
-   conclusion of the declared claim. Here it is not established, because only
-   one matched pair is available.
-2. Choose a number to see the rows it comes from. The table keeps the same
-   records and filters, and each row leads to its case. Open **Case 1** of
-   `shared`: 80 of 80 Gb/s are lost, because no path is left. The network under
-   the sentence shows what failed.
-3. Choose **Tables** to sort, filter and group cases, demands, runs and link
-   loads yourself, and to download the rows as CSV. A filter accepts `<80` for
-   a percentage, `=shared` for an exact value and any other text as a search.
-4. Choose **Files** at the top. Expand **Project files** and open
-   `shared.yaml`. In the **Split** view, enter `PoP2` in **Find topology
-   objects** and choose **b (DC1 ↔ PoP2)** below the network. Choose **Go to via**, which selects
-   `$south-via`, and type `bypass`. The next accepted preview shows the route
-   changing from `south-route` to `bypass` while the model still has four
-   links. Choose **Save**.
-5. Open **Project files** again, check **Run shared.yaml**, close it and choose
-   **Run batch**. Follow **Batch progress**, then choose **Open study**. The cut
-   now loses nothing. **Cancel batch** stops unfinished work, and published
-   records stay available. A refused or incomplete row gives its reason in the
-   study. A violated bound is a completed answer.
+Without a path, `netlab ui` copies the **Shared duct** example to a new folder
+in `NetLab Examples` under your home directory, runs it and opens its study. Two
+data centres exchange 80 Gb/s over two paths whose links share a duct. The
+example compares three designs: the original (`shared`), one with doubled link
+capacity (`upgraded`) and one that moves a link to a separate route
+(`rerouted`).
 
-Expand **Project location** in **Project files** and copy **Project path** to
-reopen the same example later. **Examples** also offers **Timed outage** and
-**Maintenance gate** for time questions, **Two-plane backbone** with parallel
-links and a paired study, **Metro fibre recipe** with a local input, and
-**Leaf–spine fabric** with a larger topology.
+1. Each variant takes a row of the study as its run finishes. For the question
+   `duct-cut`, `shared` and `upgraded` lose 80 Gb/s in the cut and `rerouted`
+   loses nothing. The line under the table is the claim that the example makes
+   about `rerouted`. It is not established, because the study has only one
+   matched pair of runs.
+2. Choose the lost traffic of `shared` to see the rows behind the number, and
+   open case 1 from them. All 80 Gb/s are lost because no path is left, and the
+   drawing shows both failed links.
+3. Choose **Files** at the top to get to the model. Expand **Project files** and
+   open `shared.yaml`. The source appears on the left with its network beside
+   it. Enter `PoP2` in **Find topology objects**, choose **b (DC1 ↔ PoP2)** and
+   then **Go to via**. This selects `$south-via` in the text. Replace it with
+   `bypass`: the next accepted preview shows the route of the link changing from
+   `south-route` to `bypass`, while the model still has four links. Choose
+   **Save**.
+4. Open **Project files** again, tick `shared.yaml` in the **Batch** column and
+   choose **Run batch**. When the batch has finished, **Open study** shows that
+   the cut now loses nothing.
+
+To return to this copy later, expand **Project location** in **Project files**
+and pass the path shown there to `netlab ui`. The other examples are listed
+under **Examples**:
+
+| Example | What it shows |
+| --- | --- |
+| **Static and timed cut** | The same cut as a static case and as a run over time |
+| **Timed outage** | A link outage over time, with forwarding tables captured at two moments |
+| **Maintenance gate** | Work that waits until the network can stand one more failure |
+| **Two-plane backbone** | Parallel links and a comparison of the maximum scale of two designs |
+| **Metro fibre recipe** | A model that a recipe builds from an input file |
+| **Leaf–spine fabric** | A larger topology |
 
 ## Compare a case with recorded delivery
 
-Open **Static and timed cut** from **Examples**. This example requires Sim to
-run. The study opens and fills as the runs finish. Choose the question
-`duct-timeline`.
-Open the run of `rerouted` from **Tables**. It loses 10 Gb over the
-measured window, and the run of `shared` loses 172 Gb.
+A static case describes the network after routing has converged. A time question
+also counts what is lost before that. The example **Static and timed cut**,
+which needs `netlab[sim]` to run, asks both about one duct cut. Open it, choose
+the question `duct-timeline`, and open the run of `rerouted` from **Tables**.
 
-**Traffic lost over time** has one bar for each interval of the record. Choose
-a bar to see the network in that interval and the traffic lost there. The case
-opens on the interval with the greatest loss. When the record also has a static
-case with the same failure, offers and forwarding, the line under the bars gives
-its answer and leads to it. For `rerouted` the static case loses nothing, so the
-10 Gb are lost while forwarding still follows the old routes.
+This run loses 10 Gb over the measured window, and the run of `shared` loses 172
+Gb. **Traffic lost over time** has a bar for each interval of the record. The
+case opens on the interval with the greatest loss, and choosing another bar
+shows the network and its losses in that interval. The line under the bars gives
+the answer of the static case with the same failure, offered load and
+forwarding, if the record has one, and links to it. For `rerouted` the static
+case loses nothing: the 10 Gb are lost while forwarding still follows the old
+routes.
 
-Open **Events over time** to see recorded outages, maintenance, tunnel
-breaks and controller cycles. The case summary includes maintenance gate
-decisions with their observed values and limits, any certified stability
-start, and the measured interval when coverage is incomplete. Recorded events
-are available even when delivery intervals were not saved. Use
-`netlab inspect --question timed --timeline 0 0 RECORD` for directional load
-series and forwarding table snapshots.
+**Events over time** lists the outages, maintenance, tunnel breaks and
+controller cycles of the run. When a maintenance gate makes work wait, the entry
+gives the value that the gate found and its limit. The events are there even if
+the record does not contain the delivery over time. The line under the loss says
+from when the network is certified stable, and which part of the window was
+measured if the run did not cover all of it. If a run has maintenance or health
+policies, the chart also has a line for each of them, as explained in
+[Follow work, health and automation](../docs/time_runs.md#follow-work-health-and-automation).
 
-Saved records open with the base installation. To publish delivery
-observations after an edit, select **Timeline delivery** when you run the batch.
-
-## Share what you see
-
-The address of each screen holds its question, filters, case and chosen
-objects. **Copy link** copies it. Use it in another tab of the same browser
-while the session runs. Once every row has finished, a link also names the exact
-records. It keeps its answer after the next run. If its records are gone or
-have changed, the page says so and offers **Show current records**.
-
-To give the answer to another person, send the run file. For automation, read the
-same case from the command line. The record's `content_sha256` identifies it.
+An example records its delivery over time by itself. When you run a batch of
+your own, select **Timeline delivery** under **Recorded readings** in the batch
+settings. To see the load of links over time or the captured forwarding tables,
+which the screens do not show, use the command line:
 
 ```bash
-netlab --json inspect RECORD --question duct-cut --case 1
 netlab --json inspect RECORD --question duct-timeline --timeline 0 0
 ```
 
-The [checked run explorer API](../docs/python.md#explore-a-checked-run) gives the
-same evidence in Python.
+## Inspect a saved run
+
+Open a record with `netlab ui records/shared.run.json`, or choose it in
+**Project files** of an open project. There are three screens. **Study**
+compares the variants, **Tables** has the rows behind every number, and **Case**
+shows one failure on the network.
+
+### Study
+
+The study has a row for each variant and a column for each metric. The heading
+of a column selects the metric for the lower part of the screen, which shows its
+distribution over the failures. Type a limit, or drag it along the curve, to see
+the share of failures past it, the kinds of failure that contribute, and each
+failed object with its worst case. For a cost metric the lower part shows the
+composition of the cost instead.
+
+A number of the study links to **Tables** with the matching filters already set.
+There you can sort, filter and group cases, demands, runs and link loads, and
+download the rows as CSV. A filter accepts `<80` for a percentage, `=shared` for
+an exact value, and any other text as a search.
+
+Further blocks appear when the study has the data for them:
+
+- **How often and how much does the network lose?** summarizes a question with
+  draws. For each variant it gives the share of draws that lose traffic, the
+  share of the volume lost, what 90% of the draws deliver of their demand, and
+  how often each limit of the question is broken. The `significance` of the
+  report adds confidence intervals and `bw_levels` adds other levels. You can
+  choose the traffic of one priority here. The curve and the kinds of failure
+  below then still cover all demands, as their headings say.
+- **Bottleneck** names what stops the network from carrying more with no
+  failure, if the question asks for the maximum scale. Variants and seeds held
+  by one boundary stand together. Choose a scale to see the capacity of the
+  boundary, the traffic that needs it at the next scale, and the use of each
+  corridor. **Not established** means that no boundary was proved to be the
+  cause. The closest one is then available as **The nearest boundary found**,
+  but something else stops the network first. See [What holds the maximum
+  scale](../docs/cli.md#what-holds-the-maximum-scale).
+- **What does the extra capacity buy?** compares any two variants, chosen in
+  **From** and **To**: the added cost of the equipment that has a price in the
+  model, the gain in maximum scale and in mean delivery, and the cost per unit
+  of each gain. A word such as `no gain` or `no prices` says why a cost per unit
+  is missing. See [What extra capacity
+  buys](../docs/studies.md#what-extra-capacity-buys).
+
+Two things need care when you compare variants. First, shares of different loads
+answer different questions. **Offered load** therefore stands beside **Delivered
+under failures** and says `at different offered loads` when the variants differ;
+if they all offer the same, one line under the table says so. Second, the median
+over several seeds uses only the seeds that have a value for every variant in
+that column. If one variant has seeds 1 and 2 and the other has 2 and 3, both
+medians use seed 2 alone. The table gives the number of seeds used and excluded,
+and shows no median if the variants have no seed in common. Draw counts and
+distribution curves still cover all selected draws.
+
+### Case
+
+A case opens with the traffic lost and its cause, followed by the drawing of the
+network and the demands that lose traffic. The **Case** list has the case
+without a failure first and the others from the greatest loss down.
+
+Choose a demand to draw it on the network; it stays selected as you move between
+cases. Choose a city to open it in place. **Find a link, node or demand**
+searches the whole network, including the parts that the drawing leaves out, and
+a node or physical object found this way also lists the links through it. **All
+failed links** lists everything that the case took down.
+
+Lines have the color of their fullest link. If the record does not contain the
+link loads, **Recompute link loads** solves the case again to get them. In a
+case with no failure of a maximum-scale question, blue discs mark the places on
+one side of an established bottleneck and blue outlines mark its corridors, with
+the traffic in use and the capacity of each. An amount for which the drawing has
+no room appears when you zoom in, and the table beside the drawing has them all.
+
+### Map
+
+The network is drawn on a map if places in the model state `attrs.lat` and
+`attrs.lon`, and in rows otherwise. The outline of the map comes with NetLab,
+and coordinates never leave your computer. Lines follow the physical routes of
+their links, and links that share a stretch share its line there.
+
+NetLab estimates the position of a place without coordinates from the places
+around it and from the lengths of the elements that lead to it. The estimate
+affects only the drawing. The exact rules are in
+[Places on the map](../docs/python.md#places-on-the-map).
+
+The editor draws a draft on the same map. The line under the map counts the
+points with coordinates, those that are estimated and those that have no place.
+It also counts the elements that are shorter, by their length or delay, than the
+distance between their ends. This often means a wrong unit in the model.
+
+## Share what you see
+
+The address of a screen contains its question, filters, case and selected
+objects, and **Copy link** copies it. The link works in any tab of the same
+browser while the session runs. Once all rows have finished, it also identifies
+the exact records, so it still gives the same answer after the next run. If
+those records have since been replaced or changed, the page says so and offers
+**Show current records**.
+
+To give an answer to another person, send the run file. They can open it in
+their own workspace or read the same case from the command line, where
+`content_sha256` identifies the record:
+
+```bash
+netlab --json inspect RECORD --question duct-cut --case 1
+```
+
+[Explore a checked run](../docs/python.md#explore-a-checked-run) describes the same
+data in Python.
 
 ## Edit and check a model
 
-Open an authorized project folder with `netlab ui PROJECT`. You can also
-open a single source with `netlab ui PROJECT/shared.yaml`. Open the folder
-when you need libraries, recipe inputs, or a new model. **Project location**
-shows the path to use when reopening the project.
+Open a folder with `netlab ui PROJECT`, or a single file with
+`netlab ui PROJECT/shared.yaml`. You need the folder to select libraries and
+recipe inputs or to create a model.
 
-To create a model, open the intended folder in **Project files**, choose
-**New model**, and enter a file name. Expand **Save location** to check
-the full destination before choosing **Save**. If the folder has changed,
-return to the intended folder in **Project files**, check the location again,
-and retry. The draft stays open.
+To create one, go to its folder in **Project files**, choose **New model** and
+enter a file name. **Save location** shows the full path that **Save** will use.
+If you have moved to another folder in the meantime, return to the intended one
+and save again; the draft stays open.
 
-An open source stays on the left while you choose the view beside it:
-**Network** shows its preview, and **Run** shows batch progress and settings.
-Changing the view keeps the draft, its selection and its check.
-Drag the separator, or focus it and use the arrow keys, **Home** and **End**,
-to change the width of the source. **Project files** closes when a source
-opens; open it again from its summary and close it with **Escape**.
+### Draft and preview
 
-**Model**, **Split** and **Network** share one draft. **Network** shows its
-preview across the work area in place of the chosen view. In Split up to 768 px
-wide, one side shows at a time: **Show source** and the button named after
-the chosen view switch it. **Find in text**
-searches the whole draft, including folded text. **Find topology objects**
-searches the whole model by name or endpoint.
+The source stays on the left, and the buttons at the top choose what stands
+beside it: **Network** for the preview or **Run** for the batch and its
+settings. Drag the separator to change the width, or focus it and use the arrow
+keys, **Home** and **End**. **Model**, **Split** and **Network** above the
+source show the text, both sides or the preview alone, always of the same draft.
+In a window up to 768 px wide **Split** has room for one side at a time, and a
+button switches between them.
 
-**Preview** draws the network as **Case** does, without a failure: on a map if
-the model has coordinates, otherwise in rows. **Layers** separates the links
-from their routes. Choose a city or a site to see its inside. Choose a place, a
-line or a route to list its objects, and an object to see its values and the
-way to its text. A demand also shows its ends on the drawing. A node, a
-building, a duct or a route lists the links through it, with their number and
-capacity.
-When the SDK can prove an editable source location, **Go to via** selects the
-value in that draft.
+NetLab checks the draft shortly after each edit or change of inputs. If the
+model is refused, the errors link to their places in the source, and the last
+valid network stays, dimmed and without its values, until a draft is accepted
+again. **Preview** repeats the check at any time.
 
-With focus in **Source text**, press **Ctrl+F** (**Command+F** on macOS) to
-open **Find in text**. Use **Enter** and **Shift+Enter** in **Find** for the
-next and previous matches. Search is literal and **Match case** is optional.
-**Ctrl+Z** (**Command+Z** on macOS) undoes an edit or a single **Replace all**.
-Open **Outline** to choose a named section or field and return focus to its
-source location. Use **Tab** to move among editor controls and the network
-picker. A source location action moves focus back into the text.
+The preview draws the network as a case does, but without a failure. Choose a
+city or site to see its inside, and any place, line or route to list its
+objects. An object shows its values and, where NetLab can locate them in this
+source, the buttons that select its declaration or a value such as `via` in the
+text. **Layers** separates the links from their physical routes on a map.
 
-Press **Ctrl+Space** in the text to request completions. YAML and JSON
-offer a small set of documented field names and known references in context.
-YAML uses indentation for section context, while JSON uses explicit
-structure and inserts quoted names. Suggestions depend on what the current
-text, accepted preview and file inventory can establish. The SDK still
-checks the completed model and its inputs.
+Below the drawing, the preview lists what changed since the last accepted draft
+of the file, as long as the selected inputs are the same. The drawing, search
+and counts always cover the whole model. In a large model the comparison covers
+only some of the objects and says how many it leaves out, and an object first
+shows part of its route, with a button that lists the rest.
 
-The editor reports local syntax while you type. NetLab checks the draft
-automatically after editing or changing inputs. Until a draft is accepted, the
-last valid network stays, dimmed and marked **Last valid network**, without its
-counts and values. **Preview** retries the check. Follow any reported SDK
-location to correct the draft. The preview compares an accepted draft with the
-last accepted preview of that file when the selected inputs agree in
-role and order. The drawing, the search and the counts cover the whole model.
-In a large model the comparison covers only part of the objects, and a line
-under the counts says how many it leaves out. The values of an object can then
-show only part of a route or demand, as indicated next to them.
+### Write in the source
 
-**Save** validates and writes the draft. **Run batch** runs the selected
-saved revisions with their selected inputs. Set recipe dependencies explicitly.
-The source panel and **Batch settings** show the same selected dependencies
-for a file. If a selected dependency changes on disk, clear its checkbox
-and select it again. If the main source changes, use **Reopen source**.
-You can run all questions from an already saved file without first previewing it.
+| Keys | Action |
+| --- | --- |
+| **Ctrl+F** / **Command+F** | Open **Find in text**, which also searches folded text |
+| **Enter**, **Shift+Enter** in **Find** | Go to the next or previous match |
+| **Ctrl+Z** / **Command+Z** | Undo an edit, or one **Replace all** as a whole |
+| **Ctrl+S** / **Command+S** | Save |
+| **Ctrl+Space** | Suggest field names and names defined in the model |
+| **Tab** | Move to the next control; it does not indent the text |
+
+The search is literal and ignores case unless you select **Match case**.
+**Outline** lists the sections and fields of the source and moves to the one you
+choose. Suggestions cover common fields and the names that the current text, the
+last accepted preview and the list of files provide. They are a convenience, and
+only the check of the whole model decides whether it is valid.
+
+### Save and run
+
+**Save** checks the model and writes it. A batch always uses saved files,
+together with the inputs you selected for each. Select every file that a recipe
+reads. The same selection appears under the source and in **Batch settings**. If
+a selected input changes on disk, clear its checkbox and select it again; if the
+source itself changes, use **Reopen source**. You can run all questions of a
+saved file without previewing it, but choosing some of them requires an accepted
+preview.
 
 A file with a `study` section runs as a whole. Open it and choose **Run study**.
-The file gives the rows, questions and metrics, so the batch settings keep
-only its inputs and deadlines. **Previewed row** selects which row the network
-shows. A study runs on its own, with up to 32 rows. Use `netlab run FILE` for
-more. **Previous answer** shows the answer of the saved records beside the
-source, with the version of the file that gave it.
+The rows, questions and metrics come from the file, so only the inputs and
+deadlines are left to set. **Previewed row** selects the row that the preview
+shows, and **Previous answer** puts the answer of the saved records beside the
+source, with the version of the file that gave it. The workspace runs a study by
+itself and with up to 32 rows. Use `netlab run FILE` for a larger one.
 
-Open a saved record from **Project files**. The study then shows the records
-you opened, until you open other files or start a run. Opening a record or
-another file asks before discarding an unsaved draft; changing the view does
-not. Canceling or failing to open the record leaves that draft available for
-editing. The line at the bottom names the file being opened and counts the
-seconds. **Refresh files** in **Project files** lists the open folder again, for
-example after a run from the command line has written a record there. While a
-save, an open or a batch start is in progress, the view stays until it finishes.
-A failed launch leaves earlier publications on disk.
+**Batch progress** follows a run, and **Cancel batch** stops the work that has
+not finished. Records that are already published stay. If a row is refused or
+incomplete, the study gives the reason. A broken limit is not a failure of the
+run but its answer.
 
-For keyboard or browser automation, open **Source text** by its accessible
-name and wait on the named **Source validation** status. Its
-`data-preview-state` reports `pending`, `checking`, `accepted` or the current
-failure state. `data-source-id`, `data-source-revision`, `data-draft-version`
-and `data-preview-request` identify the checked draft. `data-object-ref` on
-**Selected topology object** gives the typed identity of the selection.
-Use **Save**, **Run batch** and **Batch progress** as separate actions and
-observations. Use the record digest to verify a reopened publication, for example
-`netlab --json inspect RECORD --question duct-cut --case 1`.
+Each batch writes to a new folder in the project, so earlier records are never
+replaced. The study shows the last batch until you open other records. **Refresh
+files** updates the list when a command in a terminal has written to the folder.
+Opening another file or record asks before it discards an unsaved draft.
 
-## Inspect a saved run
+### Automate the editor
 
-Open a published record with `netlab ui records/shared.run.json`, or select it
-in an open project, and the study opens. It has a row for each
-variant with its metrics. Choose a metric to see its distribution over the
-failures. Type a limit or drag it to see the share past it, the kinds of failure
-that take part, and each failed object with its worst case.
-
-If the question has draws, **How often and how much does the network lose?** gives
-for each variant the share of draws that lose traffic, the share of the volume lost,
-what 90% of the draws deliver of their demand and how often each limit of the
-question is broken. The study settings add intervals with `significance` and other
-levels with `bw_levels`. Choose a priority to see its traffic alone, with the limits
-that cover it. The curve and the kinds of failure below stay those of all demands,
-and their headings say so.
-
-If a question asks for the maximum scale, **Bottleneck** under the variants says
-what holds the network with no failure. Rows that one boundary holds stand
-together, with a line for each seed and a column for each variant. The number is
-the scale that the row reaches. Choose it to see the capacity that is there, the
-traffic that needs it at the next scale, and each corridor with its capacity and
-what is in use at the scale reached. **Not established** means that no such
-boundary was found. **The nearest boundary found** then shows the closest one,
-which is not what stops the network. [What holds the maximum
-scale](../docs/cli.md#what-holds-the-maximum-scale) explains the numbers. **Case
-with no failure** opens the case of that row.
-
-**What does the extra capacity buy?** stands below if some two variants have an
-answer to it. Choose any two variants in **From** and **To**. The block gives the added
-CAPEX, which counts only the equipment that the author priced, the added limit
-and mean delivery with the CAPEX for each unit of them, and the earlier lines
-that now join other devices. Beside them stand the largest scale of both variants
-and what holds each. Where there is no price, a word says why, such as `no gain`,
-`one grid step` or `no prices` in a model that prices no equipment. [What extra capacity
-buys](../docs/studies.md#what-extra-capacity-buys) explains the numbers. Over
-several seeds they are medians, with the number of pairs left out.
-
-If the metrics of the study include `alpha_star`, the column **Scale α\*** gives
-the same scale for each variant, whichever question is shown. Over several seeds
-it is their median. A question with failures has **Scale** beside it, over its own
-cases.
-
-Each median compares the points with a reading for every variant that has
-any readings in that column. If one variant has seeds 1 and 2 and the other
-has 2 and 3, both medians use only seed 2. The table shows how many seeds
-contributed and how many were excluded. Without a common point the median
-is unavailable. Pooled draw counts and the distribution curves still cover
-all selected draws.
-
-**Offered load** beside **Delivered under failures** is what each variant offers
-with no failure, and what it delivers if some of that is lost. Shares of
-different loads answer different questions, so the column then says `at different
-offered loads`. If all variants offer one load, a line under the table gives it
-instead of the column.
-
-The case with no failure of such a question names the boundary beside the scale.
-The drawing marks the places on its side with a blue disc and outlines the
-corridors in blue. The amount on a corridor is the traffic in use of its
-capacity. An amount without room is left out until you zoom in, and the table
-beside the drawing has them all. The nearest boundary of a case without an
-established one is only in the table.
-
-A case opens with the traffic lost and its cause, then the demands that lost it,
-then the network. **Case** lists the case without a failure first, then the
-greatest loss. Choose a demand to draw its route, and keep it while you
-move between cases. Choose a city to open its nodes in place. **Find a link,
-node or demand** searches the whole network, including parts the drawing leaves
-out. Choose a node, a building, a duct or a route there to list the links
-through it. **All failed links** lists everything the case took down. Each line
-has the color of its fullest link. **Recompute link loads** solves the case
-again when the record does not hold its loads.
-
-If a place states `attrs.lat` and `attrs.lon`, the sites stand on a map of the
-world. The outline comes with NetLab, and no coordinates leave your computer.
-A place without coordinates takes those of the place around it. A point between
-known ones, such as a junction, is estimated from the lengths of the elements
-that lead to it: on a route from A to B it stands at its share of the length.
-The estimate serves the map alone and changes no model or result. A point
-between places on opposite sides of the globe has no estimate, because every way
-is as short. A line follows the route of its links, and a part that several
-links share is one line.
-
-The editor draws the same map for a draft. The line under it counts the points
-with coordinates, estimated and without a place. It also counts the elements
-shorter than the distance between their ends, by their length or their delay,
-which often means a wrong unit.
-
-The viewer reuses a checked run within its session and verifies the file's exact
-bytes. A change on disk, even in JSON formatting alone, stops answers from that
-file. Reopen the record to view the new revision.
-
-The viewer allows up to 60 seconds to verify a record, 15 seconds for a case and
-90 seconds to recompute its link loads. A record is read in a worker with a
-3 GiB memory budget. Model and recipe sources up to 2 MiB can open in the text
-editor. Larger ones open with a read-only overview. Use **Cancel opening** during
-a file read.
-
-Drafts and batches build models under NetLab-Model's default
-[row limit](../docs/cli.md#raise-the-row-limit). A saved run opens with
-its own row limit. Build and solve use their own deadlines.
+For browser automation, find **Source text** by its accessible name and wait for
+the status named **Source validation**. Its `data-preview-state` is `pending` or
+`checking` before the answer, then `accepted` or the kind of failure.
+`data-source-id`, `data-source-revision`, `data-draft-version` and
+`data-preview-request` identify the draft that was checked, and
+`data-object-ref` on **Selected topology object** identifies the selected
+object. Treat **Save**, **Run batch** and **Batch progress** as separate steps,
+and use the `content_sha256` of a record to confirm which publication you
+opened.
 
 ## Open your files and resume a study
 
-Use `netlab ui PROJECT` with a directory grant or a single file. Open the
-directory when you need dependencies or want to create a model. The
-workspace recognizes these case-sensitive filenames and suffixes.
+The workspace recognizes files by their names, and case matters:
 
 | File | Name |
 |---|---|
@@ -314,51 +320,60 @@ workspace recognizes these case-sensitive filenames and suffixes.
 | Model source | Other `*.yaml`, `*.yml` and `*.json` files |
 | Auxiliary input | `*.csv` or `*.tsv` |
 
-Use a name such as `row.run.json` for a run record. `row.json` opens as
-a model source. Opening a plan shows the study of its records, with the plan's
-SHA-256 under **Details**. The records stay beside the plan in its folder.
-The workspace creates runs and plans in a fresh output folder inside
-the project and requires each output name to be unused. If the
-filesystem cannot create the output atomically, publication fails.
+A record therefore needs a name such as `row.run.json`; `row.json` would open as
+a model.
 
-The workspace and `netlab screens` share summaries of the records they have
-checked. The summaries are stored under `~/Library/Caches/netlab` on macOS and
-under `$XDG_CACHE_HOME/netlab` or `~/.cache/netlab` on Linux. NetLab reads
-the run record directly when its cached summary is unavailable. Both remove
-summaries that have gone unused for 30 days.
+To resume a study, open its original project folder and choose the plan, which
+has to stay in the folder with its records. The workspace checks each record
+against the plan and shows the SHA-256 of the plan under **Details**. It does
+not check the original inputs. Use `netlab compare` for that, with a SHA-256 of
+the plan that you have kept separately, and always do so for a plan received
+from someone else. See [Save and reopen a study](../docs/study_plan.md).
 
-**Tables** exports CSV with decimal numbers and units in the column
-headings. For example, an exact value of `1/2` appears as `0.5` in CSV.
-Use the command's `--json` output for exact fractions. Names are exported
-verbatim, including names that start with `=`, `+`, `-` or `@`.
+If a file changes on disk while you read it, even in its formatting alone, the
+workspace stops answering from it until you open it again.
 
-The workspace bounds reply sizes, model expansion, worker
-resources and operation time. It runs one batch and admits one costly
-inspection at a time. Solves use one worker with one solver thread.
-The application allows up to 60 seconds per solve and one shared
-deadline of up to 30 seconds per recipe build, applied to each build
-in the batch. The workspace rejects larger deadline settings before
-starting the batch. The entire batch has a 180-second deadline. Rows
-that have yet to publish appear as unfinished if the batch reaches it.
-On macOS, memory is sampled across the owned process group, so a short
-spike can fall between samples. Published rows stay available if
-unfinished work is cancelled or exceeds a limit.
+The CSV files of **Tables** have decimal numbers, with units in the column
+headings: an exact value of `1/2` is written as `0.5`. For exact fractions use
+the `--json` output of the command. Names are written unchanged, including those
+that start with `=`, `+`, `-` or `@`, which a spreadsheet may take for formulas.
 
-The workspace opens one file, record or example at a time. While it
-opens, navigation, **New model** and the other files are unavailable
-and the source is read-only, so the reply cannot replace text typed
-after the request. If a reply from the local server is lost, the
-workspace shows **Connection lost — Refresh** and reads the project
-once. It does not send the request again, because the server may
-already have carried it out, so check the files before you repeat a
-save or a run. The last preview is no longer shown as accepted until
-you run **Preview** again. If the server now has another project open
-and you keep your text, **Save** is unavailable until you choose
-**Refresh**. A refused read, such as a file removed from disk, shows
-its reason with **Refresh**.
+Checked records are summarized once, and `netlab screens` uses the same
+summaries. They are stored in `~/Library/Caches/netlab` on macOS, and in
+`$XDG_CACHE_HOME/netlab` or `~/.cache/netlab` on Linux. A summary that is
+missing is made again from its record, and one that has not been used for 30
+days is removed.
 
-To resume a study, launch with the original project directory and open the plan
-in its folder. The workspace checks the records against the plan. To check the
-plan and the original inputs as well, including a plan received from elsewhere,
-run `netlab compare` with the plan's independently retained SHA-256.
-The [study plan guide](../docs/study_plan.md) explains what comparison verifies.
+### Lost connection
+
+If the browser gets no reply from the server, the page shows **Connection lost —
+Refresh** and reads the project once. It does not repeat your request, because
+the server may have carried it out: check the files before you save or run
+again, and use **Preview** to have the draft checked anew. If the server has
+another project open by then, you can keep your text, but **Save** is
+unavailable until you choose **Refresh**.
+
+### Limits
+
+The workspace limits the work it accepts, so that one large model or record
+cannot take over the machine. Use the command line for work that needs more.
+
+| Work | Limit |
+| --- | --- |
+| Batch | One at a time, up to 32 rows, 180 seconds in total |
+| Solve | 60 seconds for each row, on one thread |
+| Recipe build | 30 seconds for each build |
+| Checking a draft, also before **Save** | 15 seconds, of which 10 for building its recipe |
+| Source in the text editor | 2 MiB; a larger file opens as a read-only overview |
+| Opening a record | 60 seconds and 3 GiB of memory |
+| Showing a case | 15 seconds, or 90 seconds to recompute link loads |
+
+You can set shorter deadlines for solves and builds in **Batch settings**. When
+the batch reaches its limit, rows that are not yet published are marked as
+unfinished and the published ones stay. **Cancel opening** stops the reading of
+a large file. On macOS the memory use is sampled, so a short peak above the
+limit can go unnoticed.
+
+Drafts and batches also follow NetLab-Model's default
+[row limit](../docs/cli.md#raise-the-row-limit). A saved record opens with the row
+limit it was made with.
