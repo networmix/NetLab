@@ -1,4 +1,4 @@
-"""Run checked artifact reads and projections under an outer deadline."""
+"""Read models and records in child processes with a time limit and a memory limit."""
 
 from __future__ import annotations
 
@@ -598,7 +598,7 @@ def _result(reply: dict, sources: dict[Path, Path] | None) -> dict:
 
 
 class RunReader:
-    """Keep one verified run and its public explorer in an isolated child."""
+    """Keep one checked run open in a child process that answers requests about it."""
 
     def __init__(self, *, closing: Event, memory: int = PROCESS_MEMORY) -> None:
         self._closing = closing

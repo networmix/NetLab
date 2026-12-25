@@ -23,7 +23,7 @@ EXAMPLES = {
 
 @dataclass(frozen=True)
 class Example:
-    """Source grants and planned jobs."""
+    """The jobs of an example, its report and the files that they may read."""
 
     jobs: tuple[ModelJob, ...]
     report: StudyReport | None

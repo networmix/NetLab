@@ -1,4 +1,4 @@
-"""The bounded controller for a local SDK batch."""
+"""Run a batch of the workspace in a child process that can be stopped."""
 
 from __future__ import annotations
 

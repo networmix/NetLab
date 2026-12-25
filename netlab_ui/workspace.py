@@ -1,4 +1,4 @@
-"""The local project and checked evidence behind the visual client."""
+"""The state of a workspace session: its project, its open records and its batch."""
 
 from __future__ import annotations
 
@@ -1664,7 +1664,7 @@ class Workspace:
         *,
         inspection: object = None,
     ) -> dict:
-        """Read a draft with the same checked bindings for the preview and its pages."""
+        """Read a draft with its selected inputs, for the preview and for its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
         choices = _options(request, required | options)

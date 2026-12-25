@@ -1,4 +1,4 @@
-"""Filesystem access anchored to the directory selected at launch."""
+"""Read and write files only inside the directory opened at launch."""
 
 from __future__ import annotations
 

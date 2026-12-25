@@ -1,4 +1,4 @@
-"""Fixed HTTP routes for an explicitly opened local workspace."""
+"""The HTTP server of the workspace: its fixed routes on the loopback address."""
 
 import http.client
 import io

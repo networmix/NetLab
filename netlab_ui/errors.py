@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 class WorkspaceError(ValueError):
-    """A safe, user-facing workspace refusal."""
+    """A refusal whose message can be shown to the user as it is."""
 
     def __init__(
         self,

@@ -1,4 +1,4 @@
-"""Process-group resource limits for local checked operations."""
+"""Limit the memory of a child process and of the processes that it starts."""
 
 from __future__ import annotations
 
