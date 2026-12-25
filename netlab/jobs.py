@@ -15,6 +15,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from sys import float_info
@@ -805,7 +806,7 @@ def _check_paths(
         destinations = [(path, targets[path].path) for path in paths]
         if output_check is not None:
             output_check.targets.update(targets)
-        locate_destination = _Inputs.from_paths(None).location
+        locate_destination = partial(_Inputs.from_paths(None).location, output=True)
     else:
         destinations = [(path, _output_path(path)) for path in outputs]
         locate_destination = _path_location

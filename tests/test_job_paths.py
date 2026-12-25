@@ -66,6 +66,25 @@ def test_output_can_use_a_parent_directory_symlink(tmp_path):
     assert link.is_symlink()
 
 
+def test_a_linked_directory_is_refused_as_the_output_or_the_input(tmp_path):
+    actual = tmp_path / "stored"
+    actual.mkdir()
+    link = tmp_path / "rows"
+    link.symlink_to(actual, target_is_directory=True)
+    output = link / "variant.json"
+    with pytest.raises(ValueError) as error:
+        run_jobs([_job(link, output.name, names="healthy")])
+    assert str(error.value) == f"Output {output}: {link} is not a real directory"
+
+    source = link / "model.yaml"
+    source.write_bytes(DIAMOND.read_bytes())
+    row = replace(_job(tmp_path, "variant.json", names="healthy"), model=source)
+    with pytest.raises(ValueError) as error:
+        run_jobs([row], inputs=[source])
+    assert str(error.value) == f"Input {source}: {link} is not a real directory"
+    assert not (actual / output.name).exists()
+
+
 @pytest.mark.parametrize("existing", [False, True])
 def test_parent_directory_symlink_does_not_hide_output_alias(tmp_path, existing):
     actual = tmp_path / "stored"

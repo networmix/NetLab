@@ -128,7 +128,7 @@ def _require_output_parents(paths: Iterable[Path], identity: _OutputParent) -> N
 
     for output in paths:
         path = _output_absolute(output)
-        with _parent(path) as (directory, _, tail):
+        with _parent(path, output=True) as (directory, _, tail):
             _require_output_parent(path, directory, tail, identity)
 
 
@@ -179,7 +179,7 @@ def _alias_keys(
 
     temporary = f".netlab-path-{uuid4().hex}"
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    with _parent(anchor / temporary) as (directory, _, tail):
+    with _parent(anchor / temporary, output=True) as (directory, _, tail):
         if output_parent is not None:
             _require_output_parent(anchor / temporary, directory, tail, output_parent)
         if len(tail) != 1:
@@ -223,7 +223,7 @@ class _AtomicTarget:
         _validate_output_parent(output_parent)
         _validate_overwrite(overwrite)
         path = _output_absolute(path)
-        with _parent(path) as (directory, anchor, tail):
+        with _parent(path, output=True) as (directory, anchor, tail):
             if output_parent is not None:
                 _require_output_parent(path, directory, tail, output_parent)
             identity = (
@@ -242,7 +242,7 @@ class _AtomicTarget:
     def _check_anchor(self) -> None:
         from .inputs import _parent
 
-        with _parent(self.anchor / self.path.name) as (directory, _, tail):
+        with _parent(self.anchor / self.path.name, output=True) as (directory, _, tail):
             if len(tail) != 1 or _inode(directory) != self.directory_id:
                 raise OSError(f"Output directory changed: {self.anchor}")
 
@@ -250,7 +250,7 @@ class _AtomicTarget:
         from .inputs import _parent
 
         self._check_anchor()
-        with _parent(self.path) as (current, _, tail):
+        with _parent(self.path, output=True) as (current, _, tail):
             if len(tail) != 1 or _inode(directory) != _inode(current):
                 raise OSError(f"Output directory changed: {self.path.parent}")
             if (
@@ -273,7 +273,7 @@ class _AtomicTarget:
             with _publication_errors():
                 relative = self.path.relative_to(self.anchor)
                 directory, _, tail = opened.enter_context(
-                    _parent(self.anchor / self.path.name)
+                    _parent(self.anchor / self.path.name, output=True)
                 )
                 if len(tail) != 1 or _inode(directory) != self.directory_id:
                     raise OSError(f"Output directory changed: {self.anchor}")

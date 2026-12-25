@@ -33,9 +33,9 @@ def _init_input_staging(directory: str) -> None:
 
 
 class _AccessError(ValueError):
-    def __init__(self, path: Path, reason: str) -> None:
+    def __init__(self, path: Path, reason: str, *, output: bool = False) -> None:
         self.path = path
-        super().__init__(f"Input {path}: {reason}")
+        super().__init__(f"{'Output' if output else 'Input'} {path}: {reason}")
 
 
 def _absolute(base: Path, path: Path) -> Path:
@@ -43,7 +43,7 @@ def _absolute(base: Path, path: Path) -> Path:
 
 
 @contextmanager
-def _parent(path: Path):
+def _parent(path: Path, *, output: bool = False):
     """Walk from the root using directory handles, including for a missing leaf."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     rooted = Path(path.anchor)
@@ -58,7 +58,9 @@ def _parent(path: Path):
                 return
             except NotADirectoryError as error:
                 raise _AccessError(
-                    path, f"{rooted / name} is not a real directory"
+                    path,
+                    f"{rooted / name} is not a real directory",
+                    output=output,
                 ) from error
             os.close(directory)
             directory = child
@@ -180,12 +182,12 @@ class _Inputs:
                 self.require(Path(path))
         return replace(self, _files=files)
 
-    def location(self, path: Path) -> _Location:
+    def location(self, path: Path, *, output: bool = False) -> _Location:
         """Identify a permitted source, to find an output that would overlap it."""
         absolute = self.require(path)
         if not absolute.name:
-            raise _AccessError(path, "expected a file path")
-        with _parent(absolute) as (directory, anchor, tail):
+            raise _AccessError(path, "expected a file path", output=output)
+        with _parent(absolute, output=output) as (directory, anchor, tail):
             if len(tail) == 1:
                 try:
                     status = os.stat(tail[0], dir_fd=directory, follow_symlinks=False)
@@ -193,7 +195,9 @@ class _Inputs:
                     pass
                 else:
                     if stat.S_ISLNK(status.st_mode):
-                        raise _AccessError(path, "symbolic links are not allowed")
+                        raise _AccessError(
+                            path, "symbolic links are not allowed", output=output
+                        )
                     return (status.st_dev, status.st_ino), absolute, ()
             status = os.fstat(directory)
             return (status.st_dev, status.st_ino), anchor, tail
