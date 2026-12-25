@@ -920,7 +920,11 @@ def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
 
 
 def _parser() -> _Parser:
-    parser = _Parser(prog="netlab", description="NetLab CLI", allow_abbrev=False)
+    parser = _Parser(
+        prog="netlab",
+        description="Answer questions about network models and work with the results",
+        allow_abbrev=False,
+    )
     parser.add_argument(
         "-v",
         "--verbose",
@@ -928,7 +932,9 @@ def _parser() -> _Parser:
         help="Enable debug logging (overrides NETLAB_LOG_LEVEL)",
     )
     parser.add_argument(
-        "--json", action="store_true", help="Write one JSON response to stdout"
+        "--json",
+        action="store_true",
+        help="Write the reply to stdout as one JSON object",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -947,7 +953,7 @@ def _parser() -> _Parser:
             "--deadline",
             type=float,
             metavar="SECONDS",
-            help="Time limit for each build or answer stage",
+            help="Time limit for each build and, separately, for the answers of a row",
         )
         child.add_argument(
             "--max-rows",
@@ -963,20 +969,29 @@ def _parser() -> _Parser:
             action="append",
             default=[],
             metavar="PATH",
-            help="Permit reading this input path (repeat for each dependency)",
+            help="Allow reading this file (repeat for each file that the source uses)",
         )
 
-    run = command("run", _cmd_model, "Run questions from authored model documents")
-    build = command("build", _cmd_model, "Build and answer models from TopoGen recipes")
+    run = command(
+        "run", _cmd_model, "Answer the questions of models and record the runs"
+    )
+    build = command(
+        "build",
+        _cmd_model,
+        "Build models from TopoGen recipes and answer their questions",
+    )
     for child, source in ((run, "FILE_OR_DIR"), (build, "FILE_OR_DIR")):
         child.add_argument("source", type=Path, metavar=source)
         child.add_argument(
             "--output-dir",
             type=Path,
-            help="Destination directory (default: new results/NAME-N)",
+            help="Directory for the records (default: a new results/NAME-N)",
         )
         child.add_argument(
-            "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
+            "--jobs",
+            type=int,
+            default=1,
+            help="Rows to run at the same time (default: 1)",
         )
         limits(child)
     run.add_argument(
@@ -985,7 +1000,7 @@ def _parser() -> _Parser:
         default=[],
         dest="questions",
         metavar="SELECTOR",
-        help="Answer this question (repeat for several; default: every leaf question)",
+        help="Answer only this question and those it needs (repeat for several)",
     )
     run.add_argument(
         "--seeds",
@@ -993,7 +1008,7 @@ def _parser() -> _Parser:
         nargs="+",
         default=(),
         metavar="SEED",
-        help="Run one row per seed, reseeding selected drawn time questions",
+        help="Repeat the drawn time questions with each seed, in a row of its own",
     )
     run.add_argument(
         "--loads",
@@ -1009,32 +1024,37 @@ def _parser() -> _Parser:
         help="Also write the built model to this new .json, .yaml or .yml file",
     )
 
-    check = command("check", _cmd_check, "Validate a model or recipe without solving")
+    check = command(
+        "check", _cmd_check, "Check a model or recipe without answering its questions"
+    )
     check.add_argument("source", type=Path, metavar="FILE")
     limits(check)
     inputs(check)
 
-    inspect = command("inspect", _cmd_inspect, "Open a checked run record")
+    inspect = command("inspect", _cmd_inspect, "Show the answers of a run record")
     inspect.add_argument("source", type=Path, metavar="RUN")
     inspect.add_argument(
-        "--question", metavar="SELECTOR", help="Show one recorded question"
+        "--question", metavar="SELECTOR", help="Show only this question"
     )
     selection = inspect.add_mutually_exclusive_group()
     selection.add_argument(
-        "--case", type=int, metavar="OFFSET", help="Select a static case by position"
+        "--case",
+        type=int,
+        metavar="OFFSET",
+        help="Show the case at this position, from 0",
     )
     selection.add_argument(
         "--timeline",
         type=int,
         nargs=2,
         metavar=("STUDY_INDEX", "RUN_INDEX"),
-        help="Select a time run by study and run positions",
+        help="Show the time run at these positions, from 0",
     )
 
     difference = command(
         "diff",
         _cmd_diff,
-        "Compare answers in two folders of results or in two run records",
+        "Show which answers differ between two result folders or run records",
     )
     difference.add_argument("before", type=Path, metavar="BEFORE")
     difference.add_argument("after", type=Path, metavar="AFTER")
@@ -1042,34 +1062,38 @@ def _parser() -> _Parser:
         "--jobs",
         type=int,
         default=1,
-        help="Maximum concurrent record readers (default: 1)",
+        help="Records to read at once (default: 1)",
     )
 
     comparison = command(
-        "compare", _cmd_compare, "Compare runs against an independently pinned plan"
+        "compare",
+        _cmd_compare,
+        "Check the runs of a study against its plan and compare them",
     )
     comparison.add_argument("plan", type=Path, metavar="PLAN")
     comparison.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     comparison.add_argument("--plan-sha256", required=True, metavar="HEX")
     comparison.add_argument(
-        "--jobs", type=int, default=1, help="Maximum concurrent tasks (default: 1)"
+        "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
     )
     inputs(comparison)
 
     screens = command(
-        "screens", _cmd_screens, "Read study, table or case data from checked records"
+        "screens",
+        _cmd_screens,
+        "Print the data behind the Study, Tables and Case screens",
     )
     screens.add_argument("screen", choices=("study", "table", "case"))
     screens.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     screens.add_argument("--request", type=Path, required=True, metavar="JSON")
     screens.add_argument("--plan", type=Path, metavar="PLAN")
     screens.add_argument(
-        "--jobs", type=int, default=1, help="Maximum concurrent reads (default: 1)"
+        "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
     )
 
-    ui = command("ui", _cmd_ui, "Open a local NetLab workspace")
+    ui = command("ui", _cmd_ui, "Open the workspace in a browser")
     ui.add_argument(
-        "project", type=Path, nargs="?", help="Project directory or a single file"
+        "project", type=Path, nargs="?", help="Project folder or a single file"
     )
     ui.add_argument(
         "--no-browser", action="store_true", help="Print the URL without opening it"
