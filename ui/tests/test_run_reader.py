@@ -140,7 +140,7 @@ def test_worker_without_a_reply_names_the_record(monkeypatch):
             reader.open(Path("staged.run.json"), source=Path("study.run.json"))
         assert (error.value.code, error.value.status) == ("failed", 500)
         assert "study.run.json" in error.value.message
-        assert "worker exited without a complete reply" in error.value.message
+        assert "stopped unexpectedly" in error.value.message
         assert "staged.run.json" not in error.value.message
     finally:
         reader.close()

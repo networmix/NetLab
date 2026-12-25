@@ -198,7 +198,6 @@ export function openScreens(root, transport, screens) {
           }
           if (answer.source !== undefined) {
             const file = answer.source?.id;
-            edit.textContent = file ? "Edit study" : "Files";
             edit.href = `${window.location.pathname}#edit${file ? `=${file}` : ""}`;
           }
         }

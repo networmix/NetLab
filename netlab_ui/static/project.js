@@ -653,8 +653,8 @@ export function mount(root, context) {
     const overLimitRow = selected.find(row => exceedsDeadline(row.timeout, solveLimit));
     const rowName = overLimitRow && (overLimitRow.name || knownFiles.get(overLimitRow.id)?.name);
     const deadlineNotice = [
-      exceedsDeadline(buildDeadline.value, buildLimit) ? `Batch build deadline exceeds the service limit of ${buildLimit} s.` : "",
-      overLimitRow ? `Solve deadline for ${rowName} exceeds the service limit of ${solveLimit} s.` : "",
+      exceedsDeadline(buildDeadline.value, buildLimit) ? `The workspace allows at most ${buildLimit} s for a build.` : "",
+      overLimitRow ? `The workspace allows at most ${solveLimit} s to solve ${rowName}.` : "",
     ].filter(Boolean).join(" ");
     const duplicate = selected.some(row =>
       new Set(row.coordinates.map(({ name }) => name)).size !== row.coordinates.length);

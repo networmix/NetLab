@@ -179,7 +179,7 @@ def run_batch(
                     kind, data = receive.recv()
                 except EOFError as error:
                     raise WorkspaceError(
-                        "The batch controller stopped before completion."
+                        "The batch stopped unexpectedly. Published records are kept."
                     ) from error
                 yield kind, data
                 if kind in {"completed", "cancelled", "failed"}:

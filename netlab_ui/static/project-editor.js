@@ -13,7 +13,7 @@ const decisions = {
   stale: "This place belongs to an earlier draft.",
   hidden: "Open the source to see this place.",
   "external-source": "This place belongs to a different source.",
-  "unknown-location": "The SDK cannot establish a location in this source.",
+  "unknown-location": "NetLab cannot find the place of this in the source.",
   "unresolved-path": "The path cannot be confirmed in this source.",
   "coordinate-mismatch": "The location and path point to different places.",
 };
@@ -232,7 +232,7 @@ export function createEditor(context, {
   function reveal(reading, kind) {
     const current = accepted;
     if (!current || !reading || reading.status === "unknown") {
-      placeNotice.textContent = "The SDK cannot establish a place for this field in the source.";
+      placeNotice.textContent = "NetLab cannot find this field in the source.";
       return;
     }
     const sameSource = reading.places.filter(place => place.source === current.snapshot.file.source);
@@ -396,7 +396,7 @@ export function createEditor(context, {
       if (file.id !== verified.id || file.revision !== verified.revision || file.source !== verified.source ||
         operation.source.kind !== verified.kind ||
         !sameInputs(operation.groups, response.provenance)) {
-        throw new Error("The returned preview identifies different inputs. Retry the preview.");
+        throw new Error("This preview was made with other inputs. Choose Preview again.");
       }
       const shownRow = `${file.id} ${row}`;
       const baseline = baselines.get(shownRow);
@@ -435,7 +435,7 @@ export function createEditor(context, {
     return async (path, fields, signal) => {
       const reply = await context.request(path, { ...body, ...fields }, { signal });
       if (path === "/preview" && JSON.stringify(reply.provenance) !== JSON.stringify(response.provenance)) {
-        throw new Error("The returned preview identifies different inputs. Retry the preview.");
+        throw new Error("This preview was made with other inputs. Choose Preview again.");
       }
       return reply;
     };
@@ -576,7 +576,8 @@ export function createEditor(context, {
         : response.id === file.id && response.source === file.source && response.kind === source.kind;
       if (!matched || !response.id || !response.revision || response.text !== text ||
         !editor.setBaseRevision(operation.snapshot, response)) {
-        throw new Error(creation ? "The save response does not match the requested destination."
+        throw new Error(creation
+          ? "The reply names another file than the one you saved. Check the files before you save again."
           : "The saved response identifies a different source buffer.");
       }
       source = response;

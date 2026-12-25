@@ -575,7 +575,7 @@ def _receive_reply(
             finished.wait(min(remaining, 0.1))
         if frame is None:
             raise WorkspaceError(
-                "The inspection worker exited without a complete reply.",
+                "Reading the file stopped unexpectedly. Try again.",
                 code="failed",
                 status=500,
             )

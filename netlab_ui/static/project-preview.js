@@ -33,7 +33,7 @@ function change(changes, object, label, before, after, format = String) {
 export function previewDelta(previous, current) {
   if (!previous) return { state: "no-baseline", changes: [], scope: "First accepted preview." };
   if (!sameInputs(previous.provenance, current.provenance)) {
-    return { state: "incomparable", changes: [], scope: "Incomparable because the selected inputs changed." };
+    return { state: "incomparable", changes: [], scope: "Not compared, because the selected inputs changed." };
   }
   const complete = previous.navigation.mode === "full" && current.navigation.mode === "full";
   const changes = [];
@@ -105,7 +105,7 @@ export function previewDelta(previous, current) {
     previous.provenance.document_sha256 !== current.provenance.document_sha256;
   const observed = changes.length || Object.values(countChanges).some(Boolean);
   const scope = complete ? "Since last accepted preview."
-    : "Compared full totals, questions and shared visible fields. Route lists are excluded.";
+    : "The comparison covers the totals, the questions and the fields shown in both previews, but not the lists of routes.";
   const detail = observed ? "" : documentChanged
     ? " The model document changed. No differences were observed in the compared fields."
     : " No differences were observed in the compared fields.";

@@ -507,7 +507,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     page.route("**/api/v1/save", simulate_destination_failure)
     for message in (
         "The destination folder changed. Return to the intended folder and try again.",
-        "The save response does not match the requested destination.",
+        "The reply names another file than the one you saved. Check the files before you save again.",
     ):
         save.press("Enter")
         expect(panel.get_by_role("alert").filter(has_text=message)).to_be_visible()
@@ -592,7 +592,7 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
         "No traffic is lost"
     )
     # The one file of these records opens from their answer.
-    page.get_by_role("banner").get_by_role("link", name="Edit study").click()
+    source_link(page).click()
     expect(panel.get_by_role("heading", name=source.name, exact=True)).to_be_visible()
     expect(editor).to_contain_text("rate: 7")
 
@@ -1897,12 +1897,19 @@ def case_screen(page: Page, link: str) -> None:
     expect(page.get_by_role("table", name="Variants", exact=True)).to_be_visible()
 
 
+def source_link(page: Page) -> Locator:
+    """The link to the editor, once it leads to the one file of the records."""
+    link = page.get_by_role("banner").get_by_role("link", name="Files", exact=True)
+    expect(link).to_have_attribute("href", re.compile("#edit=."))
+    return link
+
+
 def edited_study(page: Page) -> None:
     """The answer of the last run stays beside the source, signed with its version."""
     reading: list[Route] = []
     page.route("**/api/v1/source", lambda route: reading.append(route), times=1)
     with page.expect_request("**/api/v1/source"):
-        page.get_by_role("banner").get_by_role("link", name="Edit study").click()
+        source_link(page).click()
     panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
     # The list of files is closed. Opened while the study is read, it stays open.
     files = panel.get_by_role("complementary", name="Files", exact=True)
@@ -2192,8 +2199,7 @@ def grouped_failures(page: Page) -> None:
     expect(single).to_have_attribute("title", re.compile(r"\bk1$"))
     # The elements are there before the whole group is read. Leaving gives up the reading.
     expect(involved).to_contain_text("Reading the whole group…")
-    banner = page.get_by_role("banner")
-    expect(banner.get_by_role("link", name="Edit study", exact=True)).to_be_visible()
+    source_link(page)
     assert len(held) == 1, held
     with page.expect_event("requestfailed", lambda request: request == held[0].request):
         groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
@@ -2308,9 +2314,7 @@ def weighed_failures(page: Page) -> None:
     involved.get_by_role("link").first.click()
     expect(count).to_have_text(re.compile("^2 rows from 2 of "))
 
-    page.get_by_role("banner").get_by_role(
-        "link", name="Edit study", exact=True
-    ).click()
+    source_link(page).click()
     run_study(page, "mixed.yaml", rows=2)
     # Their means stand apart as well.
     variants = page.get_by_role("table", name="Variants", exact=True)
@@ -2475,9 +2479,7 @@ def check_failure_groups(
         (grouped / name).write_text(text, encoding="utf-8")
     with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
         grouped_failures(page)
-        page.get_by_role("banner").get_by_role(
-            "link", name="Edit study", exact=True
-        ).click()
+        source_link(page).click()
         bundled_failures(page)
     print("PASS groups of failures, their cases and their stretch", flush=True)
 
