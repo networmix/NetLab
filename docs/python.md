@@ -153,7 +153,8 @@ by default, and a fixed `units.resolution` sets the quantum. Placement and repla
 capacities down and offers up, and refuse a direction whose positive capacity is smaller
 than one quantum. `exclude` of a demand or of a `max_flow` question restricts the paths.
 The `resolution` of a scale question is the step of its search, and `up_to` is its upper
-limit. To change the seed of a draw, use `model.with_seed(question, seed)`.
+limit. To change the seed of a draw, use `model.with_seed(question, seed)`. A job takes
+the result as `model_document(model)`, a function of NetLab-Model.
 
 ## Count the loss of each kind of failure
 
