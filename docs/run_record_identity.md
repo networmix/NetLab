@@ -1,42 +1,49 @@
 # Installed code and run record reuse
 
-A worker's package identity starts with the installed wheel `RECORD` digests
-seen when that process first imports NetLab. NetLab checks importable files
-against the hashes in those records. Before publishing, it reads the records
-again and checks that the current installation still matches what the build
-and solve workers verified.
+A run record has a reuse key only if NetLab can tell exactly which code produced it. The
+key covers the installed packages, so before a worker publishes a row, NetLab checks that
+the files that Python imported are those that the packages were installed with. If the
+check fails, the row is still published with its results, but without a key, and the
+record gives the reason. This page describes the check for readers who find such a reason
+or build tools on the key.
 
-Sources and extension modules need a matching hash in `RECORD`. Bytecode is
-checked by what the running interpreter would do with it. For each verified
-source, NetLab asks the interpreter where its cache is
-(`importlib.util.cache_from_source`). That place follows the optimization
-level, such as `.opt-1` under `-O`, and `sys.pycache_prefix`, which moves
-caches out of `__pycache__`. The loader runs that cache instead of the
-source when its header passes the loader's check:
+## What is compared
 
-- a timestamp header must carry the source's modification time and size;
-- a hash-based header must carry the source's hash when the interpreter's
-  `--check-hash-based-pycs` mode compares it: for a checked pyc unless the
-  mode is `never`, for an unchecked one only under `always`. Otherwise the
-  loader runs the cache without comparing.
+The identity of a package is the digest of the `RECORD` file of its wheel, as it was when
+the process first imported NetLab. Importable files are checked against the hashes in
+`RECORD`, and every source file and extension module must have a matching one. Before
+publication NetLab reads the `RECORD` files again and requires that the installation is
+still the one that the build and solve workers have checked. An editable install, or one
+from a local directory, has no fixed contents and never gives a key.
 
-A cache the loader would run must hold the code that compiling its verified
-source gives, or the row records `<path>: bytecode does not match its
-source`. Bytecode the loader would not run is ignored: a stale timestamp, a
-checked hash of an older source, another interpreter's or optimization
-level's cache, or a `__pycache__` file while a prefix is set. A `.pyc` beside
-its module's source is ignored too, since the path finder takes the source.
-A `.pyc` whose module has no source is what the finder loads, so it needs
-its own hash. An ordinary `pip install`, which lists the bytecode it
-compiles without hashes, and bytecode Python writes again at import both
-keep their reuse keys.
+If a wheel is replaced while a worker that has imported it is still running, the row gives
+the reason `installation changed during the run`. A new worker can be checked against the
+new installation, and its key does not apply to the results of the old one.
 
-If a wheel is replaced during an already-imported worker's lifetime, its
-measurement is still published. The row has no reuse key and records
-`installation changed during the run`. A fresh worker can qualify against the
-new installation without giving its key to a result from the old worker.
+The check sees only what changes between the first import and the publication, in the
+process that produces the row. It does not see what happened before the import, or a file
+that was replaced and restored between two reads.
 
-This check covers changes visible between the first import and publication
-in the producing process. It is not an installation history. It cannot
-determine what happened before the import or detect a replacement restored
-between checks.
+## Bytecode
+
+Python usually runs a cached `.pyc` file instead of the source, so NetLab also checks the
+cache that the running interpreter would use. It asks the interpreter for the place of the
+cache (`importlib.util.cache_from_source`), which depends on the optimization level, such
+as `.opt-1` under `-O`, and on `sys.pycache_prefix`. The interpreter runs the cache if its
+header passes this test:
+
+- a header with a timestamp must have the modification time and the size of the source;
+- a header with a hash must have the hash of the source if the interpreter compares it.
+  The mode `--check-hash-based-pycs` decides that. A checked cache is compared unless the
+  mode is `never`, and an unchecked one only if the mode is `always`. Without a comparison
+  the interpreter runs the cache as it is.
+
+A cache that passes must contain the code that compiling the checked source gives.
+Otherwise the reason is `<path>: bytecode does not match its source`. Bytecode that the
+interpreter would not run is ignored: a cache with an old timestamp or the checked hash of
+an older source, one of another interpreter or optimization level, a file in `__pycache__`
+while a prefix is set, and a `.pyc` beside the source of its module.
+
+A `.pyc` whose module has no source is what Python imports, so it needs a hash of its own
+in `RECORD`. An ordinary `pip install` keeps the key, although it lists the bytecode that
+it compiles without hashes. So does bytecode that Python writes again at import.
