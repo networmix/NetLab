@@ -1,18 +1,148 @@
 # A study in one file
 
-Use `netlab run FILE` to build and solve, `netlab check FILE` for a preview,
-or `netlab build FILE --save-model built.json` to export a single model.
-Each run or build saves its records and any plan in a [new results
-directory](cli.md#run-authored-models) unless you specify `--output-dir`.
-All three commands accept the same documents. Use `--input PATH` for each
-dependency when checking a file. For run and build, the first such grant
-restricts input access to the named sources and granted paths.
+A study file is a model with two optional sections. `recipe` lists the steps that build
+the rest of the model, and `study` says which values to vary and what to measure. NetLab
+runs one row for each combination of the values and compares the rows if the file names a
+baseline. A file without these sections is an ordinary model with one row.
 
-Start with [two nodes and one question](examples/study/two-nodes.yaml).
-The reader also accepts a [repair over time](examples/study/repair.yaml),
-a [capacity sweep](examples/study/capacity.yaml) and a
-[recipe with two designs](examples/study/inline.yaml). This example reads
-the delivered traffic for each capacity.
+The three commands `netlab check`, `netlab run` and `netlab build` accept the same files.
+`check` builds every row and lists its questions without solving anything. `run` and
+`build` also solve the rows and save the records and the plan of the study in a
+[new results directory](cli.md#run-authored-models), or in the one that you name with
+`--output-dir`. `netlab build FILE --save-model built.json` also writes the finished model
+of a file with a single row.
+
+Four examples show the forms that a file can have:
+
+- [two nodes and one question](examples/study/two-nodes.yaml);
+- [a repair over time](examples/study/repair.yaml);
+- [three values of a link capacity](examples/study/capacity.yaml), compared with the
+  first one;
+- [a recipe with two designs](examples/study/inline.yaml) at two traffic rates.
+
+## Declarations and steps
+
+Write the starting model at the root of the file. The `recipe` is a nonempty list, and
+each entry names one step with its parameters. The built-in step `add` inserts sections
+of a model, for example demands between nodes that an earlier step has generated:
+
+```yaml
+recipe:
+  - add:
+      demands: {d: {source: A, destination: B, rate: $rate}}
+      questions: {placed: {type: placement, demands: d}}
+```
+
+A name can be added to a section only once. Rules are appended in order. The sections can
+also stand in a file of their own, `- add: {file: questions.yaml}`, with a path relative
+to the study. Such a file counts as an input of the step and reads only its own `vars`.
+To let each row use another file, write `- add: {file: $source}` and give `source` the
+paths as its values.
+
+In the start and in an inline `add`, `$name` works as in any model. The columns of a local
+expansion still bind their own references, so a variable of the row must not have the name
+of such a column. Definitions that an address pattern such as `'b[$k]'` needs are kept in
+the model from the step where they first appear. Other variables of a row do not change
+the digests of earlier steps.
+
+In the parameters of the other steps, including file paths, `$name` is replaced if it is
+the whole value, and it keeps its type. Keys, parts of a string and the contents of the
+files that a step reads are left as they are. Write `$$name` for the text `$name`.
+
+## Coordinates and readings
+
+```yaml
+vars: {cuts: []}
+study:
+  vars:
+    seed: [11, 12]
+    design:
+      Small: {cap: 8}
+      Large: {cap: 20, cuts: [{links: ab, any: 1}]}
+  metrics: [delivered]
+  baseline: {design: Small}
+```
+
+Each entry of `study.vars` is an axis, and the rows are all combinations of the axes, with
+the last axis varying fastest. This file has four rows. A row is named after the file and
+its number, such as `study-3`.
+
+An axis with a list, such as `seed`, varies one variable, and its values are the
+coordinates. They must be distinct strings, booleans or finite numbers. `[8, 8.0]` is
+refused, because both are the same number. An axis with a mapping, such as `design`, names
+its variants and gives each one values for any number of variables. The name of the variant
+is the coordinate. An axis cannot be empty, and two axes cannot assign the same variable.
+
+The `vars` at the root hold defaults, which a variant can override. A variable that some
+variant assigns needs a value in every variant of its axis or a default. It must also be
+read somewhere: as a whole value in the start, in an inline declaration or in a step
+parameter, or in an address pattern. An unused default is allowed. A list in the root
+`vars` is one value and not an axis.
+
+The other fields of `study` are those of a [report](studies.md#what-a-report-can-read),
+such as `metrics`, `bw_levels`, `reliable_bw_level`, `claims`, `family` and
+`significance`. The comparison is written as a `baseline` with one axis and one of its
+coordinates. Without a baseline each row is measured on its own, and without claims the
+comparison is descriptive.
+
+You can leave out the names of the question and of its failure study if only one of each
+fits the metrics. If several fit, name them. A metric that reads one part of a time
+question needs the same: name the `campaign` or `campaign_field` for `campaigns`, the
+`maintenance_plan` for `maintenance` and the `health_policy` for `health` if the question
+has several. These fields, and `bw_levels` for `bac` or `draw_losses`, are accepted only
+together with their metric. `netlab check` finds all of these errors.
+
+### What two rows of a recipe share
+
+If the file has a recipe and compares its rows, it must say how much of the recipe a row
+shares with its baseline. Name the last step that both have in common, such as
+`shared_through: sizing`. The step must occur exactly once in the recipe. If the first
+step may already differ, write `shared_through: start`. In Python this is
+`shared_through=None`. A step of your own that is called `start` is written
+`shared_through: {step: start}`.
+
+The start and every shared step must give the same result in both rows. A variable that the
+starting model reads therefore cannot differ between them, and has to move into a later
+step. `check`, `run` and `build` compare the two as soon as both are built, while one of
+them may already be solving. The first difference stops the command. Rows that were
+already published stay on disk, and no plan is written.
+
+## Read the results
+
+For each file with metrics, `run` and `build` write `NAME.plan.json` beside the records.
+It keeps the selected questions, the metrics, the baseline and the claims, and the `Plan`
+line of the output gives its SHA-256. With a baseline the command then compares the rows,
+and `--jobs` also limits the number of workers of this comparison.
+
+You can repeat the comparison later from the saved files. It checks every record against
+the plan and the plan against the digest, so keep the digest apart from the results. Run
+the capacity example, set `PLAN_SHA256` to the printed value and compare again:
+
+```bash
+netlab run docs/examples/study/capacity.yaml --output-dir out --jobs 2
+netlab compare out/capacity.plan.json out/capacity-*.run.json \
+  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml --jobs 2
+```
+
+If the steps read files, add an `--input` for each. [Save and reopen a
+study](study_plan.md) explains what the comparison verifies.
+
+In the JSON reply for one file, `data.plan` describes the plan and `data.comparison` the
+comparison. Without a baseline, each completed row has its own `readings` instead. For a
+directory, each file is a study with its own rows, `data.rows` lists all rows and
+`data.studies` the studies.
+
+Different coordinates can give the same model, for example if a sizing step rounds two
+values to one. The output then has a line `Same model` with the names of these rows. In
+JSON, `same_model_rows` lists the groups, such as `[["capacity-1", "capacity-3"]]`, in
+`data.comparison` and `data.summary`, or in `data` itself for `check` and for a run
+without a comparison. The field is absent if there are none. Models are the same if the
+SHA-256 of their compact documents is equal. Equal results do not show that.
+
+## Read a study file in Python
+
+`read_study_file` reads and checks a file. This example solves the rows one by one and
+prints what each link capacity delivers of the 12 Gb/s that are offered:
 
 ```python
 from pathlib import Path
@@ -29,134 +159,20 @@ for job in study.jobs:
     print(job.coordinates, answer.studies[0].leaf_value("delivered", 0))
 ```
 
-The example offers 12 Gb/s and varies the link capacity over 8, 10 and 16 Gb/s.
-Read `study.jobs` once per pass. It generates a fresh row for each combination
-in file order, with the last axis varying fastest. Check every row before
-publishing a plan. The file reader returns the parsed `document`, its `sha256`,
-the registered `steps` and the report `settings`. Preview uses the same input
-grants and size limits. An expanded job holds an in-memory start and recipe.
-Each expanded job carries the path and digest of the study. Use
-`netlab.run_jobs(study.jobs, steps=study.steps)` to check the source again
-at publication. The resulting batch includes a plan when metrics are selected.
-Pass the same grants to the executor. Supply edited bytes as `source=` for
-a preview under the original file name.
-
-The CLI writes `NAME.plan.json` beside the run records for each source with
-metrics. In a directory, each study uses its own grid. The JSON reply then
-contains `data.rows` and `data.studies`. For one file, read `data.plan` and
-the optional `data.comparison`. Without a baseline each completed row
-contains its own `readings`. Keep the CLI's plan digest independently.
-Use `read_plan(path, inputs=paths, expected_sha256=digest)` with the study
-and its dependencies to check the plan and the captured study revision.
-With no grants or digest, `read_plan(path)` inspects only the saved structure.
-
-Rows can intentionally produce identical models. When they do, the summary
-prints a `Same model` line for each group of row names in plan order. In JSON,
-`data.comparison.same_model_rows` and `data.summary.same_model_rows` list
-the groups, for example `[["capacity-1", "capacity-3"]]`. For `check` or
-a run without a comparison, look in `data.same_model_rows`. The field is
-omitted when there are no matches. Equality uses the SHA-256 of the compact
-model document. Equal metric values alone do not establish model equality.
-
-## Declarations and steps
-
-Write the starting model at the root. The optional `recipe` is a nonempty
-list of one-step mappings. Insert model sections after the objects they need
-exist. For example, after generating nodes A and B, use the following step.
-
-```yaml
-recipe:
-  - add:
-      demands: {d: {source: A, destination: B, rate: $rate}}
-      questions: {placed: {type: placement, demands: d}}
+```text
+{'cap': 8} [8]
+{'cap': 10} [10]
+{'cap': 16} [12]
 ```
 
-A name may be introduced only once per section. Rules append in order.
-Alternatively `- add: {file: questions.yaml}` reads the declarations from
-a file relative to the study. Its bytes count as a step input. The file
-reads only its own `vars`. To vary which file a row uses, write
-`- add: {file: $source}` and assign paths to `source`.
+`study.jobs` builds the jobs as you read them, so each pass gives new ones. The object
+also has the parsed `document`, its `sha256`, the `settings` of the report and the
+registered `steps`. `preview(job)` builds the model of a row, and `report_for(model)`
+completes the report with the names of the question and the failure study, or returns
+`None` if the file names no metrics. To preview edited text under the name of the original
+file, pass it as `source=`.
 
-The start and inline `add` use the same Model grammar. Local expansion columns
-continue to bind their references. A row variable with the same name is a
-binding conflict. Model supplies whole values and keeps definitions needed by
-patterns such as `'b[$k]'` where they first enter the model. Unrelated row
-variables do not affect earlier step digests.
-
-In ordinary step parameters, including file paths, `$name` as a whole value
-supplies a typed value once. Write `$$name` for the text `$name`. Keys,
-parts of strings and the contents of referenced files are left untouched.
-File permissions are checked on each resulting path.
-
-## Coordinates and readings
-
-```yaml
-vars: {cuts: []}
-study:
-  vars:
-    seed: [11, 12]
-    design:
-      Small: {cap: 8}
-      Large: {cap: 20, cuts: [{links: ab, any: 1}]}
-  metrics: [delivered]
-  baseline: {design: Small}
-```
-
-A list axis supplies one variable and coordinate. Use distinct finite scalar
-values. For instance, `[8, 8.0]` repeats the same number. Booleans and
-strings remain distinct from numbers. A mapping supplies the variant name as its coordinate and assigns
-the variables inside that variant. A variant may override a common value.
-Each variable assigned on an axis needs a value in every variant or a
-default in `vars`. Axes must be nonempty and cannot assign the same variable.
-Each variable assigned by an axis must be read in at least one variant
-that assigns it. Whole values in the start, inline declarations, address
-patterns and step parameters count. An unused common default is allowed.
-A list in common `vars` is one value.
-
-Select [study readings](studies.md) with the report fields, including
-`metrics`, `bw_levels`, `reliable_bw_level` and `shared_through`. Write the
-comparison as a one-entry `baseline` mapping. The settings expose its axis
-and value separately. Supply `bw_levels` only when selecting `bac` or
-`draw_losses`, `campaign` or `campaign_field` only when selecting `campaigns`,
-`maintenance_plan` only with `maintenance` and `health_policy` only with
-`health`. If the question has several of these parts, name the one to measure.
-`netlab check` refuses a study that does not.
-
-Generated pairs require an explicit `shared_through`. Write
-`shared_through: start` for a common starting model when the first step
-may differ. This corresponds to `shared_through=None` in Python. Otherwise
-name the last shared step. It must occur exactly once. The word `start`
-is reserved here. To require a custom step named `start` as well, use
-`shared_through: {step: start}`. During `check`, `run` and `build`, NetLab
-compares the start and every shared step as soon as both rows of a pair
-are built. A row can start solving while its counterpart is still building.
-The first mismatch stops the run. Previously published rows remain on disk,
-and the command does not write a new plan.
-
-A sweep can omit the baseline to measure
-each row separately. Use `report_for(model)` with a completed model to
-resolve omitted question and failure study names. Without metrics it
-returns `None` and you can read the results directly. Name questions and studies explicitly
-when several match. For formal comparisons specify `claims`, `family` and
-`significance`. Without claims the comparison is descriptive, and `significance`
-sets the interval of the [shares of draws](uncertain_demand.md).
-
-## Repeat a comparison
-
-When a study names metrics and a baseline, `run` and `build` compare the
-published rows using the settings declared in that file. Each worker checks
-its record against the plan, measures it and prepares its row summary.
-`--jobs` also limits the number of workers during comparison.
-
-For example, run the capacity sweep and keep the SHA-256 printed on the
-`Plan` line. Set `PLAN_SHA256` to that value for the second command.
-
-```bash
-netlab run docs/examples/study/capacity.yaml --output-dir out --jobs 2
-netlab compare out/capacity.plan.json out/capacity-*.run.json \
-  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml --jobs 2
-```
-
-Add an `--input` for each step file when there are dependencies. The plan
-retains the selected questions, metrics, baseline and any claims, family
-and significance level. Both commands use those settings directly.
+To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`. The batch
+contains a plan if the file names metrics. Each job carries the path and the digest of the
+file, and the rows fail if the file has changed in the meantime. If you limited the
+inputs of the reader with `inputs=`, pass the same value to `run_jobs`.
