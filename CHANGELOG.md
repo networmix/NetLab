@@ -141,8 +141,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
   left out the loads of a `max_scale` question. They are now those at the largest scale
   found.
-- **Healthy network in a study**: if a failure set could cut something that carries
-  nothing, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
+- **Healthy network in a study**: if a failure set could cut something that no link
+  uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.
 - **Replay of a table recorded under a failure or drain**: such a replay was taken for
   the healthy network and read `healthy 0 of 10 Gb/s`. The summary now reads

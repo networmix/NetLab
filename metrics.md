@@ -13,8 +13,8 @@ chosen later.
 A placement question places the demand on the network once for each case of its
 failure study. In an exact study every case has a probability, its `chance`. In a
 drawn study it has a number of `occurrences`, the draws that produced it. A failure
-that takes nothing down belongs to the healthy case, which then has the weight of
-that failure.
+that affects no node or link, such as a cut of an empty duct, belongs to the healthy
+case, which then has the weight of that failure.
 
 The network without failures is always placed as well, because delivery and latency
 are measured against it. This healthy reference is not a draw and adds nothing to the

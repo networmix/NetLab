@@ -88,14 +88,18 @@ refuses a name that several states share. `case.weight` is a probability, as a
 `"occurrences"`.
 
 `case.causes` lists the failures of the case with their effects and elements. Failures
-with the same consequences share a case, so it can list the causes of several.
-`case.cause_weights` tells them apart: it pairs each set of causes that happened
-together with its exact weight, and the weights add up to `case.weight`. For a drawn
-study they count draws, so divide by `case.iterations` for a share. A failure of an
-element that carries nothing changes nothing, so its cause belongs to the healthy case.
-`case.down`, `case.drop` and `case.circuits` are empty there, and reports use this case
-as the healthy reference. A case that never happens, such as a healthy case that is only
-the reference, has no sets.
+with the same effect on the nodes and links of the network share a case, so it can list
+the causes of several. `case.cause_weights` tells them apart: it pairs each set of
+causes that happened together with its exact weight, and the weights add up to
+`case.weight`. For a drawn study they count draws, so divide by `case.iterations` for a
+share. A case that never happens, such as a healthy case that is only the reference, has
+no sets.
+
+A failure that affects no node or link, such as a cut of a duct that no link uses,
+belongs to the healthy case. `case.down`, `case.drop` and `case.circuits` are empty
+there, and reports use this case as the healthy reference. Equal delivery alone does not
+make a case healthy. If a backup link without traffic fails, everything still arrives,
+but the failure has a case of its own, with the link in `case.down`.
 
 An empty set of causes means no failure only if `case.causes_known` is true. A replayed
 table, for example, may have a link down without a record of why, and its empty set
@@ -1133,9 +1137,12 @@ open, send it the options that `prepare_case_screen` returns and answer each req
 with the same `RunExplorer.case_screen`.
 
 `prepare_study_input` takes a job that names a source file, the digests of the files
-that it may read, and the recipe steps. It returns the jobs of the file with their
-coordinates as text and the settings of the report, for a preview of a draft or for a
-program that controls a batch.
+that it may read, and the recipe steps. It returns the jobs of the file and a dictionary
+for display, for a preview of a draft or for a program that controls a batch. In the
+dictionary, `report` has the settings of the report, and `rows` the `name`, the
+`coordinates` and the `label` of each job. The coordinates keep their types, such as the
+number 8 in `{"cap": 8}`, and `label` is the text to show, `cap=8`. For a plain model
+the jobs and `rows` are `None`.
 
 ## Read one study file
 

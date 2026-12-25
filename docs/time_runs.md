@@ -40,8 +40,11 @@ and the command exits with code 1.
 `netlab run` prints a line for each answered `loss_over_time` question. The loss is the
 volume over the whole horizon, in Gb if the model uses Gb/s and seconds, and in Mb with
 milliseconds. Numbers are exact, or start with `about` if they need more than 12 digits.
-A time of ten minutes or more is written in days, hours, minutes and seconds, such as `3
-d 1 h 30 min`. With `--json` every time is a number in the unit of the model.
+A time of ten minutes or more is written in days, hours, minutes and seconds, as in `3 d
+1 h 30 min`. With `--json` a time stays in the unit of the model and is an object like
+every [exact quantity](cli.md#published-records-and-exit-codes). The 3 s of the example
+above are `{"exact": "3/1", "approx": 3.0, "unit": "s"}`, where `exact` is a fraction as
+text and `approx` a number for display.
 
 | Line | Meaning |
 | --- | --- |
