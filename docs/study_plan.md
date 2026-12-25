@@ -1,65 +1,43 @@
 # Save and reopen a study
 
-A declared study records which models, settings and claims you meant to
-compare. Before each solve it binds the row to its original files, coordinates,
-parameters, build trace and effective model digests. Publication adds the
-receipt. The run carries the effective model, including on a failed solve
-after successful preparation. Plans use `netlab-plan/4`. Rerun the study
-to replace a plan in another format. For a file used by a study recipe step,
-the plan keeps both the path after variable substitution and the resolved
-path of the file. In the
-[shared-duct example](../README.md#run-and-build-models-from-the-command-line),
-the sole failure gives bandwidth availability areas of 0, 0 and 1.
-The bypass pair shows a gain of 1 in area and leaves the statistical claim
-unestablished.
+A study plan records what a study was meant to compare: its models, the settings of every
+row, the metrics and the claims. NetLab fixes all of this before it solves a row, and adds
+a digest of each record when the record is published. With the saved plan, you or somebody
+else can later check that the records answer the declared study, and repeat the comparison.
+
+`netlab run` and `netlab build` write a plan for every [study file](study_file.md) with
+metrics. This page describes how to write one from Python and what a comparison with it
+checks.
 
 ## Save the study
 
-1. Define the [report](studies.md#what-a-report-can-read), then use
-   `readings(report)` to set each `ModelJob`'s reading options. Give
-   each row typed coordinates, such as `{"design": "shared"}`.
-2. Submit `batch = run_jobs(jobs, report=report, inputs=files)`, where
-   `files` grants the original models and their dependencies.
-3. Use `digest = write_plan("study/plan.json", batch.study)` and save the returned
-   SHA-256 (64 lowercase hex characters) separately. Retain the plan,
-   every published run and the original source files. A cancelled batch
-   with unpublished rows does not produce a complete plan.
+1. Define the [report](studies.md#what-a-report-can-read) and pass `readings(report)` to
+   each `ModelJob`. Give every row its coordinates, such as `{"design": "shared"}`.
+2. Run `batch = run_jobs(jobs, report=report, inputs=files)`, where `files` lists the
+   paths of the models and of everything that they are built from.
+3. Call `digest = write_plan("study/plan.json", batch.study)`. It returns the SHA-256 of
+   the plan as 64 hexadecimal digits.
 
-Both publication calls require unused names by default. Explicit
-`overwrite=True` can invalidate receipts in an earlier plan. The
-[independent digest and input grants](#compare-after-restart) still
-govern comparison.
+Keep the plan, all records and the original files at their paths, and store the digest
+apart from them. The digest is what shows later that nobody has replaced the plan. If the
+batch is cancelled before every row is published, `run_jobs` raises `CancelledError` and
+there is no plan.
 
-The [external-client skill](../skills/netlab/SKILL.md) contains the full
-Python script using the three `plans/` files from the README. It saves
-and verifies the study in separate invocations.
+Neither function replaces an existing file by default. With `overwrite=True`, a new record
+can take the place of one that an earlier plan refers to, and that plan can no longer be
+compared.
+
+The [NetLab skill](../skills/netlab/SKILL.md) has a complete script for the three
+[models of the README](../README.md#run-and-build-models-from-the-command-line). It saves
+the study in one run and checks it in another. The duct cut gives `bac.area` 0 for the
+shared design, 0 for the upgraded one and 1 for the rerouted one. The claim about the
+rerouted design therefore shows a gain of 1, but it stays `not established`, because one
+pair is not enough for a test.
 
 ## Compare after restart
 
-In Python, pass those original paths to
-`read_plan("study/plan.json", inputs=files, expected_sha256=digest)`. Pass the
-record paths to `compare(plan, paths, processes=2)` to check two records
-concurrently. You can also pass a mapping of already opened runs by row name.
-The report comes from the independently saved plan. The checked run supplies
-the model whose document and view digests must match the plan.
-For directly named models, `compare` checks the original file against the
-record. For recipe rows, it verifies the planned model through the plan's
-SHA-256 and the digests of the original inputs. All rows that share a source
-are checked against the same version. A plan that names different digests
-for one authorized path or for two names of the same file is rejected before
-any records are opened.
-The plan also records the model's admitted row limit. If a reader has a lower
-default limit than the one applied to an implicit-limit row, opening the plan
-requires the original default or a higher default.
-
-When several rows build the same start with the same initial recipe steps,
-the build worker reuses the resulting model. The step definitions, ordered
-parameters, granted file bytes, row limits and producer versions must match.
-Each row retains its complete trace, including the input and output digest
-of every reused step. Reused steps have zero build duration for that row.
-
-For the files produced by the skill, replace `DIGEST` with the separately
-saved SHA-256 and run:
+Compare the files that the skill's script has written, with the saved digest in place of
+`DIGEST`:
 
 ```bash
 netlab --json compare study/plan.json study/shared.run.json \
@@ -68,38 +46,64 @@ netlab --json compare study/plan.json study/shared.run.json \
   --input plans/rerouted.yaml
 ```
 
-Without `--json`, the command prints the median of each metric by variant, the
-[healthy load](studies.md#pairing-and-results) beside `BAC` and `BW@`, and
-the claims. Python prints the same lines:
+Without `--json` the command prints the median of each metric by variant, the
+[healthy load](studies.md#read-the-result) beside `BAC` and `BW@`, and the claims. In
+Python the same takes these steps:
 
 ```python
+from netlab import compare, read_plan
 from netlab.views import summary_text, summary_view
 
-result = compare(plan, runs)
+plan = read_plan("study/plan.json", inputs=files, expected_sha256=digest)
+result = compare(plan, paths, processes=2)
 print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
 ```
 
-In the [local workspace](../ui/README.md#open-your-files-and-resume-a-study),
-**Details** under the study shows the SHA-256 of its plan. Save it apart from
-the project and pass it to `netlab compare` as `--plan-sha256`.
+`files` are the original paths and `paths` those of the records, which are read two at a
+time here. Instead of paths you can pass runs that are already open, as a mapping by row
+name. The [local workspace](../ui/README.md#open-your-files-and-resume-a-study) shows the
+SHA-256 of a plan in the **Details** under the study.
 
-Comparison checks all planned rows, including refused rows. A refused
-row remains evidence and can leave its claim unestablished with a reason.
-Passing only the successful records is a membership error. Keep the
-original paths and bytes, including build inputs and external tables.
-Changing an input and generating a matching new record does not verify
-the old plan. A file grant permits a read. The separate digest binds the
-plan bytes to the copy you trusted when you saved it.
+The metrics and claims come from the plan. The comparison checks that
 
-`read_plan(path)` checks the plan structure and opens its report, rows
-and receipts without accessing any originals. When you supply grants or
-an expected digest, grant every referenced input explicitly. A digest
-grants no execution or write authority. Imported rows are available for
-inspection and verification. Use `read_run` or `netlab inspect` to open a
-run on its own without accessing the originals or launching a solve.
+- the plan has the digest that you gave;
+- there is a record for every planned row and no other. This includes refused rows, which
+  can leave a claim not established, with the reason. Passing only the successful records
+  is an error;
+- each record has the digest that the plan kept when the record was published, and holds
+  the planned model;
+- the original files, including those that build steps read and external tables, still have
+  the planned contents. Rows that share a file must have used the same version of it.
 
-A local plan can rerun a row with a new output path when its source files
-rebuild the planned model. Supply the original step definitions for a recipe
-with custom steps. A row is refused if its model cannot be recovered from
-those files or if it was refused in the original run. Submit a new job with
-the authored inputs to change a row or rerun a model kept only in memory.
+After a change to an input, a new record that matches the new input does not match the old
+plan. Declare and run a new study for it.
+
+Permission to read the files is separate from the digest. Name every original file in
+`inputs`, or with `--input`, or the comparison refuses to read it. Without `inputs` and
+without a digest, `read_plan(path)` only checks the structure of the plan and opens its
+report, its rows and the digests of its records. It does not read the original files.
+To open a single record, use `read_run` or `netlab inspect`, which need neither the
+originals nor the plan.
+
+## Run a row again
+
+Rows of a plan that was read from a file can be inspected and compared, but not run. The
+plan of a batch in the same process, `batch.study`, can run a row again under a new output
+path if its files still build the planned model. A recipe with your own steps needs their
+definitions again. NetLab refuses the row if its inputs have changed, if the plan does not
+retain its model or sources, or if the row was refused the first time. In these cases, and
+to change a row, submit a new job with the original inputs.
+
+## Format
+
+Plans have the format `netlab-plan/4`. A plan in another format cannot be read, so run the
+study again to replace it. For a file that a recipe step of a study reads, the plan keeps
+the path as written, with variables replaced, and the path that it led to.
+
+The plan also records the row limit that each model was checked with. If a job used the
+default limit and the current default is lower, `read_plan` refuses the plan.
+
+If several rows start from the same model and share their first recipe steps, NetLab builds
+the common part once. The step definitions, their parameters, the files, the row limit and
+the versions of the packages must be the same. Each row still records all its steps, with
+a duration of zero for those that it reused.
