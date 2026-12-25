@@ -96,16 +96,17 @@ start or were unhealthy, on a line for each element that has such intervals in
 the record. See [Follow work, health and
 automation](../docs/time_runs.md#follow-work-health-and-automation).
 
-Every run records its events and the total loss. The delivery over time, the
-load of the links and the forwarding tables are recorded only if they were asked
-for before the run started. **Static and timed cut** asks for the delivery,
-which gives the bars, but not for the other two. In a batch of your own, choose
-the readings under **Recorded readings** in the batch settings. The case takes
-its intervals from the delivery, so to see the load of each link in the interval
-that you choose, select both **Timeline delivery** and **Timeline link loads
-(all links)**. On the command line, `netlab run --loads` records both. A file
-with a `study` block states its readings itself, and the workspace follows it.
-This is also how you capture forwarding tables without writing Python:
+A run always records its events, and the loss over the part of the window that
+it measured. The delivery over time, the load of the links and the forwarding
+tables are recorded only if they were asked for before the run started. **Static
+and timed cut** asks for the delivery, which gives the bars, but not for the
+other two. In a batch of your own, choose the readings under **Recorded
+readings** in the batch settings. The case takes its intervals from the
+delivery, so to see the load of each link in the interval that you choose,
+select both **Timeline delivery** and **Timeline link loads (all links)**. On
+the command line, `netlab run --loads` records both. A file with a `study` block
+states its readings itself, and the workspace follows it. This is also how you
+capture forwarding tables without writing Python:
 
 ```yaml
 study:
