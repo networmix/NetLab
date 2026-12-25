@@ -23,7 +23,7 @@ edits, each run is saved to a new directory, and time questions with
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/7`, `netlab-plan/4` and
   `netlab-answers/7`. Run the models and studies again.
-- **Tunnels in a temporary loop**: **BREAKING** loss and downtime of time questions with a
+- **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
   mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
   routers installed new tables. Run such questions again.
 - **LSP meshes under failures**: **BREAKING** `centralized_te` with a fixed number of
@@ -31,9 +31,9 @@ edits, each run is saved to a new directory, and time questions with
   and sometimes delivery without one. Run such questions again.
 - **Random failures in time**: **BREAKING** A `loss_over_time` question with
   `random_failures` can give other numbers for the same `seed`. Run both sides of a
-  comparison again. Random failures that only a rule states had no effect if no
-  question stated `random_failures` itself, and now run. A `gate` question with
-  `iterations` has draws of its own.
+  comparison again. If a rule stated random failures and no question stated
+  `random_failures` itself, those failures had no effect. They now run. A `gate`
+  question with `iterations` has draws of its own.
 - **Where results go**: **BREAKING** Without `--output-dir`, `netlab run` and
   `netlab build` save to a new directory such as `results/fabric-1` and print its
   name. Before, they wrote to the current directory and replaced earlier files. A
@@ -51,8 +51,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.
-- **Browser**: the workspace needs one that imports JSON modules: Chrome 123,
-  Firefox 138, Safari 17.2 or later.
+- **Browser**: the workspace needs a browser that can import JSON modules, which
+  Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits by class in Python**: **BREAKING** `Outcome.violations`, `Delay` and
   `targets` of a case view give the place of a limit in its list as `key`, and what it
   selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
@@ -68,8 +68,8 @@ edits, each run is saved to a new directory, and time questions with
   See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 - **Load of a link after a partial failure**: **BREAKING** if a failure takes some
   circuits of a link, `utilization` in load rows divides by the capacity left, as
-  `max_utilization` does. Its `basis` is `in_force`, not `configured`. A link that broke
-  the limit at 100% could read 50%. Rows give both capacities.
+  `max_utilization` does, and its `basis` is `in_force` instead of `configured`. Before,
+  a link that broke the limit at 100% could read 50%. Rows give both capacities.
 - **Load of several domains and meshes**: the color and share of a link on the Case
   screen count all traffic on it. Before, only the largest part counted.
 - **Runs with different horizons**: `compare` and the Study screen show both values
@@ -78,9 +78,9 @@ edits, each run is saved to a new directory, and time questions with
   `24 Gb/s·s`, and a time of ten minutes or more reads `3 d 1 h 30 min`. The text also
   says how long traffic was lost. `--json` and Python keep the units of the model.
 - **Rounded numbers**: a value and its limit, or two values that are compared, get as
-  many digits as it takes to tell them apart. A confidence level of 99.999% read
-  `100%`. The Case screen now rounds long numbers of a time run, which it showed as
-  `about 15.3691223788 Gb`.
+  many digits as it takes to tell them apart. Before, a confidence level of 99.999% read
+  `100%`. The Case screen now rounds long numbers of a time run, which it used to show
+  in full, as in `about 15.3691223788 Gb`.
 - **Name of a time metric**: tables call `time_metrics.largest_convergence`
   `latest start of stable forwarding`. In a run with maintenance it is usually the
   end of the last task and says nothing about how fast routes converge.
@@ -144,26 +144,27 @@ edits, each run is saved to a new directory, and time questions with
 - **Healthy network in a study**: if a failure set could cut something that carries
   nothing, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.
-- **Replay of a table recorded under a failure or drain** was taken for the healthy
-  network and read `healthy 0 of 10 Gb/s`. The summary now reads `worst 0 (lost 100%)`,
-  and `inspect` names what is out of service. Reports find no healthy reference in it.
-  The Case and Tables screens said `No failure`, and 0 for the loss without a path and
-  the loss for lack of capacity, which a table does not tell. They now say
-  `Cause not recorded` and give only the total.
+- **Replay of a table recorded under a failure or drain**: such a replay was taken for
+  the healthy network and read `healthy 0 of 10 Gb/s`. The summary now reads
+  `worst 0 (lost 100%)`, `inspect` names what is out of service, and reports no longer
+  use the replay as the healthy reference. The Case and Tables screens said `No failure`
+  and gave 0 both for the loss without a path and for the loss for lack of capacity,
+  although a table does not tell them apart. They now say `Cause not recorded` and give
+  only the total.
 - **Random failures in the list of runs**: a run whose links failed only after its
   start was shown as `No failure`.
-- **`netlab run --loads`** failed for a study with metrics. Without metrics it left out
-  the delivery over time, so the Case screen had no loss on its time axis. As before, it
-  needs a time question.
-- **Case screen**: it failed if a link that failed is one of several in one entry and
-  the record also has a static question. After a link to the case already open, it could
-  say that it cannot show the answer. Its link to the link loads could open records from
-  before the last run.
-- **Median of a time** in the table of a study lost its fraction: 270000.2 s read
+- **`netlab run --loads`**: the option failed for a study with metrics. For other runs it
+  left out the delivery over time, so the Case screen had no loss on its time axis. As
+  before, the option needs a time question.
+- **Case screen**: the screen failed if a failed link is one of several that one entry
+  declares and the record also has a static question. If you followed a link to the case
+  that was already open, it could say that it cannot show the answer. Its link to the
+  table of link loads could open the records from before the last run.
+- **Median of a time**: the table of a study dropped the fraction, so 270000.2 s read
   `270000`.
 - **Place of a refusal in a study**: a missing field was reported at `<records#1>` in
   place of the file, line and column.
-- **Unit of site capacities** on the map was missing if the model states no unit of rate.
+- **Unit of site capacities**: the map left it out if the model states no unit of rate.
 - **Warnings in Python**: `Run.warnings` of `netlab.run` was empty for link ends without a
   pair, which a saved run reported.
 - **Several matching questions in a study**: the refusal now names the field that
