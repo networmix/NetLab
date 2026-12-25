@@ -1,4 +1,9 @@
-"""Limit the memory of a child process and of the processes that it starts."""
+"""Limit the memory of a child process and of the processes that it starts.
+
+On macOS the limit covers the resident memory of all of them together, which the
+parent has to sample. Elsewhere it is the limit on address space that each process
+inherits, so it applies to each of them separately.
+"""
 
 from __future__ import annotations
 

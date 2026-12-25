@@ -58,7 +58,7 @@ netlab --json check metro.yml --input metro.yaml
 netlab --json build metro.yml --input metro.yaml --output-dir records
 ```
 
-`check` reads only the file you name and the paths you grant with `--input`. Grant every file that the recipe reads, including those next to it; their paths are relative to the recipe. `build` has the same restriction once you give it an `--input`. Without one it can read any file, so use it that way only for recipes you trust. In Python, pass the authorized paths as `inputs`, or map each path to the SHA-256 of the revision you selected. Keep output files separate from inputs.
+`check` reads only the file you name and the paths you grant with `--input`. Grant every file that the recipe reads, including those next to it. A recipe names these files relative to its own directory, but `--input` takes a path relative to the directory where you run the command, or an absolute one. For `recipes/metro.yml` that reads `metro.yaml`, the grant is therefore `--input recipes/metro.yaml`. `build` has the same restriction once you give it an `--input`. Without one it can read any file, so use it that way only for recipes you trust. In Python, pass the authorized paths as `inputs`, or map each path to the SHA-256 of the revision you selected. Keep output files separate from inputs.
 
 ## Compare two saved runs
 

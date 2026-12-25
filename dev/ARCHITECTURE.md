@@ -66,10 +66,11 @@ independent pairs gives `unpublishable-output` at `<outputs>`, and
 `engine-refused`.
 
 `processes=` sets the size of the pool. By default the available CPUs are
-divided among the slots of the pool, with at least one engine thread for each,
-and the `workers` setting of a row overrides its share. The grid of a
-maximum-scale question and the seed of a drawn study come from the effective
-model of the row.
+divided by the number of rows that can run at once, which is the size of the
+pool or the number of rows in the batch, whichever is smaller. Each row gets at
+least one engine thread, and its `workers` setting overrides its share. The
+grid of a maximum-scale question and the seed of a drawn study come from the
+effective model of the row.
 
 ### Outcome of a row
 
@@ -216,9 +217,10 @@ commits the file. `read_run` repeats the full check for every record that it
 opens.
 
 The check starts with the form of the record: its schema and status, then the
-durations and timeouts, each a number of seconds or `null`. These are
-wall-clock seconds, whatever the time unit of the model. NetLab validates every
-answer with `build_answers` of NetLab-Model and compares its digest with
+durations and timeouts. A duration is a finite nonnegative number of wall-clock
+seconds, whatever the time unit of the model, and a timeout is a finite
+positive one; either can also be `null`. NetLab validates every answer with
+`build_answers` of NetLab-Model and compares its digest with
 `expected.answer_sha256`. The names, types, solvers, units and order of the
 questions have to agree with the model and the selection, and `failure_seeds`
 with the seeds of the studies in the answer. A placement has to agree with its

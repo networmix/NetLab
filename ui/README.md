@@ -86,22 +86,34 @@ case loses nothing: the 10 Gb are lost while forwarding still follows the old
 routes.
 
 **Events over time** lists the outages, maintenance, tunnel breaks and
-controller cycles of the run. When a maintenance gate makes work wait, the entry
-gives the value that the gate found and its limit. The events are there even if
-the record does not contain the delivery over time. The line under the loss says
-from when the network is certified stable, and which part of the window was
-measured if the run did not cover all of it. If a run has maintenance or health
-policies, the chart also has a line for each of them, as explained in
-[Follow work, health and automation](../docs/time_runs.md#follow-work-health-and-automation).
+controller cycles of the run. When a maintenance gate makes work wait, the
+entry gives the value that the gate found and its limit. The events are there
+even if the record does not contain the delivery over time. The line under the
+loss says from when the network is certified stable, if the run established
+that, and which part of the window was measured if the run did not cover all of
+it. The chart also shows when elements were worked on, waited for their work to
+start or were unhealthy, on a line for each element that has such intervals in
+the record. See [Follow work, health and
+automation](../docs/time_runs.md#follow-work-health-and-automation).
 
-An example records its delivery over time by itself. When you run a batch of
-your own, select **Timeline delivery** under **Recorded readings** in the batch
-settings. To see the load of links over time or the captured forwarding tables,
-which the screens do not show, use the command line:
+An example records its delivery over time by itself, but not the load of its
+links. When you run a batch of your own, choose what to record under **Recorded
+readings** in the batch settings: **Timeline delivery** gives the bars, and
+**Timeline link loads (all links)** the load of each link in the interval that
+you choose in the case. The command line prints a summary of a recorded run:
 
 ```bash
 netlab --json inspect RECORD --question duct-timeline --timeline 0 0
 ```
+
+For link loads the summary counts the directions and intervals that were
+recorded. To read how the load of one direction changes, use Python as in [Read
+the traffic on a link over
+time](../docs/time_runs.md#read-the-traffic-on-a-link-over-time). Forwarding
+tables are captured only if a run from Python asks for them with
+`TimeSelection(tables_at=...)`. The summary then names the captured tables, and
+their contents are in the `records` of the study in
+`outcome.evidence["document"]`.
 
 ## Inspect a saved run
 
@@ -119,10 +131,10 @@ the share of failures past it, the kinds of failure that contribute, and each
 failed object with its worst case. For a cost metric the lower part shows the
 composition of the cost instead.
 
-A number of the study links to **Tables** with the matching filters already set.
-There you can sort, filter and group cases, demands, runs and link loads, and
-download the rows as CSV. A filter accepts `<80` for a percentage, `=shared` for
-an exact value, and any other text as a search.
+Select a value in the study to open its rows in **Tables**, with the matching
+filters already set. There you can sort, filter and group cases, demands, runs
+and link loads, and download the rows as CSV. A filter accepts `<80` for a
+percentage, `=shared` for an exact value, and any other text as a search.
 
 Further blocks appear when the study has the data for them:
 
@@ -148,14 +160,15 @@ Further blocks appear when the study has the data for them:
   is missing. See [What extra capacity
   buys](../docs/studies.md#what-extra-capacity-buys).
 
-Two things need care when you compare variants. First, shares of different loads
-answer different questions. **Offered load** therefore stands beside **Delivered
-under failures** and says `at different offered loads` when the variants differ;
-if they all offer the same, one line under the table says so. Second, the median
-over several seeds uses only the seeds that have a value for every variant in
-that column. If one variant has seeds 1 and 2 and the other has 2 and 3, both
-medians use seed 2 alone. The table gives the number of seeds used and excluded,
-and shows no median if the variants have no seed in common. Draw counts and
+Two things need care when you compare variants. First, shares of different
+loads answer different questions. **Offered load** therefore stands beside
+**Delivered under failures** and says `at different offered loads` when the
+variants differ; if they all offer the same, one line under the table says so.
+Second, the median over several seeds uses only the seeds that all variants of
+a column have in common, leaving aside a variant that has no value there at
+all. If one variant has seeds 1 and 2 and the other has 2 and 3, both medians
+use seed 2 alone. The table gives the number of seeds used and excluded, and
+shows no median if the variants have no seed in common. Draw counts and
 distribution curves still cover all selected draws.
 
 ### Case
