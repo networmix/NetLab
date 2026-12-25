@@ -21,7 +21,7 @@ def _places(tmp_path, text):
     found = []
     for path in sorted((tmp_path / "out").glob("*.run.json")):
         (issue,) = read_run(path)["q"].issues
-        assert "write local_repair" in issue["message"]
+        assert "Write local_repair" in issue["message"]
         (place,) = issue["places"]
         assert place["key_path"][-1] == "local_repair"
         source_name = Path(place["source"]).name
