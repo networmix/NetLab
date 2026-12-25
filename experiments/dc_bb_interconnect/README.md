@@ -1,20 +1,26 @@
 # Compare two backbone designs
 
-Two data centers connect through two backbone planes. Each plane has two
-parallel wires between sites. The first carries 100 Gb/s in each direction.
-The designs differ only in the capacity of the secondary wires (`wan-b`):
-50 or 100 Gb/s in each plane. Each design places traffic at its own healthy
-maximum scale, starting from 100 Gb/s of demand in each direction.
+This study asks what a larger secondary capacity buys in a backbone with two
+planes. Two data centers connect through both planes, and each plane has two
+parallel wires between the sites. The first wire carries 100 Gb/s in each
+direction. The designs differ only in the second one, `wan-b`, which carries 50
+or 100 Gb/s. Each design carries traffic at its own healthy maximum scale,
+found from a demand of 100 Gb/s in each direction.
 
-From the root of a NetLab checkout, run
-`python -m pip install '.[visualization]'` to install NetLab with this
-experiment's renderer. SVG uses NetworkX for layout. Install native Cairo for PNG.
-Save the example as a Python script and run it from the checkout root,
-where the `experiments` package is available. The jobs publish two
-`netlab-run/7` records. The report reopens and checks the published runs.
-It shows each variant's secondary-wire capacity and draws one SVG of the
-shared topology without solving again. Repeating the example replaces its two
-records in `build/dc-bb-study`. Use a fresh directory to keep an earlier run.
+## Run the study
+
+Install NetLab with the renderer of this experiment from the root of a NetLab
+checkout:
+
+```bash
+python -m pip install '.[visualization]'
+```
+
+Save the example as a Python script and run it from the same directory, where
+Python finds the `experiments` package. It publishes one run record for each
+design, opens and checks the records, and prints the capacity of the secondary
+wires, the maximum scale and the worst case of a plane outage. It also draws
+the topology as SVG without solving again.
 
 ```python
 from pathlib import Path
@@ -36,10 +42,13 @@ if __name__ == "__main__":
     results["path-b-50"].topology.render_svg(output / "topology.svg", png=False)
 ```
 
-On macOS with Homebrew, install Cairo with `brew install cairo`. After
-running the example, use the same Python environment from the checkout
-root to export `build/dc-bb-study/topology.png`. This opens the two saved
-runs and sets the Cairo library path for the rendering process.
+A second run replaces the two records in `build/dc-bb-study`. Choose another
+directory to keep the earlier ones.
+
+PNG output also needs the native Cairo library, on macOS with Homebrew from
+`brew install cairo`. After running the example, this command opens the saved
+records and writes `build/dc-bb-study/topology.png`. The variable at its start
+tells the process where Homebrew keeps the library.
 
 ```bash
 DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib" python - <<'PY'
@@ -53,9 +62,12 @@ results["path-b-50"].topology.render_svg(output / "topology.svg", png=True)
 PY
 ```
 
-The first design places 600 Gb/s while healthy and delivers 300 Gb/s after
-losing one plane. The second places 800 Gb/s and delivers 400 Gb/s under
-the same failure. Both deliver half of their own offered demand.
+## Read the results
+
+The first design places 600 Gb/s when healthy and delivers 300 Gb/s after the
+loss of one plane. The second places 800 Gb/s and delivers 400 Gb/s under the
+same failure. Both deliver half of what they offer, so the ratio alone does not
+show the 100 Gb/s between them.
 
 | Study | Failure | Delivery at 50 / 100 Gb/s secondary capacity |
 | --- | --- | --- |
@@ -63,18 +75,19 @@ the same failure. Both deliver half of their own offered demand.
 | `one-plane` | Both wires of one plane are down | 300 / 400 Gb/s |
 | `eastbound-wire` | Only the eastbound direction of one 100 Gb/s wire is down | 500 / 700 Gb/s |
 
-Each failure study keeps one row per positive-weight case. A case's delivery
-ratio divides its delivered traffic by its own offered traffic. An unreachable
-path with positive offer can measure zero. A case with no offer has no ratio,
-and any excused traffic is shown separately. `worst` is the first case with
-the lowest established ratio, or `None` if no case has a ratio. The mean is
-weighted by chances or draw counts, and is unavailable if any positive-weight
-case lacks a ratio. The directional area instead measures availability against
-the healthy **delivered** traffic in each direction. For the directional
-cut in the 50 Gb/s design that area is 2/3 eastbound and 1 westbound.
+Each failure study has one row for every case with a positive weight. The
+delivery ratio of a case is its delivered traffic divided by its own offered
+traffic. It is zero if traffic is offered but no path is left, and there is no
+ratio if nothing is offered. Traffic that a case excuses is shown separately.
+`worst` is the first case with the lowest ratio, or `None` if no case has one.
+The mean is weighted by the chances or by the numbers of draws, and is
+unavailable if a case with positive weight has no ratio.
 
-The SVG and PNG draw the shared healthy topology from the effective model
-of the 50 Gb/s design. Dashed WAN lines identify the secondary wires
-(`wan-b`) in either variant. Parallel wires remain separate. Use
-`backbone_attachment_counts()` on the layout to inspect the number of DC
-wires per backbone device.
+The directional area is another measure: availability relative to the healthy
+**delivered** traffic in each direction. For the eastbound cut in the 50 Gb/s
+design it is 2/3 eastbound and 1 westbound.
+
+The drawing shows the healthy topology, which both designs share, from the
+effective model of the 50 Gb/s design. Dashed WAN lines are the secondary
+wires, and parallel wires are drawn separately. `backbone_attachment_counts()`
+of the layout gives the number of data center wires at each backbone device.
