@@ -10,18 +10,18 @@
 | `netlab screens` | Export the data behind the Study, Tables and Case screens |
 | `netlab ui` | Open the [local workspace](../ui/README.md) |
 
-The commands print text for people. With `--json`, all of them except `ui` print
-[one JSON object](#published-records-and-exit-codes) instead. The examples on this page use
-the [models of the tests](../tests/data/README.md), so run them from the NetLab source tree
-with the [development environment](development.md) active.
+The commands print text for people. With `--json`, all of them except `ui` print [one
+JSON object](#published-records-and-exit-codes) instead. The examples on this page use
+the [models of the tests](../tests/data/README.md), so run them from the NetLab source
+tree with the [development environment](development.md) active.
 
 ## Check a source before running
 
-`netlab check FILE` validates a model and lists its questions, for example
-`netlab check tests/data/models/placement_diamond.yaml`. It solves nothing and writes no
-record. For a [study file](study_file.md) it checks every row. If the file has a recipe,
-it runs the build steps, and `--deadline SECONDS` limits their time. Warnings about the
-model go to stderr.
+`netlab check FILE` validates a model and lists its questions, for example `netlab check
+tests/data/models/placement_diamond.yaml`. It solves nothing and writes no record. For a
+[study file](study_file.md) it checks every row. If the file has a recipe, it runs the
+build steps, and `--deadline SECONDS` limits their time. Warnings about the model go to
+stderr.
 
 With `--json` each row has its `warnings` and its full `topology`, as Python's
 `topology_view(topology(model))` gives it. For a limited part of a large network, use
@@ -52,9 +52,10 @@ code 1.
 
 Without `--output-dir`, `run` and `build` create a new directory under `results/`, named
 after the input with the next free number, such as `results/capacity-1`. They print its
-path to stderr at the start and at the end. With `--output-dir OUT` the files go directly
-into `OUT`. If one of the names is already in use there, the command stops before it
-solves anything, and a record that another process writes in the meantime is not replaced.
+path to stderr at the start and at the end. With `--output-dir OUT` the files go
+directly into `OUT`. If one of the names is already in use there, the command stops
+before it solves anything, and a record that another process writes in the meantime is
+not replaced.
 
 Each row is saved when it is finished, and the plan of a study at the end. After an
 interruption the finished records remain. A new directory in which nothing was saved is
@@ -67,29 +68,30 @@ records and plans.
 ### Choose the questions
 
 By default NetLab runs every question of the model, including those inside groups.
-`--question SELECTOR` runs only the one that you name, with the questions that it depends
-on. Repeat the option to select several. A selector must match
-exactly one question in each model, such as `/healthy`, or `'**/grow'` if there is one
-nested question with this name. The answers come in the order of the model. See
-[question selection](python.md#select-questions).
+`--question SELECTOR` runs only the one that you name, with the questions that it
+depends on. Repeat the option to select several. A selector must match exactly one
+question in each model, such as `/healthy`, or `'**/grow'` if there is one nested
+question with this name. The answers come in the order of the model. See [question
+selection](python.md#select-questions).
 
 ## Raise the row limit
 
 NetLab-Model refuses to build a table with more rows than its default
 [limit](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/limits.md#rows-per-build),
-so that a mistyped `count` does not fill the memory. If a model is meant to be larger, pass
-`--max-rows N` to `run`, `build` or `check`. The refusal names this option.
+so that a mistyped `count` does not fill the memory. If a model is meant to be larger,
+pass `--max-rows N` to `run`, `build` or `check`. The refusal names this option.
 
 The limit applies to every model and external table that the command builds, and it does
-not change an answer. The record keeps it, so `inspect` and `read_run` need no option. In a
-recipe it covers the starting model and the final one. TopoGen steps build their own models
-under the default limit, and a refusal inside a step does not name the option.
+not change an answer. The record keeps it, so `inspect` and `read_run` need no option.
+In a recipe it covers the starting model and the final one. TopoGen steps build their
+own models under the default limit, and a refusal inside a step does not name the
+option.
 
 ## Read verdicts
 
-`run` and `build` print a summary of each model with its name, one or more lines for each
-question and the path of the record. Progress and errors go to stderr, so
-`netlab run ... > answer.txt` saves only the answers.
+`run` and `build` print a summary of each model with its name, one or more lines for
+each question and the path of the record. Progress and errors go to stderr, so `netlab
+run ... > answer.txt` saves only the answers.
 
 ```bash
 netlab run tests/data/models/failover.yaml --question under_cut \
@@ -107,8 +109,8 @@ failover
   build/cli/records/failover.run.json
 ```
 
-The line of a placement question consists of these parts. A part that the answer does not
-have is left out or replaced by the reason.
+The line of a placement question consists of these parts. A part that the answer does
+not have is left out or replaced by the reason.
 
 | Part | Meaning |
 | --- | --- |
@@ -123,8 +125,8 @@ have is left out or replaced by the reason.
 A question with several failure sets or maintenance states has a line for each. The
 verdict counts draws if the study is drawn, and otherwise the judged cases if there is
 more than one. The healthy network of a drawn study is judged too, although it is not a
-draw. If it breaks a bound, or if the study has no draws, the line says so and counts the
-draws separately, as in `violated in the healthy reference (all 4 draws held)` or
+draw. If it breaks a bound, or if the study has no draws, the line says so and counts
+the draws separately, as in `violated in the healthy reference (all 4 draws held)` or
 `held in the healthy reference (0 draws)`. A violated bound is an answer and does not
 change the exit code. [Verdicts in a model
 study](../metrics.md#verdicts-in-a-model-study) has the rules.
@@ -156,14 +158,15 @@ timed_loads
 `--loads` the command also shows [where the traffic was
 lost](time_runs.md#see-where-traffic-was-lost).
 
-In Python, `summary_view` gives these numbers and `summary_text` the lines. See
-[the summary of a run](python.md#read-the-summary-of-a-run).
+In Python, `summary_view` gives these numbers and `summary_text` the lines. See [the
+summary of a run](python.md#read-the-summary-of-a-run).
 
 ### Maximum scale
 
-A `max_scale` question gives the largest multiple of the demand that fits and, if several
-cases are judged, the case with the least. With several failure sets it adds the least
-scale of each. The `two_sets` question of `tests/data/models/backup_path.yaml` prints:
+A `max_scale` question gives the largest multiple of the demand that fits and, if
+several cases are judged, the case with the least. With several failure sets it adds the
+least scale of each. The `two_sets` question of `tests/data/models/backup_path.yaml`
+prints:
 
 ```text
   two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
@@ -183,10 +186,10 @@ refusal and exits with code 1.
 
 ### What holds the maximum scale
 
-The line of a `max_scale` question also names the `bottleneck` of the network with nothing
-failed or drained. This is a group of places whose links cannot carry what has to cross
-them at the next step of the search. The places are those of the map: a city, or a site
-that belongs to none. A corridor is all links between two places.
+The line of a `max_scale` question also names the `bottleneck` of the network with
+nothing failed or drained. This is a group of places whose links cannot carry what has
+to cross them at the next step of the search. The places are those of the map: a city,
+or a site that belongs to none. A corridor is all links between two places.
 
 | Part | Meaning |
 | --- | --- |
@@ -203,9 +206,9 @@ A search that ends at `up_to` or fits every multiple names no bottleneck.
 
 A model can have a `recipe` whose steps generate a part of it, and a `study` that varies
 its values. [A study in one file](study_file.md) describes both sections. `netlab run`,
-`netlab build` and `netlab check` accept the same files. `build` differs from `run` in two
-ways: it can save the finished model with `--save-model`, and it does not have the options
-`--question`, `--seeds` and `--loads`.
+`netlab build` and `netlab check` accept the same files. `build` differs from `run` in
+two ways: it can save the finished model with `--save-model`, and it does not have the
+options `--question`, `--seeds` and `--loads`.
 
 This example copies a model of the tests and adds a step that reads the geography of a
 metro from a file. Paths in a recipe are relative to the file with the recipe.
@@ -223,8 +226,8 @@ YAML
 netlab build build/cli/recipes/metro.yml --deadline 15 --output-dir build/cli/records
 ```
 
-`build/cli/records/metro.run.json` contains the finished model, the step and the digest of
-the file that it read. The step adds metro A and does not change the delivery of
+`build/cli/records/metro.run.json` contains the finished model, the step and the digest
+of the file that it read. The step adds metro A and does not change the delivery of
 `healthy`, as you can check in Python:
 
 ```python
@@ -240,46 +243,46 @@ print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 
 The available steps are `add`, `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `augment`, `ports`, `wiring` and `equipment`. To use
-steps of your own, see [Compose recipe steps](python.md#compose-recipe-steps). Generating a
-geography from Census data and gravity or hose traffic need
-`'netlab-topogen[geography]'` beside the [installed NetLab](../README.md#install). Reading a
-saved geography does not.
+steps of your own, see [Compose recipe steps](python.md#compose-recipe-steps).
+Generating a geography from Census data and gravity or hose traffic need
+`'netlab-topogen[geography]'` beside the [installed NetLab](../README.md#install).
+Reading a saved geography does not.
 
 ### Save the built model
 
 `--save-model FILE` also writes the finished model as `.json`, `.yaml` or `.yml`, for
-`netlab run` or NetLab-Model's `read_model`. It needs a file with a single row. The option
-never replaces a file. If `FILE` exists, the command stops with code 2 before the build. If
-it appears during the build, that file is kept and the exit code is 1. Nothing is written
-if the build fails.
+`netlab run` or NetLab-Model's `read_model`. It needs a file with a single row. The
+option never replaces a file. If `FILE` exists, the command stops with code 2 before the
+build. If it appears during the build, that file is kept and the exit code is 1. Nothing
+is written if the build fails.
 
 ### Limit the files that a recipe reads
 
-`check` reads the file that you name and nothing else. Add `--input PATH` for every other
-file that the model or its steps read, which in the example above is
-`--input build/cli/recipes/metro.yaml`. `run` and `build` trust the recipe and let it read
-any file, unless you give at least one `--input`. They then apply the same limit as
-`check`.
+`check` reads the file that you name and nothing else. Add `--input PATH` for every
+other file that the model or its steps read, which in the example above is `--input
+build/cli/recipes/metro.yaml`. `run` and `build` trust the recipe and let it read any
+file, unless you give at least one `--input`. They then apply the same limit as `check`.
 
 ### The comparison table of a study
 
-If the study names a `baseline`, `run` and `build` print the same table as
-[`netlab compare`](#inspect-and-compare-saved-results), and the SHA-256 of the plan with
-which you can repeat it. The comparison is descriptive unless the file declares claims.
+If the study names a `baseline`, `run` and `build` print the same table as [`netlab
+compare`](#inspect-and-compare-saved-results), and the SHA-256 of the plan with which
+you can repeat it. The comparison is descriptive unless the file declares claims.
 
 The table appears even if some rows or questions were refused. The command still reports
-them and exits with code 1. There is no table if the study was interrupted or if no row was
-completed. If the comparison itself fails, `run` prints the answers that it can read, the
-path of the plan and the error, and names any record that it cannot open again. Without
-another error the exit code is then 2. In a directory, the other studies still run.
+them and exits with code 1. There is no table if the study was interrupted or if no row
+was completed. If the comparison itself fails, `run` prints the answers that it can
+read, the path of the plan and the error, and names any record that it cannot open
+again. Without another error the exit code is then 2. In a directory, the other studies
+still run.
 
-A refused row leaves gaps. If a metric has one, the table shows for each metric how many of
-the planned pairs have a difference and how many points the medians share. For example,
-with the baseline measured at seeds 1 and 2 and the variant at seeds 2 and 3, both medians
-use only seed 2. A variant without any reading shows `none` and does not affect the points
-of the others. If the other variants have no point in common, no median is shown. The
-healthy load covers all rows that a variant has, with a count such as `(2 of 3)` if some
-are missing. The table does not rank the variants.
+A refused row leaves gaps. If a metric has one, the table shows for each metric how many
+of the planned pairs have a difference and how many points the medians share. For
+example, with the baseline measured at seeds 1 and 2 and the variant at seeds 2 and 3,
+both medians use only seed 2. A variant without any reading shows `none` and does not
+affect the points of the others. If the other variants have no point in common, no
+median is shown. The healthy load covers all rows that a variant has, with a count such
+as `(2 of 3)` if some are missing. The table does not rank the variants.
 
 In JSON, each entry of `data.summary.metrics` has `pairs`, with the numbers `usable` and
 `planned`, and `common_points`. The `count` of a variant is its number of values before
@@ -290,9 +293,9 @@ reasons for missing ones. For a directory, the same fields are in each entry of
 ## Compare two runs after an edit
 
 `netlab diff` shows how the answers changed between two runs. To try it, copy
-[`capacity.yaml`](examples/study/capacity.yaml) to an empty directory, run
-`netlab run capacity.yaml`, change `demands.d.rate` from 12 to 16 and run it again. The
-second run suggests the first of these commands:
+[`capacity.yaml`](examples/study/capacity.yaml) to an empty directory, run `netlab run
+capacity.yaml`, change `demands.d.rate` from 12 to 16 and run it again. The second run
+suggests the first of these commands:
 
 ```sh
 netlab diff results/capacity-1 results/capacity-2
@@ -300,8 +303,8 @@ netlab diff results/capacity-1 results/capacity-2 --jobs 2 --json
 ```
 
 The links of 8 and 10 Gb/s were already full, so all of the additional 4 Gb/s is lost
-there. With 16 Gb/s all of it arrives. Each line gives the value before and after and the
-difference, after minus before.
+there. With 16 Gb/s all of it arrives. Each line gives the value before and after and
+the difference, after minus before.
 
 You can also compare two records, for example two rows of one study:
 
@@ -309,139 +312,145 @@ You can also compare two records, for example two rows of one study:
 netlab diff results/capacity-1/capacity-1.run.json results/capacity-1/capacity-3.run.json
 ```
 
-`diff` reads the saved records and plans. It does not open the original inputs and solves
-nothing. For the claims of one study use [`compare`](study_plan.md).
+`diff` reads the saved records and plans. It does not open the original inputs and
+solves nothing. For the claims of one study use [`compare`](study_plan.md).
 
 ### What is paired
 
-If each directory has the results of one source file, the two are compared whatever their
-names are. With several sources, files with the same name are paired. Rows are paired if
-all their coordinates are equal, including a seed, and questions by address, type, failure
-study and maintenance state. Rows without a partner are listed.
+If each directory has the results of one source file, the two are compared whatever
+their names are. With several sources, files with the same name are paired. Rows are
+paired if all their coordinates are equal, including a seed, and questions by address,
+type, failure study and maintenance state. Rows without a partner are listed.
 
 The records must lie directly in the directory. `diff` checks them against the plan, and
 refuses the comparison if a planned record is missing or replaced, if two rows have the
 same coordinates, if a record is a link, or if the rows of a source come from different
-versions of it. A study with metrics but no plan is marked as unfinished, and the rows that
-it has are compared.
+versions of it. A study with metrics but no plan is marked as unfinished, and the rows
+that it has are compared.
 
 ### What the report shows
 
-An edit that all rows share is listed once. For a generated model, the report compares the
-starting model and the steps of the recipe if a plan has them, and otherwise says what is
-missing. A file that a step reads appears with its name and digest. If a package has
-changed, or its build is not known, a warning says that the cause of a difference is
+An edit that all rows share is listed once. For a generated model, the report compares
+the starting model and the steps of the recipe if a plan has them, and otherwise says
+what is missing. A file that a step reads appears with its name and digest. If a package
+has changed, or its build is not known, a warning says that the cause of a difference is
 uncertain.
 
-The first lines give the changes in equipment, price, scale and healthy offer, the mean and
-the worst loss, the verdicts and the largest changes in loss by demand. The loss by demand
-can change even if the total does not, for example after a change of priority. In a failure
-study it is the mean over the cases by their weights. Without failures it is that of the
-healthy network, or the mean over the draws if the demand is drawn. Each answer lists up to
-three cases, those with the largest change in loss or flow, and `--json` gives all of them.
+The first lines give the changes in equipment, price, scale and healthy offer, the mean
+and the worst loss, the verdicts and the largest changes in loss by demand. The loss by
+demand can change even if the total does not, for example after a change of priority. In
+a failure study it is the mean over the cases by their weights. Without failures it is
+that of the healthy network, or the mean over the draws if the demand is drawn. Each
+answer lists up to three cases, those with the largest change in loss or flow, and
+`--json` gives all of them.
 
 ### When there is no difference
 
-If two numbers do not answer the same question, the report shows both and gives the reason
-why it does not subtract them:
+If two numbers do not answer the same question, the report shows both and gives the
+reason why it does not subtract them:
 
 - Shares of a loss need the same offer. `BAC` and `BW@X` need the same healthy delivery.
-  All of them also need the same demand matrix, because equal totals can hide traffic that
-  moved to another destination.
+  All of them also need the same demand matrix, because equal totals can hide traffic
+  that moved to another destination.
 - A maximum scale needs the same demand matrix and the same search grid.
 - A time question needs the same horizon, `quiet_time`, `finish_by` and
   `controller_phase`.
 - If the demand is drawn, draws are paired by their number. A single draw needs the same
-  demand and the same failures in both runs. A mean needs the same demand in all draws and
-  the same number of draws.
-- The failures must be the same on the equipment that both runs have, as described below.
+  demand and the same failures in both runs. A mean needs the same demand in all draws
+  and the same number of draws.
+- The failures must be the same on the equipment that both runs have, as described
+  below.
 
 For the failures to be the same, both runs need the same selection in `failures` and
-`random_failures`, and the same targets, effects and intervals in `outages`. An added line
-in a trunk does not matter if the outage cuts the whole trunk. The elements that fail
-together with a failed one must also be the same, whether through a domain, a chain of
-segments or a conduit whose carriers have all failed. Again only the equipment of both runs
-counts, so a new line in a domain of all lines is no obstacle. A new carrier in a conduit
-is one, unless the study fails a single element at a time and nothing else fails in the
-run. Otherwise the older carriers could fail together and take down the conduit in one run
-only. A change to the sets that a policy names, or an element that moves from one set to
-another, is a change of the failure law.
+`random_failures`, and the same targets, effects and intervals in `outages`. An added
+line in a trunk does not matter if the outage cuts the whole trunk. The elements that
+fail together with a failed one must also be the same, whether through a domain, a chain
+of segments or a conduit whose carriers have all failed. Again only the equipment of
+both runs counts, so a new line in a domain of all lines is no obstacle. A new carrier
+in a conduit is one, unless the study fails a single element at a time and nothing else
+fails in the run. Otherwise the older carriers could fail together and take down the
+conduit in one run only. A change to the sets that a policy names, or an element that
+moves from one set to another, is a change of the failure law.
 
-Failures that follow the values of a campaign are compared by their effect: which elements
-each value breaks, which of them one draw decides together, the probabilities, the effect,
-the start and the duration. Names and the order of failure sets do not matter, and neither
-do another plan, stage, patience or rollback. If the campaigns of the two runs reach
-different elements or set different values, NetLab asks both models what would fail at all
-of them, and subtracts if the answers and the failure domains of these elements agree. It
-does not if a set with `any` picks among different elements in the two runs, or if a model
-refuses the question. Sets with `any` and modes must also be written in the same way,
-because NetLab does not recognize equal probabilities in another form.
+Failures that follow the values of a campaign are compared by their effect: which
+elements each value breaks, which of them one draw decides together, the probabilities,
+the effect, the start and the duration. Names and the order of failure sets do not
+matter, and neither do another plan, stage, patience or rollback. If the campaigns of
+the two runs reach different elements or set different values, NetLab asks both models
+what would fail at all of them, and subtracts if the answers and the failure domains of
+these elements agree. It does not if a set with `any` picks among different elements in
+the two runs, or if a model refuses the question. Sets with `any` and modes must also be
+written in the same way, because NetLab does not recognize equal probabilities in
+another form.
 
 ### Before you explain a difference
 
 A difference between two samples of failures can come from the draws and not from the
 design. The report warns if the elements that can fail, the observed weights,
 `time_to_failure` or `time_to_repair` have changed. The last two matter even if nothing
-failed in the run. The weight of a sampled case is its share of the draws, so a change of
-the weights alone does not show that the failure law is different.
+failed in the run. The weight of a sampled case is its share of the draws, so a change
+of the weights alone does not show that the failure law is different.
 
-An equal seed does not make the failures equal. With `weight_by: capacity`, for example, a
-larger link is also picked more often. Look at the law, the seed and the number of draws,
-which the report gives for each run. Repeat the comparison with other seeds under equal
-demand and failures before you attribute a difference to the design.
+An equal seed does not make the failures equal. With `weight_by: capacity`, for example,
+a larger link is also picked more often. Look at the law, the seed and the number of
+draws, which the report gives for each run. Repeat the comparison with other seeds under
+equal demand and failures before you attribute a difference to the design.
 
 ## Inspect and compare saved results
 
-`netlab inspect RECORD` prints the summary of a saved run again. It needs only the record.
-For the [shared-duct example](../README.md#run-and-build-models-from-the-command-line),
-`netlab inspect records/shared.run.json --question /duct-cut --case 1` shows what failed in
-the duct cut and what was delivered. For a time question,
-`--question /timed --timeline 0 0` opens the first run of the first time study.
+`netlab inspect RECORD` prints the summary of a saved run again. It needs only the
+record. For the [shared-duct
+example](../README.md#run-and-build-models-from-the-command-line), `netlab inspect
+records/shared.run.json --question /duct-cut --case 1` shows what failed in the duct cut
+and what was delivered. For a time question, `--question /timed --timeline 0 0` opens
+the first run of the first time study.
 
 The numbers are positions that start at 0. The position of a case among all cases of the
 question can differ from its number in its own failure study.
 
 With `--json`, `data` has the full readings and `data.summary` the numbers behind the
-printed lines. `--case` adds `case`, the result of Python's
-`case_view(outcome, offset)` without its limits for a preview, and `--timeline` adds
-`timeline`, the result of `timeline_view`. A run that exceeds the size of one
-`timeline_view` is refused. The case has its complete `topology` with the effects of the
-failure. Frames, groups, `navigation` and the state of wires are only in the
-[Python views](python.md#explore-a-checked-run).
+printed lines. `--case` adds `case`, the result of Python's `case_view(outcome, offset)`
+without its limits for a preview, and `--timeline` adds `timeline`, the result of
+`timeline_view`. A run that exceeds the size of one `timeline_view` is refused. The case
+has its complete `topology` with the effects of the failure. Frames, groups,
+`navigation` and the state of wires are only in the [Python
+views](python.md#explore-a-checked-run).
 
-Loads of links are not part of what `run` and `build` record for a placement, so its case
-says `not_requested`. For another kind of question the loads are `inapplicable`, and for a
-case that failed `refused`. If a record from Python has loads in several scopes, `inspect`
-lists the scopes without the rows. For a time run with loads it prints how many there are,
-and [Python](python.md#time-runs-and-comparisons) reads the series of one direction.
+Loads of links are not part of what `run` and `build` record for a placement, so its
+case says `not_requested`. For another kind of question the loads are `inapplicable`,
+and for a case that failed `refused`. If a record from Python has loads in several
+scopes, `inspect` lists the scopes without the rows. For a time run with loads it prints
+how many there are, and [Python](python.md#time-runs-and-comparisons) reads the series
+of one direction.
 
 `netlab compare` checks the records of a study against its plan and prints the
 comparison. Give it the plan, the record of every planned row, an `--input` for each
-original file and, as `--plan-sha256`, the digest that you kept.
-[Compare after restart](study_plan.md#compare-after-restart) has an example.
+original file and, as `--plan-sha256`, the digest that you kept. [Compare after
+restart](study_plan.md#compare-after-restart) has an example.
 
-The table has the median of each metric by variant, over the
-[points that the variants share](#the-comparison-table-of-a-study). An unbounded cost or
-power per unit of reliable delivery counts as the greatest value. Below the medians there
-is a line for each claim, with its interval if it is established. A claim uses its own
-pairs, and one with a gap shows their number, such as `3 of 4 pairs: not established`. If
-the report names a `max_scale` or a `placement`, a second table shows [what the extra
-capacity of each variant buys](studies.md#what-extra-capacity-buys).
+The table has the median of each metric by variant, over the [points that the variants
+share](#the-comparison-table-of-a-study). An unbounded cost or power per unit of
+reliable delivery counts as the greatest value. Below the medians there is a line for
+each claim, with its interval if it is established. A claim uses its own pairs, and one
+with a gap shows their number, such as `3 of 4 pairs: not established`. If the report
+names a `max_scale` or a `placement`, a second table shows [what the extra capacity of
+each variant buys](studies.md#what-extra-capacity-buys).
 
-With `--json`, `data` is the result of Python's `comparison_view`: the rows, the pairs with
-`delta` and `usable` for each metric, and the claims. Its `summary` has the printed
+With `--json`, `data` is the result of Python's `comparison_view`: the rows, the pairs
+with `delta` and `usable` for each metric, and the claims. Its `summary` has the printed
 numbers.
 
 ## Export the study, tables and cases
 
 The [workspace](../ui/README.md) shows results on its Study, Tables and Case screens.
-`netlab screens study|table|case RUN... --request FILE` prints the same data, so that you
-can use it in a script, a notebook or a spreadsheet. The command only reads the records.
+`netlab screens study|table|case RUN... --request FILE` prints the same data, so that
+you can use it in a script, a notebook or a spreadsheet. The command only reads the
+records.
 
-`FILE` contains the request as a JSON object. For a study, pass all of its records and its
-plan with `--plan`. The plan gives the variants, the baseline, the claims and the rows that
-have no record yet. The format of requests and answers follows the screens and can change
-between versions.
+`FILE` contains the request as a JSON object. For a study, pass all of its records and
+its plan with `--plan`. The plan gives the variants, the baseline, the claims and the
+rows that have no record yet. The format of requests and answers follows the screens and
+can change between versions.
 
 The first example runs a [study of three capacities](examples/study/capacity.yaml) and
 prints the share that each one delivers and its ratio to the baseline.
@@ -488,11 +497,11 @@ placement_diamond,,No failure,0,[],0,1,,0,,0,0
 placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,5,,5,5
 ```
 
-Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=` for
-a formula, so import such columns as text.
+Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
+for a formula, so import such columns as text.
 
-A case request names its case by `ref`, which you find as `case_ref` in a row of the JSON
-table. This example opens the case with the greatest loss.
+A case request names its case by `ref`, which you find as `case_ref` in a row of the
+JSON table. This example opens the case with the greatest loss.
 
 ```bash
 out=build/cli/worst
@@ -526,8 +535,8 @@ d 5/1 Gb/s no path
 
 The easiest way to find a field is to save an answer and read it. Answers of `study` and
 `table` also list what the next request can ask for. A request with a missing field, an
-unknown one or one of the wrong type is refused with exit code 2 and a message that names
-the field.
+unknown one or one of the wrong type is refused with exit code 2 and a message that
+names the field.
 
 | Screen | Request | Where to look in the answer |
 | --- | --- | --- |
@@ -535,11 +544,11 @@ the field.
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
 
-A `selection` can have `question`, `study`, `state`, `variants` and `seeds`. If it is `{}`,
-a table covers all questions, and a study opens the first one. Each entry of
-`variants[].values` has a `table_query`, a complete table request for the rows behind the
-number. A number has `exact`, `approx` and `unit`. A table cell without a reading has a
-`reason` and a `message` instead.
+A `selection` can have `question`, `study`, `state`, `variants` and `seeds`. If it is
+`{}`, a table covers all questions, and a study opens the first one. Each entry of
+`variants[].values` has a `table_query`, a complete table request for the rows behind
+the number. A number has `exact`, `approx` and `unit`. A table cell without a reading
+has a `reason` and a `message` instead.
 
 An answer also has a `snapshot` of its records. If you put it in the next request, the
 command refuses records that have changed since then, with exit code 2.
@@ -548,11 +557,11 @@ With `--json` the answer is in `data` of the [reply](#published-records-and-exit
 and CSV text in `data.csv`.
 
 The first request reads and checks each record in full and stores a summary of it in the
-[user's cache](../ui/README.md#open-your-files-and-resume-a-study). Later requests take the
-summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up to `N`
-records at once when they have no summary yet, and each process needs memory for one open
-record. The default is 1. A case, and link loads that are not in the record, always need
-the full record.
+[user's cache](../ui/README.md#open-your-files-and-resume-a-study). Later requests take
+the summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up
+to `N` records at once when they have no summary yet, and each process needs memory for
+one open record. The default is 1. A case, and link loads that are not in the record,
+always need the full record.
 
 ## Published records and exit codes
 
@@ -582,10 +591,10 @@ seeds](time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
 | 2 | An error in the usage, the input or a saved file, such as duplicate names, an output that is also an input, or a plan with another digest. |
 | 130 | Interrupted. Records that were already saved stay. |
 
-With `--json`, stdout has one object with `schema: "netlab-cli/1"`, `command`, `ok`, `data`
-and `issues`. `ok` is true only if the exit code is 0. If the command as a whole is
-refused, `data` is null. After an interruption or an error in the publication, `run` and
-`build` list only the rows that they have saved, with the status and the path. Each issue
-gives the row, the seed, the question and the place in the source where they are known, and
-stderr shows the same. Exact quantities have `exact` as the text of a fraction, `approx` as
-a number or null, and `unit`.
+With `--json`, stdout has one object with `schema: "netlab-cli/1"`, `command`, `ok`,
+`data` and `issues`. `ok` is true only if the exit code is 0. If the command as a whole
+is refused, `data` is null. After an interruption or an error in the publication, `run`
+and `build` list only the rows that they have saved, with the status and the path. Each
+issue gives the row, the seed, the question and the place in the source where they are
+known, and stderr shows the same. Exact quantities have `exact` as the text of a
+fraction, `approx` as a number or null, and `unit`.

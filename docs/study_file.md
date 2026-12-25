@@ -2,15 +2,15 @@
 
 A study file is a model with two optional sections. `recipe` lists the steps that build
 the rest of the model, and `study` says which values to vary and what to measure. NetLab
-runs one row for each combination of the values and compares the rows if the file names a
-baseline. A file without these sections is an ordinary model with one row.
+runs one row for each combination of the values and compares the rows if the file names
+a baseline. A file without these sections is an ordinary model with one row.
 
-The three commands `netlab check`, `netlab run` and `netlab build` accept the same files.
-`check` builds every row and lists its questions without solving anything. `run` and
-`build` also solve the rows and save the records and the plan of the study in a
-[new results directory](cli.md#run-authored-models), or in the one that you name with
-`--output-dir`. `netlab build FILE --save-model built.json` also writes the finished model
-of a file with a single row.
+The three commands `netlab check`, `netlab run` and `netlab build` accept the same
+files. `check` builds every row and lists its questions without solving anything. `run`
+and `build` also solve the rows and save the records and the plan of the study in a [new
+results directory](cli.md#run-authored-models), or in the one that you name with
+`--output-dir`. `netlab build FILE --save-model built.json` also writes the finished
+model of a file with a single row.
 
 Four examples show the forms that a file can have:
 
@@ -33,17 +33,17 @@ recipe:
       questions: {placed: {type: placement, demands: d}}
 ```
 
-A name can be added to a section only once. Rules are appended in order. The sections can
-also stand in a file of their own, `- add: {file: questions.yaml}`, with a path relative
-to the study. Such a file counts as an input of the step and reads only its own `vars`.
-To let each row use another file, write `- add: {file: $source}` and give `source` the
-paths as its values.
+A name can be added to a section only once. Rules are appended in order. The sections
+can also stand in a file of their own, `- add: {file: questions.yaml}`, with a path
+relative to the study. Such a file counts as an input of the step and reads only its own
+`vars`. To let each row use another file, write `- add: {file: $source}` and give
+`source` the paths as its values.
 
-In the start and in an inline `add`, `$name` works as in any model. The columns of a local
-expansion still bind their own references, so a variable of the row must not have the name
-of such a column. Definitions that an address pattern such as `'b[$k]'` needs are kept in
-the model from the step where they first appear. Other variables of a row do not change
-the digests of earlier steps.
+In the start and in an inline `add`, `$name` works as in any model. The columns of a
+local expansion still bind their own references, so a variable of the row must not have
+the name of such a column. Definitions that an address pattern such as `'b[$k]'` needs
+are kept in the model from the step where they first appear. Other variables of a row do
+not change the digests of earlier steps.
 
 In the parameters of the other steps, including file paths, `$name` is replaced if it is
 the whole value, and it keeps its type. Keys, parts of a string and the contents of the
@@ -63,15 +63,16 @@ study:
   baseline: {design: Small}
 ```
 
-Each entry of `study.vars` is an axis, and the rows are all combinations of the axes, with
-the last axis varying fastest. This file has four rows. A row is named after the file and
-its number, such as `study-3`.
+Each entry of `study.vars` is an axis, and the rows are all combinations of the axes,
+with the last axis varying fastest. This file has four rows. A row is named after the
+file and its number, such as `study-3`.
 
 An axis with a list, such as `seed`, varies one variable, and its values are the
 coordinates. They must be distinct strings, booleans or finite numbers. `[8, 8.0]` is
-refused, because both are the same number. An axis with a mapping, such as `design`, names
-its variants and gives each one values for any number of variables. The name of the variant
-is the coordinate. An axis cannot be empty, and two axes cannot assign the same variable.
+refused, because both are the same number. An axis with a mapping, such as `design`,
+names its variants and gives each one values for any number of variables. The name of
+the variant is the coordinate. An axis cannot be empty, and two axes cannot assign the
+same variable.
 
 The `vars` at the root hold defaults, which a variant can override. A variable that some
 variant assigns needs a value in every variant of its axis or a default. It must also be
@@ -88,9 +89,9 @@ comparison is descriptive.
 You can leave out the names of the question and of its failure study if only one of each
 fits the metrics. If several fit, name them. A metric that reads one part of a time
 question needs the same: name the `campaign` or `campaign_field` for `campaigns`, the
-`maintenance_plan` for `maintenance` and the `health_policy` for `health` if the question
-has several. These fields, and `bw_levels` for `bac` or `draw_losses`, are accepted only
-together with their metric. `netlab check` finds all of these errors.
+`maintenance_plan` for `maintenance` and the `health_policy` for `health` if the
+question has several. These fields, and `bw_levels` for `bac` or `draw_losses`, are
+accepted only together with their metric. `netlab check` finds all of these errors.
 
 ### What two rows of a recipe share
 
@@ -101,18 +102,18 @@ step may already differ, write `shared_through: start`. In Python this is
 `shared_through=None`. A step of your own that is called `start` is written
 `shared_through: {step: start}`.
 
-The start and every shared step must give the same result in both rows. A variable that the
-starting model reads therefore cannot differ between them, and has to move into a later
-step. `check`, `run` and `build` compare the two as soon as both are built, while one of
-them may already be solving. The first difference stops the command. Rows that were
-already published stay on disk, and no plan is written.
+The start and every shared step must give the same result in both rows. A variable that
+the starting model reads therefore cannot differ between them, and has to move into a
+later step. `check`, `run` and `build` compare the two as soon as both are built, while
+one of them may already be solving. The first difference stops the command. Rows that
+were already published stay on disk, and no plan is written.
 
 ## Read the results
 
 For each file with metrics, `run` and `build` write `NAME.plan.json` beside the records.
-It keeps the selected questions, the metrics, the baseline and the claims, and the `Plan`
-line of the output gives its SHA-256. With a baseline the command then compares the rows,
-and `--jobs` also limits the number of workers of this comparison.
+It keeps the selected questions, the metrics, the baseline and the claims, and the
+`Plan` line of the output gives its SHA-256. With a baseline the command then compares
+the rows, and `--jobs` also limits the number of workers of this comparison.
 
 You can repeat the comparison later from the saved files. It checks every record against
 the plan and the plan against the digest, so keep the digest apart from the results. Run
@@ -169,10 +170,10 @@ for job in study.jobs:
 also has the parsed `document`, its `sha256`, the `settings` of the report and the
 registered `steps`. `preview(job)` builds the model of a row, and `report_for(model)`
 completes the report with the names of the question and the failure study, or returns
-`None` if the file names no metrics. To preview edited text under the name of the original
-file, pass it as `source=`.
+`None` if the file names no metrics. To preview edited text under the name of the
+original file, pass it as `source=`.
 
 To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`. The batch
-contains a plan if the file names metrics. Each job carries the path and the digest of the
-file, and the rows fail if the file has changed in the meantime. If you limited the
+contains a plan if the file names metrics. Each job carries the path and the digest of
+the file, and the rows fail if the file has changed in the meantime. If you limited the
 inputs of the reader with `inputs=`, pass the same value to `run_jobs`.

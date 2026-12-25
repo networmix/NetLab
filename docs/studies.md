@@ -3,19 +3,19 @@
 A study runs one model for each row and compares the variants of a design with a
 baseline. Each row is a `ModelJob` with coordinates, such as `design` and `seed`, that
 say which variant it is and what else varies. A report says what to read from the rows
-and how to compare them. If the variants have different equipment, give them a
-[common failure law](failure_law.md) first, so that their failures are on one scale.
+and how to compare them. If the variants have different equipment, give them a [common
+failure law](failure_law.md) first, so that their failures are on one scale.
 
 To test a claim, declare it before you run the rows: pass the report to `run_jobs`,
 which returns a [study plan](study_plan.md) with everything that was declared. You can
 save the plan, reopen it and give it to someone else. Without a plan, `compare` only
-describes the rows and marks the claims `post_hoc`. A metric that you think of later
-can still be read from any record that holds its data.
+describes the rows and marks the claims `post_hoc`. A metric that you think of later can
+still be read from any record that holds its data.
 
 The example below compares a link of 10 Gb/s with one of 5 Gb/s. `readings(report)`
-checks the report and returns the options that every job needs for it, so call it
-before you build the jobs. Save each example on this page as a Python script and run it
-that way, because the worker processes import it.
+checks the report and returns the options that every job needs for it, so call it before
+you build the jobs. Save each example on this page as a Python script and run it that
+way, because the worker processes import it.
 
 ```python
 from pathlib import Path
@@ -131,9 +131,9 @@ does not affect the others.
 `measure` reads any completed record, including one from `netlab run` that named no
 metrics. A value whose metric the run did not name is marked `post_hoc: True`. Some data
 is dropped by the solver unless you ask for it before the run: the path costs of
-`latency_stretch`, and the outputs and time outputs that the report itself lists. Without
-its path costs, `latency_stretch` is not established and the reason names the missing
-outputs. If the record lacks an output that the report lists, `measure` raises
+`latency_stretch`, and the outputs and time outputs that the report itself lists.
+Without its path costs, `latency_stretch` is not established and the reason names the
+missing outputs. If the record lacks an output that the report lists, `measure` raises
 `ValueError`. You avoid both by passing `readings(report)` to the job.
 
 You can also measure a live `run` before publishing it. It gives every metric except
@@ -155,17 +155,18 @@ You can also measure a live `run` before publishing it. It gives every metric ex
 | `health` | `loss_over_time` question, `time_study` when the question has several studies, and `health_policy` when it has several policies | How many groups broke one policy and for how long |
 | `finish_by` | `loss_over_time` question with `finish_by`, and `time_study` when the question has several studies | In what share of the runs the work [ended in time](time_runs.md#ask-whether-the-work-ends-in-time), and how late it was |
 
-Name questions with the [selectors](python.md#select-questions) of the model, both in the
-report and in `ModelJob.names`. A job without a selection runs every question. A question
-that the report names must be in the run.
+Name questions with the [selectors](python.md#select-questions) of the model, both in
+the report and in `ModelJob.names`. A job without a selection runs every question. A
+question that the report names must be in the run.
 
 If a question has several failure studies, name the one to read: `failure_study` for a
 placement, `max_scale_study` for a maximum scale and `time_study` for a time question.
-`bac` and `cost_power` need `failure_study` in any case. The name must select exactly one
-study, so a name that several maintenance states share is refused. To look at such
-states separately, read the cases by `study`, `state` and `index`. If the question itself
-was refused, its metrics are not established and give the reason of the refusal. The
-report then checks only that the named study is a failure set or policy of the model.
+`bac` and `cost_power` need `failure_study` in any case. The name must select exactly
+one study, so a name that several maintenance states share is refused. To look at such
+states separately, read the cases by `study`, `state` and `index`. If the question
+itself was refused, its metrics are not established and give the reason of the refusal.
+The report then checks only that the named study is a failure set or policy of the
+model.
 
 [Read NetLab metrics](../metrics.md) defines the metrics of delivery, scale, latency and
 cost. A claim names one number of a metric. `delivered` and `alpha_star` are single
@@ -183,8 +184,9 @@ numbers, and the others have these parts:
 `cost_power` needs prices. A row that ran with `price_equipment=True` has the totals in
 its record, and any other row is priced from its recorded model by the same rule. If an
 installed component has no price, the metric is not established and the reason names it.
-The reliable rates divide by the delivery at `reliable_bw_level`. If nothing is delivered
-reliably at that level, they are infinite, and a claim on them has no value for the row.
+The reliable rates divide by the delivery at `reliable_bw_level`. If nothing is
+delivered reliably at that level, they are infinite, and a claim on them has no value
+for the row.
 
 `latency_stretch` reads computed placements. A question that replays recorded forwarding
 has no path costs, and the output that latency needs makes the solver refuse it, so put
@@ -225,11 +227,11 @@ of a time study, each with its weight. Every run must cover its whole window.
 a report.
 
 A report can ask the solver for more than its metrics need. Set `outputs` to a
-`StaticSelection`, for example `StaticSelection(edge_flows=True)`, or `time_outputs` to a
-[`TimeSelection`](time_runs.md) with delivery intervals, forwarding tables or link loads,
-before you call `readings(report)`. The outcome's `evidence` then has the additional
-data. If a report asks for link loads and a record has none because they exceeded the
-size limit, `measure` and `compare` refuse the record.
+`StaticSelection`, for example `StaticSelection(edge_flows=True)`, or `time_outputs` to
+a [`TimeSelection`](time_runs.md) with delivery intervals, forwarding tables or link
+loads, before you call `readings(report)`. The outcome's `evidence` then has the
+additional data. If a report asks for link loads and a record has none because they
+exceeded the size limit, `measure` and `compare` refuse the record.
 
 ## Pairing and results
 
@@ -253,13 +255,13 @@ If you passed the report to `run_jobs`, compare with `compare(batch.study, batch
 records must then have been run for exactly the readings and metric versions that the
 plan declares, and the result can draw a conclusion.
 
-If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with all
-rows of the plan, including refused ones. This comparison is descriptive. It computes the
-claims, but nothing shows that they were chosen before the run, so each has
+If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
+all rows of the plan, including refused ones. This comparison is descriptive. It
+computes the claims, but nothing shows that they were chosen before the run, so each has
 `post_hoc: True` and a tested claim has the conclusion `descriptive`. The records are
 checked against the jobs, but not against a receipt of their publication, so use this
-form only for records whose origin you trust. For records from someone else use a
-[study plan](study_plan.md) and a digest of it that you kept separately.
+form only for records whose origin you trust. For records from someone else use a [study
+plan](study_plan.md) and a digest of it that you kept separately.
 
 `check_row(job, result)` makes the check of one row on its own. It compares the row name
 and coordinates, the model, the selected questions, the settings and metric versions,
@@ -271,15 +273,15 @@ since the run, or a copy at another path, fails the check.
 For rows that a recipe builds, the report must say how much of the recipe the two rows
 of a pair share. With `shared_through=None` they share only the starting model and may
 differ from the first step on. With a step name, such as `shared_through="sizing"`, all
-steps up to and including that one must have the same names and results in both rows. The
-step must occur exactly once in each. Leave the field out if the rows are plain models. A
-generated row cannot be paired with a plain one.
+steps up to and including that one must have the same names and results in both rows.
+The step must occur exactly once in each. Leave the field out if the rows are plain
+models. A generated row cannot be paired with a plain one.
 
 In the [two-site experiment](../experiments/two_site/study.py) the first step gives the
 two WAN links a different capacity in each variant. The variants therefore share only
 their start, and requiring a common `wan` step would fail. One cut leaves 10 or 20 Gb/s
-of the 30 Gb/s offer. Run the example from the root of the repository, so that Python can
-import the experiment.
+of the 30 Gb/s offer. Run the example from the root of the repository, so that Python
+can import the experiment.
 
 ```python
 from pathlib import Path
@@ -305,8 +307,8 @@ if __name__ == "__main__":
         print(*(result["rows"][job.row]["delivered"]["value"]["amount"] for job in plan))
 ```
 
-It prints `10 20`, the healthy deliveries. Without a failure all traffic takes the direct
-link `wan1`, and when that link fails `wan2` carries as much.
+It prints `10 20`, the healthy deliveries. Without a failure all traffic takes the
+direct link `wan1`, and when that link fails `wan2` carries as much.
 
 If you build the models yourself before you submit the jobs, pass the ordered trace of
 steps in `build_steps` and the facts of the files that they read in `build_input_files`.
@@ -326,17 +328,17 @@ Recipes that use gravity or hose traffic need `netlab-topogen[geography]`. See t
 each pair, and the claims. A metric can be established in part. A time metric can then
 have its loss and not its stable start, and `reasons` explains each part that is `None`.
 
-`summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a comparison to
-the median of each metric by variant and the claims, and `summary_text` prints it as
-`netlab compare` does. An unbounded cost counts in a median as greater than every number,
-so the median of 10, 20 and unbounded is 20. Numbers that you compare, such as the
-medians in one line or an effect and its limits, get as many digits as it takes to show
-their order.
+`summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a comparison
+to the median of each metric by variant and the claims, and `summary_text` prints it as
+`netlab compare` does. An unbounded cost counts in a median as greater than every
+number, so the median of 10, 20 and unbounded is 20. Numbers that you compare, such as
+the medians in one line or an effect and its limits, get as many digits as it takes to
+show their order.
 
 If the report has a `placement`, the summary also shows what each variant offers and
-delivers with nothing failed. `BAC` and `BW@` of two variants answer one question only at
-one load, so the offers are compared pair by pair, and a line below the table names the
-pairs that differ or have no reading:
+delivers with nothing failed. `BAC` and `BW@` of two variants answer one question only
+at one load, so the offers are compared pair by pair, and a line below the table names
+the pairs that differ or have no reading:
 
 ```text
   median, 1 pair                       1.3     1.6     2.0
@@ -354,24 +356,26 @@ The same data is in `healthy_load` and `load_comparison` of the summary, and in
 A claim names a `variant`, one number of a metric and a `normalization`: `difference`
 from the baseline, `ratio` to it, or `log_ratio`, which tests the logarithms of positive
 ratios. Give the report a `significance` between 0 and 1, such as `0.05`, and name the
-Holm `family`, either as a list of all claims or as `per_metric`. A claim that should show
-that two variants are equivalent needs an `equivalence_margin`, since failing to show a
-difference is not enough. [Equipment and comparison](../metrics.md#equipment-and-comparison)
-describes the test and when it has no p-value. The `n` of a claim is the number of its
-pairs. If one of them has no usable value, the claim is not established, and the reason
-names the row.
+Holm `family`, either as a list of all claims or as `per_metric`. A claim that should
+show that two variants are equivalent needs an `equivalence_margin`, since failing to
+show a difference is not enough. [Equipment and
+comparison](../metrics.md#equipment-and-comparison) describes the test and when it has
+no p-value. The `n` of a claim is the number of its pairs. If one of them has no usable
+value, the claim is not established, and the reason names the row.
 
 All rows of a claim must use the same rate unit, even if the claim is about a share or a
 count. A claim on a time question also needs the same time unit and the same horizon. A
-2 Gb/s outage from 1 s to 5 s loses 4 Gb in a window of 3 s and 8 Gb in one of 5 s, which
-says nothing about the designs. A claim on rows that differ in this way is refused, and
-the error names the rows. Without a claim the pair shows both values and no difference.
+2 Gb/s outage from 1 s to 5 s loses 4 Gb in a window of 3 s and 8 Gb in one of 5 s,
+which says nothing about the designs. A claim on rows that differ in this way is
+refused, and the error names the rows. Without a claim the pair shows both values and no
+difference.
 
 ### What extra capacity buys
 
-A report with `max_scale` or `placement` also says what each variant adds to the baseline
-of its pair and what that costs. The numbers are in `added_capacity` of the result, in
-each pair of `comparison_view`, and by variant in `added_capacity` of the summary:
+A report with `max_scale` or `placement` also says what each variant adds to the
+baseline of its pair and what that costs. The numbers are in `added_capacity` of the
+result, in each pair of `comparison_view`, and by variant in `added_capacity` of the
+summary:
 
 | Field | Meaning |
 |---|---|
@@ -381,12 +385,13 @@ each pair of `comparison_view`, and by variant in `added_capacity` of the summar
 | `capex_per_added_limit`, `capex_per_added_mean_delivery` | `added_capex` divided by the gain. |
 | `reconnected_lines` | Earlier lines that now join another pair of devices between the same two places. Lines count by their devices and not by their names. |
 
-The mean delivery is not `BAC` times the healthy delivery. `BAC` caps each outcome at the
-healthy delivery, while a detour can deliver more than the healthy path.
+The mean delivery is not `BAC` times the healthy delivery. `BAC` caps each outcome at
+the healthy delivery, while a detour can deliver more than the healthy path.
 
 The mean delivery is read from the placement of the report if its scale is 1, and
-otherwise from the only placement at `scale: 1` with the same failure study. A study that
-places its traffic at the limit therefore needs a second question at the planned demand:
+otherwise from the only placement at `scale: 1` with the same failure study. A study
+that places its traffic at the limit therefore needs a second question at the planned
+demand:
 
 ```yaml
 questions:
@@ -409,33 +414,33 @@ Each field has the `status` `established` and a `value`, or another `status` and
 | `no answer` | One of the rows was refused or failed. |
 | `not established` | One of the values is missing. The reason names it: a price, a question or its answer. |
 
-Over several seeds, the price in the summary is the median of the prices of the pairs that
-have one, because the quotient of two medians would belong to no pair. The summary gives
-their `count`, the `planned` number and the pairs `excluded` by status. To compare two
-variants with each other, choose the pair on the [Study screen](../ui/README.md) or name
-another baseline.
+Over several seeds, the price in the summary is the median of the prices of the pairs
+that have one, because the quotient of two medians would belong to no pair. The summary
+gives their `count`, the `planned` number and the pairs `excluded` by status. To compare
+two variants with each other, choose the pair on the [Study screen](../ui/README.md) or
+name another baseline.
 
 #### When two rows have one failure law
 
-A price of the added mean delivery needs the same failures in both rows. A failure law is
-what can break and how often. What a failure takes down is part of the design, and that is
-what the comparison is about: which lines run through a conduit and where a device stands
-may differ. NetLab reads both models with their variables replaced and requires that these
-agree:
+A price of the added mean delivery needs the same failures in both rows. A failure law
+is what can break and how often. What a failure takes down is part of the design, and
+that is what the comparison is about: which lines run through a conduit and where a
+device stands may differ. NetLab reads both models with their variables replaced and
+requires that these agree:
 
 - the failure record, that is its modes in order with their weights, selections, counts,
   effects and `expand_groups`, and the sets that they name;
 - the addresses that each selection finds, for a link together with its two devices;
 - the values that `weight_by` reads for these elements;
 - the members of domains that fail together with each of these elements;
-- the physical elements of both models that fail with it: what it holds, the carriers that
-  end in it, the chains that have it as a segment, and a conduit once all its carriers
-  have failed. If a conduit loses only some of its carriers, all of them are compared,
-  since other failures can take the rest.
+- the physical elements of both models that fail with it: what it holds, the carriers
+  that end in it, the chains that have it as a segment, and a conduit once all its
+  carriers have failed. If a conduit loses only some of its carriers, all of them are
+  compared, since other failures can take the rest.
 
-The comparison does not recognize two ways of writing the same law. A record with its modes
-in another order, or with all weights doubled, counts as another law. The safest way is to
-use one failure record for all variants.
+The comparison does not recognize two ways of writing the same law. A record with its
+modes in another order, or with all weights doubled, counts as another law. The safest
+way is to use one failure record for all variants.
 
 Suppose a variant moves a line out of a conduit that is cut. The conduit still fails as
 before, the line survives, and the gain in delivery has a price. If the variant instead
@@ -444,6 +449,6 @@ carrier, so the failure itself has changed. The same is true of a cable that end
 another place when places can fail.
 
 If the two designs can lose different elements, the gain in delivery is still shown, but
-without a price, because the price would mix the added capacity with other failures. A law
-such as "any one link" therefore gives a price only between designs with the same links.
-The limit does not depend on failures and keeps its price.
+without a price, because the price would mix the added capacity with other failures. A
+law such as "any one link" therefore gives a price only between designs with the same
+links. The limit does not depend on failures and keeps its price.

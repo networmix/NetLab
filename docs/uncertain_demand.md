@@ -59,14 +59,14 @@ uncertain_demand-1 capacity=100
 If the demands have several values of `priority`, the shares are given for all demands
 together and for each value.
 
-The verdict answers another question than the shares. It is `violated` if any case breaks
-a limit, and the healthy network at the mean demand is one of the cases.
+The verdict answers another question than the shares. It is `violated` if any case
+breaks a limit, and the healthy network at the mean demand is one of the cases.
 
-With drawn demand there is no BW@X and no BAC. Both divide by the healthy delivery at the
-mean demand, so a draw that asks for less would look like a loss. For the same reason
-`cost_power` prices only the healthy delivery. If the draws change only the failures and
-not the demand, the output has the same lines, and each value of `priority` also has its
-own BW@90 and BAC.
+With drawn demand there is no BW@X and no BAC. Both divide by the healthy delivery at
+the mean demand, so a draw that asks for less would look like a loss. For the same
+reason `cost_power` prices only the healthy delivery. If the draws change only the
+failures and not the demand, the output has the same lines, and each value of `priority`
+also has its own BW@90 and BAC.
 
 ## Choose the reserve
 
@@ -84,21 +84,21 @@ allows up to 2.8%, so these draws do not show that it is enough. A link of 140 G
 enough, with at most 0.72%. More draws make the intervals narrower.
 
 The three rows have the same demand in each draw, so the difference between them comes
-from the capacity alone. If the draws differed, the comparison would say
-[in how many](studies.md#pairing-and-results). `sigma`, `mean`, `headroom`,
-`traffic_matrix` and the limits can be axes of a study in the same way as `capacity`.
+from the capacity alone. If the draws differed, the comparison would say [in how
+many](studies.md#pairing-and-results). `sigma`, `mean`, `headroom`, `traffic_matrix` and
+the limits can be axes of a study in the same way as `capacity`.
 
 ## Check it by hand
 
 This example is simple enough to compute. The link loses traffic when the demand exceeds
-100 Gb/s, which is 1.25 times the mean. The logarithm of a lognormal factor with mean 1 is
-normal with mean -sigma²/2 and standard deviation sigma. The factor therefore exceeds 1.25
-when a standard normal number exceeds
+100 Gb/s, which is 1.25 times the mean. The logarithm of a lognormal factor with mean 1
+is normal with mean -sigma²/2 and standard deviation sigma. The factor therefore exceeds
+1.25 when a standard normal number exceeds
 
 (ln 1.25 + 0.2²/2) / 0.2 = (0.2231 + 0.02) / 0.2 = 1.216,
 
-which has a probability of 11.2%. The 1000 draws gave 11.7%, and their interval, from 9.8%
-to 13.9%, contains the exact value.
+which has a probability of 11.2%. The 1000 draws gave 11.7%, and their interval, from
+9.8% to 13.9%, contains the exact value.
 
 The mean loss is the demand above 100 Gb/s. As a share of the mean demand it is
 Φ(-1.016) - 1.25 Φ(-1.216) = 0.1549 - 1.25 × 0.1120 = 1.5%, and the draws gave 1.4%.
