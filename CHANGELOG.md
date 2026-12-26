@@ -11,6 +11,10 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
+  to `model: random_hose` and rename the optional `hose` settings block to
+  `random_hose`. Each sample draws one symmetric matrix. The same seed and
+  settings give the same matrices as before.
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
   `netlab-model>=0.5.0,<0.6` and `netlab-topogen>=0.11.0,<0.12`. The `sim` extra
   requires `netlab-sim[model]>=0.4.0,<0.5`. `pip install -U netlab` without the
