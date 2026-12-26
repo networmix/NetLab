@@ -1934,6 +1934,10 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         rows[first:first] = _load_rows(summary["healthy_load"])
     header = "median" if partial else f"median, {count} pair{'' if count == 1 else 's'}"
     lines = _table([[header, *names], *rows])
+    if True in shares:
+        lines.append(
+            "  BAC and BW@: count the failures asked about, by weight, not time"
+        )
     compared = summary.get("load_comparison")
     if compared is not None and compared["status"] != "same_total":
         subject = "BAC and BW@: " if True in shares else ""

@@ -932,7 +932,8 @@ def test_a_comparison_shows_the_healthy_loads_and_where_they_differ(batch, studi
         "10 to 20  10 to 20  10 to 20",
     ]
     assert lines[2].startswith("  BAC ")
-    assert lines[4] == (
+    assert lines[4].endswith("count the failures asked about, by weight, not time")
+    assert lines[5] == (
         "  BAC and BW@: at different offered loads in 2 of 4 pairs: "
         "old 10 Gb/s, new 20 Gb/s at seed=1"
     )

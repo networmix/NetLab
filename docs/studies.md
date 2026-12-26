@@ -338,13 +338,15 @@ show their order.
 If the report has a `placement`, the summary also shows what each variant offers and
 delivers with nothing failed. `BAC` and `BW@` of two variants answer one question only
 at one load, so the offers are compared pair by pair, and a line below the table names
-the pairs that differ or have no reading:
+the pairs that differ or have no reading. The line above it recalls that both are
+[shares of events and not of time](../metrics.md#shares-of-events-and-shares-of-time):
 
 ```text
   median, 1 pair                       1.3     1.6     2.0
   healthy offered and delivered, Gb/s  441000  576000  702000
   BAC                                  0.9899  0.9845  0.9800
   BW@90                                0.9596  0.9448  0.9321
+  BAC and BW@: count the failures asked about, by weight, not time
   BAC and BW@: at different offered loads in 2 of 2 pairs: 1.3 441000 Gb/s, 1.6 576000 Gb/s at seed=12
 ```
 

@@ -148,9 +148,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
   segments are prepared in 2 s, before 69 s, and stay the same.
 - **`BW@90` and `BAC`** are now described as shares of the failures that a question asks
-  about and not of time. They also count the traffic of a failed site, which `max_loss`
-  excuses. See [bandwidth at an availability
-  level](metrics.md#bandwidth-at-an-availability-level).
+  about and not of time, also in a line below the table of `netlab compare`. They also
+  count the traffic of a failed site, which `max_loss` excuses. See [bandwidth at an
+  availability level](metrics.md#bandwidth-at-an-availability-level).
 - **Messages that name the option**: `run --loads` without a time question and `inspect`
   with `--case` or `--timeline` on a question of the other kind say which option to
   change. `--max-rows 0` is refused before the run.

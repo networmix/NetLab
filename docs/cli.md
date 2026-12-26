@@ -117,7 +117,7 @@ not have is left out or replaced by the reason.
 | `violated in 1 of 2 cases` | The verdict of NetLab-Model, for a question with a bound. |
 | `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` if it is less than the offer. If a question replays a table from a network with failures, only `worst` is shown. |
 | `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight, and the first one in a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
-| `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer but still lowers `BW@90` and `BAC` ([why](../metrics.md#loss-of-a-failed-site)). |
+| `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer but can lower `BW@90` and `BAC` ([why](../metrics.md#loss-of-a-failed-site)). |
 | `BW@90 0.700` | In 90% of the cases, by weight, at least this share of the healthy delivery arrives. It is 90% of the failures that the question asks about and [not of the time](../metrics.md#shares-of-events-and-shares-of-time). |
 | `BAC 0.700` | The [average share](../metrics.md#bandwidth-at-an-availability-level) over all cases, by weight. |
 | `traffic lost in 68.8% of draws` | For a study with draws, how often and how much they lose. See [what the lines say](uncertain_demand.md#what-the-lines-say). |
