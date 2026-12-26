@@ -82,8 +82,8 @@ cases. To judge excused traffic, write `max_excused`.
 
 ### Bandwidth at an availability level
 
-`BW@p` is the largest delivery that the network reaches or exceeds with a probability
-of at least p. For n equally likely results in ascending order it is the one at the
+`BW@p` is the largest delivery that the network reaches or exceeds in at least the share
+p of the events, by weight. For n equally likely results in ascending order it is the one at the
 zero-based position `n - ceil(n*p)`. For ten results of 0 to 9 Gb/s and p = 90% that
 is position 1, or 1 Gb/s. NetLab reports it as a share of the healthy delivery, so
 with 9 Gb/s healthy `bw_at(0.9)` returns 1/9. The number of draws limits the levels
@@ -257,7 +257,8 @@ The study metric `cost_power` relates the CAPEX and the operating power in watts
 design to what it delivers. `cost_per_healthy_delivery` and
 `power_per_healthy_delivery` divide by the healthy delivery.
 `cost_per_reliable_delivery` and `power_per_reliable_delivery` divide by the healthy
-delivery times the BW share at the report's `reliable_bw_level`. A CAPEX of 1,000, a
+delivery times the BW share at the report's `reliable_bw_level`, a [share of events and
+not of time](#shares-of-events-and-shares-of-time). A CAPEX of 1,000, a
 healthy delivery of 100 Gb/s and a share of 0.8 give 10 per Gb/s of healthy delivery
 and 12.5 per Gb/s of reliable delivery. The reading records the rate unit and the
 level.
