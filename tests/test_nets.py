@@ -784,10 +784,12 @@ time.sleep(30)
 """
 A_CHILD_THAT_STAYS = """
 import subprocess, sys, time
-held = "x = bytearray(80 << 20); import time; print(1, flush=True); time.sleep(30)"
-child = subprocess.Popen([sys.executable, "-c", held], stdout=subprocess.PIPE)
-child.stdout.readline()
+held = "import sys, time; sys.stdin.read(1); x = bytearray(80 << 20); time.sleep(30)"
+child = subprocess.Popen([sys.executable, "-c", held], stdin=subprocess.PIPE)
 print(child.pid, file=open(sys.argv[1], "w"), flush=True)
+# The worker is stopped as soon as the child holds its memory, so its pid is written first.
+child.stdin.write(b"1")
+child.stdin.flush()
 time.sleep(30)
 """
 
