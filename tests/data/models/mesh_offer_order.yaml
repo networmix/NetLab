@@ -1,0 +1,26 @@
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}, D: {}}
+  links:
+    A-B: {ends: [A, B], metric: 2, capacity: 100, delay: 1}
+    B-D: {ends: [B, D], metric: 2, capacity: 25, delay: 1}
+    A-C: {ends: [A, C], metric: 3, capacity: 100, delay: 1}
+    C-D: {ends: [C, D], metric: 3, capacity: 100, delay: 1}
+rules:
+  - {nodes: '**', set: {detection_time: 20, fib_update_time: 50, local_repair: true, switchover: false}}
+domains:
+  wan:
+    nodes: '**'
+    spf_delay: 10
+    controller_delay: 1000
+    forwarding: {routing: shortest_paths, admission: none}
+    meshes:
+      bulk: {demands: bulk, count: 1, routing: centralized_te, admission: none}
+      gold: {demands: gold, count: 2, routing: centralized_te, admission: none}
+demands:
+  bulk: {source: A, destination: D, rate: 10, priority: 1}
+  gold: {source: A, destination: D, rate: 40, priority: 0}
+failures:
+  cut: {links: B-D, effect: down}
+questions:
+  timed: {type: loss_over_time, demands: '**', failures: cut, horizon: 60000}
