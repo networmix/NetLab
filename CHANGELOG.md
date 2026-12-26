@@ -141,6 +141,19 @@ edits, each run is saved to a new directory, and time questions with
 - **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
   left out the loads of a `max_scale` question. They are now those at the largest scale
   found.
+- **LSP meshes over BGP**: a placement or maximum scale whose demands all belong to meshes
+  was answered in a domain with `routing: bgp`, with LSPs across all AS numbers, and
+  could show loss where there is none. It is now refused. Ask a `loss_over_time`
+  question.
+- **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
+  segments are prepared in 2 s, before 69 s, and stay the same.
+- **`BW@90` and `BAC`** are now described as shares of the failures that a question asks
+  about and not of time. They also count the traffic of a failed site, which `max_loss`
+  excuses. See [bandwidth at an availability
+  level](metrics.md#bandwidth-at-an-availability-level).
+- **Messages that name the option**: `run --loads` without a time question and `inspect`
+  with `--case` or `--timeline` on a question of the other kind say which option to
+  change. `--max-rows 0` is refused before the run.
 - **Healthy network in a study**: if a failure set could cut something that no link
   uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.

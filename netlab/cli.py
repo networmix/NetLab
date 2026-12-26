@@ -788,6 +788,17 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
         raise ValueError(
             f"{args.source}: no recorded question {args.question!r}"
         ) from None
+    timed = outcome.type == "loss_over_time"
+    if args.case is not None and timed:
+        raise ValueError(
+            f"{outcome.name!r} is a loss_over_time question and has runs, not cases. "
+            "Use --timeline in place of --case"
+        )
+    if args.timeline is not None and not timed:
+        raise ValueError(
+            f"--timeline shows a run of a loss_over_time question, and {outcome.name!r} "
+            f"is a {outcome.type} question. Use --case"
+        )
     summary["questions"] = [
         item for item in summary["questions"] if item["name"] == outcome.name
     ]
@@ -1172,6 +1183,9 @@ def main(argv: list[str] | None = None) -> None:
         deadline = getattr(args, "deadline", None)
         if deadline is not None and (not math.isfinite(deadline) or deadline <= 0):
             args.parser.error("--deadline requires a finite positive number")
+        max_rows = getattr(args, "max_rows", None)
+        if max_rows is not None and max_rows < 1:
+            args.parser.error("--max-rows requires a positive integer")
         try:
             if args.verbose:
                 set_global_log_level(logging.DEBUG)

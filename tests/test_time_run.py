@@ -348,6 +348,8 @@ def test_time_outputs_are_not_silently_ignored(two_nodes, sim, tmp_path):
     )
     assert refusal.status == "refused" and not refusal
     assert refusal.issues[0]["rule"] == "unused-time-outputs"
+    for name in ("loss_over_time", "--loads", "time_outputs"):
+        assert name in refusal.issues[0]["message"]
     with pytest.raises(ValueError, match=r"time_outputs: expected TimeSelection"):
         run(nm.build_model(two_nodes), time_outputs={"delivery": True})
     with pytest.raises(ValueError, match="expected TimeSelection"):

@@ -1218,6 +1218,24 @@ def test_build_preflights_output_aliases_to_inputs(
     assert output.read_bytes() == original
 
 
+def test_inspect_names_the_option_that_fits_the_question(tmp_path, capsys):
+    document = yaml.safe_load(Path("tests/data/models/timed_loads.yaml").read_text())
+    document["questions"]["flow"] = {"type": "placement", "demands": "**"}
+    source, record = tmp_path / "both.yaml", tmp_path / "both.run.json"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    main(["run", str(source), "--output-dir", str(tmp_path)])
+    capsys.readouterr()
+    for question, option, advice in (
+        ("timed", ["--case", "0"], "Use --timeline"),
+        ("flow", ["--timeline", "0", "0"], "Use --case"),
+    ):
+        with pytest.raises(SystemExit) as rejected:
+            main(["inspect", str(record), "--question", question, *option])
+        assert rejected.value.code == 2
+        message = capsys.readouterr().err
+        assert "loss_over_time question" in message and advice in message
+
+
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
@@ -1228,6 +1246,7 @@ def test_build_preflights_output_aliases_to_inputs(
         (["--deadline", "inf"], "--deadline requires a finite positive number"),
         (["--deadline", "nan"], "--deadline requires a finite positive number"),
         (["--deadline", "long"], "invalid float value"),
+        (["--max-rows", "0"], "--max-rows requires a positive integer"),
         (["--seeds", "3"], "--seeds requires a single model file"),
     ],
 )

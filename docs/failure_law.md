@@ -68,7 +68,9 @@ refused.
 
 The common total is the largest total weight among the designs. Every policy ends
 with a mode without failures that makes up the difference to it, even when that is
-zero.
+zero. This mode only makes the designs comparable. It does not stand for the time
+without failures, so `BW@` and `BAC` of such a policy are [shares of events and not of
+time](../metrics.md#shares-of-events-and-shares-of-time).
 
 ## Rates
 

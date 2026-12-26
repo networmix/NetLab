@@ -51,10 +51,34 @@ An event in which nothing arrives counts as zero. The curve has no value if no c
 has a weight, if the healthy network delivers nothing, or if a weighted case has no
 answer.
 
-The shares are shares of events and not of time. A sample of failures alone cannot
-show that a network is up for several nines of the year. See
-[failure laws](docs/failure_law.md) for how the events of several designs are put on
-one scale.
+#### Shares of events and shares of time
+
+The shares count the events that the question asks about, by weight. They are not
+shares of time. With `failures` that cut one cable in every case, BW@99 is what the
+network keeps in 99% of the cuts, and how rarely a cable is cut has no influence on it.
+Such a question cannot show that a network is up for several nines of the year.
+[Failure laws](docs/failure_law.md) put the events of several designs on one scale, but
+that scale is not the year either.
+
+If the share of time is what you need, let the cases be states of the network at a
+random moment. In NetLab-Model, a failure set with `probability: steady_state` takes
+the chance of each element to be in repair from its [failure and repair
+times](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#failure-rates-and-availability).
+If it has all the failures of the question, BW@99 is the share of the healthy delivery
+that the network keeps during 99% of the time in the long run, as far as the times are
+right and the elements fail independently. The traffic lost while routing reacts to a
+failure is not in it. Drawn cases give an estimate.
+
+#### Loss of a failed site
+
+The curve and the verdict of a question read a failed site differently. If a site that
+sends or receives traffic is itself down, `max_loss` [excuses](#verdicts-in-a-model-study)
+this traffic, because no network could deliver it. The curve compares with the healthy
+network and counts it as missing. Suppose a site sends 50 Gb/s to each of two others and
+one of these fails. Then `max_loss: 0` holds and no case loses traffic, but the case
+keeps only half of the healthy delivery, so BW@90 and BAC are 0.5. A low BW with a held
+verdict thus does not say that links or routes are missing: look at `excused` in the
+cases. To judge excused traffic, write `max_excused`.
 
 ### Bandwidth at an availability level
 
@@ -134,7 +158,8 @@ breaks the limit. The verdict judges the healthy network and every case with a
 positive probability or number of draws. A limit on loss counts the traffic offered
 and not delivered. Traffic is excused only if all sources or all destinations of its
 flow are down. A site that a link failure cuts off is still up, so the traffic to it
-counts as lost.
+counts as lost. BW and BAC excuse nothing and [count the traffic of a failed
+site](#loss-of-a-failed-site) as missing.
 
 The functions below read one published `Run`, from `run_jobs` or `read_run`. They
 return `None` if the row did not complete or the question has no answer, for example

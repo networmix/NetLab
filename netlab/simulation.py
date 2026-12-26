@@ -314,7 +314,9 @@ def _run_questions(
                 (
                     Refusal(
                         "unused-time-outputs",
-                        "time_outputs requires a selected time question",
+                        "Delivery and loads over time come only from a loss_over_time "
+                        "question, and none is selected. Select one, or leave out --loads "
+                        "(time_outputs in Python and in a study file)",
                     ),
                 )
             )

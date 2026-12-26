@@ -127,11 +127,11 @@ Each question has a line with its answer. Both questions check two cases: case 0
 is the healthy network, and in case 1 the failure has happened. `held in 2 of 2
 cases` means that all 80 Gb/s reached DC2 in both. In the shared and the
 upgraded design the duct cut leaves nothing, so `duct-cut` is violated, with
-case 1 as the worst. `BW@90` is the share of the healthy delivery that is
-available with a probability of 90%, and `BAC` is the weighted
+case 1 as the worst. `BW@90` is the share of the healthy delivery that arrives
+in at least 90% of the cases, by weight, and `BAC` is the weighted
 [average share](https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md#capacity-and-delivered-bandwidth)
 over the cases. These questions treat the failure as certain, so both numbers
-describe case 1 alone. A violated bound is an answer like any other, and the
+describe case 1 alone and do not say how much of the time the network is up. A violated bound is an answer like any other, and the
 command still exits with code 0.
 
 The last line of each block names the run record, a file with the model, its
