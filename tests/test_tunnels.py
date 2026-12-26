@@ -66,6 +66,29 @@ def test_what_each_class_loses(failure, volumes):
     assert timed.status == "converged"
 
 
+@pytest.mark.parametrize("reverse_offers", [False, True])
+def test_reordering_controller_offers_keeps_the_loss_per_mesh(
+    monkeypatch, reverse_offers
+):
+    from ngraph import frontend
+
+    place = frontend.place_tunnels
+
+    def controller(request, topology, offers):
+        assert tuple(offer.mesh for offer in offers) == ("gold", "bulk")
+        return place(request, topology, offers[::-1] if reverse_offers else offers)
+
+    monkeypatch.setattr(frontend, "place_tunnels", controller)
+    document = yaml.safe_load((MODELS / "mesh_offer_order.yaml").read_text())
+    _, timed = answer(nm.build_model(document))
+    assert timed.status == "converged"
+    # Half of gold uses B-D until the controller's new tunnels take effect.
+    assert {name: loss.amount for name, loss in timed.lost_by_demand.items()} == {
+        "gold": 20 * 31050,
+        "bulk": 0,
+    }
+
+
 @pytest.mark.parametrize(
     ("written", "read", "text"),
     [
