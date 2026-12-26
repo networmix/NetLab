@@ -257,6 +257,10 @@ def _expand(
     for i, entry in enumerate(recipe):
         ((name, params),) = entry.items()
         path = ("recipe", Index(i), name)
+        if steps[name] is add:
+            # Inline sections reach the model grammar before the step runs.
+            with _section_places(doc, path, sources):
+                add.check_options(name, params)
         if steps[name] is add and "file" not in params:
             for key, value in _variables(
                 doc, (*path, "vars"), params.get("vars", {})
