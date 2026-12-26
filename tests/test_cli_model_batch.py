@@ -715,8 +715,21 @@ def test_bad_recipe_fields_have_file_locations(tmp_path):
     folder = _recipes(tmp_path)
     (folder / "unknown.yml").write_text(INLINE_RECIPE + "extra: 3\n")
     (folder / "start.yml").write_text("typos: 9\n" + INLINE_RECIPE)
+    (folder / "inline.yml").write_text("recipe:\n  - add: {netwrok: {}}\n")
     run = _cli(tmp_path, "build", "recipes", "--output-dir", "out")
     assert run.returncode == 1, run.stderr
+    (issue,) = _read(tmp_path / "out/inline.run.json")["issues"]
+    assert issue["rule"] == "unknown-key"
+    assert issue["message"].startswith("unknown option 'netwrok'. Step 'add' accepts ")
+    assert "network" in issue["message"]
+    assert issue["places"] == [
+        {
+            "source": "recipes/inline.yml",
+            "line": 2,
+            "column": 20,
+            "key_path": ["recipe", {"position": 0}, "add", "netwrok"],
+        }
+    ]
     for row, field, line in (("unknown", "extra", 3), ("start", "typos", 1)):
         record = _read(tmp_path / "out" / f"{row}.run.json")
         assert record["status"] == "refused"
@@ -753,13 +766,13 @@ def test_bad_recipe_entries_are_located_refusals(tmp_path):
             "- geography: {file: metro.map, extra: 1}\n- geography: {file: metro.map}",
             0,
             "geography",
-            "unexpected keyword argument 'extra'",
+            "unknown option 'extra'. Step 'geography' accepts file.",
         ),
         "extra": (
             "- geography: {file: metro.map}\n- geography: {file: metro.map, extra: 1}",
             1,
             "geography",
-            "unexpected keyword argument 'extra'",
+            "unknown option 'extra'. Step 'geography' accepts file.",
         ),
         "wrong_type": ("- geography: {file: 3}", 0, "geography", "requires a path"),
         "prerequisite": (

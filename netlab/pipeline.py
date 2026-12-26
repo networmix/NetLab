@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -369,6 +370,7 @@ def _build_document(
     returned = 0
 
     def track(name: str, function: Callable) -> Callable:
+        @wraps(function)
         def execute(model: Model, /, **parameters) -> Model:
             nonlocal places, previous, returned
             started = perf_counter()
