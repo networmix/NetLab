@@ -818,7 +818,7 @@ def test_toy_pairs_shared_sizing(tmp_path):
             [
                 {
                     "traffic": {
-                        "model": "hose",
+                        "model": "random_hose",
                         "seed": seed,
                         # 1 MW per DC at 600 Gb/s per MW.
                         "dc_power": {"A/dc": 1_000_000, "B/dc": 1_000_000},
