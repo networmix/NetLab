@@ -621,4 +621,4 @@ def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
             )
     request = ask(build_model(document), proposal.question)
     controller = _make_controller(request) if request.controller is not None else None
-    check_request(request, controller=controller)
+    check_request(request, controller=controller, repeatable_controller=True)

@@ -66,6 +66,32 @@ def test_what_each_class_loses(failure, volumes):
     assert timed.status == "converged"
 
 
+def test_the_healthy_tunnels_are_placed_once_for_all_failures(monkeypatch):
+    from ngraph import frontend
+
+    place, healthy = frontend.place_tunnels, []
+
+    def controller(request, topology, offers):
+        healthy.append(len(topology) == 2 * len(request.network.link_rows))
+        return place(request, topology, offers)
+
+    def runs(*failures):
+        document = yaml.safe_load((MODELS / "mesh_offer_order.yaml").read_text())
+        (question,) = document["questions"].values()
+        document["failures"] = {name: {"links": name} for name in failures}
+        question["failures"] = list(failures)
+        result = run(nm.build_model(document), workers=1)
+        (timed,) = result.values()
+        assert timed.status == "answered", timed.issues
+        return [study.runs[-1].lost_by_demand for study in timed.time_studies]
+
+    monkeypatch.setattr(frontend, "place_tunnels", controller)
+    names = ["A-B", "B-D", "A-C", "C-D"]
+    together = runs(*names)
+    assert healthy.count(True) == 1
+    assert together == [lost for name in names for lost in runs(name)]
+
+
 @pytest.mark.parametrize("reverse_offers", [False, True])
 def test_reordering_controller_offers_keeps_the_loss_per_mesh(
     monkeypatch, reverse_offers

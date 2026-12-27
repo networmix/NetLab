@@ -142,7 +142,11 @@ def _make_gate(
 def _make_controller(
     request: Request,
 ) -> Callable[[ControllerRequest], Sequence[Tunnel]]:
-    """Place the tunnels of a time question's meshes with NetGraph."""
+    """Place the tunnels of a time question's meshes with NetGraph.
+
+    The answer depends only on the topology and the offers of the call, as
+    `repeatable_controller` declares to NetLab-Sim.
+    """
     from ngraph.frontend import place_tunnels
 
     def controller(call: ControllerRequest) -> Sequence[Tunnel]:
@@ -361,6 +365,7 @@ def _run_questions(
                             workers=workers,
                         ),
                         controller=_make_controller(request),
+                        repeatable_controller=True,
                     )
                 except (Refused, MissingInput):
                     raise
