@@ -16,8 +16,15 @@ import { createTimeline } from "./timeline.js";
 
 const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads"];
 
-/** One level up: from a node or a link to all of them, and from the case to the results. */
+const isWord = at => at === "before" || at === "after";
+/** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
+const runOf = state => {
+  const at = isWord(state.at) ? state.event : state.at, run = without(state, "case", ...own);
+  return { page: "run", state: at ? { ...run, at } : run };
+};
+/** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
 export const up = state => state.node || state.link ? { page: "case", state: without(state, "node", "link") }
+  : state.run !== undefined && state.at ? runOf(state)
   : { page: "results", state: without(state, "case", "run", ...own) };
 
 const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
@@ -37,7 +44,7 @@ export function mount(host, app) {
   }
 
   // Times ------------------------------------------------------------------------------------------------------------
-  const instants = () => known.failure.time?.instants ?? [], isWord = at => at === "before" || at === "after";
+  const instants = () => known.failure.time?.instants ?? [];
   const several = () => Boolean(known.failure?.time?.part);
   /** The event of a run with several, for the times that are words. */
   const event = () => known.failure.time?.part ? known.failure.time.instants[0].exact : null;
@@ -86,11 +93,11 @@ export function mount(host, app) {
     const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), tab: app.state.tab, layer: app.state.layer }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const title = element("h1", {}, several() ? eventsOf(known.failure.time, known.failure.units.time) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    return [upLink(app, results(), several() ? text.run : text.back), mark, element("div", { class: "head" }, title,
+    return [upLink(app, results(), results().page === "run" ? text.run : text.back), mark, element("div", { class: "head" }, title,
       rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
   }
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => several() ? { page: "run", state: { record: app.state.record, question: known.failure.question, study: known.failure.study || null, run: known.failure.run } } : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+  const results = () => several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest } = row;
@@ -188,7 +195,7 @@ export function mount(host, app) {
     clearTimeout(waiting);
     if (!record || !question || Number.isNaN(Object.values(one)[0])) {
       clear();
-      host.replaceChildren(upLink(app, up(without(state, "node", "link")), text.back), element("p", { class: "empty" }, text.none));
+      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.back), element("p", { class: "empty" }, text.none));
       if (record) await visit(openRecord(app, host, record, visit));
       return;
     }
