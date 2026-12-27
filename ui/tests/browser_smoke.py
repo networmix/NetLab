@@ -1425,7 +1425,9 @@ def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
 def open_study_view(page: Page, name: str) -> None:
     study = page.locator(".page.study:not([hidden])")
     view = link(study.locator(".study-detail-links"), name)
-    if not view.is_visible():
+    if not view.is_visible() and "all" not in parse_qs(
+        urlsplit(page.url).fragment.partition("?")[2]
+    ).get("metrics", ()):
         overview = link(study.locator(".study-navigation"), "Overview")
         if overview.get_attribute("aria-current") != "true":
             overview.click()
