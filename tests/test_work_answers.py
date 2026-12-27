@@ -219,14 +219,14 @@ def test_the_median_of_a_time_is_not_rounded_to_the_deadline():
         return {"metric": "maintenance.mean_end", "label": "l, s", "variants": cells}
 
     late = item(Fraction(1350001, 5), 183600)
-    _write_times(late)
+    _write_times(late, "mean end of the work")
     assert [cell["text"] for cell in late["variants"]] == ["3 d 3 h 0.2 s", "2 d 3 h"]
     assert late["label"] == "mean end of the work"
     short = item(Fraction(1002, 10) + Fraction(1, 100))
-    _write_times(short)
+    _write_times(short, "mean end of the work")
     assert short["variants"][0]["text"] == "100.21 s"
     whole = item(40)
-    _write_times(whole)
+    _write_times(whole, "mean end of the work")
     assert (whole["variants"][0]["text"], whole["label"]) == ("40", "l, s")
 
 
