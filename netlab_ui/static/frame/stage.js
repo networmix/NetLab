@@ -5,6 +5,7 @@ import { createVisit } from "./visit.js";
 /** `changed()` is called whenever something below has another value. */
 export function createStage(request, changed) {
   let shown = null, wanted = null, visit = createVisit(request), opening = false, usable = false, place = new AbortController();
+  const end = () => { visit.end(); place.abort(); };
 
   return {
     /** The target that the page shows: { page, state, address }, or null before the first. */
@@ -19,10 +20,11 @@ export function createStage(request, changed) {
     get opening() { return opening; },
     /** Whether the actions of the page are about what it shows. */
     get usable() { return usable; },
+    /** Ends the page's requests while leaving the page on the screen. */
+    end,
     /** A project switch ends both the shown file and the one that was being read. */
     clear() {
-      visit.end();
-      place.abort();
+      end();
       shown = wanted = null;
       usable = opening = false;
     },

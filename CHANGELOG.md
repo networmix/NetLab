@@ -134,7 +134,8 @@ and with `random_failures` over time.
 - **Opening an example**. Run notices and their actions follow the open project.
   The new example reports its own results, and the workspace explains when an
   active run needs to finish before another project can open. When a different
-  tab opens a project, the workspace asks before discarding unsaved changes.
+  tab opens a project, you can discard your unsaved changes or keep editing the text
+  as a new model in that project.
 - **New pages**: **Model** takes the place of the text editor with its preview, **Run** in
   the header that of the batch panel, and **Results** opens a record or a plan. Study, Case
   and Tables have been rebuilt, and Run is a new page for one run over time. The

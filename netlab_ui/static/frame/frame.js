@@ -133,6 +133,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Shows what the address says. With `back` it is the file before, after another one could not be read. */
   async function follow({ again = false, discard = false, back = false } = {}) {
+    if (switching) return;
     const said = readAddress(location.hash);
     followed = location.hash;
     if (!said || !known.has(said.page)) {
@@ -151,7 +152,7 @@ export async function openFrame(root, { transport, files, pages }) {
       return;
     }
     hideTip();
-    const covers = again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
+    const covers = stage.place.aborted || again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
     const target = { page: next.id, state: said.state, address: location.hash, covers };
     // A dialog is about the page and the file that it was opened on.
     if (covers) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
@@ -240,7 +241,7 @@ export async function openFrame(root, { transport, files, pages }) {
       element("div", { class: "actions" }, ...actions.map(one => action(usable ? one : { ...one, disabled: true }))), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page))))));
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading ? text.loading : kept), ...jobs.running ? progress() : []));
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading || switching ? text.loading : kept), ...jobs.running ? progress() : []));
     document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
 
@@ -336,6 +337,7 @@ export async function openFrame(root, { transport, files, pages }) {
     if (switching) return;
     switching = true;
     notice.inert = host.inert = true;
+    stage.end();
     refresh();
     let project, problem;
     try {
@@ -349,10 +351,14 @@ export async function openFrame(root, { transport, files, pages }) {
       refresh();
     }
     if (project) return openProject(project);
+    follow();
     if (problem.code !== "running") throw problem;
     if (!jobs.running) {
       const { job } = await files.checkProject({ request });
-      if (active(job) && job.id !== jobs.id) jobs.replace(job);
+      if (active(job) && job.id !== jobs.id) {
+        here = next = null;
+        jobs.replace(job);
+      }
     }
     if (jobs.running) {
       say(problem.message);
@@ -360,12 +366,13 @@ export async function openFrame(root, { transport, files, pages }) {
     }
   }
 
-  /** Both this tab and another tab can open a different project. No state of the old one goes with it. */
-  function openProject(project) {
+  /** Opens a project's files and run. A retained draft opens as a new model. */
+  function openProject(project, carried = null) {
     closeFiles?.();
     files.replace(project);
     const first = project.launch_file ?? project.files.find(one => one.kind === "model" || one.kind === "recipe");
-    const target = first ? fileAddress(first.kind, project.launch_file ? first.name : files.pathOf(first)) : { page: "model", state: {} };
+    const target = carried !== null ? { page: "model", state: { left: "yaml" } }
+      : first ? fileAddress(first.kind, project.launch_file ? first.name : files.pathOf(first)) : { page: "model", state: {} };
     stage.clear();
     for (const node of host.children) node.hidden = true;
     recordProblem.replaceChildren();
@@ -375,7 +382,7 @@ export async function openFrame(root, { transport, files, pages }) {
     here = next = null;
     settleEnds();
     jobs.replace(project.job);
-    draft.start();
+    draft.start(carried ?? "", { unsaved: carried !== null });
     return go(target.page, target.state, { replace: true, again: true });
   }
 
@@ -384,16 +391,21 @@ export async function openFrame(root, { transport, files, pages }) {
     if (switching) return;
     closeFiles?.();
     otherProject = project;
-    if (!projectPrompt?.open) projectPrompt = leaving(() => openProject(otherProject), text.file.changedElsewhere);
+    if (!projectPrompt?.open) projectPrompt = leaving(() => openProject(otherProject), {
+      explanation: text.file.changedElsewhere,
+      keep: () => openProject(otherProject, draft.text),
+    });
   });
 
   /** Goes on at once, or asks first when that would lose changes of the draft. */
-  function leaving(run, explanation = null) {
+  function leaving(run, { explanation = null, keep = null } = {}) {
     if (!draft.changed) { run(); return; }
+    const stay = () => { sheet.close(); keep?.(); };
     const buttons = element("div", { class: "buttons" },
-      button(text.leave.stay, () => sheet.close(), { class: "primary" }),
+      button(text.leave.stay, stay, { class: "primary" }),
       button(text.leave.go, () => { sheet.close(); run(); }));
     const sheet = dialog(text.leave.title, explanation ? element("div", {}, element("p", {}, explanation), buttons) : buttons);
+    if (keep) sheet.addEventListener("cancel", event => { event.preventDefault(); stay(); });
     return sheet;
   }
 
