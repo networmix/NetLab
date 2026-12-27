@@ -125,9 +125,11 @@ in route `i`. The entry for the route itself is empty.
 
 For JSON, `netlab.views.cable_routes_view(model, source=..., destination=...)`
 returns the same paths in `routes`, with `exact`, `approx` and `unit` for each
-known length. `straight_length` gives the great-circle length in the model's unit
-when both places have coordinates. The local workspace accepts the same endpoints and the draft's
-source revision, text, inputs and optional row at `POST /api/v1/preview/routes`.
+known length. `straight_length` gives a great-circle length in the model's unit
+when both places have a point on the map. The suggestion has four significant
+digits. It is `None` when a place has no single point. The local workspace accepts
+the same endpoints and the draft's source revision, text, inputs and optional row
+at `POST /api/v1/preview/routes`.
 
 `topology(model, case=case)` shows how a case affects the physical network. For the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line), take the
@@ -138,7 +140,11 @@ cut with `cut = read_run("records/shared.run.json")["duct-cut"].cases[1]` and ca
 over the duct, in the order of the model. The ID of a wire has the address of the link
 and both of its ends, so parallel wires are distinct. The method describes the structure
 and not the failure. `wires_partly_over("duct")` selects those with circuits
-that bypass the duct. What the cut did and why is in `effects` and `cut.causes`.
+that bypass the duct. `carried_capacity("duct")` sums the symmetric rated capacities
+of the wires carried entirely by the duct, counting each wire once. It returns
+`None` if there are no wires, a route uses another carrier as well, or the two
+directions have different capacities. What the cut did and why is in `effects`
+and `cut.causes`.
 
 Rates are in the readings of the case, by demand or by direction of a link. The load of
 a link is the total of all traffic on it, and the route of a single demand cannot be
@@ -1387,7 +1393,10 @@ gives the definition separately and counts the other visible kinds of objects th
 read the same definition in the model. A wire direction gives its rated capacity
 and propagation delay. The status `stated` identifies a value written on the
 wire, `default` a value obtained through a model rule, and `unknown` a missing
-reading. A node's geographic position gives its origin when known.
+reading. A node's geographic position gives its origin when known. A physical
+place's `map_point` is the pair of coordinates used to draw it. A place with
+its own coordinates uses those. A place without coordinates uses the first of
+its members when they are all within one kilometre of that point.
 Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
 view reports how many members of each domain are outside the view.
 `short_elements(model)` lists the physical elements whose length is less than the

@@ -9,7 +9,7 @@ from heapq import heappop, heappush
 from itertools import count
 from typing import TYPE_CHECKING
 
-from ._geography import distance_km
+from ._geography import Point, distance_km
 from ._view_attributes import Attributes, Location
 from .results import Quantity
 from .topology import Topology, topology
@@ -137,19 +137,24 @@ def route_reading(
 ) -> tuple[tuple[CableRoute, ...], Quantity | None]:
     base = topology(model)
     unit = model.units.effective_length
-    places = Attributes(base).places
-    routes = _routes(base, source, destination, unit, 4, places)
-    length = _straight_length(places, source, destination, unit)
-    return routes, None if length is None else Quantity(length, unit)
+    attributes = Attributes(base)
+    routes = _routes(base, source, destination, unit, 4, attributes.places)
+    points = attributes.map_points(base)
+    length = _straight_length(points.get(source), points.get(destination), unit)
+    suggested = (
+        None
+        if length is None
+        else Quantity(Fraction(format(float(length), ".4g")), unit)
+    )
+    return routes, suggested
 
 
 def _straight_length(
-    places: Mapping[str, Location | None], source: str, destination: str, unit: str
+    first: Point | None, last: Point | None, unit: str
 ) -> Fraction | None:
-    first, last = places.get(source), places.get(destination)
     if first is None or last is None:
         return None
-    km = distance_km((first[0], first[1]), (last[0], last[1]))
+    km = distance_km(first, last)
     return Fraction(str(km)) * (1000 if unit == "m" else 1)
 
 
@@ -178,7 +183,12 @@ def _routes(
         else:
             if locations is None:
                 locations = Attributes(base).places
-            length = _straight_length(locations, a, b, unit)
+            first, last = locations.get(a), locations.get(b)
+            length = _straight_length(
+                None if first is None else (first[0], first[1]),
+                None if last is None else (last[0], last[1]),
+                unit,
+            )
             cost = (1, 0, Fraction()) if length is None else (0, 1, length)
         graph[a].append((b, cable.address, cost))
         graph[b].append((a, cable.address, cost))

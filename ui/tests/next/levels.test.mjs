@@ -10,7 +10,7 @@ const names = found => found.items.map(item => item.name);
 
 test("places outside, nodes inside, and links that leave stand at the edge", () => {
   const index = indexModel(view([node("MIT", "Boston"), node("BBN", "Boston"), node("RAND", "LA")], [link("MIT", "BBN"), link("BBN", "RAND")],
-    [{ id: "Boston", lat: 42, lon: -71 }, { id: "LA", lat: 34, lon: -118 }, { id: "Empty", lat: 0, lon: 0 }]));
+    [{ id: "Boston", lat: 42, lon: -71, mapPoint: [42, -71] }, { id: "LA", lat: 34, lon: -118, mapPoint: [34, -118] }, { id: "Empty", lat: 0, lon: 0, mapPoint: [0, 0] }]));
   const top = level(index, []);
   assert.deepEqual(names(top), ["Boston", "Empty", "LA"]);
   assert.equal(top.bundles.length, 1);
