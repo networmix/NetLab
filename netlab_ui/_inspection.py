@@ -551,6 +551,11 @@ def _render(operation: str, values: tuple) -> dict:
         return _check_over_time(*values)
     if operation == "build":
         return _build(*values)
+    if operation == "draft_variants":
+        from netlab.views import study_variant_rows_view
+
+        text, job, _, _ = values
+        return study_variant_rows_view(text, name=str(job.model))
     if operation == "study_metrics":
         return _study_metrics(*values)
     if operation == "check_file":

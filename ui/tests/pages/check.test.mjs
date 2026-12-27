@@ -258,6 +258,35 @@ for (const code of ["busy", "cancelled"]) {
   });
 }
 
+test("the roster is available during the first drawing and choosing a variant stops that drawing", async () => {
+  const { question } = page(undefined, { row: 1, files: [], chosen: { libraries: [], results: [] } });
+  const roster = [{ name: "light" }, { name: "heavy" }], events = [];
+  let started, answered;
+  const heavy = new Promise(done => { started = done; });
+  const ready = new Promise(done => { answered = done; });
+  const check = createCheck(async (path, { row }, { signal }) => {
+    events.push([path, row]);
+    if (path === "/preview/variants") return { rows: roster };
+    if (path === "/preview/drawing" && row === 1) {
+      started();
+      return new Promise((_, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
+    }
+    return { row, rows: roster };
+  }, () => question, {
+    hasVariants: () => true,
+    onVariants(rows) { assert.deepEqual(rows, roster); events.push("roster"); },
+    onAnswer({ answer }) { answered(answer.row); },
+    onWait() {}, onRow() {},
+  });
+  check.start();
+  await heavy;
+  assert.deepEqual(events, [["/preview/variants", undefined], "roster", ["/preview/drawing", 1]]);
+  question.row = 0;
+  check.start();
+  assert.equal(await ready, 0);
+  assert.deepEqual(events.filter(Array.isArray).slice(0, 3), [["/preview/variants", undefined], ["/preview/drawing", 1], ["/preview/drawing", 0]]);
+});
+
 test("the page asks for row zero after a drawing refuses the selected row", async () => {
   const { question } = page(undefined, { row: 3, files: [], chosen: { libraries: [], results: [] } });
   const asked = [];

@@ -51,6 +51,14 @@ export function hideTip() {
   focused = drop(focused);
 }
 
+/** Closes tips whose controls were replaced or hidden by a page update. */
+export function dropDetachedTips() {
+  const gone = node => !node.isConnected || node.closest("[hidden]") !== null;
+  if (pointed && gone(pointed.node)) pointed = drop(pointed);
+  if (focused && gone(focused.node)) focused = drop(focused);
+  follow();
+}
+
 function open(node, id) {
   const { said, lines, topic } = notes.get(node), host = node.closest("dialog") ?? document.body;
   const box = element("div", { class: "tip", role: "tooltip", id },
@@ -115,7 +123,7 @@ function leave() {
 }
 
 function point(node) {
-  if (pointed?.node === node || !node.isConnected) return;
+  if (pointed?.node === node || !node.isConnected || node.closest("[hidden]")) return;
   leave();
   if (focused?.node === node) {
     focused.closed = false;

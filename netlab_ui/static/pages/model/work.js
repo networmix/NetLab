@@ -13,6 +13,7 @@ import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { enterCard, leaveCard, nameCard } from "../../frame/focus.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
+import { tip } from "../../frame/tips.js";
 import { text as frameText } from "../../frame/text.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
@@ -32,7 +33,7 @@ import { sameDifference } from "../../quantity.js";
 import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
 import { showChanges, showEditTotals, showWarnings, warningLines } from "./changes.js";
-import { createCheck, keyOf, subjectOf } from "./check.js";
+import { createCheck, keyOf, subjectOf, variantsKey } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
@@ -148,6 +149,8 @@ export function createWork(host, app) {
   const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
   const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
   const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" });
+  const previous = tip(element("span", { class: "previous-drawing", hidden: "" }, text.status.previous), text.status.previousTip);
+  const checkClock = element("span", { role: "timer" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
   const middle = element("section", { class: "middle" }, issues, drawing, sheet, hint);
   const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost);
@@ -155,7 +158,12 @@ export function createWork(host, app) {
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
-  let modelPlace = null, modelState = {};
+  let modelPlace = null, modelVisit = null, modelState = {}, queuedRun = null;
+  function cancelQueuedRun() {
+    if (!queuedRun) return;
+    queuedRun = null;
+    app.refresh();
+  }
   const onModel = () => modelPlace === app.place && !modelPlace?.aborted;
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
@@ -169,6 +177,7 @@ export function createWork(host, app) {
   let metricsWanted = null, metricsReading = null, metricBindings = {}, clearDeletion = null;
   const source = createSource(textHost, (said, kind) => {
     if (!ready) return;
+    queuedRun = null;
     if (kind !== "amend") { clearDeletion?.(); clearDeletion = null; }
     if (metricsWanted && (kind === "typing" || kind === "edit")) pendingMetrics.add(said);
     // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
@@ -231,7 +240,7 @@ export function createWork(host, app) {
           if (pendingMetrics.has(before)) pendingMetrics.add(after);
         });
       }
-    } finally { metricsReading = null; app.refresh(); }
+    } finally { metricsReading = null; finishQueuedRun(); app.refresh(); }
   }
 
   async function suggest(next) {
@@ -510,15 +519,18 @@ export function createWork(host, app) {
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
-  bar.append(views, finder.node, paste);
+  bar.append(views, finder.node, paste, previous);
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map(), notesByRow = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   let drawingKey = null;
-  let reading = null, changes = [];
+  let reading = null, changes = [], roster = null, clock = null;
   let selection;  // What the address selected when the drawing last showed it.
   const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
+  // The first save names the same draft. The proof still has to match its current ID.
+  const queuedKey = () => keyOf({ ...question(), id: undefined });
+  const shownRows = () => roster?.key === variantsKey(question()) ? roster.rows : [];
   const ways = createWays(app.request, () => ({ ...question(), row: desk.view.row }));
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
@@ -530,8 +542,20 @@ export function createWork(host, app) {
   const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
   const check = createCheck(app.request, question, {
     saving: () => saving,
-    onStale() { drawingKey = null; fabricRows.clear(); ways.forget(); forms.close(); seen.drop(); },
-    onWait() { app.refresh(); if (onModel() && !check.waiting) takeWaiting(side); },
+    hasVariants: () => Boolean(source.draft.pair(["study"]) || source.draft.pair(["recipe"])),
+    onVariants(rows, key) {
+      roster = { key, rows };
+      if (onModel()) { paintBar(); app.refresh(); }
+    },
+    onStale() {
+      drawingKey = null; fabricRows.clear(); roster = null; queuedRun = null; ways.forget(); forms.close(); seen.drop();
+      if (onModel()) paintBar();
+    },
+    onWait() {
+      if (onModel() && !check.waiting) takeWaiting(side);
+      finishQueuedRun();
+      app.refresh();
+    },
     onMissingRow() {
       held = null;
       if (onModel()) app.move({ row: null }, { replace: true });
@@ -540,9 +564,17 @@ export function createWork(host, app) {
     allRows: asked => fabricStep(asked.upto),
     onRow(at, issue, answer) {
       built.set(at, issue);
+      if (at === row && desk.partial && !issue && !answer) {
+        drawingKey = null;
+        queuedRun = null;
+        seen.drop();
+        check.again();
+        return;
+      }
       notesByRow.set(at, answer?.warnings ?? []);
       if (answer?.fabric_optics) fabricRows.set(at, answer.fabric_optics);
       else fabricRows.delete(at);
+      if (at === row) finishQueuedRun();
       if (onModel() && (fabricStep(upto()) || issue && !desk.partial)) paint();
       else {
         if (onModel() && at === row) paintStepExit();
@@ -558,11 +590,13 @@ export function createWork(host, app) {
       const key = JSON.stringify([keyOf({ ...asked, row: 0, upto: null }), read]);
       if (key !== fabricKey) fabricRows.clear();
       fabricKey = key;
+      if (!answer) queuedRun = null;
       if (unbuilt(refusals)) building.look();
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
         const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
+        roster = { key: variantsKey(asked), rows: answer.rows ?? [] };
         desk.view = modelView(answer, source.draft);
         if (asked.upto == null) fabricRows.set(desk.view.row, desk.view.fabric);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
@@ -586,7 +620,10 @@ export function createWork(host, app) {
         } else changes = [];
         reading = current;
         // The page draws the variant that a person chose, also when it has another number now.
-        if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
+        if (next !== row) {
+          queuedRun = null;
+          queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
+        }
         desk.partial = asked.upto != null;
         cut.hidden = !desk.partial;
         map.replace(answer, { whole: first, read: desk.view });
@@ -617,7 +654,7 @@ export function createWork(host, app) {
   const closed = () => back && !wide.matches ? { left: "outline" } : {};
 
   // A person who types in the panel keeps the field until the value is taken or left.
-  side.addEventListener("input", event => { typing = event.target; app.refresh(); });
+  side.addEventListener("input", event => { queuedRun = null; typing = event.target; app.refresh(); });
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
   side.addEventListener("change", taken, true);
   side.addEventListener("focusout", () => { taken(); if (late) queueMicrotask(paint); });
@@ -662,15 +699,19 @@ export function createWork(host, app) {
   }
 
   function paintBar() {
-    const { view } = desk, now = state(), settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
+    const now = state(), settings = now.view === "settings", rows = shownRows(), inside = Boolean(now.at);
     const canMap = map.level.mappable || !inside && !map.level.items.length, diagram = now.view === "diagram" || !canMap;
     const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), {
       "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")),
       disabled: id === "map" && !canMap ? "" : null,
     }));
-    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
+    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(row));
     variant.setAttribute("aria-label", text.bar.variant);
-    variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
+    variant.addEventListener("change", () => {
+      const next = Number(variant.value);
+      held = { row: next, coordinates: rows[next].coordinates };
+      app.move({ row: next ? String(next) : null });
+    });
     finder.adds(inside || diagram);
     finder.node.inert = !valid || readOnly();
     paste.hidden = inside || settings || readOnly();
@@ -753,6 +794,7 @@ export function createWork(host, app) {
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now, visit) {
     modelPlace = app.place;
+    modelVisit = visit;
     modelState = now;
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
@@ -765,6 +807,8 @@ export function createWork(host, app) {
       clearDeletion = null;
       pendingMetrics.clear();
       metricsWanted = null;
+      roster = null;
+      queuedRun = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));
@@ -785,6 +829,7 @@ export function createWork(host, app) {
     shownFile = file;
     ({ opening } = draft);
     row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
+    if (queuedRun && (queuedRun.place !== modelPlace || queuedRun.key !== queuedKey())) queuedRun = null;
     const beside = left();
     listHost.hidden = beside !== "outline";
     textHost.hidden = beside !== "yaml";
@@ -832,17 +877,52 @@ export function createWork(host, app) {
   const onRun = act((mine, visit) => run(app, mine, options, visit));
   const checkNeeded = () => unfinished() ? text.held.field : text.held.check;
   const runProblem = answer => answer ? obstacle(answer) : checkNeeded();
+  const checking = () => check.waiting || valid && desk.partial && !built.has(row);
+  const checkingStatus = () => checking() || changing > 0 || metricsWanted !== null;
+  function finishQueuedRun() {
+    if (!queuedRun) return;
+    if (!onModel() || queuedRun.place !== modelPlace || queuedRun.key !== queuedKey()) { queuedRun = null; return; }
+    if (checkingStatus() || kept.acting) return;
+    const { answer } = seen;
+    if (!answer && queuedRun.unnamed && draft.id && drawingKey !== keyOf(question())) return;
+    queuedRun = null;
+    if (!answer || app.running) return;
+    const problem = obstacle(answer);
+    if (problem) { if (answer.valid) app.say(problem); return; }
+    if (answer.proof) onRun(modelVisit).catch(error => { if (onModel() && error.name !== "AbortError") app.say(error.message); });
+  }
+
   function runAction(answer = seen.answer, problem = runProblem(answer)) {
+    const label = text.run.label(shownRows().length);
+    if (onModel() && !unfinished() && (queuedRun || checking())) return {
+      id: "run", label: queuedRun ? text.run.queued : label, primary: true, disabled: app.running,
+      about: queuedRun ? text.run.cancelQueue : text.run.queue,
+      run() {
+        queuedRun = queuedRun ? null : { key: queuedKey(), place: modelPlace, unnamed: !draft.id };
+        app.refresh();
+      },
+    };
     const some = answer && !answer.study && chosen(answer, options);
     return {
-      id: "run", label: text.run.label(desk.view.rows.length), primary: true,
+      id: "run", label, primary: true,
       about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits: answer ? null : problem, run: onRun,
     };
   }
   /** Saves the text on the page. A field that is being typed in is left first, so that its value is in the text. */
-  const keep = run => visit => {
+  const keep = run => async visit => {
     typing?.blur();
-    if (kept.ready) return saving = kept.act(run)(visit);
+    if (kept.ready) {
+      try {
+        const saved = await (saving = kept.act(run)(visit));
+        if (saved === null) cancelQueuedRun();
+        return saved;
+      } catch (error) {
+        cancelQueuedRun();
+        throw error;
+      } finally {
+        finishQueuedRun();
+      }
+    }
     if (!kept.acting && !seen.acting) { side.querySelector(":invalid")?.focus(); app.say(text.held.field); }
     return undefined;
   };
@@ -857,8 +937,24 @@ export function createWork(host, app) {
       ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
   }
 
+  function syncClock(waiting) {
+    const key = waiting ? keyOf(question()) : null;
+    if (clock?.key === key) return;
+    if (clock) clearInterval(clock.interval);
+    clock = null;
+    if (!waiting) return;
+    const since = performance.now(), here = modelPlace;
+    function tick() {
+      if (here?.aborted || !checkingStatus()) { syncClock(false); return; }
+      const label = text.status.check(Math.floor((performance.now() - since) / 1000));
+      if (checkClock.textContent !== label) checkClock.textContent = label;
+    }
+    clock = { key, interval: setInterval(tick, 250) };
+    tick();
+  }
+
   return {
-    show,
+    show, cancelQueuedRun,
     drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),
     runAction,
@@ -874,6 +970,12 @@ export function createWork(host, app) {
       ];
     },
     status() {
+      const waiting = checkingStatus(), old = waiting && Boolean(reading) && !desk.checked;
+      const group = (...items) => element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 }, ...items);
+      drawing.classList.toggle("previous", old);
+      previous.hidden = !old;
+      syncClock(waiting);
+      if (waiting) return [group(checkClock)];
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
@@ -881,8 +983,7 @@ export function createWork(host, app) {
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
       const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
-      const checking = check.waiting || changing > 0 || metricsWanted !== null || valid && desk.partial && !built.has(row);
-      const good = valid && !checking && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
+      const good = valid && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
@@ -894,7 +995,6 @@ export function createWork(host, app) {
       ] : warnings;
       const lines = valid ? warningLines(notes, desk.view.source) : [];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      if (checking) said.push(["checking", text.status.check]);
       return [element("div", { class: "model-edit-summary" },
         ...shown.map(([name, value, short]) => button(shown.length === 3 && short
           ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
@@ -902,7 +1002,7 @@ export function createWork(host, app) {
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
         more ? button(text.status.moreTotals(more), openTotals,
           { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
-      element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 },
+      group(
         ...said.map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : valid || needsMap ? null : "problem" }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),

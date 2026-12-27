@@ -657,12 +657,22 @@ def check_model_actions(
             entrypoint,
             root / f"model-actions-{width}-home",
             project,
-            # A check that a save overtakes names the version before it.
-            refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 2),
+            # An overtaken check names the old revision. The test also queues a broken draft.
+            refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 3),
             address="/#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_actions(page, project)
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-first-save-{width}-home",
+            project,
+            address="/#/model?left=yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_actions(page, project, new_draft=True)
+            print(f"PASS queued Run through first Save at {width} px", flush=True)
         with workspace(
             browser,
             entrypoint,
@@ -1713,7 +1723,7 @@ study:
             )
 
 
-def model_actions(page: Page, project: Path) -> None:
+def model_actions(page: Page, project: Path, *, new_draft: bool = False) -> None:
     held: list[Route] = []
     holding: set[str] = set()
     sent: list[str] = []
@@ -1749,12 +1759,23 @@ def model_actions(page: Page, project: Path) -> None:
         while held:
             held.pop(0).continue_()
 
-    def press_nothing() -> None:
-        """Press Run while the check is held, and release its answer."""
+    def ready_to_run() -> None:
+        expect(status).not_to_contain_text("Checking")
+        expect(actions["run"]).to_be_enabled()
+
+    def cancel_run() -> None:
+        """Press Run twice while the check is held, then release its answer."""
         wait_held()
         before = len(sent)
-        expect(actions["run"]).to_be_disabled()
-        actions["run"].evaluate("node => node.click()")
+        expect(status.locator(".model-status-state")).to_have_text(
+            re.compile(r"^Checking, \d+ s$")
+        )
+        expect(actions["run"]).to_be_enabled()
+        label = actions["run"].inner_text()
+        actions["run"].click()
+        expect(actions["run"]).to_have_text("Run after check")
+        actions["run"].click()
+        expect(actions["run"]).to_have_text(label)
         expect(actions["save"]).to_be_enabled()
         page.locator("[data-action=file]").click()
         expect(
@@ -1768,13 +1789,47 @@ def model_actions(page: Page, project: Path) -> None:
         page.wait_for_timeout(300)
         assert len(sent) == before, sent[before:]
 
-    expect(actions["run"]).to_be_enabled(timeout=JOB_WAIT)
+    if new_draft:
+        # The first save gives the unchanged draft a name and a new check.
+        editor = page.locator(".cm-content")
+        hold(drawing)
+        unnamed = IMMEDIATE_MODEL.split("study:", 1)[0].replace("$cap", "100")
+        replace_source(editor, unnamed)
+        wait_held()
+        before = len(sent)
+        actions["run"].click()
+        actions["save"].click()
+        dialog = page.get_by_role("dialog", name="Save the model")
+        expect(dialog).to_be_visible()
+        release()
+        expect(status).not_to_contain_text("Checking")
+        expect(actions["run"]).to_have_text("Run after check")
+        assert len(sent) == before
+        dialog.get_by_role("textbox", name="File name").fill("first")
+        hold(drawing)
+        with page.expect_response("**/api/v1/save") as saved:
+            button(dialog, "Save").click()
+        expect(dialog).to_be_hidden()
+        wait_held()
+        assert held[0].request.post_data_json["text"] == unnamed
+        assert sent[before:] == ["save"], sent[before:]
+        with page.expect_request("**/api/v1/jobs") as started:
+            release()
+        assert (project / "first.yaml").read_text(encoding="utf-8") == unnamed
+        assert (
+            started.value.post_data_json["model"]["revision"]
+            == saved.value.json()["revision"]
+        )
+        assert sent[before:] == ["save", "jobs"], sent[before:]
+        return
+
+    expect(status).to_contain_text("3 nodes", timeout=JOB_WAIT)
     hold(drawing)
     editor = page.locator(".cm-content")
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# one\n")
-    press_nothing()
+    cancel_run()
 
     # Save writes the text of the page while its check is held.
     file, other = project / "m.yaml", project / "other.yaml"
@@ -1790,10 +1845,12 @@ def model_actions(page: Page, project: Path) -> None:
     assert file.read_text(encoding="utf-8") == written
     expect(status).to_contain_text("Saved")
     expect(status).to_contain_text("Checking")
-    expect(actions["run"]).to_be_disabled()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# [\n")
+    expect(actions["run"]).to_have_text("Run")
     with page.expect_response("**/api/v1/save"):
         page.keyboard.press("ControlOrMeta+s")
     written = "# [\n# two\n# one\n" + ACTIONS_MODEL
@@ -1808,20 +1865,30 @@ def model_actions(page: Page, project: Path) -> None:
         }"""
     )
     release()
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     # The held check named the version of the file before the save, and the page asks
     # again without showing that refusal.
     assert page.evaluate("() => window.errorsShown") == []
     assert sent[before:] == ["save", "save"], sent[before:]
 
-    # Another file is being opened: nothing is saved, neither there nor here.
+    # An open discard question cancels Run before the answer to the check arrives.
+    hold(drawing)
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# three\n")
+    wait_held()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     expect(actions["save"]).to_be_enabled()
-    hold("/api/v1/source")
     page.evaluate("() => { location.hash = '#/model?file=other.yaml&left=yaml'; }")
-    page.get_by_role("button", name="Discard them", exact=True).click()
+    discard = page.get_by_role("button", name="Discard them", exact=True)
+    expect(discard).to_be_visible()
+    release()
+    expect(status).not_to_contain_text("Checking")
+    expect(actions["run"]).to_have_text("Run")
+    assert sent[before:] == ["save", "save"], sent[before:]
+    hold("/api/v1/source")
+    discard.click()
     wait_held()
     expect(actions["save"]).to_be_disabled()
     actions["save"].evaluate("node => node.click()")
@@ -1849,12 +1916,12 @@ def model_actions(page: Page, project: Path) -> None:
     )
     rate = page.locator('.side [data-field$="/rate"] input').first
     expect(rate).to_have_value("3")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     rate.fill("4")
     expect(actions["run"]).to_be_disabled()
     hold(drawing)
     rate.press("Tab")
-    press_nothing()
+    cancel_run()
     # Save takes the value of the field that is open.
     rate.fill("6")
     hold(drawing)
@@ -1865,10 +1932,10 @@ def model_actions(page: Page, project: Path) -> None:
         held.pop(0).continue_()
     assert "rate: 6" in file.read_text(encoding="utf-8")
     release()
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     rate.fill("4")
     rate.press("Tab")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
 
     # A value that cannot be used stays in its field and holds Save, also when the
     # panel is drawn again, until the person corrects it or takes it back.
@@ -1906,7 +1973,7 @@ def model_actions(page: Page, project: Path) -> None:
         expect(actions["save"]).to_be_enabled()
         rate.fill("4")
         rate.press("Tab")
-        expect(actions["run"]).to_be_enabled()
+        ready_to_run()
     assert file.read_text(encoding="utf-8") == written
 
     hold(drawing)
@@ -1914,8 +1981,8 @@ def model_actions(page: Page, project: Path) -> None:
     (project / "lib.yaml").write_text(changed, encoding="utf-8")
     page.evaluate("() => window.dispatchEvent(new Event('focus'))")
     wait_held()
-    expect(status).to_contain_text("3 nodes")
-    press_nothing()
+    expect(status).not_to_contain_text("3 nodes")
+    cancel_run()
     expect(status).to_contain_text("2 nodes")
     expect(status).not_to_contain_text("Total traffic 7 → 4 Gb/s")
 
@@ -1926,7 +1993,7 @@ def model_actions(page: Page, project: Path) -> None:
     actions["run"].click()
     expect(page.locator(".notice")).to_contain_text("lib.yaml changed")
     assert file.read_text(encoding="utf-8") == written
-    press_nothing()
+    cancel_run()
 
     # The text changes while Run saves it.
     before = len(sent)
@@ -1941,7 +2008,7 @@ def model_actions(page: Page, project: Path) -> None:
     expect(status).not_to_contain_text("Checking")
     release()
     expect(page.locator(".notice")).to_contain_text("has changed")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     expect(actions["save"]).to_be_enabled()
     page.wait_for_timeout(300)
     assert sent[before:] == ["save"], sent[before:]
@@ -1974,13 +2041,56 @@ def model_actions(page: Page, project: Path) -> None:
     assert "rate: 8" in file.read_text(encoding="utf-8")
     assert copy.read_text(encoding="utf-8") == copied
     copy.unlink()
-    expect(actions["run"]).to_be_enabled()
-    rate.fill("9")
-    rate.press("Tab")
-    expect(actions["run"]).to_be_enabled()
-
+    ready_to_run()
+    page.evaluate(
+        "address => { location.hash = address; }",
+        "#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
+    )
+    expect(editor).to_be_visible()
+    hold(drawing)
+    editor.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("broken: [\n")
+    wait_held()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     before = len(sent)
-    actions["run"].evaluate("node => { node.click(); node.click(); }")
+    release()
+    expect(page.locator(".issues")).to_be_visible()
+    expect(actions["run"]).to_be_disabled()
+    expect(actions["run"]).to_have_text("Run")
+    assert len(sent) == before
+
+    hold(drawing)
+    editor.press("ControlOrMeta+z")
+    editor.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# Run this draft\n")
+    wait_held()
+    checked = held[0].request.post_data_json["text"]
+    assert checked.startswith("# Run this draft\n") and "broken:" not in checked
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
+    if page.viewport_size["width"] > 1000:
+        actions["run"].hover()
+        expect(page.get_by_role("tooltip")).to_contain_text("Press again to cancel")
+    assert len(sent) == before
+    hold("/api/v1/save")
+    actions["save"].click()
+    wait_held(2)
+    held.pop(0).continue_()
+    expect(status).not_to_contain_text("Checking")
+    expect(actions["run"]).to_have_text("Run after check")
+    assert sent[before:] == ["save"], sent[before:]
+    with (
+        page.expect_response("**/api/v1/save") as saved,
+        page.expect_request("**/api/v1/jobs") as started,
+    ):
+        release()
+    assert file.read_text(encoding="utf-8") == checked
+    assert (
+        started.value.post_data_json["model"]["revision"]
+        == saved.value.json()["revision"]
+    )
+    expect(page.get_by_role("tooltip")).to_have_count(0)
     expect(page).to_have_url(
         re.compile(re.escape(base) + "#/results"), timeout=JOB_WAIT
     )

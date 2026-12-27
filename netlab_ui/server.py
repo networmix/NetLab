@@ -68,6 +68,7 @@ _POST_ROUTES = {
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
     "/api/v1/preview/drawing": "preview_drawing",
+    "/api/v1/preview/variants": "preview_variants",
     "/api/v1/preview/metrics": "preview_metrics",
     "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/over-time": "preview_over_time",
@@ -85,6 +86,7 @@ _POST_ROUTES = {
 }
 _EDITOR_ROUTES = {
     "/api/v1/preview/drawing",
+    "/api/v1/preview/variants",
     "/api/v1/preview/metrics",
     "/api/v1/preview/changes",
     "/api/v1/preview/over-time",
@@ -97,6 +99,7 @@ _EDITOR_ROUTES = {
 }
 _INSPECTIONS = {
     "preview_drawing",
+    "preview_variants",
     "preview_metrics",
     "preview_cable_routes",
     "preview_file",

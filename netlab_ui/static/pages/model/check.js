@@ -1,5 +1,5 @@
 // What NetLab says about the text while a person changes it. Only the newest text counts: a question that is under way
-// is answered to its end while the draft is open, because the reader of the server starts anew after a stop.
+// is answered to its end while the draft is open, except when the person chooses another variant.
 import { emptyAnswer } from "../../editing/view.js";
 import { readWith } from "./inputs.js";
 
@@ -12,6 +12,7 @@ const most = 40;
 export const subjectOf = ({ text, id, row, upto, chosen, opening }) => ({ text, id, row, upto, chosen, opening });
 /** What tells one question from another. */
 export const keyOf = question => JSON.stringify(subjectOf(question));
+export const variantsKey = question => keyOf({ ...question, row: undefined, upto: null });
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
 
 /**
@@ -22,11 +23,13 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
  * so is the whole of a recipe that stops after a step. `onRow(row, issue, answer)` tells of each, with no issue for a good one. The server stops
  * such a build when anything else is asked. It is asked for again while the page is open. `onMissingRow()` selects the first
- * row after a refused drawing address. `saving()` is the save that is under way, or null.
+ * row after a refused drawing address. `saving()` is the save that is under way, or null. When `hasVariants()`
+ * says the text may declare a batch, `onVariants(rows, key)` gets its roster before the drawing is built.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow,
-  allRows = () => false, saving = () => null }) {
+  allRows = () => false, saving = () => null, hasVariants = () => false, onVariants }) {
   let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, watching = null, draft = null, pending = null;
+  let rosterKey = null, drawing = null;
   const where = () => place?.aborted ? watching : place;
   const used = () => !place?.aborted || Boolean(watching && !watching.aborted);
   const at = (signal, allow) => (path, body) => request(path, body, { signal, allow });
@@ -85,7 +88,21 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     while (wanted !== null && used()) {
       const asked = wanted;
       if (asked.draft?.aborted) { wanted = null; continue; }
-      const said = asked.said ?? await ask(asked.question, undefined, at(asked.draft));
+      const roster = variantsKey(asked.question), study = hasVariants();
+      if (study && roster !== rosterKey && !asked.said) {
+        const { answer } = await ask({ ...asked.question, row: undefined, upto: null }, "/preview/variants", at(asked.draft));
+        if (answer && !asked.draft?.aborted && roster === variantsKey(question())) {
+          rosterKey = roster;
+          onVariants(answer.rows ?? [], roster);
+        }
+        if (wanted !== asked) continue;
+        if (!used()) break;
+      }
+      const controller = study ? new AbortController() : null;
+      const signal = !controller ? asked.draft : asked.draft ? AbortSignal.any([asked.draft, controller.signal]) : controller.signal;
+      drawing = controller && { asked, roster, controller };
+      const said = asked.said ?? await ask(asked.question, undefined, at(signal));
+      drawing = null;
       if (wanted !== asked) continue;
       if (!used() && !asked.draft?.aborted) {
         // Keep the answer for Model, where choosing a row or opening its card can change the address.
@@ -124,7 +141,12 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       const now = question(), asked = keyOf(now);
       if (asked === answered) { wanted = null; others(); return; }
       answered = null;
-      if (wanted?.key !== asked || wanted.draft !== draft) wanted = { key: asked, question: now, draft };
+      if (wanted?.key !== asked || wanted.draft !== draft) {
+        wanted = { key: asked, question: { ...now }, draft };
+        if (drawing?.asked.draft === draft && drawing?.roster === variantsKey(now) && drawing.asked.question.row !== now.row) {
+          drawing.controller.abort();
+        }
+      }
       clearTimeout(timer);
       timer = setTimeout(run, delay);
     },
@@ -138,6 +160,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       if (here?.aborted || answered !== before || JSON.stringify(next) === JSON.stringify(read)) return [];
       const old = new Set(Object.values(read).flat().map(one => `${one.id} ${one.revision}`)), changed = new Set(Object.values(next ?? {}).flat().filter(one => !old.has(`${one.id} ${one.revision}`)).map(one => one.id));
       answered = null;
+      rosterKey = null;
       onStale();
       this.start();
       return now.files.filter(one => changed.has(one.id)).map(one => one.name);

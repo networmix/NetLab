@@ -28,7 +28,7 @@ export const text = {
     other: "NetLab is building the map of another model.", first: "Build the map first.",
   },
   status: {
-    nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
+    nodes: n => count(n, "node"), links: n => count(n, "link"), check: seconds => `Checking, ${seconds} s`, previous: "Previous drawing", previousTip: "This drawing is from before the latest change.", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
     totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
     wholeBlocked: (message, step) => step ? `${step}. ${message}` : message,
     editTotals: "Edit totals", modelStatus: "Model status", moreTotals: n => `and ${n.toLocaleString("en-US")} more`,
@@ -77,6 +77,7 @@ export const text = {
   },
   run: {
     label: frameText.run.start, save: "Save and run", saved: name => `${name} is saved`, tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Stopped, because ${names} changed after the model was checked.`,
+    queued: "Run after check", queue: "Runs the model after the check.", cancelQueue: "Press again to cancel the run after this check.",
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", recovery: "Recovery steps",
     timeLoads: "Load of every link over time", keepTip: "For large networks and long runs, delivery and recovery readings can make the record larger.",

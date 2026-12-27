@@ -3391,6 +3391,10 @@ class Workspace:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
         return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
 
+    def preview_variants(self, body: object, *, inspection: object = None) -> dict:
+        """Expand the variants of a draft without building any of them."""
+        return self._read_draft(body, "draft_variants", set(), inspection)
+
     def preview_metrics(self, body: object, *, inspection: object = None) -> dict:
         """Find the report questions and failures that fit every variant of a draft."""
         return self._read_draft(body, "study_metrics", set(), inspection)

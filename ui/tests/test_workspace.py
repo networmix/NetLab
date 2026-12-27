@@ -2210,6 +2210,22 @@ def test_study_rejects_an_invalid_deadline_before_dispatch(
         assert list(tmp_path.iterdir()) == [path]
 
 
+def test_draft_variants_are_available_before_a_row_builds(tmp_path):
+    with closing(open_workspace(tmp_path)) as workspace:
+        # The substitution succeeds even though the first variant cannot build.
+        draft = {"text": STUDY.replace("cap: 8", "cap: -8")}
+        rows = workspace.preview_variants(draft)["rows"]
+        assert [row["coordinates"] for row in rows] == [
+            {"rate": 10, "design": "Small"},
+            {"rate": 10, "design": "Large"},
+            {"rate": 15, "design": "Small"},
+            {"rate": 15, "design": "Large"},
+        ]
+        with pytest.raises(WorkspaceError, match="nonnegative"):
+            workspace.preview_drawing(draft)
+        assert workspace.preview_drawing({"text": STUDY, "row": 1})["rows"] == rows
+
+
 def test_study_file_previews_saves_and_runs_every_row(tmp_path):
     (tmp_path / "inline.yaml").write_text(STUDY)
     workspace = open_workspace(tmp_path)

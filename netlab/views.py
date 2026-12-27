@@ -3395,6 +3395,31 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
     return {**result, "value": value}
 
 
+def study_variant_rows_view(source: bytes, *, name: str) -> dict:
+    """List a draft study's declared variants without constructing their models.
+
+    Only the study axes and variables that define the roster are checked here.
+    A plain model has no declared rows.
+    """
+    from netlab_model import read_document
+
+    from .study_file import _study_axes, _study_variants, coordinates_label
+
+    doc = read_document(source, name=name)
+    root = doc.data()
+    if not isinstance(root, dict) or ("recipe" not in root and "study" not in root):
+        return {"rows": None}
+    _, _, axes, _ = _study_axes(doc, root)
+    return {
+        "rows": [
+            dict(
+                name=row, coordinates=coordinates, label=coordinates_label(coordinates)
+            )
+            for _, row, coordinates, _ in _study_variants(Path(name).stem, axes)
+        ]
+    }
+
+
 def prepare_study_input(
     job: ModelJob,
     *,
