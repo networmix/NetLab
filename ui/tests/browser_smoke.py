@@ -2165,6 +2165,34 @@ def check_record_header(
                 re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
             )
             expect(file).to_have_text(re.compile(r"^network\.yaml"))
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            model_file(page, model.name)
+            button(page, "YAML").click()
+            editor = page.get_by_role("textbox", name="Source text")
+            before = model.read_text(encoding="utf-8")
+            changed = f"# Checked draft at {width} px\n{before}"
+            replace_source(editor, changed)
+            expect(page.locator("footer.status")).to_contain_text("Not saved")
+            screen(page, f"results?record={record.name}")
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            assert model.read_text(encoding="utf-8") == before
+            with (
+                page.expect_response("**/api/v1/save") as saved,
+                page.expect_response("**/api/v1/jobs") as started,
+            ):
+                run.click()
+            assert saved.value.ok and started.value.ok
+            assert saved.value.request.post_data_json["text"] == changed
+            assert (
+                started.value.request.post_data_json["model"]["revision"]
+                == saved.value.json()["revision"]
+            )
+            assert model.read_text(encoding="utf-8") == changed
+            expected = started.value.json()["rows"][0]["id"]
+            expect(page).to_have_url(
+                re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
+            )
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
     print(
         "PASS the record header names and reruns the recorded model at both widths",
         flush=True,
