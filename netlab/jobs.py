@@ -1603,7 +1603,11 @@ def _timed_out(
 ) -> _JobRecord:
     record = _record(job, "timeout", duration=duration if stage == "Row" else None)
     record["issues"] = [
-        {"rule": "timeout", "message": f"{stage} exceeded its {limit:g} s limit"}
+        {
+            "rule": "timeout",
+            "message": f"{stage} exceeded its {limit:g} s limit",
+            "args": {"step": stage, "seconds": limit},
+        }
     ]
     return record
 
