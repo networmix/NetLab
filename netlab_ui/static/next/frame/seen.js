@@ -19,12 +19,14 @@ export function createSeen({ holds, unfinished = () => false, changed = () => {}
     /** The answer that an action would act on now, or null. */
     get answer() { return current()?.answer ?? null; },
     /**
-     * The page shows the answer to a question now, where `asked` is what `holds()` gave when it was asked. Gives false for
+     * The page shows the answer to a question now, where `asked` is what `holds()` gave when it was asked. An answer about a
+     * model has the `text` that NetLab has read and `read`, the versions of the other files, because `send.js` sends these.
+     * Then `holds()` has the `text`, `id` and `revision` of the draft. Gives false for
      * an answer about anything else than the present fields, which the page must not show.
      */
     take(asked, answer) {
       if (key(asked) !== key(holds())) return false;
-      seen = { asked, answer, dropped: false };
+      seen = { asked: { ...asked }, answer, dropped: false };
       changed();
       return true;
     },
@@ -36,16 +38,18 @@ export function createSeen({ holds, unfinished = () => false, changed = () => {}
       changed();
     },
     /**
-     * What a button does: `run({ answer, still }, ...more)`. A press while the action is off does nothing, also later. The
+     * What a button does: `run({ answer, still, keep }, ...more)`. A press while the action is off does nothing, also later. The
      * action sends what stands in `answer`, and before each further request it asks `still(more)`, where `more` has what it
-     * has changed itself, such as the revision after its own save.
+     * has changed itself, such as the revision after its own save. `keep(more)` asks the same, and the answer then stands
+     * for the page with that change, so that the next action needs no new check.
      */
     act: run => async (...more) => {
       const mine = current();
       if (!mine) return undefined;
       acting = true;
       changed();
-      try { return await run({ answer: mine.answer, still: own => same(mine, own) }, ...more); } finally {
+      const still = own => same(mine, own), keep = own => still(own) && Boolean(Object.assign(mine.asked, own));
+      try { return await run({ answer: mine.answer, still, keep }, ...more); } finally {
         acting = false;
         changed();
       }

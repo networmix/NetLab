@@ -410,9 +410,11 @@ asked about. `ready` compares them with what the page holds at that moment, so a
 asks it at the event that changed a field and switches its buttons off there. `take`
 refuses an answer about earlier fields. `drop` ends an answer whose library or other
 file has changed on disk. A button calls `act(run)`: a press while the action is off
-does nothing, also later, and one action runs at a time. The action sends the text and
-the revisions of the shown answer, and asks `still` before each further request, because
-the person can go on typing.
+does nothing, also later, and one action runs at a time.
+
+`frame/send.js` is the only way of a page to save or run a model, as `app.save` and `app.run`. Both take what `act` gave
+to the action. They send the text of the shown answer and the versions of the files that it was read with, and nothing
+when the page holds something else by then. The server compares the versions once more before it writes.
 
 `app.draft` is the open model with its text, for every page. Only the model page changes
 it, and `Simulate` of a case after it has shown the lines that it adds. Both save it with

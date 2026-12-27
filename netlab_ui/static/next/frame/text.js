@@ -5,6 +5,7 @@ export const text = {
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them" },
+  changed: "Not done, because the model has changed since it was checked.",
   close: "Close", saved: "Saved", unsaved: "Not saved", loading: "Loading",
   start: {
     noKey: "Open the address that netlab ui printed.", ended: "This session has ended. Run netlab ui again.",
