@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
-import { Draft } from "../../../netlab_ui/static/editing/draft.js";
+import { changedLines, Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { modelView } from "../../../netlab_ui/static/editing/view.js";
 import "./dialog.mjs";
-import { timesForm, timesOf } from "../../../netlab_ui/static/pages/model/times.js";
+import { askTimes, timesForm, timesOf } from "../../../netlab_ui/static/pages/model/times.js";
 import { drawing } from "./netlab.mjs";
 
 const model = routing => `network: {nodes: {a: {asn: 1}, b: {asn: 1}}, links: {ab: {ends: [a, b], capacity: 10}, ba: {ends: [b, a], capacity: 10, delay: 3}}}
@@ -91,6 +91,46 @@ test("the form says what a change means, and names the field that has no time", 
     const one = await form(spf(7));
     enter(one, name, value);
     assert.deepEqual([one.values, one.problem], [null, problem]);
+  }
+});
+
+test("the times dialog previews the exact edits and keeps the model until Use", async () => {
+  const text = model("bgp"), draft = new Draft(text), view = modelView(await drawing(text), draft);
+  let written = null;
+  askTimes({ source: { text, draft }, view, change: edit => {
+    const next = new Draft(text);
+    edit(next);
+    written = next.file;
+    return null;
+  } }, ["one"]);
+  const sheet = document.body.querySelector("dialog"), form = sheet.querySelector("form");
+  assert.match(sheet.querySelector("pre").textContent, /decision_delay: 0\.1/);
+  const link = sheet.querySelector("pre").children.find(one => one.textContent.includes("ab: {ends:"));
+  assert.deepEqual(link.querySelectorAll("mark").map(one => one.textContent), [", delay: 0.01"]);
+  const horizon = form.querySelectorAll("input").find(node => node.value === "5");
+  horizon.value = "0";
+  await horizon.send("input");
+  assert.equal(sheet.querySelector("pre"), null);
+  horizon.value = "8";
+  await horizon.send("input");
+  const lines = sheet.querySelector("pre").children.map(one => one.textContent);
+  assert.ok(lines.some(one => /horizon: 8/.test(one)));
+  assert.equal(written, null);
+  await form.send("submit");
+  assert.deepEqual(lines, changedLines(text, written).filter(one => one.added).map(one => `+ ${one.number}${one.text}`));
+});
+
+test("Times marks the new value when it is a prefix of the old one", async () => {
+  const text = spf(10), draft = new Draft(text), view = modelView(await drawing(text), draft);
+  askTimes({ source: { text, draft }, view }, ["one"]);
+  const sheet = document.body.querySelector("dialog");
+  const compute = sheet.querySelector("form").querySelectorAll("input").find(node => node.value === "10");
+  for (const [value, marked] of [["12", "2"], ["1", "1"]]) {
+    compute.value = value;
+    await compute.send("input");
+    const line = sheet.querySelector("pre").children.find(one => one.textContent.includes(`spf_delay: ${value},`));
+    assert.ok(line, "the preview shows the replaced SPF delay");
+    assert.deepEqual(line.querySelectorAll("mark").map(one => one.textContent), [marked]);
   }
 });
 

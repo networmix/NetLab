@@ -7,7 +7,7 @@ import { changes } from "../../editing/changes.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { removal } from "../../editing/removal.js";
-import { renameRecord } from "../../editing/rename.js";
+import { nodeRenames, renameRecord } from "../../editing/rename.js";
 import { cableName, linksOver, parts, routeAround, setRoute } from "../../editing/routes.js";
 import { changeLabel, deleteLabel } from "../../editing/text.js";
 import { number } from "../../editing/yaml.js";
@@ -69,10 +69,14 @@ export function createCard(desk) {
     const node = input({ value: old, class: "title", "aria-label": text.place.name }), change = current(rename);
     let now = old;  // The name in the text, which this card can be behind of.
     function rename(name) {
-      const make = (draft, own) => { const lines = renameRecord(draft, own, name); return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) } : null; };
       const copy = path[0] === "blueprints" ? inCopy(item.nodes[0].id) : null, to = renamed(item, name), all = draft => make(draft, path);
+      const make = (draft, own, only = null) => {
+        const lines = renameRecord(draft, own, name);
+        return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) }
+          : { nodes: nodeRenames(desk.view, path, name, only) };
+      };
       return copy ? forms.scope(copy, { title: text.copy.rename(drawingAddress(item.path, "node"), name), submit: text.place.rename,
-        all, only: draft => make(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true, renamed: to }) : desk.change(all, { renamed: to });
+        all, only: draft => make(draft, [...separate(draft, copy).inside, ...path.slice(2)], copy.holder.id), apart: true, renamed: to }) : desk.change(all, { renamed: to });
     }
     return entry(node, () => {
       const name = clean(node.value), others = Object.keys(read().value(path.slice(0, -1)) ?? {}).map(one => one.replace(/\[.*$/, ""));

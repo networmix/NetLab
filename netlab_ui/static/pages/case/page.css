@@ -142,7 +142,4 @@ span.go { opacity: .45; }
 .sheet:has(.simulate) { max-height: calc(100dvh - 32px); padding-bottom: 0; }
 .simulate .buttons { position: sticky; bottom: 0; padding: var(--space-3) 0 var(--space-4); background: var(--surface); }
 .simulate .facts td:last-child { white-space: nowrap; }
-.simulate .added { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); font: var(--text-small)/1.5 var(--mono); }
-.simulate .added .old { color: var(--muted); text-decoration: line-through; }
-.simulate .added .line { display: inline-block; min-width: 5ch; margin-right: var(--space-3); color: var(--muted); text-align: end; user-select: none; }
 .case .metric-value button { font-size: var(--text-body); font-weight: 500; line-height: normal; vertical-align: middle; }

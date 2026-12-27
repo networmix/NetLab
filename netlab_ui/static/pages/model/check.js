@@ -20,11 +20,12 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * after which it stops, and `opening` tells one opening of a file from the next. `onAnswer` gets { answer, read } for a network, or
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
- * so is the whole of a recipe that stops after a step. `onRow(row, issue, warnings)` tells of each, with no issue for a good one. The server stops
+ * so is the whole of a recipe that stops after a step. `onRow(row, issue, answer)` tells of each, with no issue for a good one. The server stops
  * such a build when anything else is asked. It is asked for again while the page is open. `onMissingRow()` selects the first
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
-export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
+export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow,
+  allRows = () => false, saving = () => null }) {
   let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, watching = null, draft = null, pending = null;
   const where = () => place?.aborted ? watching : place;
   const used = () => !place?.aborted || Boolean(watching && !watching.aborted);
@@ -56,7 +57,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   /** Builds the remaining runs while this drawing is on the page. A return to Model can finish them. */
   async function others() {
     const work = pending, here = where();
-    if (!work?.rows.length || work.place === here || here?.aborted) return;
+    if (!work || work.place === here || here?.aborted) return;
     work.place = here;
     const current = () => used() && pending === work && where() === here && !here?.aborted && work.asked.key === answered && answered === keyOf(question());
     // The shared request function waits and sends again on busy. Check the place before every sending.
@@ -71,7 +72,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       } while (said.stopped);
       if (said.lost && row !== work.shown) return;
       work.rows.shift();
-      onRow(row, said.issues?.[0] ?? null, said.answer?.warnings ?? []);
+      onRow(row, said.issues?.[0] ?? null, JSON.stringify(said.read) === work.inputs ? said.answer : null);
     }
   }
 
@@ -97,16 +98,17 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       if (said.missingRow && asked.question.row !== 0) { onMissingRow(); continue; }
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
-      last = { asked, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
+      last = { asked, inputs: JSON.stringify(said.read), rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
     }
     busy = false;
     if (used()) onWait();
     if (last && !last.asked.draft?.aborted && (last.rows > 1 || last.whole)) {
-      const { asked, rows, whole, shown } = last;
+      const { asked, inputs, rows, whole, shown } = last;
       // The run on the screen comes first when its network was made only up to a step.
-      const remaining = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
+      const count = allRows(asked.question) ? rows : Math.min(rows, most);
+      const remaining = Array.from({ length: count }, (_, row) => row).filter(row => row !== shown);
       if (whole) remaining.unshift(shown);
-      pending = { asked, shown, rows: remaining };
+      pending = { asked, inputs, shown, rows: remaining };
       others();
     }
   }

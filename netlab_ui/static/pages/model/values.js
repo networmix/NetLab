@@ -75,7 +75,7 @@ function several(value, set, names) {
 }
 
 /** A map from names to values, with a line for every name that the network has. */
-function table(value, set, rows, cell) {
+function table(value, set, rows, cell, hint = () => "") {
   const all = [...new Set([...rows, ...Object.keys(value ?? {})])];
   let now = value ?? {};  // Two lines can change one after the other before they are drawn again.
   return element("table", { class: "pairs" }, ...all.map(name => {
@@ -84,7 +84,7 @@ function table(value, set, rows, cell) {
       return set(Object.keys(now).length ? now : undefined);
     }, name);
     node.setAttribute("aria-label", name.replace("->", " → "));
-    return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → ")), element("td", {}, node));
+    return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → "), hint(name)), element("td", {}, node));
   }));
 }
 
@@ -108,16 +108,22 @@ const special = {
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
 };
 /** The equipment of every role or pair of roles, with a choice for all visible rows when there are many. */
-function equipment(value, set, { rows, choices, installed }, spec) {
-  if (!rows.length && value === undefined) return element("small", {}, words.noneHere);
+function equipment(value, set, { rows, choices, installed, current, incomplete }, spec) {
+  if (!rows.length && value === undefined) return element("small", {}, incomplete ? "" : words.noneHere);
   const options = choices.map(each => [each, each]);
   const parts = table(value, set, rows, (one, change, pair) => choice(one, change, options,
-    installed && one === undefined ? words.designed(installed[pair] ?? []) : words.unset));
-  if (rows.length > 3) {
-    const uses = new Set(rows.map(pair => value?.[pair])), same = uses.size === 1;
+    installed && one === undefined ? words.designed(installed[pair] ?? []) : words.unset), pair => {
+    if (!current || !Object.hasOwn(installed, pair)) return "";
+    const names = Object.hasOwn(current, pair) ? current[pair] : [];
+    return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(names.join(", ")) : text.optics.otherVariants);
+  });
+  const between = spec.types[0] === "pairs";
+  const every = between ? [...new Set([...rows, ...Object.keys(value ?? {})])] : rows;
+  if (between ? every.length > 0 : every.length > 3) {
+    const uses = new Set(every.map(pair => value?.[pair])), same = uses.size === 1;
     const all = choice(same ? uses.values().next().value : undefined, part => {
-      const next = Object.fromEntries([...new Set([...rows, ...Object.keys(value ?? {})])]
-        .map(row => [row, rows.includes(row) ? part : value[row]]).filter(([, one]) => one !== undefined));
+      const next = Object.fromEntries([...new Set([...every, ...Object.keys(value ?? {})])]
+        .map(row => [row, every.includes(row) ? part : value[row]]).filter(([, one]) => one !== undefined));
       return set(Object.keys(next).length ? next : undefined);
     }, options, same ? installed ? words.designed([]) : words.unset : words.mixed);
     all.setAttribute("aria-label", words.all);
