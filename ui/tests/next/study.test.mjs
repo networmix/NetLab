@@ -4,10 +4,12 @@ import test from "node:test";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/next/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
+import { limits } from "../../../netlab_ui/static/next/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
+import { opens } from "../../../netlab_ui/static/next/pages/tables/page.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -124,6 +126,14 @@ test("two variants with one label keep their own shares and links", () => {
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell(keys[0], 0.25), cell(keys[1], 0.75)] };
   const links = distribution(found, variants, { width: 800, move() {}, table: query => query }).find("a").slice(0, 2);
   assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
+});
+
+test("a limit of growth and a case of its question lead to no Case, because the record has no loss there", () => {
+  const ratio = approx => ({ exact: String(approx), approx, unit: null }), rate = { ...ratio(4), unit: "Gb/s" }, ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
+  const row = { variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio(2), ref, boundary: { limit: ratio(2), capacity: rate, needed_next: rate, corridors: [{ ends: ["A", "B"], load: rate, capacity: rate }] } };
+  const drawn = limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "A, out", rows: [row] }], unnamed: [] } });
+  assert.ok(drawn.textContent.includes("A – B") && !drawn.find("a").length);
+  assert.deepEqual(["placement-unavailable", "solver-refused", undefined].map(reason => opens({ case_ref: ref, lost: { reason } })), [false, true, true]);
 });
 
 test("a value of every type comes back from the address", () => {

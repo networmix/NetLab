@@ -26,6 +26,9 @@ function request(state, plan) {
   };
 }
 
+/** Whether a row has a case to open. A search for the largest scale records no loss of its cases. */
+export const opens = row => Boolean(row.case_ref) && row.lost?.reason !== "placement-unavailable";
+
 /** The address of a table request that an answer of a study has ready. */
 export function tableAddress(record, query) {
   return {
@@ -218,7 +221,7 @@ export function mount(host, app) {
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
           ...row.table_query, filters: [...row.table_query.filters, ...(column.filters ?? [])],
         }));
-        if (column.key === lead && row.case_ref && answer.case_records[row.case_ref.record_revision]) {
+        if (column.key === lead && opens(row) && answer.case_records[row.case_ref.record_revision]) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
           const place = { record, question: ref.question, study: ref.study_index };
