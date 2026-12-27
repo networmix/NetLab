@@ -234,7 +234,8 @@ function maintenance(app, state, work, showVolume) {
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
           : text.scheduled(timeText(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
-      element("td", {}, task.plan), element("td", {}, nameText(task.element)),
+      element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
+      element("td", {}, nameText(task.element)),
       element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? timeText(task.end) : "–"),
       amount(task.lost), amount(task.alone),
       element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end], true)} · ${phase.label}`)),

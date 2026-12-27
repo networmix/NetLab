@@ -206,7 +206,6 @@ export function mount(host, app) {
     return [upLink(app, above, scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
       ...course?.part ? [...course.events.length > 1 ? [eventList(course, units, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
-      workReadings(course?.works ?? [], units.time),
       limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
   }
   /** The events of one part of a run, each with its time in the run and from the first. */
@@ -219,7 +218,7 @@ export function mount(host, app) {
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
       item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
-      element("h2", {}, runText.workReadings),
+      element("h3", {}, runText.workReadings),
       element("table", { class: "facts", "aria-label": runText.workReadings },
         element("thead", {}, element("tr", {}, ...[runText.plan, runText.lost, runText.alone].map((label, index) =>
           element("th", { scope: "col", class: index ? "number" : null }, label)))),
@@ -352,7 +351,13 @@ export function mount(host, app) {
     const chosen = identity => key === wireKey(identity);
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
+      loss: () => [
+        ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
+        ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }),
+        workReadings(failure.time?.works ?? [], failure.units.time),
+      ],
+      demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
       nodes: () => [
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
