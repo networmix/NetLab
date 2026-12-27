@@ -220,7 +220,8 @@ export function mount(host, app) {
           const record = answer.case_records[ref.record_revision];
           const place = { record, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group })
+            ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group,
+              above: app.href("tables", state) })
             : app.href("run", { ...place, run: ref.run_index });
         }
         return extra;

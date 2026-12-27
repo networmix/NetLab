@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
@@ -116,7 +117,7 @@ test("tables: a response that fails to draw cannot be exported", async () => {
   assert.equal(actions()[0].disabled, true);
 });
 
-test("tables: a run named summary keeps its case link and value", async () => {
+test("tables: a run named summary keeps its value and links back from Case to the current table", async () => {
   const names = ["first", "summary", "third", "fourth"];
   const { app, waiting, visit } = workspace("plan", name => ({
     ...table(name), table: "runs", tables: [{ key: "runs", label: "Runs", available: true }],
@@ -129,7 +130,13 @@ test("tables: a run named summary keeps its case link and value", async () => {
     total: names.length,
   }));
   const { mount } = await import(page("tables")), host = new Node("section"), current = visit();
-  const shown = mount(host, app).show({ record: "A.plan.json", table: "runs" }, current);
+  app.href = writeAddress;
+  const state = {
+    record: "A.plan.json", table: "runs", selection: '{"question":"q&next"}',
+    filters: '[{"key":"area","text":"> 50%"}]', sort: '[{"key":"row","direction":"desc"}]',
+    snapshot: "checked", cursor: "second/page",
+  };
+  const shown = mount(host, app).show(state, current);
   await settled();
   waiting.shift()();
   await settled();
@@ -139,7 +146,13 @@ test("tables: a run named summary keeps its case link and value", async () => {
   const nodes = descendants(host);
   const body = nodes.find(node => node.tag === "tbody");
   const footer = nodes.find(node => node.tag === "tfoot");
-  assert.deepEqual(descendants(body).filter(node => node.tag === "a").map(node => node.textContent), names);
+  const links = descendants(body).filter(node => node.tag === "a");
+  assert.deepEqual(links.map(node => node.textContent), names);
+  const { page: target, state: destination } = readAddress(links[1].attributes.href);
+  assert.equal(target, "case");
+  assert.equal(destination.record, "summary.run.json");
+  assert.equal(destination.case, "0");
+  assert.deepEqual(readAddress(destination.above), { page: "tables", state });
   assert.equal(body.children[1].children[1].textContent, "50.00%");
   assert.deepEqual(footer.children[0].children.map(node => node.textContent), ["All", "25.00%mean of runs"]);
 });
